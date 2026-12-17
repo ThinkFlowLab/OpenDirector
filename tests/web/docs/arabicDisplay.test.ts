@@ -111,6 +111,15 @@ test("Arabic display tables do not leak Chinese", () => {
         "docx_text_limit",
       ),
     );
+    assertArabic(
+      assistantToolText("Cannot read this workbook.", undefined, "xlsx_invalid"),
+    );
+    assertArabic(
+      assistantToolText("No readable cells.", undefined, "xlsx_empty"),
+    );
+    assertArabic(
+      assistantToolText("Workbook exceeds the read limit.", undefined, "xlsx_limit"),
+    );
     assertArabic(capabilityErrorText("该模型不支持文字回复。"));
     assertArabic(capabilityErrorText("最多支持 4 张图片，当前为 5 张。"));
     assertArabic(capabilityErrorText("请添加图片。"));
