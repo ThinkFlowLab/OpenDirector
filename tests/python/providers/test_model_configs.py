@@ -1177,8 +1177,11 @@ def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monk
     stored = ModelConfigs(store.repository).harness_path.read_text(encoding='utf-8')
     assert 'fixture-account' not in stored
 
+    assert client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent', 'image']}).is_success
+    both = client.post(endpoint + '/verify', json={**request, 'kind': 'image'}).raise_for_status().json()
+    assert set(both['connections'][0]['verified']) == {'agent', 'image'}
     environment['image_tool'] = False
-    assert client.get(endpoint + '?runtime=codex').json()['models'] == []
+    assert client.get(endpoint + '?runtime=codex').json()['connections'][0]['verified'] == ['agent']
     assert client.post(endpoint + '/verify', json=request).raise_for_status().json()['connections'][0]['verified'] == ['agent']
 
     executable.write_text('second install with different metadata', encoding='utf-8')

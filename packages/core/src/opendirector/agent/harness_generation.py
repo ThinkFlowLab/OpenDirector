@@ -48,11 +48,15 @@ async def generation_environment(runtime: str) -> dict:
             executable.append((str(path), stat.st_size, stat.st_mtime_ns))
     except OSError as error:
         raise ProjectError('无法确认 Harness CLI 安装，请重新检查。', 409, code='harness_not_ready') from error
+    image_tool = verification_context.pop('imageGeneration', None)
     identity = (runtime, 'generation-adapter-v3', executable, choice['id'],
                 (model or choice.get('label')) if choice['id'] == 'default' else None,
                 modalities, verification_context)
-    return {'verificationFingerprint': sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest(),
-            'harnessModelId': model, 'inputModalities': modalities}
+    fingerprint = sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    environment = {'verificationFingerprint': fingerprint, 'harnessModelId': model, 'inputModalities': modalities}
+    if runtime == 'codex':
+        environment['imageVerificationFingerprint'] = sha256(f'{fingerprint}:{image_tool}'.encode()).hexdigest()
+    return environment
 
 
 async def observed_generation_environment(runtime: str) -> dict:
@@ -63,9 +67,24 @@ async def observed_generation_environment(runtime: str) -> dict:
 
 
 def _generation_error(code, *, terminal=False, message='Harness 未返回可用的生成结果。'):
-    return GenerationError(GenerationFailure(category='provider', stage='submit', providerCode=code,
-        providerStatus='failed' if terminal else None, message=message,
-        suggestion='请检查 Harness 登录及能力设置后重试。'))
+    category = 'provider'
+    suggestion = '请检查 Harness 登录及能力设置后重试。'
+    if code == 'harness_authentication':
+        category, message, suggestion = 'authentication', 'Harness 登录已失效。', '请重新登录所选 Harness。'
+    elif code == 'harness_quota':
+        category, message, suggestion = 'quota', '模型账户余额或套餐额度不足。', '请检查 Harness 账户额度。'
+    elif code == 'harness_image_invalid':
+        category, message, suggestion = 'protocol', 'Harness 返回的图片损坏或超出导入限制。', '请检查原结果后决定是否重新生成。'
+    elif code == 'harness_image_missing':
+        message, suggestion = 'Harness 未返回图片。', '请检查生图工具是否可用。'
+    elif code in {'harness_timeout', 'harness_connection_lost'}:
+        category, message, suggestion = 'submission_unknown', '生成请求的提交结果不明。', '请先核对原任务，避免重复生成。'
+    return GenerationError(GenerationFailure(category=category, stage='submit', providerCode=code,
+        providerStatus='failed' if terminal else None, message=message, suggestion=suggestion))
+
+
+def _turn_error(error):
+    return _generation_error(native.codex_failure_code(error) or 'harness_generation_failed', terminal=True)
 
 
 def _image_bytes(item, image_root):
@@ -83,17 +102,18 @@ def _image_bytes(item, image_root):
         return None
     if len(data) > IMAGE_LIMIT:
         return None
-    with Image.open(BytesIO(data)) as image:
-        format_ = image.format
-        if format_ not in {'PNG', 'JPEG', 'WEBP'} or image.width * image.height > 16_000_000:
+    suffixes = {'PNG': 'png', 'JPEG': 'jpg', 'WEBP': 'webp'}
+    with Image.open(BytesIO(data), formats=list(suffixes)) as image:
+        suffix = suffixes[image.format]
+        frames = getattr(image, 'n_frames', 1)
+        if not 1 <= frames <= 256 or image.width * image.height * frames > 16_000_000:
             return None
         image.verify()
-    with Image.open(BytesIO(data)) as image, BytesIO() as output:
-        image.load()
-        if format_ != 'PNG':
-            image.convert('RGBA').save(output, format='PNG')
-            data = output.getvalue()
-    return GeneratedArtifact('png', data) if len(data) <= IMAGE_LIMIT else None
+    with Image.open(BytesIO(data), formats=list(suffixes)) as image:
+        for frame in range(frames):
+            image.seek(frame)
+            image.load()
+    return GeneratedArtifact(suffix, data)
 
 
 def _image_turn_input(parts, work):
@@ -139,7 +159,9 @@ async def codex_image(parts, model):
             async for event in responses:
                 if event.get('id') == id_:
                     if 'error' in event:
-                        raise _generation_error('harness_request_failed', terminal=True)
+                        error = event['error']
+                        code = native.codex_failure_code(error.get('data')) if isinstance(error, dict) else None
+                        raise _generation_error(code or 'harness_request_failed', terminal=True)
                     return event['result']
 
         try:
@@ -156,22 +178,41 @@ async def codex_image(parts, model):
                                              'Do not use code or external tools to draw or fetch it.',
                     **({'model': model} if model else {}),
                 }))['thread']['id']
-                await request(3, 'turn/start', {'threadId': thread, 'input': inputs})
-                artifact = None
+                turn = (await request(3, 'turn/start', {'threadId': thread, 'input': inputs}))['turn']['id']
+                artifact = failure = None
                 async for event in responses:
                     params = event.get('params') or {}
                     if not isinstance(params, dict) or params.get('threadId') != thread:
                         continue
+                    if params.get('turnId', turn) != turn:
+                        continue
+                    if event.get('method') == 'error':
+                        if params.get('willRetry') is True:
+                            artifact = failure = None
+                        else:
+                            failure = _turn_error(params.get('error'))
                     if event.get('method') == 'item/completed':
                         item = params.get('item')
                         if not isinstance(item, dict):
                             raise _generation_error('harness_generation_failed')
                         if item.get('type') == 'imageGeneration':
-                            artifact = await asyncio.to_thread(_image_bytes, item, image_root)
+                            try:
+                                artifact = await asyncio.to_thread(_image_bytes, item, image_root)
+                            except (ProjectError, OSError, EOFError, ValueError, TypeError, SyntaxError, Image.DecompressionBombError):
+                                artifact = None
+                            if not artifact and (item.get('result') or item.get('savedPath')):
+                                failure = _generation_error('harness_image_invalid', terminal=True)
                     if event.get('method') == 'turn/completed':
-                        if params['turn']['status'] == 'completed' and artifact:
+                        completed = params['turn']
+                        if not isinstance(completed, dict):
+                            raise _generation_error('harness_generation_failed')
+                        if completed.get('id', turn) != turn:
+                            continue
+                        if completed.get('status') != 'completed':
+                            raise failure or _turn_error(completed.get('error'))
+                        if artifact:
                             return artifact
-                        raise _generation_error('harness_image_missing', terminal=True)
+                        raise failure or _generation_error('harness_image_missing', terminal=True)
         finally:
             await responses.aclose()
             await terminate(process, group=True)
@@ -208,5 +249,11 @@ async def generate(config, prompt, *, thinking='auto', max_tokens=8192):
         raise
     except TimeoutError as error:
         raise _generation_error('harness_timeout') from error
-    except (ProjectError, OSError, EOFError, ValueError, KeyError, TypeError, SyntaxError, Image.DecompressionBombError) as error:
+    except ProjectError as error:
+        if error.code == 'agent_cli_login':
+            raise _generation_error('harness_authentication', terminal=True) from error
+        if error.code == 'harness_quota':
+            raise _generation_error('harness_quota', terminal=True) from error
+        raise _generation_error('harness_generation_failed') from error
+    except (OSError, EOFError, ValueError, KeyError, TypeError, SyntaxError, Image.DecompressionBombError) as error:
         raise _generation_error('harness_generation_failed') from error

@@ -57,6 +57,8 @@ test("the saved draft sends only the fields the draft endpoint takes", async (t)
 });
 
 test("draftOf strips revision, activeTurnId, and messages for strict draft endpoints", () => {
+  assert.equal(draftOf(conversation({ automaticImageSelection: true })).automaticImageSelection, true);
+  assert.ok(!draftOf(conversation({ automaticImageSelection: false })).automaticImageSelection);
   const payload = draftOf(conversation({ activeTurnId: "turn-1", revision: 72 }));
   assert.ok(!("activeTurnId" in payload));
   assert.ok(!("revision" in payload));

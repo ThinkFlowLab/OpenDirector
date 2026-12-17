@@ -440,7 +440,7 @@ class AgentTools:
     async def execute(self, project_id: UUID, turn_id: UUID, session: str, call_id: str,
                       name: str, arguments: dict, roots: list[Path], config: dict | None, native_runtime: str | None = None,
                       execution_directory: Path | None = None, *, runtime_model=None, thinking='auto',
-                      motion_inspect_session=None, stop_event=None, preferred_image_model=None) -> JsonValue:
+                      motion_inspect_session=None, stop_event=None, preferred_image_model=None, initial_image_models=None) -> JsonValue:
         if name in {'audio_transcribe', 'video_compress', 'video_matting', 'video_depth_capture', 'video_mask_composite',
                     'video_structure_reference', 'video_blockout', *TASK_TOOLS}:
             try:
@@ -1011,7 +1011,7 @@ class AgentTools:
                 if native_runtime == 'codex':
                     self.configs.codex_image_input = 'image' in environment.get('inputModalities', ())
                 harness_sources = self.configs.harness_sources(
-                    runtime=native_runtime, fingerprint=environment.get('verificationFingerprint', ''))
+                    runtime=native_runtime, environment=environment)
             return {'project': project_value, 'models': [*self.availability.catalog(), *harness_sources], 'commands': list(COMMANDS),
                 'commandMetadata': {kind: {'description': model.__doc__} for kind, model in COMMANDS.items()}}
         if name in {'local_models', 'local_model_control'}:
@@ -1168,6 +1168,7 @@ class AgentTools:
         if command.type == 'creation.batch' and any(operation.type not in COMMANDS for operation in command.payload.operations):
             raise ProjectError('批量命令包含未开放的 Agent 操作。', 403)
         if command.type == 'generation.submit':
+            preferred_image_model = (initial_image_models or {}).get(str(command.payload.specId), preferred_image_model)
             receipt = await self.generation.execute(command, session=session, source='agent', agent_origin=(turn_id, call_id),
                 **({'preferred_image_model': preferred_image_model} if preferred_image_model else {}))
         elif command.type in {'job.cancel', 'job.recover', 'pipeline.start', 'pipeline.pause',

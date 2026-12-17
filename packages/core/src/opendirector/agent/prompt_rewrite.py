@@ -180,27 +180,40 @@ async def rewrite(runtime, model, thinking, messages):
                 code='prompt_optimization_cli') from error
         try:
             output, _ = await process.communicate((data + '\n').encode())
+            records = []
+            for line in output.splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    event = json.loads(line)
+                except (ValueError, UnicodeError):
+                    if process.returncode == 0:
+                        raise
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                records.append(event)
+                if runtime == 'claude' and event.get('error') == 'authentication_failed':
+                    native.text_events(runtime, event)
+                if runtime == 'codex' and event.get('type') == 'turn.failed':
+                    code = native.codex_failure_code(event.get('error'))
+                    if code == 'harness_authentication':
+                        raise ProjectError('请重新登录 Codex。', 401, code='agent_cli_login')
+                    if code == 'harness_quota':
+                        raise ProjectError('模型账户余额或套餐额度不足。', 409, code=code)
+                if (process.returncode and runtime == 'codex' and event.get('type') == 'error'
+                        and 'model is not supported when using Codex with a ChatGPT account' in str(event.get('message'))):
+                    raise ProjectError('所选模型不支持当前 Codex 登录账户。', 409, code='prompt_optimization_cli_model')
             if process.returncode != 0:
-                if runtime == 'codex':
-                    for line in output.splitlines():
-                        try:
-                            event = json.loads(line)
-                        except (ValueError, UnicodeError):
-                            continue
-                        if isinstance(event, dict) and event.get('type') == 'error' and isinstance(event.get('message'), str):
-                            if 'model is not supported when using Codex with a ChatGPT account' in event['message']:
-                                raise ProjectError('所选模型不支持当前 Codex 登录账户。', 409,
-                                                   code='prompt_optimization_cli_model')
                 raise ProjectError('右侧 Agent 的 CLI 未完成提示词优化，请检查模型和登录。', 502, code='prompt_optimization_cli')
             if video and not (work / 'clip-inspected').is_file():
                 raise ProjectError('Harness 未读取完整片段的画面序列。', 502, code='prompt_optimization_cli')
-            records = [json.loads(line) for line in output.splitlines() if line.strip()]
             if runtime == 'codex' and any(row.get('type') == 'turn.completed' for row in records):
                 return next((row['item']['text'] for row in reversed(records)
                     if row.get('type') == 'item.completed' and row['item']['type'] == 'agent_message'), '')
             if runtime == 'claude':
                 return next((row['result'] for row in reversed(records)
-                    if row.get('type') == 'result' and row.get('subtype') == 'success'), '')
+                    if row.get('type') == 'result' and row.get('subtype') == 'success' and not row.get('is_error')), '')
             return ''
         finally:
             await terminate(process, group=True)

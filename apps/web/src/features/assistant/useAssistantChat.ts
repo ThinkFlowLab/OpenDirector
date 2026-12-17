@@ -321,6 +321,7 @@ export function useAssistantChat(
     value.thinking,
     value.builtinModelThinking,
     value.modelSelections,
+    value.automaticImageSelection,
     value.skills,
     value.runtime,
     value.runtimeModel,
@@ -333,6 +334,7 @@ export function useAssistantChat(
     if (!loaded || !catalog.connected || sending) return;
     setValue((previous) => {
       const selections = { ...previous.modelSelections };
+      let automaticImageSelection = previous.automaticImageSelection;
       let changed = false;
       for (const kind of ["agent", "image", "video", "audio"] as const) {
         const models = kind === "agent" ? catalog.models : catalog.generationModels;
@@ -343,18 +345,20 @@ export function useAssistantChat(
         if (kind === "agent") {
           if (!options.some(model => model.id === next)) next = options[0]?.id ?? null;
         } else {
-          next = preferredMediaModel(projectId, previous.conversationId, kind, options, undefined, next);
+          next = preferredMediaModel(projectId, previous.conversationId, kind, options, undefined, next,
+            kind === "image" && automaticImageSelection);
           if (!next) {
             const resolution = resolveGenerationModel({}, kind, models);
             next = resolution.status === "default" ? resolution.modelConfigId : null;
           }
         }
         if (selections[kind] !== next) {
+          if (kind === "image") automaticImageSelection = true;
           selections[kind] = next;
           changed = true;
         }
       }
-      return changed ? { ...previous, modelSelections: selections } : previous;
+      return changed ? { ...previous, modelSelections: selections, automaticImageSelection } : previous;
     });
   }, [projectId, loaded, catalog.connected, catalog.models, catalog.generationModels, sending]);
 
@@ -947,7 +951,8 @@ export function useAssistantChat(
       if (kind === "agent") return;
       const previous = current.current;
       rememberMediaSelection(projectId, previous.conversationId, kind, id);
-      updateSelection({ ...previous, modelSelections: { ...previous.modelSelections, [kind]: id } });
+      updateSelection({ ...previous, ...(kind === "image" ? { automaticImageSelection: false } : {}),
+        modelSelections: { ...previous.modelSelections, [kind]: id } });
     },
     setContent,
     referenceAssets: [...knownAssets.current.values()],

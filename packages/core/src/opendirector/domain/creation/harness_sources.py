@@ -12,6 +12,12 @@ HARNESS_CAPABILITIES = {
 }
 
 
+def capability_fingerprint(environment: dict, kind: str) -> str | None:
+    if kind == 'image' and 'imageVerificationFingerprint' in environment:
+        return environment['imageVerificationFingerprint']
+    return environment.get('verificationFingerprint')
+
+
 def codex_accepts_images(model: dict) -> bool:
     return 'image' in (model.get('inputModalities') or ())
 

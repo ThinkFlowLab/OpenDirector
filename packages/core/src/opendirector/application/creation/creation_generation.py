@@ -7,6 +7,7 @@ import asyncio
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from functools import cache
+from hashlib import sha256
 import hmac
 import re
 import secrets
@@ -28,7 +29,7 @@ from opendirector.domain.creation.generation import (
     resolve_h3_timeline_guide, DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
                                                      reference_music_seconds, validate_generation)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
-from opendirector.domain.creation.harness_sources import HARNESS_PROTOCOL, harness_config_id, harness_runtime
+from opendirector.domain.creation.harness_sources import HARNESS_PROTOCOL, capability_fingerprint, harness_config_id, harness_runtime
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.generation import GenerationError, GenerationFailure
@@ -152,6 +153,10 @@ class CreationGeneration(GenerationRuntime):
     def directory(self, project_id):
         return self.projects._published_manifest(project_id)[0]
 
+    @staticmethod
+    def _job_fingerprint(config):
+        return sha256(f"{config['verificationFingerprint']}:{config['capabilityRevision']}".encode()).hexdigest()
+
     async def _produce(self, config, task, submitted, result_ready, cache):
         if task['protocol'] != HARNESS_PROTOCOL:
             return await super()._produce(config, task, submitted, result_ready, cache)
@@ -164,10 +169,10 @@ class CreationGeneration(GenerationRuntime):
         try:
             if expected is None:
                 raise ProjectError(_HARNESS_REVERIFY, 409)
-            observed = await asyncio.to_thread(self._prepare_harness_model, {**config, 'verificationFingerprint': expected},
-                                               gateway().harness_generation_environment)
+            environment = await asyncio.to_thread(gateway().harness_generation_environment, harness_runtime(config['url']))
             current = await asyncio.to_thread(self.configs.resolve, str(model.modelConfigId), model.kind)
-            if (current.get('verificationFingerprint') != expected or observed['harnessModelId'] != model.harnessModelId
+            observed = self._checked_harness_model(current, environment)
+            if (self._job_fingerprint(current) != expected or observed['harnessModelId'] != model.harnessModelId
                     or tuple(observed['inputModalities']) != model.inputModalities):
                 raise ProjectError(_HARNESS_REVERIFY, 409)
         except ProjectError as error:
@@ -469,10 +474,16 @@ class CreationGeneration(GenerationRuntime):
     def _prepare_harness_model(self, config, read_environment):
         if config['protocol'] != HARNESS_PROTOCOL:
             return None
-        environment = read_environment(harness_runtime(config['url']))
-        if config['verificationFingerprint'] != environment['verificationFingerprint']:
+        return self._checked_harness_model(config, read_environment(harness_runtime(config['url'])))
+
+    @staticmethod
+    def _checked_harness_model(config, environment):
+        fingerprint = capability_fingerprint(environment, config['kind'])
+        if not config.get('capabilityRevision') or config.get('verificationFingerprint') != fingerprint:
             raise ProjectError(_HARNESS_REVERIFY, 409, code='harness_settings_changed')
-        return {'id': config['id'], **environment}
+        return {'id': config['id'], 'harnessModelId': environment['harnessModelId'],
+                'inputModalities': environment['inputModalities'], 'verificationFingerprint': fingerprint,
+                'capabilityRevision': config['capabilityRevision']}
 
     async def _run(self, task, pinned, config, mode='submit'):
         # A durable job can be discovered by more than one API process. OS locks
@@ -531,6 +542,7 @@ class CreationGeneration(GenerationRuntime):
         if resolved_inputs is None:
             config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind, require_running=True)
             if harness_model is not None and (config['id'] != harness_model['id']
+                    or config.get('capabilityRevision') != harness_model['capabilityRevision']
                     or config.get('verificationFingerprint') != harness_model['verificationFingerprint']):
                 raise ContractError('revision_conflict', '生成来源已变化，请重新提交。', spec.id)
             if config['protocol'] == HARNESS_PROTOCOL and capability_failure is not None:
@@ -584,7 +596,7 @@ class CreationGeneration(GenerationRuntime):
                 **(self.local_engines.job_metadata(config) if self.local_engines else {}),
                 inputRules=public.inputRules,
                 **({'harnessModelId': config['harnessModelId'], 'inputModalities': config['inputModalities'],
-                    'harnessVerificationFingerprint': config['verificationFingerprint']}
+                    'harnessVerificationFingerprint': self._job_fingerprint(config)}
                    if config['protocol'] == HARNESS_PROTOCOL else {}),
                 **{k: getattr(public, k) for k in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')},
             ),
@@ -845,9 +857,10 @@ class CreationGeneration(GenerationRuntime):
         # again under commit so a slow/offline provider cannot freeze editing.
         initial = self.projects.snapshot(command.projectId)
         voice_spec = next((spec for spec in initial.generationSpecs if spec.id == command.payload.specId), None)
-        if (preferred_image_model and preferred_image_model == harness_config_id('codex', 'image') and voice_spec is not None
-                and voice_spec.kind == 'image' and str(voice_spec.modelConfigId) != preferred_image_model):
-            raise ProjectError('助手已选择 Codex 生图。请使用该生图来源，或在助手中重新选择图片模型。', 409,
+        if (preferred_image_model and voice_spec is not None and voice_spec.kind == 'image'
+                and str(voice_spec.modelConfigId) != preferred_image_model
+                and harness_config_id('codex', 'image') in (preferred_image_model, str(voice_spec.modelConfigId))):
+            raise ProjectError('图片来源与已有节点或助手选择不一致。请先确认生图来源，再重新提交。', 409,
                                code='harness_image_selection_changed')
         capability_identity = None
         capability_failure = None

@@ -78,6 +78,15 @@ test("missing media configurations reveal the next valid preference without forg
   assert.equal(preferredMediaModel("project", "thread", "video", [{ id: "original" }], local), "original");
 });
 
+test("automatic Codex defaults expire but a picker selection persists", () => {
+  const codex = RULE_FACTS.codexImageConfigId;
+  const api = [{id: "configured-api"}];
+  const local = storage();
+  assert.equal(preferredMediaModel("p", "thread", "image", api, local, codex, true), undefined);
+  rememberMediaSelection("p", "thread", "image", codex, local);
+  assert.equal(preferredMediaModel("p", "thread", "image", api, local, codex, true), codex);
+});
+
 test("a saved Codex image choice survives discovery even when browser storage is unavailable", () => {
   const codex = RULE_FACTS.codexImageConfigId;
   const api = [{ id: "api-image" }];

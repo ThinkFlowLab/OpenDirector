@@ -26,7 +26,7 @@ export function rememberMediaSelection(
 export function preferredMediaModel(
   projectId: string, conversationId: string | undefined, kind: GenerationKind,
   options: readonly { id: string }[], storage?: Storage,
-  saved?: string | null,
+  saved?: string | null, automatic = false,
 ) {
   let scoped: string | null = null;
   let last: string | null = null;
@@ -37,7 +37,7 @@ export function preferredMediaModel(
   } catch {
     scoped = null;
   }
-  const selected = scoped ?? saved;
+  const selected = scoped ?? (automatic ? undefined : saved);
   if (kind === "image" && selected === RULE_FACTS.codexImageConfigId) return selected;
   return [scoped, last, saved].find((id): id is string => id != null && options.some((option) => option.id === id));
 }

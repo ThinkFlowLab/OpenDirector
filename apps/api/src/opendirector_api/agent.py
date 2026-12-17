@@ -67,6 +67,7 @@ class Draft(BaseModel):
     thinking: Literal['auto', 'low', 'medium', 'high'] = 'auto'
     builtinModelThinking: dict[str, Literal['auto', 'low', 'medium', 'high']] = Field(default_factory=dict)
     modelSelections: dict[str, str | None] = Field(default_factory=dict)
+    automaticImageSelection: bool = False
     skills: list[str] = Field(default_factory=list, max_length=1)
 
 
@@ -582,7 +583,7 @@ class Conversations:
                     index.save(current, publish_guard=guard)
                     return with_trace_sources(public_conversation(current), directory)
                 target = {'messages': [], **Draft().model_dump(mode='json'),
-                          **{key: current[key] for key in ('runtime', 'runtimeModel', 'harnessModels', 'thinking', 'builtinModelThinking', 'modelSelections') if key in current},
+                          **{key: current[key] for key in ('runtime', 'runtimeModel', 'harnessModels', 'thinking', 'builtinModelThinking', 'modelSelections', 'automaticImageSelection') if key in current},
                           'conversationId': requested}
             guard = self._lease_write_guard(project_id, directory, session)
             index.save(target, activate=True, publish_guard=guard)
@@ -1062,6 +1063,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 session=run_session, directory=plan['directory'], config=plan['config'], messages=context,
                 selected_skills=message.get('skills') or [], thinking=plan['thinking'],
                 model_selections=plan['model_selections'], runtime_model=message.get('runtimeModel'),
+                initial_image_models={str(spec.id): str(spec.modelConfigId) for spec in snapshot.generationSpecs
+                                      if spec.kind == 'image' and spec.modelConfigId},
                 skills=plan['available'], conversation_id=chain.conversation_id, edited_documents=edited_documents,
                 turn_references=tuple(TurnReference.model_validate(ref) for ref in message.get('turnReferences', [])),
                 earlier_references=tuple(TurnReference.model_validate(ref) for reply in history[:-1]

@@ -188,9 +188,8 @@ async def resolve_runtime_model(runtime: str, model: str | None) -> str | None:
     if runtime != 'codex' or model:
         return model
     # Codex launch isolates user config; carry only the resolved default model.
-    from opendirector.agent.catalog import model_choices
-    choices = await model_choices('codex')
-    return next((item['id'] for item in choices if item.get('isDefault')), None)
+    from opendirector.agent.catalog import codex_default_choice
+    return (await codex_default_choice()).get('id')
 
 
 class AgentRuntimes:

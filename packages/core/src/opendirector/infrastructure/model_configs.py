@@ -16,7 +16,7 @@ from opendirector.domain.providers.capabilities import agent_input_modalities
 from opendirector.domain.providers.local_models import local_error
 from opendirector.domain.providers.model_connection import connection_fields, connection_key, model_fields
 from opendirector.domain.providers.video_capabilities import check_video_config
-from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_REQUESTABLE, harness_config, harness_config_id
+from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_REQUESTABLE, capability_fingerprint, harness_config, harness_config_id
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 from opendirector.installation import legacy_state_file
 from opendirector.local_h3 import moss
@@ -199,13 +199,14 @@ class ModelConfigs:
 
     def _verified_harness_configs(self, connections):
         return [{**harness_config(runtime, kind, codex_images=self.codex_image_input),
-                 'verificationFingerprint': fingerprint} for runtime, value in connections.items()
+                 'verificationFingerprint': fingerprint, 'capabilityRevision': value['revisions'].get(kind)}
+                for runtime, value in connections.items()
                 for kind, fingerprint in value['fingerprints'].items()]
 
     def _harness_configs(self):
         return self._verified_harness_configs(self._harness_connections())
 
-    def harness_sources(self, *, runtime=None, fingerprint=None):
+    def harness_sources(self, *, runtime=None, environment=None):
         if runtime is not None and not HARNESS_CAPABILITIES.get(runtime):
             return []
         with self.lock:
@@ -217,16 +218,15 @@ class ModelConfigs:
                 return []
             return [self._public(item) for item in sources
                     if (runtime is None or item['url'] == f'harness://{runtime}')
-                    and (fingerprint is None or item['verificationFingerprint'] == fingerprint)]
+                    and (environment is None or item['verificationFingerprint'] == capability_fingerprint(environment, item['kind']))]
 
     def harness_catalog(self, *, runtime=None, environment=None):
         with self.lock:
             connections = self._harness_connections()
             if runtime in connections:
                 value = connections[runtime]
-                expected = (environment or {}).get('verificationFingerprint')
                 value['fingerprints'] = {kind: fingerprint for kind, fingerprint in value['fingerprints'].items()
-                                         if fingerprint == expected}
+                                         if fingerprint == capability_fingerprint(environment or {}, kind)}
             return {'adapters': HARNESS_CAPABILITIES,
                     'connections': [{'runtime': name, 'capabilities': value['capabilities'],
                                      'verified': list(value['fingerprints'])}

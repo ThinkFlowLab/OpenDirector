@@ -11,7 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from filelock import Timeout
 
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_message
-from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES
+from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, capability_fingerprint
+from opendirector.domain.generation import GenerationError
 from opendirector.installation import data_root, web_root
 from opendirector.wiring import configure_runtime
 from opendirector.domain.projects import ProjectError, identifier
@@ -368,7 +369,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         _, revision = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind)
         async with harness_configuration:
             environment = await generation_environment(runtime)
-            fingerprint = environment['verificationFingerprint']
+            fingerprint = capability_fingerprint(environment, kind)
             current = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind,
                                               expected_revision=revision, fingerprint=fingerprint, force=value.force)
             if runtime == 'codex':
@@ -387,8 +388,13 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
             try:
                 await generate({**source, **environment}, prompt, max_tokens=100)
             except (ProjectError, TimeoutError) as error:
+                if isinstance(error, GenerationError) and error.details.providerCode in {
+                        'harness_authentication', 'harness_quota', 'harness_image_invalid', 'harness_image_missing',
+                        'harness_timeout', 'harness_connection_lost'}:
+                    raise ProjectError(error.details.message + error.details.suggestion, 409, code=error.details.providerCode) from error
                 raise ProjectError(error_message, 409, code=error_code) from error
-            if await generation_environment(runtime) != environment:
+            environment = await generation_environment(runtime)
+            if capability_fingerprint(environment, kind) != fingerprint:
                 raise ProjectError('Harness 环境已变化，请重新验证。', 409, code='harness_settings_changed')
             await asyncio.to_thread(model_configs.mark_harness_verified, runtime, kind, revision, fingerprint)
         return await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment=environment)

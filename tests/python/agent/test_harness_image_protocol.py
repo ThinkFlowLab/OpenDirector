@@ -59,11 +59,23 @@ send(id=91, method='item/commandExecution/requestApproval', params={'threadId': 
 approval = read()
 assert approval['id'] == 91 and approval['error']['code'] == -32601
 Path(trace).write_text(str(reference))
+if scenario == 'disconnect':
+    sys.exit()
 if scenario == 'timeout':
     time.sleep(30)
     sys.exit()
 
 item = {'type': 'imageGeneration', 'status': 'completed', **json.loads(Path(result_path).read_bytes())}
+if scenario in ('unauthorized', 'usageLimitExceeded', 'retry'):
+    error = {'codexErrorInfo': scenario, 'message': 'private account details'}
+    send(method='error', params={'threadId': 'fixture-thread', 'turnId': 'fixture-turn',
+         'error': error, 'willRetry': scenario == 'retry'})
+    if scenario != 'retry':
+        send(method='turn/completed', params={'threadId': 'fixture-thread', 'turn': {
+            'status': 'failed', 'error': error}})
+        sys.exit()
+if scenario == 'missing-tool':
+    item = {'type': 'agentMessage'}
 if scenario == 'invalid-event':
     print('[]', flush=True)
 if scenario == 'invalid-item':
@@ -84,12 +96,19 @@ def image_bytes(format_='PNG', size=(4, 3)):
 @pytest.mark.parametrize(('result_source', 'failure'), [
     ('base64', None),
     ('saved-jpeg', None),
-    ('malformed', 'harness_generation_failed'),
+    ('webp', None),
+    ('animated', None),
+    ('retry', None),
+    ('unauthorized', 'harness_authentication'),
+    ('usageLimitExceeded', 'harness_quota'),
+    ('missing-tool', 'harness_image_missing'),
+    ('malformed', 'harness_image_invalid'),
     ('invalid-event', 'harness_generation_failed'),
     ('invalid-item', 'harness_generation_failed'),
-    ('non-image', 'harness_generation_failed'),
-    ('broken-pixels', 'harness_generation_failed'),
-    ('oversize', 'harness_image_missing'),
+    ('non-image', 'harness_image_invalid'),
+    ('broken-pixels', 'harness_image_invalid'),
+    ('oversize', 'harness_image_invalid'),
+    ('disconnect', 'harness_connection_lost'),
     ('timeout', 'harness_timeout'),
 ])
 def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, failure):
@@ -97,9 +116,18 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
     root.mkdir()
     png = image_bytes()
     result = {'result': b64encode(png).decode()}
-    if result_source == 'saved-jpeg':
+    expected, suffix, frames = png, 'png', 1
+    if result_source in ('webp', 'animated'):
+        output = BytesIO()
+        frames = 2 if result_source == 'animated' else 1
+        Image.new('RGB', (4, 3), 'blue').save(output, 'WEBP', save_all=frames == 2,
+            append_images=[Image.new('RGB', (4, 3), 'red')], duration=100)
+        expected, suffix = output.getvalue(), 'webp'
+        result = {'result': b64encode(expected).decode()}
+    elif result_source == 'saved-jpeg':
         path = root / 'result.jpg'
         path.write_bytes(image_bytes('JPEG'))
+        expected, suffix = path.read_bytes(), 'jpg'
         result = {'savedPath': str(path)}
     elif result_source == 'malformed':
         result = {'result': '%%%'}
@@ -132,13 +160,16 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
         with pytest.raises(GenerationError) as issue:
             asyncio.run(harness.generate(CONFIG, parts))
         assert issue.value.details.providerCode == failure
+        assert 'private account' not in str(issue.value)
+        if result_source in ('disconnect', 'timeout'):
+            assert issue.value.details.category == 'submission_unknown' and issue.value.details.providerStatus is None
+        if result_source in ('unauthorized', 'usageLimitExceeded'):
+            assert issue.value.details.category == ('quota' if result_source == 'usageLimitExceeded' else 'authentication')
     else:
         artifact = asyncio.run(harness.generate(CONFIG, parts))
-        assert artifact.suffix == 'png'
+        assert artifact.suffix == suffix and artifact.data == expected
         with Image.open(BytesIO(artifact.data)) as image:
-            assert image.format == 'PNG' and image.size == (4, 3)
-        if result_source == 'base64':
-            assert artifact.data == png
+            assert getattr(image, 'n_frames', 1) == frames and image.size == (4, 3)
     assert trace.is_file()
     assert not Path(trace.read_text()).exists()
 
@@ -164,3 +195,19 @@ def test_saved_image_limits_and_root(tmp_path, monkeypatch):
     large.write_bytes(image_bytes())
     monkeypatch.setattr(harness, 'IMAGE_LIMIT', large.stat().st_size - 1)
     assert harness._image_bytes({'status': 'completed', 'savedPath': str(large)}, root) is None
+
+
+@pytest.mark.parametrize(('engine', 'event', 'category'), [
+    ('claude', {'type': 'assistant', 'error': 'authentication_failed'}, 'authentication'),
+    ('codex', {'type': 'turn.failed', 'error': {'codexErrorInfo': 'usageLimitExceeded'}}, 'quota'),
+    ('codex', {'type': 'turn.failed', 'error': {'codexErrorInfo': 'unauthorized'}}, 'authentication'),
+])
+def test_text_turn_uses_structured_cli_error_without_leaking_output(tmp_path, monkeypatch, engine, event, category):
+    script = tmp_path / 'text_cli.py'
+    payload = json.dumps({**event, 'message': 'private CLI output'})
+    script.write_text(f"import sys\nsys.stdin.read()\nprint({payload!r})\nsys.exit(1)\n")
+    monkeypatch.setattr(harness.prompt_rewrite, 'cli_args', lambda runtime: [sys.executable, str(script)])
+    with pytest.raises(GenerationError) as issue:
+        asyncio.run(harness.generate({**CONFIG, 'kind': 'agent', 'url': f'harness://{engine}'}, 'Short script'))
+    assert issue.value.details.category == category
+    assert 'private CLI output' not in str(issue.value)

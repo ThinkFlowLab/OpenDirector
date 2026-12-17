@@ -348,9 +348,10 @@ class ToolGateway:
                     self.execution_directory, **({'runtime_model': self.run.runtime_model, 'thinking': self.run.thinking}
                         if name == 'prompt_optimize' else {}),
                     **({'stop_event': self.stop_event} if name in {'motion_inspect', 'motion_render'} else {}),
-                    **({'preferred_image_model': self.model_selections['image']}
+                    **({'preferred_image_model': self.model_selections.get('image'),
+                        'initial_image_models': self.run.initial_image_models}
                        if name == 'execute_command' and arguments.get('type') == 'generation.submit'
-                       and self.model_selections.get('image') else {}),
+                       and (self.model_selections.get('image') or self.run.initial_image_models) else {}),
                     **({'motion_inspect_session': self.motion_inspect_session} if name == 'motion_inspect' else {}))
                 if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):
                     receipt = value.get('receipt') if name == 'timeline_package_import' else value

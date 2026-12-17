@@ -24,6 +24,7 @@ class RunContext:
     messages: list[dict[str, JsonValue]]
     selected_skills: list[str]
     model_selections: dict[str, str | None] = field(default_factory=dict)
+    initial_image_models: dict[str, str] = field(default_factory=dict)
     turn_references: tuple[TurnReference, ...] = ()
     earlier_references: tuple[TurnReference, ...] = ()
     conversation_id: UUID | None = None

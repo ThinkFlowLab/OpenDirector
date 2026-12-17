@@ -125,6 +125,12 @@ export function generationFailureMessage(
   if (capability) return capability;
   if (failure.providerCode === "voice_not_found")
     return t("errors.generationFailure.voiceNotFound");
+  if (failure.providerCode === "harness_authentication")
+    return t("models.harness.loginExpired");
+  if (failure.providerCode === "harness_image_invalid")
+    return t("models.harness.invalidImage");
+  if (failure.providerCode === "harness_image_missing")
+    return t("models.harness.noImage");
   if (failure.providerCode === "harness_settings_changed")
     return t("models.harness.dispatchReverify");
   const exact = BY_MESSAGE[failure.message];
