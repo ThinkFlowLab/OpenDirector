@@ -669,14 +669,14 @@ def test_canvas_source_media_supports_byte_ranges(client, store):
 
 
 class _BoundedReadStream:
-    """Expose file-descriptor access while rejecting whole-source memory reads."""
-
     def __init__(self, inner):
         self._inner = inner
+        self.read_sizes = []
 
     def read(self, size=-1):
         if size is None or size < 0:
             raise AssertionError('thumbnail rendering must not read the whole source into memory')
+        self.read_sizes.append(size)
         return self._inner.read(size)
 
     def __getattr__(self, name):
@@ -725,6 +725,70 @@ def test_canvas_source_video_thumbnail_renders_from_bounded_file_input(client, s
     assert preview.status_code == 200, preview.text
     assert preview.headers['content-type'] == 'image/jpeg'
     assert preview.content[:3] == b'ÿØÿ'
+    projects.heartbeat(session, owner)
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='requires local FFmpeg')
+def test_canvas_source_thumbnail_falls_back_to_bounded_temp_copy(client, store, monkeypatch):
+    import subprocess as subprocess_module
+    import tempfile
+    from types import SimpleNamespace
+    from opendirector.media import thumbnails
+
+    real_run = subprocess_module.run
+    calls = []
+
+    def run_fd_failure(command, *args, **kwargs):
+        calls.append(list(command))
+        if 'fd:' in command:
+            return subprocess_module.CompletedProcess(command, 1, b'', b'fd unavailable')
+        return real_run(command, *args, **kwargs)
+
+    created = []
+    real_tempdir = tempfile.TemporaryDirectory
+
+    class TrackedTempDir:
+        def __init__(self, *args, **kwargs):
+            self._inner = real_tempdir(*args, **kwargs)
+
+        def __enter__(self):
+            path = self._inner.__enter__()
+            created.append(path)
+            return path
+
+        def __exit__(self, *exc):
+            return self._inner.__exit__(*exc)
+
+    monkeypatch.setattr(thumbnails, 'os', SimpleNamespace(
+        name='nt', fstat=lambda fd: SimpleNamespace(st_size=16 * 1024 * 1024 + 1)))
+    monkeypatch.setattr(thumbnails, 'subprocess', SimpleNamespace(
+        run=run_fd_failure, SubprocessError=subprocess_module.SubprocessError))
+    monkeypatch.setattr(thumbnails, 'tempfile', SimpleNamespace(TemporaryDirectory=TrackedTempDir))
+
+    streams = []
+    original_open = CanvasSources.open_media
+
+    def wrapped(self, *args, **kwargs):
+        stream, asset, value = original_open(self, *args, **kwargs)
+        bounded = _BoundedReadStream(stream)
+        streams.append(bounded)
+        return bounded, asset, value
+
+    monkeypatch.setattr(CanvasSources, 'open_media', wrapped)
+    payload = png('red', (1600, 1200))
+    owner, session, node_id, projects, _ = canvas_source(store, payload=payload)
+    revision = CanvasSources(projects).list(owner)[0]['revision']
+    url = f'/api/library/canvases/{owner}/nodes/{node_id}/media/main'
+
+    preview = client.get(url, params=dict(revision=revision, size='thumb'))
+    assert preview.status_code == 200, preview.text
+    assert preview.headers['content-type'] == 'image/jpeg'
+    assert preview.content[:3] == b'ÿØÿ'
+    assert any('fd:' in command for command in calls)
+    assert any('file' in command for command in calls)
+    assert streams and streams[-1].read_sizes
+    assert all(0 < size <= 1024 * 1024 for size in streams[-1].read_sizes)
+    assert created and all(not Path(path).exists() for path in created)
     projects.heartbeat(session, owner)
 
 

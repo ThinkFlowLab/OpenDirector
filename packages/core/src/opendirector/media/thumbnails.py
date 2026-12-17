@@ -22,9 +22,6 @@ _CAPACITY = 256
 _CACHE: "OrderedDict[str, bytes]" = OrderedDict()
 
 
-SOURCE_COPY_LIMIT = 16 * 1024 * 1024
-
-
 def preview(key: str, data: bytes, kind: str) -> bytes | None:
     """A JPEG preview for image or video bytes, or None when FFmpeg cannot render one.
 
@@ -122,7 +119,6 @@ def _render_stream(stream, kind: str, mime_type: str | None) -> bytes | None:
             target = Path(folder) / 'preview.jpg'
             command = ['ffmpeg', '-nostdin', '-v', 'error', '-y']
             if kind == 'video':
-                # Seeking before the input keeps this fast; a first frame is often black.
                 command += ['-ss', '0.3']
             output = ['-vf', f'scale={WIDTH}:-2', '-frames:v', '1',
                       '-c:v', 'mjpeg', '-q:v', '5', '-pix_fmt', 'yuvj420p', str(target)]
@@ -137,18 +133,12 @@ def _render_stream(stream, kind: str, mime_type: str | None) -> bytes | None:
             else:
                 completed = render('fd', 'fd:', stdin=stream)
                 if completed.returncode != 0:
-                    if os.fstat(stream.fileno()).st_size > SOURCE_COPY_LIMIT:
-                        return None
                     stream.seek(0)
                     with tempfile.TemporaryDirectory(prefix='opendirector-preview-source-') as folder:
                         source = Path(folder) / 'source'
                         with source.open('wb') as destination:
-                            remaining = SOURCE_COPY_LIMIT
-                            while chunk := stream.read(min(1024 * 1024, remaining + 1)):
-                                if len(chunk) > remaining:
-                                    return None
+                            while chunk := stream.read(1024 * 1024):
                                 destination.write(chunk)
-                                remaining -= len(chunk)
                         render('file', str(source))
             return target.read_bytes() if target.is_file() else None
     except (OSError, ValueError, subprocess.SubprocessError):
