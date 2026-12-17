@@ -20,6 +20,17 @@ test("translates a stored failure code in the language shown now", () => {
   assert.notEqual(chinese, english);
 });
 
+test("translates the output limit failure code in the language shown now", () => {
+  const message = { error: "模型输出达到最大长度上限，未能生成回复，请调低思考程度或更换模型后重试。",
+    errorCode: "agent_output_limit" };
+  const chinese = inLocale("zh-CN", () => assistantFailureText(message, tNow));
+  const english = inLocale("en-US", () => assistantFailureText(message, tNow));
+  assert.equal(chinese, inLocale("zh-CN", () => tNow("assistant.failure.outputLimit")));
+  assert.equal(english, inLocale("en-US", () => tNow("assistant.failure.outputLimit")));
+  assert.match(chinese, /模型输出达到最大长度上限/);
+  assert.match(english, /output length limit/);
+});
+
 test("keeps the stored reason for a code the interface does not translate", () => {
   assert.equal(assistantFailureText({ error: "Agent 执行失败，请检查后端日志。", errorCode: "operation_rejected" }, tNow),
     "Agent 执行失败，请检查后端日志。");
