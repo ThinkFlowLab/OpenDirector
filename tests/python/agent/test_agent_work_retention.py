@@ -290,21 +290,50 @@ def test_prune_all_reclaims_runtime_only_projects(tmp_path):
 def test_prune_all_survives_non_object_session_json(tmp_path):
     projects = tmp_path / 'projects'
     runtime_root = tmp_path / '.opendirector' / 'agent-work'
-    for name in ('one', 'two'):
-        project_id = uuid4()
-        project = make_project(projects, name, project_id)
-        scope = runtime_root / str(project_id)
-        for index in range(22):
-            make_turn(project, scope, index)
-        for value in ('[]', 'null', '"text"'):
-            folder = project / 'agent-runs' / 'pi-sessions' / str(uuid4())
-            folder.mkdir(parents=True)
-            (folder / 'session.json').write_text(value, encoding='utf-8')
+    project_id = uuid4()
+    project = make_project(projects, 'broken', project_id)
+    scope = runtime_root / str(project_id)
+    turns = [make_turn(project, scope, index) for index in range(22)]
+    for value in ('[]', 'null', '"text"'):
+        folder = project / 'agent-runs' / 'pi-sessions' / str(uuid4())
+        folder.mkdir(parents=True)
+        (folder / 'session.json').write_text(value, encoding='utf-8')
+    healthy_id = uuid4()
+    healthy = make_project(projects, 'healthy', healthy_id)
+    healthy_scope = runtime_root / str(healthy_id)
+    for index in range(22):
+        make_turn(healthy, healthy_scope, index)
 
     summary = prune_all(projects, runtime_root, keep=20)
 
-    assert summary['projects'] == 2
-    assert summary['removedTurns'] == 4
+    assert summary['projects'] == 1
+    assert summary['removedTurns'] == 2
+    assert not (scope / 'prune-state.json').exists()
+    for turn in turns:
+        assert (scope / str(turn) / 'work').is_dir()
+    assert len([path for path in healthy_scope.iterdir() if path.is_dir()]) == 20
+    assert (healthy_scope / 'prune-state.json').is_file()
+
+
+def test_prune_skips_project_with_non_object_session_record(tmp_path):
+    project_id = uuid4()
+    project = make_project(tmp_path / 'projects', '工程', project_id)
+    runtime_root = tmp_path / '.opendirector' / 'agent-work'
+    scope = runtime_root / str(project_id)
+    turns = [make_turn(project, scope, index) for index in range(22)]
+    folder = project / 'agent-runs' / 'pi-sessions' / str(uuid4())
+    folder.mkdir(parents=True)
+    (folder / 'session.json').write_text('[]', encoding='utf-8')
+
+    stats = prune_work(project, scope, keep=20)
+
+    assert stats['skipped'] is True
+    assert stats['removedTurns'] == 0
+    assert not (scope / 'prune-state.json').exists()
+    for turn in turns:
+        assert (scope / str(turn) / 'work').is_dir()
+        assert (project / 'agent-runs' / f'{turn}.pi.jsonl').is_file()
+        assert (project / 'agent-runs' / 'timing' / f'{turn}.json').is_file()
 
 
 def test_prune_all_covers_every_project(tmp_path):

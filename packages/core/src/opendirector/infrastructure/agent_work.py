@@ -77,7 +77,7 @@ def _references(project: Path) -> set[UUID] | None:
             except ValueError:
                 return None
             if not isinstance(saved, dict):
-                continue
+                return None
             if turn := _turn_id(saved.get('workTurnId')):
                 turns.add(turn)
             directory = saved.get('directory')
