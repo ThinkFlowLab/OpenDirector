@@ -366,9 +366,14 @@ export function QuestionAnswerPanel({
           )}
         </div>
         {defaultText && (
-          <div className="cw-question-summary-answer" ref={defaultTextRef} tabIndex={-1}>
-            <span className="cw-question-answer-tag">{t("assistant.question.defaultAnswerTag")}</span>
-            <strong className="cw-question-answer-value">{defaultText}</strong>
+          <div className="cw-question-default-answer" ref={defaultTextRef} tabIndex={-1}>
+            <span className="cw-question-option-num is-active" aria-hidden="true">
+              <CanvasIcon name="check" size={14} />
+            </span>
+            <div className="cw-question-summary-answer">
+              <strong className="cw-question-option-label">{defaultText}</strong>
+              <span className="cw-question-answer-tag">{t("assistant.question.defaultAnswerTag")}</span>
+            </div>
           </div>
         )}
         {!onEditCustomInComposer && (

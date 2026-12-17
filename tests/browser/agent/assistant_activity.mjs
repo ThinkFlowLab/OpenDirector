@@ -103,6 +103,10 @@ try {
   await previous.click();
   const defaultText = page.getByText("Match the soundtrack", { exact: true });
   await defaultText.waitFor();
+  const left = (locator) => locator.evaluate((element) => element.getBoundingClientRect().left);
+  assert.equal(await left(defaultText), await left(option("duration1").locator(".cw-question-option-label")));
+  assert.equal(await left(page.locator(".cw-question-default-answer .cw-question-option-num")),
+    await left(option("duration1").locator(".cw-question-option-num")));
   assert.equal(await page.locator(".cw-question-option-item.is-highlighted").count(), 0);
   await page.keyboard.press("ArrowUp");
   assert.equal(await focusedOption(), "duration3");
