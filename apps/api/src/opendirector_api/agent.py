@@ -637,7 +637,9 @@ class Conversations:
                 logger.warning('agent.memory.journal_delete.skipped project_id=%s reason=invalid_store',
                                project_id)
         locked = store is not None and store.exists()
-        with store.lock if locked else nullcontext():
+        with agent_memory.memory_lock(
+            store, guard=lambda: self._project_guard(project_id, directory),
+        ) if locked else nullcontext():
             with self._conv_scope(project_id) as (current_directory, _):
                 if current_directory != directory:
                     raise ProjectError('工程目录已变更，请刷新后重试。', 409, code='storage_busy')
@@ -659,12 +661,21 @@ class Conversations:
             pending = index.cleanup()
             pending.extend(self._cleanup_sessions(index.root.parent, set(index.data['deletingIds'])))
         if store is not None and not locked and store.exists():
-            with store.lock:
-                try:
-                    agent_memory.remove_conversation_memory(store, cid)
-                except Exception:
-                    logger.exception('agent.memory.journal_delete.failed project_id=%s conversation_id=%s',
-                                     project_id, cid)
+            try:
+                with agent_memory.memory_lock(
+                    store, guard=lambda: self._project_guard(project_id, directory),
+                ):
+                    try:
+                        agent_memory.remove_conversation_memory(store, cid)
+                    except Exception:
+                        logger.exception('agent.memory.journal_delete.failed project_id=%s conversation_id=%s',
+                                         project_id, cid)
+            except ProjectError as error:
+                logger.warning('agent.memory.journal_delete.skipped project_id=%s conversation_id=%s error=%s',
+                               project_id, cid, error)
+            except Exception:
+                logger.exception('agent.memory.journal_delete.failed project_id=%s conversation_id=%s',
+                                 project_id, cid)
         return {**index.listing(), 'cleanupPending': pending}
 
     def rename(self, project_id: UUID, conversation_id: UUID, title: str | None, session: str) -> dict:
@@ -1323,7 +1334,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             if memory_prefix:
                 context[-1]['content'] = memory_prefix + agent_memory.MEMORY_SEPARATOR + (context[-1].get('content') or '')
                 memory_injected_version = memory_version_candidate
-            if memory_event:
+            if memory_event and memory_prefix:
                 schedule_memory_event(project_id, memory_event)
             run = RunContext(runtime=message['runtime'], project_id=project_id, turn_id=turn_id,
                 session=run_session, directory=plan['directory'], runtime_root=projects.local.state_dir / 'agent-work',

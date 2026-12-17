@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
 
@@ -165,7 +166,17 @@ def memory_routes(projects):
         store = MemoryStore(path)
         if not store.exists():
             raise ProjectError('记忆记录不存在。', 404, code='missing_object')
-        with store.lock:
+
+        @contextmanager
+        def guard():
+            with projects.local.transaction() as db:
+                projects._recover()
+                current, _ = projects._find(db, project_id)
+                if current != path:
+                    raise ProjectError('工程目录已变更，请刷新后重试。', 409, code='storage_busy')
+                yield
+
+        with agent_memory.memory_lock(store, guard=guard):
             with projects.local.transaction() as db:
                 projects._recover()
                 current, _ = projects._find(db, project_id)

@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
+import shutil
 import time
 from uuid import UUID, uuid4
 
@@ -10,6 +11,7 @@ from opendirector.agent import memory as agent_memory
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.memory import MemoryEvidence, MemoryRecord, MemoryScope, MemoryState
 from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure import recycle
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.memory_store import MemoryStore
@@ -369,6 +371,40 @@ def test_transition_waits_for_memory_lock_without_holding_catalog_lock(api):
     pool.shutdown()
     assert result.status_code == 200, result.text
     assert result.json()['status'] == 'tombstone'
+
+
+def test_transition_does_not_recreate_a_trashed_project(api, monkeypatch):
+    client, _, project, pid, project_dir, session = api
+    store = MemoryStore(project_dir)
+    record = build_record(pid, 1, kind='fact', text='pending delete')
+    store.append_record(record)
+    monkeypatch.setattr(recycle, 'recyclable', lambda path: False)
+    monkeypatch.setattr(recycle, 'remove', lambda path, *, recoverable: shutil.rmtree(path))
+    store.lock.acquire(timeout=0)
+    pool = ThreadPoolExecutor()
+    try:
+        pending = pool.submit(client.delete, project + f'/memory/{record.id}')
+        time.sleep(0.2)
+        assert not pending.done()
+        assert client.delete('/api/creation/sessions/' + session).status_code == 200
+        revision = client.get(project).json()['project']['revision']
+        trashed = client.post(project + '/commands', json={
+            'type': 'project.trash',
+            'commandId': str(uuid4()),
+            'projectId': str(pid),
+            'payload': {},
+            'expectedVersions': [{'objectType': 'project', 'id': str(pid), 'revision': revision}],
+        })
+        assert trashed.status_code == 200, trashed.text
+        assert trashed.json()['status'] != 'rejected', trashed.text
+        assert not project_dir.exists()
+    finally:
+        store.lock.release()
+    result = pending.result(timeout=10)
+    pool.shutdown()
+    assert result.status_code in {404, 409}
+    time.sleep(0.2)
+    assert not project_dir.exists()
 
 
 def test_records_do_not_leak_between_projects(api):

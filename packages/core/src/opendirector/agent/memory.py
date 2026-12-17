@@ -55,7 +55,7 @@ KIND_PRIORITY = {
 SECTION_FOR_KIND = {
     'constraint': 'rules',
     'preference': 'rules',
-    'correction': 'rules',
+    'correction': 'observations',
     'observation': 'observations',
     'fact': 'observations',
     'decision': 'decisions',

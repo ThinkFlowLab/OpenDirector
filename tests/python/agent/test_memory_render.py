@@ -71,6 +71,23 @@ def test_render_envelope_orders_sections_and_excludes_inactive_records():
     assert render_envelope(records, references) == rendered
 
 
+def test_render_envelope_places_correction_in_observations_section():
+    records = [
+        record(1, kind='preference', text='prefer image model'),
+        record(2, kind='correction', text='correction note'),
+        record(3, kind='fact', text='observation'),
+        record(4, kind='decision', text='decision text'),
+    ]
+    rendered = render_envelope(records)
+    assert rendered.sections == ('rules', 'observations', 'decisions')
+    lines = rendered.text.splitlines()
+    correction = lines.index('- [correction] correction note')
+    observations = lines.index('[observations]')
+    decisions = lines.index('[decisions]')
+    assert observations < correction < decisions
+    assert lines.index('[rules]') < correction
+
+
 def test_render_envelope_soft_and_hard_byte_bounds():
     many = [
         record(index, kind='constraint', text=f'rule {index} ' + 'x' * 80,

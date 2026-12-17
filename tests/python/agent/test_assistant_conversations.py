@@ -2331,6 +2331,73 @@ def test_memory_auto_does_not_schedule_injected_event_when_context_budget_fails(
                 if event.get('type') == 'auto_envelope' and event.get('turnId') == turn_id]
 
 
+def test_memory_auto_does_not_schedule_envelope_event_when_prefix_is_empty(
+        assistant, monkeypatch, tmp_path):
+    client, _, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = _memory_project(client, f'Memory Auto Empty {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, _ = _memory_directory(tmp_path, root)
+    _memory_store(directory).ensure()
+    cid = client.get(path).json()['conversationId']
+    recorded = []
+    arrived = threading.Event()
+
+    def record(self, project_id, event):
+        recorded.append(event)
+        arrived.set()
+
+    monkeypatch.setattr(agent.Conversations, 'record_memory_event', record)
+    turn_id = str(uuid4())
+    response = _memory_turn(client, path, cid, 'empty memory turn', turn_id=turn_id)
+    reply = frames(response)[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'complete'
+    assert '<memory' not in contexts[-1][-1]['content']
+    arrived.wait(0.5)
+    assert not [event for event in recorded
+                if event.get('type') == 'auto_envelope' and event.get('turnId') == turn_id]
+
+
+def test_memory_conversation_delete_does_not_recreate_a_trashed_project(
+        assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Delete Trash {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    _seed_preference(directory, pid)
+    store = _memory_store(directory)
+    monkeypatch.setattr(recycle, 'recyclable', lambda path: False)
+    monkeypatch.setattr(recycle, 'remove', lambda path, *, recoverable: shutil.rmtree(path))
+    store.lock.acquire(timeout=0)
+    pool = ThreadPoolExecutor()
+    try:
+        pending = pool.submit(client.delete, path + f'/conversations/{cid}')
+        time.sleep(0.2)
+        assert not pending.done()
+        session = client.headers['X-OpenDirector-Session']
+        assert client.delete('/api/creation/sessions/' + session).status_code == 200
+        revision = client.get(root).json()['project']['revision']
+        trashed = client.post(root + '/commands', json={
+            'type': 'project.trash',
+            'commandId': str(uuid4()),
+            'projectId': str(pid),
+            'payload': {},
+            'expectedVersions': [{'objectType': 'project', 'id': str(pid), 'revision': revision}],
+        })
+        assert trashed.status_code == 200, trashed.text
+        assert trashed.json()['status'] != 'rejected', trashed.text
+        assert not directory.exists()
+    finally:
+        store.lock.release()
+    result = pending.result(timeout=10)
+    pool.shutdown()
+    assert result.status_code in {404, 409}
+    time.sleep(0.2)
+    assert not directory.exists()
+
+
 def test_memory_config_change_downgrades_active_record_on_next_extraction(assistant, monkeypatch, tmp_path):
     client, _, contexts = assistant
     monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
