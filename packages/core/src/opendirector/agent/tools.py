@@ -1168,9 +1168,10 @@ class AgentTools:
         if command.type == 'creation.batch' and any(operation.type not in COMMANDS for operation in command.payload.operations):
             raise ProjectError('批量命令包含未开放的 Agent 操作。', 403)
         if command.type == 'generation.submit':
-            preferred_image_model = (initial_image_models or {}).get(str(command.payload.specId), preferred_image_model)
+            initial = (initial_image_models or {}).get(str(command.payload.specId))
+            allowed = tuple(model for model in (initial, preferred_image_model) if model)
             receipt = await self.generation.execute(command, session=session, source='agent', agent_origin=(turn_id, call_id),
-                **({'preferred_image_model': preferred_image_model} if preferred_image_model else {}))
+                **({'allowed_image_models': allowed} if allowed else {}))
         elif command.type in {'job.cancel', 'job.recover', 'pipeline.start', 'pipeline.pause',
                               'pipeline.resume', 'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             receipt = await self.generation.execute(command, session=session, source='agent')

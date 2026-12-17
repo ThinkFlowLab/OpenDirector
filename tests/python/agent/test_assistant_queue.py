@@ -46,7 +46,16 @@ async def empty_skills(*args):
 
 
 @pytest.fixture
-def assistant(tmp_path, monkeypatch):
+def assistant(assistant_with_saved_models, monkeypatch):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+    config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
+              'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
+    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, **kwargs: dict(config))
+    return assistant_with_saved_models
+
+
+@pytest.fixture
+def assistant_with_saved_models(tmp_path, monkeypatch):
     """A project whose first turn blocks until the test lets it finish."""
     contexts = []
     gate = {'started': threading.Event(), 'release': threading.Event(), 'earlier': []}
@@ -63,10 +72,6 @@ def assistant(tmp_path, monkeypatch):
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
     monkeypatch.setattr(agent, 'runtime_available', lambda _: True)
     monkeypatch.setattr(agent, 'skills', empty_skills)
-    from opendirector.infrastructure.model_configs import ModelConfigs
-    config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
-              'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
-    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, **kwargs: dict(config))
     with TestClient(create_app(LocalProjects(tmp_path)), headers={
         'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
         pid = str(uuid4())
@@ -118,12 +123,32 @@ def gated(tmp_path, monkeypatch):
                 waiting.set()
 
 
+@pytest.mark.parametrize('endpoint', ['turns', 'messages'])
+def test_builtin_chat_rejects_harness_text_source_before_accepting(assistant_with_saved_models, tmp_path, endpoint):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    client, path, contexts, gate = assistant_with_saved_models
+    configs = ModelConfigs(tmp_path)
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+    source = configs.harness_sources()[0]['id']
+    before = client.get(path).json()
+    gate['release'].set()
+    response = client.post(f'{path}/{endpoint}', json={
+        'id': str(uuid4()), 'conversationId': before['conversationId'], 'runtime': 'default',
+        'text': 'First', 'modelId': source, 'modelSelections': {'agent': source},
+    })
+    assert response.status_code == 409, response.text
+    assert not contexts and client.get(path).json()['messages'] == before['messages']
+
+
 @pytest.mark.parametrize('damage_before', ['send', 'queued_reply'])
-def test_regular_model_turns_survive_unreadable_harness_settings(assistant, tmp_path, damage_before):
+def test_regular_model_turns_survive_unreadable_harness_settings(assistant_with_saved_models, tmp_path, damage_before):
     from opendirector.domain.creation.harness_sources import harness_config
     from opendirector.infrastructure.model_configs import ModelConfigs
 
-    client, path, contexts, gate = assistant
+    client, path, contexts, gate = assistant_with_saved_models
     configs = ModelConfigs(tmp_path)
     standard = configs.save('agent', 'http://models.test/v1', 'ordinary-text', '', auth_mode='none')
     harness_id = harness_config('codex', 'image')['id']

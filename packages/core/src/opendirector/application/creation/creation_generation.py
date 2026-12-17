@@ -859,7 +859,7 @@ class CreationGeneration(GenerationRuntime):
                    originItemId=payload.originItemId, previousJobId=payload.previousJobId,
                    **({'agentRunId': agent_origin[0], 'agentCallId': agent_origin[1]} if agent_origin else {}))
 
-    def prepare(self, command, *, session=None, source='ui', agent_origin=None, preferred_image_model=None):
+    def prepare(self, command, *, session=None, source='ui', agent_origin=None, allowed_image_models=()):
         replay = self.projects.replay(command)
         if replay is not None:
             return replay
@@ -868,9 +868,9 @@ class CreationGeneration(GenerationRuntime):
         # again under commit so a slow/offline provider cannot freeze editing.
         initial = self.projects.snapshot(command.projectId)
         voice_spec = next((spec for spec in initial.generationSpecs if spec.id == command.payload.specId), None)
-        if (preferred_image_model and voice_spec is not None and voice_spec.kind == 'image'
-                and str(voice_spec.modelConfigId) != preferred_image_model
-                and harness_config_id('codex', 'image') in (preferred_image_model, str(voice_spec.modelConfigId))):
+        if (allowed_image_models and voice_spec is not None and voice_spec.kind == 'image'
+                and str(voice_spec.modelConfigId) not in allowed_image_models
+                and harness_config_id('codex', 'image') in (*allowed_image_models, str(voice_spec.modelConfigId))):
             raise ProjectError('图片来源与已有节点或助手选择不一致。请先确认生图来源，再重新提交。', 409,
                                code='harness_image_selection_changed')
         capability_identity = None
@@ -960,7 +960,7 @@ class CreationGeneration(GenerationRuntime):
             return ProjectSnapshot.model_validate(data)
         return self.projects.commit(command, accept, session=session, source=source)
 
-    async def execute(self, command, *, session=None, source='ui', agent_origin=None, preferred_image_model=None):
+    async def execute(self, command, *, session=None, source='ui', agent_origin=None, allowed_image_models=()):
         if command.type in {'pipeline.start', 'pipeline.pause', 'pipeline.resume',
                             'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             executor = getattr(self, 'pipelines', None)
@@ -989,7 +989,7 @@ class CreationGeneration(GenerationRuntime):
         if command.type == 'generation.submit':
             pending = asyncio.create_task(retry_storage_lock(
                 self.prepare, command, session=session, source=source, agent_origin=agent_origin,
-                **({'preferred_image_model': preferred_image_model} if preferred_image_model else {})))
+                **({'allowed_image_models': allowed_image_models} if allowed_image_models else {})))
             async def finish():
                 try:
                     receipt = await pending

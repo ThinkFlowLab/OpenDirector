@@ -893,7 +893,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         if config is None or prepared is None:
             return None
         def check() -> None:
-            current = configs.resolve(str(plan.get('config_id')), 'agent')
+            current = configs.agent(str(plan.get('config_id')))
             generation.availability.require(current, _assistant_request(current, plan.get('thinking') or 'auto'), prepared)
         return check
 
@@ -912,11 +912,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             raise ProjectError(f'{spec.label} 不支持技能，请移除技能后发送。', 409)
         if value.runtime == 'jiuwenswarm' and value.thinking != 'auto':
             raise ProjectError('JiuwenSwarm 当前使用原生默认推理强度。', 409)
-        config = await asyncio.to_thread(configs.resolve, str(value.modelId), 'agent') if spec.modelSource == 'settings' else None
+        config = await asyncio.to_thread(configs.agent, str(value.modelId)) if spec.modelSource == 'settings' else None
         prepared = None
         if config is not None:
             prepared = await asyncio.to_thread(generation.availability.prepare, config)
-            current = await asyncio.to_thread(configs.resolve, str(value.modelId), 'agent')
+            current = await asyncio.to_thread(configs.agent, str(value.modelId))
             generation.availability.require(current, _assistant_request(current, value.thinking), prepared)
             config = current
         available = await skills(projects.local.repository, directory) if spec.supportsSkills else []
@@ -961,7 +961,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         config = None
         if spec.modelSource == 'settings' and message.get('modelConfigId'):
             try:
-                config = await asyncio.to_thread(configs.resolve, message['modelConfigId'], 'agent')
+                config = await asyncio.to_thread(configs.agent, message['modelConfigId'])
             except Exception:
                 logger.warning('agent.queue.model_missing project_id=%s message_id=%s',
                                project_id, message.get('id'))

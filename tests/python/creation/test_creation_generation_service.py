@@ -802,6 +802,73 @@ async def test_automatic_image_choice_yields_to_a_codex_request(project, monkeyp
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('to_codex, automatic', [(True, False), (False, False), (True, True), (False, True)])
+async def test_existing_image_node_switch_in_one_turn(project, tmp_path, monkeypatch, to_codex, automatic):
+    from opendirector.agent import harness_generation
+    from opendirector.agent.context import RunContext
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+
+    def version(kind, obj):
+        return dict(objectType=kind, id=str(obj.id), revision=obj.revision)
+
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    configs.save_harness_capabilities('codex', ['image'])
+    _, revision = configs.harness_for_verification('codex', 'image')
+    configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF)
+    codex = configs.harness_sources()[0]
+    api = configs.save('image', 'http://127.0.0.1:9/v1', 'configured-image', '',
+                       connection_type='self_hosted', protocol='openai', auth_mode='none', capability_auto_check=False)
+    initial, chosen = (api, codex) if to_codex else (codex, api)
+    target, spec = configure(project, initial, kind='image')
+    output = BytesIO()
+    Image.new('RGB', (32, 32)).save(output, 'PNG')
+    calls = []
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+
+    async def generate(source, prompt, **kwargs):
+        calls.append(source['id'])
+        return GeneratedArtifact('png', output.getvalue())
+
+    class ImageProvider(Provider):
+        async def generate(self, config, task, submitted):
+            calls.append(config['id'])
+            return 'png', output.getvalue()
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    runner = CreationGeneration(store, configs, ImageProvider())
+    run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session, directory=tmp_path,
+        config=None, messages=[], selected_skills=[], model_selections={'image': chosen['id']},
+        initial_image_models={str(spec.id): initial['id']}, automatic_image_selection=automatic)
+    gateway = ToolGateway(AgentTools(store, runner, configs), run)
+    try:
+        changed = spec.model_copy(update={'modelConfigId': UUID(chosen['id'])})
+        update = await gateway.call('switch', 'execute_command', dict(type='generationSpec.update',
+            expectedVersions=[version('generation_spec', spec)], payload=dict(spec=changed.model_dump(mode='json'))))
+        assert not update.error, update.value
+        snapshot = store.snapshot(pid)
+        target, spec = snapshot.canvasItems[-1], snapshot.generationSpecs[-1]
+        response = await gateway.call('submit', 'execute_command', dict(type='generation.submit',
+            expectedVersions=[version('canvas_item', target), version('generation_spec', spec)],
+            payload=dict(specId=str(spec.id), originItemId=str(target.id), expectedSpecRevision=spec.revision)))
+        if automatic:
+            assert response.value['code'] == 'harness_image_selection_changed'
+            assert not calls and not store.snapshot(pid).jobs
+        else:
+            assert response.value.get('status') == 'accepted', response.value
+            await asyncio.gather(*(job.future for job in runner.jobs.values()))
+            job, = store.snapshot(pid).jobs
+            assert job.status == 'succeeded' and job.adopted and calls == [chosen['id']]
+    finally:
+        await gateway.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('existing', [False, True])
 async def test_assistant_cannot_replace_a_selected_codex_image_source(project, tmp_path, existing):
     from opendirector.agent.context import RunContext
