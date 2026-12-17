@@ -746,8 +746,6 @@ try {
   const review = panel.getByRole("button", { name: "审稿", exact: true });
   await review.waitFor();
   await editor.click();
-  // The click confirms staged references asynchronously; typing before the
-  // editor is editable and focused again would be silently discarded.
   await panel.locator("[data-pending-references]").waitFor({ state: "hidden" });
   await until(
     () => editor.evaluate((element) =>
