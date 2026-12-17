@@ -1065,6 +1065,7 @@ def test_assistant_turn_stores_the_opencode_output_limit_in_the_requested_langua
                                          'tokens': {'output': 0, 'reasoning': 8192}}}))
     monkeypatch.setattr(native, 'command', lambda *args, **kwargs:
         ([sys.executable, str(script), '--'], dict(os.environ)))
+    monkeypatch.setattr(native, 'executable', lambda _: sys.executable)
     async def no_skills(*args):
         return []
     monkeypatch.setattr('opendirector_api.agent.skills', no_skills)
