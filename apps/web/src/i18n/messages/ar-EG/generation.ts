@@ -463,6 +463,7 @@ export const generation = {
   "generation.mode.edit": "تحرير الفيديو",
   "generation.mode.extend": "تمديد الفيديو",
   "generation.duration.autoVideo": "مدة تلقائية",
+  "generation.happywanHdr": "النطاق الديناميكي العالي (HDR)",
   "generation.videoOutputFormat": "صيغة الفيديو",
   "generation.returnLastFrame": "حفظ الإطار الأخير",
   "generation.extendOutput":

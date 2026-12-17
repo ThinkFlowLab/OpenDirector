@@ -307,18 +307,27 @@ export const models = {
   "models.protocolOption.score": "واجهة تدوين vLLM-Omni (SheetSage2)",
   "models.protocolOption.happywanVideo":
     "واجهة فيديو Alibaba Cloud Model Studio",
-  "models.service.bailianWorkspaceId": "معرّف مساحة العمل",
+  "models.service.bailianGetKey": "الحصول على مفتاح Model Studio API ‏({region})",
+  "models.service.bailianBaseUrl": "عنوان الأساس (Base URL)",
+  "models.service.bailianGetConnection":
+    "الحصول على عنوان أساس Model Studio ومفتاح API ‏({region})",
   "models.service.bailianWorkspaceNote":
-    "انسخ معرّف مساحة العمل من وحدة تحكم Model Studio واستخدم مفتاح API من المنطقة نفسها.",
+    "انسخ عنوان الأساس بنظام الدفع حسب الاستخدام ومفتاح API من مساحة عمل Model Studio نفسها.",
+  "models.service.bailianWorkspaceDetected":
+    "مساحة العمل المكتشفة {id} · {region}",
   "models.service.bailianWorkspaceRequired":
-    "أدخل معرّف مساحة عمل يبدأ بـ llm- أو ws-.",
-  "models.service.bailianRegion": "المنطقة",
+    "الصق عنوان الأساس بصيغة HTTPS لمساحة عمل Model Studio الخاصة بك. يجب أن ينتهي النطاق بـ .maas.aliyuncs.com.",
+  "models.service.bailianEndpoint": "عنوان الطلب",
   "models.service.bailianRegion.cn-beijing": "بكين",
   "models.service.bailianRegion.ap-southeast-1": "سنغافورة",
   "models.service.bailianRegion.ap-northeast-1": "طوكيو",
   "models.service.bailianRegion.eu-central-1": "فرانكفورت",
   "models.service.bailianRegion.us-east-1": "فرجينيا",
   "models.service.bailianRegion.cn-hongkong": "هونغ كونغ (الصين)",
+  "models.service.happywanDescription":
+    "القياسي · حتى 1080p، من 2 إلى 45 ثانية. نص، وإطارا البداية والنهاية، ومراجع متعددة الوسائط، وتحرير وتمديد",
+  "models.service.happywanPrimeDescription":
+    "Prime · حتى 4K مع HDR اختياري، من 2 إلى 45 ثانية. يشمل كل أوضاع القياسي",
   "models.service.happywanSummary":
     "نص وإطارات مفتاحية ومراجع متعددة الوسائط وتحرير فيديو وتمديده.",
   "models.service.happywanReferences":
