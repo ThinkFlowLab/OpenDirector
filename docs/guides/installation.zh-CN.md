@@ -2,6 +2,10 @@
 
 [English](installation.md) · [简体中文](installation.zh-CN.md) · [返回首页](../../README.zh-CN.md)
 
+## Docker（Linux x86-64）
+
+在安装了 Docker Engine 与 Compose v2 的 Linux x86-64 主机上，可以本地构建 OpenDirector 镜像，使用私有命名数据卷和仅宿主机回环端口运行，宿主机无需安装 Python、Node.js 或模型服务。首次启动、断网重启、健康检查、备份、升级、恢复、回退、诊断和 D1 边界见 [Docker 容器化部署](docker.zh-CN.md)。Docker 是可选方式，不改变普通安装的默认监听地址或数据根目录。
+
 <a name="macos-first-launch"></a>
 
 ## macOS 首次打开
@@ -170,6 +174,8 @@ Windows 示例使用 Python 3.12；如果安装了其他受支持版本，请将
 抽帧默认使用软件解码。通过源码或 wheel 安装时，在 Apple Silicon Mac 上可以用 `OPENDIRECTOR_HWACCEL=auto` 启动 `opendirector serve` 来试用硬件解码；不设置或设为 `off` 即恢复软件解码。目前仅适用于只含一条视频流、格式为有限范围 8-bit 4:2:0（`yuv420p`）H.264、且不带旋转等流附加数据的素材，且要求 `PATH` 中的 FFmpeg 在 `ffmpeg -hwaccels` 里列出 `videotoolbox`；其他平台、格式和构建仍走软件解码。在已验证的样片（B 帧、变帧率）中，FFmpeg 6.1 和 9.1 抽出的帧都与软件结果逐像素一致；带旋转的素材仍走软件解码。VideoToolbox 不可用时，由 FFmpeg 自身回退，操作照常完成；硬解报错或解码格式在中途变化时，在原时限内用软件重试一次并替换其结果。服务日志会记录 FFmpeg 路径和版本、请求的解码器、实际确认的后端（`videotoolbox`、`software` 或 `unknown`）以及回退原因。
 
 更新源码后重新运行 `python -m pip install -e .`，再启动服务。修改 Python 源码即时生效；修改前端时使用 `opendirector dev`，或重新安装以构建供 `serve` 使用的产物。开发检查见[验证指南](../development/validation.md)。
+
+Docker 部署的构建、升级、备份与回退步骤见 [Docker 容器化部署](docker.zh-CN.md)。
 
 ### 保存大尺寸生成视频
 

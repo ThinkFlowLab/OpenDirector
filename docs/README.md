@@ -28,6 +28,7 @@ This directory is the entry point for the repository's shared documentation. The
 | [Bilingual interface](development/i18n.md) | Language selection, message organization, and checks | Language policy, message structure, or checks change |
 | [H3 conditioning features](development/h3-conditioning-features.md) (中文) | Structure control, latent continuation, masked editing and keyframes for self-hosted H3 models, with measured results | The H3 request shapes or the vLLM-Omni capabilities they rely on change |
 | [Python installation and packaging](development/packaging.md) | Installation, platform wheel builds, and isolated verification | Packaging, resource paths, or build process changes |
+| [Docker deployment](guides/docker.md) ([中文](guides/docker.zh-CN.md)) | Linux x86-64 image build, Compose, data volume, health, backup, upgrade, restore, rollback and D1 limits | Container packaging, listener, data volume or deployment steps change |
 | [Character Replacement Workshop](guides/character-workshop.md) ([中文](guides/character-workshop.zh-CN.md)) | Video import, scene detection, person anchors, reference generation, candidates and backend export | Workshop capabilities or recovery semantics change |
 | [Business CLI](guides/cli.md) | Querying, editing, and generating through a terminal or Agent Shell | Commands, authorization, or receipt semantics change |
 | [DeepSeek Harness plugin](../plugins/deepseek-harness/README.md) | Installing the DSH bundle and editing an OpenDirector project from DSH | Plugin setup, tools, or creation workflows change |

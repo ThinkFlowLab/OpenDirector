@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+import errno
 import sqlite3
 from urllib.parse import urlparse
 from uuid import UUID
@@ -234,12 +235,16 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
 
     @app.exception_handler(OSError)
     async def disk_error(request, error):
-        chinese = "文件操作失败，请检查目录权限、磁盘空间及文件是否被占用；原有项目数据不会自动删除。"
+        full = error.errno in {errno.ENOSPC, getattr(errno, 'EDQUOT', errno.ENOSPC)}
+        chinese = ("磁盘空间不足，保存失败；原有项目数据不会自动删除。请清理空间后重试。"
+                   if full else "文件操作失败，请检查目录权限、磁盘空间及文件是否被占用；原有项目数据不会自动删除。")
+        code = "storage_disk_full" if full else "storage_unavailable"
         return JSONResponse(
             {
                 "detail": localized_error(
-                    request, chinese=chinese, status=503, code="storage_unavailable"
-                )
+                    request, chinese=chinese, status=503, code=code
+                ),
+                "code": code,
             },
             status_code=503,
         )

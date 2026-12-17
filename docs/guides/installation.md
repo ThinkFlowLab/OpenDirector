@@ -2,6 +2,10 @@
 
 [English](installation.md) · [简体中文](installation.zh-CN.md) · [Back to README](../../README.md)
 
+## Docker (Linux x86-64)
+
+On a Linux x86-64 host with Docker Engine and Compose v2, build the OpenDirector image locally and run it with a private named data volume and loopback-only port publishing. No Python, Node.js, or model service needs to be installed on the host. See [Docker deployment](docker.md) for first start, offline restart, health checks, backup, upgrade, restore, rollback, diagnostics, and D1 limits. Docker is optional and does not change the default listener or data root of ordinary installations.
+
 <a name="macos-first-launch"></a>
 
 ## First launch on macOS
@@ -171,6 +175,8 @@ Source and wheel installs use `~/.opendirector/` by default. Set `OPENDIRECTOR_R
 Frame extraction decodes video in software by default. For source and wheel installs on Apple Silicon Macs, you can try hardware decoding by starting `opendirector serve` with `OPENDIRECTOR_HWACCEL=auto`; unset it or set `off` to return to software. This currently applies to sources with a single H.264 video stream in limited-range 8-bit 4:2:0 (`yuv420p`) without rotation or other stream side data, when the FFmpeg on `PATH` lists `videotoolbox` in `ffmpeg -hwaccels`; other platforms, formats and builds keep software decoding. In the verified samples (B-frames, variable frame rate) with FFmpeg 6.1 and 9.1, extracted frames matched the software result pixel for pixel; rotated sources stay on software decoding. If VideoToolbox is unavailable, FFmpeg's own fallback keeps the operation working; if the hardware run reports errors or its decoded format changes mid-stream, a single software retry within the same time limit replaces its output. The server log records the FFmpeg path and version, the requested decoder and the backend actually confirmed (`videotoolbox`, `software` or `unknown`) with any fallback reason.
 
 After updating source, run `python -m pip install -e .` again before starting. Python source edits take effect directly. For web edits, use `opendirector dev` or reinstall to rebuild the application served by `serve`. See the [validation guide](../development/validation.md) for development checks.
+
+For build, upgrade, backup, restore, and rollback steps on a container deployment, see [Docker deployment](docker.md).
 
 ### Large generated videos
 

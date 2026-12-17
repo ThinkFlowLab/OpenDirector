@@ -33,6 +33,8 @@ sdist 包含重建所需的前端源码与 npm 锁文件，不携带当前机器
 
 Python 源码修改在 editable 安装中直接生效。修改前端后使用 `opendirector dev` 或重新运行 `pip install -e .` 更新生产产物。FFmpeg/ffprobe 仍为媒体功能的外部前置条件；用户自选外部 Harness 仍需单独安装并登录。
 
+Linux x86-64 容器镜像复用同一 wheel 构建流程（`OPENDIRECTOR_RELEASE_WHEEL=1`），运行阶段只安装已构建 wheel 和 FFmpeg/字体/Git 等系统依赖，容器启动不联网安装。见 [Docker 部署指南](../guides/docker.zh-CN.md)。
+
 ## 隔离验收
 
 分别使用全新虚拟环境安装 wheel 和 editable，执行：

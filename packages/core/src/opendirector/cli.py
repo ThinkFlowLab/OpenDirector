@@ -1404,6 +1404,9 @@ class LogLevel(str, Enum):
 
 PortOption = Annotated[int, typer.Option(min=1, max=65535, help="Local API port.")]
 WebPortOption = Annotated[int, typer.Option(min=1, max=65535, help="Vite development port.")]
+HostOption = Annotated[str, typer.Option("--host",
+    help="API listen address; defaults to loopback 127.0.0.1. Use 0.0.0.0 only inside a container with loopback-only port publishing. / "
+         "API 监听地址，默认仅回环 127.0.0.1；仅在仅发布回环端口的容器内使用 0.0.0.0。")]
 VideoGatewayOption = Annotated[Path | None, typer.Option(
     "--video-gateway", exists=True, dir_okay=False, readable=True,
     help="Video gateway configuration to start with the application; defaults to .opendirector/video-gateway.yaml in the "
@@ -1477,16 +1480,16 @@ def migration_run(yes: Annotated[bool, typer.Option('--yes', help='Confirm copyi
 
 @app.command("serve", help="Start the API and serve the built application.")
 def serve(port: PortOption = 8000, web_port: WebPortOption = 5173, log_level: LogLevel = LogLevel.info,
-          video_gateway: VideoGatewayOption = None):
+          video_gateway: VideoGatewayOption = None, host: HostOption = "127.0.0.1"):
     from opendirector.launcher import start
-    raise typer.Exit(start("serve", port, web_port, log_level.value, video_gateway))
+    raise typer.Exit(start("serve", port, web_port, log_level.value, video_gateway, host=host))
 
 
 @app.command("dev", help="Start the API and Vite development server.")
 def dev(port: PortOption = 8000, web_port: WebPortOption = 5173, log_level: LogLevel = LogLevel.info,
-        video_gateway: VideoGatewayOption = None):
+        video_gateway: VideoGatewayOption = None, host: HostOption = "127.0.0.1"):
     from opendirector.launcher import start
-    raise typer.Exit(start("dev", port, web_port, log_level.value, video_gateway))
+    raise typer.Exit(start("dev", port, web_port, log_level.value, video_gateway, host=host))
 
 
 def emit(value, *, compact=False):

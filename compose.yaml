@@ -1,0 +1,36 @@
+services:
+  opendirector:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${OPENDIRECTOR_IMAGE:-opendirector:local}
+    user: "10001:10001"
+    read_only: true
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:${OPENDIRECTOR_PORT:-8000}:${OPENDIRECTOR_PORT:-8000}"
+    environment:
+      OPENDIRECTOR_ROOT: /data
+      OPENDIRECTOR_CONTAINER: "1"
+      OPENDIRECTOR_PORT: ${OPENDIRECTOR_PORT:-8000}
+      HOME: /tmp
+    volumes:
+      - opendirector-data:/data
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/opendirector-healthcheck"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+volumes:
+  opendirector-data:
+    name: ${OPENDIRECTOR_DATA_VOLUME:-opendirector-data}

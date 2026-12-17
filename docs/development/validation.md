@@ -124,6 +124,10 @@ Main pushes, manual runs and nightly retain full checks. Merge groups use the sa
 
 The `windows-cli` job installs locked dependencies on Windows with Python 3.14 and runs `python -m pytest tests/python/desktop/test_launcher.py -q` with a 15-minute job timeout. It launches the installed `opendirector.exe serve`, checks the home page and health endpoint, and separately verifies API readiness with the parent pipe open and shutdown on EOF. It also starts a real child and simulates a taskkill timeout, a nonzero exit and an ineffective success to verify that the conversation can resume. Desktop installer path filters do not affect this job.
 
+`docker` lane 在 Ubuntu 22.04 上运行 `scripts/ci/docker_smoke.sh`（限时 45 分钟）：构建 Linux x86-64 镜像并检查非 root、只读根文件系统、仅回环发布、健康检查与 Host/Origin/请求头拒绝、容器重建后的工程/素材保持、`--network none` 断网重启、缺失/只读卷失败和宿主机端口冲突。它使用临时 Docker 资源并在结束时清理；真实素材剪辑导出与真实模型调用不在该 lane 内。
+
+The `docker` lane runs `scripts/ci/docker_smoke.sh` on Ubuntu 22.04 (45-minute limit): it builds the Linux x86-64 image and checks non-root/read-only execution, loopback-only publication, health and Host/Origin/header rejection, project/asset persistence across recreation, offline restart with `--network none`, missing/read-only volume failures and a host port conflict. It uses temporary Docker resources and cleans them up; real media export and real model calls are outside this lane.
+
 最终 `checks` 汇总保留现有必需检查名称并始终执行。只有 static 成功且提供明确的 `docs_only`、正数变更路径数、PR / merge-group 事件和跳过决定时，才接受重检查线的 skipped；汇总会报告依据。任何失败、取消、意外跳过、无效决定或缺失回执仍失败。只有调用方显式关闭静态检查时，static 自身才允许 skipped，且此时必须跑重检查。静态失败造成的依赖跳过不能通过汇总。
 
 The final `checks` aggregate preserves its required-check name and always runs. Only successful static checks with an explicit `docs_only` decision, a positive changed-path count and a PR or merge-group event can authorize skipped heavy lanes; the summary reports that evidence. Failures, cancellations, unexpected skips, invalid decisions and missing receipts still fail. Only an explicitly disabled static lane may itself be skipped, in which case heavy lanes must run. Dependency skips after static failure cannot pass the aggregate.

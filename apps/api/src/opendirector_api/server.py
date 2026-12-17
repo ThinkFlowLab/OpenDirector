@@ -34,6 +34,7 @@ def logging_config(level: str = 'info') -> dict[str, object]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description='Run the OpenDirector API')
+    parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8000)
     parser.add_argument('--log-level', choices=('debug', 'info', 'warning', 'error', 'critical'), default='info')
     parser.add_argument('--parent-control', action='store_true', help=argparse.SUPPRESS)
@@ -58,7 +59,7 @@ def main() -> None:
 
     from opendirector_api.main import create_app
 
-    config = uvicorn.Config(create_app, factory=True, host='127.0.0.1', port=args.port,
+    config = uvicorn.Config(create_app, factory=True, host=args.host, port=args.port,
                             log_config=logging_config(args.log_level), timeout_graceful_shutdown=10)
     server = LocalServer(config)
     if args.parent_control:

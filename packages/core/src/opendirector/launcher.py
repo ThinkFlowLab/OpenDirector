@@ -12,7 +12,7 @@ import threading
 import urllib.error
 import urllib.request
 
-from opendirector.installation import SOURCE_ROOT, data_root, web_root
+from opendirector.installation import SOURCE_ROOT, data_root, prepare_data_root, web_root
 
 ROOT = SOURCE_ROOT
 VIDEO_GATEWAY_FILE = ".opendirector/video-gateway.yaml"  # beside models.json
@@ -32,14 +32,17 @@ def suggested_port(port: int) -> int | None:
     return None
 
 
-def require_free_port(port: int, flag: str) -> None:
+def require_free_port(port: int, flag: str, host: str = "127.0.0.1") -> None:
     """Fail before spawning anything: a bound port must name the real remedy."""
-    if not port_in_use(port):
+    probe_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+    if not port_in_use(port, probe_host):
         return
     alternative = suggested_port(port)
     raise RuntimeError(
         f"端口 {port} 已被占用：请关闭占用该端口的程序，或用 {flag} "
-        f"{alternative if alternative else '<端口>'} 指定其他端口。")
+        f"{alternative if alternative else '<端口>'} 指定其他端口。"
+        f" / Port {port} is already in use: stop the process using it or pass {flag} "
+        f"{alternative if alternative else '<port>'} to choose another port.")
 
 
 def video_gateway_config(explicit: Path | None, workspace: Path) -> Path | None:
@@ -78,17 +81,23 @@ def print_status(message: str, fallback: str) -> None:
 
 
 def start(mode: str = "serve", port: int = 8000, web_port: int = 5173, log_level: str = "info",
-          video_gateway: Path | None = None) -> int:
+          video_gateway: Path | None = None, host: str = "127.0.0.1") -> int:
     if not 1 <= port <= 65535 or not 1 <= web_port <= 65535:
         raise ValueError("端口必须在 1–65535 之间。")
     if mode not in {"serve", "dev"}:
         raise ValueError("启动模式必须是 serve 或 dev。")
+    if not host or any(char.isspace() for char in host):
+        raise ValueError("监听地址无效。 / Invalid listen address.")
     if mode == "serve" and not (web_root() / "index.html").is_file():
         raise ValueError("Web resources missing; reinstall with pip install -e . or pip install --force-reinstall opendirector. / 缺少前端产物，请重新安装。")
     if mode == "dev" and ROOT is None:
         raise ValueError("Development mode requires an editable source checkout. / 开发模式需要源码安装。")
-    workspace = data_root()
-    workspace.mkdir(parents=True, exist_ok=True)
+    try:
+        workspace = data_root()
+        prepare_data_root(workspace, container=os.environ.get("OPENDIRECTOR_CONTAINER") == "1")
+    except RuntimeError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     environment = {**os.environ, "OPENDIRECTOR_ROOT": str(workspace), "OPENDIRECTOR_API_URL": f"http://127.0.0.1:{port}"}
     source_paths = [str(ROOT / "packages/core/src"), str(ROOT / "apps/api/src")] if ROOT else []
     environment["OPENDIRECTOR_DEVELOPMENT"] = "1" if mode == "dev" else "0"
@@ -104,7 +113,7 @@ def start(mode: str = "serve", port: int = 8000, web_port: int = 5173, log_level
             previous_signals[sig] = signal.signal(sig, request_stop)
     try:
         # Fail before spawning anything: a bound port must name the real remedy.
-        require_free_port(port, "--port")
+        require_free_port(port, "--port", host)
         if mode == "dev":
             require_free_port(web_port, "--web-port")
         gateway_config = video_gateway_config(video_gateway, workspace)
@@ -114,17 +123,20 @@ def start(mode: str = "serve", port: int = 8000, web_port: int = 5173, log_level
             gateway = subprocess.Popen([sys.executable, "-m", "opendirector.video_gateway", str(gateway_config), "--log-level", log_level],
                                        cwd=workspace, env=environment, start_new_session=os.name != 'nt')
             processes.append(gateway)
-        api = subprocess.Popen([sys.executable, "-m", "opendirector_api.server", "--port", str(port), "--log-level", log_level,
-                                "--parent-control"], cwd=workspace, env=environment, stdin=subprocess.PIPE,
-                               start_new_session=os.name != 'nt')
+        api = subprocess.Popen([sys.executable, "-m", "opendirector_api.server", "--host", host, "--port", str(port),
+                                "--log-level", log_level, "--parent-control"], cwd=workspace, env=environment,
+                               stdin=subprocess.PIPE, start_new_session=os.name != 'nt')
         processes.append(api)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        probe_host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+        probe_address = f"[{probe_host}]" if ":" in probe_host else probe_host
         for _ in range(600):
             if api.poll() is not None:
                 raise RuntimeError("本地 API 启动失败（进程已退出）。请查看上方错误输出；"
-                                   "若提示地址已被占用，请用 --port 换一个端口后重试。")
+                                   "若提示地址已被占用，请用 --port 换一个端口后重试。 / "
+                                   "Local API failed to start; see the error output above.")
             try:
-                request = urllib.request.Request(f"http://127.0.0.1:{port}/api/health", headers={"X-OpenDirector-Request": "1"})
+                request = urllib.request.Request(f"http://{probe_address}:{port}/api/health", headers={"X-OpenDirector-Request": "1"})
                 with opener.open(request, timeout=0.3) as response:
                     if response.status == 200:
                         break
