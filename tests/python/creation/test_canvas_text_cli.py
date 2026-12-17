@@ -644,6 +644,29 @@ def test_canvas_source_preview_is_a_small_immutable_jpeg(client, store):
     projects.heartbeat(session, owner)
 
 
+def test_canvas_source_media_supports_byte_ranges(client, store):
+    payload = png('red')
+    owner, session, node_id, projects, _ = canvas_source(store, payload=payload)
+    revision = CanvasSources(projects).list(owner)[0]['revision']
+    url = f'/api/library/canvases/{owner}/nodes/{node_id}/media/main'
+
+    full = client.get(url, params=dict(revision=revision))
+    assert full.status_code == 200 and full.content == payload
+    assert full.headers['accept-ranges'] == 'bytes'
+
+    partial = client.get(url, params=dict(revision=revision), headers={'Range': 'bytes=2-9'})
+    assert partial.status_code == 206 and partial.content == payload[2:10]
+    assert partial.headers['content-range'] == f'bytes 2-9/{len(payload)}'
+    assert partial.headers['accept-ranges'] == 'bytes'
+    assert 'immutable' in partial.headers['cache-control']
+    assert client.get(url, params=dict(revision=revision), headers={'Range': 'bytes=-8'}).content == payload[-8:]
+    for invalid in ['bytes=900000-', 'bytes=9-1', 'bytes=-0', 'bytes=0-1,3-4', 'not-a-range']:
+        rejected = client.get(url, params=dict(revision=revision), headers={'Range': invalid})
+        assert rejected.status_code == 416
+        assert rejected.headers['content-range'] == f'bytes */{len(payload)}'
+    projects.heartbeat(session, owner)
+
+
 # Hidden reference roundtrip
 
 # Real frontend preparation and persisted commands agree on hidden inputs.
