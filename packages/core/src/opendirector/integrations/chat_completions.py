@@ -200,7 +200,16 @@ HOSTED_PROVIDER_HOST_SUFFIXES = (".maas.aliyuncs.com", ".maas.alibabacloud.com")
 
 
 def hosted_provider_host(hostname: str | None) -> bool:
-    host = (hostname or "").lower()
+    """Report whether a host belongs to a hosted provider.
+
+    A caller may pass `host:port`; a port never changes the answer, so it is
+    dropped here. An IPv6 literal keeps its colons.
+    """
+    host = (hostname or "").strip().lower()
+    if host.count(":") == 1:
+        name, _, port = host.partition(":")
+        if port.isdigit():
+            host = name
     return host in HOSTED_PROVIDER_HOSTS or host.endswith(HOSTED_PROVIDER_HOST_SUFFIXES)
 
 

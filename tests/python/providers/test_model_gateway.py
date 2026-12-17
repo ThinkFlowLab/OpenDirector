@@ -259,8 +259,13 @@ def test_gateway_budget_expands_only_for_self_hosted_or_declared_routes():
     assert HOSTED_PROVIDER_HOSTS == STRUCTURED_OUTPUT_HOSTS | {
         'api.minimax.cn', 'api.minimax.io', 'dashscope-intl.aliyuncs.com'}
     assert hosted_provider_host('llm-example.cn-beijing.maas.aliyuncs.com')
-    assert hosted_provider_host('ws-example.ap-southeast-1.maas.aliyuncs.com')
+    assert hosted_provider_host('ws-example.ap-southeast-1.maas.alibabacloud.com')
     assert not hosted_provider_host('models.example.com')
+    # A port never decides the answer, and a look-alike suffix is not a match.
+    assert hosted_provider_host('DASHSCOPE-INTL.ALIYUNCS.COM:443')
+    assert hosted_provider_host('llm-example.cn-beijing.maas.aliyuncs.com:8000')
+    assert not hosted_provider_host('models.example.com:8000')
+    assert not hosted_provider_host('evil.maas.aliyuncs.com.attacker.example')
     for url in ('https://dashscope.aliyuncs.com/compatible-mode/v1',
                 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
                 'https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
