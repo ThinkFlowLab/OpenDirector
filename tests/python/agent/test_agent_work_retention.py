@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 import json
+import logging
 import os
 import shutil
 import stat
@@ -434,6 +435,48 @@ def test_pending_runtime_removal_preserves_a_live_project_scope(tmp_path):
     assert (summary['removedProjects'], summary['pendingProjects']) == (0, 0)
     assert (scope / str(turn) / 'work').is_dir()
     assert not pending_file.exists()
+
+
+def test_prune_all_logs_project_failure_and_continues(tmp_path, monkeypatch, caplog):
+    projects = tmp_path / 'projects'
+    make_project(projects, 'broken', uuid4())
+    runtime_root = tmp_path / '.opendirector' / 'agent-work'
+
+    def fail(project, scope, *, keep=20, protected=None):
+        raise PermissionError(str(project))
+
+    monkeypatch.setattr(agent_work, 'prune_work', fail)
+    with caplog.at_level(logging.ERROR, logger='opendirector.infrastructure.agent_work'):
+        summary = prune_all(projects, runtime_root)
+
+    assert summary['projects'] == 0
+    assert any('agent.work.prune.failed' in record.getMessage() and 'broken' in record.getMessage()
+               for record in caplog.records)
+
+
+def test_failed_pending_removal_write_is_logged(tmp_path, monkeypatch, caplog):
+    runtime_root = tmp_path / '.opendirector' / 'agent-work'
+    project_id = uuid4()
+    work = runtime_root / str(project_id) / str(uuid4()) / 'work'
+    work.mkdir(parents=True)
+    scope = runtime_root / str(project_id)
+    original_delete = agent_work._delete
+
+    def refuse_scope(path):
+        if path == scope:
+            raise PermissionError(str(path))
+        return original_delete(path)
+
+    def refuse_pending(root, projects):
+        raise OSError('disk full')
+
+    monkeypatch.setattr(agent_work, '_delete', refuse_scope)
+    monkeypatch.setattr(agent_work, '_write_pending', refuse_pending)
+    with caplog.at_level(logging.ERROR, logger='opendirector.infrastructure.agent_work'):
+        remove_project_work(runtime_root, project_id)
+
+    assert scope.is_dir()
+    assert any('agent.work.pending.write.failed' in record.getMessage() for record in caplog.records)
 
 
 def test_a_copied_project_cannot_resume_another_projects_work(tmp_path):

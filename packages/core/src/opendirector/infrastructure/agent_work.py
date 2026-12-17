@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import logging
 import os
 from pathlib import Path
 import stat
@@ -14,6 +15,7 @@ from opendirector.infrastructure.execution_files import is_reparse_or_link
 
 KEEP_TURNS = 20
 PENDING_REMOVALS = 'pending-removals.json'
+logger = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -353,13 +355,14 @@ def prune_all(projects: Path, runtime_root: Path, *, keep: int = KEEP_TURNS) -> 
         try:
             _write_pending(runtime_root, still_pending)
         except OSError:
-            pass
+            logger.exception('agent.work.pending.write.failed')
     for project_id, paths in scopes.items():
         if len(paths) != 1:
             continue
         try:
             stats = prune_work(paths[0], runtime_root / str(project_id), keep=keep)
         except OSError:
+            logger.exception('agent.work.prune.failed project=%s', paths[0].name)
             continue
         if stats.get('skipped'):
             continue
@@ -385,10 +388,10 @@ def remove_project_work(runtime_root: Path, project_id: UUID) -> None:
             try:
                 _write_pending(runtime_root, pending)
             except OSError:
-                pass
+                logger.exception('agent.work.pending.write.failed')
         return
     pending.add(project_id)
     try:
         _write_pending(runtime_root, pending)
     except OSError:
-        pass
+        logger.exception('agent.work.pending.write.failed')
