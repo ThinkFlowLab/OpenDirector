@@ -38,8 +38,8 @@ function QuestionFixture() {
         messageId: "message", stage: "planning", planRevision: 1, status: "waiting_input",
         questions: ["pace", "duration", "shots", "color"].map((id) => ({
           id, question: id, multiSelect: id === "shots",
-          required: id !== "pace" && id !== "duration",
-          defaultOptionIds: id === "pace" ? ["pace2"] : [],
+          required: id === "color",
+          defaultOptionIds: id === "pace" || id === "shots" ? [id + "2"] : [],
           defaultText: id === "duration" ? "Match the soundtrack" : null,
           options: [1, 2, 3].map((n) => ({ id: id + n, label: String(n), impact: id })),
         })),

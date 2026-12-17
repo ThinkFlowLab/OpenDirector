@@ -88,6 +88,23 @@ test("editing a skipped multi-select toggles the visible defaults and submits ex
   ]);
 });
 
+test("clearing an answer requires another choice or an explicit skip before submission", () => {
+  const options = { ...sampleQuestion, multiSelect: true, required: false, defaultOptionIds: ["5s"] };
+  const text = { ...sampleQuestion, required: false, defaultText: "Match the soundtrack" };
+  const replacement = applyCustomAnswerText(applyQuestionDefault(text), "12 seconds");
+  for (const [question, cleared] of [
+    [options, applyOptionSelection(applyQuestionDefault(options), "5s", true)],
+    [text, applyCustomAnswerText(replacement, "")],
+    [text, applyComposerAnswerInput(replacement, "  ")],
+  ] as const) {
+    const draft = { duration: cleared };
+    assert.equal(buildSubmissionAnswers([question], draft), null);
+    assert.deepEqual(resolveNextAnswerAction([question], draft, 0), { nextIndex: 0 });
+    const skipped = { duration: applyQuestionDefault(question) };
+    assert.equal(buildSubmissionAnswers([question], skipped)?.[0].source, "default");
+  }
+});
+
 test("skipping uses only declared optional defaults and navigation returns to unanswered questions", () => {
   const optional = {
     ...sampleQuestion,

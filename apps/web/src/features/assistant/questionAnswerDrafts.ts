@@ -286,15 +286,13 @@ export function isQuestionAnswered(
   question: DecisionQuestion,
   item: QuestionAnswerDraftItem | undefined,
 ): boolean {
+  if (!item) return canUseQuestionDefault(question);
   const resolved = effectiveQuestionDraftItem(question, item);
   if (resolved.source === "custom")
     return resolved.customText.trim().length > 0 && !customAnswerTooLong(resolved.customText);
   if (resolved.source === "options")
     return resolved.selectedOptionIds.length > 0;
-  return (
-    (!resolved.source || resolved.source === "default") &&
-    canUseQuestionDefault(question)
-  );
+  return resolved.source === "default";
 }
 
 export function buildSubmissionAnswers(
@@ -303,11 +301,9 @@ export function buildSubmissionAnswers(
 ): DecisionAnswerSubmissionItem[] | null {
   const out: DecisionAnswerSubmissionItem[] = [];
   for (const question of questions) {
-    const item = effectiveQuestionDraftItem(
-      question,
-      Object.hasOwn(draft, question.id) ? draft[question.id] : undefined,
-    );
-    if (!isQuestionAnswered(question, item)) return null;
+    const raw = Object.hasOwn(draft, question.id) ? draft[question.id] : undefined;
+    if (!isQuestionAnswered(question, raw)) return null;
+    const item = effectiveQuestionDraftItem(question, raw);
     if (item.source === "custom") {
       out.push({
         questionId: question.id,

@@ -119,6 +119,28 @@ try {
   assert.equal(await focusedOption(), "duration1");
   await customAnswer.fill("12 seconds");
   assert.equal(await defaultText.count(), 0);
+  await customAnswer.fill("");
+  await page.locator("[data-question-next-button]").click();
+  await skip.click();
+  await previous.click();
+  assert.equal(await option("shots2").getAttribute("aria-checked"), "true");
+  await option("shots2").click();
+  assert.equal(await page.locator(".cw-question-submit-button").isDisabled(), true);
+  await page.reload();
+  await mountQuestions();
+  const next = page.locator("[data-question-next-button]");
+  await next.click();
+  await next.click();
+  assert.equal(await option("shots2").getAttribute("aria-checked"), "false");
+  await next.click();
+  await option("color2").click();
+  await option("duration1").waitFor();
+  assert.equal(await submitted.count(), 0);
+  await skip.click();
+  assert.equal(await page.locator(".cw-question-submit-button").isDisabled(), true);
+  await skip.click();
+  await option("color2").click();
+  await submitted.waitFor({ state: "attached" });
 
   await page.reload();
   await page.evaluate(async () => {

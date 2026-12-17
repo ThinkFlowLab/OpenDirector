@@ -16,7 +16,6 @@ import {
   canUseQuestionDefault,
   customAnswerTooLong,
   effectiveQuestionDraftItem,
-  emptyQuestionDraftItem,
   isQuestionAnswered,
   resolveNextAnswerAction,
   shouldShowQuestionSubmit,
@@ -62,7 +61,7 @@ export function QuestionAnswerPanel({
   const currentQuestion = questions[safeIndex];
   const rawDraft = currentQuestion && Object.hasOwn(draft, currentQuestion.id)
     ? draft[currentQuestion.id]
-    : emptyQuestionDraftItem();
+    : undefined;
   const currentDraft = effectiveQuestionDraftItem(currentQuestion, rawDraft);
   const selectedIds = currentDraft.source === "options" || currentDraft.source === "default"
     ? currentDraft.selectedOptionIds
@@ -116,9 +115,9 @@ export function QuestionAnswerPanel({
   const submissionPayload = buildSubmissionAnswers(questions, draft);
   const canSubmit = Boolean(submissionPayload) && !submitting && !disabled;
   const tooLong = currentDraft.source === "custom" && customAnswerTooLong(currentDraft.customText);
-  const currentAnswered = isQuestionAnswered(currentQuestion, currentDraft);
+  const currentAnswered = isQuestionAnswered(currentQuestion, rawDraft);
   const hasTypedComposerCustom =
-    (rawDraft.composerText ?? "").trim().length > 0;
+    (rawDraft?.composerText ?? "").trim().length > 0;
   const hasSavedCustom =
     currentDraft.source === "custom" &&
     currentDraft.customText.trim().length > 0 &&
@@ -379,7 +378,7 @@ export function QuestionAnswerPanel({
             aria-invalid={tooLong || undefined}
             aria-label={t("assistant.question.customInputAria")}
             placeholder={t("assistant.question.customInputPlaceholder")}
-            value={rawDraft.source === "default" ? "" : rawDraft.composerText || rawDraft.customText}
+            value={currentDraft.source === "default" ? "" : currentDraft.composerText || currentDraft.customText}
             rows={2}
             disabled={submitting || disabled}
             onChange={(event) => {
