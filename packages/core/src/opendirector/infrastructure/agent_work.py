@@ -345,7 +345,11 @@ def prune_all(projects: Path, runtime_root: Path, *, keep: int = KEEP_TURNS) -> 
     for project_id in pending:
         if project_id in scopes:
             continue
-        removed = _remove_scope(runtime_root, project_id)
+        try:
+            removed = _remove_scope(runtime_root, project_id)
+        except OSError:
+            logger.exception('agent.work.scope.remove.failed project=%s', project_id)
+            removed = None
         if removed is None:
             still_pending.add(project_id)
         else:
@@ -379,10 +383,15 @@ def prune_all(projects: Path, runtime_root: Path, *, keep: int = KEEP_TURNS) -> 
 
 def remove_project_work(runtime_root: Path, project_id: UUID) -> None:
     """Drop one project's runtime scope after its directory is permanently removed."""
-    if is_reparse_or_link(runtime_root / str(project_id)):
-        return
     pending = _read_pending(runtime_root)
-    if _remove_scope(runtime_root, project_id) is not None:
+    try:
+        if is_reparse_or_link(runtime_root / str(project_id)):
+            return
+        removed = _remove_scope(runtime_root, project_id)
+    except OSError:
+        logger.exception('agent.work.scope.remove.failed project=%s', project_id)
+        removed = None
+    if removed is not None:
         if project_id in pending:
             pending.discard(project_id)
             try:

@@ -32,8 +32,7 @@ from opendirector.domain.creation.base import agent_command_id
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH, REFERENCE_CONTENT_PARTS
 from opendirector.infrastructure.agent_work import prune_work
-from opendirector.infrastructure.creation_projects import durable_json
-from opendirector.infrastructure.local_projects import child, read_json
+from opendirector.infrastructure.local_projects import child
 from opendirector.integrations.chat_completions import gateway_output_limit
 from opendirector_api.localization import localized_error_for_language
 

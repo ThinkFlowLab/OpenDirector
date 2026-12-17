@@ -479,6 +479,39 @@ def test_failed_pending_removal_write_is_logged(tmp_path, monkeypatch, caplog):
     assert any('agent.work.pending.write.failed' in record.getMessage() for record in caplog.records)
 
 
+def test_failed_scope_link_check_persists_pending_removal(tmp_path, monkeypatch, caplog):
+    projects = tmp_path / 'projects'
+    projects.mkdir()
+    runtime_root = tmp_path / '.opendirector' / 'agent-work'
+    project_id = uuid4()
+    scope = runtime_root / str(project_id)
+    work = scope / str(uuid4()) / 'work'
+    work.mkdir(parents=True)
+    pending_file = runtime_root / 'pending-removals.json'
+    original = agent_work.is_reparse_or_link
+
+    def refuse_scope(path):
+        if path == scope:
+            raise PermissionError(str(path))
+        return original(path)
+
+    monkeypatch.setattr(agent_work, 'is_reparse_or_link', refuse_scope)
+    with caplog.at_level(logging.ERROR, logger='opendirector.infrastructure.agent_work'):
+        remove_project_work(runtime_root, project_id)
+
+    assert json.loads(pending_file.read_text(encoding='utf-8')) == {'projects': [str(project_id)]}
+    assert any('agent.work.scope.remove.failed' in record.getMessage() for record in caplog.records)
+    with caplog.at_level(logging.ERROR, logger='opendirector.infrastructure.agent_work'):
+        summary = prune_all(projects, runtime_root)
+    assert (summary['removedProjects'], summary['pendingProjects']) == (0, 1)
+    assert scope.is_dir() and pending_file.is_file()
+
+    monkeypatch.setattr(agent_work, 'is_reparse_or_link', original)
+    summary = prune_all(projects, runtime_root)
+    assert (summary['removedProjects'], summary['pendingProjects']) == (1, 0)
+    assert not scope.exists() and not pending_file.exists()
+
+
 def test_a_copied_project_cannot_resume_another_projects_work(tmp_path):
     runtime_root = tmp_path / '.opendirector' / 'agent-work'
     source_id, copy_id = uuid4(), uuid4()
