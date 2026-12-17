@@ -892,7 +892,7 @@ export interface ImageExecutionInput extends ContractInput {
   readonly quality?: "auto" | "low" | "medium" | "high";
   readonly size: string;
   readonly responseFormat?: "url" | "b64_json" | null;
-  readonly outputFormat?: "png";
+  readonly outputFormat?: "png" | "auto";
   readonly watermark?: boolean | null;
   readonly numInferenceSteps?: number | null;
   readonly guidanceScale?: number | null;
@@ -3247,7 +3247,7 @@ export interface ImageExecution extends Contract {
   readonly quality?: "auto" | "low" | "medium" | "high";
   readonly size: string;
   readonly responseFormat: "url" | "b64_json" | null;
-  readonly outputFormat: "png";
+  readonly outputFormat: "png" | "auto";
   readonly watermark: boolean | null;
   readonly numInferenceSteps?: number | null;
   readonly guidanceScale?: number | null;

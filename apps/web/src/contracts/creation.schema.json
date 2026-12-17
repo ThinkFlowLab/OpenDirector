@@ -9107,9 +9107,12 @@
             "title": "Responseformat"
           },
           "outputFormat": {
-            "const": "png",
             "default": "png",
-            "description": "Generated image encoding.",
+            "description": "Requested encoding. Auto preserves the format returned by the image tool.",
+            "enum": [
+              "png",
+              "auto"
+            ],
             "title": "Outputformat",
             "type": "string"
           },
@@ -32378,9 +32381,12 @@
             "title": "Responseformat"
           },
           "outputFormat": {
-            "const": "png",
             "default": "png",
-            "description": "Generated image encoding.",
+            "description": "Requested encoding. Auto preserves the format returned by the image tool.",
+            "enum": [
+              "png",
+              "auto"
+            ],
             "title": "Outputformat",
             "type": "string"
           },

@@ -258,6 +258,8 @@ class CreationGeneration(GenerationRuntime):
             technicalCheck=job.technicalCheck.model_dump(mode='json') if job.technicalCheck else None, **adapter_content, **guide_inputs)
 
     def _parameters(self, spec, config, node, records):
+        if spec.kind == 'image' and config['protocol'] == HARNESS_PROTOCOL:
+            return {}
         params = {'text': {'thinking': 'auto', 'max_tokens': 8192},
             'image': {'size': '2K', 'response_format': 'url', 'output_format': 'png'},
             'video': {'duration': 5, 'ratio': 'adaptive', 'generate_audio': True},
@@ -423,6 +425,8 @@ class CreationGeneration(GenerationRuntime):
         if kind == 'text':
             return dict(kind=kind, thinking=parameters['thinking'], maxTokens=parameters['max_tokens'])
         if kind == 'image':
+            if config['protocol'] == HARNESS_PROTOCOL:
+                return dict(kind=kind, size='auto', outputFormat='auto')
             profile = input_rules(config)['profile']
             return dict(kind=kind, size=parameters['size'],
                 quality=parameters.get('quality', 'auto'),

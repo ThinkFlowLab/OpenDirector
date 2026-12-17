@@ -161,6 +161,11 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
         assert job.status == 'succeeded' and job.adopted, job
         assert job.agentRunId == (turn if kind == 'image' else None)
         assert job.inputSnapshot.model.protocol == 'harness_cli'
+        if kind == 'image':
+            assert job.adapterParameters == {}
+            assert job.execution.size == 'auto'
+            assert job.execution.outputFormat == 'auto'
+            assert job.execution.responseFormat is None
         assert job.inputSnapshot.model.harnessModelId == 'fixture-vision'
         assert job.inputSnapshot.model.harnessVerificationFingerprint == runner._job_fingerprint(
             {'verificationFingerprint': HARNESS_PROOF, 'capabilityRevision': revision})
