@@ -19,6 +19,12 @@ You can switch modes while a reference is uploading. It will appear in the same 
 
 Change the interface language in **Settings → General → Language**. In **Chat**, the settings button is in the top bar. In **Canvas**, it is at the bottom left. The assistant's reply language follows your question.
 
+## Director Stage
+
+Import a GLB or self-contained glTF file as a character or scene. The editor converts static OBJ and FBX files to GLB. The model size limit is 100 MiB. Choose a background image or color, set the ground and exposure, and adjust the hemisphere, key and fill lights. Apply edits to keep these settings and model assets when you reopen the project.
+
+On the canvas, choose **Add Director Stage**. Add a person or a prop, adjust its transform and set up the camera. Select **Apply edits** to save the scene. Reopen the stage, select **Render preview MP4**, then **Add preview video to canvas**. The silent video is saved as a project asset, and the stage remains editable.
+
 ## Preview the same project in another browser window
 
 Open the project menu and select **Open in new tab** next to the project. The preview uses the same workspace and disables editing controls. You can pan the canvas, inspect media, and play a saved timeline while the editing window stays open. Saved changes appear automatically.

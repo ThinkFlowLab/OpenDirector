@@ -27,6 +27,7 @@ import { persistCurrentDocument } from "../projectManagement";
 import { createCanvasToolTask, type CanvasToolId, type CanvasToolTask, type ToolParameters } from "../../media-tools/toolCatalog";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import type { EditorMode } from "./workspaceChrome.tsx";
+import { commitWorkspaceEditorData, installWorkspaceEditorReadback } from "./editorTransaction.ts";
 
 
 export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
@@ -217,55 +218,18 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
     editorSession.current = null;
     editorOrigin.current = null;
   };
-  const commitEditorData = async (data: Partial<CanvasNodeData>) => {
-    if (editorSaving.current && backgroundMotionCommitRef.current) {
-      await motionWriteQueueRef.current.catch(() => undefined);
-    }
-    const session = editorSession.current;
-    if (!session || editorSaving.current)
-      throw new Error(t("canvas.workspace.error.editorUnavailable"));
-    const projectId = session.projection.client.id;
-    if (historyRef.current.present.id !== projectId)
-      throw new Error(t("canvas.workspace.error.editNotCommitted"));
-    invalidateScheduledAutosave();
-    editorSaving.current = true;
-    try {
-      await saveQueue.current!.wait();
-      if (historyRef.current.present.id !== projectId)
-        throw new Error(t("canvas.workspace.error.editNotCommitted"));
-      if (!(await persist(historyRef.current.present)))
-        throw new Error(t("canvas.workspace.error.editorDraftSaveFailed"));
-      await session.apply(data);
-      const client = session.projection.client,
-        projection = workspaceProjection(projectId);
-      const snapshot = client.snapshot;
-      let next: CanvasDocument;
-      try {
-        next = await projection.read(snapshot);
-      } catch {
-        throw new Error(t("canvas.workspace.error.editorRefreshFailed"));
-      }
-      if (historyRef.current.present.id === projectId) {
-        const current = historyRef.current.present;
-        const merged = {
-          ...next,
-          viewport: current.viewport,
-          settings: current.settings,
-        };
-        projection.baseline = merged;
-        projection.basis = snapshot;
-        setHistory((history) => ({ ...history, present: merged }));
-        const node = merged.nodes.find((item) => item.id === session.itemId)
-          ?? merged.hiddenNodes?.find((item) => item.id === session.itemId);
-        if (node) editorOrigin.current = captureEditorSource(projectId, node);
-      }
-      notify(t("canvas.workspace.toast.editorSaved"));
-      return true;
-    } finally {
-      editorSaving.current = false;
-      session.projection.client.install(session.projection.client.snapshot);
-    }
+  const publishPresent = (present: CanvasDocument) => {
+    historyRef.current = { ...historyRef.current, present };
+    setHistory((history) => ({ ...history, present }));
   };
+  const commitEditorData = (data: Partial<CanvasNodeData>): Promise<true> =>
+    commitWorkspaceEditorData({
+      editorSession, editorSaving, backgroundMotionCommitRef, motionWriteQueueRef,
+      historyRef, saveQueue, editorOrigin, invalidateScheduledAutosave, persist,
+      workspaceProjection,
+      publishPresent,
+      notify, t,
+    }, data);
   const addLinkedOutputs = async (
     source: ResultSource,
     outputs: readonly LinkedMediaResult[],
@@ -315,14 +279,12 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       const snapshot = client.snapshot;
       const next = await projection.read(snapshot);
       if (historyRef.current.present.id === current.id) {
-        const merged = {
-          ...next,
-          viewport: historyRef.current.present.viewport,
-          settings: historyRef.current.present.settings,
-        };
-        projection.baseline = merged;
-        projection.basis = snapshot;
-        setHistory((h) => ({ ...h, present: merged }));
+        const merged = installWorkspaceEditorReadback(
+          projection, next, {
+            viewport: historyRef.current.present.viewport,
+            settings: historyRef.current.present.settings,
+          }, () => snapshot, publishPresent,
+        );
         if (editorSession.current) {
           editorSession.current.projection.baseline = merged;
           editorSession.current.projection.basis = snapshot;

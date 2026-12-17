@@ -53,9 +53,10 @@ def asset(number, kind):
     return Asset(**entity(number, kind=kind, name=f'{kind} source',
         fingerprint='sha256:' + f'{number:064x}', path=f'assets/{uid(number)}',
         metadata=dict(mimeType={'text': 'text/plain', 'image': 'image/png', 'video': 'video/mp4',
-                                'audio': 'audio/wav', 'file': 'application/pdf'}[kind], size=100,
+                                'audio': 'audio/wav', 'file': 'model/gltf-binary'}[kind], size=100,
                       **({'durationSeconds': 4} if kind in {'video', 'audio'} else {}),
-                      **({'width': 128, 'height': 128} if kind == 'image' else {})),
+                      **({'width': 128, 'height': 128} if kind == 'image' else {}),
+                      **({'selfContained': True} if kind == 'file' else {})),
         provenance=dict(source='upload')))
 
 
@@ -83,7 +84,15 @@ def project_example():
             cameras=[dict(id='camera', name='Camera', pose=camera, keyframes=[dict(id='key', time=0, value=camera)])],
             cameraSource='storyboard', shots=[dict(id='cut', cameraId='camera', start=0, duration=5)],
             objects=[dict(id='actor', kind='person', name='Actor', color='#ff0000', **transform,
-                          motionClips=[dict(id='walk', start=0, duration=4, motion=dict(preset='walk', speed=1, amount=1))])])),
+                          motionClips=[dict(id='walk', start=0, duration=4, motion=dict(preset='walk', speed=1, amount=1))]),
+                     dict(id='prop', kind='gltf', name='Prop', color='#b8c5ff', keyframes=(), motionClips=(),
+                          asset=file, role='scene', format='glb', animationNames=(), hasAnimation=False, **transform)],
+            environment=dict(preset='studio', groundColor='#181818', groundVisible=True),
+            lights=[
+                dict(id='hemisphere', color='#ffffff', intensity=2.4, position=dict(x=0, y=1, z=0), castShadow=False),
+                dict(id='key', color='#ffffff', intensity=3.5, position=dict(x=5, y=10, z=6), castShadow=True),
+                dict(id='fill', color='#ffffff', intensity=1.6, position=dict(x=-6, y=5, z=-5), castShadow=False),
+            ])),
         entity(35, kind='layers', data=dict(width=128, height=128, layers=[dict(id='layer', name='Original', width=128, height=128,
             content=dict(kind='image', asset=image, width=128, height=128), mask=[dict(mode='erase', size=10, points=[dict(x=1, y=2)])])])),
         entity(36, kind='media_edit', data=dict(tool='crop', sources=[image], parameters=dict(ratio='1:1'),
@@ -276,7 +285,7 @@ def test_frozen_execution_identity_excludes_presentation_and_ui_state():
 
 @pytest.mark.parametrize('video_fields', [
     pytest.param({}, id='video-absent'),
-    pytest.param({'videoCodec': None}, id='video-null'),
+    pytest.param({'videoCodec': None, 'selfContained': None, 'animationNames': None}, id='video-null'),
     pytest.param({'videoCodec': 'h264'}, id='video-value'),
 ])
 @pytest.mark.parametrize('audio_fields', [
@@ -301,14 +310,12 @@ def test_saved_job_and_checkpoint_fingerprints_preserve_codec_field_presence(vid
     })
     raw = snapshot.model_dump(mode='json')
     metadata = raw['references'][0]['metadata']
-    metadata.pop('videoCodec', None)
-    metadata.pop('audioCodecs', None)
     codecs = {**video_fields, **audio_fields}
-    metadata.update(codecs)
     saved_metadata = next(a for a in saved['assets'] if a['kind'] == 'video')['metadata']
-    saved_metadata.pop('videoCodec', None)
-    saved_metadata.pop('audioCodecs', None)
-    saved_metadata.update(codecs)
+    for target in (metadata, saved_metadata):
+        for name in ('videoCodec', 'audioCodecs', 'selfContained', 'animationNames'):
+            target.pop(name, None)
+        target.update(codecs)
     canonical = snapshot.model_dump(mode='json', exclude={
         'spec': {'revision', 'currentResultId'},
         'references': {'__all__': {'name': True, 'sourceTitle': True, 'asset': {'revision'},
@@ -341,6 +348,37 @@ def test_saved_job_and_checkpoint_fingerprints_preserve_codec_field_presence(vid
     metadata['audioCodecs'] = ['opus', 'aac']
     with pytest.raises(ValidationError, match='Job input fingerprint differs'):
         CommitRecord.model_validate_json(json.dumps(original))
+
+
+@pytest.mark.parametrize('kind', ['editor.create', 'canvas.publishMedia'])
+def test_stored_director_commands_retain_their_original_fingerprint(kind):
+    from opendirector.infrastructure.creation_records import CommitRecord
+
+    snapshot = project_example()
+    camera = dict(position=dict(x=0., y=1., z=5.), target=dict(x=0., y=0., z=0.), fov=50.)
+    document = dict(id=str(uid(92)), projectId=str(PROJECT), revision=1, schemaVersion=1,
+                    inputConnections=[], kind='director', data=dict(
+                        background='#ffffff', grid=True, duration=5., aspectRatio='16:9', activeCameraId='cam',
+                        cameraSource='camera', shots=[], objects=[],
+                        cameras=[dict(id='cam', name='Camera', pose=camera,
+                                      keyframes=[dict(id='key', time=0., value=camera)])]))
+    raw = command('editor.create', dict(document=document)).model_dump(mode='json')
+    if kind == 'canvas.publishMedia':
+        raw.update(type=kind, expectedVersions=[
+            dict(objectType=role, id=str(uid(number)), revision=1)
+            for role, number in [('canvas_item', 49), ('editor_document', 34), ('asset', 12)]])
+        raw['payload'].update(itemId=str(uid(49)), source=None, sourceEditorId=str(uid(34)), outputs=[
+            dict(itemId=str(uid(93)), asset=asset_ref(asset(12, 'video')).model_dump(mode='json'),
+                 title='Preview', position=dict(x=0., y=0.), width=352., height=198.)])
+    raw['payload']['document'] = document
+    fingerprint = sha256(json.dumps(raw, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    receipt = CommandReceipt(projectId=PROJECT, commandId=uid(90), status='noop',
+                             eventCursor=snapshot.eventCursor, inputFingerprint=fingerprint)
+    record = CommitRecord(command=raw, previousHead=uid(89), snapshot=snapshot, receipt=receipt, event=None)
+    stage = record.command.payload.document.data
+    assert stage.environment.preset == 'studio' and len(stage.lights) == 3
+    assert record.model_dump(mode='json')['command'] == raw
+    assert CommitRecord.model_validate_json(record.model_dump_json()).matches_command(parse_command(raw))
 
 
 def test_snapshot_excludes_selection_credentials_and_wrong_model():

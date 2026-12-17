@@ -28,6 +28,7 @@ import {
   type GenerationSettings,
   type TimelineData,
 } from "../features/providers/model.ts";
+import { translateNow } from "../features/assistant/assistantTranslate.ts";
 import { tNow } from "../i18n/messages.ts";
 import {
   createLocalStage,
@@ -58,6 +59,19 @@ import {
 } from "../features/media-tools/editorMedia.ts";
 import { copyMotionWebDoc, type MotionWebDoc } from "../features/motion/motionWebDoc.ts";
 import { sanitizeMotionChatHistory } from "../features/motion/motionPresets.ts";
+
+/**
+ * Stage object names are free display text; the backend upload name must
+ * stay path-free, control-free and within its 255-character limit. The cut
+ * counts code points, never splitting a surrogate pair.
+ */
+export function stageUploadTitle(name: string, format: string): string {
+  const safe =
+    Array.from(name.replace(/[/\\\u0000-\u001f]+/g, "_").trim())
+      .slice(0, 250)
+      .join("") || tNow("editors.stage.ui.objectGltf");
+  return `${safe}.${format}`;
+}
 
 /** Every comparison here is over a document that carries its media inline, so
  * it reads the values instead of serializing both sides to compare strings. */
@@ -498,7 +512,7 @@ export class CreationProjection {
             format: "opendirector-local-stage",
             version: 2,
             ...doc.data,
-          }),
+          }, translateNow, this.client.id),
         };
       case "layers":
         return {
@@ -1583,12 +1597,69 @@ export class CreationProjection {
         };
       }
       case "director": {
+        const stage = parseLocalStageValue(
+          node.data.localStage ?? createLocalStage(),
+          translateNow,
+        );
+        const objects = await Promise.all(
+          stage.objects.map(async (object) => {
+            const {
+              source: _source,
+              asset: _asset,
+              thumbnailAsset: _thumbnailAsset,
+              thumbnailCapture,
+              thumbnailSource: _thumbnailSource,
+              role: _role,
+              format: _format,
+              animationNames: _animationNames,
+              hasAnimation: _hasAnimation,
+              ...base
+            } = object;
+            const thumbnailAsset =
+              _thumbnailAsset ??
+              (thumbnailCapture
+                ? await this.importResource({
+                    kind: "image",
+                    title: stageUploadTitle(
+                      `${node.data.title ?? tNow("errors.backend.directorStageTitle")}-${object.name}-thumbnail`,
+                      "png",
+                    ),
+                    src: thumbnailCapture,
+                  })
+                : undefined);
+            if (object.kind !== "gltf")
+              return {
+                ...base,
+                ...(thumbnailAsset ? { thumbnailAsset } : {}),
+              };
+            const asset =
+              object.asset ??
+              (object.source
+                ? await this.importResource({
+                    kind: "file",
+                    title: stageUploadTitle(object.name, object.format!),
+                    src: object.source,
+                  })
+                : undefined);
+            if (!asset)
+              throw new Error(tNow("errors.backend.directorAssetMissing"));
+            return {
+              ...base,
+              asset,
+              ...(thumbnailAsset ? { thumbnailAsset } : {}),
+              role: object.role,
+              format: object.format,
+              animationNames: object.animationNames,
+              hasAnimation: object.hasAnimation,
+            };
+          }),
+        );
         const {
           format: _format,
           version: _version,
           ...data
-        } = node.data.localStage ?? createLocalStage();
-        return { ...common, kind, data };
+        } = stage;
+        return { ...common, kind, data: { ...data, objects } };
       }
       case "image_crop": {
         const crop = node.data.imageCrop!;

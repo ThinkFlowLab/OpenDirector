@@ -840,4 +840,7 @@ export const errors = {
   "errors.capability.label.videoTask": "视频生成模式",
   "errors.capability.label.aspectRatio": "画面比例",
   "errors.rules.happywanSource": "视频编辑和续写需要一个源视频。",
+  "errors.backend.directorAssetMissing":
+    "导演台包含尚未登记为工程素材的导入资产。",
+  "errors.backend.directorStageTitle": "导演台",
 } as const;

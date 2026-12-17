@@ -1,6 +1,8 @@
 import type { Translate } from "../../i18n/I18nProvider.tsx";
 import { defaultTranslate } from "../assistant/assistantTranslate.ts";
 import { parseStageMotion, type StageMotion } from "./stageMotion.ts";
+import { assetSource } from "../../backend/assetSource.ts";
+import type { AssetRef } from "../../contracts/generated.ts";
 
 /** Local previsualization format. V1 is migrated here, never in consumers. */
 export interface Vector3Value {
@@ -24,13 +26,32 @@ export interface StageMotionClip {
   duration: number;
   motion: StageMotion;
 }
+export type StageAssetRole = "character" | "scene";
+export type StageAssetFormat = "glb" | "gltf";
 export interface StageObject extends StageTransform {
   id: string;
-  kind: "person" | "box" | "sphere";
+  kind: "person" | "box" | "sphere" | "gltf";
   name: string;
   color: string;
+  visible: boolean;
+  locked: boolean;
+  opacity: number;
   keyframes: StageTransformFrame[];
   motionClips: StageMotionClip[];
+  /** Registered asset identity. Omitted only while a local import is unsaved. */
+  asset?: AssetRef;
+  /** Browser URL used to reconstruct a preview; never sent to the backend. */
+  source?: string;
+  /** Registered PNG asset for the object-card thumbnail. */
+  thumbnailAsset?: AssetRef;
+  /** Unsaved PNG bytes; the backend turns these into thumbnailAsset on apply. */
+  thumbnailCapture?: string;
+  /** Browser URL projected from thumbnailAsset; never sent to the backend. */
+  thumbnailSource?: string;
+  role?: StageAssetRole;
+  format?: StageAssetFormat;
+  animationNames?: string[];
+  hasAnimation?: boolean;
 }
 export interface StageCamera {
   position: Vector3Value;
@@ -49,7 +70,118 @@ export interface StageShot {
   start: number;
   duration: number;
 }
+export type StageEnvironmentPreset = "studio" | "warm-sunset" | "moonlit";
+export interface StageEnvironment {
+  preset: StageEnvironmentPreset;
+  groundColor: string;
+  groundVisible: boolean;
+  exposure: number;
+  backgroundAsset: AssetRef | null;
+}
+export type StageLightId = "hemisphere" | "key" | "fill";
+export interface StageLight {
+  id: StageLightId;
+  color: string;
+  intensity: number;
+  position: Vector3Value;
+  castShadow: boolean;
+}
 export const STAGE_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4"] as const;
+function hasExternalGltfResources(value: unknown) {
+  if (!value || typeof value !== "object") return true;
+  const document = value as {
+    buffers?: unknown;
+    images?: unknown;
+  };
+  return [document.buffers, document.images].some(
+    (resources) =>
+      Array.isArray(resources) &&
+      resources.some(
+        (resource) =>
+          resource &&
+          typeof resource === "object" &&
+          "uri" in resource &&
+          typeof resource.uri === "string" &&
+          !resource.uri.startsWith("data:"),
+      ),
+  );
+}
+const isGltfDocument = (value: unknown) => {
+  const asset = (value as { asset?: unknown })?.asset;
+  return (
+    !!value &&
+    typeof value === "object" &&
+    !!asset &&
+    typeof asset === "object" &&
+    "version" in asset
+  );
+};
+export interface StageAssetProbe {
+  format: StageAssetFormat;
+  /** Whether the parsed document references external buffers or images. */
+  external: boolean;
+}
+/**
+ * Container and self-containment come from the actual bytes, matching the
+ * backend probe. Returns "corrupt" when a GLB header is valid but its
+ * embedded JSON chunk is missing, unparsable, or not a glTF document, and
+ * undefined when the bytes are no stage model at all.
+ */
+export function probeStageAsset(
+  buffer: ArrayBuffer,
+): StageAssetProbe | "corrupt" | undefined {
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+  const glbVersion = () => view.getUint32(4, true);
+  const declaredLength = () => view.getUint32(8, true);
+  const isGlbMagic =
+    bytes.length >= 4 &&
+    bytes[0] === 0x67 &&
+    bytes[1] === 0x6c &&
+    bytes[2] === 0x54 &&
+    bytes[3] === 0x46;
+  const isGlb =
+    bytes.length >= 12 &&
+    isGlbMagic &&
+    glbVersion() === 2 &&
+    declaredLength() >= 12 &&
+    declaredLength() <= bytes.length;
+  if (isGlbMagic && !isGlb) return undefined;
+  if (isGlb) {
+    let offset = 12;
+    while (offset + 8 <= bytes.length) {
+      const length = view.getUint32(offset, true);
+      if (view.getUint32(offset + 4, true) === 0x4e4f534a) {
+        try {
+          const document: unknown = JSON.parse(
+            new TextDecoder().decode(
+              bytes.subarray(offset + 8, offset + 8 + length),
+            ),
+          );
+          if (!isGltfDocument(document)) return "corrupt";
+          return {
+            format: "glb",
+            external: hasExternalGltfResources(document),
+          };
+        } catch {
+          return "corrupt";
+        }
+      }
+      offset += 8 + length;
+    }
+    return "corrupt";
+  }
+  try {
+    const document: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (!isGltfDocument(document)) return undefined;
+    return {
+      format: "gltf",
+      external: hasExternalGltfResources(document),
+    };
+  } catch {
+    return undefined;
+  }
+}
 export interface LocalStageDocument {
   format: "opendirector-local-stage";
   version: 2;
@@ -62,6 +194,8 @@ export interface LocalStageDocument {
   cameraSource: "camera" | "storyboard";
   shots: StageShot[];
   objects: StageObject[];
+  environment: StageEnvironment;
+  lights: StageLight[];
 }
 export interface StageSampleObject extends StageObject {
   motion?: StageMotion;
@@ -72,6 +206,7 @@ export interface StageSample {
   cameraId: string;
   objects: StageSampleObject[];
 }
+export const STAGE_ASSET_MAX_BYTES = 100 * 1024 * 1024;
 const record = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const finite = (v: unknown): v is number =>
@@ -82,6 +217,39 @@ const nonempty = (v: unknown): v is string =>
   typeof v === "string" && !!v.trim();
 const color = (v: unknown): v is string =>
   typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
+const stageLightIds = ["hemisphere", "key", "fill"] as const;
+const defaultStageEnvironment = (): StageEnvironment => ({
+  preset: "studio",
+  groundColor: "#181818",
+  groundVisible: true,
+  exposure: 1,
+  backgroundAsset: null,
+});
+const defaultStageLights = (): StageLight[] => [
+  { id: "hemisphere", color: "#ffffff", intensity: 2.4, position: { x: 0, y: 1, z: 0 }, castShadow: false },
+  { id: "key", color: "#ffffff", intensity: 3.5, position: { x: 5, y: 10, z: 6 }, castShadow: true },
+  { id: "fill", color: "#ffffff", intensity: 1.6, position: { x: -6, y: 5, z: -5 }, castShadow: false },
+];
+const assetRef = (v: unknown): v is AssetRef =>
+  record(v) &&
+  nonempty(v.assetId) &&
+  typeof v.revision === "number" &&
+  Number.isInteger(v.revision) &&
+  v.revision >= 1 &&
+  typeof v.fingerprint === "string" &&
+  /^sha256:[0-9a-f]{64}$/.test(v.fingerprint) &&
+  v.kind === "file";
+const imageAssetRef = (v: unknown): v is AssetRef =>
+  record(v) &&
+  nonempty(v.assetId) &&
+  typeof v.revision === "number" &&
+  Number.isInteger(v.revision) &&
+  v.revision >= 1 &&
+  typeof v.fingerprint === "string" &&
+  /^sha256:[0-9a-f]{64}$/.test(v.fingerprint) &&
+  v.kind === "image";
+const imageDataUrl = (v: unknown): v is string =>
+  typeof v === "string" && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(v);
 const sameVector = (a: Vector3Value, b: Vector3Value) =>
   a.x === b.x && a.y === b.y && a.z === b.z;
 function parseTransform(
@@ -134,6 +302,8 @@ export function createLocalStage(
     format: "opendirector-local-stage",
     version: 2,
     background: "#151923",
+    environment: defaultStageEnvironment(),
+    lights: defaultStageLights(),
     grid: true,
     duration: 6,
     aspectRatio: "16:9",
@@ -154,6 +324,7 @@ export function createLocalStage(
         kind: "person",
         name: t("editors.stage.defaultPersonName"),
         color: "#a09af9",
+        visible: true, locked: false, opacity: 1,
         position: { x: 0, y: 0, z: 0 },
         rotation: { x: 0, y: 0, z: 0 },
         scale: { x: 1, y: 1, z: 1 },
@@ -296,13 +467,33 @@ function migrateV1(
     }),
   };
 }
+export function parseImportedStageValue(
+  input: unknown,
+  t: Translate = defaultTranslate,
+  projectId?: string,
+): LocalStageDocument {
+  return parseStageValue(input, t, "import", projectId);
+}
+
 export function parseLocalStageValue(
   input: unknown,
   t: Translate = defaultTranslate,
+  projectId?: string,
 ): LocalStageDocument {
+  return parseStageValue(input, t, "stored", projectId);
+}
+
+function parseStageValue(input: unknown, t: Translate, source: "stored" | "import", projectId?: string): LocalStageDocument {
   let v = input;
   if (record(v) && v.format === "opendirector-local-stage" && v.version === 1)
     v = migrateV1(v, t);
+  if (record(v)) v = {
+    ...v,
+    environment: record(v.environment)
+      ? { ...defaultStageEnvironment(), ...v.environment }
+      : v.environment === undefined ? defaultStageEnvironment() : v.environment,
+    lights: v.lights ?? defaultStageLights(),
+  };
   if (
     !record(v) ||
     v.format !== "opendirector-local-stage" ||
@@ -320,28 +511,105 @@ export function parseLocalStageValue(
     !["camera", "storyboard"].includes(String(v.cameraSource))
   )
     throw new Error(t("editors.stage.error.invalidDocument"));
+  const environment = record(v.environment) &&
+    ["studio", "warm-sunset", "moonlit"].includes(String(v.environment.preset)) &&
+    color(v.environment.groundColor) &&
+    typeof v.environment.groundVisible === "boolean" &&
+    finite(v.environment.exposure) &&
+    v.environment.exposure >= 0 && v.environment.exposure <= 4 &&
+    (v.environment.backgroundAsset === null || imageAssetRef(v.environment.backgroundAsset))
+    ? {
+        preset: v.environment.preset as StageEnvironmentPreset,
+        groundColor: v.environment.groundColor,
+        groundVisible: v.environment.groundVisible,
+        exposure: v.environment.exposure,
+        backgroundAsset: v.environment.backgroundAsset as AssetRef | null,
+      }
+      : (() => { throw new Error(t("editors.stage.error.invalidDocument")); })();
+  if (!Array.isArray(v.lights) || v.lights.length !== 3)
+    throw new Error(t("editors.stage.error.invalidDocument"));
+  const lightIds = new Set<string>();
+  const lights: StageLight[] = v.lights.map((raw) => {
+    if (!record(raw) || !stageLightIds.includes(raw.id as StageLightId) || lightIds.has(String(raw.id)) ||
+        !color(raw.color) || !finite(raw.intensity) || raw.intensity < 0 || raw.intensity > 10 ||
+        !vector(raw.position) || typeof raw.castShadow !== "boolean" ||
+        (raw.id === "hemisphere" && raw.castShadow))
+      throw new Error(t("editors.stage.error.invalidDocument"));
+    lightIds.add(String(raw.id));
+    return {
+      id: raw.id as StageLightId,
+      color: raw.color,
+      intensity: raw.intensity,
+      position: { ...raw.position },
+      castShadow: raw.castShadow,
+    };
+  });
+  if (lightIds.size !== 3) throw new Error(t("editors.stage.error.invalidDocument"));
   const duration = v.duration,
     ids = new Set<string>(),
     cameraIds = new Set<string>();
   const objects: StageObject[] = v.objects.map((o) => {
+    const rawObject = record(o) ? o : undefined;
+    const imported = rawObject?.kind === "gltf";
+    const importedAsset =
+      imported && assetRef(rawObject?.asset) ? rawObject.asset : undefined;
+    const importedSource =
+      imported && typeof rawObject?.source === "string" && rawObject.source.trim()
+        ? rawObject.source
+        : undefined;
+    const thumbnailAsset =
+      rawObject && imageAssetRef(rawObject.thumbnailAsset)
+        ? rawObject.thumbnailAsset
+        : undefined;
+    const thumbnailCapture = imageDataUrl(rawObject?.thumbnailCapture)
+      ? rawObject.thumbnailCapture
+      : undefined;
+    const thumbnailSource = nonempty(rawObject?.thumbnailSource)
+      ? rawObject.thumbnailSource
+      : undefined;
+    const animationNames =
+      imported && Array.isArray(rawObject?.animationNames)
+        ? rawObject.animationNames.filter((name): name is string => nonempty(name))
+        : [];
     if (
       !record(o) ||
       !nonempty(o.id) ||
       ids.has(o.id) ||
-      !["person", "box", "sphere"].includes(String(o.kind)) ||
+      !["person", "box", "sphere", "gltf"].includes(String(o.kind)) ||
       typeof o.name !== "string" ||
       !color(o.color) ||
-      !Array.isArray(o.motionClips)
+      (o.visible !== undefined && typeof o.visible !== "boolean") ||
+      (o.locked !== undefined && typeof o.locked !== "boolean") ||
+      (o.opacity !== undefined && (!finite(o.opacity) || o.opacity < 0 || o.opacity > 1)) ||
+      !Array.isArray(o.motionClips) ||
+      (rawObject?.thumbnailAsset != null && !thumbnailAsset) ||
+      (rawObject?.thumbnailCapture != null && !thumbnailCapture) ||
+      (rawObject?.thumbnailSource != null && !thumbnailSource) ||
+      (imported &&
+        ((!importedAsset && !importedSource) ||
+          !["character", "scene"].includes(String(rawObject?.role)) ||
+          !["glb", "gltf"].includes(String(rawObject?.format)) ||
+          !Array.isArray(rawObject?.animationNames) ||
+          animationNames.length !== rawObject?.animationNames.length ||
+          typeof rawObject?.hasAnimation !== "boolean" ||
+          rawObject.hasAnimation !== Boolean(animationNames.length)))
     )
       throw new Error(t("editors.stage.error.invalidObject"));
     ids.add(o.id);
-    if (o.kind !== "person" && o.motionClips.length)
+    if (o.kind !== "person" && o.kind !== "gltf" && o.motionClips.length)
       throw new Error(t("editors.stage.error.jointMotionPerson"));
+    if (imported && o.role === "scene" && o.motionClips.length)
+      throw new Error(t("editors.stage.error.importedSceneMotion"));
+    if (imported && !o.hasAnimation && o.motionClips.length)
+      throw new Error(t("editors.stage.error.importedMotionUnavailable"));
     return {
       id: o.id,
       kind: o.kind as StageObject["kind"],
       name: o.name,
       color: o.color,
+      visible: o.visible ?? true,
+      locked: o.locked ?? false,
+      opacity: o.opacity ?? 1,
       ...parseTransform(o, t),
       keyframes: frames(o.keyframes, duration, (v) => parseTransform(v, t), t),
       motionClips: intervals(
@@ -359,6 +627,23 @@ export function parseLocalStageValue(
         t("editors.stage.label.motionClip"),
         t,
       ),
+      ...(importedAsset ? { asset: { ...importedAsset } } : {}),
+      ...(projectId && importedAsset
+        ? { source: assetSource(projectId, importedAsset.assetId) }
+        : importedSource ? { source: importedSource } : {}),
+      ...(thumbnailAsset ? { thumbnailAsset: { ...thumbnailAsset } } : {}),
+      ...(thumbnailCapture ? { thumbnailCapture } : {}),
+      ...(projectId && thumbnailAsset
+        ? { thumbnailSource: assetSource(projectId, thumbnailAsset.assetId) }
+        : thumbnailSource ? { thumbnailSource } : {}),
+      ...(imported
+        ? {
+            role: o.role as StageAssetRole,
+            format: o.format as StageAssetFormat,
+            animationNames: [...animationNames],
+            hasAnimation: o.hasAnimation as boolean,
+          }
+        : {}),
     };
   });
   const cameras: StageCameraRig[] = v.cameras.map((c) => {
@@ -406,6 +691,8 @@ export function parseLocalStageValue(
     objects,
     cameras,
     shots,
+    environment,
+    lights,
   };
 }
 const sameTransform = (a: StageTransform, b: StageTransform) =>
@@ -416,6 +703,14 @@ const sameCamera = (a: StageCamera, b: StageCamera) =>
   sameVector(a.position, b.position) &&
   sameVector(a.target, b.target) &&
   a.fov === b.fov;
+const sameAsset = (a: AssetRef | undefined, b: AssetRef | undefined) =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.assetId === b.assetId &&
+    a.revision === b.revision &&
+    a.fingerprint === b.fingerprint &&
+    a.kind === b.kind);
 const sameFrames = <T>(
   a: { id: string; time: number; value: T }[],
   b: { id: string; time: number; value: T }[],
@@ -440,6 +735,18 @@ export function sameLocalStage(
       a.aspectRatio === b.aspectRatio &&
       a.activeCameraId === b.activeCameraId &&
       a.cameraSource === b.cameraSource &&
+      a.environment.preset === b.environment.preset &&
+      a.environment.groundColor === b.environment.groundColor &&
+      a.environment.groundVisible === b.environment.groundVisible &&
+      a.environment.exposure === b.environment.exposure &&
+      sameAsset(a.environment.backgroundAsset ?? undefined, b.environment.backgroundAsset ?? undefined) &&
+      a.lights.length === b.lights.length &&
+      a.lights.every((light, i) => {
+        const other = b.lights[i]!;
+        return light.id === other.id && light.color === other.color &&
+          light.intensity === other.intensity && light.castShadow === other.castShadow &&
+          sameVector(light.position, other.position);
+      }) &&
       a.objects.length === b.objects.length &&
       a.objects.every((o, i) => {
         const p = b.objects[i]!;
@@ -448,6 +755,17 @@ export function sameLocalStage(
           o.name === p.name &&
           o.kind === p.kind &&
           o.color === p.color &&
+          o.visible === p.visible &&
+          o.locked === p.locked &&
+          o.opacity === p.opacity &&
+          sameAsset(o.asset, p.asset) &&
+          o.role === p.role &&
+          o.format === p.format &&
+          o.hasAnimation === p.hasAnimation &&
+          (o.animationNames ?? []).join("\u0000") ===
+            (p.animationNames ?? []).join("\u0000") &&
+          sameAsset(o.thumbnailAsset, p.thumbnailAsset) &&
+          o.thumbnailCapture === p.thumbnailCapture &&
           sameTransform(o, p) &&
           sameFrames(o.keyframes, p.keyframes, sameTransform) &&
           o.motionClips.length === p.motionClips.length &&
@@ -721,4 +1039,17 @@ export function stageOutputSize(ratio: LocalStageDocument["aspectRatio"]): {
     width: Math.round((1280 * w!) / Math.max(w!, h!) / 2) * 2,
     height: Math.round((1280 * h!) / Math.max(w!, h!) / 2) * 2,
   };
+}
+
+export function unregisteredStageAssets(
+  stage: LocalStageDocument,
+  isRegistered: (asset: AssetRef) => boolean,
+): StageObject[] {
+  return stage.objects.filter((object) => {
+    const modelMissing =
+      object.kind === "gltf" && object.asset && !isRegistered(object.asset);
+    const thumbnailMissing =
+      object.thumbnailAsset && !isRegistered(object.thumbnailAsset);
+    return Boolean(modelMissing || thumbnailMissing);
+  });
 }
