@@ -37,13 +37,14 @@ const BY_CODE: Record<string, MessageKey> = {
   antigravity_denied_action: "assistant.reply.toolDenied",
 };
 
+/** Keep English tool errors and codes; replace Chinese detail in English UI. */
 export function assistantToolText(
   text: string,
   t: Translate = defaultTranslate,
   code?: string,
 ): string {
   if (code && DOCX_BY_CODE[code]) return t(DOCX_BY_CODE[code]);
-  if (getActiveLocale() === "zh-CN" || !CJK.test(text)) return text;
+  if (getActiveLocale() !== "en-US" || !CJK.test(text)) return text;
   const capability = capabilityErrorText(text, t);
   if (capability) return capability;
   // Codes describe the category; known detail above always takes priority.
