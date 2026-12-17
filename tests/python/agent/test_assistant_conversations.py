@@ -2001,3 +2001,23 @@ def test_context_budget_omits_the_note_when_only_the_last_message_fits(assistant
     timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
     budget = timing['summary']['contextBudget']
     assert (budget['limit'], budget['omittedTurns'], budget['bytes']) == (bare, 1, bare)
+
+
+def test_context_budget_does_not_resume_native_session_after_trimming(assistant, monkeypatch):
+    client, path, _ = assistant
+    resumed = []
+
+    async def stream(self, run):
+        saved = run.native_session({})
+        resumed.append(saved['sessionId'] if saved else None)
+        run.save_native_session('native-session', {})
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '5500')
+    cid = client.get(path).json()['conversationId']
+    send(client, path, cid, 'a' * 4000)
+    send(client, path, cid, 'b' * 2500)
+    send(client, path, cid, 'c' * 2500)
+
+    assert resumed == [None, None, None]

@@ -20,7 +20,6 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from opendirector.agent.budget import ContextBudgetError, fit_context
 from opendirector.agent.conversations import ConversationIndex, conversation_summary, reused_ids
-from opendirector.agent.decisions import DecisionStore
 from opendirector.agent.catalog import model_choices
 from opendirector.agent.context import RunContext, RuntimeId
 from opendirector.agent.references import TurnReference, resolve_turn_references
@@ -1069,6 +1068,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 selected_skills=message.get('skills') or [], thinking=plan['thinking'],
                 model_selections=plan['model_selections'], runtime_model=message.get('runtimeModel'),
                 skills=plan['available'], conversation_id=chain.conversation_id, edited_documents=edited_documents,
+                rebuild_native_context=bool(budget_stats.get('omittedTurns')),
                 turn_references=tuple(TurnReference.model_validate(ref) for ref in message.get('turnReferences', [])),
                 earlier_references=tuple(TurnReference.model_validate(ref) for reply in history[:-1]
                     for ref in reply.get('turnReferences', [])))
