@@ -53,5 +53,5 @@
 :root[data-theme="light"] .cw-question-option-item:is(.is-highlighted, .is-selected, :hover:not(:disabled)) { background: #ffffffbf; border-color: #d7dce6; }
 :root[data-theme="light"] .cw-question-option-num:not(.is-active) { background: #dfe3eb; }
 :root[data-theme="light"] .cw-question-skip-button:hover:not(:disabled) { background: #dfe4ec; }
-.cw-question-prompt-line, .cw-question-option-copy, .cw-question-summary-item { overflow-wrap: anywhere; }
+.cw-question-prompt-line, .cw-question-option-copy, .cw-question-summary-item, .cw-question-summary-answer { overflow-wrap: anywhere; }
 .cw-question-answer-actions { flex-wrap: wrap; justify-content: flex-end; }

@@ -180,7 +180,7 @@ export function applyOptionSelection(
     };
   }
   const existing =
-    base.source === "options" && !(base.composerText ?? "").trim()
+    (base.source === "options" || base.source === "default") && !(base.composerText ?? "").trim()
       ? base.selectedOptionIds
       : [];
   const nextIds = existing.includes(optionId)
@@ -246,6 +246,7 @@ export function effectiveQuestionDraftItem(
       composerText: item.composerText,
     };
   }
+  if (item.source === "default") return applyQuestionDefault(question);
   if (item.source === "options") {
     const ids = item.selectedOptionIds;
     if (

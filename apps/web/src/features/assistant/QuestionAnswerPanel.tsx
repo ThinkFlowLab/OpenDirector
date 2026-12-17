@@ -64,22 +64,24 @@ export function QuestionAnswerPanel({
     ? draft[currentQuestion.id]
     : emptyQuestionDraftItem();
   const currentDraft = effectiveQuestionDraftItem(currentQuestion, rawDraft);
+  const selectedIds = currentDraft.source === "options" || currentDraft.source === "default"
+    ? currentDraft.selectedOptionIds
+    : [];
+  const defaultText = currentDraft.source === "default" ? currentDraft.customText : "";
+  const defaultTextRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const pendingFocus = useRef<{ requestId: string; index: number } | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const defaultHighlightIndex = () => {
     if (!currentQuestion) return 0;
-    if (
-      currentDraft.source === "options" &&
-      currentDraft.selectedOptionIds.length > 0
-    ) {
+    if (selectedIds.length > 0) {
       const idx = currentQuestion.options.findIndex(
-        (opt) => opt.id === currentDraft.selectedOptionIds[0],
+        (opt) => opt.id === selectedIds[0],
       );
       if (idx >= 0) return idx;
     }
-    return currentDraft.source === "custom" ? -1 : 0;
+    return currentDraft.source === "custom" || defaultText ? -1 : 0;
   };
   const [highlightedIndex, setHighlightedIndex] = useState(
     defaultHighlightIndex,
@@ -96,7 +98,8 @@ export function QuestionAnswerPanel({
     const panel = panelRef.current;
     const active = panel?.ownerDocument.activeElement;
     if (panel && (active === panel.ownerDocument.body || panel.contains(active ?? null))) {
-      optionRefs.current[Math.max(0, highlighted)]?.focus();
+      const target = defaultTextRef.current ?? optionRefs.current[Math.max(0, highlighted)];
+      target?.focus();
     }
   }, [requestId, safeIndex, currentQuestion?.id, currentDraft.source]);
 
@@ -176,7 +179,7 @@ export function QuestionAnswerPanel({
       event.preventDefault();
       const focusedIndex = optionRefs.current.findIndex((option) => option === event.target);
       const startIndex = focusedIndex >= 0 ? focusedIndex : highlightedIndex;
-      const nextIndex = (startIndex + delta + count) % count;
+      const nextIndex = startIndex < 0 && delta < 0 ? count - 1 : (startIndex + delta + count) % count;
       setHighlightedIndex(nextIndex);
       optionRefs.current[nextIndex]?.focus();
     } else if (
@@ -281,9 +284,7 @@ export function QuestionAnswerPanel({
           aria-label={currentQuestion.question}
         >
           {currentQuestion.options.map((option, index) => {
-            const isSelected =
-              currentDraft.source === "options" &&
-              currentDraft.selectedOptionIds.includes(option.id);
+            const isSelected = selectedIds.includes(option.id);
             const isHighlighted =
               !hasSavedCustom &&
               !hasTypedComposerCustom &&
@@ -365,6 +366,12 @@ export function QuestionAnswerPanel({
             </button>
           )}
         </div>
+        {defaultText && (
+          <div className="cw-question-summary-answer" ref={defaultTextRef} tabIndex={-1}>
+            <span className="cw-question-answer-tag">{t("assistant.question.defaultAnswerTag")}</span>
+            <strong className="cw-question-answer-value">{defaultText}</strong>
+          </div>
+        )}
         {!onEditCustomInComposer && (
           <textarea
             className="cw-question-custom-input"

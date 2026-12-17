@@ -80,6 +80,14 @@ test("single selection replaces the prior option; multi selection toggles withou
   );
 });
 
+test("editing a skipped multi-select toggles the visible defaults and submits explicit options", () => {
+  const question = { ...sampleQuestion, multiSelect: true, required: false, defaultOptionIds: ["5s", "15s"] };
+  const edited = applyOptionSelection(applyQuestionDefault(question), "5s", true);
+  assert.deepEqual(buildSubmissionAnswers([question], { duration: edited }), [
+    { questionId: "duration", source: "options", selectedOptionIds: ["15s"], customText: null },
+  ]);
+});
+
 test("skipping uses only declared optional defaults and navigation returns to unanswered questions", () => {
   const optional = {
     ...sampleQuestion,

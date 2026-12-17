@@ -9,6 +9,8 @@ import type { DecisionRecord } from "../../../apps/web/src/features/assistant/de
 import {
   applyCustomAnswerText,
   applyOptionSelection,
+  applyQuestionDefault,
+  buildSubmissionAnswers,
   type QuestionGroupDraft,
 } from "../../../apps/web/src/features/assistant/questionAnswerDrafts.ts";
 import { setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
@@ -115,6 +117,29 @@ test("radio and checkbox rendering reflect the actual per-question selection", (
   assert.equal((html.match(/role="checkbox"/g) ?? []).length, 2);
   assert.equal((html.match(/aria-checked="true"/g) ?? []).length, 2);
   assert.ok(html.includes("data-question-submit-button"));
+});
+
+test("a skipped question checks the declared option even when it is not recommended", () => {
+  const question = { ...decision.questions[0], required: false, defaultOptionIds: ["5s"] };
+  const draft = { duration: applyQuestionDefault(question) };
+  const html = panel(draft, { decision: { ...decision, questions: [question] } });
+  assert.match(html, /aria-checked="true" data-question-option="5s"[^>]*is-highlighted/);
+  assert.match(html, /aria-checked="false" data-question-option="8s"/);
+  assert.deepEqual(buildSubmissionAnswers([question], draft), [
+    { questionId: "duration", source: "default", selectedOptionIds: [], customText: null },
+  ]);
+});
+
+test("a restored default follows the question and shows its text in either editor", () => {
+  setActiveLocale("en-US");
+  const question = { ...decision.questions[0], required: false, defaultText: "Match the soundtrack" };
+  const draft = { duration: applyQuestionDefault({ ...question, defaultText: "Old value" }) };
+  for (const onEditCustomInComposer of [undefined, () => {}]) {
+    const html = panel(draft, { decision: { ...decision, questions: [question] }, onEditCustomInComposer });
+    assert.match(html, /Default/);
+    assert.match(html, /Match the soundtrack/);
+    assert.doesNotMatch(html, /Old value|is-highlighted|aria-checked="true"/);
+  }
 });
 
 test("custom input clears selected options and supports either inline or host-composer editing", () => {

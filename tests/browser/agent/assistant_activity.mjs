@@ -19,10 +19,11 @@ const message = (calls, text = prefix) => ({
 });
 try {
   await page.goto(base + "/tests/browser/assistant_activity.html");
-  await page.evaluate(async () => {
+  const mountQuestions = () => page.evaluate(async () => {
     const { mountQuestions } = await import("/tests/browser/assistant_activity_fixture.tsx");
     mountQuestions(document.getElementById("activity-test"));
   });
+  await mountQuestions();
   const option = (id) => page.locator(`[data-question-option="${id}"]`);
   const focusedOption = () => page.evaluate(() => document.activeElement?.dataset.questionOption);
   const repeatKey = async (key) => {
@@ -92,6 +93,32 @@ try {
   await assertColorUnanswered("IME composition");
   await page.keyboard.press("2");
   await submitted.waitFor({ state: "attached" });
+
+  await page.reload();
+  await mountQuestions();
+  const skip = page.locator("[data-question-default-button]");
+  const previous = page.locator("[data-question-prev-button]");
+  await skip.click();
+  await skip.click();
+  await previous.click();
+  const defaultText = page.getByText("Match the soundtrack", { exact: true });
+  await defaultText.waitFor();
+  assert.equal(await page.locator(".cw-question-option-item.is-highlighted").count(), 0);
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focusedOption(), "duration3");
+  await previous.click();
+  assert.equal(await focusedOption(), "pace2");
+  assert.equal(await option("pace2").getAttribute("aria-checked"), "true");
+  await page.reload();
+  await mountQuestions();
+  assert.equal(await option("pace2").getAttribute("aria-checked"), "true");
+  assert.equal(await option("pace1").getAttribute("aria-checked"), "false");
+  await page.locator("[data-question-next-button]").click();
+  await defaultText.waitFor();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focusedOption(), "duration1");
+  await customAnswer.fill("12 seconds");
+  assert.equal(await defaultText.count(), 0);
 
   await page.reload();
   await page.evaluate(async () => {
