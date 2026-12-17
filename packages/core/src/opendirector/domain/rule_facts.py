@@ -108,7 +108,7 @@ def aspect_ratio_choices(spec):
     if kind == 'image':
         return ['auto', *_unique(ratio for ratio in spec.get('imageOutputRatios') or [] if ratio != 'auto')]
     if kind == 'video' and published is not None:
-        if video_mode in {'control', 'edit', 'extend'} or (video_mode == 'first-last' and spec.get('modelId') != 'kling-4.5-preview' and spec.get('protocol') not in {'higgsfield_open', 'happywan_video', 'runninghub', 'comfyui'}):
+        if video_mode in {'control', 'edit', 'extend'} or (video_mode == 'first-last' and spec.get('modelId') != 'kling-4.5-preview' and spec.get('protocol') not in {'openrouter', 'higgsfield_open', 'happywan_video', 'runninghub', 'comfyui'}):
             return ['auto']
         return ['auto', *list(published)]
     framed = spec.get('protocol') == 'volcengine' or bool(spec.get('dimensioned'))
@@ -202,6 +202,9 @@ DERIVATIONS = {
 }
 
 _CASES = (
+    ('openrouter-video-ratios', 'aspectRatioChoices', {
+        'kind': 'video', 'videoMode': 'first-last', 'publishedRatios': ['16:9', '9:16', '1:1'],
+        'protocol': 'openrouter', 'dimensioned': False, 'imageOutputRatios': []}),
     ('magi2-image-ratios', 'aspectRatioChoices', {
         'kind': 'video', 'videoMode': 'first-last', 'publishedRatios': ['16:9', '9:16'],
         'protocol': 'higgsfield_open', 'dimensioned': False, 'imageOutputRatios': []}),
@@ -370,7 +373,7 @@ export function aspectRatioChoices(input: {
     ];
   }
   if (input.kind === "video" && input.publishedRatios != null) {
-    if (input.videoMode === "control" || input.videoMode === "edit" || input.videoMode === "extend" || (input.videoMode === "first-last" && input.modelId !== "kling-4.5-preview" && input.protocol !== "higgsfield_open" && input.protocol !== "happywan_video" && input.protocol !== "runninghub" && input.protocol !== "comfyui")) return ["auto"];
+    if (input.videoMode === "control" || input.videoMode === "edit" || input.videoMode === "extend" || (input.videoMode === "first-last" && input.modelId !== "kling-4.5-preview" && input.protocol !== "openrouter" && input.protocol !== "higgsfield_open" && input.protocol !== "happywan_video" && input.protocol !== "runninghub" && input.protocol !== "comfyui")) return ["auto"];
     return ["auto", ...input.publishedRatios];
   }
   const framed = input.protocol === "volcengine" || input.dimensioned;

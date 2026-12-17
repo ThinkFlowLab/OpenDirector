@@ -94,6 +94,7 @@ export interface ModelConfig {
   protocol:
     | "openai"
     | "volcengine"
+    | "openrouter"
     | "higgsfield_open"
     | "opendev_magi"
     | "minimax_video_v2"
@@ -657,6 +658,12 @@ export function serviceVideoSettings(
   const next = { ...settings };
   if (config.protocol === "opendev_magi") next.videoMode = "reference";
   else if (modelChanged) next.referenceMediaUrls = undefined;
+  if (
+    config.protocol === "openrouter" &&
+    config.inputRules.frameRoles?.length === 0 &&
+    next.videoMode === "first-last"
+  )
+    next.videoMode = "reference";
   const caps = config.inputRules.videoCapabilities;
   const durations = backendDurations(config);
   if (durations.length && !durationMatches(next.durationSeconds, durations, config.inputRules.fractionalDuration))
