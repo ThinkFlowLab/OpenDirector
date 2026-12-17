@@ -461,7 +461,7 @@ def api_upload(client, base, *, data=None, name='frame.png'):
     return info, body, response.json()['changed'][0]['id']
 
 
-def docx_bytes(body, *, encoding='utf-8', content_types=None, legacy_extra=False):
+def docx_bytes(body, *, encoding='utf-8', content_types=None, cp437_extra_without_utf8_flag=False):
     buffer = BytesIO()
     document = (
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
@@ -478,12 +478,10 @@ def docx_bytes(body, *, encoding='utf-8', content_types=None, legacy_extra=False
             '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-'
             'officedocument.wordprocessingml.document.main+xml"/></Types>'))
         package.writestr('word/document.xml', document)
-        if legacy_extra:
-            # ASCII names have ZIP's UTF-8 flag unset; these legacy CP437 bytes
-            # then decode as an unrelated legacy attachment.
+        if cp437_extra_without_utf8_flag:
             package.writestr(placeholder.decode('ascii'), 'legacy attachment')
     data = buffer.getvalue()
-    if legacy_extra:
+    if cp437_extra_without_utf8_flag:
         assert placeholder in data
         data = data.replace(placeholder, legacy_name)
     return data
@@ -519,7 +517,7 @@ def test_docx_upload_admission_accepts_utf16_and_read_matches(api):
 def test_docx_upload_admission_accepts_legacy_cp437_extra_entry_and_read_matches(api):
     client, base, projects, project_id = api
     data = docx_bytes(
-        '<w:p><w:r><w:t>第二场 老林：旧编码附加条目可读。</w:t></w:r></w:p>', legacy_extra=True)
+        '<w:p><w:r><w:t>第二场 老林：旧编码附加条目可读。</w:t></w:r></w:p>', cp437_extra_without_utf8_flag=True)
     with ZipFile(BytesIO(data)) as package:
         legacy = package.getinfo('legacy-é-note.txt')
         assert legacy.flag_bits & 0x800 == 0

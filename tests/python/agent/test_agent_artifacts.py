@@ -177,7 +177,7 @@ def test_agent_text_read_keeps_64_kib_budget_and_bom_decoding(publication):
             'read', {'path': str(source)}, roots=[work], config=None))
 
 
-def docx(path, body, *, prefix='', encoding='utf-8', content_types=None, legacy_extra=False):
+def docx(path, body, *, prefix='', encoding='utf-8', content_types=None, cp437_extra_without_utf8_flag=False):
     document = prefix + (
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
         f'<w:body>{body}</w:body></w:document>')
@@ -193,11 +193,9 @@ def docx(path, body, *, prefix='', encoding='utf-8', content_types=None, legacy_
             '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-'
             'officedocument.wordprocessingml.document.main+xml"/></Types>'))
         package.writestr('word/document.xml', document)
-        if legacy_extra:
-            # ASCII names have ZIP's UTF-8 flag unset; these legacy CP437 bytes
-            # then decode as an unrelated legacy attachment.
+        if cp437_extra_without_utf8_flag:
             package.writestr(placeholder.decode('ascii'), 'legacy attachment')
-    if legacy_extra:
+    if cp437_extra_without_utf8_flag:
         raw = path.read_bytes()
         assert placeholder in raw
         path.write_bytes(raw.replace(placeholder, legacy_name))
@@ -245,7 +243,7 @@ async def test_read_docx_accepts_utf16_document_xml(publication):
 async def test_read_docx_accepts_legacy_cp437_extra_zip_entry(publication):
     business, run, work = publication
     docx(work / 'legacy.docx', '<w:p><w:r><w:t>第二场 老林：旧编码条目不影响正文。</w:t></w:r></w:p>',
-         legacy_extra=True)
+         cp437_extra_without_utf8_flag=True)
     with ZipFile(work / 'legacy.docx') as package:
         legacy = package.getinfo('legacy-é-note.txt')
         assert legacy.flag_bits & 0x800 == 0

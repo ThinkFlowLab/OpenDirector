@@ -333,13 +333,12 @@ try {
     "the UTF-16 document body is read",
   );
 
-  const cp437 = docx(
+  const cp437ExtraEntryWithoutUtf8Flag = docx(
     "<w:p><w:r><w:t>第二场</w:t></w:r></w:p>" +
       "<w:p><w:r><w:t>老林：CP437 附加条目可读。</w:t></w:r></w:p>",
     {
       extraEntries: [
         {
-          // UTF-8 flag unset: ZIP decodes these bytes as legacy CP437 "café.txt".
           nameBytes: [0x63, 0x61, 0x66, 0x82, 0x2e, 0x74, 0x78, 0x74],
           flags: 0,
           data: "legacy attachment",
@@ -347,10 +346,10 @@ try {
       ],
     },
   );
-  await fileInput.setInputFiles({ name: "legacy-cp437.docx", mimeType: DOCX_MIME, buffer: cp437 });
+  await fileInput.setInputFiles({ name: "legacy-cp437.docx", mimeType: DOCX_MIME, buffer: cp437ExtraEntryWithoutUtf8Flag });
   await chips.first().waitFor();
   assert.match(await chips.first().innerText(), /legacy-cp437\.docx/);
-  const cp437Draft = await until(
+  const cp437ExtraEntryDraft = await until(
     () => api(assistantPath),
     (state) => state.assets.length === 1,
     "CP437 legacy-extra-entry DOCX becomes the draft asset",
@@ -366,8 +365,8 @@ try {
       !state.activeTurnId,
     "CP437 legacy-extra-entry DOCX turn completes",
   );
-  const cp437Sent = fourthTurn.messages.filter((message) => message.role === "user").at(-1);
-  assert.deepEqual(cp437Sent.assets.map((asset) => asset.id), [cp437Draft.id]);
+  const cp437ExtraEntrySent = fourthTurn.messages.filter((message) => message.role === "user").at(-1);
+  assert.deepEqual(cp437ExtraEntrySent.assets.map((asset) => asset.id), [cp437ExtraEntryDraft.id]);
   assert.ok(
     fourthTurn.messages.at(-1).text.includes("老林：CP437 附加条目可读。"),
     "the document with a legacy CP437 extra entry is read",
