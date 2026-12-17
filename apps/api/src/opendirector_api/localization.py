@@ -110,6 +110,7 @@ ENGLISH_BY_CODE = {
     'prompt_optimization_too_large': 'The references are too large for prompt optimization. Reduce their size or number and try again.',
     'prompt_optimization_result': 'The model did not return a usable prompt. Your original text was kept.',
     'prompt_optimization_provider': 'The text model could not optimize the prompt. Check its settings and try again. Your original text was kept.',
+    'prompt_optimization_timeout': 'Prompt optimization timed out. Your original prompt was kept. Try again later.',
     'image_quality_unsupported': 'This model does not support the selected image quality. Choose Auto or select another model.',
     'audio_music_unsupported': 'Seed Audio creates narration and dialogue only. Use a music model for instrumental music.',
     'reference_image_too_small': 'A reference image is smaller than the service minimum. Use a larger image.',

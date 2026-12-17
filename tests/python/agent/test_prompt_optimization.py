@@ -456,6 +456,49 @@ def test_native_multiple_video_references_fall_back_to_sampled_frames(runtime, t
     assert not any(part['type'] == 'video_url' for part in parts)
     assert [part['type'] for part in parts if part['type'] != 'text'] == ['image_url'] * 6
 
+@pytest.mark.anyio
+async def test_prompt_optimization_timeout_has_its_own_error_and_copy(monkeypatch):
+    from opendirector.application.prompt_optimization import PromptOptimization
+    from opendirector.domain.generation import GenerationError, GenerationFailure
+    from opendirector_api.localization import localized_error_for_language
+
+    optimization = PromptOptimization(None, None, None)
+    def prepare(*args):
+        return ({'url': 'http://127.0.0.1:1/v1', 'modelId': 'fixture'}, [
+            {'role': 'system', 'content': 'Rules'}, {'role': 'user', 'content': 'Draft'}],
+            None, False, False)
+    monkeypatch.setattr(optimization, '_prepare', prepare)
+    async def timed_out(*args):
+        raise TimeoutError('slow text model')
+    monkeypatch.setattr(optimization, '_configured_reply', timed_out)
+    with pytest.raises(ProjectError) as timeout:
+        await optimization.rewrite(uuid4(), uuid4(), 'Draft', [])
+    assert timeout.value.code == 'prompt_optimization_timeout'
+    assert timeout.value.status == 504
+    assert '超时' in str(timeout.value) and '模型配置' not in str(timeout.value)
+    zh = localized_error_for_language('zh-CN', chinese=str(timeout.value),
+                                      status=timeout.value.status, code=timeout.value.code)
+    en = localized_error_for_language('en-US', chinese=str(timeout.value),
+                                      status=timeout.value.status, code=timeout.value.code)
+    assert '超时' in zh and '原提示词已保留' in zh and '模型配置' not in zh
+    assert 'timed out' in en.lower() and 'original prompt was kept' in en.lower()
+    assert 'configuration' not in en.lower() and 'settings' not in en.lower()
+
+    async def provider_failed(*args):
+        raise GenerationError(GenerationFailure(category='provider', stage='submit',
+            message='Upstream failure.', suggestion='Try again later.'))
+    monkeypatch.setattr(optimization, '_configured_reply', provider_failed)
+    with pytest.raises(ProjectError) as provider:
+        await optimization.rewrite(uuid4(), uuid4(), 'Draft', [])
+    assert provider.value.code == 'prompt_optimization_provider'
+    assert provider.value.status == 502
+    assert '模型配置' in str(provider.value)
+    assert localized_error_for_language('en-US', chinese=str(provider.value),
+        status=provider.value.status, code=provider.value.code) == (
+            'The text model could not optimize the prompt. Check its settings and try again. '
+            'Your original text was kept.')
+
+
 @pytest.mark.merge
 def test_prompt_preview_disconnect_closes_model_stream(tmp_path, monkeypatch):
     from opendirector.application.prompt_optimization import PromptOptimization

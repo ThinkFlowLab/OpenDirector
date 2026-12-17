@@ -297,7 +297,10 @@ class PromptOptimization:
                                                     thinking, messages)
                 else:
                     result = await self._configured_reply(config, messages, thinking)
-        except (GenerationError, TimeoutError):
+        except TimeoutError:
+            raise ProjectError('提示词优化超时，原提示词已保留。请稍后重试。',
+                               504, code='prompt_optimization_timeout') from None
+        except GenerationError:
             raise ProjectError('文本模型优化失败，原提示词已保留。请检查文本模型配置后重试。',
                                502, code='prompt_optimization_provider') from None
         except (OSError, ValueError, KeyError, TypeError):
