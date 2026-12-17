@@ -227,6 +227,7 @@ export const generation = {
   "generation.agent.settings": "Agent settings",
   "generation.agent.thinking": "Thinking level",
   "generation.agent.thinkingLabel": "Agent thinking level",
+  "generation.agent.targetLength": "Target length (tokens)",
   "generation.agent.maxOutput": "Maximum output length",
   "generation.agent.maxOutputLabel": "Agent maximum output length",
   "generation.thinking.low": "Low",

@@ -1843,6 +1843,7 @@ export interface TextCanvasItemInput extends MediaCanvasItemInput {
 }
 
 export interface TextExecutionInput extends TextParametersInput {
+  readonly lengthMode?: "prompt_target" | null;
   readonly kind: "text";
 }
 
@@ -4204,6 +4205,7 @@ export interface TextCanvasItem extends MediaCanvasItem {
 }
 
 export interface TextExecution extends TextParameters {
+  readonly lengthMode?: "prompt_target" | null;
   readonly kind: "text";
 }
 

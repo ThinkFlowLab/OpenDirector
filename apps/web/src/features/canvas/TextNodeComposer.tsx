@@ -53,6 +53,7 @@ export function TextNodeComposer({
   // The node keeps the model it was created with; the picker only fills a gap.
   const model = resolveTextSource(agents, settings.modelConfigId);
   const selected = settings.modelConfigId ?? model?.id;
+  const targetLength = model?.connectionType === "harness" ? t("generation.agent.targetLength") : undefined;
   const blocker = agentGenerationBlocker(node, incoming, model);
   const update = (patch: Partial<typeof settings>) =>
     onUpdate({
@@ -240,10 +241,10 @@ export function TextNodeComposer({
               </select>
             </label>
             <label>
-              {t("generation.agent.maxOutput")}
+              {targetLength ?? t("generation.agent.maxOutput")}
               <input
                 type="number"
-                aria-label={t("generation.agent.maxOutputLabel")}
+                aria-label={targetLength ?? t("generation.agent.maxOutputLabel")}
                 min={1}
                 max={32768}
                 step={1}

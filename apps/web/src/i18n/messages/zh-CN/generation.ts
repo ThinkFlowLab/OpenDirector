@@ -212,6 +212,7 @@ export const generation = {
   "generation.agent.settings": "Agent 参数设置",
   "generation.agent.thinking": "思考程度",
   "generation.agent.thinkingLabel": "Agent 思考程度",
+  "generation.agent.targetLength": "建议输出长度（Token）",
   "generation.agent.maxOutput": "最大输出长度",
   "generation.agent.maxOutputLabel": "Agent 最大输出长度",
   "generation.thinking.low": "低",

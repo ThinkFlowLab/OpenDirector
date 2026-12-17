@@ -18126,11 +18126,25 @@
           },
           "maxTokens": {
             "default": 8192,
-            "description": "Maximum generated text tokens.",
+            "description": "Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.",
             "maximum": 32768,
             "minimum": 1,
             "title": "Maxtokens",
             "type": "integer"
+          },
+          "lengthMode": {
+            "anyOf": [
+              {
+                "const": "prompt_target",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A prompt target requests an approximate length and preserves the full response.",
+            "title": "Lengthmode"
           },
           "kind": {
             "const": "text",
@@ -18332,7 +18346,7 @@
           },
           "maxTokens": {
             "default": 8192,
-            "description": "Maximum generated text tokens.",
+            "description": "Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.",
             "maximum": 32768,
             "minimum": 1,
             "title": "Maxtokens",
@@ -41743,11 +41757,25 @@
           },
           "maxTokens": {
             "default": 8192,
-            "description": "Maximum generated text tokens.",
+            "description": "Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.",
             "maximum": 32768,
             "minimum": 1,
             "title": "Maxtokens",
             "type": "integer"
+          },
+          "lengthMode": {
+            "anyOf": [
+              {
+                "const": "prompt_target",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A prompt target requests an approximate length and preserves the full response.",
+            "title": "Lengthmode"
           },
           "kind": {
             "const": "text",
@@ -41958,7 +41986,7 @@
           },
           "maxTokens": {
             "default": 8192,
-            "description": "Maximum generated text tokens.",
+            "description": "Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.",
             "maximum": 32768,
             "minimum": 1,
             "title": "Maxtokens",

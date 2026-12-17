@@ -28,7 +28,7 @@ from .models import ImageQuality, ModelConfigPublic, ModelSnapshot, VideoMode
 
 class TextParameters(Contract):
     thinking: Literal['auto', 'low', 'medium', 'high'] = Field(default='auto', description='Requested reasoning effort.')
-    maxTokens: Annotated[int, Field(strict=True, ge=1, le=TEXT_MAX_TOKENS)] = Field(default=TEXT_DEFAULT_MAX_TOKENS, description='Maximum generated text tokens.')
+    maxTokens: Annotated[int, Field(strict=True, ge=1, le=TEXT_MAX_TOKENS)] = Field(default=TEXT_DEFAULT_MAX_TOKENS, description='Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.')
 
 
 class ImageParameters(Contract):
@@ -451,6 +451,8 @@ class AudioExecution(Contract):
 
 
 class TextExecution(TextParameters):
+    lengthMode: Literal['prompt_target'] | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='A prompt target requests an approximate length and preserves the full response.')
     kind: Literal['text'] = Field(description='Business object or media type.')
 
 

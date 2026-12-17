@@ -430,7 +430,8 @@ class CreationGeneration(GenerationRuntime):
     @staticmethod
     def _execution(kind, parameters, config, resolved=()):
         if kind == 'text':
-            return dict(kind=kind, thinking=parameters['thinking'], maxTokens=parameters['max_tokens'])
+            return dict(kind=kind, thinking=parameters['thinking'], maxTokens=parameters['max_tokens'],
+                        **({'lengthMode': 'prompt_target'} if config['protocol'] == HARNESS_PROTOCOL else {}))
         if kind == 'image':
             if config['protocol'] == HARNESS_PROTOCOL:
                 return dict(kind=kind, size='auto', outputFormat='auto')

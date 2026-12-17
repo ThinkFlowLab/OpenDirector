@@ -80,6 +80,8 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
     assert configs.list() == []
     target, spec = media(project, kind=kind)
     changed = spec.model_copy(update={'prompt': 'Generate this content', 'modelConfigId': UUID(config['id'])})
+    if kind == 'text':
+        changed = changed.model_copy(update={'parameters': spec.parameters.model_copy(update={'maxTokens': 1})})
     assert send(store, pid, 'generationSpec.update', session=session,
                 versions=[ver('generation_spec', spec)], spec=changed).status == 'applied'
     spec = store.snapshot(pid).generationSpecs[-1]
@@ -115,6 +117,7 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
 
     async def rewrite(source, model, thinking, messages):
         assert (source, model) == ('codex', 'fixture-vision')
+        assert 'approximately 1 token' in messages[0]['content']
         content = messages[1]['content']
         if with_reference:
             assert content[0] == {'type': 'text', 'text': 'Generate this content'}
@@ -169,6 +172,9 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
             assert job.execution.size == 'auto'
             assert job.execution.outputFormat == 'auto'
             assert job.execution.responseFormat is None
+        else:
+            assert job.execution.maxTokens == 1
+            assert job.execution.lengthMode == 'prompt_target'
         assert job.inputSnapshot.model.harnessModelId == 'fixture-vision'
         assert job.inputSnapshot.model.harnessVerificationFingerprint == runner._job_fingerprint(
             {'verificationFingerprint': HARNESS_PROOF, 'capabilityRevision': revision})
