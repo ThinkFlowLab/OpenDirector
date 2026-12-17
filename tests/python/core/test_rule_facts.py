@@ -64,6 +64,7 @@ def test_menu_derivations_follow_published_rules_then_the_catalog():
     rows = {row['name']: row['expected'] for row in derivation_vectors()}
     catalog = ['auto', *VIDEO_ASPECT_RATIOS]
     assert rows == {
+        'openrouter-video-ratios': ['auto', '16:9', '9:16', '1:1'],
         'magi2-image-ratios': ['auto', '16:9', '9:16'],
         'magi2-audio-bytes': 15 * 1024 * 1024,
         'magi2-media-prompt-optional': True,

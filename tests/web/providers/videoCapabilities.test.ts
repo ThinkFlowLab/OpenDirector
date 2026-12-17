@@ -156,3 +156,75 @@ test("RunningHub accepts a last frame alone with no prompt and keeps text genera
   assert.notEqual(backendBlocker({ ...last, durationSeconds: 46 }, [frame], [model]), null);
   assert.notEqual(backendBlocker({ ...last, resolution: "720P" }, [frame], [model]), null);
 });
+
+test("OpenRouter accepts dimensionless service video declarations and rejects explicit pixel dimensions", () => {
+  const veoCaps: VideoCapabilities = {
+    outputs: [
+      { resolution: "720P", durations: [4, 6, 8] },
+      { resolution: "1080P", durations: [4, 6, 8] },
+      { resolution: "4K", durations: [4, 6, 8] },
+    ],
+    defaultResolution: "auto",
+    defaultDuration: 4,
+    dimensionStep: 2,
+  };
+  assert.deepEqual(
+    createVideoCapabilities(videoOutputDrafts(veoCaps), "auto", 4, 2, "auto", "openrouter"),
+    veoCaps,
+  );
+  assert.throws(
+    () =>
+      createVideoCapabilities(
+        [{ resolution: "720P", seconds: "4,6,8", width: "1280", height: "720" }],
+        "720P",
+        4,
+        2,
+        "auto",
+        "openrouter",
+      ),
+    /像素|pixel/i,
+  );
+  assert.throws(
+    () => createVideoCapabilities(videoOutputDrafts(veoCaps), "auto", 4, 2, "auto", "vllm_omni"),
+    /像素|pixel/i,
+  );
+});
+
+test("switching from OpenDev MAGI-2 to OpenRouter Muse Video 2 clears referenceMediaUrls and normalizes videoMode", () => {
+  const muse: ModelConfig = {
+    ...config,
+    protocol: "openrouter",
+    connectionType: "api",
+    authMode: "bearer",
+    modelId: "meta/muse-video-2",
+    inputRules: {
+      ...config.inputRules,
+      profile: "openrouter-video",
+      allowedKinds: ["text", "image", "video", "audio"],
+      maxImages: 20,
+      maxVideos: 5,
+      maxAudios: 5,
+      videoModes: ["first_frame", "reference"],
+      frameRoles: [],
+      outputResolutions: ["720P"],
+      videoCapabilities: {
+        outputs: [{ resolution: "720P", durations: [4, 5, 6, 7, 8] }],
+        defaultResolution: "720P",
+        defaultDuration: 5,
+        dimensionStep: 2,
+      },
+    },
+  };
+  const updated = serviceVideoSettings(
+    {
+      ...settings,
+      videoMode: "first-last",
+      referenceMediaUrls: [{ kind: "image", url: "https://example.test/ref.png" }],
+    },
+    muse,
+    [],
+    true,
+  );
+  assert.equal(updated.videoMode, "reference");
+  assert.equal(updated.referenceMediaUrls, undefined);
+});

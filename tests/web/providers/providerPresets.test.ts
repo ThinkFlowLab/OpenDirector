@@ -586,3 +586,72 @@ test("ambiguous hosts and saved connections keep their actual address", () => {
   assert.equal(protocolServiceUrl("image", "openai", "http://127.0.0.1:8188/v1"), undefined);
   assert.equal(protocolServiceUrl("video", "vllm_omni", "http://127.0.0.1:8188/v1"), undefined);
 });
+
+test("OpenRouter exposes image, video, and chat presets with Muse 2 defaults in both locales", () => {
+  const media = PROVIDER_PRESETS.find((item) => item.id === "openrouter")!;
+  const agent = PROVIDER_PRESETS.find((item) => item.id === "openrouter-agent")!;
+  assert.ok(media && agent);
+  assert.deepEqual(media.kinds, ["image", "video"]);
+  assert.equal(media.protocol, "openrouter");
+  assert.equal(media.url, "https://openrouter.ai/api/v1");
+  assert.equal(media.authMode, "bearer");
+  assert.deepEqual(media.modelsByKind, {
+    image: ["meta/muse-image-2"],
+    video: ["meta/muse-video-2"],
+  });
+  assert.deepEqual(agent.kinds, ["agent"]);
+  assert.equal(agent.protocol, "openai");
+  assert.equal(agent.url, "https://openrouter.ai/api/v1");
+  const previous = getActiveLocale();
+  try {
+    for (const locale of ["en-US", "zh-CN"] as const) {
+      setActiveLocale(locale);
+      assert.equal(providerOptions("image").find((item) => item.id === "openrouter")?.name, "OpenRouter");
+      assert.equal(providerOptions("video").find((item) => item.id === "openrouter")?.name, "OpenRouter");
+      assert.equal(providerOptions("agent").find((item) => item.id === "openrouter-agent")?.name, "OpenRouter");
+      assert.match(
+        modelDescription({ protocol: "openrouter", modelId: "meta/muse-image-2" })!,
+        locale === "en-US" ? /Muse Image 2/ : /Muse Image 2/,
+      );
+      assert.match(
+        modelDescription({ protocol: "openrouter", modelId: "meta/muse-video-2" })!,
+        locale === "en-US" ? /720p, 4–30 s/ : /720p，4–30 秒/,
+      );
+    }
+  } finally {
+    setActiveLocale(previous);
+  }
+  const savedVideo: ModelConfig = {
+    ...media,
+    id: "saved-or-video",
+    kind: "video",
+    modelId: "meta/muse-video-2",
+    url: "https://us.openrouter.ai/api/v1/",
+    inputRules: {
+      profile: "openrouter-video",
+      allowedKinds: ["text", "image", "video", "audio"],
+      maxImages: 20,
+      maxVideos: 5,
+      maxAudios: 5,
+      videoModes: ["first_frame", "reference"],
+      frameRoles: [],
+    },
+  };
+  assert.equal(providerPresetFor(savedVideo), "openrouter");
+  const savedAgent: ModelConfig = {
+    ...agent,
+    id: "saved-or-agent",
+    kind: "agent",
+    modelId: "openai/gpt-5",
+    url: "https://eu.openrouter.ai/api/v1",
+    inputRules: {
+      profile: "compatible",
+      allowedKinds: ["text", "image"],
+      maxImages: 8,
+      maxVideos: 0,
+      maxAudios: 0,
+      videoModes: [],
+    },
+  };
+  assert.equal(providerPresetFor(savedAgent), "openrouter-agent");
+});
