@@ -157,6 +157,11 @@ class CreationGeneration(GenerationRuntime):
     def _job_fingerprint(config):
         return sha256(f"{config['verificationFingerprint']}:{config['capabilityRevision']}".encode()).hexdigest()
 
+    async def _check_harness_cancellation(self, task):
+        job = await retry_storage_lock(self.get_job, task['projectId'], task['id'])
+        if job is None or job.cancelRequested or job.status == 'cancelled':
+            raise SubmissionCancelled(task['phase'])
+
     async def _produce(self, config, task, submitted, result_ready, cache):
         if task['protocol'] != HARNESS_PROTOCOL:
             return await super()._produce(config, task, submitted, result_ready, cache)
@@ -176,9 +181,11 @@ class CreationGeneration(GenerationRuntime):
                     or tuple(observed['inputModalities']) != model.inputModalities):
                 raise ProjectError(_HARNESS_REVERIFY, 409)
         except ProjectError as error:
+            await self._check_harness_cancellation(task)
             raise GenerationError(GenerationFailure(category='input', stage='submit',
                 providerCode='harness_settings_changed', providerStatus='failed', message=_HARNESS_REVERIFY,
                 suggestion='请在设置中重新验证 Harness，然后发起新的生成。'), 409) from error
+        await self._check_harness_cancellation(task)
         result = await gateway().generate_with_harness(
             {**config, **observed}, prompt, thinking=parameters.get('thinking', 'auto'), max_tokens=parameters.get('max_tokens', 8192))
         return (result,)

@@ -254,6 +254,55 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('kind,changed', [('text', False), ('image', False), ('image', True)])
+async def test_peer_cancel_during_harness_probe_prevents_dispatch(project, monkeypatch, kind, changed):
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    configs, submit = verified_harness_request(project, kind=kind)
+    runner = CreationGeneration(store, configs)
+    peer = CreationGeneration(CreationProjects(store.local), configs)
+    probing, release = Event(), Event()
+    probes, sent = [], []
+
+    async def environment(runtime):
+        probes.append(runtime)
+        fingerprint = HARNESS_PROOF
+        if len(probes) == 2:
+            probing.set()
+            assert release.wait(10)
+            if changed:
+                fingerprint = 'b' * 64
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': fingerprint}
+
+    async def generate(source, prompt, **kwargs):
+        sent.append(prompt)
+        return GeneratedArtifact('md', b'Unexpected dispatch')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    try:
+        receipt = await runner.execute(submit, session=session)
+        assert receipt.status == 'accepted'
+        assert await asyncio.to_thread(probing.wait, 5)
+        job = store.snapshot(pid).jobs[0]
+        assert job.phase == 'submit'
+        cancel = parse_command(dict(commandId=uuid4(), projectId=pid, type='job.cancel',
+            expectedVersions=[ver('job', job)], payload=dict(jobId=job.id)))
+        assert (await peer.execute(cancel, session=session)).status == 'applied'
+        assert store.snapshot(pid).jobs[0].status == 'cancelled'
+        release.set()
+        final = await runner.wait_for_job(pid, job.id)
+        assert not sent
+        assert final.status == 'cancelled' and final.cancelRequested and not final.resumeAllowed
+        assert not final.asset and not store.snapshot(pid).results
+    finally:
+        release.set()
+        await peer.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('cached_result', [False, True], ids=['queued', 'cached'])
 async def test_harness_recovery_never_generates_under_a_different_cli_account(project, monkeypatch, cached_result):
     from opendirector.agent import harness_generation
