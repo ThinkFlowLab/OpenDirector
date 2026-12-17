@@ -548,3 +548,24 @@ def test_extract_turn_includes_answered_decision_from_read_only_store():
     assert drafts[0].subject == 'decision.req-9'
     assert 'Pick one: Alpha' in drafts[0].text
     assert drafts[0].evidence.source == 'decision'
+
+
+def test_memory_lock_releases_lock_when_guard_exit_fails(tmp_path):
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+
+    class FailingGuard:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            raise RuntimeError('guard exit failed')
+
+    with pytest.raises(RuntimeError, match='guard exit failed'):
+        with agent_memory.memory_lock(store, guard=FailingGuard):
+            pass
+    assert store.lock.is_locked is False
+    other = MemoryStore(root)
+    other.lock.acquire(timeout=0)
+    other.lock.release()

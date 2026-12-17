@@ -781,18 +781,27 @@ def memory_lock(store: MemoryStore, cancel=None, deadline: float | None = None, 
         deadline = time.monotonic() + store.lock.timeout
     while True:
         check_deadline(cancel, deadline)
+        acquired = False
         try:
             if guard is None:
                 store.lock.acquire(timeout=0)
+                acquired = True
             else:
                 with guard():
                     store.lock.acquire(timeout=0)
+                    acquired = True
             break
         except FileLockTimeout:
+            if acquired:
+                store.lock.release()
             remaining = max(0.0, deadline - time.monotonic())
             timeout = min(0.05, remaining)
             if timeout > 0:
                 time.sleep(timeout)
+        except BaseException:
+            if acquired:
+                store.lock.release()
+            raise
     try:
         check_deadline(cancel, deadline)
         yield
