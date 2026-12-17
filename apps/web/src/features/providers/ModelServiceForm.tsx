@@ -38,6 +38,11 @@ import {
 } from "../canvas/bailianWorkspace";
 import { ModelPicker, type ModelTestResult } from "./ModelPicker";
 import { mergeLoadedStorage } from "./modelStorage.ts";
+import {
+  initialConnectionType,
+  presetConnectionType,
+  savedConnectionType,
+} from "./connectionType.ts";
 import { useT } from "../../i18n/I18nProvider";
 import {
   ConnectionFields,
@@ -99,7 +104,7 @@ export function ModelServiceForm({
     url: existing?.url ?? "",
     modelId: existing?.modelId ?? "",
     apiKey: "",
-    connectionType: existing?.connectionType ?? "self_hosted",
+    connectionType: initialConnectionType(existing, presetId),
     capabilityAutoCheck: existing?.capabilityAutoCheck,
     protocol:
       existing && isSegmentationModel(existing)
@@ -282,7 +287,7 @@ export function ModelServiceForm({
       const { inputModalities, videoAdapter, videoCapabilities, ...shared } =
         value;
       const saved = await catalog.saveMany(
-        shared,
+        { ...shared, connectionType: savedConnectionType(value) },
         selectedModels,
         connection?.id,
         Object.fromEntries(
@@ -324,7 +329,7 @@ export function ModelServiceForm({
       videoAdapter: "auto",
       url: preset?.url ?? "",
       protocol: preset?.protocol ?? defaultProtocol,
-      connectionType: preset?.connectionType ?? "self_hosted",
+      connectionType: presetConnectionType(id),
       authMode: preset?.authMode ?? "none",
       proxyMode: "direct",
     });
