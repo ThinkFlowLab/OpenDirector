@@ -494,11 +494,12 @@ export class CreationClient {
       if (this.deliveries.get(intent) === body) this.deliveries.delete(intent);
       this.saveDeliveries();
     };
+    const confirmation = type === "generation.submit" ? (payload as GenerationSubmitInput).confirmedUnknownJobId : undefined;
     const perform = async () => {
       let receipt: CommandReceipt;
       try {
         receipt = await storageRequest<CommandReceipt>(
-          `${creationPath(this.id)}/commands`,
+          confirmation ? `${creationPath(this.id)}/jobs/${confirmation}/confirm-finalization` : `${creationPath(this.id)}/commands`,
           json("POST", body, extra),
         );
       } catch (error) {
@@ -1077,7 +1078,7 @@ export class CreationClient {
         .map((item) => objectVersion("canvas_item", item)),
     ]);
   }
-  async finalizeDraft(sourceDraftJobId: string) {
+  async finalizeDraft(sourceDraftJobId: string, confirmedUnknownJobId?: string) {
     await this.refresh();
     const source = this.snapshot.jobs.find((job) => job.id === sourceDraftJobId);
     if (!source) throw new Error(tNow("canvas.workspace.error.originalTaskMissing"));
@@ -1092,6 +1093,7 @@ export class CreationClient {
         expectedSpecRevision: spec.revision,
         originItemId: origin?.id,
         sourceDraftJobId,
+        confirmedUnknownJobId,
         adoptionPolicy: "candidate_only",
       },
       [
