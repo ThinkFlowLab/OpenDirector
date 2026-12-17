@@ -296,27 +296,30 @@ def test_motion_max_tokens_preserves_self_hosted_and_openai_ceilings():
     from opendirector.application.motion.motion_generation import _motion_max_tokens
     from opendirector.integrations.chat_completions import CHAT_MAX_TOKENS, GATEWAY_MAX_TOKENS, gateway_max_tokens
 
-    self_hosted_gpt5 = {'url': 'http://localhost:8000/v1', 'modelId': 'gpt-5', 'connectionType': 'self_hosted'}
-    self_hosted_ds_flash = {'url': 'http://localhost:8000/v1', 'modelId': 'deepseek-flash', 'connectionType': 'self_hosted'}
-    self_hosted_ds_chat = {'url': 'http://localhost:8000/v1', 'modelId': 'deepseek-chat', 'connectionType': 'self_hosted'}
+    # Motion reads the address and the model only; a connection type never reaches it.
+    local_gpt5 = {'url': 'http://localhost:8000/v1', 'modelId': 'gpt-5'}
+    local_ds_flash = {'url': 'http://localhost:8000/v1', 'modelId': 'deepseek-flash'}
+    local_ds_chat = {'url': 'http://localhost:8000/v1', 'modelId': 'deepseek-chat'}
     openai_legacy = {'url': 'https://api.openai.com/v1', 'modelId': 'gpt-4o'}
 
-    assert _motion_max_tokens(self_hosted_gpt5, 'auto') == 32768
-    assert _motion_max_tokens(self_hosted_gpt5, 'high') == 65536
-    assert gateway_max_tokens(self_hosted_gpt5, 'high') == GATEWAY_MAX_TOKENS
+    assert _motion_max_tokens(local_gpt5, 'auto') == 32768
+    assert _motion_max_tokens(local_gpt5, 'high') == 65536
 
-    assert _motion_max_tokens(self_hosted_ds_flash, 'off') == 32768
-    assert _motion_max_tokens(self_hosted_ds_flash, 'auto') == 65536
-    assert _motion_max_tokens(self_hosted_ds_flash, 'high') == 131072
-    assert gateway_max_tokens(self_hosted_ds_flash, 'high') == GATEWAY_MAX_TOKENS
+    assert _motion_max_tokens(local_ds_flash, 'off') == 32768
+    assert _motion_max_tokens(local_ds_flash, 'auto') == 65536
+    assert _motion_max_tokens(local_ds_flash, 'high') == 131072
 
-    assert _motion_max_tokens(self_hosted_ds_chat, 'off') == 16384
-    assert _motion_max_tokens(self_hosted_ds_chat, 'auto') == 32768
-    assert gateway_max_tokens(self_hosted_ds_chat, 'high') == GATEWAY_MAX_TOKENS
+    assert _motion_max_tokens(local_ds_chat, 'off') == 16384
+    assert _motion_max_tokens(local_ds_chat, 'auto') == 32768
 
     assert _motion_max_tokens(openai_legacy, 'auto') == 32768
     assert _motion_max_tokens(openai_legacy, 'high') == 65536
     assert gateway_max_tokens(openai_legacy, 'high') == CHAT_MAX_TOKENS
+
+    # The gateway expands the budget only for a connection saved as self-hosted.
+    for config in (local_gpt5, local_ds_flash, local_ds_chat):
+        assert gateway_max_tokens(config, 'high') == CHAT_MAX_TOKENS
+        assert gateway_max_tokens({**config, 'connectionType': 'self_hosted'}, 'high') == GATEWAY_MAX_TOKENS
 
 
 def test_gateway_budget_follows_the_declared_ceiling_and_the_admitted_floor():
@@ -357,6 +360,41 @@ def test_gateway_wait_follows_the_output_budget():
     known = {'url': 'https://api.openai.com/v1', 'modelId': 'gpt-5'}
     assert gateway_max_tokens(known) > CHAT_MAX_TOKENS
     assert gateway_wait_seconds(known) == 180
+
+
+def test_saved_agent_connection_decides_the_budget_the_gateway_asks_for(tmp_path):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    configs = ModelConfigs(tmp_path)
+    saved = [configs.save('agent', 'http://localhost:8000/v1', 'reasoning-model', '',
+                          connection_type=connection_type, auth_mode='none')
+             for connection_type in ('self_hosted', 'api')]
+    assert [row['connectionType'] for row in saved] == ['self_hosted', 'api']
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)['max_tokens'])
+        return httpx.Response(200, json={'text': 'ok'})
+
+    async def run():
+        for row in saved:
+            # The backend resolves the stored row; the gateway must see that type.
+            gateway = ModelGateway(configs.resolve(row['id'], 'agent'), 'auto',
+                                   'local-token', 'project', 'turn', httpx.MockTransport(handler))
+            server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
+            try:
+                url = f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions'
+                async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                    response = await client.post(url, headers={'Authorization': 'Bearer local-token'},
+                                                 json={'messages': [{'role': 'user', 'content': 'hello'}]})
+                    assert response.status_code == 200
+            finally:
+                server.close()
+                await server.wait_closed()
+                await asyncio.gather(*list(gateway.active))
+
+    asyncio.run(run())
+    assert sent == [32768, 8192]
 
 
 def test_refused_output_budget_falls_back_once_per_request(tmp_path):
