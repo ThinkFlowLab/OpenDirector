@@ -52,7 +52,7 @@ def assistant(tmp_path, monkeypatch):
     from opendirector.infrastructure.model_configs import ModelConfigs
     config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
               'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
-    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args: dict(config))
+    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, include_harness=True: dict(config))
     with TestClient(create_app(LocalProjects(tmp_path)), headers={
         'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
         pid = str(uuid4())
@@ -490,7 +490,7 @@ def test_reused_create_id_stays_bound_after_draft_and_restart(tmp_path, monkeypa
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', lambda self, run: iter(()))
     monkeypatch.setattr(agent, 'runtime_available', lambda _: True)
     monkeypatch.setattr(agent, 'skills', empty_skills)
-    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args: {'id': str(uuid4()), 'modelId': 'test-model'})
+    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, include_harness=True: {'id': str(uuid4()), 'modelId': 'test-model'})
     pid = str(uuid4())
     path = f'/api/creation/projects/{pid}/assistant'
     reuse_id = str(uuid4())
@@ -1262,7 +1262,7 @@ def test_cli_transport_wait_outcome_persists_identically_for_numeric_string_and_
     monkeypatch.setattr(agent, 'skills', empty_skills)
     config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
               'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
-    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, require_running=False: dict(config))
+    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, include_harness=True, require_running=False: dict(config))
 
     async def stream(self, run):
         business = AgentTools(CreationProjects(LocalProjects(tmp_path)), None, ModelConfigs(tmp_path))

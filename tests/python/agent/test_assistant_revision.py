@@ -50,7 +50,7 @@ def assistant(tmp_path, monkeypatch):
     from opendirector.infrastructure.model_configs import ModelConfigs
     config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
               'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
-    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args: dict(config))
+    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, include_harness=True: dict(config))
     with TestClient(create_app(LocalProjects(tmp_path)), headers={
         'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
         pid = str(uuid4())
