@@ -16,7 +16,7 @@ from opendirector.domain.providers.capabilities import agent_input_modalities
 from opendirector.domain.providers.local_models import local_error
 from opendirector.domain.providers.model_connection import connection_fields, connection_key, model_fields
 from opendirector.domain.providers.video_capabilities import check_video_config
-from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_REQUESTABLE, capability_fingerprint, harness_config, harness_config_id
+from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_REQUESTABLE, capability_fingerprint, codex_accepts_images, harness_config, harness_config_id
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 from opendirector.installation import legacy_state_file
 from opendirector.local_h3 import moss
@@ -200,8 +200,9 @@ class ModelConfigs:
             raise ProjectError('无法读取 Harness 能力设置。', 409, code='harness_settings') from None
 
     @staticmethod
-    def _verified_harness_configs(connections, active_harness=None):
-        return [{**harness_config(runtime, kind, codex_images=kind in value['imageInputs']),
+    def _verified_harness_configs(connections, active_harness=None, environment=None):
+        return [{**harness_config(runtime, kind, codex_images=(
+                    codex_accepts_images(environment) if environment is not None else kind in value['imageInputs'])),
                  'verificationFingerprint': fingerprint, 'capabilityRevision': value['revisions'].get(kind)}
                 for runtime, value in connections.items() if active_harness is None or runtime == active_harness
                 for kind, fingerprint in value['fingerprints'].items()]
@@ -218,8 +219,8 @@ class ModelConfigs:
                 return {}
         return {name: value for name, value in connections.items() if runtime is None or name == runtime}
 
-    def verified_harness_configs(self, runtime):
-        return self._verified_harness_configs(self._optional_harness_connections(runtime))
+    def verified_harness_configs(self, runtime, environment=None):
+        return self._verified_harness_configs(self._optional_harness_connections(runtime), runtime, environment)
 
     def harness_verification_snapshot(self, runtime):
         return {(name, kind): (revision, value['fingerprints'].get(kind))
@@ -227,7 +228,7 @@ class ModelConfigs:
                 for kind, revision in value['revisions'].items() if kind in HARNESS_CAPABILITIES[name]}
 
     def harness_sources(self, *, runtime=None, environment=None):
-        return [self._public(item) for item in self.verified_harness_configs(runtime)
+        return [self._public(item) for item in self.verified_harness_configs(runtime, environment)
                 if environment is None or item['verificationFingerprint'] == capability_fingerprint(environment, item['kind'])]
 
     def harness_catalog(self, *, runtime=None, environment=None):
@@ -241,7 +242,7 @@ class ModelConfigs:
                     'connections': [{'runtime': name, 'capabilities': value['capabilities'],
                                      'verified': list(value['fingerprints'])}
                                     for name, value in connections.items()],
-                    'models': [self._public(item) for item in self._verified_harness_configs(connections, runtime)]}
+                    'models': [self._public(item) for item in self._verified_harness_configs(connections, runtime, environment)]}
 
     def save_harness_capabilities(self, runtime, capabilities):
         with self.lock:

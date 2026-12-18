@@ -1202,11 +1202,11 @@ def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monk
 
     environment.update(model='fixture-text', modalities=['text'])
     changed = client.get(endpoint + '?runtime=codex').raise_for_status().json()
-    assert changed['connections'][0]['verified'] == [] and changed['models'] == []
-    renewed = client.post(endpoint + '/verify', json=request).raise_for_status().json()
-    assert renewed['connections'][0]['verified'] == ['agent']
-    assert renewed['models'][0]['id'] == original['models'][0]['id']
-    assert renewed['models'][0]['inputRules']['allowedKinds'] == ['text']
+    assert changed['connections'][0]['verified'] == ['agent']
+    assert changed['models'][0]['id'] == original['models'][0]['id']
+    assert changed['models'][0]['inputRules']['allowedKinds'] == ['text']
+    assert client.post(endpoint + '/verify', json=request).raise_for_status().json() == changed
+    assert dispatched == ['fixture-vision']
 
     environment['account'] = 'second-fixture-account'
     assert client.get(endpoint + '?runtime=codex').json()['models'] == []
@@ -1231,7 +1231,7 @@ def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monk
     assert client.get(endpoint + '?runtime=codex').json()['models'] == []
     assert not ModelConfigs(store.repository).harness_sources()
     assert client.post(endpoint + '/verify', json=request).json()['code'] == 'harness_not_ready'
-    assert dispatched == ['fixture-vision', 'fixture-text', 'fixture-text', 'fixture-text']
+    assert dispatched == ['fixture-vision', 'fixture-text', 'fixture-text']
 
 
 @pytest.mark.parametrize('change', ['account', 'disabled'])

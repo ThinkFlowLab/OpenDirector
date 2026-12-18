@@ -98,7 +98,11 @@ export function ModelSettings({
                 {t("models.localH3.tabLocal")}
               </button>
               <button type="button" role="tab" aria-selected={tab === "harness"}
-                      onClick={() => setTab("harness")}>
+                      onClick={() => {
+                        if (tab !== "harness" && catalog.harnessCatalog && !catalog.harnessVerification)
+                          void catalog.refreshHarness();
+                        setTab("harness");
+                      }}>
                 {t("models.harness.tab")}
               </button>
             </div>

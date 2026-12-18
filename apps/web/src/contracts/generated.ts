@@ -998,6 +998,7 @@ export interface JobInput extends ProjectEntityInput {
   readonly externalTaskId?: string | null;
   readonly klingDraftOutput?: KlingDraftOutputInput | null;
   readonly runningHubSucceededAt?: string | null;
+  readonly harnessExecutionModelId?: string | null;
   readonly providerRequestId?: string | null;
   readonly asset?: AssetRefInput | null;
   readonly errorDetails?: GenerationFailureInput | null;
@@ -3371,6 +3372,7 @@ export interface Job extends ProjectEntity {
   readonly externalTaskId: string | null;
   readonly klingDraftOutput?: KlingDraftOutput | null;
   readonly runningHubSucceededAt?: string | null;
+  readonly harnessExecutionModelId?: string | null;
   readonly providerRequestId?: string | null;
   readonly asset: AssetRef | null;
   readonly errorDetails: GenerationFailure | null;

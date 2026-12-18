@@ -399,7 +399,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                     raise ProjectError('Harness 环境已变化，请重新验证。', 409, code='harness_settings_changed')
                 return current
 
-            async def before_dispatch():
+            async def before_dispatch(*, reported_model=None):
                 await check_environment()
                 await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind, expected_revision=revision)
 

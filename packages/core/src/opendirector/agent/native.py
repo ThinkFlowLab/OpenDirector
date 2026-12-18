@@ -329,7 +329,8 @@ def codex_failure_code(error) -> str | None:
 
 
 def check_cli_login(runtime: str, raw: dict) -> None:
-    if (runtime == 'codex' and raw.get('type') == 'turn.failed'
+    if (runtime == 'codex' and (raw.get('type') == 'turn.failed'
+            or (raw.get('type') == 'error' and raw.get('willRetry') is False))
             and codex_failure_code(raw.get('error')) == 'harness_authentication'):
         raise ProjectError('请重新登录 Codex。', 401, code='agent_cli_login')
     if runtime in CLAUDE_PROTOCOL and raw.get('error') == 'authentication_failed':

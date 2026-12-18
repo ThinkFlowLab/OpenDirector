@@ -10240,6 +10240,21 @@
             "description": "First observed remote success, independent of media download and adoption.",
             "title": "Runninghubsucceededat"
           },
+          "harnessExecutionModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Model reported at Harness thread start or passed to the text CLI, when known. Excludes internal tool models.",
+            "title": "Harnessexecutionmodelid"
+          },
           "providerRequestId": {
             "anyOf": [
               {
@@ -12184,7 +12199,7 @@
               }
             ],
             "default": null,
-            "description": "Native Harness model resolved for this generation job.",
+            "description": "Harness default observed at job acceptance, when available.",
             "title": "Harnessmodelid"
           },
           "harnessVerificationFingerprint": {
@@ -33725,6 +33740,21 @@
             "description": "First observed remote success, independent of media download and adoption.",
             "title": "Runninghubsucceededat"
           },
+          "harnessExecutionModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Model reported at Harness thread start or passed to the text CLI, when known. Excludes internal tool models.",
+            "title": "Harnessexecutionmodelid"
+          },
           "providerRequestId": {
             "anyOf": [
               {
@@ -35734,7 +35764,7 @@
               }
             ],
             "default": null,
-            "description": "Native Harness model resolved for this generation job.",
+            "description": "Harness default observed at job acceptance, when available.",
             "title": "Harnessmodelid"
           },
           "harnessVerificationFingerprint": {

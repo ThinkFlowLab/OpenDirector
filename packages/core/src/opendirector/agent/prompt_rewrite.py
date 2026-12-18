@@ -174,6 +174,8 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None):
             if model:
                 args += ['--model', model]
             data = codex_input(args, work, parts)
+            if before_dispatch is not None and any(part['type'] == 'image_url' for part in parts):
+                await before_dispatch()
             args += ['--', '-']
         else:
             args += ['-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',

@@ -321,7 +321,7 @@ class ModelSnapshot(Contract):
     kind: ModelKind = Field(description='Business object or media type.')
     modelId: str = Field(min_length=1, max_length=200, description='Provider-native model identifier.')
     harnessModelId: str | None = Field(default=None, exclude_if=lambda value: value is None,
-        min_length=1, max_length=200, description='Native Harness model resolved for this generation job.')
+        min_length=1, max_length=200, description='Harness default observed at job acceptance, when available.')
     harnessVerificationFingerprint: Digest | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Fingerprint of the verified Harness environment at job acceptance.')
     url: str = Field(min_length=1, max_length=2048, description='Provider API base URL.')

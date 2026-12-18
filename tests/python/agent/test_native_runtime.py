@@ -343,6 +343,15 @@ def test_codex_isolation_preserves_windows_workspace_sandbox(tmp_path, monkeypat
     assert '--dangerously-bypass-approvals-and-sandbox' not in args
 
 
+def test_codex_terminal_authentication_error_without_turn_completion():
+    notice = {'type': 'error', 'error': {'codexErrorInfo': 'unauthorized'}}
+    native.check_cli_login('codex', notice)
+    native.check_cli_login('codex', {**notice, 'willRetry': True})
+    with pytest.raises(ProjectError) as error:
+        native.check_cli_login('codex', {**notice, 'willRetry': False})
+    assert error.value.code == 'agent_cli_login'
+
+
 def test_codex_reconnect_does_not_end_turn():
     assert native.text_events('codex', {'type': 'error', 'message': 'Reconnecting...'}) == []
     assert native.text_events('codex', {'type': 'error', 'error': {'codexErrorInfo': 'unauthorized'}}) == []

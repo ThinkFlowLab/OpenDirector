@@ -479,6 +479,8 @@ class Job(ProjectEntity):
         description='Official Kling 480p output and conversion deadline.')
     runningHubSucceededAt: AwareDatetime | None = Field(default=None, exclude_if=lambda value: value is None,
         description='First observed remote success, independent of media download and adoption.')
+    harnessExecutionModelId: str | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None,
+        description='Model reported at Harness thread start or passed to the text CLI, when known. Excludes internal tool models.')
     providerRequestId: str | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None,
         description='Provider request ID reported when the generation was accepted.')
     asset: AssetRef | None = Field(default=None, description='Immutable asset version.')
@@ -502,6 +504,8 @@ class Job(ProjectEntity):
 
     @model_validator(mode='after')
     def execution_identity(self):
+        if self.harnessExecutionModelId is not None and self.inputSnapshot.model.protocol != HARNESS_PROTOCOL:
+            raise ValueError('Only a Harness job can record a Harness execution model')
         if (self.agentRunId is None) != (self.agentCallId is None):
             raise ValueError('Agent run and call identity are recorded together')
         if self.showAdditionalResult and (self.originItemId is None or self.adoptionPolicy != 'candidate_only'):

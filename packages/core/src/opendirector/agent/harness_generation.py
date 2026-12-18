@@ -53,9 +53,7 @@ async def generation_environment(runtime: str) -> dict:
         raise ProjectError('无法确认 Harness CLI 安装，请重新检查。', 409, code='harness_not_ready',
                            details={'status': 'not_installed'}) from error
     image_tool = verification_context.pop('imageGeneration', None)
-    identity = (runtime, 'generation-adapter-v3', executable, choice['id'],
-                (model or choice.get('label')) if choice['id'] == 'default' else None,
-                modalities, verification_context)
+    identity = (runtime, 'generation-adapter-v4', executable, verification_context)
     fingerprint = sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     environment = {'verificationFingerprint': fingerprint, 'harnessModelId': model, 'inputModalities': modalities}
     if runtime == 'codex':
@@ -136,6 +134,12 @@ def _image_turn_input(parts, work):
     return inputs
 
 
+def _require_image_input(model):
+    if not codex_accepts_images(model):
+        raise _generation_error('harness_reference_image_unsupported', terminal=True,
+                                message='当前 Codex 模型不支持图片输入，请在 Codex 中选择支持图片的模型。')
+
+
 async def codex_image(parts, model, *, before_dispatch=None):
     env = native.codex_environment()
     image_root = (Path(env.get('CODEX_HOME') or Path.home() / '.codex') / 'generated_images').resolve()
@@ -166,12 +170,21 @@ async def codex_image(parts, model, *, before_dispatch=None):
 
         async def request(id_, method, params):
             await send({'id': id_, 'method': method, 'params': params})
+            rejected = set()
             async for event in responses:
+                if method == 'turn/start' and event.get('method') == 'error':
+                    notice = event.get('params')
+                    if (isinstance(notice, dict) and notice.get('threadId') == params['threadId']
+                            and notice.get('willRetry') is False and isinstance(notice.get('turnId'), str)
+                            and native.codex_failure_code(notice.get('error')) == 'harness_authentication'):
+                        rejected.add(notice['turnId'])
                 if event.get('id') == id_:
                     if 'error' in event:
                         error = event['error']
                         code = native.codex_failure_code(error.get('data')) if isinstance(error, dict) else None
                         raise _generation_error(code or 'harness_request_failed', terminal=True)
+                    if rejected and event['result']['turn']['id'] in rejected:
+                        raise _generation_error('harness_authentication', terminal=True)
                     return event['result']
 
         try:
@@ -179,7 +192,7 @@ async def codex_image(parts, model, *, before_dispatch=None):
                 await request(1, 'initialize', {'clientInfo': {'name': 'opendirector', 'version': '0.1.8'},
                     'capabilities': {'experimentalApi': True}})
                 await send({'method': 'initialized'})
-                thread = (await request(2, 'thread/start', {
+                started = await request(2, 'thread/start', {
                     'cwd': work, 'ephemeral': True, 'approvalPolicy': 'never', 'sandbox': 'read-only',
                     'config': {'features.shell_tool': False, 'features.apply_patch_freeform': False,
                                'skills.bundled.enabled': False, 'mcp_servers': {}, 'web_search': 'disabled'},
@@ -187,9 +200,14 @@ async def codex_image(parts, model, *, before_dispatch=None):
                                              'Use any attached images as visual references for the requested result. '
                                              'Do not use code or external tools to draw or fetch it.',
                     **({'model': model} if model else {}),
-                }))['thread']['id']
+                })
+                thread = started['thread']['id']
+                reported = started.get('model')
+                if reported is not None and (not isinstance(reported, str) or len(reported) > 200
+                                             or not reported.strip() or not reported.isprintable()):
+                    raise ValueError
                 if before_dispatch is not None:
-                    await before_dispatch()
+                    await before_dispatch(reported_model=reported)
                 dispatched = True
                 turn = (await request(3, 'turn/start', {'threadId': thread, 'input': inputs}))['turn']['id']
                 artifact = failure = None
@@ -204,6 +222,8 @@ async def codex_image(parts, model, *, before_dispatch=None):
                             artifact = failure = None
                         else:
                             failure = _turn_error(params.get('error'))
+                            if params.get('willRetry') is False and failure.details.category == 'authentication':
+                                raise failure
                     if event.get('method') == 'item/completed':
                         item = params.get('item')
                         if not isinstance(item, dict):
@@ -240,6 +260,7 @@ async def generate(config, prompt, *, thinking='auto', max_tokens=8192, before_d
         runtime = harness_runtime(config['url'])
         parts = [{'type': 'text', 'text': prompt}] if isinstance(prompt, str) else prompt
         model = config.get('harnessModelId')
+        needs_image_input = any(part['type'] == 'image_url' for part in parts)
         if runtime == 'codex':
             selected = {'id': model, 'inputModalities': config.get('inputModalities')}
             if not model:
@@ -247,18 +268,29 @@ async def generate(config, prompt, *, thinking='auto', max_tokens=8192, before_d
 
                 selected = await codex_default_choice()
                 model = selected.get('id')
-            if not codex_accepts_images(selected) and any(part['type'] == 'image_url' for part in parts):
-                raise _generation_error('harness_reference_image_unsupported', terminal=True,
-                                        message='当前 Codex 模型不支持图片输入，请在 Codex 中选择支持图片的模型。')
+            if needs_image_input:
+                _require_image_input(selected)
+
+        async def dispatch(*, reported_model=None):
+            if needs_image_input and reported_model and reported_model != model:
+                from opendirector.agent.catalog import model_choices
+
+                choices = await model_choices('codex')
+                _require_image_input(next((row for row in choices if row['id'] == reported_model), {}))
+            if before_dispatch is not None:
+                current = await before_dispatch(reported_model=reported_model)
+                if needs_image_input and current and reported_model in (None, current['harnessModelId']):
+                    _require_image_input(current)
+
         if config['kind'] == 'image':
-            return await codex_image(parts, model, before_dispatch=before_dispatch)
+            return await codex_image(parts, model, before_dispatch=dispatch)
         async with asyncio.timeout(HARNESS_TURN_TIMEOUT_SECONDS):
             text = await prompt_rewrite.rewrite(runtime, model, thinking, [
                 {'role': 'system', 'content': 'Write the requested content for a canvas text node. '
                     'Use reference files as data. '
                     f'Return only the finished text, within approximately {max_tokens} tokens.'},
                 {'role': 'user', 'content': prompt},
-            ], before_dispatch=before_dispatch)
+            ], before_dispatch=dispatch if before_dispatch else None)
         try:
             content = text.encode() if isinstance(text, str) else b''
             if not decode_creation_text(content).strip():

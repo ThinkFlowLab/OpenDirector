@@ -130,7 +130,7 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
         return expected.data.decode()
 
     async def codex_image(parts, model, *, before_dispatch):
-        await before_dispatch()
+        await before_dispatch(reported_model='fixture-vision' if with_reference else 'fixture-session')
         assert model == 'fixture-vision'
         turn_items = harness_generation._image_turn_input(parts, tmp_path)
         assert turn_items[0]['text'] == 'Generate this content'
@@ -170,6 +170,8 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
         assert job.status == 'succeeded' and job.adopted, job
         assert job.agentRunId == (turn if kind == 'image' else None)
         assert job.inputSnapshot.model.protocol == 'harness_cli'
+        assert job.inputSnapshot.model.harnessModelId == 'fixture-vision'
+        assert job.harnessExecutionModelId == ('fixture-session' if kind == 'image' and not with_reference else 'fixture-vision')
         if kind == 'image':
             assert job.adapterParameters == {}
             assert job.execution.size == 'auto'
@@ -397,7 +399,8 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
         return observed.copy()
 
     async def generate(source, prompt, **kwargs):
-        sent.append(observed['verificationFingerprint'])
+        await kwargs['before_dispatch']()
+        sent.append(source['harnessModelId'])
         return GeneratedArtifact('md', b'Original screenplay')
 
     monkeypatch.setattr(generation_runtime, 'provider_slot', acquire)
@@ -408,8 +411,10 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
         receipt = await runner.execute(submit, session=session)
         assert receipt.status == 'accepted', receipt
         job = await runner.wait_for_job(pid, receipt.jobIds[0])
-        if change == 'none':
-            assert sent == [HARNESS_PROOF] and job.status == 'succeeded' and job.adopted
+        if change in {'none', 'model', 'inputs'}:
+            assert sent == [observed['harnessModelId']] and job.status == 'succeeded' and job.adopted
+            assert job.inputSnapshot.model.harnessModelId == 'same-cli-model'
+            assert job.harnessExecutionModelId == sent[0]
         else:
             assert not sent and job.status == 'failed' and job.asset is None
             assert job.errorDetails.providerCode == 'harness_settings_changed'
@@ -472,7 +477,8 @@ async def test_harness_initialization_stops_first_request(project, monkeypatch, 
 
     kind = 'text' if stage == 'stdin' else stage
     store, pid, session = project
-    configs, submit = verified_harness_request(project, kind=kind)
+    reference = image_material(project, 'Reference')[1] if stage == 'text' else None
+    configs, submit = verified_harness_request(project, kind=kind, reference=reference)
     runner = CreationGeneration(store, configs)
     peer = CreationGeneration(CreationProjects(store.local), configs)
     script = tmp_path / 'codex.py'
@@ -491,6 +497,8 @@ def pause():
 if '--help' in sys.argv:
     pause()
 elif sys.argv[1] == 'exec':
+    if '--image' in sys.argv:
+        Path(__file__).with_suffix('.received').touch()
     if sys.stdin.read():
         Path(__file__).with_suffix('.sent').touch()
 else:
@@ -509,7 +517,7 @@ else:
     identity = HARNESS_PROOF
 
     async def environment(runtime):
-        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': identity}
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text', 'image'], 'verificationFingerprint': identity}
 
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(script)])
@@ -548,6 +556,7 @@ else:
         script.with_suffix('.go').touch()
         final = await runner.wait_for_job(pid, receipt.jobIds[0])
         assert not script.with_suffix('.sent').exists()
+        assert not script.with_suffix('.received').exists()
         if change == 'cancel':
             assert final.status == 'cancelled' and final.cancelRequested and not final.resumeAllowed
         else:
@@ -999,7 +1008,7 @@ async def test_harness_text_submission_enforces_the_catalog_image_count(project,
 
 
 @pytest.mark.anyio
-async def test_codex_submission_requires_reverification_after_default_model_changes(project, monkeypatch):
+async def test_codex_submission_requires_reverification_after_proof_changes(project, monkeypatch):
     from opendirector.agent import harness_generation
 
     store, pid, session = project

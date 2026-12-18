@@ -190,8 +190,7 @@ class CreationGeneration(GenerationRuntime):
             environment = await asyncio.to_thread(gateway().harness_generation_environment, self.configs, harness_runtime(model.url))
             current = await retry_storage_lock(dispatch_config)
             observed = self._checked_harness_model(current, environment)
-            if (self._job_fingerprint(current) != expected or observed['harnessModelId'] != model.harnessModelId
-                    or tuple(observed['inputModalities']) != model.inputModalities):
+            if self._job_fingerprint(current) != expected:
                 raise ProjectError(_HARNESS_REVERIFY, 409)
         except ProjectError as error:
             await retry_storage_lock(self._check_harness_cancellation, task)
@@ -206,8 +205,15 @@ class CreationGeneration(GenerationRuntime):
             {'text': task['prompt'], 'content': task['promptContent'], 'assets': assets}, enforce_http_budget=False)
         parameters = task['parameters']
         model = _INPUTS.get().inputSnapshot.model
-        before_dispatch = partial(self._check_harness_dispatch, task, model)
-        observed = await before_dispatch()
+        observed = await self._check_harness_dispatch(task, model)
+
+        async def before_dispatch(*, reported_model=None):
+            current = await self._check_harness_dispatch(task, model)
+            execution_model = observed['harnessModelId'] if model.kind == 'agent' else reported_model
+            if execution_model:
+                task['harnessExecutionModelId'] = execution_model
+            return current
+
         async with guard_harness_login(self.configs, harness_runtime(model.url)):
             result = await gateway().generate_with_harness(
                 {**config, **observed}, prompt, thinking=parameters.get('thinking', 'auto'),
@@ -1107,7 +1113,7 @@ class CreationGeneration(GenerationRuntime):
         initial = _INPUTS.get()
         if submitting and job.cancelRequested and not (initial and initial.cancelRequested):
             raise SubmissionCancelled(job.phase)
-        changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'klingDraftOutput', 'runningHubSucceededAt', 'providerRequestId', 'errorDetails', 'technicalCheck') if key in task}
+        changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'klingDraftOutput', 'runningHubSucceededAt', 'providerRequestId', 'harnessExecutionModelId', 'errorDetails', 'technicalCheck') if key in task}
         changes['adopted'] = task.get('adopted', job.adopted)
         if changes['status'] == 'cancelled' and job.cancelRequested:
             changes['remoteCancellation'] = ('unknown' if task.get('errorDetails') else 'requested') if task.get('externalTaskId') else 'not_requested'
@@ -1239,6 +1245,7 @@ class CreationGeneration(GenerationRuntime):
             check = self._technical_check(media_record(asset))
             completed = Job.model_validate({**current_job.model_dump(), 'status': 'succeeded', 'phase': 'complete',
                 'recovery': 'done', 'resumeAllowed': False, 'asset': asset_ref(asset), 'adopted': adopt,
+                'harnessExecutionModelId': task.get('harnessExecutionModelId', current_job.harnessExecutionModelId),
                 'technicalCheck': check, 'errorDetails': None, 'revision': current_job.revision + 1})
             adopted_spec = current_spec.model_copy(update={'currentResultId': result.id, 'revision': current_spec.revision + 1}) if adopt else current_spec
             adopted_item = item
