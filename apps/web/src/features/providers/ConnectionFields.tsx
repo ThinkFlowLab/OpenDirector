@@ -310,6 +310,7 @@ export function ConnectionFields(props: InlineFields | EditorFields) {
               {t("models.service.connectionType")}
               <select
                 value={props.value.connectionType}
+                aria-describedby={`${fieldId}-connection-type-note`}
                 onChange={(event) =>
                   update({
                     connectionType:
@@ -324,6 +325,12 @@ export function ConnectionFields(props: InlineFields | EditorFields) {
                 ))}
               </select>
             </label>
+            <p
+              className="cw-model-note"
+              id={`${fieldId}-connection-type-note`}
+            >
+              {t("models.service.connectionTypeNote")}
+            </p>
           </div>
           <div className="cw-model-connection-field">
             <label>

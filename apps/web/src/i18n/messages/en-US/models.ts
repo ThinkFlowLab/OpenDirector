@@ -163,6 +163,8 @@ export const models = {
   "models.service.connectionInfo": "Connection details",
   "models.service.protocol": "API protocol",
   "models.service.connectionType": "Connection type",
+  "models.service.connectionTypeNote":
+    "Self-hosted is for a service you run yourself. It asks the assistant gateway for the larger output budget, reaches its own address without the system proxy and turns on automatic capability checks; a hosted provider address keeps the budget it already has.",
   "models.service.selfHosted": "Self-hosted (vLLM / vLLM-Omni)",
   "models.service.providerApi": "Provider API",
   "models.service.provider": "Provider",
