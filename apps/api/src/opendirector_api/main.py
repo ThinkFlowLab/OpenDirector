@@ -68,6 +68,11 @@ def video_capabilities(value):
     return value.videoCapabilities.model_dump(exclude_none=True) if value.videoCapabilities else None
 
 
+def video_weights(value):
+    return {'video_weights': value.videoWeights.model_dump(mode='json') if value.videoWeights else None,
+            'weights_supplied': 'videoWeights' in value.model_fields_set}
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -405,7 +410,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                                  model_options=model_options(value), append_only=value.appendOnly,
                                  capabilities_supplied='videoCapabilities' in value.model_fields_set, capability_auto_check=value.capabilityAutoCheck,
                                  next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
-                                 storage=value.storage.model_dump() if value.storage is not None else None)
+                                 storage=value.storage.model_dump() if value.storage is not None else None, **video_weights(value))
 
     @app.post('/api/model-configs/connect-tool', response_model=ModelConfigPublic)
     async def connect_tool_model(value: ToolModelConnection):
@@ -455,7 +460,8 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
                             capability_auto_check=value.capabilityAutoCheck,
-                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
+                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
+                            **video_weights(value))
 
     @app.post('/api/model-configs/capabilities')
     async def model_capabilities(value: ModelCapabilityRequest):
@@ -472,7 +478,8 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
                             capability_auto_check=value.capabilityAutoCheck,
-                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
+                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
+                            **video_weights(value))
 
     @app.delete("/api/model-configs/{config_id}", status_code=204)
     def delete_model_config(config_id: UUID):

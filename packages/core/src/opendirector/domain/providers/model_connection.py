@@ -4,6 +4,7 @@ import json
 from urllib.parse import urlsplit
 
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.providers.h3_weights import frozen_weights_id, video_weights_id
 
 
 def connection_fields(kind, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None):
@@ -54,13 +55,14 @@ def connection_key(url: str, api_key: str, auth_mode: str, existing: dict | None
 
 
 def _identity(*parts) -> str:
-    return hashlib.sha256(json.dumps(parts, separators=(',', ':')).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([part for part in parts if part is not None], separators=(',', ':')).encode()).hexdigest()
 
 
 def configured_identity(config) -> str:
-    return _identity(config['url'], config['modelId'], config['protocol'], config.get('videoAdapter', 'auto'))
+    return _identity(config['url'], config['modelId'], config['protocol'], config.get('videoAdapter', 'auto'),
+                     video_weights_id(config.get('videoWeights')))
 
 
 def accepted_identity(job) -> str:
     model = job.inputSnapshot.model
-    return _identity(model.url, model.modelId, model.protocol, model.videoAdapter)
+    return _identity(model.url, model.modelId, model.protocol, model.videoAdapter, frozen_weights_id(job.adapterParameters))

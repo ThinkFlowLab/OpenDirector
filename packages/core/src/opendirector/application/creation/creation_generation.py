@@ -33,6 +33,7 @@ from opendirector.domain.creation.plan_guides import GUIDE_MISMATCH, submission_
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
+from opendirector.domain.providers.h3_weights import frozen_video_weights, with_accepted_weights
 from opendirector.domain.providers.minimax_speech import is_minimax_speech
 from opendirector.domain.providers import higgsfield, kling_models
 from opendirector.domain.providers.model_connection import accepted_identity, configured_identity
@@ -385,6 +386,10 @@ class CreationGeneration(GenerationRuntime):
             if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni'} and 'duration' in params:
                 segment_frames = params.get('num_frames') if rules['profile'] == 'fasth3-omni' and spec.parameters.h3Segment is not None else None
                 params.update(video_frame_parameters(params['duration'], params.get('fps', FPS), segment_frames))
+            if rules['profile'] == 'vllm-omni-h3' and spec.parameters.seed is not None:
+                params['seed'] = spec.parameters.seed
+            if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni'} and (weights := frozen_video_weights(config)):
+                params['h3Weights'] = weights
         if spec.kind in {'image', 'video'} and config['protocol'] == 'volcengine':
             params['watermark'] = not self.settings.get()['removeWatermark']
         if spec.kind == 'image' and input_rules(config)['profile'] == 'moss-image':
@@ -444,7 +449,9 @@ class CreationGeneration(GenerationRuntime):
         mapping = {'durationSeconds': 'duration', 'size': 'size', 'resolution': 'resolution', 'fps': 'fps',
             'numFrames': 'num_frames', 'numInferenceSteps': 'num_inference_steps', 'guidanceScale': 'guidance_scale',
             'seed': 'seed', 'watermark': 'watermark', 'generateAudio': 'generate_audio'}
-        return dict(kind=kind, **{key: parameters[source] for key, source in mapping.items() if source in parameters})
+        steps = (parameters.get('h3Weights') or {}).get('numInferenceSteps')
+        return dict(kind=kind, **{key: parameters[source] for key, source in mapping.items() if source in parameters},
+                    **({'numInferenceSteps': steps} if steps is not None else {}))
 
     def _score_model(self):
         """The first configured transcription model, in settings order."""
@@ -536,6 +543,7 @@ class CreationGeneration(GenerationRuntime):
                 config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
             if config is None:
                 config = {**latest.inputSnapshot.model.model_dump(mode='json'), 'apiKey': '', 'authMode': 'none'}
+            config = with_accepted_weights(config, latest.adapterParameters)
             token = _INPUTS.set(latest)
             await super()._run(task, pinned, config, mode)
         finally:

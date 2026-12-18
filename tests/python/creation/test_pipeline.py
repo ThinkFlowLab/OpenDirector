@@ -320,6 +320,58 @@ async def test_a_connection_change_reruns_the_steps_downstream_of_it(project):
 
 
 @pytest.mark.anyio
+@pytest.mark.requires_ffmpeg
+async def test_a_cached_step_runs_again_after_its_declared_weights_change(project, tmp_path):
+    store, pid, session = project
+    clip = tmp_path / 'clip.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=32x32:r=24',
+                    '-frames:v', '24', '-pix_fmt', 'yuv420p', str(clip)], check=True)
+
+    class VideoProvider(StubProvider):
+        async def generate(self, config, task, submitted):
+            self.calls.append(task['prompt'])
+            return 'mp4', clip.read_bytes()
+
+    generation, pipelines, _ = _make_runtime(project, VideoProvider())
+    turbo = {'lora': [{'name': 'turbo', 'path': '/models/minimax_h3_fl2v_turbo_4step_v1.2_768p_bf16.safetensors', 'scale': 1.0}],
+             'numInferenceSteps': 4, 'flowShift': 6.0, 'audioFlowShift': 3.0}
+
+    def connect(weights, config_id=None):
+        return generation.configs.save('video', 'http://127.0.0.1:8000/v1', 'MiniMaxAI/MiniMax-H3', '', config_id,
+                                       connection_type='self_hosted', protocol='vllm_omni', auth_mode='none',
+                                       video_weights=weights, weights_supplied=True)
+
+    config = connect(turbo)
+    item, spec = media(project, 'video', title='Shot', purpose='generation')
+    assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                spec=spec.model_copy(update={'prompt': 'Shot', 'modelConfigId': UUID(config['id'])})).status == 'applied'
+    scope = SelectionPipelineScope(kind='selection', itemIds=[item.id])
+    await generation.start()
+    await pipelines.start()
+    try:
+        start = parse_command({
+            'type': 'pipeline.start', 'projectId': str(pid), 'commandId': str(uuid4()),
+            'payload': {'scope': scope.model_dump(mode='json')},
+        })
+        await generation.execute(start, session=session)
+        assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'succeeded'
+
+        async def cached(weights):
+            connect(weights, config['id'])
+            return (await pipelines.plan(pid, scope))['steps'][0]['cached']
+
+        assert await cached(turbo)
+        assert await cached({**turbo, 'partition': 'fl2va', 'tasks': ['t2va']})
+        assert not await cached({**turbo, 'numInferenceSteps': 8})
+        assert not await cached(None)
+        assert not await cached({'partition': 'fl2va'})
+        assert await cached(turbo)
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
 async def test_pipeline_partial_failure_skips_downstream_and_retry_reuses_succeeded(project):
     store, pid, session = project
     provider = StubProvider(fail_prompts={'step-a'})
