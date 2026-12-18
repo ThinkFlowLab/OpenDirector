@@ -1,11 +1,18 @@
 name: Docker smoke
 on:
+  workflow_call:
+    inputs:
+      release-tag:
+        description: Release tag whose image is built and packaged for a release
+        type: string
+        default: ''
   workflow_dispatch:
   pull_request:
     paths:
       - Dockerfile
       - .dockerignore
       - compose.yaml
+      - docker-compose.yml
       - apps/web/**
       - apps/api/src/**
       - apps/desktop/installer/LICENSE.pi
@@ -14,6 +21,7 @@ on:
       - packages/agent/skills/**
       - packages/agent/motion-skills/**
       - scripts/check-brand-assets.ts
+      - scripts/ci/docker_release.py
       - package*.json
       - setup.py
       - build_backend.py
@@ -30,14 +38,26 @@ on:
 permissions:
   contents: read
 jobs:
-  smoke:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      OPENDIRECTOR_IMAGE: opendirector:local
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ inputs.release-tag && format('refs/tags/{0}', inputs.release-tag) || github.sha }}
           persist-credentials: false
-      - run: docker compose build
+      - name: Build the Linux amd64 image
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          set -euo pipefail
+          args=(--platform linux/amd64 --tag opendirector:local)
+          if [[ -n "$RELEASE_TAG" ]]; then
+            args+=(--label "org.opencontainers.image.version=$RELEASE_TAG" --tag "ghcr.io/thinkflowlab/opendirector:$RELEASE_TAG")
+          fi
+          docker build "${args[@]}" .
       - name: Check isolated startup and persistence
         run: |
           if docker compose up -d --no-build; then exit 1; fi
@@ -92,5 +112,31 @@ jobs:
           assert status == "ready", status
           PY
           curl -fsS -H 'X-OpenDirector-Request: 1' http://127.0.0.1:18080/api/health
+      - name: Package the tested release image
+        if: inputs.release-tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p docker-release
+          docker save --output docker-release/docker-image.tar opendirector:local
+          image_id=$(docker image inspect --format '{{.Id}}' opendirector:local)
+          read -r os_name arch <<<"$(docker image inspect --format '{{.Os}} {{.Architecture}}' opendirector:local)"
+          python3 -m scripts.ci.docker_release write-receipt \
+            --tag "$RELEASE_TAG" \
+            --commit "$(git rev-parse HEAD)" \
+            --image-id "$image_id" \
+            --os "$os_name" \
+            --architecture "$arch" \
+            --archive docker-release/docker-image.tar \
+            --template docker-compose.yml \
+            --output-dir docker-release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.release-tag != ''
+        with:
+          name: docker-release
+          path: docker-release/
+          compression-level: 0
+          if-no-files-found: error
       - if: failure()
         run: docker compose logs

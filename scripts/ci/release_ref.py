@@ -14,9 +14,10 @@ STAGED_JOBS = {
     "wheels / release-ref",
     "wheels / testpypi",
 }
+DOCKER_JOB = "docker / build"
 
 
-def verify_source_run(run_id, tag, commit):
+def _source_run_jobs(run_id, tag, commit):
     if not re.fullmatch(r"[1-9][0-9]*", run_id):
         raise ValueError("Expected a numeric source release run ID")
 
@@ -36,10 +37,28 @@ def verify_source_run(run_id, tag, commit):
     pages = json.loads(subprocess.check_output(
         ["gh", "api", "--paginate", "--slurp", f"{endpoint}/attempts/{attempt}/jobs"], text=True,
     ))
-    passed = {job["name"] for page in pages for job in page["jobs"] if job["conclusion"] == "success"}
+    jobs = [job for page in pages for job in page["jobs"]]
+    return jobs
+
+
+def verify_source_run(run_id, tag, commit):
+    jobs = _source_run_jobs(run_id, tag, commit)
+    passed = {job["name"] for job in jobs if job["conclusion"] == "success"}
     missing = STAGED_JOBS - passed
     if missing:
         raise ValueError(f"Source run is missing successful jobs: {', '.join(sorted(missing))}")
+
+
+def verify_docker_source_run(run_id, tag, commit):
+    jobs = _source_run_jobs(run_id, tag, commit)
+    names = {job["name"] for job in jobs}
+    if DOCKER_JOB not in names:
+        return False
+    passed = {job["name"] for job in jobs if job["conclusion"] == "success"}
+    missing = (STAGED_JOBS | {DOCKER_JOB}) - passed
+    if missing:
+        raise ValueError(f"Source run is missing successful jobs: {', '.join(sorted(missing))}")
+    return True
 
 
 def release_version(tag, source_run_id, env):

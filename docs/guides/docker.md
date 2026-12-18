@@ -11,6 +11,10 @@ docker compose logs --tail 40
 
 Open http://127.0.0.1:18080 in Chrome or Edge. For a remote host, forward the port with `ssh -N -L 18080:127.0.0.1:18080 user@host`. Keep the browser open during MP4 rendering. Do not expose this local service to the network or attach untrusted containers. Set OPENDIRECTOR_PORT to change the host port.
 
+## Published release image
+
+After D1.1 (#1022) adds the pull-only root `docker-compose.yml`, download the `docker-compose.yml` and `.sha256` attached to the matching [GitHub Release](../development/release.md#publish-the-docker-image-and-compose-file) and place it in an empty directory. It pins the public `ghcr.io/thinkflowlab/opendirector:vX.Y.Z@sha256:<digest>` image for that version. On Docker Engine 28+ with Compose v2 or newer, run `docker compose up -d --wait`; no checkout, local build, pre-created volume or GHCR login is needed. The source build instructions above remain available for local development and offline builds. Until #1022 is merged, use the source build and no release Compose asset is published. An administrator must make the GHCR package public once; see [release prerequisites](../development/release.md#administrator-setup-for-the-docker-release).
+
 The external volume stores projects and private settings under /data as UID 10001. If startup fails, check port conflicts, volume ownership and free space. Never point it at your photo library. For offline installation transfer compose.yaml and the output of `docker save opendirector:local -o image.tar`, then use `docker load -i image.tar` instead of building.
 
 Start the backup while Compose is running. The commands stop the service before archiving its mounted data. If a check fails, keep the original volume and restart the original container with `docker compose start` if it was stopped.

@@ -11,6 +11,10 @@ docker compose logs --tail 40
 
 用 Chrome 或 Edge 打开 http://127.0.0.1:18080 。远程主机通过 `ssh -N -L 18080:127.0.0.1:18080 user@host` 转发端口。合成 MP4 期间保持浏览器打开。服务仅供本机使用，禁止对外开放或接入不可信容器。端口冲突时设置 OPENDIRECTOR_PORT。
 
+## 已发布的 Release 镜像
+
+D1.1（#1022）合入根目录只拉取的 `docker-compose.yml` 后，可从对应 [GitHub Release](../development/release.md#发布-docker-镜像与-compose-文件) 下载 `docker-compose.yml` 与 `.sha256`，放入空目录。文件会固定指向该版本公开镜像 `ghcr.io/thinkflowlab/opendirector:vX.Y.Z@sha256:<digest>`。在 Docker Engine 28 及以上版本和 Compose v2 或更新版本中运行 `docker compose up -d --wait`，无需克隆仓库、本地构建、预建卷或登录 GHCR。上面的源码构建说明仍可用于本地开发和离线构建。在 #1022 合入前请使用源码构建，尚不发布 Release Compose 附件。管理员需一次性将 GHCR 包设为公开，详见 [发布前置设置](../development/release.md#docker-发布的管理员前置设置)。
+
 工程和私有设置由 UID 10001 写入独立卷 /data。启动失败时检查端口、卷属主和剩余空间。不要将卷指向原始相册。离线安装时传输 compose.yaml 和 `docker save opendirector:local -o image.tar` 的产物，使用 `docker load -i image.tar` 代替构建。
 
 请在 Compose 服务运行时开始备份。下面的命令会先停止服务，再归档已挂载的数据。检查失败时保留原卷，如果原容器已停止，可用 `docker compose start` 重新启动。

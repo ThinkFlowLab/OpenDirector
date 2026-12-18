@@ -3,6 +3,8 @@ name: OpenDirector release
 on:
   push:
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -18,29 +20,36 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-release-${{ inputs.tag || github.ref_name }}
+  group: desktop-release-${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
 
 jobs:
   installers:
-    if: inputs.source-run-id == ''
+    if: github.event_name != 'release' && inputs.source-run-id == ''
     uses: ./.github/workflows/desktop-installers.yml
     with:
       release-tag: ${{ inputs.tag || github.ref_name }}
 
   wheels:
     if: >-
-      inputs.source-run-id != '' ||
-      (github.repository == 'ThinkFlowLab/OpenDirector' && github.event_name == 'push' && !github.event.deleted)
+      github.event_name != 'release' &&
+      (inputs.source-run-id != '' ||
+      (github.repository == 'ThinkFlowLab/OpenDirector' && github.event_name == 'push' && !github.event.deleted))
     uses: ./.github/workflows/pypi-wheels.yml
     with:
       release-tag: ${{ inputs.tag || github.ref_name }}
       source-run-id: ${{ inputs.source-run-id || '' }}
     secrets:
       TEST_PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}
+
+  docker:
+    if: github.event_name != 'release' && inputs.source-run-id == ''
+    uses: ./.github/workflows/docker-smoke.yml
+    with:
+      release-tag: ${{ inputs.tag || github.ref_name }}
 
   attach-installers:
     name: Attach release artifacts
@@ -56,7 +65,6 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        if: needs.wheels.result == 'success'
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -91,20 +99,88 @@ jobs:
         env:
           VERIFIED_WHEEL_HASHES: ${{ needs.wheels.outputs.wheel-hashes }}
         run: python3 -m scripts.ci.release_wheel_hashes release-assets
-      - name: Attach the verified artifacts to the draft release
+      - name: Attach the verified artifacts to the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+        run: python3 -m scripts.ci.release_assets upload --tag "$RELEASE_TAG" --directory release-assets --create-draft
+
+  publish-docker:
+    name: Publish GHCR image and Compose file
+    needs: [docker, attach-installers]
+    if: >-
+      !cancelled() &&
+      github.repository == 'ThinkFlowLab/OpenDirector' &&
+      github.event_name != 'release' &&
+      needs.attach-installers.result == 'success' &&
+      (needs.docker.result == 'success' || (inputs.source-run-id != '' && needs.docker.result == 'skipped'))
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      GHCR_USERNAME: ${{ github.actor }}
+      GHCR_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      SOURCE_RUN_ID: ${{ inputs.source-run-id || '' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Verify the Docker release source
+        id: source
+        run: python -m scripts.ci.docker_release prepare-source --github-output "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: steps.source.outputs.run-docker == 'true'
+        with:
+          name: docker-release
+          path: downloaded-docker
+          run-id: ${{ inputs.source-run-id || github.run_id }}
+          github-token: ${{ inputs.source-run-id && github.token || '' }}
+      - name: Verify the reusable image archive
+        if: steps.source.outputs.run-docker == 'true'
+        env:
+          COMMIT: ${{ steps.source.outputs.commit }}
+        run: python -m scripts.ci.docker_release verify-receipt --directory downloaded-docker --tag "$RELEASE_TAG" --commit "$COMMIT"
+      - name: Load the tested image
+        if: steps.source.outputs.run-docker == 'true'
         run: |
           set -euo pipefail
-          draft=$(gh api --paginate "repos/$GH_REPO/releases" |
-            jq -r --arg tag "$RELEASE_TAG" '.[] | select(.tag_name == $tag) | .draft')
-          case "$draft" in
-            true) ;;
-            '') gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes ;;
-            *) echo "::error::Release $RELEASE_TAG is already published"; exit 1 ;;
-          esac
-          gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          docker load --input downloaded-docker/docker-image.tar
+          expected=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["image_id"])' downloaded-docker/docker-receipt.json)
+          actual=$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$expected")
+          test "$actual" = "$expected linux/amd64"
+      - name: Log in to GHCR
+        if: steps.source.outputs.run-docker == 'true'
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
+      - name: Preflight and publish the immutable image tag
+        if: steps.source.outputs.run-docker == 'true'
+        env:
+          COMMIT: ${{ steps.source.outputs.commit }}
+        run: python -m scripts.ci.docker_release publish-image --directory downloaded-docker --tag "$RELEASE_TAG" --commit "$COMMIT" --digest-file docker-digest.txt
+      - name: Render the pinned Compose file
+        if: steps.source.outputs.run-docker == 'true'
+        run: |
+          set -euo pipefail
+          digest=$(cat docker-digest.txt)
+          python -m scripts.ci.docker_release render-compose --template downloaded-docker/docker-compose.template.yml --tag "$RELEASE_TAG" --digest "$digest" --output-dir release-docker
+      - name: Attach the Docker release assets
+        if: steps.source.outputs.run-docker == 'true'
+        run: python -m scripts.ci.release_assets upload --tag "$RELEASE_TAG" --directory release-docker
+      - name: Update release notes with the Docker image
+        if: steps.source.outputs.run-docker == 'true'
+        run: |
+          set -euo pipefail
+          digest=$(cat docker-digest.txt)
+          python -m scripts.ci.docker_release update-notes --tag "$RELEASE_TAG" --digest "$digest"
 
   publish-pypi:
     needs: [wheels, attach-installers]
@@ -135,3 +211,34 @@ jobs:
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
           VERIFIED_WHEEL_HASHES: ${{ needs.wheels.outputs.wheel-hashes }}
         run: python -m scripts.ci.pypi_release pypi "$VERSION" release-wheels
+
+  promote-latest:
+    name: Advance the stable GHCR latest tag
+    if: >-
+      github.event_name == 'release' &&
+      github.repository == 'ThinkFlowLab/OpenDirector' &&
+      github.event.release.draft == false &&
+      github.event.release.prerelease == false
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      GHCR_USERNAME: ${{ github.actor }}
+      GHCR_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+      RELEASE_DRAFT: ${{ github.event.release.draft }}
+      RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Promote the stable GHCR latest tag
+        run: python -m scripts.ci.docker_release promote-latest

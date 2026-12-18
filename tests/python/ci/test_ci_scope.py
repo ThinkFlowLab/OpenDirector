@@ -417,7 +417,8 @@ def test_release_reuses_the_staged_hashes_for_install_attachment_and_upload():
     attach = jobs['attach-installers']['steps']
     verify_attachment, upload_attachment = attach[-2:]
     assert 'release_wheel_hashes release-assets' in verify_attachment['run']
-    assert 'gh release upload' in upload_attachment['run']
+    assert 'scripts.ci.release_assets upload' in upload_attachment['run']
+    assert '--clobber' not in upload_attachment['run']
     publish = jobs['publish-pypi']['steps'][-1]
     assert 'pypi_release pypi' in publish['run']
     for step in (verify_attachment, publish):
