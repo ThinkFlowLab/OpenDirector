@@ -1179,3 +1179,35 @@ def test_preset_id_is_bounded_on_write(tmp_path):
                           preset_id="")
     assert empty.value.code == "model_preset_invalid"
     assert ModelConfigs(tmp_path).list() == []
+
+
+def test_omitted_preset_update_preserves_compatible_peer_identity(api):
+    client, _ = api
+    saved = client.post("/api/model-configs/batch", json={
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "openai", "authMode": "none",
+        "presetId": "vllm-omni-local", "modelIds": ["one", "two"], "modelOptions": {},
+        "configId": None, "storage": None,
+    }).json()
+    one = next(model for model in saved if model["modelId"] == "one")
+    two = next(model for model in saved if model["modelId"] == "two")
+    base = {
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "modelId": "one",
+        "apiKey": "", "connectionType": "self_hosted", "authMode": "none",
+    }
+    segmented = client.patch(f"/api/model-configs/{one['id']}", json={
+        **base, "protocol": "vllm_omni_segmentation",
+    })
+    assert segmented.status_code == 200, segmented.text
+    cleared = client.patch(f"/api/model-configs/{one['id']}", json={
+        **base, "protocol": "vllm_omni_segmentation", "presetId": None,
+    })
+    assert cleared.status_code == 200 and "presetId" not in cleared.json()
+    restored = client.patch(f"/api/model-configs/{one['id']}", json={
+        **base, "protocol": "openai",
+    })
+    assert restored.status_code == 200, restored.text
+    listed = {model["modelId"]: model for model in client.get("/api/model-configs").json()}
+    assert listed["one"].get("presetId") is None
+    assert listed["two"]["presetId"] == "vllm-omni-local"
+    assert listed["two"]["id"] == two["id"]

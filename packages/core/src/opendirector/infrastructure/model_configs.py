@@ -281,7 +281,7 @@ class ModelConfigs:
                         if peer.get('kind') == item['kind'] and peer.get('protocol') == item['protocol']:
                             if 'presetId' in item:
                                 peer['presetId'] = item['presetId']
-                            else:
+                            elif clear_preset:
                                 peer.pop('presetId', None)
                         if 'storage' in item:
                             peer['storage'] = item['storage']
