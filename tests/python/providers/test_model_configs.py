@@ -1493,3 +1493,50 @@ def test_append_only_rejects_clearing_an_existing_preset(api):
     })
     assert conflict.status_code == 409
     assert conflict.json()["code"] == "model_append_conflict"
+
+
+def test_changing_video_protocol_resets_inherited_adapter_and_capabilities(api):
+    client, _ = api
+    video = client.post("/api/model-configs", json={
+        "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-gen",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "vllm_omni",
+        "authMode": "none", "videoAdapter": "fasth3",
+    })
+    assert video.status_code == 200, video.text
+    changed = client.post("/api/model-configs/batch", json={
+        "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-gen",
+        "modelIds": ["video-gen"], "modelOptions": {}, "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "vllm_omni_depth",
+        "authMode": "none", "configId": video.json()["id"], "storage": None,
+    })
+    assert changed.status_code == 200, changed.text
+    row = changed.json()[0]
+    assert row["protocol"] == "vllm_omni_depth"
+    assert row["videoAdapter"] == "auto" and row["videoCapabilities"] is None
+
+    single = client.post("/api/model-configs", json={
+        "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-body",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "vllm_omni",
+        "authMode": "none", "videoAdapter": "minimax_h3",
+    }).json()
+    patched = client.patch(f"/api/model-configs/{single['id']}", json={
+        "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-body",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "vllm_omni_bodies",
+        "authMode": "none",
+    })
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["videoAdapter"] == "auto" and patched.json()["videoCapabilities"] is None
+
+
+@pytest.mark.parametrize("preset_id", [5, ["a"], "x" * 65])
+def test_malformed_saved_preset_id_is_rejected_on_read(tmp_path, preset_id):
+    configs = ModelConfigs(tmp_path)
+    configs.save("image", "http://127.0.0.1:8000/v1", "m", "",
+                 connection_type="self_hosted", protocol="openai", auth_mode="none",
+                 preset_id="vllm-omni-local")
+    path = configs.path
+    data = json.loads(path.read_text())
+    data["models"][0]["presetId"] = preset_id
+    path.write_text(json.dumps(data))
+    with pytest.raises(ProjectError, match="模型配置文件无法读取"):
+        ModelConfigs(tmp_path).list()
