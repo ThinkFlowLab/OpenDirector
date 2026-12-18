@@ -569,6 +569,9 @@ export function ModelServiceForm({
         {value.protocol === "higgsfield_open" && (
           <p className="cw-model-note">{t("models.service.higgsfieldNote")}</p>
         )}
+        {value.protocol === "imagineart" && (
+          <p className="cw-model-note">{t("models.service.imagineartNote")}</p>
+        )}
         <ModelPicker
           modelPlaceholder={t("models.service.modelPlaceholder")}
           available={modelIds}

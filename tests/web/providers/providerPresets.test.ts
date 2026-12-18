@@ -562,3 +562,26 @@ test("Kling Auto follows the provider default, eligible tiers and explicit overr
   assert.equal(klingResolution("auto", "higgsfield_open", automatic, both), "1080P");
   assert.equal(klingResolution("auto", "higgsfield_open", { ...automatic, outputs: caps.outputs.slice(0, 1) }, ["auto", "480P"]), "480P");
 });
+
+test("ImagineArt offers image and video models through one connection", () => {
+  const preset = PROVIDER_PRESETS.find((item) => item.id === "imagineart")!;
+  assert.ok(preset);
+  assert.deepEqual(preset.kinds, ["image", "video"]);
+  assert.deepEqual(preset.modelsByKind, {
+    image: ["imagineart-2.0"],
+    video: ["seedance-2.5"],
+  });
+  assert.equal(preset.protocol, "imagineart");
+  assert.equal(preset.url, "https://api.imagine.art/v1");
+  assert.equal(preset.authMode, "bearer");
+  assert.ok(providerOptions("image").some((item) => item.id === "imagineart"));
+  assert.ok(providerOptions("video").some((item) => item.id === "imagineart"));
+  assert.ok(!providerOptions("agent").some((item) => item.id === "imagineart"));
+  for (const [kind, modelId] of [["image", "imagineart-2.0"], ["video", "seedance-2.5"]] as const) {
+    const model: ModelConfig = { ...preset, id: `saved-${kind}`, kind, modelId,
+      url: `${preset.url}/`,
+      inputRules: { profile: "", allowedKinds: [], maxImages: 0,
+        maxVideos: 0, maxAudios: 0, videoModes: [] } };
+    assert.equal(providerPresetFor(model), "imagineart");
+  }
+});

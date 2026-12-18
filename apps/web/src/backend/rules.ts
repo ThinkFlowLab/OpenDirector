@@ -95,6 +95,7 @@ export interface ModelConfig {
     | "openai"
     | "volcengine"
     | "higgsfield_open"
+    | "imagineart"
     | "opendev_magi"
     | "minimax_video_v2"
     | "happywan_video"

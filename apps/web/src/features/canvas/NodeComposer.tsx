@@ -2227,7 +2227,7 @@ export function NodeComposer({
           {mode === "video" &&
             (!backend ||
               config?.protocol === "volcengine" ||
-              (config?.protocol === "higgsfield_open" && config.inputRules.generateAudioOptions?.includes(false)) ||
+              ((config?.protocol === "higgsfield_open" || config?.protocol === "imagineart") && config.inputRules.generateAudioOptions?.includes(false)) ||
               config?.protocol === "opendev_magi") && (
               <label className="cw-audio-toggle">
                 <span>

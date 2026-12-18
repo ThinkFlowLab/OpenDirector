@@ -120,7 +120,7 @@ class GenerationRuntime(ABC):
         details = task.get('errorDetails') or {}
         if details.get('providerStatus') in {'failed', 'cancelled', 'expired'}:
             return 'retry'  # The original remote task is confirmed terminal.
-        if task.get('externalTaskId') and (task['kind'] == 'video' or task.get('protocol') == 'comfyui'):
+        if task.get('externalTaskId') and (task['kind'] == 'video' or task.get('protocol') in {'comfyui', 'imagineart'}):
             return 'remote'
         if metadata and metadata.get('url'):
             return 'download'
@@ -319,7 +319,7 @@ class GenerationRuntime(ABC):
                     cancel_config = config or self.configs.resolve(task['modelConfigId'], task['kind'])
                     if cancel_config['url'] != task['baseURL'] or cancel_config['modelId'] != task['model'] or task.get('protocol') and cancel_config.get('protocol') != task['protocol']:
                         raise ProjectError('原模型配置已变化，供应商取消未确认。', 409)
-                    if task.get('protocol') == 'higgsfield_open':
+                    if task.get('protocol') in {'higgsfield_open', 'imagineart'}:
                         await self.provider.cancel(cancel_config, task["externalTaskId"], recovery_cache=cache)
                     else:
                         await self.provider.cancel(cancel_config, task["externalTaskId"])

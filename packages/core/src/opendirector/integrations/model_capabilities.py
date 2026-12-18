@@ -8,7 +8,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.minimax_models import MINIMAX_MODELS
 from opendirector.domain.providers.kling_models import KLING_MODELS, kling_capabilities
 from opendirector.domain.providers.bigmodel_video import COGVIDEO_MODEL, cogvideo_capabilities
-from opendirector.domain.providers import higgsfield, opendev_magi, runninghub_models
+from opendirector.domain.providers import higgsfield, imagineart, opendev_magi, runninghub_models
 from opendirector.domain.providers.video_capabilities import VideoCapabilities
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
 from opendirector.integrations.volcengine import endpoint
@@ -39,6 +39,11 @@ async def read_service_models(config, transport=None):
     if config.get('protocol') == 'higgsfield_open':
         return [{'id': higgsfield.MODEL, 'videoCapabilities': higgsfield.magi2_capabilities()},
                 {'id': higgsfield.KLING, 'videoCapabilities': higgsfield.kling_capabilities()}]
+    if config.get('protocol') == imagineart.PROTOCOL:
+        # Built-in declarations; listing models does not verify the key.
+        if config.get('kind') == 'image':
+            return [{'id': imagineart.IMAGE_MODEL}]
+        return [{'id': imagineart.VIDEO_MODEL, 'videoCapabilities': imagineart.capabilities()}]
     if config.get('protocol') == 'bigmodel_video':
         return [{'id': COGVIDEO_MODEL, 'videoCapabilities': cogvideo_capabilities()}]
     if config.get('protocol') == 'happywan_video':
