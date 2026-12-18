@@ -626,7 +626,20 @@ async def test_pipeline_uses_the_initiating_harness(project, monkeypatch, entry,
                     headers={'X-OpenDirector-Session': session, 'X-OpenDirector-Harness': active},
                     json={**command, 'commandId': str(uuid4()), 'projectId': str(pid)})
                 receipt = response.raise_for_status().json()
-        return await _wait_pipeline(pipelines, pid, receipt['pipelineExecutionId'])
+        status = await _wait_pipeline(pipelines, pid, receipt['pipelineExecutionId'])
+        if entry == 'canvas' and status['status'] == 'failed':
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
+                for language, expected in (('en-US', 'The selected model'), ('zh-CN', '所选模型')):
+                    for query in ({'type': 'pipeline.execution.get', 'objectId': str(status['executionId'])},
+                                  {'type': 'pipeline.executions.list'}):
+                        response = await client.post(f'/api/creation/projects/{pid}/queries',
+                            headers={'Accept-Language': language},
+                            json={**query, 'queryId': str(uuid4()), 'projectId': str(pid)})
+                        result = response.raise_for_status().json()
+                        execution = result['executions'][0] if 'executions' in result else result
+                        assert execution['issue']['message'].startswith(expected)
+                        assert execution['steps'][0]['issue'] == execution['issue']
+        return status
 
     try:
         status = await run(runtime)

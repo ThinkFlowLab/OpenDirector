@@ -495,10 +495,11 @@ class CreationGeneration(GenerationRuntime):
             raise ProjectError('参照音乐需要先把参照扒成乐谱，请在“模型接入”中添加扒谱模型（vLLM-Omni 扒谱接口）。', 409)
         return config
 
-    def _prepare_harness_model(self, config, read_environment):
+    @classmethod
+    def prepare_harness_model(cls, config, read_environment):
         if config['protocol'] != HARNESS_PROTOCOL:
             return None
-        return self._checked_harness_model(config, read_environment(harness_runtime(config['url'])))
+        return cls._checked_harness_model(config, read_environment(harness_runtime(config['url'])))
 
     @staticmethod
     def _checked_harness_model(config, environment):
@@ -720,7 +721,7 @@ class CreationGeneration(GenerationRuntime):
                     config = self.configs.resolve(
                         str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind,
                         require_running=True, active_harness=active_harness)
-                    harness_model = self._prepare_harness_model(config, read_environment)
+                    harness_model = self.prepare_harness_model(config, read_environment)
                     if harness_model is not None:
                         config = {**config, **harness_model}
                     rules_dict = self.availability.effective_input_rules(config)
@@ -921,7 +922,7 @@ class CreationGeneration(GenerationRuntime):
                 capability_config = self.configs.resolve(
                     str(voice_spec.modelConfigId), 'agent' if voice_spec.kind == 'text' else voice_spec.kind,
                     require_running=True, active_harness=active_harness)
-                harness_model = self._prepare_harness_model(capability_config, gateway().harness_generation_environment)
+                harness_model = self.prepare_harness_model(capability_config, gateway().harness_generation_environment)
                 if capability_config['protocol'] != HARNESS_PROTOCOL:
                     capability_identity = self.availability.prepare(capability_config)
             except ProjectError as error:

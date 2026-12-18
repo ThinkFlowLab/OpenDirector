@@ -239,6 +239,30 @@ def verified_harness_request(project, kind='text', *, reference=None):
     return configs, submit
 
 
+@pytest.mark.parametrize('kind', ['image', 'text'])
+def test_canvas_projection_observes_active_harness_verification(project, monkeypatch, kind):
+    from opendirector.agent import harness_generation
+    from opendirector.application.creation.creation_canvas import CreationCanvas
+
+    store, pid, _ = project
+    _, submit = verified_harness_request(project, kind)
+    canvas = CreationCanvas(store)
+    observed = {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+    probes = []
+
+    async def environment(runtime):
+        probes.append(runtime)
+        return observed
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    for runtime, proof, expected in [('claude', HARNESS_PROOF, False), ('codex', HARNESS_PROOF, True),
+                                     ('codex', 'b' * 64, False)]:
+        observed['verificationFingerprint'] = proof
+        view = canvas.projection(pid, active_harness=runtime)
+        assert view['capabilities'][str(submit.payload.originItemId)].canGenerate is expected
+    assert probes == ['codex', 'codex']
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize('kind', ['image', 'text'])
 @pytest.mark.parametrize('runtime', ['claude', 'default'])

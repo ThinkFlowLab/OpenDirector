@@ -481,6 +481,16 @@ def model_list_message(chinese: str) -> str | None:
     )
 
 
+_UNAVAILABLE_MODEL = '所选模型不存在或类别不符，请在设置中配置并重新选择。'
+
+
+def localized_pipeline_issue(language, issue):
+    if not issue or (not issue['code'].startswith('harness_') and issue['message'] != _UNAVAILABLE_MODEL):
+        return issue
+    return {**issue, 'message': localized_error_for_language(
+        language, chinese=issue['message'], status=422, code=issue['code'])}
+
+
 def localized_error_for_language(
     language: str | None,
     *,
@@ -518,6 +528,8 @@ def localized_error_for_language(
             return f'The generation job for assembly segment “{segment[1]}” is missing its source canvas node (originItemId).'
     if code == 'command_conflict' and chinese == '该工程标识已经使用。':
         return 'This project ID is already in use.'
+    if code == 'invalid_input' and chinese == _UNAVAILABLE_MODEL:
+        return 'The selected model is unavailable or does not match this task. Choose an available model and try again.'
     if code == 'invalid_input' and chinese == '对象标识已存在。':
         return 'This object ID is already in use.'
     if code == 'invalid_input' and chinese == '聊天引用超过数量上限，请移除部分引用。':

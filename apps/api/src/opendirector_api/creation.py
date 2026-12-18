@@ -43,7 +43,7 @@ from opendirector_api.event_hub import ProjectEventHub, _UNSET, probe_db_data_ve
 from opendirector_api.models import AssetSource, HarnessRuntime, Session, UrlSource
 from opendirector_api.localization import localized_receipt
 
-from opendirector_api.localization import localized_error_for_language
+from opendirector_api.localization import localized_error_for_language, localized_pipeline_issue
 
 
 CanvasHarness = Annotated[HarnessRuntime | Literal['default'], Header(alias='X-OpenDirector-Harness')]
@@ -384,9 +384,14 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                 return await executor.plan(
                     project_id, value.scope, cache_policy=value.cachePolicy, force_from_item_id=value.forceFromItemId,
                 )
-            if value.type == 'pipeline.executions.list':
-                return {'executions': await executor.history(project_id, value.groupId)}
-            return await executor.status(project_id, value.objectId)
+            listing = value.type == 'pipeline.executions.list'
+            executions = (await executor.history(project_id, value.groupId) if listing
+                          else [await executor.status(project_id, value.objectId)])
+            language = request.headers.get('accept-language')
+            for execution in executions:
+                for entry in (execution, *execution['steps']):
+                    entry['issue'] = localized_pipeline_issue(language, entry.get('issue'))
+            return {'executions': executions} if listing else executions[0]
         result = await canvas.query(value, generation=generation, active_harness=active_harness)
         if value.type == 'receipt.get':
             return localized_receipt(request, CommandReceipt.model_validate(result))
