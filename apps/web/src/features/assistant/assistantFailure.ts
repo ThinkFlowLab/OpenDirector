@@ -9,6 +9,7 @@ const BY_CODE: Record<string, MessageKey> = {
   agent_cli_exit: "assistant.failure.exit",
   agent_cli_output_invalid: "assistant.failure.output",
   agent_output_limit: "assistant.failure.outputLimit",
+  context_budget_exceeded: "assistant.failure.budget",
 };
 
 export function assistantFailureText(
