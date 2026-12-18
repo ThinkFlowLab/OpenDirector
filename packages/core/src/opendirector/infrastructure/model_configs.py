@@ -378,6 +378,11 @@ class ModelConfigs:
             inherited_storage = next((item['storage'] for item in previous if item.get('storage')), None)
             storage_values = storage_settings(storage, existing=inherited_storage) if storage is not None else inherited_storage
             peers = {item['modelId']: item for item in previous if item['kind'] == kind}
+            if legacy_segmentation:
+                # Migration rewrites the vision rows as the new kind, so they
+                # are the peers whose identity carries over.
+                for item in previous:
+                    peers.setdefault(item['modelId'], item)
             saved = []
             for field in fields:
                 old = peers.get(field['modelId'])
@@ -385,7 +390,7 @@ class ModelConfigs:
                     saved.append(old)
                     continue
                 if not append_only and old is None and len(previous) == 1 and len(fields) == 1 \
-                        and existing and existing['kind'] == kind:
+                        and existing and (existing['kind'] == kind or legacy_segmentation):
                     old = existing
                 item = {'id': old['id'] if old else str(uuid4()), 'kind': kind, **field, **connection,
                         'apiKey': key, 'providerId': provider_id, 'videoAdapter': video_adapter or 'auto'}
@@ -411,7 +416,8 @@ class ModelConfigs:
                     self._write(models + additions)
                 return [self._public(item) for item in saved]
             remaining = [item for item in models
-                         if item not in previous or item['kind'] != kind]
+                         if item not in previous
+                         or (item['kind'] != kind and not legacy_segmentation)]
             for item in remaining:
                 if item.get('providerId') == provider_id:
                     item.update(url=fields[0]['url'], apiKey=key, connectionType=connection['connectionType'], authMode=connection['authMode'], proxyMode=connection['proxyMode'])
