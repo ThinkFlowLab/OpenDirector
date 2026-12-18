@@ -34,7 +34,8 @@ class Stream(httpx.AsyncByteStream):
 async def gateway_server(tmp_path, handler, *, broken_cleanup=False):
     trace = tmp_path / 'model.jsonl'
     gateway = ModelGateway(
-        {'modelId': 'fixture', 'url': 'http://provider.invalid', 'authMode': 'none'},
+        {'modelId': 'fixture', 'url': 'http://provider.invalid', 'authMode': 'none',
+         'connectionType': 'self_hosted'},
         'auto', 'local-token', 'project', 'turn', httpx.MockTransport(handler), trace_path=trace,
     )
     def connect(reader, writer):
@@ -205,8 +206,11 @@ def test_openai_gpt5_replaces_incoming_max_tokens_and_deepseek_matches_admission
         ({'id': 'c7', 'kind': 'agent', 'modelId': 'deepseek-chat', 'url': 'https://api.deepseek.com/v1', 'apiKey': 'sk-ds'}, 'auto', {'max_tokens': 1024}, ('max_tokens', 57344), 57344),
         ({'id': 'c8', 'kind': 'agent', 'modelId': 'deepseek-chat', 'url': 'https://api.deepseek.com/v1', 'apiKey': 'sk-ds'}, 'high', {'max_tokens': 1024}, ('max_tokens', 65536), 65536),
         ({'id': 'c9', 'kind': 'agent', 'modelId': 'qwen-plus', 'url': 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'apiKey': 'sk-q'}, 'auto', {'max_tokens': 1024}, ('max_tokens', 8192), 8192),
-        ({'id': 'c10', 'kind': 'agent', 'modelId': 'deepseek-r1-distill-7b', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'high', {'max_tokens': 1024}, ('max_tokens', GATEWAY_MAX_TOKENS), 8192),
-        ({'id': 'c11', 'kind': 'agent', 'modelId': 'gpt-5', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'high', {'max_tokens': 1024}, ('max_completion_tokens', GATEWAY_MAX_TOKENS), 8192),
+        ({'id': 'c10', 'kind': 'agent', 'modelId': 'deepseek-r1-distill-7b', 'url': 'http://localhost:8000/v1', 'apiKey': '', 'connectionType': 'self_hosted'}, 'high', {'max_tokens': 1024}, ('max_tokens', GATEWAY_MAX_TOKENS), 8192),
+        ({'id': 'c11', 'kind': 'agent', 'modelId': 'gpt-5', 'url': 'http://localhost:8000/v1', 'apiKey': '', 'connectionType': 'self_hosted'}, 'high', {'max_tokens': 1024}, ('max_completion_tokens', GATEWAY_MAX_TOKENS), 8192),
+        ({'id': 'c12', 'kind': 'agent', 'modelId': 'qwen-plus', 'url': 'https://models.example.com/v1', 'apiKey': 'sk-x'}, 'high', {'max_tokens': 1024}, ('max_tokens', 8192), 8192),
+        ({'id': 'c13', 'kind': 'agent', 'modelId': 'qwen-plus', 'url': 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', 'apiKey': 'sk-q'}, 'high', {'max_tokens': 1024}, ('max_tokens', 8192), 8192),
+        ({'id': 'c14', 'kind': 'agent', 'modelId': 'qwen-plus', 'url': 'https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', 'apiKey': 'sk-q'}, 'high', {'max_tokens': 1024}, ('max_tokens', 8192), 8192),
     ]
 
     def capture_handler(req: httpx.Request) -> httpx.Response:
@@ -238,7 +242,7 @@ def test_openai_gpt5_replaces_incoming_max_tokens_and_deepseek_matches_admission
         assert _assistant_request(cfg, thinking).parameters == ((field, admitted),)
 
 
-def test_gateway_budget_keeps_hosted_providers_and_asks_for_more_everywhere_else():
+def test_gateway_budget_expands_only_for_self_hosted_or_declared_routes():
     from opendirector.integrations.chat_completions import (
         CHAT_MAX_TOKENS,
         GATEWAY_MAX_TOKENS,
@@ -246,49 +250,76 @@ def test_gateway_budget_keeps_hosted_providers_and_asks_for_more_everywhere_else
         STRUCTURED_OUTPUT_HOSTS,
         gateway_max_tokens,
         gateway_wait_seconds,
+        hosted_provider_host,
     )
 
-    def config(url):
-        return {'kind': 'agent', 'modelId': 'model', 'url': url, 'apiKey': 'k'}
+    def config(url, **extra):
+        return {'kind': 'agent', 'modelId': 'model', 'url': url, 'apiKey': 'k', **extra}
 
-    assert HOSTED_PROVIDER_HOSTS == STRUCTURED_OUTPUT_HOSTS | {'api.minimax.cn', 'api.minimax.io'}
-    for url in ('https://dashscope.aliyuncs.com/compatible-mode/v1', 'https://open.bigmodel.cn/api/paas/v4',
-                'https://api.moonshot.cn/v1', 'https://api.minimax.cn/v1', 'https://api.minimax.io/v1'):
+    assert HOSTED_PROVIDER_HOSTS == STRUCTURED_OUTPUT_HOSTS | {
+        'api.minimax.cn', 'api.minimax.io', 'dashscope-intl.aliyuncs.com'}
+    assert hosted_provider_host('llm-example.cn-beijing.maas.aliyuncs.com')
+    assert hosted_provider_host('ws-example.ap-southeast-1.maas.alibabacloud.com')
+    assert not hosted_provider_host('models.example.com')
+    # A port never decides the answer, and a look-alike suffix is not a match.
+    assert hosted_provider_host('DASHSCOPE-INTL.ALIYUNCS.COM:443')
+    assert hosted_provider_host('llm-example.cn-beijing.maas.aliyuncs.com:8000')
+    assert not hosted_provider_host('models.example.com:8000')
+    assert not hosted_provider_host('evil.maas.aliyuncs.com.attacker.example')
+    for url in ('https://dashscope.aliyuncs.com/compatible-mode/v1',
+                'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+                'https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+                'https://ws-example.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1',
+                'https://open.bigmodel.cn/api/paas/v4', 'https://api.moonshot.cn/v1',
+                'https://api.minimax.cn/v1', 'https://api.minimax.io/v1'):
         assert gateway_max_tokens(config(url)) == CHAT_MAX_TOKENS
         assert gateway_max_tokens(config(url), ceiling=65536) == CHAT_MAX_TOKENS
+        assert gateway_max_tokens(config(url, connectionType='self_hosted')) == CHAT_MAX_TOKENS
+        assert gateway_max_tokens(config(url, connectionType='self_hosted'), ceiling=65536) == CHAT_MAX_TOKENS
         assert gateway_wait_seconds(config(url)) == 180
-    for url in ('https://dashscope-intl.aliyuncs.com/compatible-mode/v1', 'https://models.example.com/v1',
-                'http://localhost:8000/v1'):
-        assert gateway_max_tokens(config(url)) == GATEWAY_MAX_TOKENS
+    for url in ('https://models.example.com/v1', 'http://localhost:8000/v1'):
+        # An address alone proves nothing: an undeclared host keeps the admitted budget.
+        assert gateway_max_tokens(config(url)) == CHAT_MAX_TOKENS
+        assert gateway_max_tokens(config(url, connectionType='api')) == CHAT_MAX_TOKENS
+        assert gateway_wait_seconds(config(url)) == 180
+        # A declared self-hosted connection or a declared route limit expands it.
+        assert gateway_max_tokens(config(url, connectionType='self_hosted')) == GATEWAY_MAX_TOKENS
+        assert gateway_max_tokens(config(url), ceiling=65536) == GATEWAY_MAX_TOKENS
         assert gateway_max_tokens(config(url), ceiling=16384) == 16384
-        assert gateway_max_tokens(config(url), ceiling=4096) == CHAT_MAX_TOKENS
+        assert gateway_max_tokens(config(url, connectionType='self_hosted'), ceiling=16384) == 16384
+        assert gateway_max_tokens(config(url, connectionType='self_hosted'), ceiling=4096) == CHAT_MAX_TOKENS
+        assert gateway_wait_seconds(config(url, connectionType='self_hosted')) == 720
+        assert gateway_wait_seconds(config(url), ceiling=16384) == 360
 
 
 def test_motion_max_tokens_preserves_self_hosted_and_openai_ceilings():
     from opendirector.application.motion.motion_generation import _motion_max_tokens
     from opendirector.integrations.chat_completions import CHAT_MAX_TOKENS, GATEWAY_MAX_TOKENS, gateway_max_tokens
 
-    self_hosted_gpt5 = {'url': 'http://localhost:8000/v1', 'modelId': 'gpt-5'}
-    self_hosted_ds_flash = {'url': 'http://localhost:8000/v1', 'modelId': 'deepseek-flash'}
-    self_hosted_ds_chat = {'url': 'http://localhost:8000/v1', 'modelId': 'deepseek-chat'}
+    # Motion reads the address and the model only; a connection type never reaches it.
+    local_gpt5 = {'url': 'http://localhost:8000/v1', 'modelId': 'gpt-5'}
+    local_ds_flash = {'url': 'http://localhost:8000/v1', 'modelId': 'deepseek-flash'}
+    local_ds_chat = {'url': 'http://localhost:8000/v1', 'modelId': 'deepseek-chat'}
     openai_legacy = {'url': 'https://api.openai.com/v1', 'modelId': 'gpt-4o'}
 
-    assert _motion_max_tokens(self_hosted_gpt5, 'auto') == 32768
-    assert _motion_max_tokens(self_hosted_gpt5, 'high') == 65536
-    assert gateway_max_tokens(self_hosted_gpt5, 'high') == GATEWAY_MAX_TOKENS
+    assert _motion_max_tokens(local_gpt5, 'auto') == 32768
+    assert _motion_max_tokens(local_gpt5, 'high') == 65536
 
-    assert _motion_max_tokens(self_hosted_ds_flash, 'off') == 32768
-    assert _motion_max_tokens(self_hosted_ds_flash, 'auto') == 65536
-    assert _motion_max_tokens(self_hosted_ds_flash, 'high') == 131072
-    assert gateway_max_tokens(self_hosted_ds_flash, 'high') == GATEWAY_MAX_TOKENS
+    assert _motion_max_tokens(local_ds_flash, 'off') == 32768
+    assert _motion_max_tokens(local_ds_flash, 'auto') == 65536
+    assert _motion_max_tokens(local_ds_flash, 'high') == 131072
 
-    assert _motion_max_tokens(self_hosted_ds_chat, 'off') == 16384
-    assert _motion_max_tokens(self_hosted_ds_chat, 'auto') == 32768
-    assert gateway_max_tokens(self_hosted_ds_chat, 'high') == GATEWAY_MAX_TOKENS
+    assert _motion_max_tokens(local_ds_chat, 'off') == 16384
+    assert _motion_max_tokens(local_ds_chat, 'auto') == 32768
 
     assert _motion_max_tokens(openai_legacy, 'auto') == 32768
     assert _motion_max_tokens(openai_legacy, 'high') == 65536
     assert gateway_max_tokens(openai_legacy, 'high') == CHAT_MAX_TOKENS
+
+    # The gateway expands the budget only for a connection saved as self-hosted.
+    for config in (local_gpt5, local_ds_flash, local_ds_chat):
+        assert gateway_max_tokens(config, 'high') == CHAT_MAX_TOKENS
+        assert gateway_max_tokens({**config, 'connectionType': 'self_hosted'}, 'high') == GATEWAY_MAX_TOKENS
 
 
 def test_gateway_budget_follows_the_declared_ceiling_and_the_admitted_floor():
@@ -299,7 +330,8 @@ def test_gateway_budget_follows_the_declared_ceiling_and_the_admitted_floor():
         gateway_max_tokens,
     )
 
-    self_hosted = {'url': 'http://localhost:8000/v1', 'modelId': 'reasoning-model', 'apiKey': ''}
+    self_hosted = {'url': 'http://localhost:8000/v1', 'modelId': 'reasoning-model', 'apiKey': '',
+                   'connectionType': 'self_hosted'}
 
     assert gateway_max_tokens(self_hosted) == GATEWAY_MAX_TOKENS
     assert gateway_max_tokens(self_hosted, ceiling=16384) == 16384
@@ -308,6 +340,9 @@ def test_gateway_budget_follows_the_declared_ceiling_and_the_admitted_floor():
     assert gateway_chat_payload(self_hosted, [], ceiling=16384)['max_tokens'] == 16384
     known = {'url': 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'modelId': 'qwen-plus'}
     assert gateway_max_tokens(known, ceiling=65536) == CHAT_MAX_TOKENS
+    undeclared = {'url': 'http://localhost:8000/v1', 'modelId': 'reasoning-model', 'apiKey': ''}
+    assert gateway_max_tokens(undeclared) == CHAT_MAX_TOKENS
+    assert gateway_chat_payload(undeclared, [])['max_tokens'] == CHAT_MAX_TOKENS
 
 
 def test_gateway_wait_follows_the_output_budget():
@@ -317,13 +352,49 @@ def test_gateway_wait_follows_the_output_budget():
         gateway_wait_seconds,
     )
 
-    self_hosted = {'url': 'http://localhost:8000/v1', 'modelId': 'reasoning-model', 'apiKey': ''}
+    self_hosted = {'url': 'http://localhost:8000/v1', 'modelId': 'reasoning-model', 'apiKey': '',
+                   'connectionType': 'self_hosted'}
     assert gateway_wait_seconds(self_hosted) == 720
     assert gateway_wait_seconds(self_hosted, ceiling=16384) == 360
     assert gateway_wait_seconds(self_hosted, ceiling=8192) == 180
     known = {'url': 'https://api.openai.com/v1', 'modelId': 'gpt-5'}
     assert gateway_max_tokens(known) > CHAT_MAX_TOKENS
     assert gateway_wait_seconds(known) == 180
+
+
+def test_saved_agent_connection_decides_the_budget_the_gateway_asks_for(tmp_path):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    configs = ModelConfigs(tmp_path)
+    saved = [configs.save('agent', 'http://localhost:8000/v1', 'reasoning-model', '',
+                          connection_type=connection_type, auth_mode='none')
+             for connection_type in ('self_hosted', 'api')]
+    assert [row['connectionType'] for row in saved] == ['self_hosted', 'api']
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)['max_tokens'])
+        return httpx.Response(200, json={'text': 'ok'})
+
+    async def run():
+        for row in saved:
+            # The backend resolves the stored row; the gateway must see that type.
+            gateway = ModelGateway(configs.resolve(row['id'], 'agent'), 'auto',
+                                   'local-token', 'project', 'turn', httpx.MockTransport(handler))
+            server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
+            try:
+                url = f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions'
+                async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                    response = await client.post(url, headers={'Authorization': 'Bearer local-token'},
+                                                 json={'messages': [{'role': 'user', 'content': 'hello'}]})
+                    assert response.status_code == 200
+            finally:
+                server.close()
+                await server.wait_closed()
+                await asyncio.gather(*list(gateway.active))
+
+    asyncio.run(run())
+    assert sent == [32768, 8192]
 
 
 def test_refused_output_budget_falls_back_once_per_request(tmp_path):
@@ -339,7 +410,8 @@ def test_refused_output_budget_falls_back_once_per_request(tmp_path):
         return httpx.Response(200, json={'text': 'ok'})
 
     async def run():
-        gateway = ModelGateway({'modelId': 'small-context', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'auto',
+        gateway = ModelGateway({'modelId': 'small-context', 'url': 'http://localhost:8000/v1', 'apiKey': '',
+                                'connectionType': 'self_hosted'}, 'auto',
                                'local-token', 'project', 'turn', httpx.MockTransport(handler))
         assert gateway._wait_seconds() == 720
         server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
@@ -386,6 +458,37 @@ def test_refusal_at_or_below_the_admitted_budget_is_relayed_without_retry(tmp_pa
     asyncio.run(run())
 
 
+def test_undeclared_host_asks_for_the_admitted_budget_and_is_not_retried(tmp_path):
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)['max_tokens'])
+        return httpx.Response(400, json={'error': {'message': 'max_tokens exceeds the context window'}})
+
+    async def run():
+        trace = tmp_path / 'model.jsonl'
+        gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'auto',
+                               'local-token', 'project', 'turn', httpx.MockTransport(handler),
+                               trace_path=trace)
+        server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
+        try:
+            url = f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions'
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 400
+                    await response.aread()
+        finally:
+            server.close()
+            await server.wait_closed()
+            await asyncio.gather(*list(gateway.active))
+        assert sent == [8192]
+        assert gateway._wait_seconds() == 180
+        traced = records(tmp_path)
+        assert [record['event'] for record in traced] == ['model.request', 'model.response', 'model.completed']
+
+    asyncio.run(run())
+
+
 def test_refusal_that_persists_at_the_admitted_budget_is_relayed_after_the_retry(tmp_path):
     sent = []
 
@@ -395,7 +498,8 @@ def test_refusal_that_persists_at_the_admitted_budget_is_relayed_after_the_retry
 
     async def run():
         trace = tmp_path / 'model.jsonl'
-        gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'auto',
+        gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': '',
+                                'connectionType': 'self_hosted'}, 'auto',
                                'local-token', 'project', 'turn', httpx.MockTransport(handler),
                                trace_path=trace)
         server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
@@ -432,7 +536,8 @@ def test_refused_output_budget_is_retried_for_request_rejection_statuses(tmp_pat
 
     async def run():
         trace = tmp_path / 'model.jsonl'
-        gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'auto',
+        gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': '',
+                                'connectionType': 'self_hosted'}, 'auto',
                                'local-token', 'project', 'turn', httpx.MockTransport(handler),
                                trace_path=trace)
         server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
@@ -465,7 +570,8 @@ def test_failures_unrelated_to_the_output_budget_are_not_retried(tmp_path, statu
 
     async def run():
         trace = tmp_path / 'model.jsonl'
-        gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'auto',
+        gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': '',
+                                'connectionType': 'self_hosted'}, 'auto',
                                'local-token', 'project', 'turn', httpx.MockTransport(handler),
                                trace_path=trace)
         server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
@@ -517,7 +623,8 @@ def test_refused_budget_retry_waits_only_as_long_as_the_admitted_budget(tmp_path
 
     async def run():
         trace = tmp_path / 'model.jsonl'
-        gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': ''}, 'auto',
+        gateway = ModelGateway({'modelId': 'fixture', 'url': 'http://localhost:8000/v1', 'apiKey': '',
+                                'connectionType': 'self_hosted'}, 'auto',
                                'local-token', 'project', 'turn', httpx.MockTransport(handler),
                                trace_path=trace)
         server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)

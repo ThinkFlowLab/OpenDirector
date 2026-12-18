@@ -189,7 +189,32 @@ STRUCTURED_OUTPUT_HOSTS = frozenset({
     "api.atlascloud.ai",
 })
 
-HOSTED_PROVIDER_HOSTS = frozenset(STRUCTURED_OUTPUT_HOSTS | {"api.minimax.cn", "api.minimax.io"})
+HOSTED_PROVIDER_HOSTS = frozenset(STRUCTURED_OUTPUT_HOSTS | {
+    "api.minimax.cn",
+    "api.minimax.io",
+    "dashscope-intl.aliyuncs.com",
+})
+
+# Model Studio workspace endpoints: <workspace>.<region>.maas.aliyuncs.com, on either cloud domain.
+HOSTED_PROVIDER_HOST_SUFFIXES = (".maas.aliyuncs.com", ".maas.alibabacloud.com")
+
+
+def hosted_provider_host(hostname: str | None) -> bool:
+    """Report whether a host belongs to a hosted provider.
+
+    A caller may pass `host:port`; a port never changes the answer, so it is
+    dropped here. An IPv6 literal keeps its colons.
+    """
+    host = (hostname or "").strip().lower()
+    if host.count(":") == 1:
+        name, _, port = host.partition(":")
+        if port.isdigit():
+            host = name
+    return host in HOSTED_PROVIDER_HOSTS or host.endswith(HOSTED_PROVIDER_HOST_SUFFIXES)
+
+
+def self_hosted_connection(config: dict) -> bool:
+    return str(config.get("connectionType") or "").strip().lower() == "self_hosted"
 
 
 def structured_output_max_tokens(config: dict, thinking: str | None = None) -> int:
@@ -219,7 +244,9 @@ def gateway_max_tokens(config: dict, thinking: str | None = None, ceiling: int |
         return 65536 if thinking_level == "high" else 32768
     if hostname == "api.deepseek.com":
         return structured_output_max_tokens(config, thinking_level)
-    if hostname in HOSTED_PROVIDER_HOSTS:
+    if hosted_provider_host(hostname):
+        return CHAT_MAX_TOKENS
+    if ceiling is None and not self_hosted_connection(config):
         return CHAT_MAX_TOKENS
     room = GATEWAY_MAX_TOKENS if ceiling is None else ceiling
     return max(CHAT_MAX_TOKENS, min(GATEWAY_MAX_TOKENS, room))
