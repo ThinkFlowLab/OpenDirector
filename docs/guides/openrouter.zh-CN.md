@@ -17,6 +17,7 @@ OpenRouter 提供统一的 API Key 和接入地址（`https://openrouter.ai/api/
 ## 图片生成与编辑
 
 - 请求发往 `POST /images`，携带 `model`、`prompt`、`n`、`output_format`、`response_format`、可选 `aspect_ratio` 以及最多 10 张 `input_references` 参考图（PNG、JPEG、WebP 或 GIF，单张不超过 20 MB）。
+- 图片输出尺寸保持 `auto`（仅提供并发送 `aspect_ratio` 画幅比例，具体像素尺寸由所选 OpenRouter 模型决定，不宣传固定像素尺寸）。
 - 同时支持 `b64_json` 与 `url` 响应，并根据实际图片字节签名确定保存格式。
 
 ## 异步视频生成

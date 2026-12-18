@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  backendAspectRatios,
   backendBlocker,
   backendDurations,
   backendResolutions,
+  serviceGenerationSettings,
   serviceVideoSettings,
   type ModelConfig,
   type VideoCapabilities,
@@ -311,4 +313,49 @@ test("reopening an agent-created OpenRouter Muse video normalizes first-last to 
   );
   assert.equal(connectedVeo.videoMode, "first-last");
   assert.equal(connectedVeo.firstFrameNodeId, img.id);
+});
+
+test("OpenRouter image capabilities expose aspect ratios with auto sizing only and block fixed pixel sizes", () => {
+  const openrouterImage: ModelConfig = {
+    id: crypto.randomUUID(),
+    kind: "image",
+    url: "https://openrouter.ai/api/v1",
+    modelId: "meta/muse-image-2",
+    connectionType: "api",
+    protocol: "openrouter",
+    authMode: "bearer",
+    inputRules: {
+      profile: "openrouter-image",
+      allowedKinds: ["text", "image"],
+      maxImages: 10,
+      maxVideos: 0,
+      maxAudios: 0,
+      videoModes: [],
+      imageOutputs: [
+        { aspectRatio: "1:1", size: "auto" },
+        { aspectRatio: "16:9", size: "auto" },
+        { aspectRatio: "9:16", size: "auto" },
+      ],
+    },
+  };
+  const selected = serviceGenerationSettings(
+    {
+      ...generationDefaults("image"),
+      prompt: "A lantern in rain",
+      modelConfigId: openrouterImage.id,
+      aspectRatio: "16:9",
+      resolution: "1344x768",
+    },
+    openrouterImage,
+    [],
+    true,
+  );
+  assert.equal(selected.aspectRatio, "16:9");
+  assert.equal(selected.resolution, "auto");
+  assert.deepEqual(backendAspectRatios(selected, openrouterImage), ["auto", "1:1", "16:9", "9:16"]);
+  assert.deepEqual(backendResolutions(selected, openrouterImage), ["auto"]);
+  assert.deepEqual(backendResolutions({ ...selected, aspectRatio: "auto" }, openrouterImage), ["auto"]);
+  assert.equal(backendBlocker(selected, [], [openrouterImage]), null);
+  assert.notEqual(backendBlocker({ ...selected, resolution: "1344x768" }, [], [openrouterImage]), null);
+  assert.notEqual(backendBlocker({ ...selected, resolution: "2K" }, [], [openrouterImage]), null);
 });

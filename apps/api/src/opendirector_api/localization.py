@@ -164,7 +164,7 @@ ENGLISH_BY_CODE = {
     'bigmodel_video_prompt': 'CogVideoX-3 prompts allow up to 512 characters. Provide a prompt or frame image.',
     'bigmodel_video_cancel': 'Remote BigModel video cancellation is not connected. The task may continue running and incur charges.',
     'openrouter_model': 'Choose a valid OpenRouter image or video model with API key authentication.',
-    'openrouter_output': 'Choose an output resolution, aspect ratio, and integer duration supported by the OpenRouter model.',
+    'openrouter_output': 'Choose an output resolution, aspect ratio, or integer duration supported by the OpenRouter model. OpenRouter image models use automatic sizing with aspect ratio only.',
     'openrouter_parameters': 'Choose a video mode, aspect ratio, and audio option supported by the OpenRouter model.',
     'openrouter_image': 'OpenRouter reference images must be valid PNG, JPEG, WebP, or GIF files, up to 20 MB each.',
     'openrouter_frames': 'Check frame slots for this OpenRouter video model. Models without frame slots require reference mode; each frame slot takes one image and a last frame requires a first frame.',

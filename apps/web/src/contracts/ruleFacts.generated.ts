@@ -112,9 +112,10 @@ export function resolutionChoices(input: {
     const sizes = input.imageOutputs
       .filter(
         (item) =>
-          !input.aspectRatio ||
-          input.aspectRatio === "auto" ||
-          item.aspectRatio === input.aspectRatio,
+          (!input.aspectRatio ||
+            input.aspectRatio === "auto" ||
+            item.aspectRatio === input.aspectRatio) &&
+          item.size !== "auto",
       )
       .map((item) => item.size);
     return ["auto", ...unique(sizes)];
@@ -567,6 +568,33 @@ export const RULE_DERIVATION_VECTORS = [
       "auto",
       "1024x1024",
       "1536x1024"
+    ]
+  },
+  {
+    "name": "image-auto-size-only-dedupes-auto",
+    "fn": "resolutionChoices",
+    "input": {
+      "kind": "image",
+      "videoMode": null,
+      "aspectRatio": "16:9",
+      "imageOutputs": [
+        {
+          "aspectRatio": "1:1",
+          "size": "auto"
+        },
+        {
+          "aspectRatio": "16:9",
+          "size": "auto"
+        }
+      ],
+      "hasImageReference": false,
+      "outputResolutions": null,
+      "referenceImageResolutions": null,
+      "durationSeconds": null,
+      "capabilityOutputs": null
+    },
+    "expected": [
+      "auto"
     ]
   },
   {

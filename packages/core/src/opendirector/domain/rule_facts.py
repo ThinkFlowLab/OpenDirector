@@ -130,7 +130,7 @@ def resolution_choices(spec):
     if kind == 'image':
         aspect = spec.get('aspectRatio')
         sizes = [item['size'] for item in spec.get('imageOutputs') or []
-                 if not aspect or aspect == 'auto' or item['aspectRatio'] == aspect]
+                 if (not aspect or aspect == 'auto' or item['aspectRatio'] == aspect) and item['size'] != 'auto']
         return ['auto', *_unique(sizes)]
     if kind != 'video' or video_mode == 'continuation':
         return ['auto']
@@ -259,6 +259,13 @@ _CASES = (
         'imageOutputs': [
             {'aspectRatio': '1:1', 'size': '1024x1024'},
             {'aspectRatio': '3:2', 'size': '1536x1024'}],
+        'hasImageReference': False, 'outputResolutions': None, 'referenceImageResolutions': None,
+        'durationSeconds': None, 'capabilityOutputs': None}),
+    ('image-auto-size-only-dedupes-auto', 'resolutionChoices', {
+        'kind': 'image', 'videoMode': None, 'aspectRatio': '16:9',
+        'imageOutputs': [
+            {'aspectRatio': '1:1', 'size': 'auto'},
+            {'aspectRatio': '16:9', 'size': 'auto'}],
         'hasImageReference': False, 'outputResolutions': None, 'referenceImageResolutions': None,
         'durationSeconds': None, 'capabilityOutputs': None}),
     ('continuation-resolution-is-auto', 'resolutionChoices', {
@@ -416,9 +423,10 @@ export function resolutionChoices(input: {
     const sizes = input.imageOutputs
       .filter(
         (item) =>
-          !input.aspectRatio ||
-          input.aspectRatio === "auto" ||
-          item.aspectRatio === input.aspectRatio,
+          (!input.aspectRatio ||
+            input.aspectRatio === "auto" ||
+            item.aspectRatio === input.aspectRatio) &&
+          item.size !== "auto",
       )
       .map((item) => item.size);
     return ["auto", ...unique(sizes)];

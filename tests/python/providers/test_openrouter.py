@@ -18,6 +18,7 @@ from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.openrouter import (
     BASE,
+    IMAGE_RATIOS,
     MUSE_IMAGE_MODEL,
     MUSE_VIDEO_MODEL,
     capabilities_from_catalog,
@@ -28,6 +29,7 @@ from opendirector.domain.providers.openrouter import (
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector.integrations.generation_capability_parameters import generation_capability_parameters
 from opendirector.integrations.model_capabilities import read_service_models, read_video_capabilities
 from opendirector.integrations.openrouter import OpenRouterGeneration
 from opendirector.integrations.providers import GenerationProviders
@@ -145,6 +147,7 @@ def test_model_configuration_rules_and_auth_boundaries(tmp_path):
     assert img['inputRules']['profile'] == 'openrouter-image'
     assert img['inputRules']['maxImages'] == 10
     assert img['inputRules']['allowedKinds'] == ['text', 'image']
+    assert img['inputRules']['imageOutputs'] == [{'aspectRatio': ratio, 'size': 'auto'} for ratio in IMAGE_RATIOS]
     assert vid['inputRules']['profile'] == 'openrouter-video'
     assert vid['inputRules']['frameRoles'] == []
     assert vid['inputRules']['outputResolutions'] == ['720P']
@@ -179,12 +182,19 @@ def test_parameter_resolution_and_wire_casing():
     assert wire_resolution('4K') == '4K'
     assert wire_resolution('2K') == '2K'
     auto_img = image_parameters(IMAGE_CONFIG, {})
-    assert auto_img == {'size': '1024x1024', 'output_format': 'png', 'response_format': 'url'}
+    assert auto_img == {'size': 'auto', 'output_format': 'png', 'response_format': 'url'}
     wide_img = image_parameters(IMAGE_CONFIG, {'aspectRatio': '16:9'})
-    assert wide_img['aspect_ratio'] == '16:9' and wide_img['size'] == '1344x768'
-    with pytest.raises(ProjectError) as bad_img:
-        image_parameters(IMAGE_CONFIG, {'aspectRatio': '16:9', 'size': '1024x1024'})
-    assert bad_img.value.code == 'openrouter_output'
+    assert wide_img == {'size': 'auto', 'aspect_ratio': '16:9', 'output_format': 'png', 'response_format': 'url'}
+    for invalid_intent in (
+        {'aspectRatio': '16:9', 'size': '1344x768'},
+        {'aspectRatio': '16:9', 'size': '1024x1024'},
+        {'size': '1024x1024'},
+        {'size': '2K'},
+        {'aspectRatio': '7:3'},
+    ):
+        with pytest.raises(ProjectError) as bad_img:
+            image_parameters(IMAGE_CONFIG, invalid_intent)
+        assert bad_img.value.code == 'openrouter_output'
     vid = video_parameters(VIDEO_CONFIG, {'durationSeconds': 12, 'aspectRatio': '21:9', 'generateAudio': False})
     assert vid == {'duration': 12, 'resolution': '720P', 'ratio': '21:9', 'generate_audio': False}
     with pytest.raises(ProjectError) as bad_ratio:
@@ -260,7 +270,7 @@ async def test_image_generation_and_reference_edit(media_project, response_mode)
             body = json.loads(request.content)
             assert body['model'] == MUSE_IMAGE_MODEL
             assert body['aspect_ratio'] == '16:9'
-            assert 'size' not in body
+            assert 'size' not in body and 'resolution' not in body
             assert len(body['input_references']) == 1
             assert body['input_references'][0]['type'] == 'image_url'
             if response_mode == 'b64':
@@ -280,13 +290,160 @@ async def test_image_generation_and_reference_edit(media_project, response_mode)
         prompt='Turn the background into warm dusk light',
         referenceIds=[assets['img1']['id']],
         referenceRoles=[{'assetId': assets['img1']['id'], 'role': 'reference'}],
-        parameters={'size': '1344x768', 'aspect_ratio': '16:9', 'output_format': 'png', 'response_format': 'url'},
+        parameters={'size': 'auto', 'aspect_ratio': '16:9', 'output_format': 'png', 'response_format': 'url'},
     )
     suffix, data = await adapter.generate(IMAGE_CONFIG, job, lambda _: None)
     if response_mode == 'b64':
         assert (suffix, data) == ('png', png_out)
     else:
         assert (suffix, data) == ('jpg', jpeg_out)
+
+    for bad_payload_params in (
+        {'size': '1344x768', 'aspect_ratio': '16:9', 'output_format': 'png', 'response_format': 'url'},
+        {'size': 'auto', 'aspect_ratio': '7:3', 'output_format': 'png', 'response_format': 'url'},
+        {'size': 'auto', 'aspect_ratio': 'auto', 'output_format': 'png', 'response_format': 'url'},
+        {'size': 'auto', 'aspect_ratio': '', 'output_format': 'png', 'response_format': 'url'},
+    ):
+        with pytest.raises(ProjectError) as invalid_payload_err:
+            adapter.image_payload(IMAGE_CONFIG, {**job, 'parameters': bad_payload_params}, {'prompt': job['prompt'], 'images': []})
+        assert invalid_payload_err.value.code == 'openrouter_output'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('aspect_ratio', ['16:9', None])
+async def test_openrouter_image_request_body_matches_advertised_auto_sizing(tmp_path, aspect_ratio):
+    project = new_project(tmp_path)
+    projects, pid, session = project
+    configs = ModelConfigs(tmp_path)
+    model = save_image(configs)
+    png_out = make_image_bytes('teal', 'PNG', (2048, 1152))
+    posts = []
+
+    def handle(request):
+        if request.method == 'POST' and str(request.url) == f'{BASE}/images':
+            posts.append(json.loads(request.content))
+            return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(png_out).decode()}]})
+        raise AssertionError(f'Unexpected request: {request.method} {request.url}')
+
+    runner = CreationGeneration(projects, configs)
+    runner.provider = GenerationProviders(runner.store, httpx.MockTransport(handle), 0, ())
+
+    async def execute(kind, payload, versions=()):
+        request = parse_command(dict(commandId=uuid4(), projectId=pid, type=kind, expectedVersions=list(versions), payload=payload))
+        result = await runner.execute(request, session=session) if kind == 'generation.submit' else projects.execute(request, session=session)
+        return result.model_dump(mode='json')
+
+    try:
+        invalid_submissions = [
+            {'size': bad_size, **({'aspectRatio': aspect_ratio} if aspect_ratio else {})}
+            for bad_size in ('1344x768', '1024x1024', '2K')
+        ] + [{'size': 'auto', 'aspectRatio': '7:3'}]
+        for bad_params in invalid_submissions:
+            bad_spec_id, bad_item_id = uuid4(), uuid4()
+            created_bad = await execute(
+                'canvas.createGeneration',
+                dict(
+                    item=dict(
+                        id=str(bad_item_id),
+                        projectId=str(pid),
+                        kind='image',
+                        title='Invalid Output Spec',
+                        position=dict(x=0, y=0),
+                        width=320,
+                        height=180,
+                        binding=dict(role='generation', objectRef=dict(objectType='generation_spec', id=str(bad_spec_id))),
+                    ),
+                    spec=dict(
+                        id=str(bad_spec_id),
+                        projectId=str(pid),
+                        kind='image',
+                        purpose='generation',
+                        modelConfigId=model['id'],
+                        prompt='A misty cedar forest',
+                        parameters=bad_params,
+                    ),
+                    references=[],
+                ),
+            )
+            assert created_bad['status'] == 'applied', created_bad
+            snap_bad = projects.snapshot(pid)
+            sp_bad = next(s for s in snap_bad.generationSpecs if s.id == bad_spec_id)
+            it_bad = next(i for i in snap_bad.canvasItems if i.id == bad_item_id)
+            rejected = await execute(
+                'generation.submit',
+                dict(specId=str(sp_bad.id), expectedSpecRevision=sp_bad.revision, originItemId=str(it_bad.id)),
+                [ver('generation_spec', sp_bad), ver('canvas_item', it_bad)],
+            )
+            assert rejected['status'] == 'rejected' and rejected['issues'][0]['code'] == 'openrouter_output', (bad_params, rejected)
+            english = localized_error_for_language('en-US', chinese=rejected['issues'][0]['message'], status=422, code=rejected['issues'][0]['code'])
+            assert 'automatic sizing with aspect ratio only' in english and 'output size' not in english
+        assert not projects.snapshot(pid).jobs and not posts
+
+        spec_id, item_id = uuid4(), uuid4()
+        params_in = {'size': 'auto', **({'aspectRatio': aspect_ratio} if aspect_ratio else {})}
+        created = await execute(
+            'canvas.createGeneration',
+            dict(
+                item=dict(
+                    id=str(item_id),
+                    projectId=str(pid),
+                    kind='image',
+                    title='Auto Sized Image',
+                    position=dict(x=40, y=40),
+                    width=320,
+                    height=180,
+                    binding=dict(role='generation', objectRef=dict(objectType='generation_spec', id=str(spec_id))),
+                ),
+                spec=dict(
+                    id=str(spec_id),
+                    projectId=str(pid),
+                    kind='image',
+                    purpose='generation',
+                    modelConfigId=model['id'],
+                    prompt='A lantern glowing in autumn rain',
+                    parameters=params_in,
+                ),
+                references=[],
+            ),
+        )
+        assert created['status'] == 'applied', created
+        snap = projects.snapshot(pid)
+        sp = next(s for s in snap.generationSpecs if s.id == spec_id)
+        it = next(i for i in snap.canvasItems if i.id == item_id)
+        accepted = await execute(
+            'generation.submit',
+            dict(specId=str(sp.id), expectedSpecRevision=sp.revision, originItemId=str(it.id)),
+            [ver('generation_spec', sp), ver('canvas_item', it)],
+        )
+        assert accepted['status'] == 'accepted', accepted
+        await settled(runner)
+
+        snap = projects.snapshot(pid)
+        job = snap.jobs[-1]
+        assert job.status == 'succeeded', job.errorDetails
+        assert job.execution.size == 'auto'
+        assert job.adapterParameters['size'] == 'auto'
+        assert len(posts) == 1
+        wire = posts[0]
+        assert wire['model'] == MUSE_IMAGE_MODEL
+        assert wire['prompt'] == 'A lantern glowing in autumn rain'
+        assert wire['n'] == 1
+        assert wire['output_format'] == 'png'
+        assert wire['response_format'] == 'url'
+        assert 'size' not in wire and 'resolution' not in wire
+        if aspect_ratio is not None:
+            assert job.adapterParameters['aspect_ratio'] == aspect_ratio
+            assert wire['aspect_ratio'] == aspect_ratio
+        else:
+            assert 'aspect_ratio' not in job.adapterParameters
+            assert 'aspect_ratio' not in wire
+        expected_wire = {key: wire[key] for key in wire if key not in {'model', 'prompt'}}
+        for has_images in (False, True):
+            checked = generation_capability_parameters(model, 'image', job.adapterParameters, has_images=has_images)
+            assert checked == expected_wire
+            assert 'size' not in checked and 'width' not in checked and 'height' not in checked
+    finally:
+        await runner.close()
 
 
 def test_video_input_references_and_frame_image_rules(media_project):

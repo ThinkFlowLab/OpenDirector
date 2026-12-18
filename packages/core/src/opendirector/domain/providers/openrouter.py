@@ -16,19 +16,8 @@ VIDEO_TYPES = frozenset({'video/mp4', 'video/quicktime', 'video/webm'})
 AUDIO_TYPES = frozenset({'audio/mpeg', 'audio/wav', 'audio/x-wav', 'audio/mp4', 'audio/ogg', 'audio/flac'})
 MUSE_VIDEO_RATIOS = ('16:9', '9:16', '1:1', '4:3', '3:4', '21:9')
 VIDEO_RATIOS = ('16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9', '9:21', '2:1')
-IMAGE_OUTPUTS = (
-    ('1:1', '1024x1024'),
-    ('16:9', '1344x768'),
-    ('9:16', '768x1344'),
-    ('4:3', '1152x864'),
-    ('3:4', '864x1152'),
-    ('3:2', '1248x832'),
-    ('2:3', '832x1248'),
-    ('21:9', '1536x640'),
-    ('9:21', '640x1536'),
-    ('4:5', '896x1120'),
-    ('5:4', '1120x896'),
-)
+IMAGE_RATIOS = ('1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9', '9:21', '4:5', '5:4')
+IMAGE_OUTPUTS = tuple((ratio, 'auto') for ratio in IMAGE_RATIOS)
 
 
 def validate_model(config):
@@ -117,26 +106,25 @@ def validate_video_outputs(capabilities):
         raise ProjectError('OpenRouter 视频输出规格无效，请选择分辨率和 1–60 秒整数时长。', 422, code='openrouter_output')
 
 
+def validate_image_output(aspect_ratio, size='auto'):
+    if size not in {None, 'auto'}:
+        raise ProjectError('OpenRouter 图片仅支持自动尺寸和画幅比例，不支持固定像素尺寸，请将尺寸设为自动。', 422, code='openrouter_output')
+    if aspect_ratio is not None and aspect_ratio not in IMAGE_RATIOS:
+        raise ProjectError('OpenRouter 图片不支持所选画幅比例，请重新选择。', 422, code='openrouter_output')
+    return 'auto'
+
+
 def image_parameters(config, intent):
     validate_model({**config, 'kind': 'image'})
     ratio = intent.get('aspectRatio')
-    size = intent.get('size', 'auto')
-    matched = None
-    if ratio is not None:
-        matched = next((pair for pair in IMAGE_OUTPUTS if pair[0] == ratio and (size in {None, 'auto', '2K'} or pair[1] == size)), None)
-        if matched is None:
-            raise ProjectError('OpenRouter 图片不支持所选画幅比例或尺寸，请重新选择。', 422, code='openrouter_output')
-    elif size not in {None, 'auto', '2K'}:
-        matched = next((pair for pair in IMAGE_OUTPUTS if pair[1] == size), None)
-        if matched is None:
-            raise ProjectError('OpenRouter 图片不支持所选画幅比例或尺寸，请重新选择。', 422, code='openrouter_output')
+    size = validate_image_output(ratio, intent.get('size', 'auto'))
     params = {
-        'size': matched[1] if matched else IMAGE_OUTPUTS[0][1],
+        'size': size,
         'output_format': 'png',
         'response_format': 'url',
     }
-    if matched:
-        params['aspect_ratio'] = matched[0]
+    if ratio is not None:
+        params['aspect_ratio'] = ratio
     return params
 
 
