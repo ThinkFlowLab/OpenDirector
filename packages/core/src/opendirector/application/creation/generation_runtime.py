@@ -133,6 +133,10 @@ class GenerationRuntime(ABC):
             submission = cache.submission()
             if submission:
                 return 'remote' if submission.get('remote') else 'submit'
+        if task.get('protocol') == 'openrouter':
+            submission = cache.submission()
+            if isinstance(submission, dict) and submission.get('external_id'):
+                return 'submit'
         return 'review'
 
 
@@ -140,7 +144,7 @@ class GenerationRuntime(ABC):
         if hasattr(self.provider, 'generate_all'):
             return tuple(await self.provider.generate_all(config, task, submitted,
                 result_ready=result_ready, recovery_cache=cache))
-        if task.get('protocol') in {'higgsfield_open', 'opendev_magi'}:
+        if task.get('protocol') in {'higgsfield_open', 'opendev_magi', 'openrouter'}:
             suffix, data = await self.provider.generate(config, task, submitted,
                 result_ready=result_ready, recovery_cache=cache)
         elif hasattr(self.provider, 'resume_result'):

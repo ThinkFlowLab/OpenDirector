@@ -25,6 +25,7 @@ import { ModelCapabilityCard } from "./ModelCapabilityCard";
 import { ModelRowDetails } from "./ModelRowDetails";
 import {
   PROVIDER_PRESETS,
+  discoveredModelSelection,
   matchingConnections,
   needsObjectStorage,
   providerPresetFor,
@@ -166,7 +167,10 @@ export function ModelServiceForm({
   const score = value.protocol === "vllm_omni_score";
   const bodies = value.protocol === "vllm_omni_bodies";
   const preset = PROVIDER_PRESETS.find((item) => item.id === presetId);
-  const mediaPresetModels = kind === "agent" ? undefined : preset?.modelsByKind?.[kind];
+  const mediaPresetModels =
+    kind === "agent" || value.protocol === "openrouter"
+      ? undefined
+      : preset?.modelsByKind?.[kind];
   const bailian = value.protocol === "happywan_video";
   const fetchPrerequisite = bailian && !workspace
     ? "models.service.bailianWorkspaceRequired"
@@ -223,7 +227,9 @@ export function ModelServiceForm({
         models.length > 0 &&
         models.length <= 200
       ) {
-        setSelectedModels(models);
+        setSelectedModels(
+          discoveredModelSelection(value.protocol, selectedModels, models),
+        );
       }
       setLoaded(true);
       setConnectionOpen(false);
@@ -568,6 +574,9 @@ export function ModelServiceForm({
         )}
         {value.protocol === "higgsfield_open" && (
           <p className="cw-model-note">{t("models.service.higgsfieldNote")}</p>
+        )}
+        {value.protocol === "openrouter" && (
+          <p className="cw-model-note">{t("models.service.openrouterNote")}</p>
         )}
         <ModelPicker
           modelPlaceholder={t("models.service.modelPlaceholder")}

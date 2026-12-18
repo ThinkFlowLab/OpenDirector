@@ -112,6 +112,32 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     authMode: "bearer",
   },
   {
+    id: "openrouter",
+    logoOrganization: "OpenRouter",
+    name: "OpenRouter",
+    kinds: ["image", "video"],
+    url: "https://openrouter.ai/api/v1",
+    workspaceUrlPattern: /^https:\/\/(?:us|eu)\.openrouter\.ai\/api\/v1$/,
+    protocol: "openrouter",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: {
+      image: ["meta/muse-image-2"],
+      video: ["meta/muse-video-2"],
+    },
+  },
+  {
+    id: "openrouter-agent",
+    logoOrganization: "OpenRouter",
+    name: "OpenRouter",
+    kinds: ["agent"],
+    url: "https://openrouter.ai/api/v1",
+    workspaceUrlPattern: /^https:\/\/(?:us|eu)\.openrouter\.ai\/api\/v1$/,
+    protocol: "openai",
+    connectionType: "api",
+    authMode: "bearer",
+  },
+  {
     id: "bigmodel",
     name: "智谱 BigModel",
     logoOrganization: "zai-org",
@@ -503,4 +529,16 @@ export function matchingConnections(
   const address = value.url.replace(/\/+$/, "");
   return reusableServices(models, [{ kind, protocol: value.protocol }])
     .filter((model) => model.url.replace(/\/+$/, "") === address);
+}
+
+export function discoveredModelSelection(
+  protocol: ModelConfigInput["protocol"],
+  selectedModels: readonly string[],
+  discovered: readonly string[],
+): string[] {
+  if (protocol === "openrouter") {
+    const matched = selectedModels.filter((id) => discovered.includes(id));
+    if (matched.length > 0) return matched;
+  }
+  return [...discovered];
 }
