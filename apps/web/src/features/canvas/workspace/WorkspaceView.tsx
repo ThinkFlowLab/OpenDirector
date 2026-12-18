@@ -545,33 +545,55 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     return true;
   };
 
-  const focusLiveCanvasNode = async (id: string): Promise<CanvasNodeState> => {
+  const focusLiveCanvasNode = async (
+    id: string,
+    isCurrent: () => boolean = () => true,
+  ): Promise<CanvasNodeState> => {
     const client = creationClient(doc.id);
     await client.refresh();
+    if (!isCurrent()) return "visible";
     let snapshot = client.snapshot;
     let item = snapshot.canvasItems.find((candidate) => candidate.id === id);
     if (!item) return "missing";
     if (!visibleItems(snapshot).has(item.id)) return "hidden";
     if (!(await showCanvasSurface())) return "visible";
+    if (!isCurrent()) return "visible";
     await client.refresh();
+    if (!isCurrent()) return "visible";
     snapshot = client.snapshot;
     item = snapshot.canvasItems.find((candidate) => candidate.id === id);
     if (!item) return "missing";
     if (!visibleItems(snapshot).has(item.id)) return "hidden";
-    const projection = workspaceProjection(doc.id),
-      next = await projection.read(snapshot);
-    const current = historyRef.current.present;
-    if (
+    const projection = workspaceProjection(doc.id);
+    let next = await projection.read(snapshot);
+    if (!isCurrent()) return "visible";
+    let current = historyRef.current.present;
+    const clean =
       current.id === doc.id &&
       client.snapshot.eventCursor === snapshot.eventCursor &&
       JSON.stringify([current.nodes, current.edges]) ===
-        JSON.stringify([projection.baseline.nodes, projection.baseline.edges])
-    ) {
-      projection.baseline = next;
-      projection.basis = snapshot;
-      setHistory((history) => ({ ...history, present: next }));
+        JSON.stringify([projection.baseline.nodes, projection.baseline.edges]);
+    if (!clean) {
+      const pending = current;
+      invalidateScheduledAutosave();
+      if (!(await persist(pending))) return "visible";
+      if (!isCurrent() || historyRef.current.present !== pending) return "visible";
+      await client.refresh();
+      if (!isCurrent()) return "visible";
+      snapshot = client.snapshot;
+      item = snapshot.canvasItems.find((candidate) => candidate.id === id);
+      if (!item) return "missing";
+      if (!visibleItems(snapshot).has(item.id)) return "hidden";
+      next = await projection.read(snapshot);
+      if (!isCurrent()) return "visible";
+      current = historyRef.current.present;
+      if (current.id !== doc.id) return "visible";
     }
+    projection.baseline = next;
+    projection.basis = snapshot;
+    setHistory((history) => ({ ...history, present: next }));
     requestAnimationFrame(() => {
+      if (!isCurrent()) return;
       const node = historyRef.current.present.nodes.find(
         (candidate) => candidate.id === id,
       );
@@ -3153,10 +3175,10 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               );
             return state;
           }}
-          onFocusLiveCanvasNode={(id) =>
-            focusLiveCanvasNode(id).catch((error) => {
-              notify(errorMessage(error));
-              return "missing" as const;
+          onFocusLiveCanvasNode={(id, isCurrent) =>
+            focusLiveCanvasNode(id, isCurrent).catch((error) => {
+              if (isCurrent()) notify(errorMessage(error));
+              return "visible" as const;
             })
           }
           onRevealCanvasNode={(id) => revealCanvasItem(id)}

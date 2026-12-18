@@ -685,6 +685,140 @@ try {
     assert.equal(await lastCard.getByRole("button", { name: "Open project" }).count(), 1);
     assert.equal(await lastCard.getByRole("button", { name: "Delayed" }).count(), 0);
     await stale.unroute(staleResolve);
+    let releaseFocusRefresh;
+    const focusRefreshGate = new Promise((resolve) => { releaseFocusRefresh = resolve; });
+    let focusRefreshStarted;
+    const focusRefreshStartedPromise = new Promise((resolve) => { focusRefreshStarted = resolve; });
+    let focusRefreshCalls = 0;
+    const staleCanvas = `**/api/creation/projects/${fixture.id}/canvas`;
+    await stale.route(staleCanvas, async (route) => {
+      focusRefreshCalls++;
+      if (focusRefreshCalls === 1) {
+        focusRefreshStarted();
+        await focusRefreshGate;
+      }
+      await route.continue();
+    });
+    let focusRaceCalls = 0;
+    await stale.route(staleResolve, async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.target !== `canvas:${fixture.itemId}`) {
+        await route.continue();
+        return;
+      }
+      focusRaceCalls++;
+      if (focusRaceCalls === 1) {
+        await route.fulfill({
+          json: {
+            target: body.target,
+            turnId: body.turnId,
+            status: "focused",
+            nodeId: fixture.hiddenCopyId,
+            assetId: null,
+            projectId: null,
+            kind: "text",
+            action: "focus",
+            candidates: null,
+          },
+        });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          target: body.target,
+          turnId: body.turnId,
+          status: "cross-project",
+          nodeId: fixture.itemId,
+          assetId: null,
+          projectId: fixture.destinationMissingId,
+          kind: null,
+          action: null,
+          candidates: null,
+        },
+      });
+    });
+    await lastStaleLink.click();
+    await focusRefreshStartedPromise;
+    await lastStaleLink.click();
+    await lastCard.getByRole("status").filter({
+      hasText: `This link points to another project. · ${fixture.destinationMissingId}`,
+    }).waitFor();
+    const releasedCanvasResponse = stale.waitForResponse((response) =>
+      response.request().method() === "GET"
+      && response.url().includes(`/api/creation/projects/${fixture.id}/canvas`),
+    );
+    releaseFocusRefresh();
+    await releasedCanvasResponse;
+    await stale.waitForTimeout(300);
+    await stale.evaluate(() => new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    ));
+    assert.equal(
+      await stale.locator(`.react-flow__node.selected[data-id="${fixture.hiddenCopyId}"]`).count(),
+      0,
+      "a superseded click cannot focus its node",
+    );
+    assert.equal(await stale.locator(`.react-flow__node.selected[data-id="${fixture.itemId}"]`).count(), 1);
+    assert.equal(
+      await lastCard.getByRole("status").innerText(),
+      `This link points to another project. · ${fixture.destinationMissingId}`,
+    );
+    await stale.unroute(staleResolve);
+    await stale.unroute(staleCanvas);
+    stripped = false;
+    await stale.goto(`${base}/projects/${fixture.id}?staleCandidate=1`);
+    await stale.getByText("Saved on this device", { exact: true }).waitFor({ timeout: 30000 });
+    if (!(await stale.locator(".cw-assistant-panel").first().isVisible())) {
+      await stale.locator(".cw-chat-button").click();
+    }
+    const candidatePanel = stale.locator(".cw-assistant-panel:not([hidden])");
+    await candidatePanel.waitFor();
+    await candidatePanel.getByText("fixture-agent").first().waitFor();
+    const candidateLinks = candidatePanel.getByText("Linked item", { exact: true });
+    await candidateLinks.last().waitFor();
+    assert.equal(await stale.locator(`.react-flow__node[data-id="${fixture.itemId}"]`).count(), 0);
+    let candidateMode = "visible";
+    await stale.route(staleResolve, async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.target !== `canvas:${fixture.itemId}`) {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        json: {
+          target: body.target,
+          turnId: body.turnId,
+          status: "ambiguous",
+          nodeId: null,
+          assetId: null,
+          projectId: null,
+          kind: null,
+          action: null,
+          candidates: [{
+            nodeId: fixture.itemId,
+            assetId: null,
+            kind: "text",
+            title: candidateMode === "visible" ? "Stale candidate" : "Hidden candidate",
+            hidden: candidateMode !== "visible",
+          }],
+        },
+      });
+    });
+    await candidateLinks.last().click();
+    const candidateCard = candidatePanel.locator(".cw-assistant-message.is-assistant").last()
+      .getByRole("group", { name: "Canvas link actions" });
+    await candidateCard.getByRole("button", { name: "Stale candidate" }).click();
+    await stale.locator(`.react-flow__node.selected[data-id="${fixture.itemId}"]`).waitFor();
+    assert.equal(await candidatePanel.getByText("This linked item is not in the project.").count(), 0);
+    candidateMode = "hidden";
+    await candidateLinks.last().click();
+    await candidateCard.getByRole("button", { name: "Hidden candidate" }).click();
+    await candidateCard.getByRole("status").filter({
+      hasText: "This link points to a hidden canvas item.",
+    }).waitFor();
+    assert.equal(await candidateCard.getByRole("button", { name: "Show it on the canvas" }).count(), 1);
+    assert.equal(await stale.locator(`.react-flow__node[data-id="${fixture.itemId}"]`).count(), 1);
+    await stale.unroute(staleResolve);
   } finally {
     await stale.close();
   }

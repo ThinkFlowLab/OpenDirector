@@ -8,6 +8,7 @@ const keys = [
   "assistant.reply.canvasLink.materialize",
   "assistant.reply.canvasLink.ambiguous",
   "assistant.reply.canvasLink.missing",
+  "assistant.reply.canvasLink.unavailable",
   "assistant.reply.canvasLink.crossProject",
   "assistant.reply.canvasLink.hiddenHint",
   "assistant.reply.canvasLink.reveal",

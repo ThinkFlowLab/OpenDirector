@@ -149,7 +149,7 @@ export function AssistantPanel({
   onMaterializeCanvasAsset?: (assetId: string) => void;
   onOpenProject?: (projectId: string, nodeId?: string) => void;
   onResolveCanvasLink?: (link: ChatCanvasLink) => Promise<ChatCanvasLink>;
-  onFocusLiveCanvasNode?: (nodeId: string) => Promise<CanvasNodeState>;
+  onFocusLiveCanvasNode?: (nodeId: string, isCurrent: () => boolean) => Promise<CanvasNodeState>;
 }) {
   const t = useT();
   const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly);

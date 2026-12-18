@@ -4,6 +4,7 @@ export const assistant = {
   "assistant.reply.canvasLink.materialize": "This item is not on the canvas yet.",
   "assistant.reply.canvasLink.ambiguous": "This link matches several canvas items.",
   "assistant.reply.canvasLink.missing": "This linked item is not in the project.",
+  "assistant.reply.canvasLink.unavailable": "Could not resolve this link. Try again.",
   "assistant.reply.canvasLink.crossProject": "This link points to another project.",
   "assistant.reply.canvasLink.hiddenHint": "This link points to a hidden canvas item.",
   "assistant.reply.canvasLink.reveal": "Show it on the canvas",

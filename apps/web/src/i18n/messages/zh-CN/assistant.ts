@@ -4,6 +4,7 @@ export const assistant = {
   "assistant.reply.canvasLink.materialize": "该对象尚未放置在画布中。",
   "assistant.reply.canvasLink.ambiguous": "该链接匹配多个画布对象。",
   "assistant.reply.canvasLink.missing": "链接的对象不在当前工程中。",
+  "assistant.reply.canvasLink.unavailable": "无法解析此链接，请重试。",
   "assistant.reply.canvasLink.crossProject": "该链接指向另一个工程。",
   "assistant.reply.canvasLink.hiddenHint": "该链接指向画布中已隐藏的对象。",
   "assistant.reply.canvasLink.reveal": "在画布中显示出来",
