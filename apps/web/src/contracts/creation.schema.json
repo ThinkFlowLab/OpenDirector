@@ -9509,8 +9509,8 @@
             "type": "string"
           },
           "size": {
-            "description": "Supported image dimensions or size preset.",
-            "pattern": "^(?:2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
+            "description": "Supported image dimensions, size preset, or auto when the provider chooses dimensions.",
+            "pattern": "^(?:auto|2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
             "title": "Size",
             "type": "string"
           }
@@ -32962,8 +32962,8 @@
             "type": "string"
           },
           "size": {
-            "description": "Supported image dimensions or size preset.",
-            "pattern": "^(?:2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
+            "description": "Supported image dimensions, size preset, or auto when the provider chooses dimensions.",
+            "pattern": "^(?:auto|2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
             "title": "Size",
             "type": "string"
           }

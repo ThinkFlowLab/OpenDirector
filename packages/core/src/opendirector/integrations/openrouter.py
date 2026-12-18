@@ -23,6 +23,7 @@ from opendirector.domain.providers.openrouter import (
     VIDEO_PROFILE,
     VIDEO_TYPES,
     supports_frame_images,
+    validate_image_output,
     validate_model,
     video_parameters,
     wire_resolution,
@@ -242,6 +243,7 @@ class OpenRouterGeneration(VolcengineGeneration):
 
     def image_payload(self, config, task, prepared):
         params = task['parameters']
+        validate_image_output(params.get('aspect_ratio'), params.get('size', 'auto'))
         payload = {
             'model': config['modelId'],
             'prompt': prepared['prompt'],

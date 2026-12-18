@@ -17,6 +17,7 @@ Regional endpoints (`https://us.openrouter.ai/api/v1` and `https://eu.openrouter
 ## Image generation and editing
 
 - Requests are sent to `POST /images` with `model`, `prompt`, `n`, `output_format`, `response_format`, optional `aspect_ratio`, and up to 10 `input_references` images (PNG, JPEG, WebP, or GIF, up to 20 MB each).
+- Image output sizing stays `auto` (only `aspect_ratio` is advertised and sent; exact pixel dimensions are chosen by the selected OpenRouter model).
 - Both `b64_json` and `url` responses are supported, and the saved file extension follows the decoded image signature.
 
 ## Asynchronous video generation

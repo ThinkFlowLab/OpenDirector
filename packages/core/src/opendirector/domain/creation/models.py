@@ -27,7 +27,7 @@ class VideoCapabilities(ExistingVideoCapabilities):
 
 class ImageOutput(Contract):
     aspectRatio: str = Field(pattern=r'^(?:auto|[1-9]\d?:[1-9]\d?)$', description='Output width-to-height ratio.')
-    size: str = Field(pattern=r'^(?:2K|[1-9]\d{2,3}x[1-9]\d{2,3})$', description='Supported image dimensions or size preset.')
+    size: str = Field(pattern=r'^(?:auto|2K|[1-9]\d{2,3}x[1-9]\d{2,3})$', description='Supported image dimensions, size preset, or auto when the provider chooses dimensions.')
 
 
 class VoiceLibraryCapabilities(Contract):
