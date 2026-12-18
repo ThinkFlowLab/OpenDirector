@@ -1353,6 +1353,64 @@ try {
   } finally {
     await chinese.close();
   }
+
+  const surface = await browser.newPage({ locale: "en-US", viewport: { width: 1600, height: 1000 } });
+  surface.setDefaultTimeout(20000);
+  surface.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await stubRuntime(surface);
+    await surface.route(
+      (url) => url.pathname === "/api/model-configs",
+      (route) => route.fulfill({ json: [] }),
+    );
+    await surface.addInitScript(() => {
+      localStorage.setItem("opendirector.modelSetup.v1", "chat-ready");
+      localStorage.setItem("opendirector.locale.v1", "en-US");
+      localStorage.setItem("opendirector.workspaceMode.v1", "canvas");
+    });
+    await surface.goto(`${base}/projects/${fixture.id}?surfaceRefusal=1`);
+    await surface.locator(".react-flow__node").first().waitFor();
+    if (await surface.getByRole("button", { name: "Edit in this window" }).count()) {
+      await surface.getByRole("button", { name: "Edit in this window" }).click();
+    }
+    await surface.locator('.cw-workspace[data-edit-mode="edit"]').waitFor();
+    await surface.locator('[data-testid="workspace-mode-agent"]').click();
+    const surfacePanel = surface.locator(".cw-assistant-panel:not([hidden])");
+    await surfacePanel.waitFor();
+    await surfacePanel.getByText("fixture-agent").first().waitFor();
+    const surfaceLinks = surfacePanel.getByText("Linked item", { exact: true });
+    await surfaceLinks.last().waitFor();
+    await surface.route(
+      `**/api/creation/projects/${fixture.id}/assistant/canvas-links/resolve`,
+      async (route) => {
+        const body = route.request().postDataJSON();
+        await route.fulfill({
+          json: {
+            target: body.target,
+            turnId: body.turnId,
+            status: "focused",
+            nodeId: fixture.itemId,
+            assetId: null,
+            projectId: null,
+            kind: "text",
+            action: "focus",
+            candidates: null,
+          },
+        });
+      },
+    );
+    const surfaceCard = surfacePanel.locator(".cw-assistant-message.is-assistant").last()
+      .getByRole("group", { name: "Canvas link actions" });
+    await surfaceLinks.last().evaluate((element) => element.click());
+    await surface.waitForTimeout(500);
+    assert.equal(await surfaceCard.count(), 0, "the first live focus waits for first-model setup");
+    await surfaceLinks.last().evaluate((element) => element.click());
+    await surfaceCard.getByRole("status").filter({
+      hasText: "Could not resolve this link. Try again.",
+    }).waitFor();
+  } finally {
+    await surface.close();
+  }
 } finally {
   await browser.close();
 }
