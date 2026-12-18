@@ -878,7 +878,12 @@ try {
     await stale.keyboard.press("Enter");
     const dirtyEditor = dirtyNode.locator(".cw-text-editor");
     await dirtyEditor.waitFor();
+    await stale.waitForFunction(() => {
+      const active = document.activeElement;
+      return active instanceof HTMLElement && active.classList.contains("cw-text-editor");
+    });
     await dirtyEditor.fill(firstDirtyText);
+    await stale.waitForTimeout(150);
     let persistSeen = false;
     let releaseDirtyRefresh;
     const dirtyRefreshGate = new Promise((resolve) => { releaseDirtyRefresh = resolve; });
@@ -934,6 +939,7 @@ try {
       ),
     ]);
     await dirtyEditor.fill(secondDirtyText);
+    await stale.waitForTimeout(150);
     releaseDirtyRefresh();
     await stale.waitForTimeout(500);
     await dirtyEditor.press("Escape");
