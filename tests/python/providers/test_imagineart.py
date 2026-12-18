@@ -202,6 +202,17 @@ def test_one_connection_serves_image_and_video(tmp_path):
     assert [item['kind'] for item in listed] == ['image', 'video']
     assert saved_image['providerId'] == saved_video['providerId']
     assert {item['providerId'] for item in listed} == {saved_image['providerId']}
+    # The relaxation is only for that pair: an unrelated same-protocol
+    # kind change still rejects and leaves the original row untouched.
+    unrelated = ModelConfigs(tmp_path / 'unrelated')
+    agent = unrelated.save_many('agent', 'https://api.example.com/v1',
+                                ['agent-model'], 'agent-key', protocol='openai')[0]
+    with pytest.raises(ProjectError):
+        unrelated.save_many('image', 'https://api.example.com/v2',
+                            ['image-model'], 'image-key', agent['id'],
+                            protocol='openai')
+    assert [(item['kind'], item['url']) for item in unrelated.list()] == [
+        ('agent', 'https://api.example.com/v1')]
 
 
 @pytest.mark.anyio

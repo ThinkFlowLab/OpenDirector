@@ -514,8 +514,12 @@ export function matchingConnections(
   const address = value.url.replace(/\/+$/, "");
   const kinds = new Set<ModelKind>([kind]);
   for (const preset of PROVIDER_PRESETS) {
+    // Only a preset declaring exactly image and video shares one connection
+    // across kinds; wider multi-kind presets keep kinds separate.
     if (preset.protocol === value.protocol &&
         preset.url.replace(/\/+$/, "") === address &&
+        preset.kinds.length === 2 &&
+        preset.kinds.includes("image") && preset.kinds.includes("video") &&
         preset.kinds.includes(kind)) {
       for (const presetKind of preset.kinds) kinds.add(presetKind);
     }

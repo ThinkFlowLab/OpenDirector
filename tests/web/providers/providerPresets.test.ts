@@ -605,4 +605,14 @@ test("ImagineArt offers image and video models through one connection", () => {
     matchingConnections([video], "image", { ...image, apiKey: "" })
       .map((item) => item.id),
     ["saved-video"]);
+  // Wider multi-kind presets do not share across kinds: a saved agent
+  // connection is not offered for reuse on the image page.
+  const custom = PROVIDER_PRESETS.find((item) => item.id === "custom")!;
+  const agent: ModelConfig = { ...custom, id: "saved-agent", kind: "agent",
+    modelId: "agent-model", url: custom.url,
+    inputRules: { profile: "", allowedKinds: [], maxImages: 0,
+      maxVideos: 0, maxAudios: 0, videoModes: [] } };
+  assert.deepEqual(
+    matchingConnections([agent], "image", { ...agent, kind: "image", apiKey: "" }),
+    []);
 });

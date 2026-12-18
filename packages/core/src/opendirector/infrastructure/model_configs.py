@@ -350,10 +350,11 @@ class ModelConfigs:
             if config_id and not existing:
                 raise ProjectError('模型配置已被删除，请重新加载。', 404)
             legacy_segmentation = existing and existing['kind'] == 'vision' and kind in {'image', 'video'}
-            # A multi-kind provider (one key for image and video) adds the
-            # other kind under the same service instead of a second copy.
-            cross_kind = bool(existing and existing['kind'] != kind
-                              and existing.get('protocol') == connection['protocol'])
+            # ImagineArt uses one key for image and video, so that pair adds
+            # the other kind under the same service instead of a second copy.
+            # Other same-protocol kind pairs keep the category rejection.
+            cross_kind = bool(existing and {existing['kind'], kind} == {'image', 'video'}
+                              and existing.get('protocol') == connection['protocol'] == 'imagineart')
             if existing and existing['kind'] != kind and not legacy_segmentation and not cross_kind:
                 raise ProjectError('不能修改模型所属类别。')
             key = connection_key(fields[0]['url'], fields[0]['apiKey'], connection['authMode'], existing)
