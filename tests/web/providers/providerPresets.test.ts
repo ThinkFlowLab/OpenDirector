@@ -593,8 +593,6 @@ test("ImagineArt offers image and video models through one connection", () => {
   const image = saved("image", "imagineart-2.0");
   const video = saved("video", "seedance-2.5");
   const draft = { ...video, apiKey: "" };
-  // The image connection is offered for reuse on the video page, and the
-  // shared service is listed once, preferring the requested kind.
   assert.deepEqual(
     matchingConnections([image], "video", draft).map((item) => item.id),
     ["saved-image"]);
@@ -605,8 +603,6 @@ test("ImagineArt offers image and video models through one connection", () => {
     matchingConnections([video], "image", { ...image, apiKey: "" })
       .map((item) => item.id),
     ["saved-video"]);
-  // Wider multi-kind presets do not share across kinds: a saved agent
-  // connection is not offered for reuse on the image page.
   const custom = PROVIDER_PRESETS.find((item) => item.id === "custom")!;
   const agent: ModelConfig = { ...custom, id: "saved-agent", kind: "agent",
     modelId: "agent-model", url: custom.url,

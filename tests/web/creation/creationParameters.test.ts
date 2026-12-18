@@ -412,8 +412,6 @@ test("video audio controls and validation consume declared audio choices", () =>
   const optional: ModelConfig = { ...config, inputRules: { ...config.inputRules, generateAudioOptions: [true, false] } };
   assert.equal(serviceGenerationSettings(settings, optional, [], true).audioEnabled, false);
   assert.notEqual(backendBlocker(settings, [], [optional]), "当前视频适配器不支持关闭生成音频。");
-  // ImagineArt can only turn generated audio off in reference mode with
-  // media attached; text and frame modes reject it before submission.
   const imagineart: ModelConfig = { ...optional, protocol: "imagineart",
     modelId: "seedance-2.5", url: "https://api.imagine.art/v1",
     inputRules: { ...optional.inputRules, profile: "imagineart-seedance-2.5",

@@ -99,7 +99,6 @@ def image_bytes(format='PNG'):
 def video_bytes():
     if not shutil.which('ffmpeg'):
         return b'fixture-video'
-    # Faststart needs a seekable output; an MP4 pipe cannot be rewound.
     handle, path = tempfile.mkstemp(suffix='.mp4')
     os.close(handle)
     try:
@@ -183,7 +182,6 @@ def test_one_connection_serves_image_and_video(tmp_path):
     assert rules['videoModes'] == ['first_frame', 'reference']
     assert rules['allowedKinds'] == ['text', 'image', 'audio']
     assert (rules['maxImages'], rules['maxVideos'], rules['maxAudios']) == (10, 0, 10)
-    # Ten minimum-length audio clips must fit the total duration cap.
     assert (rules['referenceMediaMinSeconds'], rules['referenceMediaSeconds']) == (2, 20)
     assert rules['maxAudios'] * rules['referenceMediaMinSeconds'] <= rules['referenceMediaSeconds']
     assert rules['generateAudioOptions'] == [True, False]
@@ -191,8 +189,6 @@ def test_one_connection_serves_image_and_video(tmp_path):
     assert rules['videoCapabilities']['outputs'] == [
         {'resolution': label, 'durations': list(range(4, 31))}
         for label in ('480P', '720P', '1080P')]
-    # Reusing the image connection on the video page adds the video model
-    # under the same service instead of storing the key a second time.
     shared = ModelConfigs(tmp_path / 'shared')
     saved_image = shared.save_many('image', BASE, [IMAGE_MODEL], 'synthetic-key',
                                    protocol='imagineart')[0]
@@ -202,8 +198,6 @@ def test_one_connection_serves_image_and_video(tmp_path):
     assert [item['kind'] for item in listed] == ['image', 'video']
     assert saved_image['providerId'] == saved_video['providerId']
     assert {item['providerId'] for item in listed} == {saved_image['providerId']}
-    # The relaxation is only for that pair: an unrelated same-protocol
-    # kind change still rejects and leaves the original row untouched.
     unrelated = ModelConfigs(tmp_path / 'unrelated')
     agent = unrelated.save_many('agent', 'https://api.example.com/v1',
                                 ['agent-model'], 'agent-key', protocol='openai')[0]

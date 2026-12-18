@@ -350,9 +350,6 @@ class ModelConfigs:
             if config_id and not existing:
                 raise ProjectError('模型配置已被删除，请重新加载。', 404)
             legacy_segmentation = existing and existing['kind'] == 'vision' and kind in {'image', 'video'}
-            # ImagineArt uses one key for image and video, so that pair adds
-            # the other kind under the same service instead of a second copy.
-            # Other same-protocol kind pairs keep the category rejection.
             cross_kind = bool(existing and {existing['kind'], kind} == {'image', 'video'}
                               and existing.get('protocol') == connection['protocol'] == 'imagineart')
             if existing and existing['kind'] != kind and not legacy_segmentation and not cross_kind:
@@ -380,8 +377,6 @@ class ModelConfigs:
             storage_values = storage_settings(storage, existing=inherited_storage) if storage is not None else inherited_storage
             peers = {item['modelId']: item for item in previous if item['kind'] == kind}
             if legacy_segmentation:
-                # Migration rewrites the vision rows as the new kind, so they
-                # are the peers whose identity carries over.
                 for item in previous:
                     peers.setdefault(item['modelId'], item)
             saved = []
