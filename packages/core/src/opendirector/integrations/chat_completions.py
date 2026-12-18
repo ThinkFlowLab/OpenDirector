@@ -207,8 +207,8 @@ def hosted_provider_host(hostname: str | None) -> bool:
     return host in HOSTED_PROVIDER_HOSTS or host.endswith(HOSTED_PROVIDER_HOST_SUFFIXES)
 
 
-def self_hosted_connection(config: dict) -> bool:
-    return str(config.get("connectionType") or "").strip().lower() == "self_hosted"
+def self_hosted_opt_in(config: dict) -> bool:
+    return config.get("selfHostedOptIn") is True
 
 
 def structured_output_max_tokens(config: dict, thinking: str | None = None) -> int:
@@ -240,7 +240,7 @@ def gateway_max_tokens(config: dict, thinking: str | None = None, ceiling: int |
         return structured_output_max_tokens(config, thinking_level)
     if hosted_provider_host(hostname):
         return CHAT_MAX_TOKENS
-    if ceiling is None and not self_hosted_connection(config):
+    if ceiling is None and not self_hosted_opt_in(config):
         return CHAT_MAX_TOKENS
     room = GATEWAY_MAX_TOKENS if ceiling is None else ceiling
     return max(CHAT_MAX_TOKENS, min(GATEWAY_MAX_TOKENS, room))
