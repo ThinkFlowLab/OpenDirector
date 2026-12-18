@@ -37,6 +37,21 @@ const calls = [];
 const initialModelIds = new Set(
   (await call("/api/model-configs")).map((model) => model.id),
 );
+for (const model of await call("/api/model-configs")) {
+  if (model.modelId === "video-gen")
+    await call(`/api/model-configs/${model.id}`, undefined, "DELETE");
+}
+const adaptedVideo = await call("/api/model-configs", {
+  kind: "video",
+  url: "http://127.0.0.1:8000/v1",
+  modelId: "video-gen",
+  apiKey: "",
+  connectionType: "self_hosted",
+  protocol: "vllm_omni",
+  authMode: "none",
+  videoAdapter: "fasth3",
+});
+assert.equal(adaptedVideo.videoAdapter, "fasth3");
 page.on("request", (request) => calls.push(request.url()));
 try {
   const projectId = crypto.randomUUID();
@@ -321,6 +336,33 @@ try {
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
   await modelCategories.getByRole("button", { name: "Video", exact: true }).click();
+  const adaptedService = page.locator(".cw-model-service").filter({ hasText: "video-gen" });
+  await adaptedService.waitFor();
+  await adaptedService.getByRole("button", { name: "Manage", exact: true }).click();
+  assert.equal(
+    await page.getByRole("combobox", { name: "Provider", exact: true }).innerText(),
+    "vLLM-Omni local service",
+  );
+  assert.equal(
+    await page.getByRole("combobox", { name: "Stage", exact: true }).locator("option:checked").innerText(),
+    "Async /videos API (including vLLM-Omni)",
+  );
+  await page
+    .getByRole("combobox", { name: "Stage", exact: true })
+    .selectOption({ label: "vLLM-Omni depth API (Video Depth Anything, Depth Anything 3)" });
+  assert.equal(
+    await page.getByRole("checkbox", { name: "video-gen", exact: true }).count(),
+    0,
+  );
+  await addModel("video-gen");
+  await page.getByRole("button", { name: "Save service", exact: true }).click();
+  await page.getByRole("button", { name: "Add service", exact: true }).waitFor();
+  const changedVideo = (await call("/api/model-configs")).find(
+    (model) => model.id === adaptedVideo.id,
+  );
+  assert.equal(changedVideo.protocol, "vllm_omni_depth");
+  assert.equal(changedVideo.videoAdapter, "auto");
+  assert.equal(changedVideo.videoCapabilities, null);
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await page.getByRole("combobox", { name: "Provider", exact: true }).click();
   assert.equal(await page.getByRole("option", { name: "Custom service", exact: true }).count(), 0);
@@ -504,6 +546,7 @@ try {
         "reusing a local-service connection restores its preset and stage",
         "chat endpoint note is shown for the single local-service stage",
         "saved speech-recognition stage survives reload",
+        "changing Stage on a saved adapted video connection resets adapter and capabilities",
       ],
     }),
   );
