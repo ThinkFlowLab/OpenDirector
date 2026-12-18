@@ -1404,7 +1404,8 @@ class AgentTools:
                 config_id = _model_config_id(arguments)
                 config = next((value for value in self.configs.list() if value['id'] == config_id), None)
                 if config is None:
-                    config = next((value for value in self.configs.harness_sources() if value['id'] == config_id), None)
+                    sources = self.configs.harness_sources(runtime=native_runtime or 'default')
+                    config = next((value for value in sources if value['id'] == config_id), None)
                 if config is None:
                     raise ProjectError('所选模型不可用。')
                 media_kind = 'text' if config['kind'] == 'agent' else config['kind']
@@ -1501,10 +1502,12 @@ class AgentTools:
         try:
             if command.type == 'generation.submit':
                 receipt = await self.generation.execute(command, session=session, source='agent', agent_origin=(turn_id, call_id),
+                    active_harness=native_runtime or 'default',
                     **({'allowed_image_models': allowed_image_models} if allowed_image_models else {}))
             elif command.type in {'job.cancel', 'job.recover', 'pipeline.start', 'pipeline.pause',
                                   'pipeline.resume', 'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
-                receipt = await self.generation.execute(command, session=session, source='agent')
+                receipt = await self.generation.execute(command, session=session, source='agent',
+                    active_harness=native_runtime or 'default')
             elif command.type in {'asset.writeText', 'artifact.publish'}:
                 if config is not None:
                     provenance = AssetProvenance(source='agent_written', agentRunId=turn_id,

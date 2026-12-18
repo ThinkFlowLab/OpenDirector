@@ -240,6 +240,52 @@ def verified_harness_request(project, kind='text', *, reference=None):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('kind', ['image', 'text'])
+@pytest.mark.parametrize('runtime', ['claude', 'default'])
+async def test_assistant_cannot_submit_a_node_outside_its_harness_catalog(project, monkeypatch, tmp_path, kind, runtime):
+    from opendirector.agent import harness_generation
+    from opendirector.agent.context import RunContext
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+
+    store, pid, session = project
+    configs, submit = verified_harness_request(project, kind=kind)
+    spec, = store.snapshot(pid).generationSpecs
+    probes = []
+
+    async def environment(name):
+        probes.append(name)
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+
+    async def generate(*args, **kwargs):
+        pytest.fail('An inactive Harness must not receive a request')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    runner = CreationGeneration(store, configs)
+    run = RunContext(runtime=runtime, project_id=pid, turn_id=uuid4(), session=session, directory=tmp_path,
+                     config=None, messages=[], selected_skills=[],
+                     initial_image_models={str(spec.id): str(spec.modelConfigId)} if kind == 'image' else {})
+    gateway = ToolGateway(AgentTools(store, runner, configs), run)
+    try:
+        project_read = await gateway.call('catalog', 'read_project', {})
+        assert not project_read.error and project_read.value['models'] == []
+        assert configs.harness_catalog(runtime=runtime)['models'] == []
+        arguments = submit.model_dump(mode='json', exclude={'commandId', 'projectId'})
+        response = await gateway.call('submit', 'execute_command', arguments)
+        assert response.error, response.value
+        schema = await gateway.call('schema', 'command_schema', {
+            'type': 'generationSpec.update', 'modelConfigId': str(spec.modelConfigId)})
+        assert schema.error
+        reopened = CreationProjects(LocalProjects(store.local.repository)).snapshot(pid)
+        assert not probes and not reopened.jobs and not reopened.results
+        assert reopened.generationSpecs[0] == spec
+    finally:
+        await gateway.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('change', ['none', 'account', 'model', 'inputs', 'disabled', 'reverifying', 'reenabled'])
 async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(project, monkeypatch, change):
     from opendirector.agent import harness_generation
@@ -309,7 +355,8 @@ async def cancel_from_peer(project, peer):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('kind', ['text', 'image'])
-async def test_peer_cancel_during_harness_initialization_stops_first_request(project, monkeypatch, tmp_path, kind):
+@pytest.mark.parametrize('change', ['cancel', 'account', 'disabled', 'reenabled'])
+async def test_harness_initialization_stops_first_request(project, monkeypatch, tmp_path, kind, change):
     from opendirector.agent import harness_generation
 
     store, pid, session = project
@@ -346,8 +393,10 @@ else:
         print(json.dumps(dict(id=request['id'], result=dict(thread=dict(id='test')))), flush=True)
 """)
 
+    identity = HARNESS_PROOF
+
     async def environment(runtime):
-        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': identity}
 
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(script)])
@@ -357,11 +406,25 @@ else:
         async with asyncio.timeout(8):
             while not script.with_suffix('.ready').exists():
                 await asyncio.sleep(.02)
-        job = await cancel_from_peer(project, peer)
+        if change == 'cancel':
+            await cancel_from_peer(project, peer)
+        elif change == 'account':
+            identity = 'b' * 64
+        else:
+            other = ModelConfigs(store.local.repository)
+            other.save_harness_capabilities('codex', [])
+            if change == 'reenabled':
+                capability = 'agent' if kind == 'text' else kind
+                other.save_harness_capabilities('codex', [capability])
+                _, revision = other.harness_for_verification('codex', capability)
+                other.mark_harness_verified('codex', capability, revision, HARNESS_PROOF)
         script.with_suffix('.go').touch()
-        final = await runner.wait_for_job(pid, job.id)
+        final = await runner.wait_for_job(pid, receipt.jobIds[0])
         assert not script.with_suffix('.sent').exists()
-        assert final.status == 'cancelled' and final.cancelRequested and not final.resumeAllowed
+        if change == 'cancel':
+            assert final.status == 'cancelled' and final.cancelRequested and not final.resumeAllowed
+        else:
+            assert final.status == 'failed' and final.errorDetails.providerCode == 'harness_settings_changed'
         assert not final.asset and not store.snapshot(pid).results
     finally:
         script.with_suffix('.go').touch()

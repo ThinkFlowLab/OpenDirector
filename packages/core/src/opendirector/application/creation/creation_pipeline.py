@@ -195,7 +195,7 @@ class PipelineExecutor:
         )
         return graph.model_dump(mode='json')
 
-    def _accept_start(self, project_id: UUID, payload, operation_id: UUID, session, input_fingerprint):
+    def _accept_start(self, project_id: UUID, payload, operation_id: UUID, session, input_fingerprint, active_harness=None):
         self._check_lease(project_id, session)
         execution_id = str(operation_id)
         try:
@@ -227,6 +227,7 @@ class PipelineExecutor:
                     'projectId': str(project_id),
                     'executionId': execution_id,
                     'scope': payload.scope.model_dump(mode='json'),
+                    'activeHarness': active_harness,
                     'cachePolicy': payload.cachePolicy,
                     'stopOnFailure': bool(payload.stopOnFailure),
                     'maxConcurrency': int(payload.maxConcurrency),
@@ -264,12 +265,12 @@ class PipelineExecutor:
         continuation.add_done_callback(finished)
         return await asyncio.shield(continuation)
 
-    async def submit(self, project_id, payload, operation_id, session, *, input_fingerprint=None):
+    async def submit(self, project_id, payload, operation_id, session, *, input_fingerprint=None, active_harness=None):
         return await self._accept_and_launch(
-            self._accept_start, UUID(str(project_id)), payload, UUID(str(operation_id)), session, input_fingerprint,
+            self._accept_start, UUID(str(project_id)), payload, UUID(str(operation_id)), session, input_fingerprint, active_harness,
         )
 
-    def _mutate_control(self, project_id: UUID, execution_id: UUID, session, operation_id: UUID, input_fingerprint, action: str, payload=None):
+    def _mutate_control(self, project_id: UUID, execution_id: UUID, session, operation_id: UUID, input_fingerprint, action: str, payload=None, active_harness=None):
         self._check_lease(project_id, session)
         op_id = str(operation_id)
         op_entry = {'action': action, 'inputFingerprint': input_fingerprint}
@@ -315,6 +316,7 @@ class PipelineExecutor:
                             raise ProjectError('仅失败、暂停或已取消的流水线可以重试。', 409, code='pipeline_invalid_state')
                         record['pauseRequested'] = False
                         record['cancelRequested'] = False
+                        record['activeHarness'] = active_harness
                         record['issue'] = None
                         if payload is not None:
                             record['stopOnFailure'] = bool(payload.stopOnFailure)
@@ -384,10 +386,10 @@ class PipelineExecutor:
                         pass
         return result
 
-    async def retry(self, project_id, payload, session, *, operation_id, input_fingerprint):
+    async def retry(self, project_id, payload, session, *, operation_id, input_fingerprint, active_harness=None):
         return await self._accept_and_launch(
             self._mutate_control, UUID(str(project_id)), payload.executionId, session,
-            UUID(str(operation_id)), input_fingerprint, 'retry', payload,
+            UUID(str(operation_id)), input_fingerprint, 'retry', payload, active_harness,
         )
 
     async def adopt(self, project_id, payload, session, *, operation_id, input_fingerprint):
@@ -564,7 +566,7 @@ class PipelineExecutor:
                 command = parse_command(step['command'])
                 receipt = await self._replay_or_check_cancelled(record, command)
                 if receipt is None:
-                    receipt = await self.generation.execute(command, source='background')
+                    receipt = await self.generation.execute(command, source='background', active_harness=record.get('activeHarness'))
                 if receipt.status == 'rejected':
                     issue = receipt.issues[0]
                     raise ProjectError(issue.message, 409, code=issue.code)

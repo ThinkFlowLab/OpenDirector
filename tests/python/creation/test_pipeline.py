@@ -575,3 +575,50 @@ async def test_cancelled_pipeline_does_not_submit_saved_generation_without_recei
     finally:
         await reopened.close()
         await generation.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('runtime', ['claude', 'codex'])
+async def test_agent_pipeline_uses_the_initiating_harness(project, monkeypatch, runtime):
+    from opendirector.agent import harness_generation
+    from opendirector.agent.tools import AgentTools
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    store, pid, session = project
+    generation, pipelines, _ = _make_runtime(project, StubProvider())
+    configs = generation.configs
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+    node, _ = _make_text_node(project, configs.harness_sources()[0], 'A letter')
+    sent = []
+
+    async def environment(name):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': 'a' * 64}
+
+    async def generate(source, prompt, *, before_dispatch, **kwargs):
+        await before_dispatch()
+        sent.append(prompt)
+        return GeneratedArtifact('md', b'Dear friend')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    try:
+        tools = AgentTools(store, generation, configs)
+        receipt = await tools.execute(pid, uuid4(), session, 'start', 'execute_command', {
+            'type': 'pipeline.start', 'payload': {'scope': {'kind': 'selection', 'itemIds': [str(node.id)]}},
+        }, [], None, runtime)
+        status = await _wait_pipeline(pipelines, pid, receipt['pipelineExecutionId'])
+        if runtime == 'codex':
+            assert status['status'] == 'succeeded' and sent == ['A letter']
+        else:
+            assert not sent and not store.snapshot(pid).jobs
+            assert status['status'] == 'failed'
+            retry = await tools.execute(pid, uuid4(), session, 'retry', 'execute_command', {
+                'type': 'pipeline.retry', 'payload': {'executionId': receipt['pipelineExecutionId']},
+            }, [], None, 'codex')
+            retried = await _wait_pipeline(pipelines, pid, retry['pipelineExecutionId'])
+            assert retried['status'] == 'succeeded' and sent == ['A letter']
+    finally:
+        await pipelines.close()
+        await generation.close()

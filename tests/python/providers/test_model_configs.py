@@ -1192,6 +1192,36 @@ def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monk
     assert dispatched == ['fixture-vision', 'fixture-text', 'fixture-text', 'fixture-text']
 
 
+@pytest.mark.parametrize('change', ['account', 'disabled'])
+def test_verification_rechecks_before_sending_the_test_request(api, monkeypatch, change):
+    from opendirector.agent import harness_generation
+
+    client, store = api
+    endpoint = '/api/harness-generation'
+    fingerprint = 'a' * 64
+    sent = []
+
+    async def environment(runtime):
+        return {'harnessModelId': 'same-model', 'inputModalities': ['text'], 'verificationFingerprint': fingerprint}
+
+    async def image(parts, model, *, before_dispatch=None):
+        nonlocal fingerprint
+        if change == 'account':
+            fingerprint = 'b' * 64
+        else:
+            ModelConfigs(store.repository).save_harness_capabilities('codex', [])
+        if before_dispatch:
+            await before_dispatch()
+        sent.append(model)
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'codex_image', image)
+    assert client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['image']}).is_success
+    rejected = client.post(endpoint + '/verify', json={'runtime': 'codex', 'kind': 'image'})
+    assert not sent
+    assert rejected.status_code == 409 and rejected.json()['code'] == 'harness_settings_changed'
+
+
 def test_verification_cannot_record_an_environment_that_changed_during_the_test(api, monkeypatch):
     from opendirector.agent import harness_generation
     from opendirector.integrations.providers import GeneratedArtifact

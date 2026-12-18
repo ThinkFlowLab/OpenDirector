@@ -6,7 +6,7 @@ GenerationRuntime; every business write publishes a creation commit.
 import asyncio
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
-from functools import cache
+from functools import cache, partial
 from hashlib import sha256
 import hmac
 import re
@@ -164,19 +164,12 @@ class CreationGeneration(GenerationRuntime):
         if job is None or job.cancelRequested or job.status == 'cancelled':
             raise SubmissionCancelled(task['phase'])
 
-    async def _produce(self, config, task, submitted, result_ready, cache):
-        if task['protocol'] != HARNESS_PROTOCOL:
-            return await super()._produce(config, task, submitted, result_ready, cache)
-        assets = [{'id': ident} for ident in task['referenceIds']]
-        prompt = await asyncio.to_thread(reference_content, self.store, task['projectId'],
-            {'text': task['prompt'], 'content': task['promptContent'], 'assets': assets}, enforce_http_budget=False)
-        parameters = task['parameters']
-        model = _INPUTS.get().inputSnapshot.model
+    async def _check_harness_dispatch(self, task, model):
         expected = model.harnessVerificationFingerprint
         try:
             if expected is None:
                 raise ProjectError(_HARNESS_REVERIFY, 409)
-            environment = await asyncio.to_thread(gateway().harness_generation_environment, harness_runtime(config['url']))
+            environment = await asyncio.to_thread(gateway().harness_generation_environment, harness_runtime(model.url))
             current = await asyncio.to_thread(self.configs.resolve, str(model.modelConfigId), model.kind)
             observed = self._checked_harness_model(current, environment)
             if (self._job_fingerprint(current) != expected or observed['harnessModelId'] != model.harnessModelId
@@ -188,9 +181,21 @@ class CreationGeneration(GenerationRuntime):
                 providerCode='harness_settings_changed', providerStatus='failed', message=_HARNESS_REVERIFY,
                 suggestion='请在设置中重新验证 Harness，然后发起新的生成。'), 409) from error
         await self._check_harness_cancellation(task)
+        return observed
+
+    async def _produce(self, config, task, submitted, result_ready, cache):
+        if task['protocol'] != HARNESS_PROTOCOL:
+            return await super()._produce(config, task, submitted, result_ready, cache)
+        assets = [{'id': ident} for ident in task['referenceIds']]
+        prompt = await asyncio.to_thread(reference_content, self.store, task['projectId'],
+            {'text': task['prompt'], 'content': task['promptContent'], 'assets': assets}, enforce_http_budget=False)
+        parameters = task['parameters']
+        model = _INPUTS.get().inputSnapshot.model
+        before_dispatch = partial(self._check_harness_dispatch, task, model)
+        observed = await before_dispatch()
         result = await gateway().generate_with_harness(
             {**config, **observed}, prompt, thinking=parameters.get('thinking', 'auto'),
-            max_tokens=parameters.get('max_tokens', 8192), before_dispatch=lambda: self._check_harness_cancellation(task))
+            max_tokens=parameters.get('max_tokens', 8192), before_dispatch=before_dispatch)
         return (result,)
 
     def get_job(self, project_id, job_id):
@@ -895,7 +900,7 @@ class CreationGeneration(GenerationRuntime):
                    **({'agentRunId': agent_origin[0], 'agentCallId': agent_origin[1]} if agent_origin else {}))
 
     def prepare(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None,
-                allowed_image_models=()):
+                allowed_image_models=(), active_harness=None):
         replay = self.projects.replay(command)
         if replay is not None:
             return replay
@@ -911,7 +916,9 @@ class CreationGeneration(GenerationRuntime):
         harness_model = None
         if not command.payload.sourceDraftJobId and voice_spec is not None and voice_spec.modelConfigId:
             try:
-                capability_config = self.configs.resolve(str(voice_spec.modelConfigId), 'agent' if voice_spec.kind == 'text' else voice_spec.kind, require_running=True)
+                capability_config = self.configs.resolve(
+                    str(voice_spec.modelConfigId), 'agent' if voice_spec.kind == 'text' else voice_spec.kind,
+                    require_running=True, active_harness=active_harness)
                 harness_model = self._prepare_harness_model(capability_config, gateway().harness_generation_environment)
                 if capability_config['protocol'] != HARNESS_PROTOCOL:
                     capability_identity = self.availability.prepare(capability_config)
@@ -995,7 +1002,7 @@ class CreationGeneration(GenerationRuntime):
         return self.projects.commit(command, accept, session=session, source=source)
 
     async def execute(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None,
-                      allowed_image_models=()):
+                      allowed_image_models=(), active_harness=None):
         if command.type in {'pipeline.start', 'pipeline.pause', 'pipeline.resume',
                             'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             executor = getattr(self, 'pipelines', None)
@@ -1005,6 +1012,7 @@ class CreationGeneration(GenerationRuntime):
             if command.type == 'pipeline.start':
                 execution = await executor.submit(
                     command.projectId, command.payload, command.commandId, session, input_fingerprint=fingerprint,
+                    active_harness=active_harness,
                 )
             else:
                 method = {
@@ -1017,6 +1025,7 @@ class CreationGeneration(GenerationRuntime):
                 execution = await getattr(executor, method)(
                     command.projectId, command.payload, session,
                     operation_id=command.commandId, input_fingerprint=fingerprint,
+                    **({'active_harness': active_harness} if command.type == 'pipeline.retry' else {}),
                 )
             return CommandReceipt(commandId=command.commandId, projectId=command.projectId,
                                   inputFingerprint=fingerprint, status='applied',
@@ -1024,7 +1033,7 @@ class CreationGeneration(GenerationRuntime):
         if command.type == 'generation.submit':
             pending = asyncio.create_task(retry_storage_lock(
                 self.prepare, command, session=session, source=source, agent_origin=agent_origin,
-                consent_job_id=consent_job_id, allowed_image_models=allowed_image_models))
+                consent_job_id=consent_job_id, allowed_image_models=allowed_image_models, active_harness=active_harness))
             async def finish():
                 try:
                     receipt = await pending

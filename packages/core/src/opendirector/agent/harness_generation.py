@@ -266,6 +266,8 @@ async def generate(config, prompt, *, thinking='auto', max_tokens=8192, before_d
     except TimeoutError as error:
         raise _generation_error('harness_timeout') from error
     except ProjectError as error:
+        if error.code == 'harness_settings_changed':
+            raise
         if error.code == 'agent_cli_login':
             raise _generation_error('harness_authentication', terminal=True) from error
         if error.code == 'harness_quota':

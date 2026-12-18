@@ -200,28 +200,24 @@ class ModelConfigs:
             raise ProjectError('无法读取 Harness 能力设置。', 409, code='harness_settings') from None
 
     @staticmethod
-    def _verified_harness_configs(connections):
+    def _verified_harness_configs(connections, active_harness=None):
         return [{**harness_config(runtime, kind, codex_images=kind in value['imageInputs']),
                  'verificationFingerprint': fingerprint, 'capabilityRevision': value['revisions'].get(kind)}
-                for runtime, value in connections.items()
+                for runtime, value in connections.items() if active_harness is None or runtime == active_harness
                 for kind, fingerprint in value['fingerprints'].items()]
-
-    def _harness_configs(self):
-        return self._verified_harness_configs(self._harness_connections())
 
     def harness_sources(self, *, runtime=None, environment=None):
         if runtime is not None and not HARNESS_CAPABILITIES.get(runtime):
             return []
         with self.lock:
             try:
-                sources = self._harness_configs()
+                sources = self._verified_harness_configs(self._harness_connections(), runtime)
             except ProjectError as error:
                 if error.code != 'harness_settings':
                     raise
                 return []
             return [self._public(item) for item in sources
-                    if (runtime is None or item['url'] == f'harness://{runtime}')
-                    and (environment is None or item['verificationFingerprint'] == capability_fingerprint(environment, item['kind']))]
+                    if environment is None or item['verificationFingerprint'] == capability_fingerprint(environment, item['kind'])]
 
     def harness_catalog(self, *, runtime=None, environment=None):
         with self.lock:
@@ -234,7 +230,7 @@ class ModelConfigs:
                     'connections': [{'runtime': name, 'capabilities': value['capabilities'],
                                      'verified': list(value['fingerprints'])}
                                     for name, value in connections.items()],
-                    'models': [self._public(item) for item in self._verified_harness_configs(connections)]}
+                    'models': [self._public(item) for item in self._verified_harness_configs(connections, runtime)]}
 
     def save_harness_capabilities(self, runtime, capabilities):
         with self.lock:
@@ -302,13 +298,14 @@ class ModelConfigs:
         """Resolve a private credential snapshot for a backend call only."""
         return self.resolve(config_id, "agent", include_harness=False)
 
-    def resolve(self, config_id: str, kind: str, *, include_harness=True, require_running=False) -> dict:
+    def resolve(self, config_id: str, kind: str, *, include_harness=True, require_running=False, active_harness=None) -> dict:
         with self.lock:
             item = next((item for item in self._read() if item["id"] == config_id and item["kind"] == kind), None)
             if item is None and include_harness and any(
                     kind in supported and config_id == harness_config_id(runtime, kind)
                     for runtime, supported in HARNESS_CAPABILITIES.items()):
-                item = next((item for item in self._harness_configs() if item['id'] == config_id), None)
+                sources = self._verified_harness_configs(self._harness_connections(), active_harness)
+                item = next((item for item in sources if item['id'] == config_id), None)
             if item is None:
                 raise ProjectError("所选模型不存在或类别不符，请在设置中配置并重新选择。", 409)
             result = self._configured(item)

@@ -390,17 +390,28 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                 prompt = 'Write one short sentence about the color of the sky.'
                 error_code = 'harness_text_test'
                 error_message = '未收到可用的测试文本，请检查 Harness 的登录和模型。'
+
+            async def check_environment():
+                current = await generation_environment(runtime)
+                if capability_fingerprint(current, kind) != fingerprint:
+                    raise ProjectError('Harness 环境已变化，请重新验证。', 409, code='harness_settings_changed')
+                return current
+
+            async def before_dispatch():
+                await check_environment()
+                await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind, expected_revision=revision)
+
             try:
-                await generate({**source, **environment}, prompt, max_tokens=100)
+                await generate({**source, **environment}, prompt, max_tokens=100, before_dispatch=before_dispatch)
             except (ProjectError, TimeoutError) as error:
+                if isinstance(error, ProjectError) and error.code == 'harness_settings_changed':
+                    raise
                 if isinstance(error, GenerationError) and error.details.providerCode in {
                         'harness_authentication', 'harness_quota', 'harness_text_invalid', 'harness_image_invalid', 'harness_image_missing',
                         'harness_timeout', 'harness_connection_lost'}:
                     raise ProjectError(error.details.message + error.details.suggestion, 409, code=error.details.providerCode) from error
                 raise ProjectError(error_message, 409, code=error_code) from error
-            environment = await generation_environment(runtime)
-            if capability_fingerprint(environment, kind) != fingerprint:
-                raise ProjectError('Harness 环境已变化，请重新验证。', 409, code='harness_settings_changed')
+            environment = await check_environment()
             await asyncio.to_thread(model_configs.mark_harness_verified, runtime, kind, revision, fingerprint,
                                     input_modalities=environment['inputModalities'])
         return await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment=environment)
