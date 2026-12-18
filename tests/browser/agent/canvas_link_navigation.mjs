@@ -266,7 +266,8 @@ try {
   await lastLink().click();
   await actions.waitFor();
   const options = actions.getByRole("button");
-  assert.equal(await options.count(), 4, "an ambiguous link offers the asset and every canvas target");
+  assert.equal(await options.count(), 3, "an ambiguous link offers every represented canvas target");
+  assert.equal(await actions.getByRole("button", { name: "notes.md", exact: true }).count(), 0);
   await shot("05-ambiguous-en");
 
   await actions.getByRole("button", { name: /Hidden copy/ }).click();
@@ -491,6 +492,9 @@ try {
           setTimeout(() => reject(new Error("chat draft was not flushed")), 5000),
         ),
       ]);
+      await desktop.waitForFunction(
+        () => document.querySelector(".cw-workspace")?.inert === true,
+      );
       stayedOnSource = desktop.url().includes(desktopFixture.id);
     } finally {
       releaseDraft();
@@ -534,7 +538,7 @@ try {
     const chineseActions = chinesePanel.getByRole("group", { name: "画布链接操作" });
     await chineseActions.waitFor();
     assert.equal(await chineseActions.getByRole("status").innerText(), "该链接匹配多个画布对象。");
-    assert.equal(await chineseActions.getByRole("button").count(), 3);
+    assert.equal(await chineseActions.getByRole("button").count(), 2);
     if (evidence) await chinese.screenshot({ path: `${evidence}/06-ambiguous-zh-CN.png` });
   } finally {
     await chinese.close();

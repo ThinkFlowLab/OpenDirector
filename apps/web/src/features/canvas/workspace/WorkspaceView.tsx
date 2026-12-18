@@ -15,7 +15,7 @@ import type { NodeConflictResolution } from "../../../backend/canvasRebase.ts";
 import { checkConflictChoices, getPendingRebase, setPendingRebase, subscribePendingRebase } from "./canvasConflictStore.ts";
 import { NodeConflictOverlay } from "./NodeConflictOverlay.tsx";
 import { resolveCanvasLink as resolveChatCanvasLink, type AssistantModelSelection } from "../../../backend/chat.ts";
-import { flushChatDraft } from "../../../backend/chatDrafts.ts";
+import { settleChatDraft } from "../../../backend/chatDrafts.ts";
 import { createNode, type CanvasNode } from "../../providers/model.ts";
 import { NodeVersionHistory } from "../NodeVersionHistory";
 import { videoDraftSize } from "../videoDraftSize";
@@ -362,6 +362,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     subjectImport,
     subjectLibraryBusy,
     switchDocument,
+    setSwitching,
     switching,
     switchPending,
     syncServiceResults,
@@ -607,21 +608,34 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       window.open(target, "_blank", "noopener,noreferrer");
       return;
     }
+    if (switchPending.current) return;
+    switchPending.current = true;
+    setSwitching(true);
     void (async () => {
-      if (switchPending.current) return;
-      if (
-        !readOnly &&
-        !(await persistCurrentDocument(
-          () => historyRef.current.present,
-          persist,
-        ))
-      ) {
-        notify(t("canvas.workspace.error.switchSaveFailed"));
-        return;
+      try {
+        if (!readOnly) {
+          for (;;) {
+            invalidateScheduledAutosave();
+            if (!(await persistCurrentDocument(
+              () => historyRef.current.present,
+              persist,
+            ))) {
+              notify(t("canvas.workspace.error.switchSaveFailed"));
+              return;
+            }
+            const snapshot = historyRef.current.present;
+            await settleChatDraft(doc.id);
+            if (historyRef.current.present === snapshot) break;
+          }
+        }
+        window.location.assign(target);
+      } catch (error) {
+        notify(errorMessage(error));
+      } finally {
+        switchPending.current = false;
+        setSwitching(false);
       }
-      if (!readOnly) await flushChatDraft(doc.id);
-      window.location.assign(target);
-    })().catch((error) => notify(errorMessage(error)));
+    })();
   };
 
   const routedFocus = useRef<string | null>(null);
@@ -3121,7 +3135,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             openCanvasLinkProject(projectId, nodeId)
           }
           onResolveCanvasLink={(link) =>
-            resolveChatCanvasLink(doc.id, link.target, link.turnId)
+            resolveChatCanvasLink(doc.id, link)
           }
           onModelSelections={setAssistantModels}
           onAgentModel={onAgentModel}

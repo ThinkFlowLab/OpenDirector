@@ -116,6 +116,7 @@ def test_hidden_materialize_ambiguous_and_explicit_nodes():
     assert ambiguous['status'] == 'ambiguous'
     assert {candidate['nodeId'] for candidate in ambiguous['candidates'] if 'nodeId' in candidate} == {
         str(first.id), str(second.id)}
+    assert all('assetId' not in candidate for candidate in ambiguous['candidates'])
 
     explicit = resolve_canvas_link(f'node:{first.id}', project)
     assert explicit['status'] == 'focused' and explicit['nodeId'] == str(first.id)
@@ -513,6 +514,36 @@ def test_duplicate_names_outside_the_turn_resolve_as_a_choice_not_missing():
     assert {candidate['assetId'] for candidate in resolved['candidates']} == {str(first.id), str(second.id)}
 
 
+def test_ambiguous_name_offers_only_unrepresented_assets_and_canvas_items():
+    shared = asset(uuid4(), 'clip.mp4', kind='video')
+    unplaced = asset(uuid4(), 'clip.mp4', kind='video')
+    represented = node(uuid4(), kind='video', title='Take 1', asset_id=shared.id)
+    project = snapshot(assets=[shared, unplaced], nodes=[represented])
+    resolved = resolve_canvas_link('clip.mp4', project)
+    assert resolved['status'] == 'ambiguous'
+    assert {candidate['nodeId'] for candidate in resolved['candidates'] if candidate.get('nodeId')} == {
+        str(represented.id)}
+    assert {candidate['assetId'] for candidate in resolved['candidates'] if candidate.get('assetId')} == {
+        str(unplaced.id)}
+
+
+def test_persisted_reference_identity_is_not_rebound_to_a_new_same_name_asset():
+    old_asset = asset(uuid4(), 'notes.md')
+    old_node = node(uuid4(), title='Old note', asset_id=old_asset.id)
+    replacement_asset = asset(uuid4(), 'notes.md')
+    replacement_node = node(uuid4(), title='New note', asset_id=replacement_asset.id)
+    replacement = snapshot(assets=[replacement_asset], nodes=[replacement_node])
+    assert resolve_canvas_link(
+        'notes.md', replacement, node_id=old_node.id,
+    )['status'] == 'missing'
+    assert resolve_canvas_link(
+        'notes.md', replacement, asset_id=old_asset.id,
+    )['status'] == 'missing'
+    assert resolve_canvas_link(
+        'notes.md', replacement, asset_id=replacement_asset.id,
+    )['nodeId'] == str(replacement_node.id)
+
+
 def test_plain_at_mentions_are_not_links_and_never_resolve_by_title():
     item = node(uuid4(), kind='group', title='Scene 1')
     project = snapshot(nodes=[item])
@@ -560,10 +591,11 @@ def test_live_resolve_endpoint_re_resolves_materialize_and_missing_targets(tmp_p
             'payload': {'name': 'future.md', 'text': 'ready'}})
         assert wrote.status_code == 200 and wrote.json()['status'] == 'applied', wrote.text
         saved_asset = client.get(root).json()['assets'][0]
-        def resolve(target, turn_id=None):
+        def resolve(target, turn_id=None, node_id=None, asset_id=None):
             return client.post(
                 f'/api/creation/projects/{project_id}/assistant/canvas-links/resolve',
-                json={'target': target, 'turnId': turn_id})
+                json={'target': target, 'turnId': turn_id,
+                      'nodeId': node_id, 'assetId': asset_id})
         first = resolve('future.md')
         assert first.status_code == 200, first.text
         assert first.json()['status'] == 'materialize'
@@ -583,6 +615,10 @@ def test_live_resolve_endpoint_re_resolves_materialize_and_missing_targets(tmp_p
         live = resolve('future.md')
         assert live.status_code == 200, live.text
         assert live.json()['status'] == 'focused' and live.json()['nodeId'] == item_id
+        assert resolve('future.md', node_id=item_id).json()['status'] == 'focused'
+        assert resolve('future.md', node_id=str(uuid4())).json()['status'] == 'missing'
+        assert resolve('future.md', asset_id=saved_asset['id']).json()['status'] == 'focused'
+        assert resolve('future.md', asset_id=str(uuid4())).json()['status'] == 'missing'
         unknown = str(uuid4())
         missing = resolve(f'canvas:{unknown}')
         assert missing.json()['status'] == 'missing'

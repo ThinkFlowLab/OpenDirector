@@ -230,34 +230,46 @@ def _generation_links(snapshot: Any) -> list[tuple[str, str, Any]]:
     return links
 
 
-def _resolve_name(name: str, snapshot: Any, turn_id: str | None, result: dict) -> dict:
+def _resolve_assets(assets: list[Any], snapshot: Any, result: dict) -> dict:
     links = _generation_links(snapshot)
+    asset_ids = {str(getattr(asset, 'id', '')) for asset in assets}
+    result_assets = {item_id: asset_id for item_id, asset_id, _asset in links}
+    nodes = _unique([item for item in _items(snapshot)
+                     if asset_ids.intersection(_binding_asset_ids(item)) or
+                     result_assets.get(str(getattr(item, 'id', ''))) in asset_ids])
+    if len(assets) == 1 and len(nodes) == 1:
+        return _resolved_node(nodes[0], snapshot, result)
+    if len(assets) == 1 and not nodes:
+        asset = assets[0]
+        return {**result, 'status': 'materialize',
+                'assetId': str(getattr(asset, 'id', '')),
+                'kind': str(getattr(asset, 'kind', '')),
+                'action': 'materialize'}
+    represented: set[str] = set()
+    for item in nodes:
+        represented.update(_binding_asset_ids(item))
+        linked = result_assets.get(str(getattr(item, 'id', '')))
+        if linked is not None:
+            represented.add(linked)
+    unplaced = [asset for asset in assets if str(getattr(asset, 'id', '')) not in represented]
+    return {**result, 'status': 'ambiguous',
+            'candidates': [*map(_asset_candidate, unplaced),
+                           *(_node_candidate(node, _items(snapshot)) for node in nodes)]}
+
+
+def _resolve_name(name: str, snapshot: Any, turn_id: str | None, result: dict) -> dict:
     assets = [asset for asset in _assets(snapshot) if _asset_matches(name, asset)]
     if turn_id is not None and len(assets) > 1:
         preferred = [asset for asset in assets if _run_id(asset, snapshot) == str(turn_id)]
         if preferred:
             assets = preferred
     if assets:
-        asset_ids = {str(getattr(asset, 'id', '')) for asset in assets}
-        result_assets = {item_id: asset_id for item_id, asset_id, _asset in links}
-        nodes = _unique([item for item in _items(snapshot)
-                         if asset_ids.intersection(_binding_asset_ids(item)) or
-                         result_assets.get(str(getattr(item, 'id', ''))) in asset_ids])
-        if len(assets) == 1 and len(nodes) == 1:
-            return _resolved_node(nodes[0], snapshot, result)
-        if len(assets) == 1 and not nodes:
-            asset = assets[0]
-            return {**result, 'status': 'materialize',
-                    'assetId': str(getattr(asset, 'id', '')),
-                    'kind': str(getattr(asset, 'kind', '')),
-                    'action': 'materialize'}
-        return {**result, 'status': 'ambiguous',
-                'candidates': [*map(_asset_candidate, assets),
-                               *(_node_candidate(node, _items(snapshot)) for node in nodes)]}
+        return _resolve_assets(assets, snapshot, result)
     return {**result, 'status': 'missing'}
 
 
-def resolve_canvas_link(target: str, snapshot: Any, turn_id: str | None = None) -> dict:
+def resolve_canvas_link(target: str, snapshot: Any, turn_id: str | None = None, *,
+                        node_id: Any = None, asset_id: Any = None) -> dict:
     raw = str(target)
     result = {'target': raw}
     try:
@@ -278,6 +290,16 @@ def resolve_canvas_link(target: str, snapshot: Any, turn_id: str | None = None) 
             item = next((item for item in _items(snapshot)
                          if str(getattr(item, 'id', '')) == value), None)
             return _resolved_node(item, snapshot, result) if item is not None else {**result, 'status': 'missing'}
+        if node_id is not None:
+            item = next((item for item in _items(snapshot)
+                         if str(getattr(item, 'id', '')) == str(node_id)), None)
+            return _resolved_node(item, snapshot, result) if item is not None else {**result, 'status': 'missing'}
+        if asset_id is not None:
+            asset = next((value for value in _assets(snapshot)
+                          if str(getattr(value, 'id', '')) == str(asset_id)), None)
+            if asset is None:
+                return {**result, 'status': 'missing'}
+            return _resolve_assets([asset], snapshot, result)
         return _resolve_name(value, snapshot, turn_id, result)
     except Exception:
         return {**result, 'status': 'missing'}

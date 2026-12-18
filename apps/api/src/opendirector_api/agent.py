@@ -61,6 +61,8 @@ def _assistant_request(config, thinking: str = 'auto'):
 class CanvasLinkResolve(BaseModel):
     target: str
     turnId: UUID | None = None
+    nodeId: UUID | None = None
+    assetId: UUID | None = None
 
 
 class Draft(BaseModel):
@@ -880,7 +882,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
     async def resolve_canvas_reference(project_id: UUID, request: CanvasLinkResolve):
         await asyncio.to_thread(conversations.path, project_id)
         snapshot = await asyncio.to_thread(projects.snapshot, project_id)
-        resolved = resolve_canvas_link(request.target, snapshot, request.turnId)
+        resolved = resolve_canvas_link(
+            request.target, snapshot, request.turnId,
+            node_id=request.nodeId, asset_id=request.assetId,
+        )
         return ChatCanvasLink.model_validate(resolved).model_dump(mode='json')
 
     @router.get('/skills')

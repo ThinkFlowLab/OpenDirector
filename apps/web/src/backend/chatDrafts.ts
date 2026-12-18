@@ -37,6 +37,14 @@ export function markDraftSubmitted(projectId: string, value: Conversation) {
   const draft = latest.get(projectId);
   if (draft?.value === value) draft.submitted = true;
 }
+export async function settleChatDraft(projectId: string): Promise<void> {
+  for (;;) {
+    const value = latest.get(projectId)?.value;
+    await flushChatDraft(projectId);
+    if (latest.get(projectId)?.value === value) return;
+  }
+}
+
 export function flushChatDraft(projectId: string, { forSend = false } = {}): Promise<void> {
   const draft = latest.get(projectId);
   if (!draft) return pending.get(projectId) ?? Promise.resolve();
