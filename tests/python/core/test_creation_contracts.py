@@ -19,6 +19,7 @@ from opendirector.domain.creation.commands import CommandReceipt, command_finger
 from opendirector.domain.creation.generation import AudioGenerationSpec, InputSnapshot, Job, ResultVersion, validate_generation
 from opendirector.domain.creation.models import ModelConfigPublic, ModelConfigWrite, ModelSnapshot
 from opendirector.domain.creation.project import ViewState
+from opendirector.domain.projects import ProjectError
 from opendirector.domain.input_rules import input_rules
 
 
@@ -28,8 +29,9 @@ pytestmark = pytest.mark.cpu
 def test_audio_asr_model_is_rejected_for_generation():
     config = model('audio', protocol='vllm_omni_asr')
     spec = AudioGenerationSpec(id=uid(22), projectId=PROJECT, kind='audio', modelConfigId=config.id, prompt='transcribe')
-    with pytest.raises(ValueError, match='语音识别模型仅用于音频转录'):
+    with pytest.raises(ProjectError, match='语音识别模型仅用于音频转录') as rejected:
         validate_generation(spec, config)
+    assert rejected.value.code == 'transcription_generation'
 
 
 def test_audio_asr_service_config_projects_to_the_public_contract():
