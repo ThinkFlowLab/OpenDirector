@@ -1,9 +1,11 @@
-import { normalizeFrameRatio } from "./frameReferences.ts";
+import {
+  normalizeFrameRatio,
+  normalizeVideoFrameMode,
+} from "./frameReferences.ts";
 import {
   backendModel,
   serviceAudioSettings,
   serviceImageSettings,
-  serviceVideoMode,
   type ModelConfig,
 } from "../../backend/rules.ts";
 import { copyGenerationSettings } from "./dataBoundary.ts";
@@ -78,7 +80,10 @@ export function getNodeGenerationSettings(
   );
   const config = backendModel(resolved, models);
   if (config && resolved.mode === "video")
-    return normalizeFrameRatio(serviceVideoMode(resolved, config), config.inputRules);
+    return normalizeFrameRatio(
+      normalizeVideoFrameMode(resolved, config.inputRules),
+      config.inputRules,
+    );
   return config
     ? serviceImageSettings(serviceAudioSettings(resolved, config), config)
     : resolved;

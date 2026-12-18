@@ -15,7 +15,13 @@ import {
 } from "../contracts/ruleFacts.generated.ts";
 import { subjectReferenceNodes } from "../features/library/subjectReferences.ts";
 export { subjectReferenceNodes } from "../features/library/subjectReferences.ts";
-import { effectiveResolution, frameImageLimitIssue, frameRatios, normalizeFrameRatio } from "../features/canvas/frameReferences.ts";
+import {
+  effectiveResolution,
+  frameImageLimitIssue,
+  frameRatios,
+  normalizeFrameRatio,
+  normalizeVideoFrameMode,
+} from "../features/canvas/frameReferences.ts";
 import { nodeDownstreamKinds } from "../features/canvas/connectionPolicy.ts";
 import {
   chosenAudioTask,
@@ -649,25 +655,6 @@ export function serviceImageSettings(
   return { ...settings, imageQuality: undefined };
 }
 
-export function serviceVideoMode(
-  settings: GenerationSettings,
-  config: ModelConfig,
-): GenerationSettings {
-  if (
-    settings.mode === "video" &&
-    config.protocol === "openrouter" &&
-    config.inputRules.frameRoles?.length === 0 &&
-    settings.videoMode === "first-last"
-  )
-    return {
-      ...settings,
-      videoMode: "reference",
-      firstFrameNodeId: undefined,
-      lastFrameNodeId: undefined,
-    };
-  return settings;
-}
-
 /** Normalize a deliberate model/time change before persisting it to the canvas. */
 export function serviceVideoSettings(
   settings: GenerationSettings,
@@ -675,7 +662,7 @@ export function serviceVideoSettings(
   incoming: readonly CanvasNode[] = [],
   modelChanged = false,
 ): GenerationSettings {
-  let next = serviceVideoMode({ ...settings }, config);
+  let next = normalizeVideoFrameMode({ ...settings }, config.inputRules);
   if (config.protocol === "opendev_magi") next.videoMode = "reference";
   else if (modelChanged) next.referenceMediaUrls = undefined;
   const caps = config.inputRules.videoCapabilities;
