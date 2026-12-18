@@ -280,6 +280,8 @@ export function ModelServiceForm({
       setSelectionEdited(false);
       setModelOptions({});
       setModelErrors({});
+      setLoaded(false);
+      setDiscoveryError("");
     }
     setResults({});
     setError("");
