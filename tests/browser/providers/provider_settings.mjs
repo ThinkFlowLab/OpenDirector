@@ -53,7 +53,7 @@ try {
   const modelCategories = page.getByRole("navigation", { name: "Model categories", exact: true });
   for (const [category, stageCount, defaultStage, endpoints] of [
     ["Image", 2, "OpenAI-compatible API (including gpt-image and vLLM-Omni Z-Image-Turbo)", "Endpoints: /images/generations, /images/edits"],
-    ["Audio", 3, "OpenAI-compatible speech synthesis (including vLLM-Omni TTS)", "Endpoints: /audio/speech"],
+    ["Audio", 4, "OpenAI-compatible speech synthesis (including vLLM-Omni TTS)", "Endpoints: /audio/speech"],
     ["Chat", 0, null, null],
   ]) {
     await modelCategories.getByRole("button", { name: category, exact: true }).click();
@@ -75,6 +75,16 @@ try {
       assert.equal(await page.getByText(endpoints, { exact: true }).count(), 1);
     } else {
       assert.equal(await stage.count(), 0);
+    }
+    if (category === "Audio") {
+      await stage.selectOption({ label: "vLLM-Omni speech recognition API" });
+      await page.getByText("Endpoints: /audio/transcriptions", { exact: true }).waitFor();
+      await page
+        .getByText(
+          "Speech recognition models are used by audio transcription tools; they do not generate audio themselves.",
+          { exact: true },
+        )
+        .waitFor();
     }
     await page.screenshot({ path: `/tmp/provider-${category}.png` });
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -121,11 +131,22 @@ try {
   await savedService.waitFor();
   assert.match(await savedService.innerText(), /vLLM-Omni local service/);
 
+  const generic = await call("/api/model-configs", {
+    kind: "image",
+    url: "http://127.0.0.1:8000/v1",
+    modelId: "generic-loopback",
+    apiKey: "",
+    connectionType: "self_hosted",
+    protocol: "openai",
+    authMode: "none",
+  });
+  assert.equal("presetId" in generic, false);
+
   await page.reload();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Model connections", exact: true }).click();
   await page.locator(".cw-model-setup-row").filter({ hasText: "Image model" }).getByRole("button").click();
-  const reopenedService = page.locator(".cw-model-service").filter({ hasText: "127.0.0.1:8000" });
+  const reopenedService = page.locator(".cw-model-service").filter({ hasText: "omni-image" });
   await reopenedService.waitFor();
   assert.match(await reopenedService.innerText(), /vLLM-Omni local service/);
   await reopenedService.getByRole("button", { name: "Manage", exact: true }).click();
@@ -143,6 +164,87 @@ try {
   );
   assert.equal(await page.getByRole("checkbox", { name: "omni-image", exact: true }).isChecked(), true);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await page.getByRole("button", { name: "Add service", exact: true }).click();
+  await page.getByRole("combobox", { name: "Provider", exact: true }).click();
+  await page.getByRole("option", { name: "vLLM-Omni local service", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Reuse saved connection · generic-loopback", exact: true })
+    .click();
+  assert.equal(
+    await page.getByRole("combobox", { name: "Provider", exact: true }).innerText(),
+    "OpenAI compatible",
+  );
+  assert.equal(await page.getByRole("combobox", { name: "Stage", exact: true }).count(), 0);
+  assert.equal(
+    await page.getByLabel("Service URL (Base URL)", { exact: true }).inputValue(),
+    "http://127.0.0.1:8000/v1",
+  );
+  assert.equal(
+    await page.getByRole("checkbox", { name: "generic-loopback", exact: true }).isChecked(),
+    true,
+  );
+  await page.getByRole("button", { name: "Save service", exact: true }).click();
+  await page.getByRole("button", { name: "Add service", exact: true }).waitFor();
+  const reusedGeneric = (await call("/api/model-configs")).filter(
+    (model) => model.modelId === "generic-loopback",
+  );
+  assert.equal(reusedGeneric.length, 1);
+  assert.equal(reusedGeneric[0].protocol, "openai");
+  assert.equal("presetId" in reusedGeneric[0], false);
+
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Model connections", exact: true }).click();
+  await page.locator(".cw-model-setup-row").filter({ hasText: "Image model" }).getByRole("button").click();
+  const genericService = page.locator(".cw-model-service").filter({ hasText: "generic-loopback" });
+  await genericService.waitFor();
+  assert.match(await genericService.innerText(), /OpenAI compatible/);
+  await genericService.getByRole("button", { name: "Manage", exact: true }).click();
+  assert.equal(
+    await page.getByRole("combobox", { name: "Provider", exact: true }).innerText(),
+    "OpenAI compatible",
+  );
+  assert.equal(await page.getByRole("combobox", { name: "Stage", exact: true }).count(), 0);
+  assert.equal(
+    await page.getByLabel("Service URL (Base URL)", { exact: true }).inputValue(),
+    "http://127.0.0.1:8000/v1",
+  );
+  assert.equal(
+    await page.getByRole("checkbox", { name: "generic-loopback", exact: true }).isChecked(),
+    true,
+  );
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await page.getByRole("button", { name: "Add service", exact: true }).click();
+  await page.getByRole("combobox", { name: "Provider", exact: true }).click();
+  await page.getByRole("option", { name: "OpenAI compatible", exact: true }).click();
+  await page
+    .getByLabel("Service URL (Base URL)", { exact: true })
+    .fill("http://127.0.0.1:8000/v1");
+  await page
+    .getByRole("button", { name: "Reuse saved connection · omni-image", exact: true })
+    .click();
+  assert.equal(
+    await page.getByRole("combobox", { name: "Provider", exact: true }).innerText(),
+    "vLLM-Omni local service",
+  );
+  assert.equal(
+    await page.getByRole("combobox", { name: "Stage", exact: true }).locator("option:checked").innerText(),
+    "OpenAI-compatible API (including gpt-image and vLLM-Omni Z-Image-Turbo)",
+  );
+  assert.equal(
+    await page.getByRole("checkbox", { name: "omni-image", exact: true }).isChecked(),
+    true,
+  );
+  await page.getByRole("button", { name: "Save service", exact: true }).click();
+  await page.getByRole("button", { name: "Add service", exact: true }).waitFor();
+  const omniAfterReuse = (await call("/api/model-configs")).filter(
+    (model) => model.modelId === "omni-image",
+  );
+  assert.equal(omniAfterReuse.length, 1);
+  assert.equal(omniAfterReuse[0].presetId, "vllm-omni-local");
+  assert.equal(omniAfterReuse[0].protocol, "openai");
 
   await modelCategories.getByRole("button", { name: "Audio", exact: true }).click();
   await page.getByRole("button", { name: "Add service", exact: true }).click();
@@ -344,6 +446,8 @@ try {
         "cancel without mutation",
         "saved local preset and stage survive reload",
         "stage change clears the model selection",
+        "reusing a same-URL generic connection keeps the OpenAI-compatible identity after reload",
+        "reusing a local-service connection restores its preset and stage",
       ],
     }),
   );

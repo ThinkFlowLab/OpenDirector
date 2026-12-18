@@ -245,6 +245,8 @@ export const models = {
     "三维人体模型为视频脱模重建人物的姿态和位置，不参与视频生成。",
   "models.service.scoreNote":
     "扒谱模型把参照音乐转成乐谱，供 YuE2 参照生成，本身不生成音频。",
+  "models.service.asrNote":
+    "语音识别模型用于音频转录工具，本身不生成音频。",
   "models.service.videoAdapter": "视频适配方式",
   "models.service.adapterAuto": "自动识别已知模型；其他使用通用首帧接口",
   "models.service.adapterFastH3": "FastH3-Omni（8 步、多素材参考）",
