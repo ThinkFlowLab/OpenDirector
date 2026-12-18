@@ -325,6 +325,7 @@ export function ModelServiceForm({
     presetStages(preset, kind).find((stage) => stageAllowed(stage.protocol))?.protocol ??
     presetProtocol(preset, kind) ??
     initialProtocol;
+  const allowedStages = stages.filter((stage) => stageAllowed(stage.protocol));
   const chooseProvider = (id: string) => {
     const preset = PROVIDER_PRESETS.find((item) => item.id === id);
     setPresetId(id);
@@ -445,33 +446,39 @@ export function ModelServiceForm({
           disabled={locked}
           onChange={chooseProvider}
         />
-        {stages.filter((stage) => stageAllowed(stage.protocol)).length > 1 && (
+        {allowedStages.length > 0 && (
           <fieldset
             className="cw-model-connection cw-provider-stage"
             disabled={locked}
             aria-label={t("models.service.stage")}
           >
             <div className="cw-model-connection-field">
-              <label>
-                {t("models.service.stage")}
-                <select
-                  value={value.protocol}
-                  onChange={(event) =>
-                    update({
-                      protocol: event.target
-                        .value as ModelConfigInput["protocol"],
-                    })
-                  }
-                >
-                  {stages.filter((stage) => stageAllowed(stage.protocol)).map((stage) => (
-                    <option key={stage.protocol} value={stage.protocol}>
-                      {t(protocolLabel(kind, stage.protocol))}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {allowedStages.length > 1 ? (
+                <label>
+                  {t("models.service.stage")}
+                  <select
+                    value={value.protocol}
+                    onChange={(event) =>
+                      update({
+                        protocol: event.target
+                          .value as ModelConfigInput["protocol"],
+                      })
+                    }
+                  >
+                    {allowedStages.map((stage) => (
+                      <option key={stage.protocol} value={stage.protocol}>
+                        {t(protocolLabel(kind, stage.protocol))}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <label>{t("models.service.stage")}</label>
+              )}
               {activeStage && (
                 <p className="cw-model-note">
+                  {allowedStages.length === 1 &&
+                    `${t(protocolLabel(kind, activeStage.protocol))} · `}
                   {t("models.service.stageEndpoints", {
                     paths: activeStage.paths.join(", "),
                   })}

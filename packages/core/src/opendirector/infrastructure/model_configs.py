@@ -366,16 +366,20 @@ class ModelConfigs:
             key = connection_key(fields[0]['url'], fields[0]['apiKey'], connection['authMode'], existing)
             if append_only:
                 identity = {'kind': kind, 'url': fields[0]['url'], 'apiKey': key, **connection}
-                if preset_id is not None:
-                    identity['presetId'] = preset_id
-                elif clear_preset:
-                    identity['presetId'] = None
                 if not existing:
+                    search = identity
+                    if preset_id is not None:
+                        search = {**identity, 'presetId': preset_id}
+                    elif clear_preset:
+                        search = {**identity, 'presetId': None}
                     requested = {field['modelId'] for field in fields}
                     existing = next((item for item in models if item['modelId'] in requested and
-                                     all(item.get(k) == v for k, v in identity.items())), None)
+                                     all(item.get(k) == v for k, v in search.items())), None)
                 if existing:
                     if any(existing.get(k) != v for k, v in identity.items()):
+                        raise ProjectError('此操作只能添加模型，请在设置中修改服务连接。', 409, code='model_append_conflict')
+                    stored_preset = existing.get('presetId')
+                    if stored_preset is not None and preset_id is not None and stored_preset != preset_id:
                         raise ProjectError('此操作只能添加模型，请在设置中修改服务连接。', 409, code='model_append_conflict')
                     capability_auto_check = existing.get('capabilityAutoCheck')
                     storage = None

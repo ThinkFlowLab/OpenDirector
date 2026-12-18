@@ -76,6 +76,13 @@ try {
     } else {
       assert.equal(await stage.count(), 0);
     }
+    if (category === "Chat") {
+      await page
+        .getByText("OpenAI-compatible API (including vLLM) · Endpoints: /chat/completions", {
+          exact: true,
+        })
+        .waitFor();
+    }
     if (category === "Audio") {
       await stage.selectOption({ label: "vLLM-Omni speech recognition API" });
       await page.getByText("Endpoints: /audio/transcriptions", { exact: true }).waitFor();
@@ -90,11 +97,11 @@ try {
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
   }
 
-  const addImageModel = async () => {
+  const addModel = async (id) => {
     await page.getByRole("button", { name: "Add manually", exact: true }).click();
     await page
       .getByLabel("Model ID (the service's served-model-name)", { exact: true })
-      .fill("omni-image");
+      .fill(id);
     await page
       .locator(".cw-model-manual")
       .getByRole("button", { name: "Add", exact: true })
@@ -105,7 +112,7 @@ try {
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await page.getByRole("combobox", { name: "Provider", exact: true }).click();
   await page.getByRole("option", { name: "vLLM-Omni local service", exact: true }).click();
-  await addImageModel();
+  await addModel("omni-image");
   assert.equal(await page.getByRole("checkbox", { name: "omni-image", exact: true }).isChecked(), true);
   await page
     .getByRole("combobox", { name: "Stage", exact: true })
@@ -245,6 +252,53 @@ try {
   assert.equal(omniAfterReuse.length, 1);
   assert.equal(omniAfterReuse[0].presetId, "vllm-omni-local");
   assert.equal(omniAfterReuse[0].protocol, "openai");
+
+  await modelCategories.getByRole("button", { name: "Audio", exact: true }).click();
+  await page.getByRole("button", { name: "Add service", exact: true }).click();
+  await page.getByRole("combobox", { name: "Provider", exact: true }).click();
+  await page.getByRole("option", { name: "vLLM-Omni local service", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "Stage", exact: true })
+    .selectOption({ label: "vLLM-Omni speech recognition API" });
+  await addModel("omni-asr");
+  await page.getByRole("button", { name: "Save service", exact: true }).click();
+  await page.getByRole("button", { name: "Add service", exact: true }).waitFor();
+  const savedAsr = (await call("/api/model-configs")).filter(
+    (model) => model.modelId === "omni-asr",
+  );
+  assert.equal(savedAsr.length, 1);
+  assert.equal(savedAsr[0].presetId, "vllm-omni-local");
+  assert.equal(savedAsr[0].protocol, "vllm_omni_asr");
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Model connections", exact: true }).click();
+  await page.locator(".cw-model-setup-row").filter({ hasText: "Image model" }).getByRole("button").click();
+  await modelCategories.getByRole("button", { name: "Audio", exact: true }).click();
+  const reopenedAsr = page.locator(".cw-model-service").filter({ hasText: "omni-asr" });
+  await reopenedAsr.waitFor();
+  await reopenedAsr.getByRole("button", { name: "Manage", exact: true }).click();
+  assert.equal(
+    await page.getByRole("combobox", { name: "Provider", exact: true }).innerText(),
+    "vLLM-Omni local service",
+  );
+  assert.equal(
+    await page.getByRole("combobox", { name: "Stage", exact: true }).locator("option:checked").innerText(),
+    "vLLM-Omni speech recognition API",
+  );
+  await page
+    .getByText("Endpoints: /audio/transcriptions", { exact: true })
+    .waitFor();
+  await page
+    .getByText(
+      "Speech recognition models are used by audio transcription tools; they do not generate audio themselves.",
+      { exact: true },
+    )
+    .waitFor();
+  assert.equal(
+    await page.getByRole("checkbox", { name: "omni-asr", exact: true }).isChecked(),
+    true,
+  );
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
   await modelCategories.getByRole("button", { name: "Audio", exact: true }).click();
   await page.getByRole("button", { name: "Add service", exact: true }).click();
@@ -448,6 +502,8 @@ try {
         "stage change clears the model selection",
         "reusing a same-URL generic connection keeps the OpenAI-compatible identity after reload",
         "reusing a local-service connection restores its preset and stage",
+        "chat endpoint note is shown for the single local-service stage",
+        "saved speech-recognition stage survives reload",
       ],
     }),
   );
