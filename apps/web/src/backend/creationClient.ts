@@ -1115,12 +1115,13 @@ export class CreationClient {
     batchId?: string,
     signal?: AbortSignal,
     executionSlot?: number,
+    batchCount?: number,
   ) {
     const basis = this.snapshot;
     return this.submitLanes.run(
       () => {
         signal?.throwIfAborted();
-        return this.submitCurrent(basis, itemId, policy, batchId, signal, executionSlot);
+        return this.submitCurrent(basis, itemId, policy, batchId, signal, executionSlot, batchCount);
       },
       { signal },
     );
@@ -1132,6 +1133,7 @@ export class CreationClient {
     batchId?: string,
     signal?: AbortSignal,
     executionSlot?: number,
+    batchCount?: number,
   ) {
     let item = basis?.canvasItems.find((i) => i.id === itemId);
     let specId =
@@ -1182,6 +1184,7 @@ export class CreationClient {
         originItemId: item.id,
         adoptionPolicy: policy,
         batchId,
+        batchCount,
         showAdditionalResult: spec.kind !== "video" && policy === "candidate_only",
       },
       [...versions.values()],
