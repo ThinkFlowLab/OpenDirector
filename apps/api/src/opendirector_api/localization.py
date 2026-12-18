@@ -50,7 +50,10 @@ ENGLISH_BY_CODE = {
     'harness_text_invalid': 'The Harness returned empty or invalid text, or more than 1 MiB. Check the original result before retrying.',
     'harness_image_invalid': 'The Harness returned a damaged or oversized image. Check the original result before retrying.',
     'harness_image_missing': 'The Harness returned no image. Check that its image tool is available.',
-    'harness_timeout': 'Harness verification timed out. Check the original request before retrying.',
+    'harness_timeout': 'The Harness request timed out. Check the original request before retrying.',
+    'harness_generation_failed': 'The Harness returned no usable result. Check the original request before retrying.',
+    'harness_request_failed': 'The Harness could not complete this request. Check its sign-in and tool settings.',
+    'harness_reference_image_unsupported': 'The current Codex model cannot read images. Select a model that supports image input.',
     'harness_connection_lost': 'The Harness connection was lost. Check the original request before retrying.',
     'harness_image_test': 'The Harness returned no importable test image. Check its image generation capability.',
     'local_h3_not_installed': 'The local H3 runtime is not installed. Open Settings, Local model, and install it first.',
@@ -485,7 +488,8 @@ _UNAVAILABLE_MODEL = '所选模型不存在或类别不符，请在设置中配�
 
 
 def localized_pipeline_issue(language, issue):
-    if not issue or (not issue['code'].startswith('harness_') and issue['message'] != _UNAVAILABLE_MODEL):
+    if not issue or not (issue['code'].startswith('harness_') or issue['code'] == 'reference_invalid'
+                         or issue['message'] == _UNAVAILABLE_MODEL):
         return issue
     return {**issue, 'message': localized_error_for_language(
         language, chinese=issue['message'], status=422, code=issue['code'])}

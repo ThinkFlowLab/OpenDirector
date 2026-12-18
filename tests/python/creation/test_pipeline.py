@@ -578,9 +578,13 @@ async def test_cancelled_pipeline_does_not_submit_saved_generation_without_recei
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('entry', ['agent', 'canvas'])
-@pytest.mark.parametrize('runtime', ['claude', 'codex'])
-async def test_pipeline_uses_the_initiating_harness(project, monkeypatch, entry, runtime):
+@pytest.mark.parametrize('entry,runtime,failure', [
+    ('agent', 'claude', None), ('agent', 'codex', None),
+    ('canvas', 'claude', None), ('canvas', 'codex', None),
+    ('canvas', 'codex', 'harness_authentication'), ('canvas', 'codex', 'harness_timeout'),
+    ('canvas', 'codex', 'harness_settings_changed'), ('canvas', 'codex', 'reference_invalid'),
+])
+async def test_pipeline_uses_the_initiating_harness(project, monkeypatch, entry, runtime, failure):
     import httpx
     from fastapi import FastAPI
     from opendirector_api.creation import creation_routes
@@ -597,15 +601,31 @@ async def test_pipeline_uses_the_initiating_harness(project, monkeypatch, entry,
     group = uuid4()
     assert send(store, pid, 'canvas.show', session=session, item={
         'id': str(group), 'projectId': str(pid), 'kind': 'group', 'title': 'Group'}).status == 'applied'
-    _make_text_node(project, configs.harness_sources()[0], 'A letter', parent_id=group)
+    item, spec = _make_text_node(project, configs.harness_sources()[0], 'A letter', parent_id=group)
+    if failure == 'reference_invalid':
+        from opendirector.application.creation.creation_canvas import asset_ref
+        from opendirector.domain.rule_facts import TEXT_REFERENCE_BYTES
+        from test_creation_canvas_service import text_material
+
+        _, asset = text_material(project, text='x' * (TEXT_REFERENCE_BYTES + 1))
+        assert send(store, pid, 'reference.add', session=session,
+            versions=[ver('canvas_item', item), ver('generation_spec', spec)],
+            reference=dict(id=uuid4(), projectId=pid, binding='pinned', source=asset_ref(asset),
+                           targetSpecId=spec.id)).status == 'applied'
     sent = []
+    fingerprint = 'a' * 64
 
     async def environment(name):
-        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': 'a' * 64}
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': fingerprint}
 
     async def generate(source, prompt, *, before_dispatch, **kwargs):
+        nonlocal fingerprint
+        if failure == 'harness_settings_changed':
+            fingerprint = 'b' * 64
         await before_dispatch()
         sent.append(prompt)
+        if failure:
+            raise harness_generation._generation_error(failure, terminal=failure != 'harness_timeout')
         return GeneratedArtifact('md', b'Dear friend')
 
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
@@ -629,7 +649,14 @@ async def test_pipeline_uses_the_initiating_harness(project, monkeypatch, entry,
         status = await _wait_pipeline(pipelines, pid, receipt['pipelineExecutionId'])
         if entry == 'canvas' and status['status'] == 'failed':
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
-                for language, expected in (('en-US', 'The selected model'), ('zh-CN', '所选模型')):
+                english, chinese = {
+                    None: ('The selected model', '所选模型'),
+                    'reference_invalid': ('Text references must be', '文本参考文件'),
+                    'harness_authentication': ('Sign in to', 'Harness 登录已失效'),
+                    'harness_settings_changed': ('The Harness settings', 'Harness 环境已变化'),
+                    'harness_timeout': ('The Harness request timed out', '生成请求的提交结果不明'),
+                }[failure]
+                for language, expected in (('en-US', english), ('zh-CN', chinese)):
                     for query in ({'type': 'pipeline.execution.get', 'objectId': str(status['executionId'])},
                                   {'type': 'pipeline.executions.list'}):
                         response = await client.post(f'/api/creation/projects/{pid}/queries',
@@ -643,6 +670,10 @@ async def test_pipeline_uses_the_initiating_harness(project, monkeypatch, entry,
 
     try:
         status = await run(runtime)
+        if failure:
+            assert status['status'] == 'failed' and status['issue']['code'] == failure
+            assert sent == (['A letter'] if failure in {'harness_authentication', 'harness_timeout'} else [])
+            return
         if runtime == 'claude':
             assert status['status'] == 'failed' and not sent and not store.snapshot(pid).jobs
             status = await run('claude', str(status['executionId']))

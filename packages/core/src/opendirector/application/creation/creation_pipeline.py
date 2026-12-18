@@ -469,7 +469,9 @@ class PipelineExecutor:
                     if latest.status == 'cancelled':
                         raise ProjectError('任务已取消。', 409, code='pipeline_job_cancelled')
                     if latest.errorDetails is not None:
-                        raise ProjectError(latest.errorDetails.message, 409, code=latest.errorDetails.category)
+                        details = latest.errorDetails
+                        code = details.providerCode if (details.providerCode or '').startswith('harness_') else details.category
+                        raise ProjectError(details.message, 409, code=code)
                 raise ProjectError('生成任务异常中止。', 409, code='pipeline_job_failed')
             await worker.finished.wait()
 
