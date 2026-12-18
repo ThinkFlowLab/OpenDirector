@@ -15,6 +15,11 @@ import {
 } from "../../../apps/web/src/backend/videoCapabilities.ts";
 import { createNode } from "../../../apps/web/src/features/providers/model.ts";
 import { generationDefaults } from "../../../apps/web/src/features/canvas/generationCatalog.ts";
+import { getNodeGenerationSettings } from "../../../apps/web/src/features/canvas/generationSettings.ts";
+import {
+  fillConnectedFrames,
+  modelFrameCapabilities,
+} from "../../../apps/web/src/features/canvas/frameReferences.ts";
 
 const caps: VideoCapabilities = {
   outputs: [
@@ -227,4 +232,83 @@ test("switching from OpenDev MAGI-2 to OpenRouter Muse Video 2 clears referenceM
   );
   assert.equal(updated.videoMode, "reference");
   assert.equal(updated.referenceMediaUrls, undefined);
+});
+
+test("reopening an agent-created OpenRouter Muse video normalizes first-last to reference before and after image connection", () => {
+  const muse: ModelConfig = {
+    ...config,
+    id: crypto.randomUUID(),
+    protocol: "openrouter",
+    connectionType: "api",
+    authMode: "bearer",
+    modelId: "meta/muse-video-2",
+    inputRules: {
+      ...config.inputRules,
+      profile: "openrouter-video",
+      allowedKinds: ["text", "image", "video", "audio"],
+      maxImages: 20,
+      maxVideos: 5,
+      maxAudios: 5,
+      videoModes: ["first_frame", "reference"],
+      frameRoles: [],
+      outputResolutions: ["720P"],
+      videoCapabilities: {
+        outputs: [{ resolution: "720P", durations: [4, 5, 6, 7, 8] }],
+        defaultResolution: "720P",
+        defaultDuration: 5,
+        dimensionStep: 2,
+      },
+    },
+  };
+  const veo: ModelConfig = {
+    ...muse,
+    id: crypto.randomUUID(),
+    modelId: "google/veo-3.1",
+    inputRules: {
+      ...muse.inputRules,
+      frameRoles: ["first_frame", "last_frame"],
+    },
+  };
+  const museNode = createNode("video");
+  museNode.data.prompt = "Slow camera push-in on a golden lantern";
+  museNode.data.settings = {
+    ...settings,
+    modelConfigId: muse.id,
+    videoMode: "first-last",
+    frameSlotsInitialized: true,
+    resolution: "720P",
+    durationSeconds: 5,
+  };
+  const img = createNode("image");
+  img.data.src = "data:image/png;base64,iVBORw0KGgo=";
+
+  const resolved = getNodeGenerationSettings(museNode, [muse, veo]);
+  assert.equal(resolved.videoMode, "reference");
+  assert.equal(resolved.firstFrameNodeId, undefined);
+  assert.equal(backendBlocker(resolved, [img], [muse, veo]), null);
+
+  const connected = fillConnectedFrames(
+    museNode.data.settings,
+    [img],
+    modelFrameCapabilities([muse, veo]),
+  );
+  assert.equal(connected.videoMode, "reference");
+  assert.equal(connected.firstFrameNodeId, undefined);
+
+  const veoNode = createNode("video");
+  veoNode.data.settings = {
+    ...settings,
+    modelConfigId: veo.id,
+    videoMode: "first-last",
+    frameSlotsInitialized: true,
+  };
+  const resolvedVeo = getNodeGenerationSettings(veoNode, [muse, veo]);
+  assert.equal(resolvedVeo.videoMode, "first-last");
+  const connectedVeo = fillConnectedFrames(
+    veoNode.data.settings,
+    [img],
+    modelFrameCapabilities([muse, veo]),
+  );
+  assert.equal(connectedVeo.videoMode, "first-last");
+  assert.equal(connectedVeo.firstFrameNodeId, img.id);
 });

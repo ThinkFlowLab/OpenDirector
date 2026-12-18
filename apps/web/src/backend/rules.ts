@@ -648,6 +648,25 @@ export function serviceImageSettings(
   return { ...settings, imageQuality: undefined };
 }
 
+export function serviceVideoMode(
+  settings: GenerationSettings,
+  config: ModelConfig,
+): GenerationSettings {
+  if (
+    settings.mode === "video" &&
+    config.protocol === "openrouter" &&
+    config.inputRules.frameRoles?.length === 0 &&
+    settings.videoMode === "first-last"
+  )
+    return {
+      ...settings,
+      videoMode: "reference",
+      firstFrameNodeId: undefined,
+      lastFrameNodeId: undefined,
+    };
+  return settings;
+}
+
 /** Normalize a deliberate model/time change before persisting it to the canvas. */
 export function serviceVideoSettings(
   settings: GenerationSettings,
@@ -655,15 +674,9 @@ export function serviceVideoSettings(
   incoming: readonly CanvasNode[] = [],
   modelChanged = false,
 ): GenerationSettings {
-  const next = { ...settings };
+  let next = serviceVideoMode({ ...settings }, config);
   if (config.protocol === "opendev_magi") next.videoMode = "reference";
   else if (modelChanged) next.referenceMediaUrls = undefined;
-  if (
-    config.protocol === "openrouter" &&
-    config.inputRules.frameRoles?.length === 0 &&
-    next.videoMode === "first-last"
-  )
-    next.videoMode = "reference";
   const caps = config.inputRules.videoCapabilities;
   const durations = backendDurations(config);
   if (durations.length && !durationMatches(next.durationSeconds, durations, config.inputRules.fractionalDuration))

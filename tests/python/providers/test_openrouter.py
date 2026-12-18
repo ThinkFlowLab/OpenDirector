@@ -764,3 +764,186 @@ async def test_signed_url_preferred_for_credential_free_recovery_and_crash_befor
         stripped, 'mp4', SIGNED_CDN_URL
     )
     assert resumed == ('mp4', video_bytes)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('fail_first_download', [False, True])
+async def test_url_image_missing_media_type_saves_and_recovers_actual_jpeg_format(tmp_path, fail_first_download):
+    project = new_project(tmp_path)
+    projects, pid, _ = project
+    configs = ModelConfigs(tmp_path)
+    model = save_image(configs)
+    jpeg_out = make_image_bytes('gold', 'JPEG', (320, 240))
+    cdn_url = 'https://cdn.test/openrouter/generated-image?sig=img-sig'
+    cdn_calls = 0
+    post_calls = 0
+
+    def handle(request):
+        nonlocal cdn_calls, post_calls
+        if request.method == 'POST' and str(request.url) == f'{BASE}/images':
+            post_calls += 1
+            return httpx.Response(200, json={'data': [{'url': cdn_url}]})
+        if request.headers['host'] == 'cdn.test':
+            assert 'authorization' not in request.headers
+            cdn_calls += 1
+            if fail_first_download and cdn_calls == 1:
+                return httpx.Response(503, text='temporary')
+            return httpx.Response(200, content=jpeg_out)
+        raise AssertionError(f'Unexpected request: {request.method} {request.url}')
+
+    runner = CreationGeneration(projects, configs)
+    runner.provider = GenerationProviders(runner.store, httpx.MockTransport(handle), 0, ())
+    value, _, _ = prepared(runner, project, model, kind='image', parameters=dict(size='auto', aspectRatio='16:9'))
+    try:
+        await runner.start()
+        await runner.recover(pid, value['id'])
+        await settled(runner)
+        snapshot = projects.snapshot(pid)
+        if fail_first_download:
+            assert snapshot.jobs[-1].status == 'failed'
+            assert snapshot.jobs[-1].recovery == 'download'
+            assert snapshot.jobs[-1].resumeAllowed
+            await runner.recover(pid, value['id'], explicit=True)
+            await settled(runner)
+            snapshot = projects.snapshot(pid)
+        assert snapshot.jobs[-1].status == 'succeeded'
+        assert snapshot.jobs[-1].adopted
+        assert post_calls == 1
+        assert len(snapshot.assets) == 1
+        assert snapshot.assets[0].metadata.mimeType == 'image/jpeg'
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('mutation', ['delete', 'edit_url'])
+async def test_completed_video_signed_url_recovers_after_connection_removed_or_edited(tmp_path, video_bytes, mutation):
+    project = new_project(tmp_path)
+    projects, pid, _ = project
+    configs = ModelConfigs(tmp_path)
+    model = save_video(configs)
+    post_calls = 0
+    poll_calls = 0
+    cdn_calls = 0
+
+    def handle(request):
+        nonlocal post_calls, poll_calls, cdn_calls
+        if request.method == 'POST' and str(request.url) == f'{BASE}/videos':
+            post_calls += 1
+            return httpx.Response(202, json={'id': 'or-signed-1', 'polling_url': f'{BASE}/videos/or-signed-1', 'status': 'pending'})
+        if request.method == 'GET' and str(request.url) == f'{BASE}/videos/or-signed-1':
+            assert request.headers['authorization'] == f'Bearer {SECRET}'
+            poll_calls += 1
+            return httpx.Response(200, json={'id': 'or-signed-1', 'status': 'completed', 'urls': [SIGNED_CDN_URL]})
+        if request.headers['host'] == 'cdn.test':
+            assert 'authorization' not in request.headers
+            cdn_calls += 1
+            if cdn_calls == 1:
+                return httpx.Response(503, text='temporary')
+            return httpx.Response(200, content=video_bytes)
+        raise AssertionError(f'Unexpected request: {request.method} {request.url}')
+
+    runner = CreationGeneration(projects, configs)
+    runner.provider = GenerationProviders(runner.store, httpx.MockTransport(handle), 0, ())
+    value, pinned, private = prepared(
+        runner,
+        project,
+        model,
+        parameters=dict(resolution='720P', durationSeconds=5, aspectRatio='16:9', generateAudio=True),
+    )
+    try:
+        runner._launch(value, pinned, private)
+        await settled(runner)
+        failed = projects.snapshot(pid).jobs[-1]
+        assert failed.status == 'failed'
+        assert failed.externalTaskId == 'or-signed-1'
+        assert failed.resumeAllowed
+        assert post_calls == 1
+        assert poll_calls == 1
+        assert cdn_calls == 1
+    finally:
+        await runner.close()
+
+    if mutation == 'delete':
+        configs.delete(model['id'])
+    else:
+        configs.save(
+            'video',
+            'https://eu.openrouter.ai/api/v1',
+            MUSE_VIDEO_MODEL,
+            SECRET,
+            model['id'],
+            connection_type='api',
+            protocol='openrouter',
+            auth_mode='bearer',
+            proxy_mode='direct',
+        )
+
+    restarted = CreationGeneration(projects, configs)
+    restarted.provider = GenerationProviders(restarted.store, httpx.MockTransport(handle), 0, ())
+    try:
+        await restarted.start()
+        await settled(restarted)
+        snapshot = projects.snapshot(pid)
+        assert snapshot.jobs[-1].status == 'succeeded'
+        assert snapshot.jobs[-1].asset is not None
+        assert not snapshot.jobs[-1].adopted
+        assert snapshot.jobs[-1].externalTaskId == 'or-signed-1'
+        assert post_calls == 1
+        assert poll_calls == 1
+        assert cdn_calls == 2
+        assert len(snapshot.results) == 1 and len(snapshot.assets) == 1
+    finally:
+        await restarted.close()
+
+
+@pytest.mark.anyio
+async def test_completed_video_trusted_content_url_does_not_bypass_removed_connection(tmp_path):
+    project = new_project(tmp_path)
+    projects, pid, _ = project
+    configs = ModelConfigs(tmp_path)
+    model = save_video(configs)
+    content_url = f'{BASE}/videos/or-trusted-1/content'
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        if request.method == 'POST' and str(request.url) == f'{BASE}/videos':
+            return httpx.Response(202, json={'id': 'or-trusted-1', 'polling_url': f'{BASE}/videos/or-trusted-1', 'status': 'pending'})
+        if request.method == 'GET' and str(request.url) == f'{BASE}/videos/or-trusted-1':
+            return httpx.Response(200, json={'id': 'or-trusted-1', 'status': 'completed', 'unsigned_urls': [content_url]})
+        if str(request.url) == content_url:
+            return httpx.Response(503, text='temporary')
+        raise AssertionError(f'Unexpected request: {request.method} {request.url}')
+
+    runner = CreationGeneration(projects, configs)
+    runner.provider = GenerationProviders(runner.store, httpx.MockTransport(handle), 0, ())
+    value, _, _ = prepared(
+        runner,
+        project,
+        model,
+        parameters=dict(resolution='720P', durationSeconds=5, aspectRatio='16:9', generateAudio=True),
+    )
+    try:
+        await runner.start()
+        await runner.recover(pid, value['id'])
+        await settled(runner)
+        assert projects.snapshot(pid).jobs[-1].status == 'failed'
+    finally:
+        await runner.close()
+
+    configs.delete(model['id'])
+    before_count = len(calls)
+    restarted = CreationGeneration(projects, configs)
+    restarted.provider = GenerationProviders(restarted.store, httpx.MockTransport(handle), 0, ())
+    try:
+        await restarted.start()
+        await restarted.recover(pid, value['id'], explicit=True)
+        await settled(restarted)
+        job = projects.snapshot(pid).jobs[-1]
+        assert job.status == 'interrupted'
+        assert job.recovery == 'review'
+        assert not job.resumeAllowed
+        assert len(calls) == before_count
+    finally:
+        await restarted.close()
