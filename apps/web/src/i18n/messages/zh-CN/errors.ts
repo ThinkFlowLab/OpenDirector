@@ -85,6 +85,8 @@ export const errors = {
   "errors.rules.bodyModel": "三维人体模型仅用于视频脱模，请选择生成模型。",
   "errors.rules.transcriptionModel":
     "扒谱模型仅用于参照音乐生成，请选择音乐生成模型。",
+  "errors.rules.speechRecognitionModel":
+    "语音识别模型仅用于音频转录，请选择生成模型。",
   "errors.rules.segmentationModel":
     "视觉分割模型仅用于选区、分割和抠像，请选择生成模型。",
   "errors.rules.promptRequired": "请输入生成要求。",

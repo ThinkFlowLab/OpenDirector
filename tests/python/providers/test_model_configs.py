@@ -1579,11 +1579,14 @@ def test_omitted_preset_update_preserves_compatible_peer_identity(api):
         **base, "protocol": "vllm_omni_segmentation", "presetId": None,
     })
     assert cleared.status_code == 200 and "presetId" not in cleared.json()
+    after_clear = {model["modelId"]: model for model in client.get("/api/model-configs").json()}
+    assert after_clear["one"].get("presetId") is None
+    assert after_clear["two"]["presetId"] == "vllm-omni-local"
     restored = client.patch(f"/api/model-configs/{one['id']}", json={
         **base, "protocol": "openai",
     })
     assert restored.status_code == 200, restored.text
     listed = {model["modelId"]: model for model in client.get("/api/model-configs").json()}
-    assert listed["one"].get("presetId") is None
+    assert listed["one"]["presetId"] == "vllm-omni-local"
     assert listed["two"]["presetId"] == "vllm-omni-local"
     assert listed["two"]["id"] == two["id"]

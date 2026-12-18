@@ -155,6 +155,11 @@ export function isScoreModel(model: Pick<ModelConfig, "kind" | "protocol">) {
   return model.protocol === "vllm_omni_score";
 }
 
+/** Speech recognition configurations serve audio transcription only. */
+export function isSpeechRecognitionModel(model: Pick<ModelConfig, "protocol">) {
+  return model.protocol === "vllm_omni_asr";
+}
+
 /** vLLM-Omni music models read a style description and lyrics instead of text to speak. */
 export function isMusicModel(model: Pick<ModelConfig, "kind" | "protocol">) {
   return model.kind === "audio" && model.protocol === "vllm_omni_music";
@@ -250,8 +255,8 @@ export function isGenerationModel(
     !isSegmentationModel(model) &&
     !isDepthModel(model) &&
     !isScoreModel(model) &&
+    !isSpeechRecognitionModel(model) &&
     !isBodyModel(model)
-    && model.protocol !== "vllm_omni_asr"
   );
 }
 
@@ -744,6 +749,8 @@ export function backendBlocker(
     return tNow("errors.rules.depthModel");
   if (isScoreModel(config))
     return tNow("errors.rules.transcriptionModel");
+  if (isSpeechRecognitionModel(config))
+    return tNow("errors.rules.speechRecognitionModel");
   if (isBodyModel(config))
     return tNow("errors.rules.bodyModel");
   if (!isGenerationModel(config))
