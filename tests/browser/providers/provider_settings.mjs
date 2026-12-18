@@ -14,7 +14,7 @@ async function call(path, body, method = "POST") {
     ...(body || method === "DELETE" ? { method: body ? "POST" : method, ...(body ? { body: JSON.stringify(body) } : {}) } : {}),
   });
   assert.ok(response.ok, await response.clone().text());
-  return response.json();
+  return response.status === 204 ? null : response.json();
 }
 assert.equal((await call("/api/creation-test-health")).isolated, true);
 const browser = await launchBrowser();

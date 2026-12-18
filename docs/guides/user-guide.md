@@ -43,7 +43,7 @@ Open **Settings → Model connections**. Add models for chat, image, video, or a
 
 For optional Kling 4.0 and Flash video generation, follow [Generate videos with Kling](kling-video.md). Both support text, first-frame, and image-reference generation. Standard Kling 4.0 also supports first-and-last frames. Adding the service preserves your existing model selection.
 
-1. Choose the connection type and API protocol.
+1. Choose a provider; when it offers stages, choose the Stage whose endpoint matches your service.
 2. Enter the service URL, Model ID, and the credentials or authentication method required by the service.
 3. For video models, check the adapter, supported modes, resolutions, and durations.
 4. Save the model, then select it in the generation panel or chat.
@@ -53,7 +53,7 @@ Use the following guide to check the configuration fields:
 | Field | What to enter |
 | --- | --- |
 | Connection type | Choose **Provider API** or **Self-hosted service** to match your service |
-| API protocol | Choose a protocol that matches the service's actual API and the model category; matching names alone do not guarantee media compatibility |
+| Stage | For providers with stages such as vLLM-Omni local service, choose the stage whose protocol and endpoint match the service and model category; matching names alone do not guarantee media compatibility |
 | Service URL (Base URL) | Enter an address reachable from the machine running the application; for an SSH tunnel, use the locally forwarded address |
 | API Key | Enter the key required by the service. If the service does not require authentication, select **No key required**; a placeholder key is unnecessary |
 | Model ID | Use the model name actually exposed by the service; select it with **Fetch models** or add it manually |

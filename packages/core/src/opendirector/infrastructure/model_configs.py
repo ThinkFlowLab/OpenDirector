@@ -52,6 +52,14 @@ def _validate_model(item):
         check_video_config(item['kind'], 'vllm_omni', adapter, item['videoCapabilities'])
 
 
+def preset_identity(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or not 0 < len(value) <= 64:
+        raise ProjectError('模型预设标识无效。', 422)
+    return value
+
+
 def storage_settings(storage, *, existing=None):
     if not isinstance(storage, dict) or set(storage) - set(STORAGE_KEYS):
         raise ProjectError("对象存储设置无效，请检查 Access Key、Secret Key、Bucket 和 Region。", 409,
@@ -212,6 +220,7 @@ class ModelConfigs:
                                   capability_auto_check=source.get('capabilityAutoCheck') if source else None)[0]
 
     def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, next_labs_token=None, local_capabilities=None, _create=False, preset_id=None, clear_preset=False) -> dict:
+        preset_id = preset_identity(preset_id)
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
         if kind not in MODEL_KINDS:
@@ -269,10 +278,11 @@ class ModelConfigs:
                         updated = {**peer, **{key: item[key] for key in ('url', 'apiKey', 'connectionType', 'authMode', 'proxyMode')}}
                         updated['videoCapabilities'] = _deployment_capabilities(peer, updated, peer['videoCapabilities'])
                         peer.update(updated)
-                        if 'presetId' in item:
-                            peer['presetId'] = item['presetId']
-                        else:
-                            peer.pop('presetId', None)
+                        if peer.get('kind') == item['kind'] and peer.get('protocol') == item['protocol']:
+                            if 'presetId' in item:
+                                peer['presetId'] = item['presetId']
+                            else:
+                                peer.pop('presetId', None)
                         if 'storage' in item:
                             peer['storage'] = item['storage']
                         if auto_check is not None:
@@ -342,6 +352,7 @@ class ModelConfigs:
     def save_many(self, kind: str, url: str, model_ids: list[str], api_key: str,
                   config_id: str | None = None, *, connection_type='api', protocol=None,
                   auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, input_modalities=None, model_options=None, capabilities_supplied=False, capability_auto_check=None, storage=None, next_labs_token=None, append_only=False, preset_id=None, clear_preset=False) -> list[dict]:
+        preset_id = preset_identity(preset_id)
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
         if kind not in MODEL_KINDS or not 1 <= len(model_ids) <= 200:

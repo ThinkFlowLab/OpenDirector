@@ -713,6 +713,21 @@ test("a saved preset identity outside the local service still follows the saved 
   assert.equal(providerPresetFor(local), LOCAL_OMNI_PRESET_ID);
 });
 
+test("a saved local preset identity does not match an incompatible protocol", () => {
+  const local = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  const model: ModelConfig = {
+    ...local, id: "saved-local-wrong-protocol", kind: "image", protocol: "volcengine",
+    connectionType: "api", authMode: "bearer", presetId: LOCAL_OMNI_PRESET_ID,
+    modelId: "m", url: "https://other.test/v1",
+    inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+  };
+  assert.notEqual(providerPresetFor(model), LOCAL_OMNI_PRESET_ID);
+  assert.equal(providerPresetFor({
+    ...model, protocol: "openai", connectionType: "api", authMode: "bearer",
+    presetId: LOCAL_OMNI_PRESET_ID,
+  }), "custom");
+});
+
 test("the local service stays selectable for the music first-run capability", () => {
   const options = providerOptions("audio", (protocol) => protocol === "vllm_omni_music");
   assert.ok(options.some((option) => option.id === LOCAL_OMNI_PRESET_ID));

@@ -1164,3 +1164,16 @@ def test_malformed_saved_preset_id_is_rejected_on_read(tmp_path, preset_id):
     path.write_text(json.dumps(data))
     with pytest.raises(ProjectError, match="模型配置文件无法读取"):
         ModelConfigs(tmp_path).list()
+
+
+def test_preset_id_is_bounded_on_write(tmp_path):
+    configs = ModelConfigs(tmp_path)
+    with pytest.raises(ProjectError):
+        configs.save("image", "http://127.0.0.1:8000/v1", "m", "",
+                     connection_type="self_hosted", protocol="openai", auth_mode="none",
+                     preset_id="x" * 65)
+    with pytest.raises(ProjectError):
+        configs.save_many("image", "http://127.0.0.1:8000/v1", ["m"], "",
+                          connection_type="self_hosted", protocol="openai", auth_mode="none",
+                          preset_id="")
+    assert ModelConfigs(tmp_path).list() == []
