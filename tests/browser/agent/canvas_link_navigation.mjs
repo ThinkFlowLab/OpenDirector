@@ -162,6 +162,11 @@ const openChat = async () => {
 
 try {
   await page.goto(url);
+  await page.locator(".react-flow__node").first().waitFor();
+  if (await page.getByRole("button", { name: "Edit in this window" }).count()) {
+    await page.getByRole("button", { name: "Edit in this window" }).click();
+  }
+  await page.locator('.cw-workspace[data-edit-mode="edit"]').waitFor();
   await page.getByText("Saved on this device", { exact: true }).waitFor();
   await openChat();
   await panel.getByText("fixture-agent").first().waitFor();
@@ -187,6 +192,11 @@ try {
   await shot("02-navigation-en");
 
   await page.reload();
+  await page.locator(".react-flow__node").first().waitFor();
+  if (await page.getByRole("button", { name: "Edit in this window" }).count()) {
+    await page.getByRole("button", { name: "Edit in this window" }).click();
+  }
+  await page.locator('.cw-workspace[data-edit-mode="edit"]').waitFor();
   await page.getByText("Saved on this device", { exact: true }).waitFor();
   await openChat();
   await lastLink().waitFor();
@@ -838,10 +848,37 @@ try {
     await dirtyLinks.last().waitFor();
     const dirtyNode = stale.locator(`.react-flow__node[data-id="${fixture.itemId}"]`);
     await dirtyNode.waitFor();
-    const itemPosition = async () =>
-      (await call(`/api/creation/projects/${fixture.id}`)).canvasItems.find(
-        (candidate) => candidate.id === fixture.itemId,
-      ).position;
+    const textContent = async () => {
+      const snapshot = await call(`/api/creation/projects/${fixture.id}`);
+      const item = snapshot.canvasItems.find((candidate) => candidate.id === fixture.itemId);
+      const assetId = item.binding.materialOverride?.assetId ?? item.binding.objectRef?.assetId;
+      const response = await fetch(
+        `${api}/api/creation/projects/${fixture.id}/assets/${assetId}/content`,
+        { headers },
+      );
+      assert.ok(response.ok, "text asset content should be readable");
+      return response.text();
+    };
+    const firstDirtyText = "dirty focus first";
+    const secondDirtyText = "dirty focus second";
+    const dirtyPoint = await dirtyNode.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      for (const fx of [0.5, 0.75, 0.25, 0.9]) {
+        for (const fy of [0.5, 0.25, 0.75]) {
+          const x = rect.left + rect.width * fx;
+          const y = rect.top + rect.height * fy;
+          if (document.elementFromPoint(x, y)?.closest(".react-flow__node") === element)
+            return { x, y };
+        }
+      }
+      return null;
+    });
+    assert.ok(dirtyPoint, "dirty fixture node has a visible hit point");
+    await stale.mouse.click(dirtyPoint.x, dirtyPoint.y);
+    await stale.keyboard.press("Enter");
+    const dirtyEditor = dirtyNode.locator(".cw-text-editor");
+    await dirtyEditor.waitFor();
+    await dirtyEditor.fill(firstDirtyText);
     let persistSeen = false;
     let releaseDirtyRefresh;
     const dirtyRefreshGate = new Promise((resolve) => { releaseDirtyRefresh = resolve; });
@@ -858,9 +895,18 @@ try {
         return;
       }
       if (persistSeen) {
-        persistSeen = false;
-        dirtyRefreshStarted();
-        await dirtyRefreshGate;
+        const persisted = await stale.evaluate(async ({ projectId, itemId, first }) => {
+          const { workspaceProjection } = await import("/src/backend/workspace.ts");
+          const node = workspaceProjection(projectId).baseline?.nodes.find(
+            (candidate) => candidate.id === itemId,
+          );
+          return node?.data.text === first;
+        }, { projectId: fixture.id, itemId: fixture.itemId, first: firstDirtyText });
+        if (persisted) {
+          persistSeen = false;
+          dirtyRefreshStarted();
+          await dirtyRefreshGate;
+        }
       }
       await route.continue();
     });
@@ -880,6 +926,29 @@ try {
         },
       });
     });
+    await dirtyLinks.last().evaluate((element) => element.click());
+    await Promise.race([
+      dirtyRefreshStartedPromise,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("post-persist canvas refresh did not start")), 15000),
+      ),
+    ]);
+    await dirtyEditor.fill(secondDirtyText);
+    releaseDirtyRefresh();
+    await stale.waitForTimeout(500);
+    await dirtyEditor.press("Escape");
+    await dirtyNode.locator(".cw-text-editor").waitFor({ state: "detached" });
+    let dirtyEditPreserved = false;
+    for (let attempt = 0; attempt < 80 && !dirtyEditPreserved; attempt++) {
+      dirtyEditPreserved = (await textContent()) === secondDirtyText;
+      if (!dirtyEditPreserved) await stale.waitForTimeout(100);
+    }
+    assert.equal(
+      dirtyEditPreserved,
+      true,
+      "live focus must not overwrite a local edit made during its refresh",
+    );
+    if (evidence) await stale.screenshot({ path: `${evidence}/12b-dirty-focus-preserved-en.png` });
     const dragDirtyNode = async (dx, dy) => {
       const point = await dirtyNode.evaluate((element) => {
         const rect = element.getBoundingClientRect();
@@ -900,41 +969,48 @@ try {
       await stale.mouse.up();
       await stale.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
     };
-    await dragDirtyNode(70, 45);
-    await dirtyLinks.last().evaluate((element) => element.click());
-    await dirtyRefreshStartedPromise;
-    const firstDirtyPosition = await itemPosition();
-    await dragDirtyNode(70, 45);
-    releaseDirtyRefresh();
-    await stale.evaluate(() => new Promise((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(resolve)),
-    ));
-    let dirtyEditPreserved = false;
-    for (let attempt = 0; attempt < 80 && !dirtyEditPreserved; attempt++) {
-      const position = await itemPosition();
-      dirtyEditPreserved =
-        position.x !== firstDirtyPosition.x || position.y !== firstDirtyPosition.y;
-      if (!dirtyEditPreserved) await stale.waitForTimeout(100);
-    }
-    assert.equal(
-      dirtyEditPreserved,
-      true,
-      "live focus must not overwrite a local edit made during its refresh",
-    );
-    await stale.unroute(staleResolve);
-    await stale.unroute(staleCanvas);
-    await stale.unroute(`**/api/creation/projects/${fixture.id}/commands`);
     const dirtyCard = dirtyPanel.locator(".cw-assistant-message.is-assistant").last()
       .getByRole("group", { name: "Canvas link actions" });
-    await stale.route(staleResolve, (route) => route.fulfill({
-      status: 500,
-      contentType: "application/json",
-      body: JSON.stringify({ error: "resolve unavailable" }),
-    }));
+    await stale.unroute(`**/api/creation/projects/${fixture.id}/commands`);
+    await stale.route(`**/api/creation/projects/${fixture.id}/commands`, (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "persist unavailable" }),
+        })
+        : route.continue(),
+    );
+    await dragDirtyNode(70, 45);
     await dirtyLinks.last().evaluate((element) => element.click());
     await dirtyCard.getByRole("status").filter({
       hasText: "Could not resolve this link. Try again.",
     }).waitFor();
+    if (evidence) await stale.screenshot({ path: `${evidence}/13-persist-unavailable-en.png` });
+    await stale.unroute(staleResolve);
+    await stale.unroute(staleCanvas);
+    await stale.unroute(`**/api/creation/projects/${fixture.id}/commands`);
+    let releaseResolveFailure;
+    const resolveFailureGate = new Promise((resolve) => { releaseResolveFailure = resolve; });
+    let resolveFailureStarted;
+    const resolveFailureStartedPromise = new Promise((resolve) => { resolveFailureStarted = resolve; });
+    await stale.route(staleResolve, async (route) => {
+      resolveFailureStarted();
+      await resolveFailureGate;
+      await route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "resolve unavailable" }),
+      });
+    });
+    await dirtyLinks.last().evaluate((element) => element.click());
+    await resolveFailureStartedPromise;
+    assert.equal(await dirtyCard.count(), 0, "a new click clears a persist failure notice");
+    releaseResolveFailure();
+    await dirtyCard.getByRole("status").filter({
+      hasText: "Could not resolve this link. Try again.",
+    }).waitFor();
+    if (evidence) await stale.screenshot({ path: `${evidence}/14-resolve-unavailable-en.png` });
     await stale.unroute(staleResolve);
     await stale.route(staleResolve, async (route) => {
       const body = route.request().postDataJSON();
@@ -976,6 +1052,7 @@ try {
     await dirtyCard.getByRole("status").filter({
       hasText: "Could not resolve this link. Try again.",
     }).waitFor();
+    if (evidence) await stale.screenshot({ path: `${evidence}/15-focus-unavailable-en.png` });
     await stale.unroute(staleResolve);
     await stale.unroute(staleCanvas);
     await stale.route(staleResolve, async (route) => {
@@ -1011,6 +1088,7 @@ try {
     await dirtyCard.getByRole("status").filter({
       hasText: "Could not resolve this link. Try again.",
     }).waitFor();
+    if (evidence) await stale.screenshot({ path: `${evidence}/16-candidate-unavailable-en.png` });
     await stale.unroute(staleResolve);
     await stale.unroute(staleCanvas);
   } finally {
@@ -1271,6 +1349,7 @@ try {
     await chineseActions.getByRole("status").filter({
       hasText: "无法解析此链接，请重试。",
     }).waitFor();
+    if (evidence) await chinese.screenshot({ path: `${evidence}/06b-resolve-unavailable-zh-CN.png` });
   } finally {
     await chinese.close();
   }

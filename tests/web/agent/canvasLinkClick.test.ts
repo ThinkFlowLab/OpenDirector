@@ -6,6 +6,7 @@ import {
   canvasLinkAction,
   canvasLinkHintKey,
   canvasNodeState,
+  liveFocusInstallAllowed,
 } from "../../../apps/web/src/features/assistant/assistantCanvasLink.ts";
 import type { ChatCanvasLinkCandidate } from "../../../apps/web/src/backend/chat.ts";
 import type { ChatCanvasLink } from "../../../apps/web/src/backend/chat.ts";
@@ -114,4 +115,15 @@ test("duplicate and hidden candidates stay distinguishable", () => {
     candidates.map((candidate, index) => canvasLabel(candidate, index, candidates, "hidden")),
     ["Same title · #1", "Same title · #2 · hidden", "Unique"],
   );
+});
+
+test("live focus installs only the unchanged pending document and snapshot", () => {
+  const docId = "44444444-4444-4444-8444-444444444444";
+  const pending = { id: docId };
+  const edited = { id: docId };
+  const snapshot = {};
+  assert.equal(liveFocusInstallAllowed(docId, pending, pending, snapshot, snapshot), true);
+  assert.equal(liveFocusInstallAllowed(docId, pending, edited, snapshot, snapshot), false);
+  assert.equal(liveFocusInstallAllowed(docId, pending, pending, {}, snapshot), false);
+  assert.equal(liveFocusInstallAllowed(docId, pending, { id: other }, snapshot, snapshot), false);
 });

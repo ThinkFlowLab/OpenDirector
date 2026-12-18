@@ -46,7 +46,7 @@ import {
 import { useExampleImport } from "./example/useExampleImport.ts";
 
 import { AssistantPanel } from "../../assistant/AssistantPanel";
-import { canvasNodeState, type CanvasNodeState } from "../../assistant/assistantCanvasLink";
+import { canvasNodeState, liveFocusInstallAllowed, type CanvasNodeState } from "../../assistant/assistantCanvasLink";
 import { AssetMediaActive } from "../../library/useAssetMedia.tsx";
 import { CanvasActionsContext } from "../CanvasActionsContext";
 import { CanvasConnectionLine, CanvasConnectionPreview, CanvasInteractionOverlay } from "../CanvasConnections";
@@ -587,9 +587,18 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       if (!item) return "missing";
       if (!visibleItems(snapshot).has(item.id)) return "hidden";
       next = await projection.read(snapshot);
-      if (!isCurrent() || client.snapshot !== snapshot) return "visible";
+      if (!isCurrent()) return "visible";
       current = historyRef.current.present;
-      if (current.id !== doc.id || current !== pending) return "visible";
+      if (
+        !liveFocusInstallAllowed(
+          doc.id,
+          pending,
+          current,
+          client.snapshot,
+          snapshot,
+        )
+      )
+        return "visible";
     }
     projection.baseline = next;
     projection.basis = snapshot;

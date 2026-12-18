@@ -64,6 +64,20 @@ export function canvasNodeState(
   return hiddenNodes?.some((node) => node.id === id) ? "hidden" : "missing";
 }
 
+export function liveFocusInstallAllowed(
+  docId: string,
+  pending: { id: string },
+  current: { id: string },
+  clientSnapshot: unknown,
+  snapshot: unknown,
+): boolean {
+  return (
+    current.id === docId &&
+    current === pending &&
+    clientSnapshot === snapshot
+  );
+}
+
 export function canvasCandidateAction(
   candidate: ChatCanvasLinkCandidate,
   state?: CanvasNodeState | void,
