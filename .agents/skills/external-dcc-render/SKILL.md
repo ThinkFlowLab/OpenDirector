@@ -185,7 +185,7 @@ before spending render time:
 
 - Add timeline text overlays for a title and a subtitle (or location/credit
   line) using fonts already installed on the machine (static `.ttf` or `.otf`
-  files, see the font import rule); keep them inside safe margins with
+  files); keep them inside safe margins with
   readable contrast. Timeline text cuts in and out; there are no fades.
 - For a cinematic piece, add a quiet procedurally generated ambient bed (for
   example filtered noise for water or wind, soft tones, sparse synthesized
