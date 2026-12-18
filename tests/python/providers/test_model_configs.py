@@ -1437,3 +1437,42 @@ def test_append_only_does_not_join_a_connection_with_another_preset(api):
     listed = client.get("/api/model-configs").json()
     assert len(listed) == 2
     assert next(model for model in listed if model["id"] == generic.json()["id"]).get("presetId") is None
+
+
+def test_append_only_reuses_legacy_connections_without_a_saved_preset(api):
+    client, _ = api
+    legacy_chat = client.post("/api/model-configs", json={
+        "kind": "agent", "url": "https://open.bigmodel.cn/api/paas/v4",
+        "modelId": "legacy-chat", "apiKey": "test-secret",
+        "connectionType": "api", "protocol": "openai", "authMode": "bearer",
+    }).json()
+    legacy_video = client.post("/api/model-configs", json={
+        "kind": "video", "url": "http://127.0.0.1:8000/v1",
+        "modelId": "legacy-video", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "vllm_omni", "authMode": "none",
+    }).json()
+    assert "presetId" not in legacy_chat and "presetId" not in legacy_video
+
+    for legacy, kind, body in [
+        (legacy_chat, "agent", {
+            "url": "https://open.bigmodel.cn/api/paas/v4", "connectionType": "api",
+            "protocol": "openai", "authMode": "bearer", "presetId": "zhipu",
+            "modelIds": ["new-chat"], "modelOptions": {},
+        }),
+        (legacy_video, "video", {
+            "url": "http://127.0.0.1:8000/v1", "connectionType": "self_hosted",
+            "protocol": "vllm_omni", "authMode": "none", "presetId": "vllm-omni-local",
+            "modelIds": ["new-video"], "modelOptions": {},
+        }),
+    ]:
+        added = client.post("/api/model-configs/batch", json={
+            "kind": kind, "apiKey": "", "configId": legacy["id"],
+            "storage": None, "appendOnly": True, **body,
+        })
+        assert added.status_code == 200, added.text
+        assert added.json()[0]["presetId"] == body["presetId"]
+    listed = client.get("/api/model-configs").json()
+    assert next(model for model in listed if model["modelId"] == "legacy-chat").get("presetId") is None
+    assert next(model for model in listed if model["modelId"] == "legacy-video").get("presetId") is None
+    assert next(model for model in listed if model["modelId"] == "new-chat")["presetId"] == "zhipu"
+    assert next(model for model in listed if model["modelId"] == "new-video")["presetId"] == "vllm-omni-local"
