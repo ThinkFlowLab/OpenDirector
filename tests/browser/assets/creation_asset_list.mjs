@@ -587,19 +587,20 @@ try {
   await dialog
     .getByRole("button", { name: "关闭资产列表", exact: true })
     .click();
-  const subjectId = await page.evaluate(async (projectId) => {
+  const hideNode = (title) => page.evaluate(async ({ projectId, title }) => {
     const { creationClient, objectVersion } =
       await import("/src/backend/creationClient.ts");
     const client = creationClient(projectId);
     await client.refresh();
     const item = client.snapshot.canvasItems.find(
-      (item) => item.title === "主体_霜烟",
+      (item) => item.title === title,
     );
     await client.command("canvas.hide", { itemId: item.id }, [
       objectVersion("canvas_item", item),
     ]);
     return item.id;
-  }, projectId);
+  }, { projectId, title });
+  const subjectId = await hideNode("主体_霜烟");
   await page.waitForFunction(
     (id) => !document.querySelector(`.react-flow__node[data-id="${id}"]`),
     subjectId,
@@ -729,6 +730,57 @@ try {
   await dialog
     .getByRole("button", { name: "关闭资产列表", exact: true })
     .click();
+  const [originalId, copyId] = await page.evaluate(async (projectId) => {
+    const { creationClient } = await import("/src/backend/creationClient.ts");
+    const client = creationClient(projectId);
+    const original = client.snapshot.canvasItems.find(
+      (item) => item.title === "画布图片",
+    );
+    const id = crypto.randomUUID();
+    await client.command("canvas.show", {
+      item: {
+        id,
+        projectId,
+        kind: "image",
+        title: "雨夜远景",
+        binding: original.binding,
+      },
+    });
+    return [original.id, id];
+  }, projectId);
+  const locate = async (query, title, target, removed = false) => {
+    await page.getByRole("button", { name: "资产列表", exact: true }).click();
+    await search.fill(query);
+    const result = dialog.locator(".cw-creation-asset-open");
+    await page.waitForFunction(
+      () => document.querySelectorAll(".cw-creation-asset-open").length === 1,
+    );
+    assert.equal(
+      await result.getByText(title, { exact: true }).count(),
+      1,
+      query,
+    );
+    assert.equal(await result.locator(".is-removed").count(), Number(removed));
+    await result.click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.locator(`.react-flow__node[data-id="${target}"].selected`).waitFor();
+  };
+  await locate("雨夜远景", "雨夜远景", copyId);
+  await locate("远景", "雨夜远景", copyId);
+  await locate("画布图片", "画布图片", originalId);
+  await locate("Original image.png", "画布图片", originalId);
+  await hideNode("雨夜远景");
+  await hideNode("画布图片");
+  await locate("远景", "雨夜远景", copyId, true);
+  assert.equal(await page.locator(`.react-flow__node[data-id="${originalId}"]`).count(), 0);
+  await page.getByRole("button", { name: "资产列表", exact: true }).click();
+  await search.fill("画布图片");
+  await dialog.locator(".is-removed").filter({ hasText: "画布图片" }).waitFor();
+  await visibility.selectOption("visible");
+  await dialog.getByText("未找到匹配的资产", { exact: true }).waitFor();
+  await dialog.press("Escape");
+  await locate("画布图片", "画布图片", originalId, true);
+  await locate("雨夜远景", "雨夜远景", copyId);
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -746,6 +798,7 @@ try {
       subjectAndTimelineNames: true,
       allTypeHoverPreviews: true,
       hiddenSubjectRestoredAndLocated: true,
+      sharedAssetOwnerRestoredAndLocated: true,
       selectedDeletionOnly: true,
       visibleAssetProtected: true,
       layoutChangesIgnored: true,
