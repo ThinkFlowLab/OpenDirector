@@ -55,12 +55,18 @@ assert image['type'] == 'localImage'
 reference = Path(image['path'])
 assert reference.resolve().parent == Path.cwd()
 assert reference.read_bytes().startswith(b'\\x89PNG')
-if scenario == 'auth-before-ack':
-    send(method='error', params={'threadId': 'fixture-thread', 'turnId': 'fixture-turn',
-         'error': {'codexErrorInfo': 'unauthorized'}, 'willRetry': False})
-    send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
-    sys.exit()
+if scenario.endswith(('-before-ack', '-no-ack')):
+    send(method='error', params={
+        'threadId': 'other' if scenario == 'other-thread-no-ack' else 'fixture-thread',
+        'turnId': {'other-turn-before-ack': 'other', 'blank-turn-no-ack': ''}.get(scenario, 'fixture-turn'),
+        'error': {'codexErrorInfo': 'unauthorized'}, 'willRetry': scenario == 'retry-no-ack'})
+    if scenario == 'timeout-no-ack':
+        time.sleep(30)
+    if scenario.endswith('-no-ack'):
+        sys.exit()
 send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
+if scenario.endswith('-before-ack'):
+    sys.exit()
 send(id=91, method='item/commandExecution/requestApproval', params={'threadId': 'fixture-thread'})
 approval = read()
 assert approval['id'] == 91 and approval['error']['code'] == -32601
@@ -118,6 +124,12 @@ def image_bytes(format_='PNG', size=(4, 3)):
     ('unauthorized', 'harness_authentication'),
     ('auth-disconnect', 'harness_authentication'),
     ('auth-before-ack', 'harness_authentication'),
+    ('auth-no-ack', 'harness_authentication'),
+    ('timeout-no-ack', 'harness_authentication'),
+    ('retry-no-ack', 'harness_connection_lost'),
+    ('blank-turn-no-ack', 'harness_connection_lost'),
+    ('other-thread-no-ack', 'harness_connection_lost'),
+    ('other-turn-before-ack', 'harness_connection_lost'),
     ('lost-input', 'harness_reference_image_unsupported'),
     ('new-vision', None),
     ('usageLimitExceeded', 'harness_quota'),
@@ -167,7 +179,7 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
         result = {'result': b64encode(b'x' * 2049).decode()}
     elif result_source == 'slow-image':
         monkeypatch.setattr(harness, 'HARNESS_TURN_TIMEOUT_SECONDS', 0.1)
-    elif result_source == 'timeout':
+    elif result_source in {'timeout', 'timeout-no-ack'}:
         monkeypatch.setattr(harness, 'IMAGE_TURN_TIMEOUT_SECONDS', 2)
     payload, script, trace = (tmp_path / name for name in ('result.json', 'app_server.py', 'approvals.txt'))
     payload.write_text(json.dumps(result), encoding='utf-8')
@@ -194,14 +206,14 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
         assert 'private account' not in str(issue.value)
         if failure in ('harness_connection_lost', 'harness_timeout'):
             assert issue.value.details.category == 'submission_unknown' and issue.value.details.providerStatus is None
-        if result_source in ('unauthorized', 'usageLimitExceeded'):
-            assert issue.value.details.category == ('quota' if result_source == 'usageLimitExceeded' else 'authentication')
+        if failure in ('harness_authentication', 'harness_quota'):
+            assert issue.value.details.category == ('quota' if failure == 'harness_quota' else 'authentication')
     else:
         artifact = asyncio.run(harness.generate(CONFIG, parts))
         assert artifact.suffix == suffix and artifact.data == expected
         with Image.open(BytesIO(artifact.data)) as image:
             assert getattr(image, 'n_frames', 1) == frames and image.size == (4, 3)
-    if result_source in {'lost-input', 'auth-before-ack'}:
+    if result_source == 'lost-input' or result_source.endswith(('-before-ack', '-no-ack')):
         assert not trace.exists()
     else:
         assert trace.is_file()

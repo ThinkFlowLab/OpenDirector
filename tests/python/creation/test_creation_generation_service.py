@@ -242,6 +242,38 @@ def verified_harness_request(project, kind='text', *, reference=None):
 
 
 @pytest.mark.parametrize('kind', ['image', 'text'])
+@pytest.mark.parametrize('supports_images', [False, True])
+def test_harness_reference_rules_follow_current_default(project, monkeypatch, kind, supports_images):
+    from opendirector.agent import harness_generation
+    from opendirector.application.creation.creation_canvas import CreationCanvas
+
+    store, pid, session = project
+    _, reference = image_material(project, 'Reference')
+    configs, submit = verified_harness_request(project, kind, reference=reference)
+    if supports_images:
+        capability = 'agent' if kind == 'text' else kind
+        _, revision = configs.harness_for_verification('codex', capability, force=True)
+        configs.mark_harness_verified('codex', capability, revision, HARNESS_PROOF, input_modalities=['text'])
+
+    async def environment(runtime):
+        return {'harnessModelId': 'new-default', 'inputModalities': ['text', 'image'] if supports_images else ['text'],
+                'verificationFingerprint': HARNESS_PROOF}
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    runner = CreationGeneration(store, configs)
+    canvas = CreationCanvas(store)
+    catalog = canvas.model_catalog(None, 'codex')
+    view = canvas.projection(pid, active_harness='codex')
+    check = runner.precheck(store.snapshot(pid), (submit.payload.specId,), active_harness='codex')
+    receipt = runner.prepare(submit, session=session, active_harness='codex')
+    assert ('image' in catalog[0]['inputRules']['allowedKinds']) is supports_images
+    assert view['capabilities'][str(submit.payload.originItemId)].canGenerate is supports_images
+    assert check['allReady'] is supports_images
+    assert (receipt.status == 'accepted') is supports_images
+    assert len(store.snapshot(pid).jobs) == int(supports_images)
+
+
+@pytest.mark.parametrize('kind', ['image', 'text'])
 def test_canvas_projection_observes_active_harness_verification(project, monkeypatch, kind):
     from opendirector.agent import harness_generation
     from opendirector.application.creation.creation_canvas import CreationCanvas

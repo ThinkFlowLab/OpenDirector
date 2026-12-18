@@ -523,6 +523,11 @@ class CreationGeneration(GenerationRuntime):
             return None
         return cls._checked_harness_model(config, read_environment(harness_runtime(config['url'])))
 
+    @classmethod
+    def with_harness_inputs(cls, config, read_environment):
+        model = cls.prepare_harness_model(config, read_environment)
+        return {**config, **model} if model is not None else config
+
     @staticmethod
     def _checked_harness_model(config, environment):
         fingerprint = capability_fingerprint(environment, config['kind'])
@@ -743,9 +748,7 @@ class CreationGeneration(GenerationRuntime):
                     config = self.configs.resolve(
                         str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind,
                         require_running=True, active_harness=active_harness)
-                    harness_model = self.prepare_harness_model(config, read_environment)
-                    if harness_model is not None:
-                        config = {**config, **harness_model}
+                    config = self.with_harness_inputs(config, read_environment)
                     rules_dict = self.availability.effective_input_rules(config)
                     public = ModelConfigPublic.from_service(config, rules_dict)
                     by_connection[public.connectionType] = by_connection.get(public.connectionType, 0) + 1

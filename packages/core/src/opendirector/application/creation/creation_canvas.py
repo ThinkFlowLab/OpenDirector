@@ -1109,7 +1109,7 @@ class CreationCanvas:
                         config = models.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind,
                                                 active_harness=active_harness)
                         if active_harness is not None:
-                            CreationGeneration.prepare_harness_model(config, read_environment)
+                            config = CreationGeneration.with_harness_inputs(config, read_environment)
                         public_models[key] = ModelConfigPublic.from_service(config, input_rules(config))
                     model = public_models[key]
                     spec, references = current_generation_inputs(snapshot, spec, model.inputRules, visible)

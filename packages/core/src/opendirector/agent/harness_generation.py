@@ -167,24 +167,23 @@ async def codex_image(parts, model, *, before_dispatch=None):
 
         responses = events()
         dispatched = False
+        auth_rejections = set()
 
         async def request(id_, method, params):
             await send({'id': id_, 'method': method, 'params': params})
-            rejected = set()
             async for event in responses:
                 if method == 'turn/start' and event.get('method') == 'error':
                     notice = event.get('params')
                     if (isinstance(notice, dict) and notice.get('threadId') == params['threadId']
                             and notice.get('willRetry') is False and isinstance(notice.get('turnId'), str)
+                            and notice['turnId'].strip()
                             and native.codex_failure_code(notice.get('error')) == 'harness_authentication'):
-                        rejected.add(notice['turnId'])
+                        auth_rejections.add(notice['turnId'])
                 if event.get('id') == id_:
                     if 'error' in event:
                         error = event['error']
                         code = native.codex_failure_code(error.get('data')) if isinstance(error, dict) else None
                         raise _generation_error(code or 'harness_request_failed', terminal=True)
-                    if rejected and event['result']['turn']['id'] in rejected:
-                        raise _generation_error('harness_authentication', terminal=True)
                     return event['result']
 
         try:
@@ -210,6 +209,9 @@ async def codex_image(parts, model, *, before_dispatch=None):
                     await before_dispatch(reported_model=reported)
                 dispatched = True
                 turn = (await request(3, 'turn/start', {'threadId': thread, 'input': inputs}))['turn']['id']
+                if turn in auth_rejections:
+                    raise _generation_error('harness_authentication', terminal=True)
+                auth_rejections.clear()
                 artifact = failure = None
                 async for event in responses:
                     params = event.get('params') or {}
@@ -246,8 +248,10 @@ async def codex_image(parts, model, *, before_dispatch=None):
                         if artifact:
                             return artifact
                         raise failure or _generation_error('harness_image_missing', terminal=True)
-        except (ConnectionError, EOFError, ValueError, KeyError, TypeError) as error:
-            if dispatched:
+        except (ConnectionError, EOFError, TimeoutError, ValueError, KeyError, TypeError) as error:
+            if auth_rejections:
+                raise _generation_error('harness_authentication', terminal=True) from error
+            if dispatched and not isinstance(error, TimeoutError):
                 raise _generation_error('harness_connection_lost') from error
             raise
         finally:
