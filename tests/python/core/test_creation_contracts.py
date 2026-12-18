@@ -16,13 +16,20 @@ from opendirector.domain.creation import (
 from opendirector.domain.creation.assets import Asset, AssetRef
 from opendirector.domain.creation.canvas import CanvasItemBase, VideoCanvasItem
 from opendirector.domain.creation.commands import CommandReceipt, command_fingerprint
-from opendirector.domain.creation.generation import InputSnapshot, Job, ResultVersion
+from opendirector.domain.creation.generation import AudioGenerationSpec, InputSnapshot, Job, ResultVersion, validate_generation
 from opendirector.domain.creation.models import ModelConfigPublic, ModelConfigWrite, ModelSnapshot
 from opendirector.domain.creation.project import ViewState
 from opendirector.domain.input_rules import input_rules
 
 
 pytestmark = pytest.mark.cpu
+
+
+def test_audio_asr_model_is_rejected_for_generation():
+    config = model('audio', protocol='vllm_omni_asr')
+    spec = AudioGenerationSpec(id=uid(22), projectId=PROJECT, kind='audio', modelConfigId=config.id, prompt='transcribe')
+    with pytest.raises(ValueError, match='语音识别模型仅用于音频转录'):
+        validate_generation(spec, config)
 
 
 def test_audio_asr_service_config_projects_to_the_public_contract():

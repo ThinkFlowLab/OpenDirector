@@ -273,6 +273,13 @@ class ModelConfigs:
                 models.append(item)
             if existing and 'providerId' in existing:
                 item['providerId'] = existing['providerId']
+                if 'presetId' not in item and not clear_preset:
+                    adopted = next((peer['presetId'] for peer in models
+                                    if peer is not item and peer.get('providerId') == item['providerId']
+                                    and peer.get('kind') == item['kind'] and peer.get('protocol') == item['protocol']
+                                    and peer.get('presetId')), None)
+                    if adopted:
+                        item['presetId'] = adopted
                 for peer in models:
                     if peer is not item and peer.get('providerId') == item['providerId']:
                         updated = {**peer, **{key: item[key] for key in ('url', 'apiKey', 'connectionType', 'authMode', 'proxyMode')}}

@@ -398,6 +398,33 @@ test("a music node follows a connected recording only through YuE2 and a transcr
   );
 });
 
+test("an audio speech recognition model is rejected for generation", () => {
+  const asr = {
+    id: crypto.randomUUID(),
+    kind: "audio",
+    url: "http://127.0.0.1:8240/v1",
+    modelId: "Qwen/Qwen3-ASR-0.6B",
+    connectionType: "self_hosted",
+    protocol: "vllm_omni_asr",
+    authMode: "none",
+    inputRules: {
+      profile: "vllm-omni-asr",
+      allowedKinds: [],
+      maxImages: 0,
+      maxVideos: 0,
+      maxAudios: 0,
+      videoModes: [],
+    },
+  } as unknown as ModelConfig;
+  assert.equal(isGenerationModel(asr), false);
+  const settings = {
+    ...generationDefaults("audio"),
+    modelConfigId: asr.id,
+    prompt: "转写",
+  };
+  assert.match(backendBlocker(settings, [], [asr])!, /语音识别模型仅用于音频转录/);
+});
+
 test("video audio controls and validation consume declared audio choices", () => {
   const config: ModelConfig = {
     id: crypto.randomUUID(), kind: "video", url: "https://fixture.invalid/v1",
