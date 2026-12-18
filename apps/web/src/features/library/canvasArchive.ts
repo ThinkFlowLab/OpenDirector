@@ -58,25 +58,10 @@ function hasTransientBlob(
   );
 }
 
-const BLOB_URL_ATTRIBUTE =
-  /(?:(?:src|href|poster|srcset)\s*=\s*["']?\s*|url\(\s*["']?\s*)blob:[^\s"'`<>()]+/i;
-
-function motionWebHasBlob(node: CanvasNode): boolean {
-  const web = node.data.motion?.web;
-  return Boolean(
-    web &&
-      [web.html, web.css, web.script].some(
-        (value) =>
-          typeof value === "string" && BLOB_URL_ATTRIBUTE.test(value),
-      ),
-  );
-}
-
 function documentHasTransientBlob(document: CanvasDocument): boolean {
   if (
-    [...document.nodes, ...(document.hiddenNodes ?? [])].some(
-      (node) =>
-        hasTransientBlob(node, "", node.type) || motionWebHasBlob(node),
+    [...document.nodes, ...(document.hiddenNodes ?? [])].some((node) =>
+      hasTransientBlob(node, "", node.type),
     )
   )
     return true;
@@ -582,15 +567,15 @@ export async function readCanvasArchive(
       if (evidence && typeof evidence.output === "string") {
         const output = evidence.output;
         // Older archives exported a media-shaped text body as an asset and
-        // rewrote generationEvidence.output to the archive path. Restore that
-        // asset for accounting, then keep data.text as the evidence output.
-        const recovered =
+        // rewrote generationEvidence.output to the archive path. Only migrate
+        // that path back to its original generated content; an edited text
+        // body must never replace the recorded generation evidence.
+        if (
           output !== body &&
           !/^(data|blob):/i.test(output) &&
           mimeTypes.has(output)
-            ? restoreMedia(output)
-            : output;
-        evidence.output = body && body.trim() ? body : recovered;
+        )
+          evidence.output = restoreMedia(output);
       }
     }
     visit(node, node.type);
