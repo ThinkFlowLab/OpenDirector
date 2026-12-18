@@ -21,6 +21,7 @@ from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
 from opendirector.domain.providers.local_models import ERRORS as LOCAL_MODEL_ERRORS
 
 ENGLISH_BY_CODE = {
+    "context_budget_exceeded": "This turn's context is over the request budget. Shorten the current message or remove some attachments or references; alternatively, start a new conversation or clear archived conversations, then retry.",
     "canvas_position_space_required": "Specify canvas or parent positionSpace when creating an item inside a group.",
     "h3_timeline_guides_single_model": "Configure native timeline guides for one FastH3 model at a time.",
     "h3_timeline_guides_mixed": "Use either generated-video guides or standalone keyframes for this segment.",
@@ -199,7 +200,7 @@ ENGLISH_BY_CODE = {
     'kling_prompt': 'Enter a Kling prompt. English allows 26,000 characters and other text 11,000 characters; mixed text shares these limits proportionally.',
     'kling_aspect': 'Kling keyframe generation follows the image framing. Choose Auto for frames, or a supported ratio for text and image references.',
     'kling_output': 'Choose an output resolution and integer duration supported by the selected Kling model.',
-    'happywan_connection': 'Enter a valid Model Studio workspace ID and use an API key from the same region.',
+    'happywan_connection': 'Enter a valid Model Studio Base URL and use an API key from the same workspace.',
     'happywan_model': 'Choose HappyWan Standard or HappyWan Prime.',
     'happywan_options': 'The selected duration, aspect ratio or output options are unavailable for this model and mode.',
     'happywan_source': 'Video editing and extension require a single source video.',

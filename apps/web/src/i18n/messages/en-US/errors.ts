@@ -157,6 +157,7 @@ export const errors = {
     "The model does not support the selected duration. Choose again.",
   "errors.rules.resolution":
     "The model or reference mode does not support the selected resolution. Choose again.",
+  "errors.rules.videoAspectRatio": "Choose Auto or an aspect ratio supported by the resolution and input frames.",
   "errors.rules.videoMode":
     "The model does not support the selected video mode.",
   "errors.rules.lastFrame":
@@ -653,6 +654,8 @@ export const errors = {
     "This operation does not support this media type.",
   "errors.upload.size":
     "The reference file exceeds the size limit ({kib} KiB).",
+  "errors.read.assetNotReadable":
+    "Cannot read this asset. Choose DOCX, XLSX, CSV or a text asset up to 64 KB (65,536 bytes).",
   "errors.read.csvEncoding": "Cannot decode this CSV. Save it as UTF-8 and try again.",
   "errors.read.csvInvalid": "Invalid CSV. Check for unclosed quotes or export the file again as comma-separated text.",
   "errors.read.csvEmpty": "This CSV has no readable content. Add data and try again.",
@@ -665,9 +668,9 @@ export const errors = {
   "errors.upload.docxInvalid":
     "Cannot parse this DOCX file. Open it in Word, confirm the format, and save an unencrypted copy before trying again.",
   "errors.upload.docxEmpty":
-    "No readable body paragraphs were found in the DOCX. Convert text in images or tables to body paragraphs and try again.",
+    "No readable body paragraphs or simple tables were found in the DOCX. Convert text in images or complex tables to body paragraphs and try again.",
   "errors.upload.docxTextLimit":
-    "The DOCX body text exceeds the 64 KiB read limit. Split the script by scene and try again.",
+    "The DOCX content exceeds the 64 KiB read limit. Split the script by scene and try again.",
   "errors.pendingRef.unsupported":
     "This type cannot be used as a chat reference yet.",
   "errors.pendingRef.mediaMissing":

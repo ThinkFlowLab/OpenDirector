@@ -490,8 +490,12 @@ def test_docx_upload_and_read_agree(api, options):
         payload=dict(uploadHandle=str(handle), name=info['name'], expectedKind='file')))
     assert imported.status_code == 200 and imported.json()['status'] == 'applied', imported.text
     asset_id = imported.json()['changed'][0]['id']
-    assert CreationAssets(projects).read_text(project_id, asset_id) == {
-        'text': '第二场 老林：爸，回家吧。', 'skippedTables': 0}
+    before = projects.snapshot(project_id)
+    expected = {'text': '第二场 老林：爸，回家吧。', 'skippedTables': 0}
+    assert CreationAssets(projects).read_text(project_id, asset_id) == expected
+    assert client.get(f'{base}/assets/{asset_id}/text').json() == expected
+    assert client.get(f'{base}/assets/{uuid4()}/text').status_code == 404
+    assert projects.snapshot(project_id) == before
 
 
 @pytest.mark.parametrize('case,code,status,chinese,english', [
@@ -499,7 +503,7 @@ def test_docx_upload_and_read_agree(api, options):
     ('spoof', 'docx_invalid', 422, ('无法解析此文件', '另存为未加密的副本'), ('Cannot parse this file', 'unencrypted DOCX')),
     ('nested', 'docx_invalid', 422, ('无法解析此文件', '另存为未加密的副本'), ('Cannot parse this file', 'unencrypted DOCX')),
     ('empty', 'docx_empty', 422, ('未找到可读的正文段落', '转为正文'), ('No readable DOCX body paragraphs', 'body paragraphs')),
-    ('text_limit', 'docx_text_limit', 413, ('文档正文超过 65,536 字节', '按场次拆分'), ('DOCX body text exceeds 64 KiB', 'Split the script by scene')),
+    ('text_limit', 'docx_text_limit', 413, ('文档读取结果超过 65,536 字节', '按场次拆分'), ('DOCX content exceeds 64 KiB', 'Split the script by scene')),
     ('xml_limit', 'docx_size_limit', 413, ('内部数据超出读取限制', '压缩图片或拆分'), ('internal XML exceeds the read limit', 'Compress images or split')),
     ('file_limit', 'docx_size_limit', 413, ('超出读取限制', '压缩图片或拆分'), ('exceeds the read limit', 'Compress images or split')),
 ])
@@ -529,6 +533,24 @@ def test_docx_upload_admission_rejects_invalid_content_in_both_languages(api, ca
             assert phrase in body['detail'], (locale, body)
         assert projects.snapshot(project_id).assets == ()
         assert client.get(base + '/uploads/' + str(handle)).json()['status'] == 'uploading'
+
+
+def test_asset_read_rejects_media_in_both_languages(api):
+    client, base, _, _ = api
+    _, _, asset_id = api_upload(client, base)
+    for locale, phrase in [('zh-CN', '请选择'), ('en-US', 'Choose')]:
+        response = client.get(f'{base}/assets/{asset_id}/text', headers={'Accept-Language': locale})
+        assert response.status_code == 400
+        assert response.json()['code'] == 'asset_not_readable'
+        assert phrase in response.json()['detail']
+
+
+def test_table_only_docx_upload(api):
+    client, base, _, _ = api
+    content = docx_bytes('<w:tbl><w:tr><w:tc><w:p><w:r><w:t>0007</w:t></w:r></w:p></w:tc></w:tr></w:tbl>')
+    _, response = upload_document(client, base, content)
+    assert response.status_code == 200, response.text
+    assert response.json()['kind'] == 'file'
 
 
 @pytest.mark.parametrize('first_field', [b'true', b'GIF89a'])
