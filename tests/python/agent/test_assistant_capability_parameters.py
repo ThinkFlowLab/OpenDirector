@@ -29,7 +29,7 @@ pytestmark = pytest.mark.cpu
 def test_assistant_parameters_at_admission_and_gateway(tmp_path, monkeypatch, locale, scenario):
     configs = ModelConfigs(tmp_path)
     saved = configs.save('agent', 'http://assistant.test/v1', 'demo', '',
-                         connection_type='self_hosted', auth_mode='none')
+                         connection_type='self_hosted', auth_mode='none', self_hosted_opt_in=True)
     queries, checked, posts, turns = [], [], [], []
     state = {'maximum': 8192 if scenario in {'boundary', 'changed', 'narrowed'} else
              8193 if scenario == 'above' else 1024}
@@ -81,7 +81,8 @@ def test_assistant_parameters_at_admission_and_gateway(tmp_path, monkeypatch, lo
 
     async def skills(*args):
         if scenario == 'changed':
-            configs.save('agent', 'http://changed.test/v1', 'demo', '', saved['id'], connection_type='self_hosted')
+            configs.save('agent', 'http://changed.test/v1', 'demo', '', saved['id'], connection_type='self_hosted',
+                         self_hosted_opt_in=True)
         elif scenario == 'narrowed':
             state['maximum'] = 1024
             await asyncio.to_thread(probe.query, configs.resolve(saved['id'], 'agent'), manual=True)

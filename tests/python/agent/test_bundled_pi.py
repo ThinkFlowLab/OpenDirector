@@ -53,7 +53,7 @@ def test_bundled_pi_does_not_modify_local_pi_or_persist_gateway_token(tmp_path):
 def test_real_pi_uses_gateway(tmp_path, scenario):
     posts = []
     config = {'url': 'https://model.test/v1', 'modelId': 'org/custom:high', 'apiKey': 'provider-secret',
-              'connectionType': 'self_hosted'}
+              'connectionType': 'self_hosted', 'selfHostedOptIn': True}
 
     def respond(request):
         posts.append(request)
