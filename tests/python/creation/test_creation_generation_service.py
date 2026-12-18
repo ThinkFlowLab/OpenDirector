@@ -214,14 +214,22 @@ def test_verified_image_input_is_saved_per_capability_and_cleared_on_disable(tmp
     assert reopened()['agent'] == ['text']
 
 
-def verified_harness_request(project, kind='text'):
-    store, pid, _ = project
+def verified_harness_request(project, kind='text', *, reference=None):
+    store, pid, session = project
     configs = ModelConfigs(store.local.repository)
     capability = 'agent' if kind == 'text' else kind
     configs.save_harness_capabilities('codex', [capability])
     _, revision = configs.harness_for_verification('codex', capability)
-    configs.mark_harness_verified('codex', capability, revision, HARNESS_PROOF)
+    configs.mark_harness_verified('codex', capability, revision, HARNESS_PROOF,
+        input_modalities=['text', 'image'] if reference is not None else ())
     target, spec = configure(project, configs.harness_sources()[0], kind=kind)
+    if reference is not None:
+        linked = send(store, pid, 'reference.add', session=session,
+            versions=[ver('canvas_item', target), ver('generation_spec', spec)],
+            reference=dict(id=uuid4(), projectId=pid, binding='pinned', source=asset_ref(reference), targetSpecId=spec.id))
+        assert linked.status == 'applied'
+        snapshot = store.snapshot(pid)
+        target, spec = snapshot.canvasItems[-1], snapshot.generationSpecs[-1]
     submit = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
         expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
         payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
@@ -562,6 +570,48 @@ async def test_harness_stages_large_reference_images_within_raw_byte_budget(proj
         assert seen == inputs
     finally:
         await runner.close()
+
+
+@pytest.mark.parametrize('kind', ['text', 'image'])
+@pytest.mark.parametrize('source', ['at-limit', 'over-limit', 'heic', 'heif'])
+def test_harness_reference_admission(project, monkeypatch, kind, source):
+    from pathlib import Path
+    from unittest.mock import AsyncMock
+    from opendirector.agent import harness_generation
+    from opendirector.application.creation.creation_canvas import CreationCanvas
+    from opendirector.domain.rule_facts import TEXT_REFERENCE_BYTES
+    from test_creation_assets import import_asset
+
+    store, pid, session = project
+    if source in {'heic', 'heif'}:
+        path = Path(__file__).resolve().parents[2] / 'fixtures' / 'heif' / f'oriented.{source}'
+        asset, _, _ = import_asset(project, path.name, path.read_bytes())
+    else:
+        text = '文' + 'x' * (TEXT_REFERENCE_BYTES - 3)
+        if source == 'over-limit':
+            text += 'x'
+        _, asset = text_material(project, text=text)
+    configs, submit = verified_harness_request(project, kind, reference=asset)
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture-vision', 'inputModalities': ['text', 'image'], 'verificationFingerprint': HARNESS_PROOF}
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    runner = CreationGeneration(store, configs)
+    generate = AsyncMock()
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    capabilities = CreationCanvas(store).projection(pid)['capabilities']
+    check = runner.precheck(store.snapshot(pid), (submit.payload.specId,))
+    receipt = runner.prepare(submit, session=session)
+    assert capabilities[str(submit.payload.originItemId)].canGenerate == check['allReady']
+    generate.assert_not_called()
+    if source == 'at-limit':
+        assert check['allReady'] and receipt.status == 'accepted'
+        assert len(store.snapshot(pid).jobs) == 1
+    else:
+        assert not check['allReady'] and receipt.status == 'rejected'
+        assert check['items'][0]['issues'][0]['code'] == receipt.issues[0].code == 'reference_invalid'
+        assert not store.snapshot(pid).jobs
 
 
 @pytest.mark.anyio

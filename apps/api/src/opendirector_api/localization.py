@@ -508,6 +508,10 @@ def localized_error_for_language(
         if translated:
             return translated
     if code == 'reference_invalid':
+        if chinese == '文本参考文件应不超过 64 KB，请缩短文件后重新添加。':
+            return 'Text references must be 64 KiB or smaller. Shorten the file and add it again.'
+        if chinese == '此 Harness 不支持该参考图格式，请改用 PNG、JPEG、WebP 或 GIF。':
+            return 'This Harness cannot use that image format. Choose a PNG, JPEG, WebP or GIF reference.'
         segment = re.fullmatch(r'组装片段「(.+)」的生成任务缺少来源画布节点（originItemId）。', chinese, re.DOTALL)
         if segment:
             return f'The generation job for assembly segment “{segment[1]}” is missing its source canvas node (originItemId).'

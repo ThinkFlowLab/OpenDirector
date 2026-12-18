@@ -16,7 +16,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import (
     CONTROL_VIDEO_SECONDS, FASTH3_MEDIA_REFERENCE_LIMIT, FRAME_IMAGE_LIMIT, KEYFRAME_FPS, keyframe_frame, LYRICS_MAX_LENGTH,
     MUSIC_SECONDS_INITIAL, MUSIC_SECONDS_MAX, MUSIC_SECONDS_MIN, PROMPT_MAX_LENGTH, VIDEO_PROMPT_MAX_LENGTH,
-    REFERENCE_MEDIA_SECONDS, STORED_VOICE_PATTERN, TEXT_DEFAULT_MAX_TOKENS, TEXT_MAX_TOKENS,
+    REFERENCE_MEDIA_SECONDS, STORED_VOICE_PATTERN, TEXT_DEFAULT_MAX_TOKENS, TEXT_MAX_TOKENS, TEXT_REFERENCE_BYTES,
     duration_matches, effective_video_mode, generate_audio_options, prompt_optional_with_media,
 )
 from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error, supports_h3_segments, unsupported_h3_segment
@@ -705,6 +705,11 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
     if sum(ref.metadata.size for ref in (*transmitted, *keyframes)) > rules.requestBytes:
         raise ValueError('参考素材总大小超过模型请求上限。')
     for ref in transmitted:
+        if model.protocol == HARNESS_PROTOCOL:
+            if ref.asset.kind == 'text' and ref.metadata.size > TEXT_REFERENCE_BYTES:
+                raise ProjectError('文本参考文件应不超过 64 KB，请缩短文件后重新添加。', 422, code='reference_invalid')
+            if ref.asset.kind == 'image' and ref.metadata.mimeType not in {'image/png', 'image/jpeg', 'image/webp', 'image/gif'}:
+                raise ProjectError('此 Harness 不支持该参考图格式，请改用 PNG、JPEG、WebP 或 GIF。', 422, code='reference_invalid')
         limit = (rules.imageBytes if ref.asset.kind == 'image' else rules.videoBytes if ref.asset.kind == 'video'
                  else rules.audioBytes if ref.asset.kind == 'audio' and rules.audioBytes is not None else rules.requestBytes)
         if ref.metadata.size > limit:
