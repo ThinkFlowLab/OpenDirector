@@ -30,6 +30,7 @@ import {
   discoveredModelSelection,
   matchingConnections,
   needsObjectStorage,
+  presetIdentityForReuse,
   presetProtocol,
   presetStages,
   providerPresetFor,
@@ -118,8 +119,9 @@ export function ModelServiceForm({
       initialDefaults?.connectionType ??
       "self_hosted",
     capabilityAutoCheck: existing?.capabilityAutoCheck,
-    presetId:
-      initialPresetId === "custom" || presetStages(initialPreset, kind).length === 0
+    presetId: existing
+      ? presetIdentityForReuse(existing, kind)
+      : initialPresetId === "custom" || presetStages(initialPreset, kind).length === 0
         ? null
         : initialPresetId,
     protocol:
@@ -423,7 +425,6 @@ export function ModelServiceForm({
   const reuseConnection = (model: ModelConfig) => {
     setConnectionResume(undefined);
     const reusedPresetId = providerPresetFor(model);
-    const reusedPreset = PROVIDER_PRESETS.find((item) => item.id === reusedPresetId);
     setPresetId(reusedPresetId);
     setConnection(model);
     setProtocolChosen(true);
@@ -437,10 +438,7 @@ export function ModelServiceForm({
       videoAdapter: model.videoAdapter,
       videoCapabilities: model.videoCapabilities,
       protocol: model.protocol ?? initialProtocol,
-      presetId:
-        reusedPresetId === "custom" || presetStages(reusedPreset, kind).length === 0
-          ? null
-          : reusedPresetId,
+      presetId: presetIdentityForReuse(model, kind),
       authMode: model.authMode ?? "bearer",
       proxyMode: model.proxyMode ?? "system",
       apiKey: "",

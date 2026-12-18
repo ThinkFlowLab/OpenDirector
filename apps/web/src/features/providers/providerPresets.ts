@@ -521,6 +521,17 @@ export function providerPresetFor(model: ModelConfig): string {
   );
 }
 
+export function presetIdentityForReuse(
+  model: ModelConfig,
+  kind: ModelKind = model.kind,
+): string | null {
+  const resolved = providerPresetFor(model);
+  const preset = PROVIDER_PRESETS.find((item) => item.id === resolved);
+  if (resolved !== "custom" && preset && presetStages(preset, kind).length > 0)
+    return resolved;
+  return model.presetId ?? null;
+}
+
 export function providerOptions(
   kind: ModelKind,
   allowProtocol?: (protocol: ModelConfig["protocol"]) => boolean,

@@ -5,6 +5,7 @@ import {
   PROVIDER_PRESETS,
   discoveredModelSelection,
   matchingConnections,
+  presetIdentityForReuse,
   presetProtocol,
   protocolServiceUrl,
   providerLabel,
@@ -1597,6 +1598,25 @@ test("a saved local preset identity does not match an incompatible protocol", ()
     ...model, protocol: "openai", connectionType: "api", authMode: "bearer",
     presetId: LOCAL_OMNI_PRESET_ID,
   }), "custom");
+});
+
+test("reusing a connection preserves stored non-staged preset identities", () => {
+  const zhipu = PROVIDER_PRESETS.find((item) => item.id === "zhipu")!;
+  const rules = { profile: "zhipu-speech", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] };
+  const legacy: ModelConfig = {
+    ...zhipu, id: "legacy-zhipu", kind: "audio", protocol: "openai",
+    modelId: "glm-tts", inputRules: rules,
+  };
+  assert.equal(providerPresetFor(legacy), "zhipu");
+  assert.equal(presetIdentityForReuse(legacy, "audio"), null);
+  const stored: ModelConfig = { ...legacy, presetId: "zhipu" };
+  assert.equal(presetIdentityForReuse(stored, "audio"), "zhipu");
+  const local: ModelConfig = {
+    ...PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!,
+    id: "legacy-local", kind: "audio", protocol: "vllm_omni_music",
+    modelId: "m", inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+  };
+  assert.equal(presetIdentityForReuse(local, "audio"), LOCAL_OMNI_PRESET_ID);
 });
 
 test("the local service stays selectable for the music first-run capability", () => {
