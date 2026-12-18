@@ -6,7 +6,7 @@ import { tNow } from "../../i18n/messages.ts";
 import type { MessageKey } from "../../i18n/types";
 import { bailianWorkspace, type BailianRegion } from "../canvas/bailianWorkspace";
 import { CanvasIcon } from "../canvas/CanvasIcon";
-import { CONNECTION_TYPE_OPTIONS } from "./connectionType.ts";
+import { CONNECTION_TYPE_OPTIONS, displayedConnectionType, unchosenSelfHostedConnection } from "./connectionType.ts";
 
 export { reusableServices } from "./providerPresets";
 
@@ -104,6 +104,7 @@ export type ConnectionPatch = Partial<
     | "proxyMode"
     | "capabilityAutoCheck"
     | "connectionType"
+    | "selfHostedOptIn"
   >
 >;
 
@@ -309,14 +310,16 @@ export function ConnectionFields(props: InlineFields | EditorFields) {
             <label>
               {t("models.service.connectionType")}
               <select
-                value={props.value.connectionType}
+                value={displayedConnectionType(props.value)}
                 aria-describedby={`${fieldId}-connection-type-note`}
-                onChange={(event) =>
+                onChange={(event) => {
+                  const connectionType =
+                    event.target.value as ModelConfigInput["connectionType"];
                   update({
-                    connectionType:
-                      event.target.value as ModelConfigInput["connectionType"],
-                  })
-                }
+                    connectionType,
+                    selfHostedOptIn: connectionType === "self_hosted",
+                  });
+                }}
               >
                 {CONNECTION_TYPE_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -329,7 +332,11 @@ export function ConnectionFields(props: InlineFields | EditorFields) {
               className="cw-model-note"
               id={`${fieldId}-connection-type-note`}
             >
-              {t("models.service.connectionTypeNote")}
+              {t(
+                unchosenSelfHostedConnection(props.value)
+                  ? "models.service.connectionTypeUnchosen"
+                  : "models.service.connectionTypeNote",
+              )}
             </p>
           </div>
           <div className="cw-model-connection-field">

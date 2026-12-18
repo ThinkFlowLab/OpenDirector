@@ -34,8 +34,11 @@ import { ModelPicker, type ModelTestResult } from "./ModelPicker";
 import { mergeLoadedStorage } from "./modelStorage.ts";
 import {
   initialConnectionType,
+  initialSelfHostedOptIn,
   presetConnectionType,
+  presetSelfHostedOptIn,
   savedConnectionType,
+  savedSelfHostedOptIn,
 } from "./connectionType.ts";
 import { useT } from "../../i18n/I18nProvider";
 import {
@@ -99,6 +102,7 @@ export function ModelServiceForm({
     modelId: existing?.modelId ?? "",
     apiKey: "",
     connectionType: initialConnectionType(existing, presetId),
+    selfHostedOptIn: initialSelfHostedOptIn(existing, presetId),
     capabilityAutoCheck: existing?.capabilityAutoCheck,
     protocol:
       existing && isSegmentationModel(existing)
@@ -318,6 +322,7 @@ export function ModelServiceForm({
       url: preset?.url ?? "",
       protocol: preset?.protocol ?? defaultProtocol,
       connectionType: presetConnectionType(id),
+      selfHostedOptIn: presetSelfHostedOptIn(id),
       authMode: preset?.authMode ?? "none",
       proxyMode: "direct",
     });
@@ -329,6 +334,7 @@ export function ModelServiceForm({
       url: model.url,
       modelId: model.modelId,
       connectionType: model.connectionType,
+      selfHostedOptIn: savedSelfHostedOptIn(model),
       capabilityAutoCheck: model.capabilityAutoCheck,
       inputModalities: model.inputModalities,
       videoAdapter: model.videoAdapter,

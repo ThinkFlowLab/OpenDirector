@@ -17,6 +17,11 @@ export function presetConnectionType(presetId: string | undefined): ConnectionTy
   return PROVIDER_PRESETS.find((preset) => preset.id === presetId)?.connectionType ?? "api";
 }
 
+export interface ConnectionChoice {
+  connectionType?: string | null;
+  selfHostedOptIn?: boolean | null;
+}
+
 export function initialConnectionType(
   existing: Pick<ModelConfig, "connectionType"> | undefined,
   presetId: string,
@@ -24,6 +29,29 @@ export function initialConnectionType(
   return existing ? savedConnectionType(existing) : presetConnectionType(presetId);
 }
 
-export function savedConnectionType(value: { connectionType?: string | null }): ConnectionType {
+export function savedConnectionType(value: ConnectionChoice): ConnectionType {
   return value.connectionType === "self_hosted" ? "self_hosted" : "api";
+}
+
+export function presetSelfHostedOptIn(presetId: string | undefined): boolean {
+  return presetConnectionType(presetId) === "self_hosted";
+}
+
+export function savedSelfHostedOptIn(value: ConnectionChoice | undefined): boolean {
+  return value?.selfHostedOptIn === true;
+}
+
+export function initialSelfHostedOptIn(
+  existing: Pick<ModelConfig, "selfHostedOptIn"> | undefined,
+  presetId: string,
+): boolean {
+  return existing ? savedSelfHostedOptIn(existing) : presetSelfHostedOptIn(presetId);
+}
+
+export function displayedConnectionType(value: ConnectionChoice): ConnectionType {
+  return savedSelfHostedOptIn(value) ? "self_hosted" : "api";
+}
+
+export function unchosenSelfHostedConnection(value: ConnectionChoice): boolean {
+  return savedConnectionType(value) === "self_hosted" && !savedSelfHostedOptIn(value);
 }

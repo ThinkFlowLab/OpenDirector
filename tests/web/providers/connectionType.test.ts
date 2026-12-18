@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CONNECTION_TYPE_OPTIONS,
+  displayedConnectionType,
   initialConnectionType,
+  initialSelfHostedOptIn,
   presetConnectionType,
+  presetSelfHostedOptIn,
   savedConnectionType,
+  savedSelfHostedOptIn,
+  unchosenSelfHostedConnection,
 } from "../../../apps/web/src/features/providers/connectionType.ts";
 import {
   PROVIDER_PRESETS,
@@ -48,11 +53,51 @@ test("both connection types and their note are offered in each display language"
     const provider = translate(locale, "models.service.providerApi");
     const selfHosted = translate(locale, "models.service.selfHosted");
     const note = translate(locale, "models.service.connectionTypeNote");
-    for (const label of [title, provider, selfHosted, note])
+    const unchosen = translate(locale, "models.service.connectionTypeUnchosen");
+    for (const label of [title, provider, selfHosted, note, unchosen])
       assert.ok(label && !label.startsWith("models.service."), `${locale}: ${label}`);
     assert.notEqual(provider, selfHosted);
+    assert.notEqual(note, unchosen);
     assert.match(selfHosted, locale === "zh-CN" ? /自部署/ : /Self-hosted/);
     assert.match(provider, locale === "zh-CN" ? /服务商/ : /Provider API/);
     assert.match(note, locale === "zh-CN" ? /已知的托管服务商地址/ : /known hosted provider address/);
+    assert.match(note, locale === "zh-CN" ? /选择「自部署服务」并保存/ : /select Self-hosted here and save/);
+    assert.match(unchosen, locale === "zh-CN" ? /标准输出预算/ : /standard output budget/);
+    assert.match(unchosen, locale === "zh-CN" ? /选择「自部署服务（vLLM \/ vLLM-Omni）」并保存/ : /Select Self-hosted \(vLLM \/ vLLM-Omni\) and save/);
   }
+});
+
+test("the larger output budget is only requested for a connection that saved the choice", () => {
+  const legacy = { connectionType: "self_hosted" as const };
+  const chosen = { connectionType: "self_hosted" as const, selfHostedOptIn: true };
+  const hosted = { connectionType: "api" as const };
+
+  assert.equal(savedSelfHostedOptIn(legacy), false);
+  assert.equal(savedSelfHostedOptIn({ selfHostedOptIn: false }), false);
+  assert.equal(savedSelfHostedOptIn({ selfHostedOptIn: "true" as unknown as boolean }), false);
+  assert.equal(savedSelfHostedOptIn(undefined), false);
+  assert.equal(savedSelfHostedOptIn(chosen), true);
+
+  assert.equal(displayedConnectionType(legacy), "api");
+  assert.equal(displayedConnectionType(hosted), "api");
+  assert.equal(displayedConnectionType(chosen), "self_hosted");
+
+  assert.equal(unchosenSelfHostedConnection(legacy), true);
+  assert.equal(unchosenSelfHostedConnection(chosen), false);
+  assert.equal(unchosenSelfHostedConnection(hosted), false);
+  assert.equal(unchosenSelfHostedConnection({}), false);
+});
+
+test("a draft opens on the saved choice of an existing connection and the preset choice of a new one", () => {
+  assert.equal(presetSelfHostedOptIn("vllm-omni-video"), true);
+  assert.equal(presetSelfHostedOptIn("custom"), false);
+  assert.equal(presetSelfHostedOptIn("no-such-preset"), false);
+  assert.equal(presetSelfHostedOptIn(undefined), false);
+  for (const preset of PROVIDER_PRESETS)
+    assert.equal(presetSelfHostedOptIn(preset.id), preset.connectionType === "self_hosted");
+
+  assert.equal(initialSelfHostedOptIn({ selfHostedOptIn: true }, "custom"), true);
+  assert.equal(initialSelfHostedOptIn({}, "vllm-omni-video"), false);
+  assert.equal(initialSelfHostedOptIn(undefined, "vllm-omni-video"), true);
+  assert.equal(initialSelfHostedOptIn(undefined, "custom"), false);
 });
