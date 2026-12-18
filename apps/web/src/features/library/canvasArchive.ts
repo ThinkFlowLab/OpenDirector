@@ -37,6 +37,48 @@ function isMediaField(
   return MEDIA_FIELDS.has(key) && !(key === "output" && nodeType === "text");
 }
 
+/** True when a value still holds a live object URL after media extraction.
+ * Text node bodies are literal content, not media references. */
+function hasTransientBlob(
+  value: unknown,
+  nodeType?: CanvasNode["type"],
+  key?: string,
+): boolean {
+  if (typeof value === "string") {
+    if (nodeType === "text" && (key === "text" || key === "output"))
+      return false;
+    return /^blob:/i.test(value);
+  }
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value as Record<string, unknown>).some(
+    ([childKey, entry]) => hasTransientBlob(entry, nodeType, childKey),
+  );
+}
+
+function motionWebHasBlob(node: CanvasNode): boolean {
+  const web = node.data.motion?.web;
+  return Boolean(
+    web &&
+      [web.html, web.css, web.script].some(
+        (value) => typeof value === "string" && /blob:/i.test(value),
+      ),
+  );
+}
+
+function documentHasTransientBlob(document: CanvasDocument): boolean {
+  if (
+    [...document.nodes, ...(document.hiddenNodes ?? [])].some(
+      (node) => hasTransientBlob(node, node.type) || motionWebHasBlob(node),
+    )
+  )
+    return true;
+  for (const [key, value] of Object.entries(document)) {
+    if (key === "nodes" || key === "hiddenNodes") continue;
+    if (hasTransientBlob(value)) return true;
+  }
+  return false;
+}
+
 function textResources(document: CanvasDocument) {
   return [...document.nodes, ...(document.hiddenNodes ?? [])].flatMap(
     (node) => {
@@ -303,9 +345,9 @@ export async function buildCanvasArchive(
     }
   }
 
-  const canvasJson = `${JSON.stringify(copy, null, 2)}\n`;
-  if (/:\s*"blob:/i.test(canvasJson))
+  if (documentHasTransientBlob(copy))
     throw new Error(tNow("errors.archive.transientMedia"));
+  const canvasJson = `${JSON.stringify(copy, null, 2)}\n`;
 
   const manifest = {
     magic: CANVAS_ARCHIVE_MAGIC,
@@ -494,28 +536,46 @@ export async function readCanvasArchive(
   const restoredUrls = new Map<string, string>();
   // Keyed by the inline data URL the document ends up holding.
   const provenance = new Map<string, ArchiveProvenance>();
-  const visit = (value: unknown, nodeType: CanvasNode["type"]): void => {
+  const restoreMedia = (entry: string): string => {
+    const bytes = files.get(entry);
+    if (!bytes)
+      throw new Error(tNow("errors.archive.missingMedia", { entry }));
+    const type = mimeTypes.get(entry) || "application/octet-stream";
+    const url = `data:${type};base64,${base64(bytes)}`;
+    restored.add(entry);
+    restoredUrls.set(entry, url);
+    const known = provenances.get(entry);
+    if (known) provenance.set(url, known);
+    return url;
+  };
+  const visit = (
+    value: unknown,
+    nodeType: CanvasNode["type"],
+    textBody?: string,
+  ): void => {
     if (!value || typeof value !== "object") return;
     const record = value as Record<string, unknown>;
     for (const [key, entry] of Object.entries(record)) {
       if (typeof entry === "object") {
-        visit(entry, nodeType);
+        visit(entry, nodeType, textBody);
+        continue;
+      }
+      if (nodeType === "text" && key === "output" && typeof entry === "string") {
+        // Older archives exported a media-shaped text body as an asset and
+        // rewrote this field to the archive path. Restore that asset for
+        // accounting, then keep the authoritative text body as the evidence.
+        const recovered =
+          !/^(data|blob):/i.test(entry) && mimeTypes.has(entry)
+            ? restoreMedia(entry)
+            : entry;
+        record[key] = textBody ?? recovered;
         continue;
       }
       if (!isMediaField(key, nodeType) || typeof entry !== "string") continue;
       if (/^data:/i.test(entry)) continue;
       if (/^blob:/i.test(entry))
         throw new Error(tNow("errors.archive.transientReference"));
-      const bytes = files.get(entry);
-      if (!bytes)
-        throw new Error(tNow("errors.archive.missingMedia", { entry }));
-      const type = mimeTypes.get(entry) || "application/octet-stream";
-      const url = `data:${type};base64,${base64(bytes)}`;
-      record[key] = url;
-      restored.add(entry);
-      restoredUrls.set(entry, url);
-      const known = provenances.get(entry);
-      if (known) provenance.set(url, known);
+      record[key] = restoreMedia(entry);
     }
   };
   const bundledViews = textResources(document).filter(
@@ -523,7 +583,7 @@ export async function readCanvasArchive(
       view.src?.startsWith(`${CANVAS_ASSET_DIRECTORY}/`) && files.has(view.src),
   );
   for (const node of [...document.nodes, ...(document.hiddenNodes ?? [])])
-    visit(node, node.type);
+    visit(node, node.type, node.type === "text" ? node.data.text : undefined);
   if (restoredUrls.size > 0) {
     const rewriteRestored = (s: string) => {
       let cur = s;

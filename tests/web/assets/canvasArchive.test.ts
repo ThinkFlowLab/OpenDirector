@@ -363,6 +363,71 @@ test("generated text nodes round-trip multiline bodies without treating generati
   });
 });
 
+test("old archives with media-shaped generated text restore evidence to the text body", async () => {
+  const body = "data:text/plain;base64,SGVsbG8=";
+  const assetPath = "assets/台词.txt";
+  const bytes = new TextEncoder().encode("Hello");
+  const provenance = {
+    source: "generated" as const,
+    jobId: "6f1d1f3e-0000-4000-8000-000000000000",
+    inputFingerprint: "a".repeat(64),
+  };
+  const document = createDocument("旧归档生成文本");
+  const node = createNode(
+    "text",
+    { x: 0, y: 0 },
+    {
+      title: "台词",
+      text: body,
+      mediaRole: "generation",
+      generationProvenance: provenance,
+      generationEvidence: {
+        output: assetPath,
+        references: { "ref-1": "sha256:source" },
+      },
+    },
+  );
+  document.nodes = [node];
+  const manifest = {
+    magic: "opendirector-canvas",
+    formatVersion: 2,
+    name: document.title,
+    exportedAt: "2026-11-02T01:30:18.000Z",
+    document: "canvas.json",
+    assets: [
+      {
+        path: assetPath,
+        mimeType: "text/plain",
+        byteSize: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        provenance,
+      },
+    ],
+  };
+  const archive = await createZip([
+    {
+      path: "manifest.json",
+      data: new TextEncoder().encode(JSON.stringify(manifest)),
+      compress: true,
+    },
+    {
+      path: "canvas.json",
+      data: new TextEncoder().encode(JSON.stringify(document)),
+      compress: true,
+    },
+    { path: assetPath, data: bytes },
+  ]);
+  const contents = await readCanvasArchive(archive);
+  assert.equal(contents.assets, 1);
+  const restored = contents.document.nodes[0]!;
+  assert.equal(restored.data.text, body);
+  assert.equal(restored.data.generationEvidence?.output, body);
+  assert.deepEqual(restored.data.generationEvidence?.references, {
+    "ref-1": "sha256:source",
+  });
+  assert.deepEqual(contents.provenance.get(body), provenance);
+});
+
 test("media-shaped generated text stays literal on export and import, including hidden text nodes", async () => {
   const visibleBody = "data:text/plain;base64,SGVsbG8=\n保留为正文";
   const hiddenBody = "opendirector-asset://project/asset\n不读取";
@@ -408,6 +473,51 @@ test("media-shaped generated text stays literal on export and import, including 
   assert.equal(
     restored.document.hiddenNodes![0]!.data.generationEvidence?.output,
     hiddenBody,
+  );
+});
+
+test("generated and manual text bodies starting with blob: stay literal on export and import", async () => {
+  const generatedBody = "blob:https://example.com/generated\n正文";
+  const manualBody = "blob:http://127.0.0.1:8000/manual";
+  const document = createDocument("blob 正文");
+  document.nodes = [
+    createNode(
+      "text",
+      { x: 0, y: 0 },
+      {
+        title: "生成文本",
+        text: generatedBody,
+        mediaRole: "generation",
+        generationEvidence: { output: generatedBody, references: {} },
+      },
+    ),
+    createNode("text", { x: 320, y: 0 }, { title: "手动文本", text: manualBody }),
+  ];
+  const archive = await buildCanvasArchive(document, {
+    read: async (src) => {
+      assert.fail(`blob-shaped text body was read as media: ${src}`);
+    },
+  });
+  assert.deepEqual(archive.assets, []);
+  const restored = await readCanvasArchive(archive.blob);
+  assert.equal(restored.assets, 0);
+  assert.equal(restored.document.nodes[0]!.data.text, generatedBody);
+  assert.equal(
+    restored.document.nodes[0]!.data.generationEvidence?.output,
+    generatedBody,
+  );
+  assert.equal(restored.document.nodes[1]!.data.text, manualBody);
+});
+
+test("unresolved blob references in motion web still reject export", async () => {
+  const document = createDocument("motion blob");
+  const motion = createNode("motion", { x: 0, y: 0 });
+  motion.data.motion!.web!.html =
+    '<img src="blob:https://example.com/unresolved">';
+  document.nodes = [motion];
+  await assert.rejects(
+    buildCanvasArchive(document),
+    /临时地址|transient/i,
   );
 });
 
