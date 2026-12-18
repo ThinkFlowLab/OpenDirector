@@ -120,6 +120,10 @@ class ModelConfigs:
                     raise ValueError()
                 if 'capabilityAutoCheck' in item and type(item['capabilityAutoCheck']) is not bool:
                     raise ValueError()
+                if 'presetId' in item and not (
+                        item['presetId'] is None
+                        or isinstance(item['presetId'], str) and len(item['presetId']) <= 64):
+                    raise ValueError()
                 identifier(item["id"])
                 if 'storage' in item:
                     storage_settings(item['storage'])
@@ -235,8 +239,9 @@ class ModelConfigs:
             if auto_check is not None:
                 item['capabilityAutoCheck'] = auto_check
             item['inputModalities'] = agent_input_modalities(kind, input_modalities if input_modalities is not None else (existing or {}).get('inputModalities'))
-            item['videoAdapter'] = video_adapter if video_adapter is not None else (existing or {}).get('videoAdapter', 'auto')
-            raw = video_capabilities if capabilities_supplied or video_capabilities is not None else (existing or {}).get('videoCapabilities')
+            protocol_changed = existing is not None and existing.get('protocol') != connection['protocol']
+            item['videoAdapter'] = video_adapter if video_adapter is not None else ('auto' if protocol_changed else (existing or {}).get('videoAdapter', 'auto'))
+            raw = video_capabilities if capabilities_supplied or video_capabilities is not None else (None if protocol_changed else (existing or {}).get('videoCapabilities'))
             if existing and 'storage' in existing:
                 item['storage'] = existing['storage']
             caps = _deployment_capabilities(existing, item, raw)
@@ -416,10 +421,12 @@ class ModelConfigs:
                 if storage_values is not None:
                     item['storage'] = dict(storage_values)
                 options = model_options.get(field['modelId'], {})
-                item['videoAdapter'] = options.get('videoAdapter') or video_adapter or (old or {}).get('videoAdapter', 'auto')
+                protocol_changed = old is not None and old.get('protocol') != connection['protocol']
+                item['videoAdapter'] = options.get('videoAdapter') or video_adapter or ('auto' if protocol_changed else (old or {}).get('videoAdapter', 'auto'))
                 modalities = options.get('inputModalities', input_modalities if input_modalities is not None else (old or {}).get('inputModalities'))
                 item['inputModalities'] = agent_input_modalities(kind, modalities)
-                caps = options.get('videoCapabilities', video_capabilities if capabilities_supplied or video_capabilities is not None else (old or {}).get('videoCapabilities'))
+                inherited_caps = None if protocol_changed else (old or {}).get('videoCapabilities')
+                caps = options.get('videoCapabilities', video_capabilities if capabilities_supplied or video_capabilities is not None else inherited_caps)
                 caps = _deployment_capabilities(old, item, caps)
                 item['videoCapabilities'] = check_video_config(kind, connection['protocol'], item['videoAdapter'], caps, item['modelId'])
                 _validate_model(item)
