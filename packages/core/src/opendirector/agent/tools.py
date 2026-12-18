@@ -1285,18 +1285,12 @@ class AgentTools:
                 err._invalid_tool_input = True
                 raise
             snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
+            canvas = CreationCanvas(self.projects)
+            models = await asyncio.to_thread(canvas.model_catalog, self.availability, native_runtime)
             projected = await asyncio.to_thread(
-                CreationCanvas(self.projects).project_view, snapshot, view=view, item_ids=item_ids, availability=self.availability
-            )
+                canvas.project_view, snapshot, view=view, item_ids=item_ids, model_entries=models)
             project_value = projected.model_dump(mode='json') if hasattr(projected, 'model_dump') else to_jsonable_python(projected)
-            harness_sources = self.configs.harness_sources(runtime=native_runtime or 'default')
-            if harness_sources:
-                from opendirector.agent.harness_generation import observed_generation_environment
-
-                environment = await observed_generation_environment(native_runtime)
-                harness_sources = self.configs.harness_sources(
-                    runtime=native_runtime, environment=environment)
-            return {'project': project_value, 'models': [*self.availability.catalog(), *harness_sources], 'commands': list(COMMANDS),
+            return {'project': project_value, 'models': models, 'commands': list(COMMANDS),
                 'commandMetadata': {kind: {'description': model.__doc__} for kind, model in COMMANDS.items()}}
         if name in {'local_models', 'local_model_control'}:
             engines = self.generation.local_engines if self.generation is not None else None

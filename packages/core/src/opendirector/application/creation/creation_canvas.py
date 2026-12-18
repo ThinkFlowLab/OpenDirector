@@ -1056,6 +1056,21 @@ class CreationCanvas:
                 targetSpecId=spec.id, state=state))
         return edges
 
+    @staticmethod
+    def _harness_environment(runtime):
+        try:
+            return gateway().harness_generation_environment(runtime)
+        except ProjectError:
+            return {}
+
+    def model_catalog(self, availability, active_harness):
+        configs = gateway().models(self.projects.local.repository)
+        models = availability.catalog() if availability is not None else configs.list()
+        if active_harness and configs.harness_sources(runtime=active_harness):
+            environment = self._harness_environment(active_harness)
+            models.extend(configs.harness_sources(runtime=active_harness, environment=environment))
+        return models
+
     def projection(self, project_id, snapshot=None, *, active_harness=None):
         from opendirector.application.creation.creation_generation import CreationGeneration
 
@@ -1068,13 +1083,7 @@ class CreationCanvas:
         models = gateway().models(self.projects.local.repository)
         public_models = {}
 
-        @cache
-        def read_environment(runtime):
-            try:
-                return gateway().harness_generation_environment(runtime)
-            except ProjectError:
-                return {}
-
+        read_environment = cache(self._harness_environment)
         presentation = snapshot.model_dump(mode='json')
         for item in snapshot.canvasItems:
             spec, model, references, available = None, None, (), False
@@ -1121,7 +1130,7 @@ class CreationCanvas:
         return dict(snapshot=snapshot, visibleItemIds=[i.id for i in snapshot.canvasItems if i.id in visible],
                     hiddenItemIds=[i.id for i in snapshot.canvasItems if i.id not in visible], edges=edges, capabilities=capabilities)
 
-    def project_view(self, snapshot: ProjectSnapshot, *, view: str = 'full', item_ids: tuple[UUID, ...] = (), availability=None):
+    def project_view(self, snapshot: ProjectSnapshot, *, view: str = 'full', item_ids: tuple[UUID, ...] = (), model_entries=None):
         snapshot = live_snapshot(self.projects, snapshot)
         if view == 'full' and not item_ids:
             return snapshot
@@ -1232,10 +1241,8 @@ class CreationCanvas:
                 'editorId': str(item.binding.objectRef.id) if item.binding.role == 'editor' else None,
                 'status': status_job.status if status_job else 'idle',
             })
-        model_entries = (
-            availability.catalog() if availability is not None
-            else gateway().models(self.projects.local.repository).list()
-        )
+        if model_entries is None:
+            model_entries = gateway().models(self.projects.local.repository).list()
         result = {
             'view': 'summary',
             'project': snapshot.project.model_dump(mode='json'),
@@ -1318,7 +1325,8 @@ class CreationCanvas:
         history = CreationHistory(self.projects)
         if query.type == 'project.get':
             resolved_availability = availability or getattr(generation, 'availability', None)
-            return self.project_view(snapshot, view=query.view, item_ids=query.itemIds, availability=resolved_availability)
+            models = self.model_catalog(resolved_availability, active_harness) if query.view == 'summary' else None
+            return self.project_view(snapshot, view=query.view, item_ids=query.itemIds, model_entries=models)
         if query.type == 'generation.precheck':
             return self.generation_precheck(snapshot, query.specIds, generation=generation, active_harness=active_harness)
         if query.type == 'generationSpec.versions':

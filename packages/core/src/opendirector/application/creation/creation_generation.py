@@ -54,6 +54,9 @@ from opendirector.media.filenames import with_extension
 
 _INPUTS = ContextVar('creation_generation_inputs', default=None)
 _HARNESS_REVERIFY = 'Harness 环境已变化，请在设置中重新验证。'
+_HARNESS_EXPIRED = GenerationFailure(category='input', stage='submit',
+    providerCode='harness_settings_changed', providerStatus='failed', message=_HARNESS_REVERIFY,
+    suggestion='请在设置中重新验证 Harness，然后发起新的生成。')
 # Connection facts a job freezes for a helper model; credentials stay in the model settings.
 SNAPSHOT_KEYS = ('kind', 'modelId', 'url', 'protocol', 'connectionType')
 
@@ -177,9 +180,7 @@ class CreationGeneration(GenerationRuntime):
                 raise ProjectError(_HARNESS_REVERIFY, 409)
         except ProjectError as error:
             await self._check_harness_cancellation(task)
-            raise GenerationError(GenerationFailure(category='input', stage='submit',
-                providerCode='harness_settings_changed', providerStatus='failed', message=_HARNESS_REVERIFY,
-                suggestion='请在设置中重新验证 Harness，然后发起新的生成。'), 409) from error
+            raise GenerationError(_HARNESS_EXPIRED, 409) from error
         await self._check_harness_cancellation(task)
         return observed
 
@@ -1320,7 +1321,11 @@ class CreationGeneration(GenerationRuntime):
                     # Keep the accepted adapter and download policy without current credentials.
                     config = {**job.inputSnapshot.model.model_dump(mode='json'), 'apiKey': '', 'authMode': 'none'}
                 else:
-                    task.update(status='interrupted', recovery='review', resumeAllowed=False)
+                    if mode == 'submit' and task['protocol'] == HARNESS_PROTOCOL:
+                        task.update(status='failed', phase='submit', recovery='retry', resumeAllowed=False,
+                                    errorDetails=_HARNESS_EXPIRED.model_dump(mode='json'))
+                    else:
+                        task.update(status='interrupted', recovery='review', resumeAllowed=False)
                     await asyncio.to_thread(self.checkpoint, project_id, task, pinned)
                     return job
         if config is not None:

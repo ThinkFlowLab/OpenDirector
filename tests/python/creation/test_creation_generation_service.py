@@ -264,6 +264,36 @@ def test_canvas_projection_observes_active_harness_verification(project, monkeyp
 
 
 @pytest.mark.anyio
+async def test_assistant_summary_shares_the_active_model_catalog(project, monkeypatch, tmp_path):
+    from opendirector.agent import harness_generation
+    from opendirector.agent.context import RunContext
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    store, pid, session = project
+    configs, _ = verified_harness_request(project, 'image')
+    standard = configs.save('agent', 'http://models.test/v1', 'ordinary-text', '', auth_mode='none')
+    runner = CreationGeneration(store, configs)
+    run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session, directory=tmp_path,
+                     config=None, messages=[], selected_skills=[])
+    gateway = ToolGateway(AgentTools(store, runner, configs), run)
+    try:
+        read = await gateway.call('catalog', 'read_project', {'view': 'summary'})
+        query = await gateway.call('summary', 'query', {'type': 'project.get', 'view': 'summary'})
+        models = read.value['project']['models']
+        assert [m['id'] for m in models] == [m['id'] for m in read.value['models']] == [
+            standard['id'], configs.harness_sources()[0]['id']]
+        assert models == query.value['models']
+    finally:
+        await gateway.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('kind', ['image', 'text'])
 @pytest.mark.parametrize('runtime', ['claude', 'default'])
 async def test_assistant_cannot_submit_a_node_outside_its_harness_catalog(project, monkeypatch, tmp_path, kind, runtime):
@@ -503,6 +533,40 @@ async def test_peer_cancel_during_harness_probe_prevents_dispatch(project, monke
     finally:
         release.set()
         await peer.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('kind', ['text', 'image'])
+async def test_disabled_harness_at_startup_explains_how_to_retry(project, monkeypatch, kind):
+    from opendirector.agent import harness_generation
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail('A disabled capability cannot submit a queued job')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', unexpected)
+    store, pid, session = project
+    configs, submit = verified_harness_request(project, kind)
+    runner = CreationGeneration(store, configs)
+    try:
+        receipt = await asyncio.to_thread(runner.prepare, submit, session=session)
+        assert receipt.status == 'accepted'
+    finally:
+        await runner.close()
+    configs.save_harness_capabilities('codex', [])
+    reopened = CreationProjects(LocalProjects(store.local.repository))
+    runner = CreationGeneration(reopened, ModelConfigs(reopened.local.repository))
+    try:
+        await runner.start()
+        job, = reopened.snapshot(pid).jobs
+        assert job.status == 'failed' and job.recovery == 'retry' and not job.resumeAllowed
+        assert job.errorDetails.providerCode == 'harness_settings_changed'
+        assert '重新验证' in job.errorDetails.suggestion and not job.asset
+    finally:
         await runner.close()
 
 
