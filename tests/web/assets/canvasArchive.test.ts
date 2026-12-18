@@ -545,6 +545,157 @@ test("new archives keep edited text separate from original generation evidence",
   assert.equal(second.data.generationEvidence?.output, originalUrl);
 });
 
+test("archive manifest marks literal text evidence for hidden text nodes", async () => {
+  const document = createDocument("隐藏文本标记");
+  document.hiddenNodes = [
+    createNode(
+      "text",
+      { x: 0, y: 0 },
+      {
+        title: "隐藏文本",
+        text: "正文",
+        mediaRole: "generation",
+        generationEvidence: { output: "正文", references: {} },
+      },
+    ),
+  ];
+  const archive = await buildCanvasArchive(document);
+  const files = await readZip(archive.blob);
+  const manifest = JSON.parse(
+    new TextDecoder().decode(files.get("manifest.json")),
+  );
+  assert.equal(manifest.textEvidence, "literal");
+});
+
+test("marked archives keep text evidence equal to a real media archive path literal", async () => {
+  const editedBody = "编辑后的正文";
+  const assetPath = "assets/图片.png";
+  const imageData = "data:image/png;base64,aGVsbG8=";
+  const read = async (src: string) =>
+    new Blob(
+      [Uint8Array.from(atob(src.split(",")[1]!), (c) => c.charCodeAt(0))],
+      { type: "image/png" },
+    );
+  const document = createDocument("同名素材");
+  document.nodes = [
+    createNode(
+      "text",
+      { x: 0, y: 0 },
+      {
+        title: "台词",
+        text: editedBody,
+        mediaRole: "generation",
+        generationEvidence: {
+          output: assetPath,
+          references: { output: "sha256:source" },
+        },
+      },
+    ),
+    createNode(
+      "image",
+      { x: 320, y: 0 },
+      { title: "图片.png", src: imageData, mimeType: "image/png" },
+    ),
+  ];
+  const archive = await buildCanvasArchive(document, { read });
+  const files = await readZip(archive.blob);
+  const manifest = JSON.parse(
+    new TextDecoder().decode(files.get("manifest.json")),
+  );
+  assert.equal(manifest.textEvidence, "literal");
+  assert.deepEqual(archive.assets, [assetPath]);
+
+  const restored = await readCanvasArchive(archive.blob);
+  assert.equal(restored.assets, 1);
+  assert.equal(restored.document.nodes[0]!.data.text, editedBody);
+  assert.equal(
+    restored.document.nodes[0]!.data.generationEvidence?.output,
+    assetPath,
+  );
+  assert.deepEqual(restored.document.nodes[0]!.data.generationEvidence?.references, {
+    output: "sha256:source",
+  });
+  assert.equal(restored.document.nodes[1]!.data.src, imageData);
+
+  const reexported = await buildCanvasArchive(restored.document, { read });
+  const reread = await readCanvasArchive(reexported.blob);
+  assert.equal(reread.assets, 1);
+  assert.equal(reread.document.nodes[0]!.data.text, editedBody);
+  assert.equal(
+    reread.document.nodes[0]!.data.generationEvidence?.output,
+    assetPath,
+  );
+  assert.equal(reread.document.nodes[1]!.data.src, imageData);
+});
+
+test("legacy unmarked archives still migrate colliding text evidence paths", async () => {
+  const editedBody = "编辑后的正文";
+  const assetPath = "assets/图片.png";
+  const imageData = "data:image/png;base64,aGVsbG8=";
+  const bytes = new TextEncoder().encode("hello");
+  const document = createDocument("旧合同名素材");
+  document.nodes = [
+    createNode(
+      "text",
+      { x: 0, y: 0 },
+      {
+        title: "台词",
+        text: editedBody,
+        mediaRole: "generation",
+        generationEvidence: {
+          output: assetPath,
+          references: { output: "sha256:source" },
+        },
+      },
+    ),
+    createNode(
+      "image",
+      { x: 320, y: 0 },
+      { title: "图片.png", src: assetPath, mimeType: "image/png" },
+    ),
+  ];
+  const manifest = {
+    magic: "opendirector-canvas",
+    formatVersion: 3,
+    requiredCapabilities: ["timeline.text.v1"],
+    name: document.title,
+    exportedAt: "2026-11-02T01:30:18.000Z",
+    document: "canvas.json",
+    assets: [
+      {
+        path: assetPath,
+        mimeType: "image/png",
+        byteSize: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      },
+    ],
+  };
+  const archive = await createZip([
+    {
+      path: "manifest.json",
+      data: new TextEncoder().encode(JSON.stringify(manifest)),
+      compress: true,
+    },
+    {
+      path: "canvas.json",
+      data: new TextEncoder().encode(JSON.stringify(document)),
+      compress: true,
+    },
+    { path: assetPath, data: bytes },
+  ]);
+  const restored = await readCanvasArchive(archive);
+  assert.equal(restored.assets, 1);
+  assert.equal(restored.document.nodes[0]!.data.text, editedBody);
+  assert.equal(
+    restored.document.nodes[0]!.data.generationEvidence?.output,
+    imageData,
+  );
+  assert.deepEqual(restored.document.nodes[0]!.data.generationEvidence?.references, {
+    output: "sha256:source",
+  });
+  assert.equal(restored.document.nodes[1]!.data.src, imageData);
+});
+
 test("old archives with edited text recover original generation evidence without overwriting text", async () => {
   const original = "Original generated";
   const originalUrl = `data:text/plain;base64,${Buffer.from(original).toString("base64")}`;

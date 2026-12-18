@@ -24,12 +24,9 @@ export const CANVAS_DOCUMENT_ENTRY = "canvas.json";
 export const CANVAS_ASSET_DIRECTORY = "assets";
 
 const UNSAFE_FILE_NAME = /[\\/:*?"<>|\u0000-\u001f\u007f]/g;
-/** Field names that hold media: node sources, palettes and adopted outputs.
- * Text nodes record their generated body text in `generationEvidence.output`,
- * so archive traversal excludes that field for text nodes. */
+/** Field names that hold media: node sources, palettes and adopted outputs. */
 export const MEDIA_FIELDS = new Set(["src", "sourceImageUri", "output"]);
 
-/** Whether `key` holds a media reference for a node of `nodeType`. */
 function isMediaField(
   key: string,
   nodeType?: CanvasNode["type"],
@@ -37,8 +34,6 @@ function isMediaField(
   return MEDIA_FIELDS.has(key) && !(key === "output" && nodeType === "text");
 }
 
-/** True when a value still holds a live object URL after media extraction.
- * Only the text node's own body and generation evidence output are literal. */
 function hasTransientBlob(
   value: unknown,
   path = "",
@@ -100,6 +95,12 @@ function hasText(document: CanvasDocument): boolean {
   return [...document.nodes, ...(document.hiddenNodes ?? [])].some(
     (node) =>
       node.data.timeline && timelineHasTextResources(node.data.timeline),
+  );
+}
+
+function hasTextNodes(document: CanvasDocument): boolean {
+  return [...document.nodes, ...(document.hiddenNodes ?? [])].some(
+    (node) => node.type === "text",
   );
 }
 
@@ -348,6 +349,7 @@ export async function buildCanvasArchive(
     ...(hasText(copy)
       ? { requiredCapabilities: [TIMELINE_TEXT_CAPABILITY] }
       : {}),
+    ...(hasTextNodes(copy) ? { textEvidence: "literal" } : {}),
     name: document.title,
     exportedAt: (options.now ?? new Date()).toISOString(),
     document: CANVAS_DOCUMENT_ENTRY,
@@ -393,6 +395,7 @@ interface ArchiveManifest {
   formatVersion?: unknown;
   document?: unknown;
   requiredCapabilities?: unknown;
+  textEvidence?: unknown;
   assets?: {
     path?: unknown;
     mimeType?: unknown;
@@ -482,6 +485,9 @@ export async function readCanvasArchive(
     (version === 3 && !capabilities.includes(TIMELINE_TEXT_CAPABILITY))
   )
     throw new Error(tNow("errors.timeline.capabilityUnsupported"));
+  const legacyTextEvidence = manifest.textEvidence === undefined;
+  if (!legacyTextEvidence && manifest.textEvidence !== "literal")
+    throw new Error(tNow("errors.archive.manifestInvalid"));
   const documentPath =
     typeof manifest.document === "string" && manifest.document
       ? manifest.document
@@ -566,11 +572,8 @@ export async function readCanvasArchive(
       const evidence = node.data.generationEvidence;
       if (evidence && typeof evidence.output === "string") {
         const output = evidence.output;
-        // Older archives exported a media-shaped text body as an asset and
-        // rewrote generationEvidence.output to the archive path. Only migrate
-        // that path back to its original generated content; an edited text
-        // body must never replace the recorded generation evidence.
         if (
+          legacyTextEvidence &&
           output !== body &&
           !/^(data|blob):/i.test(output) &&
           mimeTypes.has(output)
