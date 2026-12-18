@@ -1069,7 +1069,11 @@ class CreationGeneration(GenerationRuntime):
             lock, marker, fresh = reservation
             try:
                 if not fresh:
-                    await retry_storage_lock(self._record_dispatch_failure, project_id, job_id)
+                    try:
+                        await retry_storage_lock(self._record_dispatch_failure, project_id, job_id)
+                    except Exception as error:
+                        logger.warning('generation.dispatch_reconciliation_deferred project_id=%s job_id=%s error_type=%s',
+                                       project_id, job_id, type(error).__name__)
                     return
                 await self.recover(project_id, job_id, queued_only=True)
                 worker = self.jobs.get(job_id)

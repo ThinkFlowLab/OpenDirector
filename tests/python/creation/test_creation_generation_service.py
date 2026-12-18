@@ -4,6 +4,7 @@ from io import BytesIO
 from threading import Event
 from uuid import UUID, uuid4
 
+import anyio
 import pytest
 from PIL import Image
 
@@ -371,6 +372,84 @@ async def test_failed_dispatch_cannot_submit_from_a_new_runner(project, monkeypa
         assert [task['id'] for task in peer_provider.calls] == [str(job_id)]
     finally:
         await peer.close()
+
+
+@pytest.mark.anyio
+async def test_abandoned_dispatch_checkpoint_failure_does_not_block_api_startup(project, monkeypatch, caplog):
+    from httpx import ASGITransport, AsyncClient
+    from opendirector_api.main import create_app
+
+    store, pid, session = project
+    provider = Provider()
+    provider.finish.set()
+    runner, config = runtime(project, provider)
+
+    def submission(project):
+        target, spec = configure(project, config)
+        return parse_command(dict(commandId=uuid4(), projectId=project[1], type='generation.submit',
+            expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
+            payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
+
+    command = submission(project)
+
+    async def interrupted_dispatch(*args, **kwargs):
+        raise TimeoutError('first dispatch failed before launch')
+
+    commit = CreationProjects.commit
+    broken_job = None
+
+    def unavailable_checkpoint(self, command, *args, **kwargs):
+        if command.type == 'job.checkpoint' and command.projectId == pid and (
+                broken_job is None or command.payload.job.id == broken_job):
+            raise OSError('catalog unavailable during abandoned dispatch checkpoint')
+        return commit(self, command, *args, **kwargs)
+
+    monkeypatch.setattr(runner, 'recover', interrupted_dispatch)
+    with monkeypatch.context() as patches:
+        patches.setattr(CreationProjects, 'commit', unavailable_checkpoint)
+        try:
+            receipt = await runner.execute(command, session=session)
+            assert receipt.status == 'accepted'
+            broken_job, = receipt.jobIds
+            marker = runner._dispatch_path(pid, broken_job, 'dispatch-pending')
+            marker_bytes = marker.read_bytes()
+            assert runner.get_job(pid, broken_job).status == 'queued'
+            assert not provider.calls
+        finally:
+            await runner.close()
+
+        healthy_id, healthy_session = uuid4(), str(uuid4())
+        assert send(store, healthy_id, 'project.create', name='Healthy').status == 'applied'
+        store.open(healthy_id, healthy_session)
+        healthy = submission((store, healthy_id, healthy_session))
+
+        fresh = create_app(LocalProjects(store.local.repository), generation_provider=provider)
+        async with fresh.router.lifespan_context(fresh):
+            async with AsyncClient(transport=ASGITransport(app=fresh), base_url='http://testserver',
+                                   headers={'X-OpenDirector-Request': '1',
+                                            'X-OpenDirector-Session': healthy_session}) as client:
+                assert (await client.get('/api/health')).json() == {'status': 'ok'}
+                result = await client.post(f'/api/creation/projects/{healthy_id}/commands',
+                                           json=healthy.model_dump(mode='json'))
+                assert result.status_code == 200, result.text
+                healthy_job, = result.json()['jobIds']
+                with anyio.fail_after(5):
+                    while not any(str(job.id) == healthy_job and job.status == 'succeeded'
+                                  for job in store.snapshot(healthy_id).jobs):
+                        await anyio.sleep(0.02)
+
+        assert [task['id'] for task in provider.calls] == [healthy_job]
+        assert runner.get_job(pid, broken_job).status == 'queued'
+        assert marker.read_bytes() == marker_bytes
+        assert any('generation.dispatch_reconciliation_deferred' in record.message
+                   and str(broken_job) in record.message and 'OSError' in record.message
+                   for record in caplog.records)
+
+    fresh = create_app(LocalProjects(store.local.repository), generation_provider=provider)
+    async with fresh.router.lifespan_context(fresh):
+        restored = runner.get_job(pid, broken_job)
+        assert restored.status == 'interrupted' and restored.resumeAllowed
+        assert [task['id'] for task in provider.calls] == [healthy_job]
 
 
 @pytest.mark.anyio
