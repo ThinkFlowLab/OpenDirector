@@ -17,6 +17,7 @@ import {
 import { errorMessage, json, request } from "../../backend/api.ts";
 import { classifyImportFile } from "../media-tools/editorMedia.ts";
 import { readImportBatch } from "./importBatch.ts";
+import { selectAssetOwner } from "./assetListOwner.ts";
 import type { Point } from "../providers/model.ts";
 import { findAssetItem, showExistingItem, showNewAssetItem } from "../canvas/canvasAssetPlacement.ts";
 import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
@@ -501,7 +502,10 @@ export function CreationAssetList({
       }
     }
   };
-  const open = async (row: Row) => {
+  const open = async (
+    row: Row,
+    owner: Row["owners"][number] | undefined,
+  ) => {
     if (actions.kind === "preview") {
       onClose();
       actions.onPreview(row.asset);
@@ -514,7 +518,11 @@ export function CreationAssetList({
     }
     const client = creationClient(projectId);
     await client.refresh();
-    const item = findAssetItem(client.snapshot, row.asset.id);
+    const item = findAssetItem(
+      client.snapshot,
+      row.asset.id,
+      owner?.itemId,
+    );
     if (row.owners.length && !item) {
       setAttempt((n) => n + 1);
       throw new Error(t("canvasNodes.assets.versionChanged"));
@@ -815,8 +823,7 @@ export function CreationAssetList({
                 </div>
               ))}
               {listing?.items.map((row) => {
-                const owner =
-                  row.owners.find((owner) => owner.visible) ?? row.owners[0];
+                const owner = selectAssetOwner(row.owners, query);
                 const name = owner?.title.trim() || row.asset.name;
                 return (
                   <div key={row.asset.id} className="cw-creation-asset-row">
@@ -847,7 +854,7 @@ export function CreationAssetList({
                       title={row.asset.name}
                       data-reference-asset={actions.kind === "chat" ? row.asset.id : undefined}
                       disabled={busy || (actions.kind === "chat" && (actions.referenceDisabled || row.asset.kind === "file"))}
-                      onClick={() => void perform(() => open(row))}
+                      onClick={() => void perform(() => open(row, owner))}
                       onMouseEnter={(event) =>
                         showPreview(event.currentTarget, {
                           id: row.asset.id,

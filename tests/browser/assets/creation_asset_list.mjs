@@ -729,6 +729,199 @@ try {
   await dialog
     .getByRole("button", { name: "关闭资产列表", exact: true })
     .click();
+  const duplicate = await page.evaluate(async (projectId) => {
+    const { creationClient, assetReference } =
+      await import("/src/backend/creationClient.ts");
+    const client = creationClient(projectId);
+    await client.refresh();
+    const original = client.snapshot.canvasItems.find(
+      (item) => item.title === "画布图片",
+    );
+    const asset = client.snapshot.assets.find(
+      (entry) => entry.id === original.binding.objectRef.assetId,
+    );
+    const copyId = crypto.randomUUID();
+    const receipt = await client.command("canvas.show", {
+      item: {
+        id: copyId,
+        projectId,
+        kind: "image",
+        title: "雨夜远景",
+        position: { x: 900, y: 300 },
+        width: 300,
+        height: 300,
+        binding: { role: "material", objectRef: assetReference(asset) },
+      },
+    });
+    if (receipt.status !== "applied") throw Error(JSON.stringify(receipt));
+    return {
+      originalId: original.id,
+      copyId,
+      assetId: asset.id,
+      assetName: asset.name,
+    };
+  }, projectId);
+  assert.equal(duplicate.assetName, "Original image.png");
+  await page
+    .locator(`.react-flow__node[data-id="${duplicate.copyId}"]`)
+    .waitFor();
+  const openAssetList = async () => {
+    await page.getByRole("button", { name: "资产列表", exact: true }).click();
+    await dialog.getByRole("checkbox").first().waitFor();
+  };
+  const assetName = () =>
+    dialog
+      .locator(".cw-creation-asset-row .cw-creation-asset-open > span:not(.cw-creation-asset-thumbnail)")
+      .first()
+      .textContent();
+  await openAssetList();
+  const duplicateSearch = dialog.getByRole("textbox", { name: "查找资产" });
+  await duplicateSearch.fill("雨夜远景");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".cw-creation-asset-row").length === 1,
+  );
+  assert.equal(await assetName(), "雨夜远景");
+  await dialog.locator(".cw-creation-asset-open").first().click();
+  await page
+    .locator(`.react-flow__node[data-id="${duplicate.copyId}"].selected`)
+    .waitFor();
+  assert.equal(
+    await page
+      .locator(`.react-flow__node[data-id="${duplicate.originalId}"].selected`)
+      .count(),
+    0,
+  );
+  await openAssetList();
+  await duplicateSearch.fill("远景");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".cw-creation-asset-row").length === 1,
+  );
+  assert.equal(await assetName(), "雨夜远景");
+  await dialog.locator(".cw-creation-asset-open").first().hover();
+  await page
+    .getByRole("tooltip", { name: "雨夜远景预览", exact: true })
+    .waitFor();
+  await dialog.locator(".cw-creation-asset-open").first().click();
+  await page
+    .locator(`.react-flow__node[data-id="${duplicate.copyId}"].selected`)
+    .waitFor();
+  await openAssetList();
+  await duplicateSearch.fill("画布图片");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".cw-creation-asset-row").length === 1,
+  );
+  assert.equal(await assetName(), "画布图片");
+  await dialog.locator(".cw-creation-asset-open").first().click();
+  await page
+    .locator(`.react-flow__node[data-id="${duplicate.originalId}"].selected`)
+    .waitFor();
+  await page.waitForFunction(
+    (id) =>
+      !document.querySelector(
+        `.react-flow__node[data-id="${id}"].selected`,
+      ),
+    duplicate.copyId,
+  );
+  await openAssetList();
+  await duplicateSearch.fill("Original image.png");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".cw-creation-asset-row").length === 1,
+  );
+  await dialog
+    .getByRole("checkbox", { name: "选择资产：画布图片", exact: true })
+    .waitFor();
+  assert.equal(await assetName(), "画布图片");
+  await duplicateSearch.fill("");
+  await dialog.getByRole("tab", { name: "图片 1", exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".cw-creation-asset-row").length === 1,
+  );
+  assert.equal(await dialog.getByRole("checkbox").count(), 1);
+  assert.equal(await assetName(), "画布图片");
+  await dialog
+    .getByRole("button", { name: "关闭资产列表", exact: true })
+    .click();
+  await page.evaluate(
+    async ({ projectId, copyId }) => {
+      const { creationClient, objectVersion } =
+        await import("/src/backend/creationClient.ts");
+      const client = creationClient(projectId);
+      await client.refresh();
+      const item = client.snapshot.canvasItems.find(
+        (candidate) => candidate.id === copyId,
+      );
+      await client.command("canvas.hide", { itemId: copyId }, [
+        objectVersion("canvas_item", item),
+      ]);
+    },
+    { projectId, copyId: duplicate.copyId },
+  );
+  await page.waitForFunction(
+    (id) => !document.querySelector(`.react-flow__node[data-id="${id}"]`),
+    duplicate.copyId,
+  );
+  const apiCounts = await page.evaluate(
+    async ({ projectId, query }) => {
+      const { request } = await import("/src/backend/api.ts");
+      const { creationPath } =
+        await import("/src/backend/creationClient.ts");
+      const count = async (visibility) => {
+        const page = await request(
+          `${creationPath(projectId)}/asset-list?text=${encodeURIComponent(query)}&visibility=${visibility}&offset=0&limit=200`,
+        );
+        return page.items.length;
+      };
+      return {
+        all: await count("all"),
+        visible: await count("visible"),
+        hidden: await count("hidden"),
+      };
+    },
+    { projectId, query: "雨夜远景" },
+  );
+  assert.deepEqual(apiCounts, { all: 1, visible: 1, hidden: 0 });
+  await openAssetList();
+  await duplicateSearch.fill("雨夜远景");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".cw-creation-asset-row").length === 1,
+  );
+  assert.equal(await assetName(), "画布图片");
+  const duplicateVisibility = dialog.getByRole("combobox", {
+    name: "资产显示状态",
+  });
+  await duplicateVisibility.selectOption("visible");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".cw-creation-asset-row").length === 1,
+  );
+  await duplicateVisibility.selectOption("hidden");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".cw-creation-asset-row").length === 0,
+  );
+  await duplicateVisibility.selectOption("all");
+  await page.waitForFunction(
+    () => document.querySelectorAll(".cw-creation-asset-row").length === 1,
+  );
+  const duplicateState = await page.evaluate(
+    async ({ projectId, originalId, copyId }) => {
+      const { request } = await import("/src/backend/api.ts");
+      const snapshot = await request(`/creation/projects/${projectId}`);
+      return snapshot.canvasItems
+        .filter((item) => item.id === originalId || item.id === copyId)
+        .map((item) => ({ id: item.id, visible: item.visible }));
+    },
+    {
+      projectId,
+      originalId: duplicate.originalId,
+      copyId: duplicate.copyId,
+    },
+  );
+  assert.deepEqual(duplicateState, [
+    { id: duplicate.originalId, visible: true },
+    { id: duplicate.copyId, visible: false },
+  ]);
+  await dialog
+    .getByRole("button", { name: "关闭资产列表", exact: true })
+    .click();
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -752,6 +945,8 @@ try {
       burstListReads: burstReads,
       burstSeconds,
       failedRefreshKeepsRows: true,
+      sharedAssetCopyOwner: true,
+      hiddenCopyFilterCounts: apiCounts,
       errors,
     }),
   );
