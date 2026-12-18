@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, json, request } from "./api.ts";
+import { creationClient } from "./creationClient.ts";
 import { useLocalModels } from "./localModels.ts";
 import { chatRuntimeStatus, type AgentRuntime, type RuntimeInfo } from "./chat.ts";
 import type {
@@ -198,6 +199,7 @@ export function useBackendModels(projectId: string) {
   } | null>(null);
   const [assistantRuntime, setAssistantRuntime] = useState<{ projectId: string; runtime: AgentRuntime } | null>(null);
   const reportAssistantRuntime = useCallback((id: string, runtime: AgentRuntime | null) => {
+    creationClient(id).activeHarness = runtime ?? "default";
     setAssistantRuntime(current => {
       if (!runtime) return current?.projectId === id ? null : current;
       return current?.projectId === id && current.runtime === runtime ? current : { projectId: id, runtime };

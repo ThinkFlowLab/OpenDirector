@@ -1055,7 +1055,7 @@ class CreationCanvas:
                 targetSpecId=spec.id, state=state))
         return edges
 
-    def projection(self, project_id, snapshot=None):
+    def projection(self, project_id, snapshot=None, *, active_harness=None):
         snapshot = self.projects.snapshot(project_id) if snapshot is None else snapshot
         snapshot = live_snapshot(self.projects, snapshot)
         check_asset = self._asset_checker(snapshot)
@@ -1073,7 +1073,8 @@ class CreationCanvas:
                 try:
                     key = (str(spec.modelConfigId), spec.kind)
                     if key not in public_models:
-                        config = models.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind)
+                        config = models.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind,
+                                                active_harness=active_harness)
                         public_models[key] = ModelConfigPublic.from_service(config, input_rules(config))
                     model = public_models[key]
                     spec, references = current_generation_inputs(snapshot, spec, model.inputRules, visible)
@@ -1278,13 +1279,13 @@ class CreationCanvas:
             result['scopedItemIds'] = [str(item_id) for item_id in item_ids]
         return result
 
-    def generation_precheck(self, snapshot: ProjectSnapshot, spec_ids: tuple[UUID, ...], *, generation=None) -> dict:
+    def generation_precheck(self, snapshot: ProjectSnapshot, spec_ids: tuple[UUID, ...], *, generation=None, active_harness=None) -> dict:
         if generation is None:
             from opendirector.application.creation.creation_generation import CreationGeneration
             generation = CreationGeneration(self.projects, gateway().models(self.projects.local.repository))
-        return generation.precheck(snapshot, spec_ids)
+        return generation.precheck(snapshot, spec_ids, active_harness=active_harness)
 
-    async def query(self, query: Query, *, generation=None, availability=None) -> JsonValue:
+    async def query(self, query: Query, *, generation=None, availability=None, active_harness=None) -> JsonValue:
         if query.type == 'canvas.status':
             return await self.wait_item_status(query.projectId, query.objectId, query.waitSeconds)
         if query.type == 'job.status':
@@ -1295,10 +1296,10 @@ class CreationCanvas:
             target = self.projects.local.state_dir / 'previews' / str(query.projectId)
             return await asyncio.to_thread(CreationAssets(self.projects).preview, query.projectId, query.objectId, target)
         return to_jsonable_python(await asyncio.to_thread(
-            self.query_snapshot, query, generation=generation, availability=availability,
+            self.query_snapshot, query, generation=generation, availability=availability, active_harness=active_harness,
         ))
 
-    def query_snapshot(self, query, *, generation=None, availability=None):
+    def query_snapshot(self, query, *, generation=None, availability=None, active_harness=None):
         from opendirector.application.creation.creation_history import CreationHistory
         snapshot = self.projects.snapshot(query.projectId)
         history = CreationHistory(self.projects)
@@ -1306,7 +1307,7 @@ class CreationCanvas:
             resolved_availability = availability or getattr(generation, 'availability', None)
             return self.project_view(snapshot, view=query.view, item_ids=query.itemIds, availability=resolved_availability)
         if query.type == 'generation.precheck':
-            return self.generation_precheck(snapshot, query.specIds, generation=generation)
+            return self.generation_precheck(snapshot, query.specIds, generation=generation, active_harness=active_harness)
         if query.type == 'generationSpec.versions':
             return history.versions(query.projectId, query.objectId)
         if query.type == 'canvas.versions':

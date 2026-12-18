@@ -655,7 +655,7 @@ class CreationGeneration(GenerationRuntime):
             raise ContractError.from_error(error, effective_spec.id) from error
         return config, public, effective_spec, resolved, stub, parameters, request_with_params
 
-    def precheck(self, snapshot: ProjectSnapshot, spec_ids: tuple) -> dict:
+    def precheck(self, snapshot: ProjectSnapshot, spec_ids: tuple, *, active_harness=None) -> dict:
         specs_by_id = {spec.id: spec for spec in snapshot.generationSpecs}
         for spec_id in spec_ids:
             if spec_id not in specs_by_id:
@@ -717,7 +717,9 @@ class CreationGeneration(GenerationRuntime):
                 issues.append({'code': 'invalid_input', 'message': '请选择生成模型。', 'objectId': str(spec.id)})
             else:
                 try:
-                    config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind, require_running=True)
+                    config = self.configs.resolve(
+                        str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind,
+                        require_running=True, active_harness=active_harness)
                     harness_model = self._prepare_harness_model(config, read_environment)
                     if harness_model is not None:
                         config = {**config, **harness_model}

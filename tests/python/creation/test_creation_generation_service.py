@@ -271,6 +271,8 @@ async def test_assistant_cannot_submit_a_node_outside_its_harness_catalog(projec
         project_read = await gateway.call('catalog', 'read_project', {})
         assert not project_read.error and project_read.value['models'] == []
         assert configs.harness_catalog(runtime=runtime)['models'] == []
+        checked = await gateway.call('check', 'query', {'type': 'generation.precheck', 'specIds': [str(spec.id)]})
+        assert not checked.error and not checked.value['allReady'] and checked.value['items'][0]['issues']
         arguments = submit.model_dump(mode='json', exclude={'commandId', 'projectId'})
         response = await gateway.call('submit', 'execute_command', arguments)
         assert response.error, response.value
@@ -286,7 +288,7 @@ async def test_assistant_cannot_submit_a_node_outside_its_harness_catalog(projec
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('change', ['none', 'account', 'model', 'inputs', 'disabled', 'reverifying', 'reenabled'])
+@pytest.mark.parametrize('change', ['none', 'account', 'switch_back', 'model', 'inputs', 'disabled', 'reverifying', 'reenabled'])
 async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(project, monkeypatch, change):
     from opendirector.agent import harness_generation
     from opendirector.application.creation import generation_runtime
@@ -303,6 +305,10 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
             assert store.snapshot(pid).jobs[0].phase == 'queued'
             if change == 'account':
                 observed['verificationFingerprint'] = 'b' * 64
+            elif change == 'switch_back':
+                for proof in ('b' * 64, HARNESS_PROOF):
+                    _, revision = configs.harness_for_verification('codex', 'agent', fingerprint=proof)
+                    configs.mark_harness_verified('codex', 'agent', revision, proof)
             elif change == 'model':
                 observed['harnessModelId'] = 'different-cli-model'
             elif change == 'inputs':

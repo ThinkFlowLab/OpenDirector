@@ -255,8 +255,10 @@ class ModelConfigs:
                 raise ProjectError('Harness 配置已变化，请重新验证。', 409, code='harness_settings_changed')
             if not connection or kind not in connection['capabilities']:
                 raise ProjectError('请先保存这项 Harness 能力。', 409, code='harness_save_first')
-            if not force and fingerprint is not None and connection['fingerprints'].get(kind) == fingerprint:
-                return None
+            if not force and fingerprint is not None:
+                if connection['fingerprints'].get(kind) == fingerprint:
+                    return None
+                force = kind in connection['fingerprints']
             if force:
                 connection['fingerprints'].pop(kind, None)
                 connection['imageInputs'] = [key for key in connection['imageInputs'] if key != kind]

@@ -1349,7 +1349,8 @@ class AgentTools:
                 from opendirector.application.creation.creation_generation import CreationGeneration
                 generation = CreationGeneration(self.projects, self.configs, availability=self.availability)
                 generation.voices = self.voices
-            result = await CreationCanvas(self.projects).query(query, generation=generation, availability=self.availability)
+            result = await CreationCanvas(self.projects).query(
+                query, generation=generation, availability=self.availability, active_harness=native_runtime or 'default')
             if query.type == 'asset.preview' and 'preview' in result:
                 target = directory(self._execution_work_dir(project_id, turn_id, execution_directory) / 'previews')
                 target.mkdir(parents=True, exist_ok=True)

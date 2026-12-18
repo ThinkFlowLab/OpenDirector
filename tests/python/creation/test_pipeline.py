@@ -578,8 +578,12 @@ async def test_cancelled_pipeline_does_not_submit_saved_generation_without_recei
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('entry', ['agent', 'canvas'])
 @pytest.mark.parametrize('runtime', ['claude', 'codex'])
-async def test_agent_pipeline_uses_the_initiating_harness(project, monkeypatch, runtime):
+async def test_pipeline_uses_the_initiating_harness(project, monkeypatch, entry, runtime):
+    import httpx
+    from fastapi import FastAPI
+    from opendirector_api.creation import creation_routes
     from opendirector.agent import harness_generation
     from opendirector.agent.tools import AgentTools
     from opendirector.integrations.providers import GeneratedArtifact
@@ -590,7 +594,10 @@ async def test_agent_pipeline_uses_the_initiating_harness(project, monkeypatch, 
     configs.save_harness_capabilities('codex', ['agent'])
     _, revision = configs.harness_for_verification('codex', 'agent')
     configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
-    node, _ = _make_text_node(project, configs.harness_sources()[0], 'A letter')
+    group = uuid4()
+    assert send(store, pid, 'canvas.show', session=session, item={
+        'id': str(group), 'projectId': str(pid), 'kind': 'group', 'title': 'Group'}).status == 'applied'
+    _make_text_node(project, configs.harness_sources()[0], 'A letter', parent_id=group)
     sent = []
 
     async def environment(name):
@@ -603,22 +610,32 @@ async def test_agent_pipeline_uses_the_initiating_harness(project, monkeypatch, 
 
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation, 'generate', generate)
-    try:
-        tools = AgentTools(store, generation, configs)
-        receipt = await tools.execute(pid, uuid4(), session, 'start', 'execute_command', {
-            'type': 'pipeline.start', 'payload': {'scope': {'kind': 'selection', 'itemIds': [str(node.id)]}},
-        }, [], None, runtime)
-        status = await _wait_pipeline(pipelines, pid, receipt['pipelineExecutionId'])
-        if runtime == 'codex':
-            assert status['status'] == 'succeeded' and sent == ['A letter']
+    tools = AgentTools(store, generation, configs)
+    app = FastAPI()
+    app.include_router(creation_routes(store, generation))
+
+    async def run(active, execution_id=None):
+        command = ({'type': 'pipeline.retry', 'payload': {'executionId': execution_id}} if execution_id else
+                   {'type': 'pipeline.start', 'payload': {'scope': {'kind': 'group', 'groupId': str(group)},
+                                                         'cachePolicy': 'force_all'}})
+        if entry == 'agent':
+            receipt = await tools.execute(pid, uuid4(), session, 'run', 'execute_command', command, [], None, active)
         else:
-            assert not sent and not store.snapshot(pid).jobs
-            assert status['status'] == 'failed'
-            retry = await tools.execute(pid, uuid4(), session, 'retry', 'execute_command', {
-                'type': 'pipeline.retry', 'payload': {'executionId': receipt['pipelineExecutionId']},
-            }, [], None, 'codex')
-            retried = await _wait_pipeline(pipelines, pid, retry['pipelineExecutionId'])
-            assert retried['status'] == 'succeeded' and sent == ['A letter']
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
+                response = await client.post(f'/api/creation/projects/{pid}/commands',
+                    headers={'X-OpenDirector-Session': session, 'X-OpenDirector-Harness': active},
+                    json={**command, 'commandId': str(uuid4()), 'projectId': str(pid)})
+                receipt = response.raise_for_status().json()
+        return await _wait_pipeline(pipelines, pid, receipt['pipelineExecutionId'])
+
+    try:
+        status = await run(runtime)
+        if runtime == 'claude':
+            assert status['status'] == 'failed' and not sent and not store.snapshot(pid).jobs
+            status = await run('claude', str(status['executionId']))
+            assert status['status'] == 'failed' and not sent and not store.snapshot(pid).jobs
+            status = await run('codex', str(status['executionId']))
+        assert status['status'] == 'succeeded' and sent == ['A letter']
     finally:
         await pipelines.close()
         await generation.close()

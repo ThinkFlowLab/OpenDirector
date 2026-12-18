@@ -2767,3 +2767,28 @@ test("same batch candidate slots keep independent replay identities without chan
   await assert.rejects(submit(2));
   assert.equal(ids[4], ids[2]);
 });
+
+test("canvas submissions and group retries use the current project Harness", async () => {
+  const previousFetch = globalThis.fetch;
+  const snapshot = empty();
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  const seen: (string | null)[] = [];
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).endsWith("/commands")) return Response.json({ snapshot, edges: [] });
+    seen.push(new Headers(init?.headers).get("X-OpenDirector-Harness"));
+    return Response.json({ ...JSON.parse(String(init?.body)), status: "accepted", jobIds: [], issues: [],
+      changed: [], eventCursor: snapshot.eventCursor });
+  };
+  try {
+    const groupId = crypto.randomUUID();
+    await client.command("pipeline.start", { scope: { kind: "group", groupId }, cachePolicy: "force_all" });
+    client.activeHarness = "claude";
+    await client.command("pipeline.retry", { executionId: crypto.randomUUID() });
+    client.activeHarness = "codex";
+    await client.command("generation.submit", { specId: crypto.randomUUID(), expectedSpecRevision: 1 });
+    assert.deepEqual(seen, ["default", "claude", "codex"]);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});

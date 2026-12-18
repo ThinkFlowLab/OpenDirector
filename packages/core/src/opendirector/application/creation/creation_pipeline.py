@@ -227,7 +227,7 @@ class PipelineExecutor:
                     'projectId': str(project_id),
                     'executionId': execution_id,
                     'scope': payload.scope.model_dump(mode='json'),
-                    'activeHarness': active_harness,
+                    'activeHarness': active_harness or 'default',
                     'cachePolicy': payload.cachePolicy,
                     'stopOnFailure': bool(payload.stopOnFailure),
                     'maxConcurrency': int(payload.maxConcurrency),
@@ -316,7 +316,7 @@ class PipelineExecutor:
                             raise ProjectError('仅失败、暂停或已取消的流水线可以重试。', 409, code='pipeline_invalid_state')
                         record['pauseRequested'] = False
                         record['cancelRequested'] = False
-                        record['activeHarness'] = active_harness
+                        record['activeHarness'] = active_harness or 'default'
                         record['issue'] = None
                         if payload is not None:
                             record['stopOnFailure'] = bool(payload.stopOnFailure)
