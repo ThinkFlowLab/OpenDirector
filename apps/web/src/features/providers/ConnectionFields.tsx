@@ -6,6 +6,7 @@ import { tNow } from "../../i18n/messages.ts";
 import type { MessageKey } from "../../i18n/types";
 import { bailianWorkspace, type BailianRegion } from "../canvas/bailianWorkspace";
 import { CanvasIcon } from "../canvas/CanvasIcon";
+import { CONNECTION_TYPE_OPTIONS } from "./connectionType.ts";
 
 export { reusableServices } from "./providerPresets";
 
@@ -102,6 +103,7 @@ export type ConnectionPatch = Partial<
     | "nextLabsToken"
     | "proxyMode"
     | "capabilityAutoCheck"
+    | "connectionType"
   >
 >;
 
@@ -303,6 +305,33 @@ export function ConnectionFields(props: InlineFields | EditorFields) {
               </p>
             </div>
           )}
+          <div className="cw-model-connection-field">
+            <label>
+              {t("models.service.connectionType")}
+              <select
+                value={props.value.connectionType}
+                aria-describedby={`${fieldId}-connection-type-note`}
+                onChange={(event) =>
+                  update({
+                    connectionType:
+                      event.target.value as ModelConfigInput["connectionType"],
+                  })
+                }
+              >
+                {CONNECTION_TYPE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {t(option.labelKey)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p
+              className="cw-model-note"
+              id={`${fieldId}-connection-type-note`}
+            >
+              {t("models.service.connectionTypeNote")}
+            </p>
+          </div>
           <div className="cw-model-connection-field">
             <label>
               {t("models.service.proxyMode")}
