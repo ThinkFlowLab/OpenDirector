@@ -74,7 +74,6 @@ async function readMedia(src: string): Promise<Blob> {
   return response.blob();
 }
 
-/** Splits by Unicode code point and replaces unpaired surrogates with U+FFFD. */
 function codePoints(value: string): string[] {
   const points: string[] = [];
   for (const point of value) {
