@@ -60,8 +60,6 @@ function hasTransientBlob(
 
 const BLOB_URL_ATTRIBUTE =
   /(?:(?:src|href|poster|srcset)\s*=\s*["']?\s*|url\(\s*["']?\s*)blob:[^\s"'`<>()]+/i;
-const BLOB_URL_QUOTED =
-  /["'`]\s*blob:(?:https?:\/\/|null\/|[^\s"'`<>()]+\/)[^\s"'`<>()]*/i;
 
 function motionWebHasBlob(node: CanvasNode): boolean {
   const web = node.data.motion?.web;
@@ -69,8 +67,7 @@ function motionWebHasBlob(node: CanvasNode): boolean {
     web &&
       [web.html, web.css, web.script].some(
         (value) =>
-          typeof value === "string" &&
-          (BLOB_URL_ATTRIBUTE.test(value) || BLOB_URL_QUOTED.test(value)),
+          typeof value === "string" && BLOB_URL_ATTRIBUTE.test(value),
       ),
   );
 }
@@ -593,7 +590,7 @@ export async function readCanvasArchive(
           mimeTypes.has(output)
             ? restoreMedia(output)
             : output;
-        evidence.output = body ?? recovered;
+        evidence.output = body && body.trim() ? body : recovered;
       }
     }
     visit(node, node.type);
