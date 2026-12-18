@@ -150,6 +150,10 @@ class GenerationProviders(VolcengineGeneration):
         video_cache = (recovery_cache if suffix == 'mp4' and config
                        and config.get('protocol') == 'vllm_omni' and config.get('kind') == 'video' else None)
         # Accepted results remain downloadable after a model leaves the catalog.
+        # Download-only recovery uses a synthetic config without credentials, so
+        # select this adapter before any profile check validates the auth mode.
+        if config and config.get('protocol') == 'imagineart':
+            return await self.imagineart.resume_result(config, suffix, url)
         if config and is_minimax_speech(config):
             result = await self.minimax_speech.download(config, url)
             return result.suffix, result.data

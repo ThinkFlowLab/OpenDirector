@@ -574,6 +574,7 @@ test("ImagineArt offers image and video models through one connection", () => {
   assert.equal(preset.protocol, "imagineart");
   assert.equal(preset.url, "https://api.imagine.art/v1");
   assert.equal(preset.authMode, "bearer");
+  assert.equal(providerOptions("image")[0]?.id, "custom");
   assert.ok(providerOptions("image").some((item) => item.id === "imagineart"));
   assert.ok(providerOptions("video").some((item) => item.id === "imagineart"));
   assert.ok(!providerOptions("agent").some((item) => item.id === "imagineart"));

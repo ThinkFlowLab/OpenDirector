@@ -283,7 +283,7 @@ export const models = {
   "models.protocolOption.imagineart": "ImagineArt API",
   "models.service.imagineartNote": "One ImagineArt API key works for both image and video models.",
   "models.service.imagineartSummary": "Text-to-video / first-last frames / image and audio references",
-  "models.service.imagineartReferences": "References: up to 10 JPEG/PNG/WebP/GIF images and 10 WAV/MP3 audio clips. Local references upload to ImagineArt asset storage before submitting.",
+  "models.service.imagineartReferences": "References: up to 10 JPEG/PNG/WebP/GIF images and 10 WAV/MP3 audio clips (each at least 2 seconds, 20 seconds total). Local references upload to ImagineArt asset storage before submitting.",
   "models.protocolOption.opendevMagi": "OpenDev MAGI-2 API",
   "models.service.opendevMagiSummary": "Text and linked media to video",
   "models.service.opendevMagiReferences": "Use public HTTPS links for image, video, and audio references.",

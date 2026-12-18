@@ -104,6 +104,7 @@ ENGLISH_BY_CODE = {
     'imagineart_image': 'Use valid JPEG, PNG, WebP, or GIF images, each at most 30 MB.',
     'imagineart_frames': 'Each frame slot accepts one image. A last frame requires a first frame.',
     'imagineart_references': 'Check the reference media: image editing takes up to 3 images; video references take up to 10 images and 10 audio clips.',
+    'imagineart_duration': 'Each ImagineArt reference audio clip must be at least 2 seconds, with a known duration and no more than 20 seconds in total.',
     'imagineart_reference_changed': 'A reference asset changed. Review the inputs before submitting again.',
     'imagineart_prompt': 'Enter a prompt of up to 2,000 characters.',
     'imagineart_cancel': 'The ImagineArt API cannot cancel a submitted generation; it may keep running and billing.',

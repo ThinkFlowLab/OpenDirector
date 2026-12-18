@@ -21,7 +21,7 @@ The model list and output specifications are built-in declarations from the publ
 
 - **Text-to-video**: a prompt, an aspect ratio (16:9, 9:16, 1:1, 4:3, 3:4 or 21:9), 480P, 720P or 1080P, and a whole-second duration from 4 to 30 seconds.
 - **First/last frames**: fill the first-frame slot, and optionally the last-frame slot. The first frame sets the aspect ratio.
-- **Reference media**: up to 10 images and 10 WAV or MP3 audio clips guide the result. This is also the mode where generated audio can be turned off; text and frame modes always include it.
+- **Reference media**: up to 10 images and 10 WAV or MP3 audio clips guide the result. Each audio clip must be at least 2 seconds with a known duration, and the clips cannot exceed 20 seconds in total, so ten minimum-length clips fit. This is also the mode where generated audio can be turned off; text and frame modes always include it.
 
 Prompts allow up to 2,000 characters in every mode. Video references are not part of this integration.
 

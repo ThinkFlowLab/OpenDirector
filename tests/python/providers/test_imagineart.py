@@ -6,9 +6,11 @@ like the public catalog and generation envelope.
 import hashlib
 from io import BytesIO
 import json
+import os
 import shutil
 import socket
 import subprocess
+import tempfile
 from uuid import uuid4
 
 import httpx
@@ -94,10 +96,18 @@ def image_bytes(format='PNG'):
 def video_bytes():
     if not shutil.which('ffmpeg'):
         return b'fixture-video'
-    return subprocess.run(
-        ['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x64:d=0.2',
-         '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-f', 'mp4', 'pipe:1'],
-        capture_output=True, check=True).stdout
+    # Faststart needs a seekable output; an MP4 pipe cannot be rewound.
+    handle, path = tempfile.mkstemp(suffix='.mp4')
+    os.close(handle)
+    try:
+        subprocess.run(
+            ['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x64:d=0.2',
+             '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path],
+            capture_output=True, check=True)
+        with open(path, 'rb') as fixture:
+            return fixture.read()
+    finally:
+        os.unlink(path)
 
 
 class Cloud:
@@ -170,6 +180,9 @@ def test_one_connection_serves_image_and_video(tmp_path):
     assert rules['videoModes'] == ['first_frame', 'reference']
     assert rules['allowedKinds'] == ['text', 'image', 'audio']
     assert (rules['maxImages'], rules['maxVideos'], rules['maxAudios']) == (10, 0, 10)
+    # Ten minimum-length audio clips must fit the total duration cap.
+    assert (rules['referenceMediaMinSeconds'], rules['referenceMediaSeconds']) == (2, 20)
+    assert rules['maxAudios'] * rules['referenceMediaMinSeconds'] <= rules['referenceMediaSeconds']
     assert rules['generateAudioOptions'] == [True, False]
     assert rules['videoCapabilities']['outputs'] == [
         {'resolution': label, 'durations': list(range(4, 31))}

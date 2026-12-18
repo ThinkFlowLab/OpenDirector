@@ -59,6 +59,7 @@ def _adapter_rules(config):
                      requestBytes=10 * imagineart.IMAGE_BYTES + 10 * imagineart.AUDIO_BYTES + 2 * 1024 * 1024,
                      maxPromptCharacters=imagineart.PROMPT_CHARACTERS,
                      videoModes=['first_frame', 'reference'], frameRoles=['first_frame', 'last_frame'],
+                     referenceMediaMinSeconds=2, referenceMediaSeconds=20,
                      audioReferenceStandalone=True, aspectRatios=list(imagineart.VIDEO_RATIOS),
                      generateAudioOptions=[True, False])
         return rules
