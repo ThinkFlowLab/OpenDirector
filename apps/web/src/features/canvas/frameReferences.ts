@@ -88,6 +88,17 @@ export function fillConnectedFrames(
   capabilities?: FrameCapabilities,
 ): GenerationSettings {
   if (
+    settings.mode === "video" &&
+    settings.videoMode === "first-last" &&
+    capabilities?.rulesFor(settings)?.frameRoles?.length === 0
+  )
+    return {
+      ...settings,
+      videoMode: "reference",
+      firstFrameNodeId: undefined,
+      lastFrameNodeId: undefined,
+    };
+  if (
     settings.mode !== "video" ||
     settings.videoMode !== "first-last" ||
     frameImageLimitIssue(settings, incoming)

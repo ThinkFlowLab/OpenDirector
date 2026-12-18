@@ -3,6 +3,7 @@ import {
   backendModel,
   serviceAudioSettings,
   serviceImageSettings,
+  serviceVideoMode,
   type ModelConfig,
 } from "../../backend/rules.ts";
 import { copyGenerationSettings } from "./dataBoundary.ts";
@@ -76,7 +77,8 @@ export function getNodeGenerationSettings(
     resolveGenerationModel(next, mode, models),
   );
   const config = backendModel(resolved, models);
-  if (config && resolved.mode === "video") return normalizeFrameRatio(resolved, config.inputRules);
+  if (config && resolved.mode === "video")
+    return normalizeFrameRatio(serviceVideoMode(resolved, config), config.inputRules);
   return config
     ? serviceImageSettings(serviceAudioSettings(resolved, config), config)
     : resolved;

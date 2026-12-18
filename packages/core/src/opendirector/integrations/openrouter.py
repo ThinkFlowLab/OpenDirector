@@ -77,6 +77,14 @@ def _safe_url(url, config, stage, *, require_trusted=False):
     return url
 
 
+def is_credential_free_result_url(url, config):
+    try:
+        _safe_url(url, config, 'download')
+    except (GenerationError, ValueError, TypeError):
+        return False
+    return not _is_trusted_origin(url, config)
+
+
 def _task_id(value, config, stage):
     if (
         not isinstance(value, str)
@@ -292,7 +300,7 @@ class OpenRouterGeneration(VolcengineGeneration):
         except (ValueError, TypeError):
             raise protocol_failure(stage) from None
 
-    async def _generate_image(self, config, task, *, result_ready=None):
+    async def _generate_image(self, config, task, *, result_ready=None, recovery_cache=None):
         stage = 'submit'
         try:
             prepared = await asyncio.to_thread(self.prepare_inputs, task['projectId'], task, config)
@@ -329,7 +337,7 @@ class OpenRouterGeneration(VolcengineGeneration):
             suffix = _suffix_from_media_type(first.get('media_type'))
             if result_ready:
                 await result_ready(suffix, url)
-            return await self.resume_result(config, suffix, url)
+            return await self.resume_result(config, suffix, url, recovery_cache=recovery_cache)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 
@@ -433,10 +441,10 @@ class OpenRouterGeneration(VolcengineGeneration):
     async def generate(self, config, task, submitted, *, result_ready=None, recovery_cache=None):
         self.validate(task['kind'], config)
         if task['kind'] == 'image':
-            return await self._generate_image(config, task, result_ready=result_ready)
+            return await self._generate_image(config, task, result_ready=result_ready, recovery_cache=recovery_cache)
         return await self._generate_video(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
 
-    async def resume_result(self, config, suffix, url):
+    async def resume_result(self, config, suffix, url, *, recovery_cache=None):
         try:
             _safe_url(url, config, 'download')
         except (ValueError, TypeError):
@@ -464,7 +472,12 @@ class OpenRouterGeneration(VolcengineGeneration):
             except (httpx.InvalidURL, ValueError, TypeError):
                 raise protocol_failure('download') from None
         if suffix in {'png', 'jpg', 'jpeg', 'webp', 'gif'} and isinstance(data, bytes):
-            return _image_suffix(data, 'download'), data
+            detected = _image_suffix(data, 'download')
+            if recovery_cache is not None and detected != suffix:
+                metadata = await asyncio.to_thread(recovery_cache.metadata)
+                if metadata and metadata.get('url') == url and not (recovery_cache.directory / 'output').exists():
+                    await asyncio.to_thread(recovery_cache.locator, detected, url)
+            return detected, data
         return suffix, data
 
     async def cancel(self, config, external_id):

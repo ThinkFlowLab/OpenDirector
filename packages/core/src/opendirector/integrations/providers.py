@@ -158,6 +158,8 @@ class GenerationProviders(VolcengineGeneration):
         adapter = self._profile_adapter(config)
         if adapter is self.vllm_omni:
             return await adapter.resume_result(config, suffix, url, recovery_cache=video_cache)
+        if adapter is self.openrouter:
+            return await adapter.resume_result(config, suffix, url, recovery_cache=recovery_cache)
         if adapter:
             return await adapter.resume_result(config, suffix, url)
         if config and input_rules(config)['profile'] == 'minimax-h3-image':

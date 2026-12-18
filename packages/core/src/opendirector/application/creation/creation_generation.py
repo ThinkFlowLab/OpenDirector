@@ -523,6 +523,11 @@ class CreationGeneration(GenerationRuntime):
                 elif requested_mode != 'submit-explicit':
                     if requested_mode != 'submit' or await retry_storage_lock(self._dispatch_requires_explicit_recovery, latest):
                         return
+            if requested_mode == 'download' and mode == 'remote':
+                fallback = await self._openrouter_signed_download(task, latest, pinned, mode)
+                if fallback is not None:
+                    mode = 'download'
+                    config = {**fallback, 'proxyMode': latest.inputSnapshot.model.proxyMode}
             if mode not in {'submit', 'remote', 'download', 'local'} or latest.cancelRequested and (latest.remoteCancellation == 'confirmed' or mode == 'submit'):
                 return
             if mode in {'submit', 'remote'} and config is None:
@@ -1320,6 +1325,20 @@ class CreationGeneration(GenerationRuntime):
             position={'x': x, 'y': y}, width=width, height=height, parentId=origin.parentId,
             binding={'role': 'material', 'objectRef': asset_ref(asset)})
 
+    @staticmethod
+    async def _openrouter_signed_download(task, job, pinned, mode):
+        if task.get('protocol') != 'openrouter' or mode != 'remote':
+            return None
+        from opendirector.integrations.openrouter import is_credential_free_result_url
+        snapshot_config = {**job.inputSnapshot.model.model_dump(mode='json'), 'apiKey': '', 'authMode': 'none'}
+        try:
+            metadata = await asyncio.to_thread(gateway().results(pinned, task['id']).metadata)
+        except ProjectError:
+            return None
+        if metadata and is_credential_free_result_url(metadata.get('url'), snapshot_config):
+            return snapshot_config
+        return None
+
     async def recover(self, project_id, job_id, session=None, *, explicit=False, wait=False, allow_submit=True, queued_only=False):
         job = await retry_storage_lock(self.get_job, project_id, job_id)
         if job is None or job.status == 'succeeded':
@@ -1385,9 +1404,13 @@ class CreationGeneration(GenerationRuntime):
                     # Keep the accepted adapter and download policy without current credentials.
                     config = {**job.inputSnapshot.model.model_dump(mode='json'), 'apiKey': '', 'authMode': 'none'}
                 else:
-                    task.update(status='interrupted', recovery='review', resumeAllowed=False)
-                    await asyncio.to_thread(self.checkpoint, project_id, task, pinned)
-                    return job
+                    fallback = await self._openrouter_signed_download(task, job, pinned, mode)
+                    if fallback is not None:
+                        mode, config = 'download', fallback
+                    else:
+                        task.update(status='interrupted', recovery='review', resumeAllowed=False)
+                        await asyncio.to_thread(self.checkpoint, project_id, task, pinned)
+                        return job
         if config is not None:
             config = {**config, 'proxyMode': job.inputSnapshot.model.proxyMode}
         launch_mode = mode
