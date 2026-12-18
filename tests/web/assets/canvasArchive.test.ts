@@ -75,6 +75,12 @@ async function openEntries(blob: Blob): Promise<Entry[]> {
 }
 
 const decode = (entry: Entry) => new TextDecoder().decode(entry.bytes);
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const pngDataUrl = (bytes: Uint8Array) =>
+  `data:image/png;base64,${Buffer.from(bytes).toString("base64")}`;
+const dataUrlBytes = (url: string) =>
+  new Uint8Array(Buffer.from(url.slice(url.indexOf(",") + 1), "base64"));
 
 test("Canvas Archive — createDocument / createNode", async () => {
   // archive reads carry the original MIME type and propagate missing-original errors
@@ -838,6 +844,146 @@ test("Canvas Archive — readCanvasArchive / buildCanvasArchive", async () => {
         `${size} bytes round trip unchanged`,
       );
     }
+  }
+  // image nodes with long titles and surrogate pairs round trip with their media
+  {
+    const titles = [78, 79, 80].flatMap((count) =>
+      ["🎬片场", "𠮷片场", "幕片场"].map(
+        (suffix, suffixIndex) => ({
+          title: `${"镜".repeat(count)}${suffix}`,
+          bytes: Uint8Array.from([
+            0x89,
+            0x50,
+            0x4e,
+            0x47,
+            count,
+            suffixIndex,
+          ]),
+        }),
+      ),
+    );
+    for (const { title, bytes } of titles) {
+      const document = createDocument("长标题往返");
+      document.nodes = [
+        createNode(
+          "image",
+          { x: 0, y: 0 },
+          { src: pngDataUrl(bytes), mimeType: "image/png", title },
+        ),
+      ];
+      const archive = await buildCanvasArchive(document, {
+        read: async () => new Blob([bytes as BlobPart], { type: "image/png" }),
+      });
+      assert.equal(archive.assets.length, 1);
+      const assetName = archive.assets[0]!.slice("assets/".length);
+      assert.doesNotMatch(assetName, LONE_SURROGATE, title);
+      assert.ok([...assetName].length <= 80, `${title} stays within 80 code points`);
+      const contents = await readCanvasArchive(archive.blob);
+      const restored = contents.document.nodes[0]!;
+      assert.equal(restored.data.title, title);
+      assert.deepEqual(
+        dataUrlBytes((restored.data as { src: string }).src),
+        bytes,
+        title,
+      );
+    }
+  }
+  // different media bytes stay distinct when long titles truncate to the same name
+  {
+    const prefix = "镜".repeat(79);
+    const cases = [
+      { title: `${prefix}🎬甲`, bytes: Uint8Array.from([1, 2, 3]) },
+      { title: `${prefix}🎬乙`, bytes: Uint8Array.from([4, 5, 6]) },
+    ];
+    const document = createDocument("同名截断");
+    document.nodes = cases.map(({ title, bytes }, index) =>
+      createNode(
+        "image",
+        { x: index * 300, y: 0 },
+        { src: pngDataUrl(bytes), mimeType: "image/png", title },
+      ),
+    );
+    const archive = await buildCanvasArchive(document, {
+      read: async (src) =>
+        new Blob([dataUrlBytes(src) as BlobPart], { type: "image/png" }),
+    });
+    assert.equal(archive.assets.length, 2);
+    assert.equal(new Set(archive.assets).size, 2);
+    for (const path of archive.assets)
+      assert.doesNotMatch(path, LONE_SURROGATE);
+    const contents = await readCanvasArchive(archive.blob);
+    for (const [index, expected] of cases.entries()) {
+      const restored = contents.document.nodes[index]!;
+      assert.equal(restored.data.title, expected.title);
+      assert.deepEqual(
+        dataUrlBytes((restored.data as { src: string }).src),
+        expected.bytes,
+        expected.title,
+      );
+    }
+  }
+  // media file names normalize lone surrogates into valid archive references
+  {
+    const cases = [
+      { title: "前\ud83c后", path: "assets/前\uFFFD后.png" },
+      { title: "前\udf3c后", path: "assets/前\uFFFD后.png" },
+      {
+        title: `${"镜".repeat(79)}\ud83c片场`,
+        path: `assets/${"镜".repeat(79)}\uFFFD`,
+      },
+    ];
+    for (const [index, expected] of cases.entries()) {
+      const bytes = Uint8Array.from([7, index, 9]);
+      const document = createDocument("孤立代理码元");
+      document.nodes = [
+        createNode(
+          "image",
+          { x: 0, y: 0 },
+          {
+            src: pngDataUrl(bytes),
+            mimeType: "image/png",
+            title: expected.title,
+          },
+        ),
+      ];
+      const archive = await buildCanvasArchive(document, {
+        read: async () => new Blob([bytes as BlobPart], { type: "image/png" }),
+      });
+      assert.deepEqual(archive.assets, [expected.path]);
+      assert.ok((await readZip(archive.blob)).has(expected.path));
+      const contents = await readCanvasArchive(archive.blob);
+      const restored = contents.document.nodes[0]!;
+      assert.equal(restored.data.title, expected.title);
+      assert.deepEqual(
+        dataUrlBytes((restored.data as { src: string }).src),
+        bytes,
+      );
+    }
+  }
+  // import still reports missing media for a long-title archive with a deleted asset
+  {
+    const title = `${"镜".repeat(79)}🎬片场`;
+    const bytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47]);
+    const document = createDocument("缺失校验");
+    document.nodes = [
+      createNode(
+        "image",
+        { x: 0, y: 0 },
+        { src: pngDataUrl(bytes), mimeType: "image/png", title },
+      ),
+    ];
+    const archive = await buildCanvasArchive(document, {
+      read: async () => new Blob([bytes as BlobPart], { type: "image/png" }),
+    });
+    const files = await readZip(archive.blob);
+    files.delete(archive.assets[0]!);
+    const rebuilt = await createZip(
+      [...files].map(([path, data]) => ({ path, data })),
+    );
+    await assert.rejects(
+      readCanvasArchive(rebuilt),
+      /画布引用的素材缺失|missing/,
+    );
   }
 });
 

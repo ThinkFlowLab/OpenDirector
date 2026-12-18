@@ -74,13 +74,27 @@ async function readMedia(src: string): Promise<Blob> {
   return response.blob();
 }
 
+/** Splits by Unicode code point and replaces unpaired surrogates with U+FFFD. */
+function codePoints(value: string): string[] {
+  const points: string[] = [];
+  for (const point of value) {
+    const code = point.charCodeAt(0);
+    points.push(
+      point.length === 1 && code >= 0xd800 && code <= 0xdfff
+        ? "\uFFFD"
+        : point,
+    );
+  }
+  return points;
+}
+
 function fileName(value: string, fallback: string): string {
   const cleaned = value
     .replace(UNSAFE_FILE_NAME, "_")
     .replace(/\s+/g, "_")
     .replace(/_+/g, "_")
     .replace(/^[._]+|[._]+$/g, "");
-  return cleaned.slice(0, 80) || fallback;
+  return codePoints(cleaned).slice(0, 80).join("") || fallback;
 }
 
 function uniquePath(
