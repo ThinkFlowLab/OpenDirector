@@ -369,6 +369,18 @@ def test_arabic_errors_are_localized_by_code_and_status() -> None:
         status=422,
         code="reference_invalid",
     ) == 'مرجع المحادثة \u2066abc-123\u2069 له مصدر أو إصدار أصل قديم. اختره مجددًا وحاول مرة أخرى.'
+    assert localized_error(
+        request("ar-EG"),
+        chinese="请按已发布计划恢复锚点、导帧来源和帧顺序。",
+        status=422,
+        code="reference_invalid",
+    ) == 'استعد نقطة التثبيت ومصدر إطار التوجيه وترتيب الإطارات من الخطة المنشورة.'
+    assert localized_error(
+        request("ar-EG"),
+        chinese="提示词中的肖像编号与该片段的图片引用不匹配。",
+        status=422,
+        code="reference_invalid",
+    ) == 'أرقام الصور في الموجّه لا تطابق مراجع الصور في هذا المقطع.'
 
 
 @pytest.mark.parametrize(('status', 'code', 'chinese', 'arabic'), [
