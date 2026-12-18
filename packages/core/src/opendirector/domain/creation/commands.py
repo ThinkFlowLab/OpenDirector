@@ -680,7 +680,7 @@ IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'canvas_position_space_r
                     'higgsfield_reference_count', 'higgsfield_reference_changed', 'higgsfield_frames', 'higgsfield_references', 'higgsfield_prompt',
                     'opendev_magi_model', 'opendev_magi_key', 'opendev_magi_prompt', 'opendev_magi_url',
                     'opendev_magi_reference_count', 'opendev_magi_local_reference', 'opendev_magi_reference_model',
-                    'harness_settings_changed', 'harness_not_ready', 'harness_model_unavailable', 'harness_settings',
+                    'harness_image_selection_changed', 'harness_settings_changed', 'harness_not_ready', 'harness_model_unavailable', 'harness_settings',
                     'capability_unavailable', 'capability_paused', 'capability_connection_changed',
                     'capability_unsupported', 'preview_expired', 'storage_unavailable', 'submission_unknown', 'provider_error',
                     'audio_music_unsupported', 'audio_mode_required', 'audio_task_unsupported', 'seed_audio_base_url',

@@ -6,12 +6,14 @@ from pydantic import Field
 
 from opendirector.application.creation.creation_canvas import CreationCanvas, current_asset, resolve_reference, visible_item_ids, validate_frame_reference_limit
 from opendirector.domain.creation.base import Contract, digest
+from opendirector.domain.creation.generation import validate_image_source
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.projects import ProjectError
 from opendirector.ports.files import AssetFileDelete
 from opendirector.ports.gateway import gateway
 
+RESTORE_COMMANDS = {'history.undo', 'history.redo', 'generationSpec.restore', 'canvas.applyVersion'}
 EDITABLE = {'canvasItems', 'generationSpecs', 'references', 'editorDocuments'}
 ABSENT = object()
 UNDOABLE = {'canvas.createGeneration', 'timeline.create', 'creation.batch', 'canvas.show', 'canvas.hide', 'canvas.move', 'canvas.update', 'canvas.layoutRuns', 'canvas.layoutPipelines', 'canvas.configure',
@@ -179,7 +181,7 @@ class CreationHistory:
             results=[dict(result=r.model_copy(deep=True), job=next(j for j in snapshot.jobs if j.id == r.jobId).model_copy(deep=True), configurationCommandId=accepted.get(r.jobId))
                      for r in reversed(snapshot.results) if r.specId == spec.id])
 
-    def execute(self, command, *, session=None, source='ui'):
+    def execute(self, command, *, session=None, source='ui', image_models_for=None):
         if command.type == 'asset.delete':
             return self._delete(command, session=session, source=source)
         def apply(before, records):
@@ -190,7 +192,7 @@ class CreationHistory:
                 from opendirector.application.creation.creation_node_versions import export_node_version
                 return export_node_version(self, before, command, records)
             if command.type == 'generationSpec.restore':
-                return self._restore(before, command)
+                return self._restore(before, command, records)
             states = self._states(records)
             expected = 'applied' if command.type == 'history.undo' else 'undone'
             target_id = command.payload.targetCommandId
@@ -258,10 +260,19 @@ class CreationHistory:
                         put(actual, path, restore)
             self._validate_editor_locks(before, data)
             return self._revisions(before, data)
+        def checked_apply(before, records):
+            restored = apply(before, records)
+            previous = {spec.id: spec.modelConfigId for spec in before.generationSpecs if spec.kind == 'image'}
+            for spec in restored.generationSpecs:
+                if spec.kind == 'image' and previous.get(spec.id) != spec.modelConfigId:
+                    validate_image_source(spec, image_models_for(spec.id))
+            return restored
+
         uses_video_history = command.type == 'canvas.exportVersion' or (
             command.type == 'canvas.applyVersion' and command.payload.asset.kind == 'video')
         history = 'facts' if uses_video_history else True
-        return self.projects.commit(command, apply, session=session, source=source, with_history=history)
+        return self.projects.commit(command, checked_apply if image_models_for else apply,
+                                    session=session, source=source, with_history=history)
 
     @staticmethod
     def _validate_editor_locks(before, data):
@@ -329,8 +340,8 @@ class CreationHistory:
         validate_frame_reference_limit(result)
         return result
 
-    def _restore(self, before, command):
-        record = next((r for r in self.projects.history(command.projectId) if r.command.commandId == command.payload.commandId), None)
+    def _restore(self, before, command, records):
+        record = next((r for r in records if r.command.commandId == command.payload.commandId), None)
         current = next((s for s in before.generationSpecs if s.id == command.payload.specId), None)
         historic = next((s for s in record.snapshot.generationSpecs if s.id == command.payload.specId), None) if record else None
         if current is None or historic is None:

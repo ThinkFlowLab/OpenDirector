@@ -73,10 +73,10 @@ class InfrastructureGateway:
     def settings(self, repository: Path):
         return AppSettings(repository)
 
-    def harness_generation_environment(self, runtime: str):
-        from opendirector.agent.harness_generation import generation_environment
+    def harness_generation_environment(self, configs, runtime: str):
+        from opendirector.agent.harness_generation import checked_generation_environment
 
-        return asyncio.run(generation_environment(runtime))
+        return asyncio.run(checked_generation_environment(configs, runtime))
 
     async def generate_with_harness(self, config, prompt, *, thinking: str, max_tokens: int, before_dispatch):
         from opendirector.agent.harness_generation import generate

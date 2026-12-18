@@ -86,16 +86,25 @@ test("automatic Codex defaults expire but a picker selection persists", () => {
   assert.equal(preferredMediaModel("p", "thread", "image", api, local, codex, true), codex);
 });
 
+test("an old conversation without selection provenance follows available defaults unless its picker was used", () => {
+  const local = storage();
+  const api = [{id: "replacement"}];
+  assert.deepEqual(mediaPreference("p", "old", "image", api, local, "retired"), {id: undefined, automatic: true});
+  assert.deepEqual(mediaPreference("p", "old", "image", api, local, "replacement"), {id: "replacement", automatic: true});
+  rememberMediaSelection("p", "old", "image", "retired", local);
+  assert.deepEqual(mediaPreference("p", "old", "image", api, local, "retired"), {id: "retired", automatic: false});
+});
+
 test("a saved Codex image choice survives discovery even when browser storage is unavailable", () => {
   const codex = "codex-image";
   const api = [{ id: "api-image" }];
   const local = storage();
   rememberMediaSelection("other", "thread-b", "image", api[0].id, local);
-  assert.equal(preferredMediaModel("p", "thread-a", "image", api, local, codex), codex);
+  assert.equal(preferredMediaModel("p", "thread-a", "image", api, local, codex, false), codex);
   const blocked = { ...local, getItem(): string { throw new Error("blocked"); } };
-  assert.equal(preferredMediaModel("p", "thread-a", "image", api, blocked, codex), codex);
+  assert.equal(preferredMediaModel("p", "thread-a", "image", api, blocked, codex, false), codex);
   rememberMediaSelection("p", "thread-a", "image", api[0].id, local);
-  assert.equal(preferredMediaModel("p", "thread-a", "image", api, local, codex), api[0].id);
+  assert.equal(preferredMediaModel("p", "thread-a", "image", api, local, codex, false), api[0].id);
 });
 
 test("an unavailable explicit image choice never silently moves to a different provider", () => {

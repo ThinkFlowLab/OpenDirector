@@ -25,7 +25,7 @@ export function rememberMediaSelection(
 export function mediaPreference(
   projectId: string, conversationId: string | undefined, kind: GenerationKind,
   options: readonly { id: string }[], storage?: Storage,
-  saved?: string | null, automatic = false,
+  saved?: string | null, automatic = kind === "image",
 ) {
   let scoped: string | null = null;
   let last: string | null = null;

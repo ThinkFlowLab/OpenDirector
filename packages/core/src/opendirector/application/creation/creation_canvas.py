@@ -4,7 +4,7 @@ Mutations work on a private draft. The repository validates and publishes the
 entire transaction once, including versions, receipt and outbox event.
 """
 import asyncio
-from functools import cache
+from functools import cache, partial
 from uuid import UUID, uuid4
 
 from pydantic import JsonValue
@@ -1070,9 +1070,9 @@ class CreationCanvas:
         return edges
 
     @staticmethod
-    def _harness_environment(runtime):
+    def _harness_environment(configs, runtime):
         try:
-            return gateway().harness_generation_environment(runtime)
+            return gateway().harness_generation_environment(configs, runtime)
         except ProjectError:
             return {}
 
@@ -1080,7 +1080,7 @@ class CreationCanvas:
         configs = gateway().models(self.projects.local.repository)
         models = availability.catalog() if availability is not None else configs.list()
         if active_harness and configs.harness_sources(runtime=active_harness):
-            environment = self._harness_environment(active_harness)
+            environment = self._harness_environment(configs, active_harness)
             models.extend(configs.harness_sources(runtime=active_harness, environment=environment))
         return models
 
@@ -1096,7 +1096,7 @@ class CreationCanvas:
         models = gateway().models(self.projects.local.repository)
         public_models = {}
 
-        read_environment = cache(self._harness_environment)
+        read_environment = cache(partial(self._harness_environment, models))
         presentation = snapshot.model_dump(mode='json')
         for item in snapshot.canvasItems:
             spec, model, references, available = None, None, (), False

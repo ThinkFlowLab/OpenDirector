@@ -68,7 +68,7 @@ class Draft(BaseModel):
     thinking: Literal['auto', 'low', 'medium', 'high'] = 'auto'
     builtinModelThinking: dict[str, Literal['auto', 'low', 'medium', 'high']] = Field(default_factory=dict)
     modelSelections: dict[str, str | None] = Field(default_factory=dict)
-    automaticImageSelection: bool = False
+    automaticImageSelection: bool = True
     skills: list[str] = Field(default_factory=list, max_length=1)
 
 
@@ -851,7 +851,12 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
     async def available_runtimes(project_id: UUID, probe: bool = True):
         await asyncio.to_thread(conversations.path, project_id)
         if probe:
-            return await configured_runtimes()
+            previous = await asyncio.to_thread(configs.verified_harness_configs, None)
+            rows = await configured_runtimes()
+            expired = {row['id'] for row in rows if row['status'] == 'needs_login'}
+            if expired:
+                await asyncio.to_thread(configs.expire_harness_verifications, previous, expired)
+            return rows
         catalog = await runtime_catalog_cached()
         return [{**item, 'status': 'not_installed' if not item['available']
                  else ('ready' if item['engine'] == 'opencode' else 'checking')}
@@ -861,7 +866,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
     async def runtime_detail(project_id: UUID, runtime: Runtime):
         await asyncio.to_thread(conversations.path, project_id)
         item = next(item for item in await runtime_catalog_cached() if item['id'] == runtime)
-        return {**item, 'status': await runtime_status(runtime)}
+        previous = await asyncio.to_thread(configs.verified_harness_configs, runtime)
+        status = await runtime_status(runtime)
+        if status == 'needs_login':
+            await asyncio.to_thread(configs.expire_harness_verifications, previous, {runtime})
+        return {**item, 'status': status}
 
     @router.get('/runtimes/{runtime}/models')
     async def runtime_models(project_id: UUID, runtime: Literal['opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek', 'pi', 'antigravity', 'workbuddy'], selected: str | None = None):

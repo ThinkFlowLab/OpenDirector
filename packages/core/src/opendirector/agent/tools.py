@@ -28,6 +28,7 @@ from opendirector.application.media_tools.tool_task_lifecycle import ToolTaskWri
 from opendirector.application.media_tools.tool_video_compression import compression_preset
 from opendirector.domain.creation.timeline_packages import TimelinePackageExportFile, TimelinePackageImportFile
 from opendirector.application.creation.creation_canvas import CreationCanvas
+from opendirector.application.creation.creation_history import CreationHistory, RESTORE_COMMANDS
 from opendirector.application.prompt_optimization import (
     AssistantModel, PromptOptimization, PromptOptimizationInput, PromptOptimizationInputError,
 )
@@ -1398,9 +1399,9 @@ class AgentTools:
             if 'modelConfigId' in arguments:
                 config_id = _model_config_id(arguments)
                 config = next((value for value in self.configs.list() if value['id'] == config_id), None)
-                if config is None:
-                    sources = self.configs.harness_sources(runtime=native_runtime or 'default')
-                    config = next((value for value in sources if value['id'] == config_id), None)
+                if config is None and native_runtime:
+                    models = await asyncio.to_thread(CreationCanvas(self.projects).model_catalog, None, native_runtime)
+                    config = next((value for value in models if value['id'] == config_id), None)
                 if config is None:
                     raise ProjectError('所选模型不可用。')
                 media_kind = 'text' if config['kind'] == 'agent' else config['kind']
@@ -1505,6 +1506,9 @@ class AgentTools:
                 receipt = await self.generation.execute(command, session=session, source='agent',
                     active_harness=native_runtime or 'default',
                     **({'image_models_for': image_models_for} if command.type in {'pipeline.start', 'pipeline.retry'} else {}))
+            elif command.type in RESTORE_COMMANDS:
+                receipt = await asyncio.to_thread(CreationHistory(self.projects).execute, command, session=session,
+                                                  source='agent', image_models_for=image_models_for)
             elif command.type in {'asset.writeText', 'artifact.publish'}:
                 if config is not None:
                     provenance = AssetProvenance(source='agent_written', agentRunId=turn_id,

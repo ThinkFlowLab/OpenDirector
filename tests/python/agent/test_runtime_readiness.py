@@ -133,6 +133,40 @@ def test_opencode_cli_and_default_use_separate_model_paths(tmp_path, monkeypatch
     assert runtime.runtime_spec('default').modelSource == 'settings'
 
 
+@pytest.mark.parametrize('path_suffix', ['/runtimes/codex/status', '/runtimes'])
+def test_assistant_login_expiry_revokes_only_unchanged_verifications(tmp_path, monkeypatch, path_suffix):
+    from uuid import uuid4
+    from fastapi.testclient import TestClient
+    from opendirector_api.main import create_app
+    from opendirector.infrastructure.local_projects import LocalProjects
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    configs = ModelConfigs(tmp_path)
+    configs.save_harness_capabilities('codex', ['agent', 'image'])
+    for kind in ('agent', 'image'):
+        _, revision = configs.harness_for_verification('codex', kind)
+        configs.mark_harness_verified('codex', kind, revision, 'original')
+
+    async def probe(engine):
+        if engine != 'codex':
+            return 'ready'
+        _, revision = configs.harness_for_verification('codex', 'image', force=True)
+        configs.mark_harness_verified('codex', 'image', revision, 'new')
+        return 'needs_login'
+
+    monkeypatch.setattr(runtime, 'runtime_readiness', probe)
+    monkeypatch.setattr(runtime, 'installation', lambda _: '/installed/cli')
+    pid = str(uuid4())
+    path = f'/api/creation/projects/{pid}'
+    with TestClient(create_app(LocalProjects(tmp_path)), headers={
+        'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
+        client.post(path + '/commands', json={'type': 'project.create', 'projectId': pid,
+            'commandId': str(uuid4()), 'payload': {'name': 'Login'}}).raise_for_status()
+        client.get(path + '/assistant' + path_suffix).raise_for_status()
+    remaining, = configs.verified_harness_configs('codex')
+    assert remaining['kind'] == 'image' and remaining['verificationFingerprint'] == 'new'
+
+
 def test_runtime_catalog_can_skip_probes_and_check_one_harness(tmp_path, monkeypatch):
     from uuid import uuid4
     from fastapi.testclient import TestClient

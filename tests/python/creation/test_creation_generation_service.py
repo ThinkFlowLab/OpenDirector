@@ -342,7 +342,7 @@ async def test_assistant_cannot_submit_a_node_outside_its_harness_catalog(projec
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('change', ['none', 'account', 'switch_back', 'model', 'inputs', 'disabled', 'reverifying', 'reenabled'])
+@pytest.mark.parametrize('change', ['none', 'account', 'switch_back', 'model', 'inputs', 'disabled', 'reverifying', 'reenabled', 'login_expired'])
 async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(project, monkeypatch, change):
     from opendirector.agent import harness_generation
     from opendirector.application.creation import generation_runtime
@@ -352,6 +352,7 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
     observed = {'harnessModelId': 'same-cli-model', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
     sent = []
     slot = generation_runtime.provider_slot
+    original_environment = harness_generation.generation_environment
 
     @asynccontextmanager
     async def acquire(*args, **kwargs):
@@ -376,6 +377,20 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
                 configs.mark_harness_verified('codex', 'agent', revision, HARNESS_PROOF)
             elif change == 'reverifying':
                 configs.harness_for_verification('codex', 'agent', force=True)
+            elif change == 'login_expired':
+                from opendirector.agent import runtime
+
+                async def expired(_runtime):
+                    return 'needs_login'
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(runtime, 'runtime_readiness', expired)
+                    patch.setattr(harness_generation, 'generation_environment', original_environment)
+                    assert await harness_generation.checked_generation_environment(configs, 'codex', observe=True) == {}
+                reopened = ModelConfigs(store.local.repository)
+                assert not reopened.harness_sources()
+                _, revision = reopened.harness_for_verification('codex', 'agent', fingerprint=HARNESS_PROOF)
+                reopened.mark_harness_verified('codex', 'agent', revision, HARNESS_PROOF)
             yield
 
     async def environment(runtime):
@@ -398,6 +413,31 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
         else:
             assert not sent and job.status == 'failed' and job.asset is None
             assert job.errorDetails.providerCode == 'harness_settings_changed'
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_cli_authentication_failure_expires_the_dispatched_capability(project, monkeypatch):
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    configs, submit = verified_harness_request(project)
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+
+    async def generate(source, prompt, **kwargs):
+        raise harness_generation._generation_error('harness_authentication', terminal=True)
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    runner = CreationGeneration(store, configs)
+    try:
+        receipt = await runner.execute(submit, session=session)
+        job = await runner.wait_for_job(pid, receipt.jobIds[0])
+        assert job.status == 'failed' and job.errorDetails.providerCode == 'harness_authentication'
+        assert not ModelConfigs(store.local.repository).harness_sources()
     finally:
         await runner.close()
 
@@ -1182,9 +1222,9 @@ async def test_automatic_image_choice_yields_to_a_codex_request(project, monkeyp
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('to_codex', [True, False])
-@pytest.mark.parametrize('batch', [False, True])
+@pytest.mark.parametrize('edit', ['direct', 'batch', 'restore', 'undo', 'redo'])
 @pytest.mark.parametrize('selection', ['explicit', 'automatic', 'original', 'none'])
-async def test_existing_image_node_source_across_turns(project, tmp_path, monkeypatch, to_codex, batch, selection):
+async def test_existing_image_node_source_across_turns(project, tmp_path, monkeypatch, to_codex, edit, selection):
     from opendirector.agent import harness_generation
     from opendirector.agent.context import RunContext
     from opendirector.agent.gateway import ToolGateway
@@ -1203,6 +1243,19 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
                        connection_type='self_hosted', protocol='openai', auth_mode='none', capability_auto_check=False)
     initial, chosen = (api, codex) if to_codex else (codex, api)
     target, spec = configure(project, initial, kind='image')
+    changed = spec.model_copy(update={'modelConfigId': UUID(chosen['id']), 'prompt': 'A rainy station'})
+    if edit in {'restore', 'undo', 'redo'}:
+        saved = send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)], spec=changed)
+        assert saved.status == 'applied'
+        previous = store.snapshot(pid).generationSpecs[-1]
+        if edit == 'redo':
+            reset = send(store, pid, 'history.undo', session=session, versions=[ver('generation_spec', previous)],
+                         targetCommandId=saved.commandId)
+        else:
+            reset = send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', previous)],
+                         spec=spec.model_copy(update={'revision': previous.revision}))
+        assert reset.status == 'applied'
+        spec = store.snapshot(pid).generationSpecs[-1]
     output = BytesIO()
     Image.new('RGB', (32, 32)).save(output, 'PNG')
     calls = []
@@ -1235,10 +1288,14 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
 
     gateway = start_turn()
     try:
-        changed = spec.model_copy(update={'modelConfigId': UUID(chosen['id']), 'prompt': 'A rainy station'})
         operation = dict(type='generationSpec.update', payload=dict(spec=changed.model_dump(mode='json')))
         versions = [version('generation_spec', spec)]
-        if batch:
+        if edit == 'restore':
+            operation = dict(type='generationSpec.restore', payload=dict(specId=str(spec.id), commandId=str(saved.commandId)))
+        elif edit in {'undo', 'redo'}:
+            command_id = reset.commandId if edit == 'undo' else saved.commandId
+            operation = dict(type=f'history.{edit}', payload=dict(targetCommandId=str(command_id)))
+        elif edit == 'batch':
             move = dict(type='canvas.move', payload=dict(items=[dict(itemId=str(target.id), position=dict(x=30, y=50))]))
             operation = dict(type='creation.batch', payload=dict(operations=[move, operation]))
             versions.append(version('canvas_item', target))
@@ -1249,11 +1306,15 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
             assert str(snapshot.generationSpecs[-1].modelConfigId) == chosen['id']
             assert snapshot.generationSpecs[-1].prompt == changed.prompt
         else:
-            assert update.value.get('code') == 'harness_image_selection_changed', update.value
+            if edit in {'restore', 'undo', 'redo'}:
+                assert update.value['status'] == 'rejected', update.value
+                assert update.value['issues'][0]['code'] == 'harness_image_selection_changed'
+            else:
+                assert update.value.get('code') == 'harness_image_selection_changed', update.value
             assert snapshot.generationSpecs[-1] == spec and snapshot.canvasItems[-1] == target
             assert not snapshot.jobs and not calls
-            await gateway.close()
-            gateway = start_turn()
+        await gateway.close()
+        gateway = start_turn()
         target, spec = snapshot.canvasItems[-1], snapshot.generationSpecs[-1]
         response = await gateway.call('submit', 'execute_command', dict(type='generation.submit',
             expectedVersions=[version('canvas_item', target), version('generation_spec', spec)],

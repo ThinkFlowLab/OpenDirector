@@ -32,7 +32,7 @@ async def generation_environment(runtime: str) -> dict:
     readiness = (await runtime_readiness(runtime, account_identity=verification_context) if runtime == 'claude'
                  else await runtime_readiness(runtime))
     if readiness != 'ready':
-        raise ProjectError('请先安装并登录所选 Harness。', 409, code='harness_not_ready')
+        raise ProjectError('请先安装并登录所选 Harness。', 409, code='harness_not_ready', details={'status': readiness})
     if runtime == 'codex':
         choice = await codex_default_choice(verification_context=verification_context)
     else:
@@ -49,7 +49,8 @@ async def generation_environment(runtime: str) -> dict:
             stat = path.stat()
             executable.append((str(path), stat.st_size, stat.st_mtime_ns))
     except OSError as error:
-        raise ProjectError('无法确认 Harness CLI 安装，请重新检查。', 409, code='harness_not_ready') from error
+        raise ProjectError('无法确认 Harness CLI 安装，请重新检查。', 409, code='harness_not_ready',
+                           details={'status': 'not_installed'}) from error
     image_tool = verification_context.pop('imageGeneration', None)
     identity = (runtime, 'generation-adapter-v3', executable, choice['id'],
                 (model or choice.get('label')) if choice['id'] == 'default' else None,
@@ -61,11 +62,21 @@ async def generation_environment(runtime: str) -> dict:
     return environment
 
 
-async def observed_generation_environment(runtime: str) -> dict:
+async def checked_generation_environment(configs, runtime: str, *, observe=False, verifying=None) -> dict:
+    previous = await asyncio.to_thread(configs.verified_harness_configs, runtime)
     try:
         return await generation_environment(runtime)
-    except ProjectError:
-        return {}
+    except ProjectError as error:
+        if error.code == 'harness_not_ready':
+            status = (error.details or {}).get('status')
+            if status == 'needs_login':
+                await asyncio.to_thread(configs.expire_harness_verifications, previous, {runtime})
+            elif verifying and status is None:
+                selected = [source for source in previous if source['kind'] == verifying]
+                await asyncio.to_thread(configs.expire_harness_verifications, selected, {runtime})
+        if observe:
+            return {}
+        raise
 
 
 def _generation_error(code, *, terminal=False, message='Harness 未返回可用的生成结果。'):

@@ -475,6 +475,16 @@ def test_citation_metadata_streams_and_persists_without_changing_raw_text_or_off
     assert again[-1]['conversation']['messages'][-1]['sources'] == [source]
 
 
+def test_old_draft_without_image_selection_origin_stays_automatic_until_explicit_pick(assistant):
+    client, path, _ = assistant
+    value = dict(conversationId=client.get(path).json()['conversationId'], modelSelections={'image': str(uuid4())})
+    for fields, expected in [({}, True), ({'automaticImageSelection': False}, False)]:
+        client.put(path + '/draft', json={**value, **fields}).raise_for_status()
+        saved = client.get(path).json()
+        assert saved['automaticImageSelection'] is expected
+        assert saved['modelSelections'] == value['modelSelections']
+
+
 def test_threads_keep_drafts_history_and_independent_context(assistant):
     client, path, contexts = assistant
     first = client.get(path).json()

@@ -16,7 +16,7 @@ from opendirector.domain.providers.capabilities import agent_input_modalities
 from opendirector.domain.providers.local_models import local_error
 from opendirector.domain.providers.model_connection import connection_fields, connection_key, model_fields
 from opendirector.domain.providers.video_capabilities import check_video_config
-from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_REQUESTABLE, capability_fingerprint, harness_config, harness_config_id
+from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_REQUESTABLE, capability_fingerprint, harness_config, harness_config_id, harness_runtime
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 from opendirector.installation import legacy_state_file
 from opendirector.local_h3 import moss
@@ -248,6 +248,30 @@ class ModelConfigs:
                                     'revisions': {kind: revisions.get(kind) or uuid4().hex for kind in selected}}
             write_json(self.harness_path, connections)
 
+    @staticmethod
+    def _clear_harness_verification(connection, kind):
+        connection['fingerprints'].pop(kind, None)
+        connection['imageInputs'] = [key for key in connection['imageInputs'] if key != kind]
+        if kind in connection['verified']:
+            connection['verified'].remove(kind)
+        connection['revisions'][kind] = uuid4().hex
+
+    def expire_harness_verifications(self, previous, runtimes):
+        if not previous or not runtimes:
+            return
+        with self.lock:
+            connections = self._harness_connections()
+            changed = False
+            for source in previous:
+                runtime, kind = harness_runtime(source['url']), source['kind']
+                connection = connections.get(runtime)
+                if (runtime in runtimes and connection and source.get('capabilityRevision')
+                        and connection['revisions'].get(kind) == source['capabilityRevision']):
+                    self._clear_harness_verification(connection, kind)
+                    changed = True
+            if changed:
+                write_json(self.harness_path, connections)
+
     def harness_for_verification(self, runtime, kind, *, expected_revision=None, fingerprint=None, force=False):
         with self.lock:
             connections = self._harness_connections()
@@ -261,15 +285,10 @@ class ModelConfigs:
                 if connection['fingerprints'].get(kind) == fingerprint:
                     return None
                 force = kind in connection['fingerprints']
-            if force:
-                connection['fingerprints'].pop(kind, None)
-                connection['imageInputs'] = [key for key in connection['imageInputs'] if key != kind]
-                if kind in connection['verified']:
-                    connection['verified'].remove(kind)
             if revision is None or force:
-                revision = connection['revisions'][kind] = uuid4().hex
+                self._clear_harness_verification(connection, kind)
                 write_json(self.harness_path, connections)
-            return harness_config(runtime, kind), revision
+            return harness_config(runtime, kind), connection['revisions'][kind]
 
     def mark_harness_verified(self, runtime, kind, revision: str, fingerprint: str, *, input_modalities=()):
         with self.lock:

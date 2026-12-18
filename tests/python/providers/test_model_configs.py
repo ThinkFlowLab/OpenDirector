@@ -1086,8 +1086,8 @@ def test_workbuddy_has_no_harness_generation_adapters(api):
     assert catalog['models'] == []
 
 
-@pytest.mark.parametrize('expired_login', [False, True])
-def test_explicit_harness_reverification_clears_only_the_failed_capability(api, monkeypatch, expired_login):
+@pytest.mark.parametrize(('expired_login', 'force'), [(False, True), (True, True), (True, False)])
+def test_harness_reverification_clears_only_the_failed_capability(api, monkeypatch, expired_login, force):
     from opendirector.agent import harness_generation
     from opendirector.integrations.providers import GeneratedArtifact
 
@@ -1117,7 +1117,7 @@ def test_explicit_harness_reverification_clears_only_the_failed_capability(api, 
     assert calls == ['agent', 'image']
 
     fail_text = True
-    retry = client.post(endpoint + '/verify', json={**request, 'force': True})
+    retry = client.post(endpoint + '/verify', json={**request, 'force': force})
     assert retry.status_code == 409
     assert retry.json()['code'] == ('harness_not_ready' if expired_login else 'harness_text_test')
     fail_text = False
@@ -1188,10 +1188,15 @@ def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monk
     assert client.get(endpoint + '?runtime=codex').json()['connections'][0]['verified'] == ['agent']
     assert client.post(endpoint + '/verify', json=request).raise_for_status().json()['connections'][0]['verified'] == ['agent']
 
+    environment['status'] = 'unknown'
+    assert client.get(endpoint + '?runtime=codex').json()['models'] == []
+    environment['status'] = 'ready'
+    assert client.get(endpoint + '?runtime=codex').json()['connections'][0]['verified'] == ['agent']
     executable.write_text('second install with different metadata', encoding='utf-8')
     assert client.get(endpoint + '?runtime=codex').json()['models'] == []
     environment['status'] = 'needs_login'
     assert client.get(endpoint + '?runtime=codex').json()['models'] == []
+    assert not ModelConfigs(store.repository).harness_sources()
     assert client.post(endpoint + '/verify', json=request).json()['code'] == 'harness_not_ready'
     assert dispatched == ['fixture-vision', 'fixture-text', 'fixture-text', 'fixture-text']
 

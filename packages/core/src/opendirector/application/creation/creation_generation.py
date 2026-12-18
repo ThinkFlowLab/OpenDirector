@@ -186,7 +186,7 @@ class CreationGeneration(GenerationRuntime):
         try:
             if expected is None:
                 raise ProjectError(_HARNESS_REVERIFY, 409)
-            environment = await asyncio.to_thread(gateway().harness_generation_environment, harness_runtime(model.url))
+            environment = await asyncio.to_thread(gateway().harness_generation_environment, self.configs, harness_runtime(model.url))
             current = await retry_storage_lock(dispatch_config)
             observed = self._checked_harness_model(current, environment)
             if (self._job_fingerprint(current) != expected or observed['harnessModelId'] != model.harnessModelId
@@ -207,9 +207,14 @@ class CreationGeneration(GenerationRuntime):
         model = _INPUTS.get().inputSnapshot.model
         before_dispatch = partial(self._check_harness_dispatch, task, model)
         observed = await before_dispatch()
-        result = await gateway().generate_with_harness(
-            {**config, **observed}, prompt, thinking=parameters.get('thinking', 'auto'),
-            max_tokens=parameters.get('max_tokens', 8192), before_dispatch=before_dispatch)
+        try:
+            result = await gateway().generate_with_harness(
+                {**config, **observed}, prompt, thinking=parameters.get('thinking', 'auto'),
+                max_tokens=parameters.get('max_tokens', 8192), before_dispatch=before_dispatch)
+        except GenerationError as error:
+            if error.details.providerCode == 'harness_authentication':
+                await asyncio.to_thread(self.configs.expire_harness_verifications, [config], {harness_runtime(model.url)})
+            raise
         return (result,)
 
     def get_job(self, project_id, job_id):
@@ -678,7 +683,7 @@ class CreationGeneration(GenerationRuntime):
         assets_by_id = {asset.id: asset for asset in snapshot.assets}
         records = {str(asset.id): media_record(asset) for asset in snapshot.assets}
         presentation = snapshot.model_dump(mode='json')
-        read_environment = cache(gateway().harness_generation_environment)
+        read_environment = cache(partial(gateway().harness_generation_environment, self.configs))
 
         items = []
         by_kind: dict[str, int] = {}
@@ -942,7 +947,8 @@ class CreationGeneration(GenerationRuntime):
                 if (pipeline_source is not None and capability_config['protocol'] == HARNESS_PROTOCOL
                         and self._job_fingerprint(capability_config) != pipeline_source.get('harnessVerificationFingerprint')):
                     raise ProjectError(_HARNESS_REVERIFY, 409, code='harness_settings_changed')
-                harness_model = self.prepare_harness_model(capability_config, gateway().harness_generation_environment)
+                harness_model = self.prepare_harness_model(
+                    capability_config, partial(gateway().harness_generation_environment, self.configs))
                 if capability_config['protocol'] != HARNESS_PROTOCOL:
                     capability_identity = self.availability.prepare(capability_config)
             except ProjectError as error:
