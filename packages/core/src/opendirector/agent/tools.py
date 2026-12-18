@@ -1465,12 +1465,12 @@ class AgentTools:
         return await self._journal_project_write(
             project_id, turn_id, session, call_id, command,
             config=config, native_runtime=native_runtime, execution_directory=execution_directory,
-            allowed_image_models=image_models_for(command.payload.specId) if command.type == 'generation.submit' else (),
+            image_models_for=image_models_for,
         )
 
     async def _journal_project_write(self, project_id, turn_id, session, call_id, command, *,
                                      config=None, native_runtime=None, execution_directory=None, preserve_dispatch_error=False,
-                                     allowed_image_models=()):
+                                     image_models_for=None):
         command_dict = command.model_dump(mode='json')
         input_fp = command_fingerprint(command)
         replayed = await asyncio.to_thread(
@@ -1487,22 +1487,24 @@ class AgentTools:
         async with self._dispatch_write(project_id, turn_id, str(command.commandId), session):
             return await self._execute_project_write(
                 project_id, turn_id, session, call_id, command, command_dict, input_fp, config, native_runtime,
-                execution_directory, preserve_dispatch_error=preserve_dispatch_error, allowed_image_models=allowed_image_models,
+                execution_directory, preserve_dispatch_error=preserve_dispatch_error, image_models_for=image_models_for,
             )
 
     async def _execute_project_write(
         self, project_id, turn_id, session, call_id, command, command_dict, input_fp, config, native_runtime,
-        execution_directory, *, preserve_dispatch_error=False, allowed_image_models=(),
+        execution_directory, *, preserve_dispatch_error=False, image_models_for=None,
     ):
         try:
             if command.type == 'generation.submit':
+                allowed_image_models = image_models_for(command.payload.specId) if image_models_for else ()
                 receipt = await self.generation.execute(command, session=session, source='agent', agent_origin=(turn_id, call_id),
                     active_harness=native_runtime or 'default',
                     **({'allowed_image_models': allowed_image_models} if allowed_image_models else {}))
             elif command.type in {'job.cancel', 'job.recover', 'pipeline.start', 'pipeline.pause',
                                   'pipeline.resume', 'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
                 receipt = await self.generation.execute(command, session=session, source='agent',
-                    active_harness=native_runtime or 'default')
+                    active_harness=native_runtime or 'default',
+                    **({'image_models_for': image_models_for} if command.type in {'pipeline.start', 'pipeline.retry'} else {}))
             elif command.type in {'asset.writeText', 'artifact.publish'}:
                 if config is not None:
                     provenance = AssetProvenance(source='agent_written', agentRunId=turn_id,

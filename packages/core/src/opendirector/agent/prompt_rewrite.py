@@ -191,8 +191,6 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None):
                 'type': 'base64', 'media_type': 'image/jpeg', 'data': part['image_url']['url'].split(',', 1)[1]
             }} for part in parts]
             data = json.dumps({'type': 'user', 'message': {'role': 'user', 'content': content}}, ensure_ascii=False)
-        if before_dispatch is not None:
-            await before_dispatch()
         try:
             process = await asyncio.create_subprocess_exec(*args, cwd=work, env=env,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -201,6 +199,8 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None):
             raise ProjectError('提示词优化需要可直接运行的 Agent CLI，请检查安装。', 503,
                 code='prompt_optimization_cli') from error
         try:
+            if before_dispatch is not None:
+                await before_dispatch()
             output, _ = await process.communicate((data + '\n').encode())
             records = []
             turn_open = False

@@ -29,7 +29,9 @@ from opendirector.domain.creation.generation import (
     resolve_h3_timeline_guide, DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
     is_kling_draft, reference_music_seconds, validate_generation, validate_image_source)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
-from opendirector.domain.creation.harness_sources import HARNESS_PROTOCOL, capability_fingerprint, harness_runtime
+from opendirector.domain.creation.harness_sources import (
+    HARNESS_CAPABILITIES, HARNESS_PROTOCOL, capability_fingerprint, harness_config_id, harness_runtime,
+)
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.generation import GenerationError, GenerationFailure
@@ -162,26 +164,37 @@ class CreationGeneration(GenerationRuntime):
     def _job_fingerprint(config):
         return sha256(f"{config['verificationFingerprint']}:{config['capabilityRevision']}".encode()).hexdigest()
 
-    async def _check_harness_cancellation(self, task):
-        job = await retry_storage_lock(self.get_job, task['projectId'], task['id'])
+    def pipeline_harness_proofs(self, active_harness, specs):
+        sources = {harness_config_id(active_harness, kind) for kind in HARNESS_CAPABILITIES.get(active_harness, ())}
+        if not sources or not any(str(spec.modelConfigId) in sources for spec in specs):
+            return {}
+        return {config['id']: self._job_fingerprint(config)
+                for config in self.configs.verified_harness_configs(active_harness)}
+
+    def _check_harness_cancellation(self, task):
+        job = self.get_job(task['projectId'], task['id'])
         if job is None or job.cancelRequested or job.status == 'cancelled':
             raise SubmissionCancelled(task['phase'])
 
     async def _check_harness_dispatch(self, task, model):
+        def dispatch_config():
+            with self.projects._publication_lock(task['projectId']):
+                self._check_harness_cancellation(task)
+                return self.configs.resolve(str(model.modelConfigId), model.kind)
+
         expected = model.harnessVerificationFingerprint
         try:
             if expected is None:
                 raise ProjectError(_HARNESS_REVERIFY, 409)
             environment = await asyncio.to_thread(gateway().harness_generation_environment, harness_runtime(model.url))
-            current = await asyncio.to_thread(self.configs.resolve, str(model.modelConfigId), model.kind)
+            current = await retry_storage_lock(dispatch_config)
             observed = self._checked_harness_model(current, environment)
             if (self._job_fingerprint(current) != expected or observed['harnessModelId'] != model.harnessModelId
                     or tuple(observed['inputModalities']) != model.inputModalities):
                 raise ProjectError(_HARNESS_REVERIFY, 409)
         except ProjectError as error:
-            await self._check_harness_cancellation(task)
+            await retry_storage_lock(self._check_harness_cancellation, task)
             raise GenerationError(_HARNESS_EXPIRED, 409) from error
-        await self._check_harness_cancellation(task)
         return observed
 
     async def _produce(self, config, task, submitted, result_ready, cache):
@@ -904,7 +917,7 @@ class CreationGeneration(GenerationRuntime):
                    **({'agentRunId': agent_origin[0], 'agentCallId': agent_origin[1]} if agent_origin else {}))
 
     def prepare(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None,
-                allowed_image_models=(), active_harness=None):
+                allowed_image_models=(), active_harness=None, pipeline_source=None):
         replay = self.projects.replay(command)
         if replay is not None:
             return replay
@@ -915,6 +928,9 @@ class CreationGeneration(GenerationRuntime):
         voice_spec = next((spec for spec in initial.generationSpecs if spec.id == command.payload.specId), None)
         if voice_spec is not None:
             validate_image_source(voice_spec, allowed_image_models)
+            if pipeline_source and (str(voice_spec.modelConfigId) != pipeline_source['modelConfigId']
+                                    or str(voice_spec.id) != pipeline_source['specId']):
+                raise ProjectError('生成来源已变化，请重新提交。', 409, code='revision_conflict')
         capability_identity = None
         capability_failure = None
         harness_model = None
@@ -923,6 +939,9 @@ class CreationGeneration(GenerationRuntime):
                 capability_config = self.configs.resolve(
                     str(voice_spec.modelConfigId), 'agent' if voice_spec.kind == 'text' else voice_spec.kind,
                     require_running=True, active_harness=active_harness)
+                if (pipeline_source is not None and capability_config['protocol'] == HARNESS_PROTOCOL
+                        and self._job_fingerprint(capability_config) != pipeline_source.get('harnessVerificationFingerprint')):
+                    raise ProjectError(_HARNESS_REVERIFY, 409, code='harness_settings_changed')
                 harness_model = self.prepare_harness_model(capability_config, gateway().harness_generation_environment)
                 if capability_config['protocol'] != HARNESS_PROTOCOL:
                     capability_identity = self.availability.prepare(capability_config)
@@ -1006,7 +1025,7 @@ class CreationGeneration(GenerationRuntime):
         return self.projects.commit(command, accept, session=session, source=source)
 
     async def execute(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None,
-                      allowed_image_models=(), active_harness=None):
+                      allowed_image_models=(), active_harness=None, pipeline_source=None, image_models_for=None):
         if command.type in {'pipeline.start', 'pipeline.pause', 'pipeline.resume',
                             'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             executor = getattr(self, 'pipelines', None)
@@ -1016,7 +1035,7 @@ class CreationGeneration(GenerationRuntime):
             if command.type == 'pipeline.start':
                 execution = await executor.submit(
                     command.projectId, command.payload, command.commandId, session, input_fingerprint=fingerprint,
-                    active_harness=active_harness,
+                    active_harness=active_harness, image_models_for=image_models_for,
                 )
             else:
                 method = {
@@ -1029,7 +1048,7 @@ class CreationGeneration(GenerationRuntime):
                 execution = await getattr(executor, method)(
                     command.projectId, command.payload, session,
                     operation_id=command.commandId, input_fingerprint=fingerprint,
-                    **({'active_harness': active_harness} if command.type == 'pipeline.retry' else {}),
+                    **({'active_harness': active_harness, 'image_models_for': image_models_for} if command.type == 'pipeline.retry' else {}),
                 )
             return CommandReceipt(commandId=command.commandId, projectId=command.projectId,
                                   inputFingerprint=fingerprint, status='applied',
@@ -1037,7 +1056,8 @@ class CreationGeneration(GenerationRuntime):
         if command.type == 'generation.submit':
             pending = asyncio.create_task(retry_storage_lock(
                 self.prepare, command, session=session, source=source, agent_origin=agent_origin,
-                consent_job_id=consent_job_id, allowed_image_models=allowed_image_models, active_harness=active_harness))
+                consent_job_id=consent_job_id, allowed_image_models=allowed_image_models, active_harness=active_harness,
+                pipeline_source=pipeline_source))
             async def finish():
                 try:
                     receipt = await pending

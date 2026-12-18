@@ -414,11 +414,12 @@ async def cancel_from_peer(project, peer):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('kind', ['text', 'image'])
+@pytest.mark.parametrize('stage', ['text', 'image', 'stdin'])
 @pytest.mark.parametrize('change', ['cancel', 'account', 'disabled', 'reenabled'])
-async def test_harness_initialization_stops_first_request(project, monkeypatch, tmp_path, kind, change):
+async def test_harness_initialization_stops_first_request(project, monkeypatch, tmp_path, stage, change):
     from opendirector.agent import harness_generation
 
+    kind = 'text' if stage == 'stdin' else stage
     store, pid, session = project
     configs, submit = verified_harness_request(project, kind=kind)
     runner = CreationGeneration(store, configs)
@@ -439,7 +440,8 @@ def pause():
 if '--help' in sys.argv:
     pause()
 elif sys.argv[1] == 'exec':
-    Path(__file__).with_suffix('.sent').touch()
+    if sys.stdin.read():
+        Path(__file__).with_suffix('.sent').touch()
 else:
     for line in sys.stdin:
         request = json.loads(line)
@@ -460,6 +462,20 @@ else:
 
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(script)])
+    if stage == 'stdin':
+        spawn = asyncio.create_subprocess_exec
+
+        async def pause_after_spawn(*args, **kwargs):
+            process = await spawn(*args, **kwargs)
+            if str(script) in args:
+                script.with_suffix('.ready').touch()
+                async with asyncio.timeout(8):
+                    while not script.with_suffix('.go').exists():
+                        await asyncio.sleep(.02)
+            return process
+
+        monkeypatch.setattr(harness_generation.native, 'codex_isolation_flags', lambda _: [])
+        monkeypatch.setattr(asyncio, 'create_subprocess_exec', pause_after_spawn)
     try:
         receipt = await runner.execute(submit, session=session)
         assert receipt.status == 'accepted'
@@ -489,6 +505,43 @@ else:
     finally:
         script.with_suffix('.go').touch()
         await peer.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_capability_revoked_during_last_job_read_stops_dispatch(project, monkeypatch):
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    configs, submit = verified_harness_request(project)
+    runner = CreationGeneration(store, configs)
+    sent = []
+
+    async def environment(runtime):
+        return dict(harnessModelId='fixture', inputModalities=['text'], verificationFingerprint=HARNESS_PROOF)
+
+    async def generate(source, prompt, *, before_dispatch, **kwargs):
+        read = runner.get_job
+
+        def revoke(*args):
+            job = read(*args)
+            configs.save_harness_capabilities('codex', [])
+            return job
+
+        with monkeypatch.context() as patch:
+            patch.setattr(runner, 'get_job', revoke)
+            await before_dispatch()
+        sent.append(prompt)
+        return GeneratedArtifact('md', b'Unexpected dispatch')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    try:
+        receipt = await runner.execute(submit, session=session)
+        final = await runner.wait_for_job(pid, receipt.jobIds[0])
+        assert final.status == 'failed' and final.errorDetails.providerCode == 'harness_settings_changed'
+        assert not sent and not store.snapshot(pid).results
+    finally:
         await runner.close()
 
 
@@ -884,6 +937,11 @@ async def test_harness_text_submission_enforces_the_catalog_image_count(project,
             payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
         receipt = await runner.execute(submit, session=session)
         assert receipt.status == 'rejected' and '最多支持 8 张图片' in receipt.issues[0].message, receipt
+        from opendirector_api.localization import localized_pipeline_issue
+        issue = receipt.issues[0].model_dump(mode='json')
+        assert issue['code'] == 'image_input_count'
+        assert localized_pipeline_issue('en-US', issue)['message'] == 'Up to 8 images; 9 added.'
+        assert localized_pipeline_issue('zh-CN', issue) == issue
         assert store.snapshot(pid).jobs == ()
     finally:
         await runner.close()

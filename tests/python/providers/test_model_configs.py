@@ -1086,7 +1086,8 @@ def test_workbuddy_has_no_harness_generation_adapters(api):
     assert catalog['models'] == []
 
 
-def test_explicit_harness_reverification_clears_only_the_failed_capability(api, monkeypatch):
+@pytest.mark.parametrize('expired_login', [False, True])
+def test_explicit_harness_reverification_clears_only_the_failed_capability(api, monkeypatch, expired_login):
     from opendirector.agent import harness_generation
     from opendirector.integrations.providers import GeneratedArtifact
 
@@ -1096,6 +1097,8 @@ def test_explicit_harness_reverification_clears_only_the_failed_capability(api, 
     fail_text = False
 
     async def environment(runtime):
+        if expired_login and fail_text:
+            raise ProjectError('Login expired', 409, code='harness_not_ready')
         return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': 'same-profile'}
 
     async def generate(source, prompt, **kwargs):
@@ -1115,15 +1118,16 @@ def test_explicit_harness_reverification_clears_only_the_failed_capability(api, 
 
     fail_text = True
     retry = client.post(endpoint + '/verify', json={**request, 'force': True})
-    assert retry.status_code == 409 and retry.json()['code'] == 'harness_text_test'
+    assert retry.status_code == 409
+    assert retry.json()['code'] == ('harness_not_ready' if expired_login else 'harness_text_test')
+    fail_text = False
     settings = client.get(endpoint + '?runtime=codex').raise_for_status().json()
     assert settings['connections'][0]['verified'] == ['image']
     assert [item['kind'] for item in settings['models']] == ['image']
 
-    fail_text = False
     renewed = client.post(endpoint + '/verify', json=request).raise_for_status().json()
     assert set(renewed['connections'][0]['verified']) == {'agent', 'image'}
-    assert calls == ['agent', 'image', 'agent', 'agent']
+    assert calls == ['agent', 'image'] + ['agent'] * (1 if expired_login else 2)
 
 
 def test_harness_reverification_tracks_current_cli_model_and_readiness(api, monkeypatch):

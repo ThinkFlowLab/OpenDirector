@@ -6,7 +6,7 @@ export const models = {
   "models.connection.serviceUrl": "服务地址",
   "models.connection.key": "API Key",
   "models.connection.apiKey": "API 密钥（选填）",
-  "models.harness.help": "勾选当前 Harness 要在画布和助手里使用的能力。验证生图会试生成一张图片，可能消耗账户额度。",
+  "models.harness.help": "勾选当前 Harness 要在画布和助手里使用的能力。验证或重新验证时会试生成一段文字或一张图片，可能消耗账户额度。",
   "models.harness.current": "当前外部 Harness",
   "models.harness.empty": "请先在 AI 助手里选择并接入外部 Harness。",
   "models.harness.notReady": "当前 Harness 尚未就绪。登录后可以重新检测。",

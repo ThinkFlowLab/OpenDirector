@@ -206,18 +206,20 @@ class ModelConfigs:
                 for runtime, value in connections.items() if active_harness is None or runtime == active_harness
                 for kind, fingerprint in value['fingerprints'].items()]
 
-    def harness_sources(self, *, runtime=None, environment=None):
+    def verified_harness_configs(self, runtime):
         if runtime is not None and not HARNESS_CAPABILITIES.get(runtime):
             return []
         with self.lock:
             try:
-                sources = self._verified_harness_configs(self._harness_connections(), runtime)
+                return self._verified_harness_configs(self._harness_connections(), runtime)
             except ProjectError as error:
                 if error.code != 'harness_settings':
                     raise
                 return []
-            return [self._public(item) for item in sources
-                    if environment is None or item['verificationFingerprint'] == capability_fingerprint(environment, item['kind'])]
+
+    def harness_sources(self, *, runtime=None, environment=None):
+        return [self._public(item) for item in self.verified_harness_configs(runtime)
+                if environment is None or item['verificationFingerprint'] == capability_fingerprint(environment, item['kind'])]
 
     def harness_catalog(self, *, runtime=None, environment=None):
         with self.lock:

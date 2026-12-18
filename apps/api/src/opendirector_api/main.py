@@ -373,12 +373,12 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         runtime, kind = value.runtime, value.kind
         if kind not in HARNESS_CAPABILITIES[runtime]:
             raise ProjectError('此 Harness 未接入所选生成能力。', 422, code='harness_unsupported')
-        _, revision = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind)
+        _, revision = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind, force=value.force)
         async with harness_configuration:
             environment = await generation_environment(runtime)
             fingerprint = capability_fingerprint(environment, kind)
             current = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind,
-                                              expected_revision=revision, fingerprint=fingerprint, force=value.force)
+                                              expected_revision=revision, fingerprint=fingerprint)
             if current is None:
                 return await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment=environment)
             source, revision = current

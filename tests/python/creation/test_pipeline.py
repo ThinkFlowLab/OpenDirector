@@ -578,6 +578,107 @@ async def test_cancelled_pipeline_does_not_submit_saved_generation_without_recei
 
 
 @pytest.mark.anyio
+async def test_assistant_pipeline_checks_restored_image_source(project):
+    from opendirector.agent.tools import AgentTools
+    from opendirector.domain.creation.harness_sources import harness_config_id
+
+    store, pid, session = project
+    provider = StubProvider()
+    generation, pipelines, _ = _make_runtime(project, provider)
+    configs = generation.configs
+    api = configs.save('image', 'http://127.0.0.1:9/v1', 'fixture-api', '',
+                       connection_type='self_hosted', protocol='openai', auth_mode='none', capability_auto_check=False)
+    codex = harness_config_id('codex', 'image')
+    item, spec = media(project, 'image', purpose='generation')
+    tools = AgentTools(store, generation, configs)
+    try:
+        for model in (api['id'], codex):
+            changed = spec.model_copy(update={'modelConfigId': UUID(model), 'prompt': 'A red toy'})
+            saved = send(store, pid, 'generationSpec.update', session=session,
+                         versions=[ver('generation_spec', spec)], spec=changed)
+            assert saved.status == 'applied'
+            if model == api['id']:
+                previous = saved.commandId
+            spec, = store.snapshot(pid).generationSpecs
+        restored = send(store, pid, 'generationSpec.restore', session=session,
+                        versions=[ver('generation_spec', spec)], specId=spec.id, commandId=previous)
+        assert restored.status == 'applied'
+        assert str(store.snapshot(pid).generationSpecs[0].modelConfigId) == api['id']
+        command = dict(type='pipeline.start', payload=dict(scope=dict(kind='selection', itemIds=[str(item.id)])))
+        receipt = await tools.execute(pid, uuid4(), session, 'run', 'execute_command', command, [], None, 'codex',
+                                      initial_image_models={str(spec.id): codex}, preferred_image_model=codex)
+        status = await _wait_pipeline(pipelines, pid, receipt['pipelineExecutionId'])
+        assert status['status'] == 'failed' and status['issue']['code'] == 'harness_image_selection_changed'
+        assert not provider.calls and not store.snapshot(pid).jobs
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('change', ['none', 'verify_again', 'switch_source'])
+async def test_pending_generation_keeps_its_original_source(project, monkeypatch, change):
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    store, pid, session = project
+    gate = asyncio.Event()
+    provider = StubProvider(gate=gate, barrier_prompts=['first'])
+    generation, pipelines, api = _make_runtime(project, provider)
+    configs = generation.configs
+
+    def verify():
+        configs.save_harness_capabilities('codex', ['agent'])
+        _, revision = configs.harness_for_verification('codex', 'agent')
+        configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+
+    verify()
+    first, _ = _make_text_node(project, api, 'first')
+    second, spec = _make_text_node(project, configs.harness_sources()[0], 'second')
+    _link(project, first, second, spec)
+    sent = []
+
+    async def environment(runtime):
+        return dict(harnessModelId='same', inputModalities=['text'], verificationFingerprint='a' * 64)
+
+    async def generate(source, prompt, *, before_dispatch, **kwargs):
+        await before_dispatch()
+        sent.append(source['id'])
+        return GeneratedArtifact('md', b'Final')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+                               payload=dict(scope=dict(kind='from_node', itemId=first.id))))
+    try:
+        await generation.execute(start, session=session, active_harness='codex')
+        await asyncio.wait_for(provider.barrier_ready.wait(), 5)
+        if change == 'verify_again':
+            configs.save_harness_capabilities('codex', [])
+            verify()
+        elif change == 'switch_source':
+            saved = next(s for s in store.snapshot(pid).generationSpecs if s.id == spec.id)
+            assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', saved)],
+                        spec=saved.model_copy(update={'modelConfigId': UUID(api['id'])})).status == 'applied'
+        gate.set()
+        status = await _wait_pipeline(pipelines, pid, start.commandId)
+        assert provider.calls == ['first']
+        if change != 'none':
+            assert status['status'] == 'failed' and not sent
+            retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
+                                       payload=dict(executionId=start.commandId)))
+            await generation.execute(retry, session=session, active_harness='codex')
+            status = await _wait_pipeline(pipelines, pid, start.commandId)
+        assert status['status'] == 'succeeded'
+        assert sent == ([] if change == 'switch_source' else [str(spec.modelConfigId)])
+        assert provider.calls == (['first', 'second'] if change == 'switch_source' else ['first'])
+    finally:
+        gate.set()
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('entry,runtime,failure', [
     ('agent', 'claude', None), ('agent', 'codex', None),
     ('canvas', 'claude', None), ('canvas', 'codex', None),

@@ -6,7 +6,7 @@ export const models = {
   "models.connection.serviceUrl": "Service URL",
   "models.connection.key": "API Key",
   "models.connection.apiKey": "API key (optional)",
-  "models.harness.help": "Choose which capabilities of the current Harness to use in the canvas and assistant. Checking image generation makes one test image and may use your account quota.",
+  "models.harness.help": "Choose which capabilities of the current Harness to use in the canvas and assistant. Verifying or rechecking a capability generates a short text or one image and may use your account quota.",
   "models.harness.current": "Current external Harness",
   "models.harness.empty": "Select and connect an external Harness in the AI assistant first.",
   "models.harness.notReady": "The current Harness is not ready. Check again after signing in.",

@@ -12,7 +12,6 @@ from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.pipeline import (
     ACTIVE_EXECUTION_STATUSES,
     TERMINAL_EXECUTION_STATUSES,
-    CompiledPipelineGraph,
     assembly_input_fingerprint,
     can_transition_execution,
     compile_pipeline,
@@ -176,9 +175,9 @@ class PipelineExecutor:
             'updatedAt': record.get('updatedAt'),
         }
 
-    def _compile(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None) -> CompiledPipelineGraph:
+    def _compile(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None):
         snapshot = self.projects.snapshot(project_id)
-        return compile_pipeline(
+        return snapshot, compile_pipeline(
             snapshot,
             scope,
             cache_policy=cache_policy,
@@ -186,7 +185,7 @@ class PipelineExecutor:
         )
 
     async def plan(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None) -> dict:
-        graph = await asyncio.to_thread(
+        _, graph = await asyncio.to_thread(
             self._compile,
             UUID(str(project_id)),
             scope,
@@ -195,7 +194,24 @@ class PipelineExecutor:
         )
         return graph.model_dump(mode='json')
 
-    def _accept_start(self, project_id: UUID, payload, operation_id: UUID, session, input_fingerprint, active_harness=None):
+    def _bind_sources(self, steps, snapshot, active_harness, image_models_for):
+        items = {str(item.id): item for item in snapshot.canvasItems}
+        specs = {spec.id: spec for spec in snapshot.generationSpecs}
+        proofs = self.generation.pipeline_harness_proofs(active_harness, specs.values())
+        for step in steps:
+            if step['kind'] != 'generation' or step.get('jobId'):
+                continue
+            item = items.get(step['itemId'])
+            spec = specs.get(item.binding.objectRef.id) if item and item.binding.role == 'generation' else None
+            if spec is None:
+                raise ProjectError('找不到节点的生成配置。', 409, code='pipeline_step_invalid')
+            model_id = str(spec.modelConfigId)
+            step['source'] = {'specId': str(spec.id), 'modelConfigId': model_id,
+                              'harnessVerificationFingerprint': proofs.get(model_id)}
+            step['allowedImageModels'] = image_models_for(spec.id) if image_models_for and spec.kind == 'image' else ()
+
+    def _accept_start(self, project_id: UUID, payload, operation_id: UUID, session, input_fingerprint,
+                      active_harness=None, image_models_for=None):
         self._check_lease(project_id, session)
         execution_id = str(operation_id)
         try:
@@ -210,7 +226,7 @@ class PipelineExecutor:
                     if execution_id in existing.get('controlOperations', {}):
                         raise ProjectError('此操作 ID 已用于不同的流水线请求。', 409, code='command_conflict')
 
-                graph = self._compile(
+                snapshot, graph = self._compile(
                     project_id,
                     payload.scope,
                     cache_policy=payload.cachePolicy,
@@ -221,6 +237,7 @@ class PipelineExecutor:
                     raise ProjectError(first.message, 409, code=first.code)
 
                 steps = [_step_record(step) for step in graph.steps]
+                self._bind_sources(steps, snapshot, active_harness, image_models_for)
                 all_cached = all(step['status'] == 'cached' for step in steps)
                 now = time_ns()
                 record = {
@@ -265,12 +282,15 @@ class PipelineExecutor:
         continuation.add_done_callback(finished)
         return await asyncio.shield(continuation)
 
-    async def submit(self, project_id, payload, operation_id, session, *, input_fingerprint=None, active_harness=None):
+    async def submit(self, project_id, payload, operation_id, session, *, input_fingerprint=None,
+                     active_harness=None, image_models_for=None):
         return await self._accept_and_launch(
-            self._accept_start, UUID(str(project_id)), payload, UUID(str(operation_id)), session, input_fingerprint, active_harness,
+            self._accept_start, UUID(str(project_id)), payload, UUID(str(operation_id)), session, input_fingerprint,
+            active_harness, image_models_for,
         )
 
-    def _mutate_control(self, project_id: UUID, execution_id: UUID, session, operation_id: UUID, input_fingerprint, action: str, payload=None, active_harness=None):
+    def _mutate_control(self, project_id: UUID, execution_id: UUID, session, operation_id: UUID, input_fingerprint,
+                        action: str, payload=None, active_harness=None, image_models_for=None):
         self._check_lease(project_id, session)
         op_id = str(operation_id)
         op_entry = {'action': action, 'inputFingerprint': input_fingerprint}
@@ -321,6 +341,7 @@ class PipelineExecutor:
                         if payload is not None:
                             record['stopOnFailure'] = bool(payload.stopOnFailure)
                             record['maxConcurrency'] = int(payload.maxConcurrency)
+                        retry_steps = []
                         for step in record['steps']:
                             if step['status'] in {'failed', 'skipped', 'cancelled'}:
                                 step['status'] = 'pending'
@@ -328,6 +349,8 @@ class PipelineExecutor:
                                 step['command'] = None
                                 step['jobId'] = None
                                 step['issue'] = None
+                                retry_steps.append(step)
+                        self._bind_sources(retry_steps, self.projects.snapshot(project_id), active_harness, image_models_for)
                         record['status'] = 'queued'
                     elif action == 'adopt':
                         if status != 'awaiting_input':
@@ -386,10 +409,11 @@ class PipelineExecutor:
                         pass
         return result
 
-    async def retry(self, project_id, payload, session, *, operation_id, input_fingerprint, active_harness=None):
+    async def retry(self, project_id, payload, session, *, operation_id, input_fingerprint,
+                    active_harness=None, image_models_for=None):
         return await self._accept_and_launch(
             self._mutate_control, UUID(str(project_id)), payload.executionId, session,
-            UUID(str(operation_id)), input_fingerprint, 'retry', payload, active_harness,
+            UUID(str(operation_id)), input_fingerprint, 'retry', payload, active_harness, image_models_for,
         )
 
     async def adopt(self, project_id, payload, session, *, operation_id, input_fingerprint):
@@ -568,7 +592,10 @@ class PipelineExecutor:
                 command = parse_command(step['command'])
                 receipt = await self._replay_or_check_cancelled(record, command)
                 if receipt is None:
-                    receipt = await self.generation.execute(command, source='background', active_harness=record.get('activeHarness'))
+                    receipt = await self.generation.execute(
+                        command, source='background', active_harness=record.get('activeHarness'),
+                        pipeline_source=step.get('source', {}), allowed_image_models=step.get('allowedImageModels', ()),
+                    )
                 if receipt.status == 'rejected':
                     issue = receipt.issues[0]
                     raise ProjectError(issue.message, 409, code=issue.code)
