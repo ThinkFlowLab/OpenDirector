@@ -1152,7 +1152,7 @@ def test_changing_video_protocol_resets_inherited_adapter_and_capabilities(api):
     assert patched.json()["videoAdapter"] == "auto" and patched.json()["videoCapabilities"] is None
 
 
-@pytest.mark.parametrize("preset_id", [5, ["a"], "x" * 65])
+@pytest.mark.parametrize("preset_id", [5, ["a"], "", "x" * 65])
 def test_malformed_saved_preset_id_is_rejected_on_read(tmp_path, preset_id):
     configs = ModelConfigs(tmp_path)
     configs.save("image", "http://127.0.0.1:8000/v1", "m", "",
@@ -1168,12 +1168,14 @@ def test_malformed_saved_preset_id_is_rejected_on_read(tmp_path, preset_id):
 
 def test_preset_id_is_bounded_on_write(tmp_path):
     configs = ModelConfigs(tmp_path)
-    with pytest.raises(ProjectError):
+    with pytest.raises(ProjectError) as too_long:
         configs.save("image", "http://127.0.0.1:8000/v1", "m", "",
                      connection_type="self_hosted", protocol="openai", auth_mode="none",
                      preset_id="x" * 65)
-    with pytest.raises(ProjectError):
+    assert too_long.value.code == "model_preset_invalid"
+    with pytest.raises(ProjectError) as empty:
         configs.save_many("image", "http://127.0.0.1:8000/v1", ["m"], "",
                           connection_type="self_hosted", protocol="openai", auth_mode="none",
                           preset_id="")
+    assert empty.value.code == "model_preset_invalid"
     assert ModelConfigs(tmp_path).list() == []

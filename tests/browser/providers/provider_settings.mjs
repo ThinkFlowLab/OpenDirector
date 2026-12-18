@@ -37,14 +37,11 @@ const calls = [];
 const initialModelIds = new Set(
   (await call("/api/model-configs")).map((model) => model.id),
 );
-for (const model of await call("/api/model-configs")) {
-  if (model.modelId === "video-gen")
-    await call(`/api/model-configs/${model.id}`, undefined, "DELETE");
-}
+const adaptedVideoId = `video-gen-${crypto.randomUUID().slice(0, 8)}`;
 const adaptedVideo = await call("/api/model-configs", {
   kind: "video",
   url: "http://127.0.0.1:8000/v1",
-  modelId: "video-gen",
+  modelId: adaptedVideoId,
   apiKey: "",
   connectionType: "self_hosted",
   protocol: "vllm_omni",
@@ -336,7 +333,7 @@ try {
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
   await modelCategories.getByRole("button", { name: "Video", exact: true }).click();
-  const adaptedService = page.locator(".cw-model-service").filter({ hasText: "video-gen" });
+  const adaptedService = page.locator(".cw-model-service").filter({ hasText: adaptedVideoId });
   await adaptedService.waitFor();
   await adaptedService.getByRole("button", { name: "Manage", exact: true }).click();
   assert.equal(
@@ -351,10 +348,10 @@ try {
     .getByRole("combobox", { name: "Stage", exact: true })
     .selectOption({ label: "vLLM-Omni depth API (Video Depth Anything, Depth Anything 3)" });
   assert.equal(
-    await page.getByRole("checkbox", { name: "video-gen", exact: true }).count(),
+    await page.getByRole("checkbox", { name: adaptedVideoId, exact: true }).count(),
     0,
   );
-  await addModel("video-gen");
+  await addModel(adaptedVideoId);
   await page.getByRole("button", { name: "Save service", exact: true }).click();
   await page.getByRole("button", { name: "Add service", exact: true }).waitFor();
   const changedVideo = (await call("/api/model-configs")).find(
