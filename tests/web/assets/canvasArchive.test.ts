@@ -318,6 +318,191 @@ test("adopted generation outputs are exported as asset files too", async () => {
   assert.deepEqual(saved.nodes[0].data.generationEvidence.references, {
     "reference-1": "asset-1",
   });
+  const restored = await readCanvasArchive(archive.blob);
+  assert.equal(restored.assets, 2);
+  const restoredVideo = restored.document.nodes[0]!;
+  assert.equal(restoredVideo.data.src, "data:video/mp4;base64,c291cmNl");
+  assert.equal(
+    restoredVideo.data.generationEvidence?.output,
+    "data:video/mp4;base64,b3V0cHV0",
+  );
+});
+
+test("generated text nodes round-trip multiline bodies without treating generationEvidence.output as media", async () => {
+  const body = "Fixture generated: 末班车刚刚离开。\n第二行\n\n第三行";
+  const document = createDocument("生成文本");
+  document.nodes = [
+    createNode(
+      "text",
+      { x: 0, y: 0 },
+      {
+        title: "台词",
+        text: body,
+        mediaRole: "generation",
+        generationEvidence: {
+          output: body,
+          references: { "ref-1": "sha256:source" },
+        },
+      },
+    ),
+  ];
+  const archive = await buildCanvasArchive(document, {
+    read: async (src) => {
+      assert.fail(`generated text body was read as media: ${src}`);
+    },
+  });
+  assert.deepEqual(archive.assets, []);
+  const restored = await readCanvasArchive(archive.blob);
+  assert.equal(restored.assets, 0);
+  const node = restored.document.nodes[0]!;
+  assert.equal(node.type, "text");
+  assert.equal(node.data.text, body);
+  assert.deepEqual(node.data.generationEvidence, {
+    output: body,
+    references: { "ref-1": "sha256:source" },
+  });
+});
+
+test("media-shaped generated text stays literal on export and import, including hidden text nodes", async () => {
+  const visibleBody = "data:text/plain;base64,SGVsbG8=\n保留为正文";
+  const hiddenBody = "opendirector-asset://project/asset\n不读取";
+  const document = createDocument("文本形似媒体");
+  document.nodes = [
+    createNode(
+      "text",
+      { x: 0, y: 0 },
+      {
+        title: "可见文本",
+        text: visibleBody,
+        mediaRole: "generation",
+        generationEvidence: { output: visibleBody, references: {} },
+      },
+    ),
+  ];
+  document.hiddenNodes = [
+    createNode(
+      "text",
+      { x: 0, y: 0 },
+      {
+        title: "隐藏文本",
+        text: hiddenBody,
+        mediaRole: "generation",
+        generationEvidence: { output: hiddenBody, references: {} },
+      },
+    ),
+  ];
+  const archive = await buildCanvasArchive(document, {
+    read: async (src) => {
+      assert.fail(`text body was read as media: ${src}`);
+    },
+  });
+  assert.deepEqual(archive.assets, []);
+  const restored = await readCanvasArchive(archive.blob);
+  assert.equal(restored.assets, 0);
+  assert.equal(restored.document.nodes[0]!.data.text, visibleBody);
+  assert.equal(restored.document.hiddenNodes![0]!.data.text, hiddenBody);
+  assert.equal(
+    restored.document.nodes[0]!.data.generationEvidence?.output,
+    visibleBody,
+  );
+  assert.equal(
+    restored.document.hiddenNodes![0]!.data.generationEvidence?.output,
+    hiddenBody,
+  );
+});
+
+test("generated text and real image media round-trip together", async () => {
+  const body = "末班车刚刚离开。\n下一站见。";
+  const imageData = "data:image/png;base64,aGVsbG8=";
+  const document = createDocument("文本与图片");
+  document.nodes = [
+    createNode(
+      "text",
+      { x: 0, y: 0 },
+      {
+        title: "生成台词",
+        text: body,
+        mediaRole: "generation",
+        generationEvidence: { output: body, references: {} },
+      },
+    ),
+    createNode(
+      "image",
+      { x: 320, y: 0 },
+      {
+        title: "参考图.png",
+        src: imageData,
+        mimeType: "image/png",
+        generationEvidence: { output: imageData, references: {} },
+      },
+    ),
+  ];
+  const archive = await buildCanvasArchive(document, {
+    read: async (src) =>
+      new Blob(
+        [Uint8Array.from(atob(src.split(",")[1]!), (c) => c.charCodeAt(0))],
+        { type: /^data:([^;]+)/.exec(src)![1] },
+      ),
+  });
+  assert.deepEqual(archive.assets, ["assets/参考图.png"]);
+  const restored = await readCanvasArchive(archive.blob);
+  assert.equal(restored.assets, 1);
+  assert.equal(restored.document.nodes[0]!.data.text, body);
+  assert.equal(
+    restored.document.nodes[0]!.data.generationEvidence?.output,
+    body,
+  );
+  const restoredImage = restored.document.nodes[1]!;
+  assert.equal(restoredImage.data.src, imageData);
+  assert.equal(restoredImage.data.generationEvidence?.output, imageData);
+});
+
+test("a generated text node does not mask a genuinely missing media file", async () => {
+  const body = "生成正文\n第二行";
+  const imageData = "data:image/png;base64,aGVsbG8=";
+  const document = createDocument("缺失媒体");
+  document.nodes = [
+    createNode(
+      "text",
+      { x: 0, y: 0 },
+      {
+        title: "文本",
+        text: body,
+        mediaRole: "generation",
+        generationEvidence: { output: body, references: {} },
+      },
+    ),
+    createNode(
+      "image",
+      { x: 320, y: 0 },
+      {
+        title: "图片.png",
+        src: imageData,
+        mimeType: "image/png",
+      },
+    ),
+  ];
+  const archive = await buildCanvasArchive(document, {
+    read: async (src) =>
+      new Blob(
+        [Uint8Array.from(atob(src.split(",")[1]!), (c) => c.charCodeAt(0))],
+        { type: "image/png" },
+      ),
+  });
+  const files = await readZip(archive.blob);
+  files.delete(archive.assets[0]!);
+  const manifest = JSON.parse(
+    new TextDecoder().decode(files.get("manifest.json")),
+  );
+  manifest.assets = manifest.assets.filter(
+    (asset: { path: string }) => asset.path !== archive.assets[0],
+  );
+  files.set("manifest.json", new TextEncoder().encode(JSON.stringify(manifest)));
+  const broken = await createZip([...files].map(([path, data]) => ({ path, data })));
+  await assert.rejects(
+    readCanvasArchive(broken),
+    /素材缺失：assets\/图片\.png/,
+  );
 });
 
 test("an exported archive imports back with its media, settings and edges", async () => {

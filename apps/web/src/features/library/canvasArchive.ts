@@ -1,5 +1,9 @@
 import { dataUrlToBlob, downloadFilename } from "./downloadAssets.ts";
-import type { CanvasDocument, TimelineTextSourceView } from "../providers/model.ts";
+import type {
+  CanvasDocument,
+  CanvasNode,
+  TimelineTextSourceView,
+} from "../providers/model.ts";
 import {
   TIMELINE_TEXT_CAPABILITY,
   timelineHasTextResources,
@@ -20,8 +24,18 @@ export const CANVAS_DOCUMENT_ENTRY = "canvas.json";
 export const CANVAS_ASSET_DIRECTORY = "assets";
 
 const UNSAFE_FILE_NAME = /[\\/:*?"<>|\u0000-\u001f\u007f]/g;
-/** Field names that hold media: node sources, palettes and adopted outputs. */
+/** Field names that hold media: node sources, palettes and adopted outputs.
+ * Text nodes record their generated body text in `generationEvidence.output`,
+ * so archive traversal excludes that field for text nodes. */
 export const MEDIA_FIELDS = new Set(["src", "sourceImageUri", "output"]);
+
+/** Whether `key` holds a media reference for a node of `nodeType`. */
+function isMediaField(
+  key: string,
+  nodeType?: CanvasNode["type"],
+): boolean {
+  return MEDIA_FIELDS.has(key) && !(key === "output" && nodeType === "text");
+}
 
 function textResources(document: CanvasDocument) {
   return [...document.nodes, ...(document.hiddenNodes ?? [])].flatMap(
@@ -211,7 +225,8 @@ export async function buildCanvasArchive(
     value: unknown,
     title: string,
     mimeType: string,
-    provenance?: ArchiveProvenance,
+    provenance: ArchiveProvenance | undefined,
+    nodeType: CanvasNode["type"],
   ): Promise<void> => {
     if (!value || typeof value !== "object") return;
     const record = value as Record<string, unknown>;
@@ -223,7 +238,7 @@ export async function buildCanvasArchive(
       asProvenance(record.generationProvenance) ?? provenance;
     for (const [key, entry] of Object.entries(record)) {
       if (
-        MEDIA_FIELDS.has(key) &&
+        isMediaField(key, nodeType) &&
         typeof entry === "string" &&
         (/^(data|blob):/i.test(entry) ||
           parseAssetSource(entry) ||
@@ -233,7 +248,7 @@ export async function buildCanvasArchive(
       )
         record[key] = await register(entry, ownTitle, ownType, ownProvenance);
       else if (typeof entry === "object")
-        await visit(entry, ownTitle, ownType, ownProvenance);
+        await visit(entry, ownTitle, ownType, ownProvenance, nodeType);
     }
   };
 
@@ -246,7 +261,8 @@ export async function buildCanvasArchive(
       );
     view.src = await register(view.src, view.title, view.mimeType);
   }
-  await visit(copy, document.title, "");
+  for (const node of [...copy.nodes, ...(copy.hiddenNodes ?? [])])
+    await visit(node, document.title, "", undefined, node.type);
   if (paths.size > 0) {
     const exportMap = new Map<string, string>();
     for (const [origSrc, pendingPath] of paths) {
@@ -478,15 +494,15 @@ export async function readCanvasArchive(
   const restoredUrls = new Map<string, string>();
   // Keyed by the inline data URL the document ends up holding.
   const provenance = new Map<string, ArchiveProvenance>();
-  const visit = (value: unknown): void => {
+  const visit = (value: unknown, nodeType: CanvasNode["type"]): void => {
     if (!value || typeof value !== "object") return;
     const record = value as Record<string, unknown>;
     for (const [key, entry] of Object.entries(record)) {
       if (typeof entry === "object") {
-        visit(entry);
+        visit(entry, nodeType);
         continue;
       }
-      if (!MEDIA_FIELDS.has(key) || typeof entry !== "string") continue;
+      if (!isMediaField(key, nodeType) || typeof entry !== "string") continue;
       if (/^data:/i.test(entry)) continue;
       if (/^blob:/i.test(entry))
         throw new Error(tNow("errors.archive.transientReference"));
@@ -506,7 +522,8 @@ export async function readCanvasArchive(
     ({ view }) =>
       view.src?.startsWith(`${CANVAS_ASSET_DIRECTORY}/`) && files.has(view.src),
   );
-  visit(document);
+  for (const node of [...document.nodes, ...(document.hiddenNodes ?? [])])
+    visit(node, node.type);
   if (restoredUrls.size > 0) {
     const rewriteRestored = (s: string) => {
       let cur = s;
