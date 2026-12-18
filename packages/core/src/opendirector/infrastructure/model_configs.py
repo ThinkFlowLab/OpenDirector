@@ -56,7 +56,7 @@ def preset_identity(value):
     if value is None:
         return None
     if not isinstance(value, str) or not 0 < len(value) <= 64:
-        raise ProjectError('模型预设标识无效。', 422)
+        raise ProjectError('模型预设标识无效。', 422, code='model_preset_invalid')
     return value
 
 
@@ -130,7 +130,7 @@ class ModelConfigs:
                     raise ValueError()
                 if 'presetId' in item and not (
                         item['presetId'] is None
-                        or isinstance(item['presetId'], str) and len(item['presetId']) <= 64):
+                        or isinstance(item['presetId'], str) and 0 < len(item['presetId']) <= 64):
                     raise ValueError()
                 identifier(item["id"])
                 if 'storage' in item:
