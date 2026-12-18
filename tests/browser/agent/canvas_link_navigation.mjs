@@ -551,6 +551,144 @@ try {
   await page.close();
   if (evidence && recording) await recording.saveAs(`${evidence}/canvas-links-en.webm`);
 
+  const stale = await browser.newPage({ locale: "en-US", viewport: { width: 1600, height: 1000 } });
+  stale.setDefaultTimeout(20000);
+  stale.on("pageerror", (error) => errors.push(error.message));
+  try {
+    let stripped = false;
+    await stale.route(`**/api/creation/projects/${fixture.id}/open-canvas`, async (route) => {
+      if (stripped) {
+        await route.continue();
+        return;
+      }
+      stripped = true;
+      const response = await route.fetch();
+      const body = await response.json();
+      body.snapshot.canvasItems = body.snapshot.canvasItems.filter(
+        (candidate) => candidate.id !== fixture.itemId,
+      );
+      await route.fulfill({ response, json: body });
+    });
+    await stale.addInitScript(() => {
+      localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+      localStorage.setItem("opendirector.locale.v1", "en-US");
+      localStorage.setItem("opendirector.workspaceMode.v1", "canvas");
+    });
+    await stubRuntime(stale);
+    await stale.goto(`${base}/projects/${fixture.id}`);
+    await stale.getByText("Saved on this device", { exact: true }).waitFor();
+    if (!(await stale.locator(".cw-assistant-panel").first().isVisible())) {
+      await stale.locator(".cw-chat-button").click();
+    }
+    const stalePanel = stale.locator(".cw-assistant-panel:not([hidden])");
+    await stalePanel.waitFor();
+    await stalePanel.getByText("fixture-agent").first().waitFor();
+    const staleLinks = stalePanel.getByText("Linked item", { exact: true });
+    await staleLinks.last().waitFor();
+    assert.equal(await stale.locator(`.react-flow__node[data-id="${fixture.itemId}"]`).count(), 0);
+    await staleLinks.last().click();
+    await stale.locator(`.react-flow__node.selected[data-id="${fixture.itemId}"]`).waitFor();
+    assert.equal(await stalePanel.getByText("This linked item is not in the project.").count(), 0);
+    const staleResolve = `**/api/creation/projects/${fixture.id}/assistant/canvas-links/resolve`;
+    await stale.route(staleResolve, async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.target === `canvas:${fixture.itemId}`) {
+        await route.fulfill({
+          json: {
+            target: body.target,
+            turnId: body.turnId,
+            status: "hidden",
+            nodeId: fixture.itemId,
+            assetId: null,
+            projectId: null,
+            kind: "text",
+            action: "reveal",
+            candidates: null,
+          },
+        });
+        return;
+      }
+      await route.continue();
+    });
+    const staleMessages = stalePanel.locator(".cw-assistant-message.is-assistant");
+    await staleLinks.last().click();
+    const lastStaleMessage = staleMessages.last();
+    const hiddenCard = lastStaleMessage.getByRole("group", { name: "Canvas link actions" });
+    await hiddenCard.waitFor();
+    assert.equal(
+      await hiddenCard.getByRole("status").innerText(),
+      "This link points to a hidden canvas item.",
+    );
+    assert.equal(await hiddenCard.getByRole("button", { name: "Show it on the canvas" }).count(), 1);
+    assert.equal(await stale.locator(`.react-flow__node[data-id="${fixture.itemId}"]`).count(), 1);
+    await stale.unroute(staleResolve);
+    let releaseDelayed;
+    const delayedGate = new Promise((resolve) => { releaseDelayed = resolve; });
+    let delayedStarted;
+    const delayedStartedPromise = new Promise((resolve) => { delayedStarted = resolve; });
+    let raceCalls = 0;
+    await stale.route(staleResolve, async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.target !== `canvas:${fixture.itemId}`) {
+        await route.continue();
+        return;
+      }
+      raceCalls++;
+      if (raceCalls === 1) {
+        delayedStarted();
+        await delayedGate;
+        await route.fulfill({
+          json: {
+            target: body.target,
+            turnId: body.turnId,
+            status: "ambiguous",
+            nodeId: null,
+            assetId: null,
+            projectId: null,
+            kind: null,
+            action: null,
+            candidates: [{ nodeId: fixture.itemId, assetId: null, kind: "text", title: "Delayed", hidden: false }],
+          },
+        });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          target: body.target,
+          turnId: body.turnId,
+          status: "cross-project",
+          nodeId: fixture.itemId,
+          assetId: null,
+          projectId: fixture.destinationMissingId,
+          kind: null,
+          action: null,
+          candidates: null,
+        },
+      });
+    });
+    const lastStaleLink = staleLinks.last();
+    const lastCard = staleMessages.last().getByRole("group", { name: "Canvas link actions" });
+    await lastStaleLink.click();
+    await delayedStartedPromise;
+    await lastStaleLink.click();
+    await lastCard.getByRole("status").filter({
+      hasText: `This link points to another project. · ${fixture.destinationMissingId}`,
+    }).waitFor();
+    releaseDelayed();
+    await stale.evaluate(() => new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    ));
+    assert.equal(
+      await lastCard.getByRole("status").innerText(),
+      `This link points to another project. · ${fixture.destinationMissingId}`,
+    );
+    assert.equal(await lastCard.getByRole("button", { name: "Open project" }).count(), 1);
+    assert.equal(await lastCard.getByRole("button", { name: "Delayed" }).count(), 0);
+    await stale.unroute(staleResolve);
+  } finally {
+    await stale.close();
+  }
+
   const narrow = await browser.newPage({ locale: "en-US", viewport: { width: 640, height: 800 } });
   narrow.setDefaultTimeout(20000);
   narrow.on("pageerror", (error) => errors.push(error.message));

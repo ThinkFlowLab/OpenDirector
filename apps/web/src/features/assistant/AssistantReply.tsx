@@ -80,6 +80,7 @@ export const AssistantReply = memo(function AssistantReply({
   onMaterializeCanvasAsset,
   onOpenProject,
   onResolveCanvasLink,
+  onFocusLiveCanvasNode,
   t = defaultTranslate,
 }: {
   message: ChatMessage;
@@ -90,6 +91,7 @@ export const AssistantReply = memo(function AssistantReply({
   onMaterializeCanvasAsset?: (assetId: string) => void;
   onOpenProject?: (projectId: string, nodeId?: string) => void;
   onResolveCanvasLink?: (link: ChatCanvasLink) => Promise<ChatCanvasLink>;
+  onFocusLiveCanvasNode?: (nodeId: string) => Promise<CanvasNodeState>;
   /** Injected by the panel; standalone mounts fall back to the active locale. */
   t?: Translate;
 }) {
@@ -108,6 +110,7 @@ export const AssistantReply = memo(function AssistantReply({
     onMaterializeCanvasAsset,
     onOpenProject,
     onResolveCanvasLink,
+    onFocusLiveCanvasNode,
   });
   canvasCallbacks.current = {
     onFocusCanvasNode,
@@ -115,7 +118,9 @@ export const AssistantReply = memo(function AssistantReply({
     onMaterializeCanvasAsset,
     onOpenProject,
     onResolveCanvasLink,
+    onFocusLiveCanvasNode,
   };
+  const clickSequence = useRef(0);
   const projectLinks = useMemo(() => {
     const links = new Map(message.canvasLinks?.map((link) => [link.target, link]));
     const components: Components = {
@@ -125,16 +130,24 @@ export const AssistantReply = memo(function AssistantReply({
         if (!link) return <span>{content}</span>;
         return <a href="#" onClick={(event) => {
           event.preventDefault();
+          const request = ++clickSequence.current;
           setCanvasAction(null);
           void (async () => {
             const callbacks = canvasCallbacks.current;
             const live = callbacks.onResolveCanvasLink
               ? await callbacks.onResolveCanvasLink(link).catch(() => link)
               : link;
+            if (request !== clickSequence.current) return;
             const action = canvasLinkAction(live);
-            if (action.kind === "focus" || action.kind === "reveal") {
-              const state = callbacks.onFocusCanvasNode?.(action.nodeId)
-                ?? (action.kind === "focus" ? "visible" : "hidden");
+            if (action.kind === "reveal") {
+              setCanvasAction({ kind: "reveal", nodeId: action.nodeId });
+              return;
+            }
+            if (action.kind === "focus") {
+              const state = callbacks.onFocusLiveCanvasNode
+                ? await callbacks.onFocusLiveCanvasNode(action.nodeId)
+                : callbacks.onFocusCanvasNode?.(action.nodeId) ?? "visible";
+              if (request !== clickSequence.current) return;
               if (state === "hidden")
                 setCanvasAction({ kind: "reveal", nodeId: action.nodeId });
               else if (state === "missing")
@@ -142,9 +155,10 @@ export const AssistantReply = memo(function AssistantReply({
               return;
             }
             setCanvasAction(action);
-          })().catch(() =>
-            setCanvasAction({ kind: "notice", hintKey: "assistant.reply.canvasLink.missing" }),
-          );
+          })().catch(() => {
+            if (request === clickSequence.current)
+              setCanvasAction({ kind: "notice", hintKey: "assistant.reply.canvasLink.missing" });
+          });
         }}>{content}</a>;
       },
     };

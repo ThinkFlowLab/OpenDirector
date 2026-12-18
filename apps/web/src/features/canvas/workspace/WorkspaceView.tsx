@@ -545,6 +545,41 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     return true;
   };
 
+  const focusLiveCanvasNode = async (id: string): Promise<CanvasNodeState> => {
+    const client = creationClient(doc.id);
+    await client.refresh();
+    let snapshot = client.snapshot;
+    let item = snapshot.canvasItems.find((candidate) => candidate.id === id);
+    if (!item) return "missing";
+    if (!visibleItems(snapshot).has(item.id)) return "hidden";
+    if (!(await showCanvasSurface())) return "visible";
+    await client.refresh();
+    snapshot = client.snapshot;
+    item = snapshot.canvasItems.find((candidate) => candidate.id === id);
+    if (!item) return "missing";
+    if (!visibleItems(snapshot).has(item.id)) return "hidden";
+    const projection = workspaceProjection(doc.id),
+      next = await projection.read(snapshot);
+    const current = historyRef.current.present;
+    if (
+      current.id === doc.id &&
+      client.snapshot.eventCursor === snapshot.eventCursor &&
+      JSON.stringify([current.nodes, current.edges]) ===
+        JSON.stringify([projection.baseline.nodes, projection.baseline.edges])
+    ) {
+      projection.baseline = next;
+      projection.basis = snapshot;
+      setHistory((history) => ({ ...history, present: next }));
+    }
+    requestAnimationFrame(() => {
+      const node = historyRef.current.present.nodes.find(
+        (candidate) => candidate.id === id,
+      );
+      if (node) rt.selectAndFocus(node);
+    });
+    return "visible";
+  };
+
   const revealCanvasItem = (id: string) => {
     if (readOnly) {
       notify(t("canvas.workspace.preview.mode"));
@@ -3118,6 +3153,12 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               );
             return state;
           }}
+          onFocusLiveCanvasNode={(id) =>
+            focusLiveCanvasNode(id).catch((error) => {
+              notify(errorMessage(error));
+              return "missing" as const;
+            })
+          }
           onRevealCanvasNode={(id) => revealCanvasItem(id)}
           onMaterializeCanvasAsset={(assetId) => {
             if (readOnly) {
