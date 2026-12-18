@@ -696,14 +696,22 @@ try {
   );
   // A failed background refresh keeps the rows and says they may be old;
   // the next change refreshes the list again.
-  await page.route(`**/creation/projects/${projectId}/asset-list?*`, (route) =>
-    route.fulfill({ status: 503, json: { detail: "unavailable" } }),
-  );
-  await writeText("Offline 1.md");
-  await dialog
-    .getByRole("status")
-    .filter({ hasText: "资产列表可能已过期" })
-    .waitFor();
+  const withStaleList = async (change) => {
+    const url = `**/creation/projects/${projectId}/asset-list?*`;
+    await page.route(url, (route) =>
+      route.fulfill({ status: 503, json: { detail: "unavailable" } }),
+    );
+    try {
+      await change();
+      await dialog
+        .getByRole("status")
+        .filter({ hasText: "资产列表可能已过期" })
+        .waitFor();
+    } finally {
+      await page.unroute(url);
+    }
+  };
+  await withStaleList(() => writeText("Offline 1.md"));
   assert.equal(await dialog.getByRole("alert").count(), 0);
   assert.equal(
     await dialog
@@ -711,7 +719,6 @@ try {
       .count(),
     1,
   );
-  await page.unroute(`**/creation/projects/${projectId}/asset-list?*`);
   await writeText("Offline 2.md");
   await dialog
     .getByRole("checkbox", { name: "选择资产：Offline 2.md", exact: true })
@@ -770,17 +777,64 @@ try {
   await locate("画布图片", "画布图片", originalId);
   await locate("Original image.png", "画布图片", originalId);
   await hideNode("雨夜远景");
-  await hideNode("画布图片");
-  await locate("远景", "雨夜远景", copyId, true);
-  assert.equal(await page.locator(`.react-flow__node[data-id="${originalId}"]`).count(), 0);
+  const copy = page.locator(`.react-flow__node[data-id="${copyId}"]`);
   await page.getByRole("button", { name: "资产列表", exact: true }).click();
-  await search.fill("画布图片");
-  await dialog.locator(".is-removed").filter({ hasText: "画布图片" }).waitFor();
-  await visibility.selectOption("visible");
+  await search.fill("雨夜远景");
+  const result = dialog.locator(".cw-creation-asset-open");
+  for (const filter of ["all", "hidden", "visible"]) {
+    await visibility.selectOption(filter);
+    const response = await page.request.get(
+      `${base}/api/creation/projects/${projectId}/asset-list`,
+      {
+        headers: { "X-OpenDirector-Request": "1" },
+        params: { text: "雨夜远景", visibility: filter },
+      },
+    );
+    assert.ok(response.ok());
+    const { items } = await response.json();
+    assert.equal(items.length, filter === "hidden" ? 0 : 1);
+    if (items.length) {
+      const match = items[0].owners.find((owner) => owner.title === "雨夜远景");
+      assert.equal(match.itemId, copyId);
+      assert.equal(match.visible, false);
+      await result.getByText("雨夜远景", { exact: true }).waitFor();
+      await result
+        .getByText("已从画布中删除·点击恢复节点", { exact: true })
+        .waitFor();
+    } else {
+      await dialog.getByText("未找到匹配的资产", { exact: true }).waitFor();
+    }
+    assert.equal(await result.count(), items.length, filter);
+    assert.equal(await copy.count(), 0);
+  }
+  await withStaleList(() =>
+    page.evaluate(async ({ projectId, copyId }) => {
+      const { creationClient, objectVersion } =
+        await import("/src/backend/creationClient.ts");
+      const client = creationClient(projectId);
+      const item = client.snapshot.canvasItems.find((item) => item.id === copyId);
+      await client.command(
+        "canvas.update",
+        { itemId: copyId, title: "山谷远景" },
+        [objectVersion("canvas_item", item)],
+      );
+    }, { projectId, copyId }),
+  );
+  await result.click();
+  await dialog.getByRole("alert").filter({ hasText: "节点已变化" }).waitFor();
   await dialog.getByText("未找到匹配的资产", { exact: true }).waitFor();
-  await dialog.press("Escape");
+  assert.equal(await copy.count(), 0);
+  await search.fill("山谷远景");
+  await result.getByText("山谷远景", { exact: true }).waitFor();
+  await result.click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(`.react-flow__node[data-id="${copyId}"].selected`).waitFor();
+  await hideNode("山谷远景");
+  await hideNode("画布图片");
+  await locate("远景", "山谷远景", copyId, true);
+  assert.equal(await page.locator(`.react-flow__node[data-id="${originalId}"]`).count(), 0);
   await locate("画布图片", "画布图片", originalId, true);
-  await locate("雨夜远景", "雨夜远景", copyId);
+  await locate("山谷远景", "山谷远景", copyId);
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -799,6 +853,8 @@ try {
       allTypeHoverPreviews: true,
       hiddenSubjectRestoredAndLocated: true,
       sharedAssetOwnerRestoredAndLocated: true,
+      sharedAssetFiltersMatchApi: true,
+      staleTitleDoesNotRestoreCopy: true,
       selectedDeletionOnly: true,
       visibleAssetProtected: true,
       layoutChangesIgnored: true,

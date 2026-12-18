@@ -48,10 +48,9 @@ interface Row {
 
 type Owner = Row["owners"][number];
 
-function matchingOwner(row: Row, needle: string, visibleOnly: boolean) {
+function matchingOwner(row: Row, needle: string) {
   let visiblePartial, hiddenExact, hiddenPartial;
   for (const owner of row.owners) {
-    if (visibleOnly && !owner.visible) continue;
     const title = owner.title.toLowerCase();
     if (!title.includes(needle)) continue;
     if (owner.visible) {
@@ -396,7 +395,7 @@ export function CreationAssetList({
       )
         return false;
       if (!needle) return true;
-      const match = matchingOwner(row, needle, visibility === "visible");
+      const match = matchingOwner(row, needle);
       if (match) matches.set(row, match);
       return !!match || row.asset.name.toLowerCase().includes(needle);
     });
@@ -540,6 +539,7 @@ export function CreationAssetList({
     if (
       match &&
       (item?.id !== match.itemId ||
+        item.title !== match.title ||
         visibleItems(client.snapshot).has(match.itemId) !== match.visible)
     ) {
       setAttempt((n) => n + 1);
