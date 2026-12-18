@@ -264,6 +264,10 @@ class ModelConfigs:
                         updated = {**peer, **{key: item[key] for key in ('url', 'apiKey', 'connectionType', 'authMode', 'proxyMode')}}
                         updated['videoCapabilities'] = _deployment_capabilities(peer, updated, peer['videoCapabilities'])
                         peer.update(updated)
+                        if 'presetId' in item:
+                            peer['presetId'] = item['presetId']
+                        else:
+                            peer.pop('presetId', None)
                         if 'storage' in item:
                             peer['storage'] = item['storage']
                         if auto_check is not None:
@@ -362,6 +366,10 @@ class ModelConfigs:
             key = connection_key(fields[0]['url'], fields[0]['apiKey'], connection['authMode'], existing)
             if append_only:
                 identity = {'kind': kind, 'url': fields[0]['url'], 'apiKey': key, **connection}
+                if preset_id is not None:
+                    identity['presetId'] = preset_id
+                elif clear_preset:
+                    identity['presetId'] = None
                 if not existing:
                     requested = {field['modelId'] for field in fields}
                     existing = next((item for item in models if item['modelId'] in requested and
