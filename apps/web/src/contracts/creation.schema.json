@@ -9858,6 +9858,44 @@
             "default": null,
             "description": "Supported video generation capabilities."
           },
+          "aspectRatiosByResolution": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Replaces aspectRatios for the effective resolution. Auto uses the model default.",
+            "title": "Aspectratiosbyresolution"
+          },
+          "frameAspectRatiosByResolution": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Overrides aspectRatiosByResolution when a first or last frame is supplied.",
+            "title": "Frameaspectratiosbyresolution"
+          },
           "aspectRatios": {
             "anyOf": [
               {
@@ -20752,6 +20790,23 @@
             "default": null,
             "description": "Requested video container.",
             "title": "Outputformat"
+          },
+          "dynamicRange": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sdr",
+                  "hdr"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Alibaba Cloud HappyWan Prime 4K only. Use 17:9 for DCI or 16:9 for UHD with text input.",
+            "title": "Dynamicrange"
           },
           "returnLastFrame": {
             "default": false,
@@ -33238,6 +33293,44 @@
             "default": null,
             "description": "Supported video generation capabilities."
           },
+          "aspectRatiosByResolution": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Replaces aspectRatios for the effective resolution. Auto uses the model default.",
+            "title": "Aspectratiosbyresolution"
+          },
+          "frameAspectRatiosByResolution": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Overrides aspectRatiosByResolution when a first or last frame is supplied.",
+            "title": "Frameaspectratiosbyresolution"
+          },
           "aspectRatios": {
             "anyOf": [
               {
@@ -44508,6 +44601,23 @@
             "default": null,
             "description": "Requested video container.",
             "title": "Outputformat"
+          },
+          "dynamicRange": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sdr",
+                  "hdr"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Alibaba Cloud HappyWan Prime 4K only. Use 17:9 for DCI or 16:9 for UHD with text input.",
+            "title": "Dynamicrange"
           },
           "returnLastFrame": {
             "default": false,
