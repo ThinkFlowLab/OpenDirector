@@ -341,7 +341,10 @@ test("generated text nodes round-trip multiline bodies without treating generati
         mediaRole: "generation",
         generationEvidence: {
           output: body,
-          references: { "ref-1": "sha256:source" },
+          references: {
+            output: "sha256:reference-source",
+            "ref-1": "sha256:source",
+          },
         },
       },
     ),
@@ -359,7 +362,10 @@ test("generated text nodes round-trip multiline bodies without treating generati
   assert.equal(node.data.text, body);
   assert.deepEqual(node.data.generationEvidence, {
     output: body,
-    references: { "ref-1": "sha256:source" },
+    references: {
+      output: "sha256:reference-source",
+      "ref-1": "sha256:source",
+    },
   });
 });
 
@@ -383,7 +389,10 @@ test("old archives with media-shaped generated text restore evidence to the text
       generationProvenance: provenance,
       generationEvidence: {
         output: assetPath,
-        references: { "ref-1": "sha256:source" },
+        references: {
+          output: "sha256:reference-source",
+          "ref-1": "sha256:source",
+        },
       },
     },
   );
@@ -423,9 +432,40 @@ test("old archives with media-shaped generated text restore evidence to the text
   assert.equal(restored.data.text, body);
   assert.equal(restored.data.generationEvidence?.output, body);
   assert.deepEqual(restored.data.generationEvidence?.references, {
+    output: "sha256:reference-source",
     "ref-1": "sha256:source",
   });
   assert.deepEqual(contents.provenance.get(body), provenance);
+});
+
+test("text bodies that resemble archive asset paths stay literal", async () => {
+  const body = "assets/台词.txt";
+  const document = createDocument("正文形似路径");
+  document.nodes = [
+    createNode(
+      "text",
+      { x: 0, y: 0 },
+      {
+        title: "正文",
+        text: body,
+        mediaRole: "generation",
+        generationEvidence: { output: body, references: {} },
+      },
+    ),
+  ];
+  const archive = await buildCanvasArchive(document, {
+    read: async (src) => {
+      assert.fail(`text body was read as media: ${src}`);
+    },
+  });
+  assert.deepEqual(archive.assets, []);
+  const restored = await readCanvasArchive(archive.blob);
+  assert.equal(restored.assets, 0);
+  assert.equal(restored.document.nodes[0]!.data.text, body);
+  assert.equal(
+    restored.document.nodes[0]!.data.generationEvidence?.output,
+    body,
+  );
 });
 
 test("media-shaped generated text stays literal on export and import, including hidden text nodes", async () => {
@@ -509,12 +549,56 @@ test("generated and manual text bodies starting with blob: stay literal on expor
   assert.equal(restored.document.nodes[1]!.data.text, manualBody);
 });
 
-test("unresolved blob references in motion web still reject export", async () => {
-  const document = createDocument("motion blob");
+test("motion web literal blob text and code still export", async () => {
+  const document = createDocument("motion literal blob");
   const motion = createNode("motion", { x: 0, y: 0 });
   motion.data.motion!.web!.html =
-    '<img src="blob:https://example.com/unresolved">';
+    '<div>blob: is a URL scheme</div><script>const s = "blob:";</script>';
+  motion.data.motion!.web!.css = "/* blob: is a scheme */";
   document.nodes = [motion];
+  const archive = await buildCanvasArchive(document);
+  assert.deepEqual(archive.assets, []);
+  const restored = await readCanvasArchive(archive.blob);
+  const web = restored.document.nodes[0]!.data.motion!.web!;
+  assert.match(web.html, /blob: is a URL scheme/);
+  assert.match(web.html, /const s = "blob:";/);
+  assert.match(web.css, /blob: is a scheme/);
+});
+
+test("unresolved blob references in motion web still reject export", async () => {
+  for (const web of [
+    { html: '<img src="blob:https://example.com/unresolved">' },
+    { css: "body { background: url(blob:null/unresolved); }" },
+    { script: 'const src = "blob:https://example.com/unresolved";' },
+  ]) {
+    const document = createDocument("motion blob");
+    const motion = createNode("motion", { x: 0, y: 0 });
+    Object.assign(motion.data.motion!.web!, web);
+    document.nodes = [motion];
+    await assert.rejects(
+      buildCanvasArchive(document),
+      /临时地址|transient/i,
+    );
+  }
+});
+
+test("nested output fields on text nodes still reject real blob references", async () => {
+  const document = createDocument("nested blob");
+  document.nodes = [
+    createNode(
+      "text",
+      { x: 0, y: 0 },
+      {
+        title: "文本",
+        text: "正文",
+        mediaRole: "generation",
+        generationEvidence: {
+          output: "正文",
+          references: { output: "blob:https://example.com/dangling" },
+        },
+      },
+    ),
+  ];
   await assert.rejects(
     buildCanvasArchive(document),
     /临时地址|transient/i,

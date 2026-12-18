@@ -38,29 +38,39 @@ function isMediaField(
 }
 
 /** True when a value still holds a live object URL after media extraction.
- * Text node bodies are literal content, not media references. */
+ * Only the text node's own body and generation evidence output are literal. */
 function hasTransientBlob(
   value: unknown,
+  path = "",
   nodeType?: CanvasNode["type"],
-  key?: string,
 ): boolean {
   if (typeof value === "string") {
-    if (nodeType === "text" && (key === "text" || key === "output"))
+    if (
+      nodeType === "text" &&
+      (path === "data.text" || path === "data.generationEvidence.output")
+    )
       return false;
     return /^blob:/i.test(value);
   }
   if (!value || typeof value !== "object") return false;
-  return Object.entries(value as Record<string, unknown>).some(
-    ([childKey, entry]) => hasTransientBlob(entry, nodeType, childKey),
+  return Object.entries(value as Record<string, unknown>).some(([key, entry]) =>
+    hasTransientBlob(entry, path ? `${path}.${key}` : key, nodeType),
   );
 }
+
+const BLOB_URL_ATTRIBUTE =
+  /(?:(?:src|href|poster|srcset)\s*=\s*["']?\s*|url\(\s*["']?\s*)blob:[^\s"'`<>()]+/i;
+const BLOB_URL_QUOTED =
+  /["'`]\s*blob:(?:https?:\/\/|null\/|[^\s"'`<>()]+\/)[^\s"'`<>()]*/i;
 
 function motionWebHasBlob(node: CanvasNode): boolean {
   const web = node.data.motion?.web;
   return Boolean(
     web &&
       [web.html, web.css, web.script].some(
-        (value) => typeof value === "string" && /blob:/i.test(value),
+        (value) =>
+          typeof value === "string" &&
+          (BLOB_URL_ATTRIBUTE.test(value) || BLOB_URL_QUOTED.test(value)),
       ),
   );
 }
@@ -68,13 +78,14 @@ function motionWebHasBlob(node: CanvasNode): boolean {
 function documentHasTransientBlob(document: CanvasDocument): boolean {
   if (
     [...document.nodes, ...(document.hiddenNodes ?? [])].some(
-      (node) => hasTransientBlob(node, node.type) || motionWebHasBlob(node),
+      (node) =>
+        hasTransientBlob(node, "", node.type) || motionWebHasBlob(node),
     )
   )
     return true;
   for (const [key, value] of Object.entries(document)) {
     if (key === "nodes" || key === "hiddenNodes") continue;
-    if (hasTransientBlob(value)) return true;
+    if (hasTransientBlob(value, key)) return true;
   }
   return false;
 }
@@ -548,27 +559,12 @@ export async function readCanvasArchive(
     if (known) provenance.set(url, known);
     return url;
   };
-  const visit = (
-    value: unknown,
-    nodeType: CanvasNode["type"],
-    textBody?: string,
-  ): void => {
+  const visit = (value: unknown, nodeType: CanvasNode["type"]): void => {
     if (!value || typeof value !== "object") return;
     const record = value as Record<string, unknown>;
     for (const [key, entry] of Object.entries(record)) {
       if (typeof entry === "object") {
-        visit(entry, nodeType, textBody);
-        continue;
-      }
-      if (nodeType === "text" && key === "output" && typeof entry === "string") {
-        // Older archives exported a media-shaped text body as an asset and
-        // rewrote this field to the archive path. Restore that asset for
-        // accounting, then keep the authoritative text body as the evidence.
-        const recovered =
-          !/^(data|blob):/i.test(entry) && mimeTypes.has(entry)
-            ? restoreMedia(entry)
-            : entry;
-        record[key] = textBody ?? recovered;
+        visit(entry, nodeType);
         continue;
       }
       if (!isMediaField(key, nodeType) || typeof entry !== "string") continue;
@@ -582,8 +578,26 @@ export async function readCanvasArchive(
     ({ view }) =>
       view.src?.startsWith(`${CANVAS_ASSET_DIRECTORY}/`) && files.has(view.src),
   );
-  for (const node of [...document.nodes, ...(document.hiddenNodes ?? [])])
-    visit(node, node.type, node.type === "text" ? node.data.text : undefined);
+  for (const node of [...document.nodes, ...(document.hiddenNodes ?? [])]) {
+    if (node.type === "text") {
+      const body = node.data.text;
+      const evidence = node.data.generationEvidence;
+      if (evidence && typeof evidence.output === "string") {
+        const output = evidence.output;
+        // Older archives exported a media-shaped text body as an asset and
+        // rewrote generationEvidence.output to the archive path. Restore that
+        // asset for accounting, then keep data.text as the evidence output.
+        const recovered =
+          output !== body &&
+          !/^(data|blob):/i.test(output) &&
+          mimeTypes.has(output)
+            ? restoreMedia(output)
+            : output;
+        evidence.output = body ?? recovered;
+      }
+    }
+    visit(node, node.type);
+  }
   if (restoredUrls.size > 0) {
     const rewriteRestored = (s: string) => {
       let cur = s;
