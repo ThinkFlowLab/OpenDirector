@@ -1689,6 +1689,13 @@ def asset_import(ctx: typer.Context,
         raise typer.Exit(1)
 
 
+def _receipt_asset(client, created):
+    arguments = {"objectId": created["id"]}
+    if created.get("revision") is not None:
+        arguments["revision"] = created["revision"]
+    return client.query("object.get", **arguments)
+
+
 def _verify_live_import_replay(client, file, operation):
     try:
         receipt = client.query("receipt.get", objectId=str(operation))
@@ -1699,7 +1706,7 @@ def _verify_live_import_replay(client, file, operation):
     created = next((item for item in receipt.get("changed", []) if item.get("objectType") == "asset"), None)
     if created is None:
         return
-    asset = client.query("object.get", objectId=created["id"])
+    asset = _receipt_asset(client, created)
     with file.open("rb") as stream:
         fingerprint, _ = stream_identity(stream)
     if asset.get("fingerprint") != fingerprint:
@@ -1735,7 +1742,7 @@ def import_local_file(client, file, kind, name, operation=None, handle=None, *, 
             raise ProjectError("Operation ID was already used with different import arguments.", 409, code="command_conflict")
         created = next((item for item in receipt["changed"] if item["objectType"] == "asset"), None)
         if created:
-            asset = client.request("GET", client.path(f"/assets/{created['id']}"))
+            asset = _receipt_asset(client, created)
             with file.open("rb") as stream:
                 fingerprint, _ = stream_identity(stream)
             if asset["fingerprint"] != fingerprint:

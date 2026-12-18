@@ -1355,6 +1355,114 @@ def test_asset_import_same_operation_id_conflicts_across_transports(tmp_path, mo
     assert len(projects.snapshot(project_id).assets) == 1
 
 
+@pytest.mark.parametrize("transport", ["live", "http"])
+def test_asset_import_replay_after_asset_delete(tmp_path, monkeypatch, capsys, transport):
+    import asyncio
+    import tempfile
+    from opendirector.agent.cli_transport import turn_environment
+    from opendirector.agent.context import RunContext
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+    from opendirector.application.creation.creation_history import CreationHistory
+    from opendirector.domain.creation.commands import parse_command
+    from opendirector.infrastructure.creation_projects import CreationProjects
+
+    local = LocalProjects(tmp_path)
+    projects = CreationProjects(local)
+    project_id, session = uuid4(), str(uuid4())
+    projects.execute(parse_command(dict(
+        commandId=uuid4(), projectId=project_id, type="project.create", payload={"name": "Delete replay"},
+    )), source="ui")
+    projects.open(project_id, session)
+    business = AgentTools(projects, None, ModelConfigs(tmp_path))
+    queue: asyncio.Queue = asyncio.Queue()
+    work = tmp_path / "work"
+    work.mkdir()
+    clip = work / "clip.txt"
+    clip.write_text("same bytes")
+    op_id = str(uuid4())
+
+    api = TestClient(create_app(local), headers={
+        "X-OpenDirector-Request": "1", "X-OpenDirector-Session": session,
+    })
+    original_client = httpx.Client
+
+    def forward(request):
+        response = api.request(request.method, request.url.path, headers=dict(request.headers), content=request.read())
+        return httpx.Response(response.status_code, headers=response.headers, content=response.content)
+
+    monkeypatch.setattr(cli.httpx, "Client", lambda **kwargs:
+                        original_client(**kwargs, transport=httpx.MockTransport(forward)))
+    monkeypatch.delenv("OPENDIRECTOR_AGENT_SOCKET", raising=False)
+    monkeypatch.delenv("OPENDIRECTOR_AGENT_HOST", raising=False)
+    monkeypatch.setenv("OPENDIRECTOR_LANGUAGE", "en-US")
+
+    def run_http():
+        monkeypatch.setattr(sys, "argv", [
+            "opendirector", "--project", str(project_id), "--session", session, "--operation-id", op_id,
+            "asset", "import", str(clip), "--kind", "text",
+        ])
+        code = 0
+        try:
+            cli.main()
+        except SystemExit as exited:
+            code = exited.code
+        return code, capsys.readouterr().out
+
+    def run_live():
+        async def exercise():
+            run = RunContext(runtime="codex", project_id=project_id, turn_id=uuid4(), session=session,
+                             directory=tmp_path, config=None, messages=[], selected_skills=[])
+            gateway = ToolGateway(business, run)
+            gateway.execution_directory = work
+            with tempfile.TemporaryDirectory(prefix="od-cli-import-") as sock_dir:
+                async with turn_environment(work, gateway, queue, Path(sock_dir)) as env:
+                    return await asyncio.to_thread(subprocess.run,
+                        [sys.executable, "-m", "opendirector.cli", "--project", str(project_id),
+                         "--operation-id", op_id, "asset", "import", "clip.txt", "--kind", "text"],
+                        cwd=str(work), env={**env, "OPENDIRECTOR_LANGUAGE": "en-US"},
+                        capture_output=True, text=True, timeout=60)
+        return asyncio.run(exercise())
+
+    def run():
+        if transport == "http":
+            return run_http()
+        result = run_live()
+        return result.returncode, result.stdout
+
+    first_code, first_output = run()
+    assert first_code == 0, first_output
+    first_receipt = json.loads(first_output)
+    assert first_receipt["status"] == "applied"
+    asset_id = next(item["id"] for item in first_receipt["changed"] if item["objectType"] == "asset")
+    asset = next(item for item in projects.snapshot(project_id).assets if str(item.id) == asset_id)
+    history = CreationHistory(projects)
+    preview = history.delete_preview(project_id, [asset.id], clear_history=False)
+    assert preview["canDelete"]
+    deleted = projects.execute(parse_command({
+        "type": "asset.delete", "commandId": uuid4(), "projectId": project_id,
+        "payload": {"assetIds": [asset.id], "clearHistory": False},
+        "expectedVersions": [{"objectType": "asset", "id": asset.id, "revision": asset.revision}],
+        "expectedPreview": preview["fingerprint"],
+    }), session=session)
+    assert deleted.status == "applied"
+    assert not projects.snapshot(project_id).assets
+
+    replay_code, replay_output = run()
+    assert replay_code == 0, replay_output
+    assert json.loads(replay_output) == first_receipt
+    assert not projects.snapshot(project_id).assets
+
+    clip.write_text("changed bytes")
+    conflict_code, conflict_output = run()
+    assert conflict_code == 1, conflict_output
+    body = json.loads(conflict_output)
+    assert body["code"] == "command_conflict"
+    if transport == "live":
+        assert body["receiptCommand"] == f"opendirector receipt show {op_id}"
+    assert not projects.snapshot(project_id).assets
+
+
 def test_cli_main_preserves_http_duplicate_project_id_command_conflict_message(tmp_path, monkeypatch, capsys):
     local = LocalProjects(tmp_path)
     api = TestClient(create_app(local), headers={"X-OpenDirector-Request": "1"})
