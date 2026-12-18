@@ -587,16 +587,12 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       projection.baseline = next;
       projection.basis = snapshot;
       setHistory((history) => ({ ...history, present: next }));
-      setSelected([id]);
-      requestAnimationFrame(
-        () =>
-          void flow.fitView({
-            nodes: [{ id }],
-            padding: 0.7,
-            maxZoom: 1,
-            duration: 200,
-          }),
-      );
+      requestAnimationFrame(() => {
+        const node = historyRef.current.present.nodes.find(
+          (candidate) => candidate.id === id,
+        );
+        if (node) rt.selectAndFocus(node);
+      });
     })().catch((error) => notify(errorMessage(error)));
   };
 
@@ -639,9 +635,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       } catch (error) {
         notify(errorMessage(error));
       } finally {
-        if (!leaving) source.resumeDisplayReads();
-        switchPending.current = false;
-        setSwitching(false);
+        if (!leaving) {
+          source.resumeDisplayReads();
+          switchPending.current = false;
+          setSwitching(false);
+        }
       }
     })();
   };

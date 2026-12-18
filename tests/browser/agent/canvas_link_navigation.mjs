@@ -57,9 +57,38 @@ const fixture = await page.evaluate(async () => {
   const { releaseBackendProject } = await import("/src/backend/projects.ts");
   const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
   const destinationNode = createNode("text", { x: 120, y: 140 }, { title: "Destination item" });
+  const destinationHidden = createNode("text", { x: 620, y: 140 }, { title: "Hidden destination" });
   const destination = await importWorkspaceDocument({
     ...createDocument("Destination project"),
     nodes: [destinationNode],
+    hiddenNodes: [],
+    edges: [],
+  });
+  const destinationClient = creationClient(destination.id);
+  await destinationClient.command("canvas.show", {
+    item: {
+      id: destinationHidden.id,
+      projectId: destination.id,
+      kind: "text",
+      title: destinationHidden.data.title,
+      position: destinationHidden.position,
+      width: destinationHidden.width,
+      height: destinationHidden.height,
+      binding: { role: "empty" },
+    },
+  });
+  const hiddenDestinationItem = destinationClient.snapshot.canvasItems.find(
+    (candidate) => candidate.id === destinationHidden.id,
+  );
+  await destinationClient.command(
+    "canvas.hide",
+    { itemId: destinationHidden.id },
+    [objectVersion("canvas_item", hiddenDestinationItem)],
+  );
+  const missingDestinationNode = createNode("text", { x: 120, y: 140 }, { title: "Missing destination anchor" });
+  const missingDestination = await importWorkspaceDocument({
+    ...createDocument("Missing destination project"),
+    nodes: [missingDestinationNode],
     hiddenNodes: [],
     edges: [],
   });
@@ -90,6 +119,9 @@ const fixture = await page.evaluate(async () => {
     assetId: asset.id,
     destinationId: destination.id,
     destinationItemId: destinationNode.id,
+    destinationHiddenId: destinationHidden.id,
+    destinationRemovedId: crypto.randomUUID(),
+    destinationMissingId: missingDestination.id,
   };
 });
 await page.unroute(bootstrap);
@@ -285,15 +317,39 @@ try {
   await actions.getByRole("button", { name: "Second copy" }).click();
   await page.waitForFunction(() => document.querySelectorAll(".react-flow__node.selected").length === 1);
 
-  const removedNodeId = crypto.randomUUID();
-  await send(`Canvas link: canvas:${removedNodeId}`);
+  const removedAsset = await page.evaluate(async ({ projectId }) => {
+    const { creationClient } = await import("/src/backend/creationClient.ts");
+    const { headers } = await import("/src/backend/api.ts");
+    const client = creationClient(projectId);
+    await client.refresh();
+    await client.command("asset.writeText", { name: "removed.md", text: "removed" });
+    const written = client.snapshot.assets.find((candidate) => candidate.name === "removed.md");
+    const preview = await fetch(`/api/creation/projects/${projectId}/asset-delete-preview`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ assetIds: [written.id], clearHistory: false }),
+    }).then((response) => response.json());
+    return { id: written.id, revision: written.revision, fingerprint: preview.fingerprint, canDelete: preview.canDelete };
+  }, { projectId: fixture.id });
+  await send("Canvas link: removed.md");
   await lastLink().click();
   await actions.waitFor();
-  assert.equal(
-    await actions.getByRole("status").innerText(),
-    "This linked item is not in the project.",
-    "a removed target reports Missing without asking for a reveal",
-  );
+  assert.equal(await actions.getByRole("status").innerText(), "This item is not on the canvas yet.");
+  const removedStatus = await page.evaluate(async ({ projectId, asset }) => {
+    const { creationClient } = await import("/src/backend/creationClient.ts");
+    const client = creationClient(projectId);
+    await client.refresh();
+    const receipt = await client.command(
+      "asset.delete",
+      { assetIds: [asset.id], clearHistory: false },
+      [{ objectType: "asset", id: asset.id, revision: asset.revision }],
+      asset.fingerprint,
+    );
+    return receipt.status;
+  }, { projectId: fixture.id, asset: removedAsset });
+  assert.equal(removedStatus, "applied");
+  await lastLink().click();
+  await actions.getByRole("status").filter({ hasText: "This linked item is not in the project." }).waitFor();
   assert.equal(await actions.getByRole("button").count(), 0);
   await shot("08-missing-en");
 
@@ -371,6 +427,53 @@ try {
   );
   if (evidence) await opened.screenshot({ path: `${evidence}/07-open-project-en.png` });
   await opened.close();
+  await page.context().addInitScript(() => {
+    const original = window.setTimeout.bind(window);
+    window.setTimeout = (handler, timeout, ...args) =>
+      original(
+        handler,
+        typeof timeout === "number" && timeout >= 3000 && timeout <= 10000
+          ? timeout * 20
+          : timeout,
+        ...args,
+      );
+  });
+
+  const hiddenCrossProject = `project:${fixture.destinationId}/canvas:${fixture.destinationHiddenId}`;
+  await send(`Canvas link: ${hiddenCrossProject}`);
+  await lastLink().click();
+  await actions.waitFor();
+  assert.equal(
+    await actions.getByRole("status").innerText(),
+    `This link points to another project. · ${fixture.destinationId}`,
+  );
+  const hiddenPopup = page.waitForEvent("popup");
+  await actions.getByRole("button", { name: "Open project" }).click();
+  const hiddenOpened = await hiddenPopup;
+  await hiddenOpened.getByText("Saved on this device", { exact: true }).waitFor();
+  const hiddenToast = hiddenOpened.locator(".cw-toast").filter({ hasText: "This link points to a hidden canvas item." });
+  await hiddenToast.waitFor();
+  if (evidence) await hiddenOpened.screenshot({ path: `${evidence}/07b-open-project-hidden-en.png` });
+  await hiddenOpened.getByRole("button", { name: "Show it on the canvas" }).click();
+  await hiddenOpened.locator(`.react-flow__node.selected[data-id="${fixture.destinationHiddenId}"]`).waitFor();
+  await hiddenOpened.close();
+
+  const missingCrossProject = `project:${fixture.destinationMissingId}/canvas:${fixture.destinationRemovedId}`;
+  await send(`Canvas link: ${missingCrossProject}`);
+  await lastLink().click();
+  await actions.waitFor();
+  assert.equal(
+    await actions.getByRole("status").innerText(),
+    `This link points to another project. · ${fixture.destinationMissingId}`,
+  );
+  const missingPopup = page.waitForEvent("popup");
+  await actions.getByRole("button", { name: "Open project" }).click();
+  const missingOpened = await missingPopup;
+  const missingToast = missingOpened.locator(".cw-toast").filter({ hasText: "This linked item is not in the project." });
+  await missingToast.waitFor();
+  if (evidence) await missingOpened.screenshot({ path: `${evidence}/07c-open-project-missing-en.png` });
+  await missingOpened.getByText("Saved on this device", { exact: true }).waitFor();
+  await missingOpened.close();
 
   await page.evaluate(() => localStorage.setItem("opendirector.workspaceMode.v1", "agent"));
   await page.reload();
