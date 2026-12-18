@@ -261,7 +261,6 @@ def test_gateway_budget_expands_only_for_self_hosted_or_declared_routes():
     assert hosted_provider_host('llm-example.cn-beijing.maas.aliyuncs.com')
     assert hosted_provider_host('ws-example.ap-southeast-1.maas.alibabacloud.com')
     assert not hosted_provider_host('models.example.com')
-    # A port never decides the answer, and a look-alike suffix is not a match.
     assert hosted_provider_host('DASHSCOPE-INTL.ALIYUNCS.COM:443')
     assert hosted_provider_host('llm-example.cn-beijing.maas.aliyuncs.com:8000')
     assert not hosted_provider_host('models.example.com:8000')
@@ -278,11 +277,9 @@ def test_gateway_budget_expands_only_for_self_hosted_or_declared_routes():
         assert gateway_max_tokens(config(url, connectionType='self_hosted'), ceiling=65536) == CHAT_MAX_TOKENS
         assert gateway_wait_seconds(config(url)) == 180
     for url in ('https://models.example.com/v1', 'http://localhost:8000/v1'):
-        # An address alone proves nothing: an undeclared host keeps the admitted budget.
         assert gateway_max_tokens(config(url)) == CHAT_MAX_TOKENS
         assert gateway_max_tokens(config(url, connectionType='api')) == CHAT_MAX_TOKENS
         assert gateway_wait_seconds(config(url)) == 180
-        # A declared self-hosted connection or a declared route limit expands it.
         assert gateway_max_tokens(config(url, connectionType='self_hosted')) == GATEWAY_MAX_TOKENS
         assert gateway_max_tokens(config(url), ceiling=65536) == GATEWAY_MAX_TOKENS
         assert gateway_max_tokens(config(url), ceiling=16384) == 16384
@@ -296,7 +293,6 @@ def test_motion_max_tokens_preserves_self_hosted_and_openai_ceilings():
     from opendirector.application.motion.motion_generation import _motion_max_tokens
     from opendirector.integrations.chat_completions import CHAT_MAX_TOKENS, GATEWAY_MAX_TOKENS, gateway_max_tokens
 
-    # Motion reads the address and the model only; a connection type never reaches it.
     local_gpt5 = {'url': 'http://localhost:8000/v1', 'modelId': 'gpt-5'}
     local_ds_flash = {'url': 'http://localhost:8000/v1', 'modelId': 'deepseek-flash'}
     local_ds_chat = {'url': 'http://localhost:8000/v1', 'modelId': 'deepseek-chat'}
@@ -316,7 +312,6 @@ def test_motion_max_tokens_preserves_self_hosted_and_openai_ceilings():
     assert _motion_max_tokens(openai_legacy, 'high') == 65536
     assert gateway_max_tokens(openai_legacy, 'high') == CHAT_MAX_TOKENS
 
-    # The gateway expands the budget only for a connection saved as self-hosted.
     for config in (local_gpt5, local_ds_flash, local_ds_chat):
         assert gateway_max_tokens(config, 'high') == CHAT_MAX_TOKENS
         assert gateway_max_tokens({**config, 'connectionType': 'self_hosted'}, 'high') == GATEWAY_MAX_TOKENS
@@ -378,7 +373,6 @@ def test_saved_agent_connection_decides_the_budget_the_gateway_asks_for(tmp_path
 
     async def run():
         for row in saved:
-            # The backend resolves the stored row; the gateway must see that type.
             gateway = ModelGateway(configs.resolve(row['id'], 'agent'), 'auto',
                                    'local-token', 'project', 'turn', httpx.MockTransport(handler))
             server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)

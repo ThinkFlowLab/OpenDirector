@@ -195,16 +195,10 @@ HOSTED_PROVIDER_HOSTS = frozenset(STRUCTURED_OUTPUT_HOSTS | {
     "dashscope-intl.aliyuncs.com",
 })
 
-# Model Studio workspace endpoints: <workspace>.<region>.maas.aliyuncs.com, on either cloud domain.
 HOSTED_PROVIDER_HOST_SUFFIXES = (".maas.aliyuncs.com", ".maas.alibabacloud.com")
 
 
 def hosted_provider_host(hostname: str | None) -> bool:
-    """Report whether a host belongs to a hosted provider.
-
-    A caller may pass `host:port`; a port never changes the answer, so it is
-    dropped here. An IPv6 literal keeps its colons.
-    """
     host = (hostname or "").strip().lower()
     if host.count(":") == 1:
         name, _, port = host.partition(":")

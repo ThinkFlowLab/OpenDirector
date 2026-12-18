@@ -18,11 +18,8 @@ test("a new connection starts with the connection type of the chosen preset", ()
   assert.equal(presetConnectionType("vllm-omni-video"), "self_hosted");
   for (const preset of PROVIDER_PRESETS)
     assert.equal(presetConnectionType(preset.id), preset.connectionType);
-  // An unknown or missing preset is not evidence of a self-hosted deployment.
   assert.equal(presetConnectionType("no-such-preset"), "api");
   assert.equal(presetConnectionType(undefined), "api");
-  // Every preset offered for chat is a provider API, so a new chat connection
-  // is never self-hosted unless the user selects that type.
   for (const option of providerOptions("agent"))
     assert.equal(presetConnectionType(option.id), "api");
 });
@@ -37,7 +34,6 @@ test("a draft opens on the stored connection type of a saved connection", () => 
 test("saving writes the connection type the user selected", () => {
   assert.equal(savedConnectionType({ connectionType: "self_hosted" }), "self_hosted");
   assert.equal(savedConnectionType({ connectionType: "api" }), "api");
-  // A value the backend does not accept is never stored as self-hosted.
   assert.equal(savedConnectionType({ connectionType: "" }), "api");
   assert.equal(savedConnectionType({}), "api");
 });
