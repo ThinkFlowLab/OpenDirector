@@ -1394,3 +1394,46 @@ def test_single_save_route_keeps_and_clears_the_preset_identity(api):
     assert "presetId" not in cleared.json()
     listed = client.get("/api/model-configs")
     assert len(listed.json()) == 1 and "presetId" not in listed.json()[0]
+
+
+def test_updating_one_service_model_keeps_the_preset_identity_consistent(api):
+    client, _ = api
+    saved = client.post("/api/model-configs/batch", json={
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "openai", "authMode": "none",
+        "presetId": "vllm-omni-local", "modelIds": ["one", "two"], "modelOptions": {},
+        "configId": None, "storage": None,
+    })
+    assert saved.status_code == 200, saved.text
+    first = saved.json()[0]
+    patched = client.patch(f"/api/model-configs/{first['id']}", json={
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "modelId": "one",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "openai",
+        "authMode": "none", "presetId": None,
+    })
+    assert patched.status_code == 200, patched.text
+    assert "presetId" not in patched.json()
+    listed = client.get("/api/model-configs").json()
+    assert len(listed) == 2 and all("presetId" not in model for model in listed)
+
+
+def test_append_only_does_not_join_a_connection_with_another_preset(api):
+    client, _ = api
+    generic = client.post("/api/model-configs", json={
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "modelId": "shared",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "openai",
+        "authMode": "none",
+    })
+    assert generic.status_code == 200 and "presetId" not in generic.json()
+    added = client.post("/api/model-configs/batch", json={
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "openai", "authMode": "none",
+        "presetId": "vllm-omni-local", "modelIds": ["shared"], "modelOptions": {},
+        "configId": None, "storage": None, "appendOnly": True,
+    })
+    assert added.status_code == 200, added.text
+    row = added.json()[0]
+    assert row["id"] != generic.json()["id"] and row["presetId"] == "vllm-omni-local"
+    listed = client.get("/api/model-configs").json()
+    assert len(listed) == 2
+    assert next(model for model in listed if model["id"] == generic.json()["id"]).get("presetId") is None
