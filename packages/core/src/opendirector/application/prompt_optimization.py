@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.application.creation.creation_canvas import resolve_reference
+from opendirector.application.providers.harness_login import guard_harness_login
 from opendirector.domain.agent_runtime import AssistantModel, IMAGE_PROMPT_HARNESSES
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.input_rules import H3_IMAGE_PROFILES
@@ -295,8 +296,9 @@ class PromptOptimization:
         try:
             async with asyncio.timeout(HARNESS_TURN_TIMEOUT_SECONDS if native else 110):
                 if native:
-                    result = await self.cli_rewrite(assistant_model.runtime, assistant_model.runtimeModel,
-                                                    thinking, messages)
+                    async with guard_harness_login(self.configs, assistant_model.runtime):
+                        result = await self.cli_rewrite(assistant_model.runtime, assistant_model.runtimeModel,
+                                                        thinking, messages)
                 else:
                     result = await self._configured_reply(config, messages, thinking)
         except TimeoutError:

@@ -100,6 +100,14 @@ def test_enabled_harness_rewrites_video_prompt_without_an_api_language_model(pro
         before = store.snapshot(project_id)
         response = client.post(url, json=draft)
         assert response.status_code == 504 and response.json()['code'] == 'prompt_optimization_timeout'
+        assert configs.harness_sources()
+
+        async def expired(*_):
+            prompt_rewrite.native.text_events('codex', {'type': 'turn.failed', 'error': {'codexErrorInfo': 'unauthorized'}})
+
+        monkeypatch.setattr(prompt_rewrite, 'rewrite', expired)
+        assert client.post(url, json=draft).json()['code'] == 'agent_cli_login'
+        assert not configs.harness_sources()
         assert store.snapshot(project_id) == before
 
 

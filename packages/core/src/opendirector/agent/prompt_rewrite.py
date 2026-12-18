@@ -220,14 +220,10 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None):
                     turn_open = True
                 elif event.get('type') in {'turn.failed', 'turn.completed', 'result'}:
                     turn_open = False
-                if runtime == 'claude' and event.get('error') == 'authentication_failed':
-                    native.text_events(runtime, event)
-                if runtime == 'codex' and event.get('type') == 'turn.failed':
-                    code = native.codex_failure_code(event.get('error'))
-                    if code == 'harness_authentication':
-                        raise ProjectError('请重新登录 Codex。', 401, code='agent_cli_login')
-                    if code == 'harness_quota':
-                        raise ProjectError('模型账户余额或套餐额度不足。', 409, code=code)
+                native.check_cli_login(runtime, event)
+                if (runtime == 'codex' and event.get('type') == 'turn.failed'
+                        and native.codex_failure_code(event.get('error')) == 'harness_quota'):
+                    raise ProjectError('模型账户余额或套餐额度不足。', 409, code='harness_quota')
                 if (process.returncode and runtime == 'codex' and event.get('type') == 'error'
                         and 'model is not supported when using Codex with a ChatGPT account' in str(event.get('message'))):
                     raise ProjectError('所选模型不支持当前 Codex 登录账户。', 409, code='prompt_optimization_cli_model')

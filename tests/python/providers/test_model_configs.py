@@ -1011,8 +1011,8 @@ def test_harness_capabilities_are_saved_and_verified_per_runtime(api, monkeypatc
     assert other['models'] == []
 
 
-@pytest.mark.parametrize('disable_and_reenable', [True, False], ids=['fresh-image-setting', 'unrelated-text-setting'])
-def test_inflight_harness_verification_only_updates_its_original_setting(api, monkeypatch, disable_and_reenable):
+@pytest.mark.parametrize('change', ['fresh-image-setting', 'unrelated-text-setting', 'expired-login'])
+def test_inflight_harness_verification_only_updates_its_original_setting(api, monkeypatch, change):
     import asyncio
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
@@ -1048,8 +1048,14 @@ def test_inflight_harness_verification_only_updates_its_original_setting(api, mo
         pending = requests.submit(verify)
         try:
             assert started.wait(5)
-            if disable_and_reenable:
+            if change == 'fresh-image-setting':
                 save([])
+            elif change == 'expired-login':
+                async def expired(name):
+                    raise ProjectError('Sign in', 409, code='harness_not_ready', details={'status': 'needs_login'})
+                with monkeypatch.context() as patch:
+                    patch.setattr(harness_generation, 'generation_environment', expired)
+                    client.get(endpoint + '?runtime=codex').raise_for_status()
             settings = save(['agent', 'image'])
             assert settings['connections'][0]['verified'] == []
         finally:
@@ -1057,7 +1063,7 @@ def test_inflight_harness_verification_only_updates_its_original_setting(api, mo
         response = pending.result(timeout=5)
 
     configured = ModelConfigs(store.repository)
-    if disable_and_reenable:
+    if change != 'unrelated-text-setting':
         assert response.status_code == 409
         assert response.json()['code'] == 'harness_settings_changed'
         assert configured.harness_catalog()['models'] == []
@@ -1065,7 +1071,34 @@ def test_inflight_harness_verification_only_updates_its_original_setting(api, mo
     assert response.status_code == 200
     assert configured.harness_catalog()['connections'][0]['verified'] == ['image']
     assert verify().json() == response.json()
-    assert calls == (['image', 'image'] if disable_and_reenable else ['image'])
+    assert calls == (['image', 'image'] if change != 'unrelated-text-setting' else ['image'])
+
+
+@pytest.mark.parametrize('later_success', [False, True])
+def test_harness_failed_image_login_only_revokes_prior_text_verification(api, monkeypatch, later_success):
+    from opendirector.agent import harness_generation
+
+    client, store = api
+    configs = ModelConfigs(store.repository)
+    configs.save_harness_capabilities('codex', ['agent', 'image'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    if not later_success:
+        configs.mark_harness_verified('codex', 'agent', revision, 'proof')
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': 'proof'}
+
+    async def unauthorized(source, prompt, **kwargs):
+        await kwargs['before_dispatch']()
+        if later_success:
+            configs.mark_harness_verified('codex', 'agent', revision, 'proof')
+        raise harness_generation._generation_error('harness_authentication', terminal=True)
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', unauthorized)
+    response = client.post('/api/harness-generation/verify', json={'runtime': 'codex', 'kind': 'image'})
+    assert response.status_code == 409 and response.json()['code'] == 'harness_authentication'
+    assert [item['kind'] for item in configs.harness_sources()] == (['agent'] if later_success else [])
 
 
 def test_unbound_harness_settings_keep_choices_but_require_reverification(api):

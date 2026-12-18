@@ -13,6 +13,7 @@ import opendirector.agent.native as native
 import opendirector.agent.jiuwenswarm as jiuwenswarm
 from opendirector.agent.tools import AgentTools
 from opendirector.agent.process import terminate
+from opendirector.application.providers.harness_login import guard_harness_login
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.agent_runtime import supports_ask
 
@@ -211,7 +212,8 @@ class AgentRuntimes:
         gateway = ToolGateway(self.business, run)
         try:
             adapter = self.jiuwenswarm if run.runtime == 'jiuwenswarm' else self.adapter
-            async with aclosing(adapter.stream(run, gateway)) as stream:
+            async with (guard_harness_login(self.business.configs, run.runtime),
+                        aclosing(adapter.stream(run, gateway)) as stream):
                 async for event in stream:
                     yield event
         finally:

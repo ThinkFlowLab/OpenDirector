@@ -851,7 +851,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
     async def available_runtimes(project_id: UUID, probe: bool = True):
         await asyncio.to_thread(conversations.path, project_id)
         if probe:
-            previous = await asyncio.to_thread(configs.verified_harness_configs, None)
+            previous = await asyncio.to_thread(configs.harness_verification_snapshot, None)
             rows = await configured_runtimes()
             expired = {row['id'] for row in rows if row['status'] == 'needs_login'}
             if expired:
@@ -866,7 +866,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
     async def runtime_detail(project_id: UUID, runtime: Runtime):
         await asyncio.to_thread(conversations.path, project_id)
         item = next(item for item in await runtime_catalog_cached() if item['id'] == runtime)
-        previous = await asyncio.to_thread(configs.verified_harness_configs, runtime)
+        previous = await asyncio.to_thread(configs.harness_verification_snapshot, runtime)
         status = await runtime_status(runtime)
         if status == 'needs_login':
             await asyncio.to_thread(configs.expire_harness_verifications, previous, {runtime})

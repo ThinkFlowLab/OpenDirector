@@ -16,7 +16,7 @@ from opendirector.domain.providers.capabilities import agent_input_modalities
 from opendirector.domain.providers.local_models import local_error
 from opendirector.domain.providers.model_connection import connection_fields, connection_key, model_fields
 from opendirector.domain.providers.video_capabilities import check_video_config
-from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_REQUESTABLE, capability_fingerprint, harness_config, harness_config_id, harness_runtime
+from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_REQUESTABLE, capability_fingerprint, harness_config, harness_config_id
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 from opendirector.installation import legacy_state_file
 from opendirector.local_h3 import moss
@@ -206,16 +206,25 @@ class ModelConfigs:
                 for runtime, value in connections.items() if active_harness is None or runtime == active_harness
                 for kind, fingerprint in value['fingerprints'].items()]
 
-    def verified_harness_configs(self, runtime):
+    def _optional_harness_connections(self, runtime):
         if runtime is not None and not HARNESS_CAPABILITIES.get(runtime):
-            return []
+            return {}
         with self.lock:
             try:
-                return self._verified_harness_configs(self._harness_connections(), runtime)
+                connections = self._harness_connections()
             except ProjectError as error:
                 if error.code != 'harness_settings':
                     raise
-                return []
+                return {}
+        return {name: value for name, value in connections.items() if runtime is None or name == runtime}
+
+    def verified_harness_configs(self, runtime):
+        return self._verified_harness_configs(self._optional_harness_connections(runtime))
+
+    def harness_verification_snapshot(self, runtime):
+        return {(name, kind): (revision, value['fingerprints'].get(kind))
+                for name, value in self._optional_harness_connections(runtime).items()
+                for kind, revision in value['revisions'].items() if kind in HARNESS_CAPABILITIES[name]}
 
     def harness_sources(self, *, runtime=None, environment=None):
         return [self._public(item) for item in self.verified_harness_configs(runtime)
@@ -254,7 +263,7 @@ class ModelConfigs:
         connection['imageInputs'] = [key for key in connection['imageInputs'] if key != kind]
         if kind in connection['verified']:
             connection['verified'].remove(kind)
-        connection['revisions'][kind] = uuid4().hex
+        connection['revisions'].pop(kind, None)
 
     def expire_harness_verifications(self, previous, runtimes):
         if not previous or not runtimes:
@@ -262,11 +271,10 @@ class ModelConfigs:
         with self.lock:
             connections = self._harness_connections()
             changed = False
-            for source in previous:
-                runtime, kind = harness_runtime(source['url']), source['kind']
+            for (runtime, kind), expected in previous.items():
                 connection = connections.get(runtime)
-                if (runtime in runtimes and connection and source.get('capabilityRevision')
-                        and connection['revisions'].get(kind) == source['capabilityRevision']):
+                if (runtime in runtimes and connection
+                        and (connection['revisions'].get(kind), connection['fingerprints'].get(kind)) == expected):
                     self._clear_harness_verification(connection, kind)
                     changed = True
             if changed:
@@ -287,6 +295,7 @@ class ModelConfigs:
                 force = kind in connection['fingerprints']
             if revision is None or force:
                 self._clear_harness_verification(connection, kind)
+                connection['revisions'][kind] = uuid4().hex
                 write_json(self.harness_path, connections)
             return harness_config(runtime, kind), connection['revisions'][kind]
 

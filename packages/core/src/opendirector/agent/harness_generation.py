@@ -12,6 +12,7 @@ from PIL import Image
 
 from opendirector.agent import native, prompt_rewrite
 from opendirector.agent.process import terminate
+from opendirector.application.providers.harness_login import guard_harness_login
 from opendirector.domain.creation.harness_sources import HARNESS_TURN_TIMEOUT_SECONDS, codex_accepts_images, harness_runtime
 from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.projects import ProjectError
@@ -63,17 +64,10 @@ async def generation_environment(runtime: str) -> dict:
 
 
 async def checked_generation_environment(configs, runtime: str, *, observe=False, verifying=None) -> dict:
-    previous = await asyncio.to_thread(configs.verified_harness_configs, runtime)
     try:
-        return await generation_environment(runtime)
-    except ProjectError as error:
-        if error.code == 'harness_not_ready':
-            status = (error.details or {}).get('status')
-            if status == 'needs_login':
-                await asyncio.to_thread(configs.expire_harness_verifications, previous, {runtime})
-            elif verifying and status is None:
-                selected = [source for source in previous if source['kind'] == verifying]
-                await asyncio.to_thread(configs.expire_harness_verifications, selected, {runtime})
+        async with guard_harness_login(configs, runtime, verifying=verifying):
+            return await generation_environment(runtime)
+    except ProjectError:
         if observe:
             return {}
         raise

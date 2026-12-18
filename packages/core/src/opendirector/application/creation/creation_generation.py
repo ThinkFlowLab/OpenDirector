@@ -20,6 +20,7 @@ from opendirector.application.creation.creation_canvas import CreationCanvas, as
 from opendirector.application.library.voice_library import VoiceLibrary
 from opendirector.application.providers.model_availability import ModelAvailability, generation_request
 from opendirector.application.creation.generation_runtime import GenerationRuntime, SubmissionCancelled, retry_storage_lock
+from opendirector.application.providers.harness_login import guard_harness_login
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.domain.creation.canvas import TextCanvasItem, ImageCanvasItem, VideoCanvasItem, AudioCanvasItem
 from opendirector.domain.creation.base import ObjectVersion
@@ -207,14 +208,10 @@ class CreationGeneration(GenerationRuntime):
         model = _INPUTS.get().inputSnapshot.model
         before_dispatch = partial(self._check_harness_dispatch, task, model)
         observed = await before_dispatch()
-        try:
+        async with guard_harness_login(self.configs, harness_runtime(model.url)):
             result = await gateway().generate_with_harness(
                 {**config, **observed}, prompt, thinking=parameters.get('thinking', 'auto'),
                 max_tokens=parameters.get('max_tokens', 8192), before_dispatch=before_dispatch)
-        except GenerationError as error:
-            if error.details.providerCode == 'harness_authentication':
-                await asyncio.to_thread(self.configs.expire_harness_verifications, [config], {harness_runtime(model.url)})
-            raise
         return (result,)
 
     def get_job(self, project_id, job_id):

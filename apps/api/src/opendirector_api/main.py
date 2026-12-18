@@ -370,6 +370,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
     @app.post('/api/harness-generation/verify')
     async def verify_harness_capability(value: HarnessCapabilityCheck):
         from opendirector.agent.harness_generation import checked_generation_environment, generate
+        from opendirector.application.providers.harness_login import guard_harness_login
 
         runtime, kind = value.runtime, value.kind
         if kind not in HARNESS_CAPABILITIES[runtime]:
@@ -403,7 +404,8 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                 await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind, expected_revision=revision)
 
             try:
-                await generate({**source, **environment}, prompt, max_tokens=100, before_dispatch=before_dispatch)
+                async with guard_harness_login(model_configs, runtime):
+                    await generate({**source, **environment}, prompt, max_tokens=100, before_dispatch=before_dispatch)
             except (ProjectError, TimeoutError) as error:
                 if isinstance(error, ProjectError) and error.code == 'harness_settings_changed':
                     raise

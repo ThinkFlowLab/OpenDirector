@@ -418,17 +418,26 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
 
 
 @pytest.mark.anyio
-async def test_cli_authentication_failure_expires_the_dispatched_capability(project, monkeypatch):
+@pytest.mark.parametrize('failure,renew', [('harness_authentication', False), ('harness_authentication', True),
+                                           ('harness_quota', False)])
+async def test_cli_failure_only_revokes_matching_login_revisions(project, monkeypatch, failure, renew):
     from opendirector.agent import harness_generation
 
     store, pid, session = project
     configs, submit = verified_harness_request(project)
+    configs.save_harness_capabilities('codex', ['agent', 'image'])
+    _, revision = configs.harness_for_verification('codex', 'image')
+    configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF)
 
     async def environment(runtime):
         return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
 
     async def generate(source, prompt, **kwargs):
-        raise harness_generation._generation_error('harness_authentication', terminal=True)
+        await kwargs['before_dispatch']()
+        if renew:
+            _, fresh = configs.harness_for_verification('codex', 'image', force=True)
+            configs.mark_harness_verified('codex', 'image', fresh, HARNESS_PROOF)
+        raise harness_generation._generation_error(failure, terminal=True)
 
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation, 'generate', generate)
@@ -436,8 +445,10 @@ async def test_cli_authentication_failure_expires_the_dispatched_capability(proj
     try:
         receipt = await runner.execute(submit, session=session)
         job = await runner.wait_for_job(pid, receipt.jobIds[0])
-        assert job.status == 'failed' and job.errorDetails.providerCode == 'harness_authentication'
-        assert not ModelConfigs(store.local.repository).harness_sources()
+        assert job.status == 'failed' and job.errorDetails.providerCode == failure
+        remaining = {item['kind'] for item in ModelConfigs(store.local.repository).harness_sources()}
+        expected = {'image'} if renew else set()
+        assert remaining == ({'agent', 'image'} if failure == 'harness_quota' else expected)
     finally:
         await runner.close()
 
