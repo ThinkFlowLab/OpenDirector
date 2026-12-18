@@ -5797,7 +5797,8 @@
               "voice_name_taken",
               "voice_provider_quota",
               "model_storage_invalid",
-              "model_storage_incomplete"
+              "model_storage_incomplete",
+              "transcription_generation"
             ],
             "title": "Code",
             "type": "string"
@@ -29457,7 +29458,8 @@
               "voice_name_taken",
               "voice_provider_quota",
               "model_storage_invalid",
-              "model_storage_incomplete"
+              "model_storage_incomplete",
+              "transcription_generation"
             ],
             "title": "Code",
             "type": "string"
