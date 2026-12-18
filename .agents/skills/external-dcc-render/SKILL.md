@@ -474,14 +474,18 @@ Important CLI behavior:
   options is before the subcommand.
 - Asset references in timeline documents are immutable versions:
   `assetId`, `revision`, `kind`, and `fingerprint` must come from the actual
-  imported asset record.
+  imported asset record. The recorded `fingerprint` already carries its
+  `sha256:` prefix (for example `sha256:<64 hex>`), so copy the value unchanged
+  and never add a second prefix.
 - Mutating commands accept `--operation-id UUID` for idempotent retries. Reuse
   the same identity and input after an unknown delivery; a different input is
   rejected as a conflict.
 - `timeline default-font` prints the read-only installation path of the
-  bundled font. In an agent turn, copy that font into the authorized execution
-  directory before importing it with `asset import --kind file`; the
-  installation path does not bypass the execution-directory boundary.
+  bundled font. In an agent turn, copy any font file into the authorized
+  execution directory before importing it with `asset import --kind file`,
+  whatever its origin (the bundled font, a system font or another installed
+  path); a path outside the turn execution directory is rejected, and the
+  installation path does not bypass that boundary.
 - `timeline export --output <file>` destinations must not already exist. An
   unsuccessful agent export on macOS or Linux can leave an incomplete file at
   the output path; inspect the output path and choose a fresh filename for a
@@ -518,7 +522,7 @@ project:
                     "assetId": "<RENDERED_ASSET_UUID>",
                     "revision": 1,
                     "kind": "video",
-                    "fingerprint": "sha256:<REGISTERED_FINGERPRINT>"
+                    "fingerprint": "<REGISTERED_ASSET_FINGERPRINT>"
                   },
                   "title": "Blender render",
                   "durationSeconds": 2.0
@@ -573,7 +577,10 @@ asset references use the same immutable `asset` object shape (`assetId`,
 `revision`, `fingerprint`, `kind`).
 
 - Import a static font file as a project asset with
-  `asset import <font-path> --kind file`. Put
+  `asset import <font-path> --kind file`. In an agent turn, copy the font file
+  into the authorized execution directory first, whatever its origin (the
+  bundled font from `timeline default-font`, a system font or another installed
+  path); a path outside that directory is rejected. Put
   `{"id": "font-1", "title": "<family>", "asset": <file-asset-ref>}` in
   `data.fonts`.
 - Add an audio clip on an `audio` track with an explicit `start` and an
