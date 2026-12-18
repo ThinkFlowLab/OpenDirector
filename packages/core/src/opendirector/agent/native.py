@@ -328,10 +328,14 @@ def codex_failure_code(error) -> str | None:
     return None
 
 
+def codex_terminal_failure(raw: dict) -> str | None:
+    if raw.get('type') == 'turn.failed' or (raw.get('type') == 'error' and raw.get('willRetry') is False):
+        return codex_failure_code(raw.get('error'))
+    return None
+
+
 def check_cli_login(runtime: str, raw: dict) -> None:
-    if (runtime == 'codex' and (raw.get('type') == 'turn.failed'
-            or (raw.get('type') == 'error' and raw.get('willRetry') is False))
-            and codex_failure_code(raw.get('error')) == 'harness_authentication'):
+    if runtime == 'codex' and codex_terminal_failure(raw) == 'harness_authentication':
         raise ProjectError('请重新登录 Codex。', 401, code='agent_cli_login')
     if runtime in CLAUDE_PROTOCOL and raw.get('error') == 'authentication_failed':
         raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。' if runtime == 'claude'

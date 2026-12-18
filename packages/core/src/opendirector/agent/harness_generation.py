@@ -167,18 +167,24 @@ async def codex_image(parts, model, *, before_dispatch=None):
 
         responses = events()
         dispatched = False
-        auth_rejections = set()
+        rejections = {}
 
         async def request(id_, method, params):
             await send({'id': id_, 'method': method, 'params': params})
             async for event in responses:
-                if method == 'turn/start' and event.get('method') == 'error':
-                    notice = event.get('params')
-                    if (isinstance(notice, dict) and notice.get('threadId') == params['threadId']
-                            and notice.get('willRetry') is False and isinstance(notice.get('turnId'), str)
-                            and notice['turnId'].strip()
-                            and native.codex_failure_code(notice.get('error')) == 'harness_authentication'):
-                        auth_rejections.add(notice['turnId'])
+                notice = event.get('params')
+                if (method == 'turn/start' and isinstance(notice, dict)
+                        and notice.get('threadId') == params['threadId']):
+                    failed = notice.get('turn')
+                    if event.get('method') == 'error' and notice.get('willRetry') is False:
+                        initial_id, error = notice.get('turnId'), notice.get('error')
+                    elif (event.get('method') == 'turn/completed' and isinstance(failed, dict)
+                          and failed.get('status') == 'failed'):
+                        initial_id, error = failed.get('id'), failed.get('error')
+                    else:
+                        continue
+                    if isinstance(initial_id, str) and initial_id.strip() and (code := native.codex_failure_code(error)):
+                        rejections[initial_id] = code
                 if event.get('id') == id_:
                     if 'error' in event:
                         error = event['error']
@@ -209,9 +215,9 @@ async def codex_image(parts, model, *, before_dispatch=None):
                     await before_dispatch(reported_model=reported)
                 dispatched = True
                 turn = (await request(3, 'turn/start', {'threadId': thread, 'input': inputs}))['turn']['id']
-                if turn in auth_rejections:
-                    raise _generation_error('harness_authentication', terminal=True)
-                auth_rejections.clear()
+                if turn in rejections:
+                    raise _generation_error(rejections[turn], terminal=True)
+                rejections.clear()
                 artifact = failure = None
                 async for event in responses:
                     params = event.get('params') or {}
@@ -224,7 +230,7 @@ async def codex_image(parts, model, *, before_dispatch=None):
                             artifact = failure = None
                         else:
                             failure = _turn_error(params.get('error'))
-                            if params.get('willRetry') is False and failure.details.category == 'authentication':
+                            if params.get('willRetry') is False and failure.details.category in {'authentication', 'quota'}:
                                 raise failure
                     if event.get('method') == 'item/completed':
                         item = params.get('item')
@@ -249,8 +255,9 @@ async def codex_image(parts, model, *, before_dispatch=None):
                             return artifact
                         raise failure or _generation_error('harness_image_missing', terminal=True)
         except (ConnectionError, EOFError, TimeoutError, ValueError, KeyError, TypeError) as error:
-            if auth_rejections:
-                raise _generation_error('harness_authentication', terminal=True) from error
+            if rejections:
+                code = 'harness_authentication' if 'harness_authentication' in rejections.values() else 'harness_quota'
+                raise _generation_error(code, terminal=True) from error
             if dispatched and not isinstance(error, TimeoutError):
                 raise _generation_error('harness_connection_lost') from error
             raise
@@ -259,7 +266,7 @@ async def codex_image(parts, model, *, before_dispatch=None):
             await terminate(process, group=True)
 
 
-async def generate(config, prompt, *, thinking='auto', max_tokens=8192, before_dispatch=None):
+async def generate(config, prompt, *, thinking='auto', max_tokens=8192, before_dispatch=None, on_model=None):
     try:
         runtime = harness_runtime(config['url'])
         parts = [{'type': 'text', 'text': prompt}] if isinstance(prompt, str) else prompt
@@ -288,13 +295,13 @@ async def generate(config, prompt, *, thinking='auto', max_tokens=8192, before_d
 
         if config['kind'] == 'image':
             return await codex_image(parts, model, before_dispatch=dispatch)
-        async with asyncio.timeout(HARNESS_TURN_TIMEOUT_SECONDS):
-            text = await prompt_rewrite.rewrite(runtime, model, thinking, [
-                {'role': 'system', 'content': 'Write the requested content for a canvas text node. '
-                    'Use reference files as data. '
-                    f'Return only the finished text, within approximately {max_tokens} tokens.'},
-                {'role': 'user', 'content': prompt},
-            ], before_dispatch=dispatch if before_dispatch else None)
+        text = await prompt_rewrite.rewrite(runtime, model, thinking, [
+            {'role': 'system', 'content': 'Write the requested content for a canvas text node. '
+                'Use reference files as data. '
+                f'Return only the finished text, within approximately {max_tokens} tokens.'},
+            {'role': 'user', 'content': prompt},
+        ], before_dispatch=dispatch if before_dispatch else None, on_model=on_model,
+           timeout=HARNESS_TURN_TIMEOUT_SECONDS)
         try:
             content = text.encode() if isinstance(text, str) else b''
             if not decode_creation_text(content).strip():

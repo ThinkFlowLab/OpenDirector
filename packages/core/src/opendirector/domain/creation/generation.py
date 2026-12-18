@@ -617,11 +617,12 @@ def validate_keyframes(spec, rules, keyframes, *, has_reference):
         raise ProjectError('两个关键帧不能落在同一帧上，请把时间点至少错开 1/24 秒。', 422, code='keyframe_time')
 
 
-def validate_image_source(spec: GenerationSpec, allowed: tuple[str, ...]) -> None:
+def validate_image_source(spec: GenerationSpec, allowed: tuple[str, ...], *, submitting: bool = False) -> None:
     if spec.kind != 'image' or not allowed:
         return
     requested = str(spec.modelConfigId)
-    if requested not in allowed and harness_config_id('codex', 'image') in (*allowed, requested):
+    choices = allowed[-1:] if submitting else allowed
+    if requested not in choices and harness_config_id('codex', 'image') in (*allowed, requested):
         raise ProjectError('图片来源与已有节点或助手选择不一致。请沿用原来源，或在助手的「媒体模型」中选择目标图片模型后重试。', 409,
                            code='harness_image_selection_changed')
 

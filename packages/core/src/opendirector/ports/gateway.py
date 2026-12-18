@@ -53,7 +53,7 @@ class InfrastructurePorts(Protocol):
     def harness_generation_environment(self, configs, runtime: str):
         """Read the active CLI and model for synchronous generation admission."""
 
-    async def generate_with_harness(self, config, prompt, *, thinking: str, max_tokens: int, before_dispatch):
+    async def generate_with_harness(self, config, prompt, *, thinking: str, max_tokens: int, before_dispatch, on_model=None):
         """Run one generation through a configured native Harness."""
 
     def results(self, directory, task_id, *, video_limit_mib=None):

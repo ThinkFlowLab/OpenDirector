@@ -125,7 +125,7 @@ def _claude_result(records):
     return ''.join(parts) if parts and text == parts[-1] else text
 
 
-async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None):
+async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None, on_model=None, timeout=None):
     args = cli_args(runtime)
     model = await resolve_model(runtime, model)
     rules, user = (message['content'] for message in messages)
@@ -193,53 +193,67 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None):
                 'type': 'base64', 'media_type': 'image/jpeg', 'data': part['image_url']['url'].split(',', 1)[1]
             }} for part in parts]
             data = json.dumps({'type': 'user', 'message': {'role': 'user', 'content': content}}, ensure_ascii=False)
+        process = None
         try:
-            process = await asyncio.create_subprocess_exec(*args, cwd=work, env=env,
-                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
-        except OSError as error:
-            raise ProjectError('提示词优化需要可直接运行的 Agent CLI，请检查安装。', 503,
-                code='prompt_optimization_cli') from error
-        try:
-            if before_dispatch is not None:
-                await before_dispatch()
-            output, _ = await process.communicate((data + '\n').encode())
-            records = []
-            turn_open = False
-            for line in output.splitlines():
-                if not line.strip():
-                    continue
+            async with asyncio.timeout(timeout):
                 try:
-                    event = json.loads(line)
-                except (ValueError, UnicodeError):
-                    if process.returncode == 0 and not turn_open:
-                        raise
-                    continue
-                if not isinstance(event, dict):
-                    continue
-                records.append(event)
-                if event.get('type') == 'turn.started' or (runtime == 'claude' and event.get('type') == 'assistant'):
-                    turn_open = True
-                elif event.get('type') in {'turn.failed', 'turn.completed', 'result'}:
-                    turn_open = False
-                native.check_cli_login(runtime, event)
-                if (runtime == 'codex' and event.get('type') == 'turn.failed'
-                        and native.codex_failure_code(event.get('error')) == 'harness_quota'):
-                    raise ProjectError('模型账户余额或套餐额度不足。', 409, code='harness_quota')
-                if (process.returncode and runtime == 'codex' and event.get('type') == 'error'
-                        and 'model is not supported when using Codex with a ChatGPT account' in str(event.get('message'))):
-                    raise ProjectError('所选模型不支持当前 Codex 登录账户。', 409, code='prompt_optimization_cli_model')
-            if turn_open:
-                raise ProjectError('生成请求的提交结果不明。', 502, code='harness_connection_lost')
-            if process.returncode != 0:
-                raise ProjectError('右侧 Agent 的 CLI 未完成提示词优化，请检查模型和登录。', 502, code='prompt_optimization_cli')
-            if video and not (work / 'clip-inspected').is_file():
-                raise ProjectError('Harness 未读取完整片段的画面序列。', 502, code='prompt_optimization_cli')
-            if runtime == 'codex' and any(row.get('type') == 'turn.completed' for row in records):
-                return next((row['item']['text'] for row in reversed(records)
-                    if row.get('type') == 'item.completed' and row['item']['type'] == 'agent_message'), '')
-            if runtime == 'claude':
-                return _claude_result(records)
-            return ''
+                    process = await asyncio.create_subprocess_exec(*args, cwd=work, env=env,
+                        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.DEVNULL, start_new_session=True, limit=64 * 1024 * 1024)
+                except OSError as error:
+                    raise ProjectError('提示词优化需要可直接运行的 Agent CLI，请检查安装。', 503,
+                        code='prompt_optimization_cli') from error
+                if before_dispatch is not None:
+                    await before_dispatch()
+                process.stdin.write((data + '\n').encode())
+                process.stdin.close()
+                records = await _read_turn(process, runtime, on_model)
         finally:
-            await terminate(process, group=True)
+            if process is not None:
+                await terminate(process, group=True)
+        if video and not (work / 'clip-inspected').is_file():
+            raise ProjectError('Harness 未读取完整片段的画面序列。', 502, code='prompt_optimization_cli')
+        if runtime == 'codex' and any(row.get('type') == 'turn.completed' for row in records):
+            return next((row['item']['text'] for row in reversed(records)
+                if row.get('type') == 'item.completed' and row['item']['type'] == 'agent_message'), '')
+        if runtime == 'claude':
+            return _claude_result(records)
+        return ''
+
+
+async def _read_turn(process, runtime, on_model):
+    records = []
+    malformed = turn_open = False
+    while line := await process.stdout.readline():
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except (ValueError, UnicodeError):
+            if not turn_open:
+                malformed = True
+            continue
+        if not isinstance(event, dict):
+            continue
+        records.append(event)
+        if event.get('type') == 'turn.started' or (runtime == 'claude' and event.get('type') == 'assistant'):
+            turn_open = True
+        elif event.get('type') in {'turn.failed', 'turn.completed', 'result'}:
+            turn_open = False
+        native.check_cli_login(runtime, event)
+        if on_model and (reported := native.reported_model(runtime, event)):
+            on_model(reported)
+        if runtime == 'codex' and native.codex_terminal_failure(event) == 'harness_quota':
+            raise ProjectError('模型账户余额或套餐额度不足。', 409, code='harness_quota')
+    await process.wait()
+    if malformed and process.returncode == 0:
+        raise ValueError
+    if process.returncode and runtime == 'codex' and any(
+            row.get('type') == 'error' and 'model is not supported when using Codex with a ChatGPT account'
+            in str(row.get('message')) for row in records):
+        raise ProjectError('所选模型不支持当前 Codex 登录账户。', 409, code='prompt_optimization_cli_model')
+    if turn_open:
+        raise ProjectError('生成请求的提交结果不明。', 502, code='harness_connection_lost')
+    if process.returncode != 0:
+        raise ProjectError('右侧 Agent 的 CLI 未完成提示词优化，请检查模型和登录。', 502, code='prompt_optimization_cli')
+    return records

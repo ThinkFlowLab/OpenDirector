@@ -533,7 +533,7 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
 
     assert CreationCanvas(store).projection(pid)['capabilities'][str(target.id)].canGenerate
 
-    async def rewrite(source, model, thinking, messages, *, before_dispatch):
+    async def rewrite(source, model, thinking, messages, *, before_dispatch, on_model=None, timeout=None):
         await before_dispatch()
         assert (source, model) == ('codex', 'fixture-vision')
         assert 'approximately 1 token' in messages[0]['content']
@@ -636,13 +636,13 @@ def test_verified_image_input_is_saved_per_capability_and_cleared_on_disable(tmp
     assert reopened()['agent'] == ['text']
 
 
-def verified_harness_request(project, kind='text', *, reference=None):
+def verified_harness_request(project, kind='text', *, reference=None, engine='codex'):
     store, pid, session = project
     configs = ModelConfigs(store.local.repository)
     capability = 'agent' if kind == 'text' else kind
-    configs.save_harness_capabilities('codex', [capability])
-    _, revision = configs.harness_for_verification('codex', capability)
-    configs.mark_harness_verified('codex', capability, revision, HARNESS_PROOF,
+    configs.save_harness_capabilities(engine, [capability])
+    _, revision = configs.harness_for_verification(engine, capability)
+    configs.mark_harness_verified(engine, capability, revision, HARNESS_PROOF,
         input_modalities=['text', 'image'] if reference is not None else ())
     target, spec = configure(project, configs.harness_sources()[0], kind=kind)
     if reference is not None:
@@ -903,6 +903,56 @@ async def test_cli_failure_only_revokes_matching_login_revisions(project, monkey
         remaining = {item['kind'] for item in ModelConfigs(store.local.repository).harness_sources()}
         expected = {'image'} if renew else set()
         assert remaining == ({'agent', 'image'} if failure == 'harness_quota' else expected)
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('engine', ['codex', 'claude'])
+async def test_rejected_text_turn_revokes_queued_work_before_cli_exit(project, monkeypatch, tmp_path, engine):
+    from opendirector.agent import harness_generation as harness
+
+    store, pid, session = project
+    configs, queued = verified_harness_request(project, engine=engine)
+    target, spec = configure(project, configs.harness_sources()[0])
+    request = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+        expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
+    event = ('{"type":"turn.failed","error":{"codexErrorInfo":"unauthorized"}}' if engine == 'codex'
+             else '{"type":"assistant","error":"authentication_failed"}')
+    script = tmp_path / 'login.py'
+    marker = tmp_path / 'requests'
+    script.write_text(f"""import sys, time
+from pathlib import Path
+sys.stdin.read()
+with Path({str(marker)!r}).open('a') as f:
+    f.write('sent')
+print({event!r}, flush=True)
+time.sleep(30)
+""", encoding='utf-8')
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+
+    monkeypatch.setattr(harness, 'generation_environment', environment)
+    monkeypatch.setattr(harness, 'HARNESS_TURN_TIMEOUT_SECONDS', 2)
+    monkeypatch.setattr(harness.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(script)])
+    monkeypatch.setattr(harness.native, 'codex_isolation_flags', lambda _: [])
+    runner = CreationGeneration(store, configs)
+    try:
+        waiting = await asyncio.to_thread(runner.prepare, queued, session=session, active_harness=engine)
+        receipt = await runner.execute(request, session=session, active_harness=engine)
+        failed = await runner.wait_for_job(pid, receipt.jobIds[0])
+        assert failed.errorDetails.providerCode == 'harness_authentication'
+        assert not configs.harness_sources()
+    finally:
+        await runner.close()
+    reopened = CreationProjects(LocalProjects(store.local.repository))
+    runner = CreationGeneration(reopened, ModelConfigs(reopened.local.repository))
+    try:
+        await runner.start()
+        job = await runner.wait_for_job(pid, waiting.jobIds[0])
+        assert job.status == 'failed' and marker.read_text() == 'sent'
     finally:
         await runner.close()
 
@@ -1588,6 +1638,8 @@ assert json.loads(sys.argv[sys.argv.index('--mcp-config') + 1]) == {{'mcpServers
 message = json.loads(sys.stdin.readline())['message']
 assert message['content'] == [{{'type': 'text', 'text': 'Use the source'}}]
 reply = {reply!r}
+if reply == 'complete':
+    print(json.dumps(dict(type='system', subtype='init', model='claude-reported')))
 if reply != 'result_only':
     def block(identity, kind, text):
         print(json.dumps(dict(type='assistant', message=dict(id=identity, content=[dict(type=kind, text=text)]))))
@@ -1633,6 +1685,7 @@ print(json.dumps(dict(type='result', subtype='success', result=result, is_error=
         assert job.status == 'succeeded', job.errorDetails
         assert job.adopted and job.inputSnapshot.model.url == 'harness://claude'
         assert job.inputSnapshot.model.harnessModelId == resolved_model
+        assert job.harnessExecutionModelId == ('claude-reported' if reply == 'complete' else resolved_model)
         assert job.inputSnapshot.model.inputModalities == ('text',)
         stream, asset = runner.assets.open_media(pid, job.asset.assetId)
         with stream:
@@ -1671,6 +1724,7 @@ async def test_automatic_image_choice_yields_to_a_codex_request(project, monkeyp
     run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
         directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': api['id']},
         automatic_image_selection=automatic)
+    run.initial_image_models = {str(submit.payload.specId): configs.harness_sources()[0]['id']}
     gateway = ToolGateway(AgentTools(store, runner, configs), run)
     try:
         arguments = submit.model_dump(mode='json', exclude={'commandId', 'projectId'})
@@ -1861,7 +1915,7 @@ async def test_assistant_cannot_replace_a_selected_codex_image_source(project, t
     tools = AgentTools(store, runner, configs)
     harness_id = harness_config_id('codex', 'image')
     try:
-        for selected in ((harness_id,) if existing else (harness_id, api['id'])):
+        for selected in (harness_id, api['id']):
             run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
                 directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': selected})
             if existing:
@@ -1871,7 +1925,7 @@ async def test_assistant_cannot_replace_a_selected_codex_image_source(project, t
                 response = await gateway.call('image', 'execute_command', arguments)
             finally:
                 await gateway.close()
-            if selected == harness_id and not existing:
+            if selected == harness_id:
                 assert response.value['code'] == 'harness_image_selection_changed'
                 assert calls == [] and not store.snapshot(pid).jobs
             else:

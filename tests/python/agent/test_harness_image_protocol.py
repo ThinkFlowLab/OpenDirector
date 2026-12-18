@@ -55,11 +55,16 @@ assert image['type'] == 'localImage'
 reference = Path(image['path'])
 assert reference.resolve().parent == Path.cwd()
 assert reference.read_bytes().startswith(b'\\x89PNG')
+if scenario == 'failed-turn-no-ack':
+    send(method='turn/completed', params={'threadId': 'fixture-thread', 'turn': {
+        'id': 'fixture-turn', 'status': 'failed', 'error': {'codexErrorInfo': 'unauthorized'}}})
+    sys.exit()
 if scenario.endswith(('-before-ack', '-no-ack')):
     send(method='error', params={
         'threadId': 'other' if scenario == 'other-thread-no-ack' else 'fixture-thread',
         'turnId': {'other-turn-before-ack': 'other', 'blank-turn-no-ack': ''}.get(scenario, 'fixture-turn'),
-        'error': {'codexErrorInfo': 'unauthorized'}, 'willRetry': scenario == 'retry-no-ack'})
+        'error': {'codexErrorInfo': 'usageLimitExceeded' if scenario.startswith('quota-') else 'unauthorized'},
+        'willRetry': scenario == 'retry-no-ack'})
     if scenario == 'timeout-no-ack':
         time.sleep(30)
     if scenario.endswith('-no-ack'):
@@ -74,9 +79,10 @@ Path(trace).write_text(str(reference))
 if scenario == 'truncated':
     sys.stdout.write('{')
     sys.exit(1)
-if scenario == 'auth-disconnect':
+if scenario in ('auth-disconnect', 'quota-disconnect'):
     send(method='error', params={'threadId': 'fixture-thread', 'turnId': 'fixture-turn',
-         'error': {'codexErrorInfo': 'unauthorized'}, 'willRetry': False})
+         'error': {'codexErrorInfo': 'usageLimitExceeded' if scenario == 'quota-disconnect' else 'unauthorized'},
+         'willRetry': False})
     sys.exit()
 if scenario == 'disconnect':
     sys.exit()
@@ -123,8 +129,12 @@ def image_bytes(format_='PNG', size=(4, 3)):
     ('slow-image', None),
     ('unauthorized', 'harness_authentication'),
     ('auth-disconnect', 'harness_authentication'),
+    ('quota-disconnect', 'harness_quota'),
+    ('quota-no-ack', 'harness_quota'),
+    ('quota-before-ack', 'harness_quota'),
     ('auth-before-ack', 'harness_authentication'),
     ('auth-no-ack', 'harness_authentication'),
+    ('failed-turn-no-ack', 'harness_authentication'),
     ('timeout-no-ack', 'harness_authentication'),
     ('retry-no-ack', 'harness_connection_lost'),
     ('blank-turn-no-ack', 'harness_connection_lost'),
@@ -248,6 +258,7 @@ def test_saved_image_limits_and_root(tmp_path, monkeypatch):
     ('claude', {'type': 'assistant'}, 'submission_unknown'),
     ('claude', {'type': 'assistant', 'error': 'authentication_failed'}, 'authentication'),
     ('codex', {'type': 'turn.failed', 'error': {'codexErrorInfo': 'usageLimitExceeded'}}, 'quota'),
+    ('codex', {'type': 'error', 'willRetry': False, 'error': {'codexErrorInfo': 'usageLimitExceeded'}}, 'quota'),
     ('codex', {'type': 'turn.failed', 'error': {'codexErrorInfo': 'unauthorized'}}, 'authentication'),
 ])
 def test_text_turn_uses_structured_cli_error_without_leaking_output(tmp_path, monkeypatch, engine, event, category):
@@ -259,6 +270,39 @@ def test_text_turn_uses_structured_cli_error_without_leaking_output(tmp_path, mo
         asyncio.run(harness.generate({**CONFIG, 'kind': 'agent', 'url': f'harness://{engine}'}, 'Short script'))
     assert issue.value.details.category == category
     assert 'private CLI output' not in str(issue.value)
+
+
+def test_terminal_login_is_not_lost_during_cli_cleanup(tmp_path, monkeypatch):
+    script = tmp_path / 'login.py'
+    script.write_text("""import sys
+sys.stdin.read()
+print('{"type":"turn.failed","error":{"codexErrorInfo":"unauthorized"}}')
+""")
+    terminate = harness.prompt_rewrite.terminate
+
+    async def slow_cleanup(*args, **kwargs):
+        await terminate(*args, **kwargs)
+        await asyncio.sleep(0.6)
+
+    monkeypatch.setattr(harness, 'HARNESS_TURN_TIMEOUT_SECONDS', 0.5)
+    monkeypatch.setattr(harness.prompt_rewrite, 'terminate', slow_cleanup)
+    monkeypatch.setattr(harness.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(script)])
+    with pytest.raises(GenerationError) as issue:
+        asyncio.run(harness.generate({**CONFIG, 'kind': 'agent'}, 'Short script'))
+    assert issue.value.details.category == 'authentication'
+
+
+def test_text_turn_accepts_large_result_after_cli_retry(tmp_path, monkeypatch):
+    script = tmp_path / 'retry.py'
+    script.write_text("""import json, sys
+sys.stdin.read()
+print('{"type":"error","error":{"codexErrorInfo":"unauthorized"},"willRetry":true}')
+print(json.dumps(dict(type='item.completed', item=dict(type='agent_message', text='a' * 100000))))
+print('{"type":"turn.completed"}')
+""")
+    monkeypatch.setattr(harness.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(script)])
+    artifact = asyncio.run(harness.generate({**CONFIG, 'kind': 'agent'}, 'Short script'))
+    assert artifact.data == b'a' * 100000
 
 
 @pytest.mark.parametrize('text', [pytest.param('\ufeff', id='bom'), '\ufeff  ', 'a\x00b', 42, None,

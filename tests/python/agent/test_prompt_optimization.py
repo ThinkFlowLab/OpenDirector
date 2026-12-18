@@ -18,6 +18,18 @@ from opendirector.application.prompt_optimization import SKILLS
 from opendirector.agent import prompt_rewrite
 
 
+def cli_process(output, *, returncode=0, write=lambda data: None):
+    stdout = asyncio.StreamReader()
+    stdout.feed_data(output)
+    stdout.feed_eof()
+
+    async def wait():
+        return returncode
+
+    return SimpleNamespace(stdin=SimpleNamespace(write=write, close=lambda: None), stdout=stdout,
+                           returncode=returncode, wait=wait)
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize('runtime', ['codex', 'claude'])
 async def test_harness_mounts_the_original_clip_with_a_local_file_reference(runtime, monkeypatch, tmp_path):
@@ -41,15 +53,14 @@ async def test_harness_mounts_the_original_clip_with_a_local_file_reference(runt
             assert 'mcp__workshop_video__inspect_clip' in args
             result = b'{"type":"result","subtype":"success","result":"ok"}'
 
-        async def communicate(data):
+        def write(data):
             text = data.decode()
             if runtime == 'claude':
                 text = json.loads(text)['message']['content'][0]['text']
             assert str(clip) in text and 'inspect_clip' in text
             (cwd / 'clip-inspected').touch()
-            return result, b''
 
-        return SimpleNamespace(communicate=communicate, returncode=0)
+        return cli_process(result, write=write)
 
     async def terminate(*_, **__):
         pass
@@ -155,11 +166,9 @@ async def test_codex_reports_account_model_rejection(monkeypatch):
     monkeypatch.setattr(prompt_rewrite, 'cli_args', lambda _: ['fixture-cli'])
     monkeypatch.setattr(prompt_rewrite.native, 'codex_isolation_flags', lambda _: ())
 
-    async def communicate(_):
-        return (b'{"type":"error","message":"The fixture model is not supported when using Codex with a ChatGPT account."}', b'')
-
     async def spawn(*args, **kwargs):
-        return SimpleNamespace(returncode=1, communicate=communicate)
+        return cli_process(b'{"type":"error","message":"The fixture model is not supported when using Codex with a ChatGPT account."}',
+                           returncode=1)
 
     async def terminate(*args, **kwargs):
         pass

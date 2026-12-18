@@ -212,17 +212,19 @@ class CreationGeneration(GenerationRuntime):
         model = _INPUTS.get().inputSnapshot.model
         observed = await self._check_harness_dispatch(task, model)
 
+        def record_model(value):
+            if value and len(value) <= 200 and value.strip() and value.isprintable():
+                task['harnessExecutionModelId'] = value
+
         async def before_dispatch(*, reported_model=None):
             current = await self._check_harness_dispatch(task, model)
-            execution_model = observed['harnessModelId'] if model.kind == 'agent' else reported_model
-            if execution_model:
-                task['harnessExecutionModelId'] = execution_model
+            record_model(observed['harnessModelId'] if model.kind == 'agent' else reported_model)
             return current
 
         async with guard_harness_login(self.configs, harness_runtime(model.url)):
             result = await gateway().generate_with_harness(
                 {**config, **observed}, prompt, thinking=parameters.get('thinking', 'auto'),
-                max_tokens=parameters.get('max_tokens', 8192), before_dispatch=before_dispatch)
+                max_tokens=parameters.get('max_tokens', 8192), before_dispatch=before_dispatch, on_model=record_model)
         return (result,)
 
     def get_job(self, project_id, job_id):
@@ -998,7 +1000,7 @@ class CreationGeneration(GenerationRuntime):
         initial = self.projects.snapshot(command.projectId)
         voice_spec = next((spec for spec in initial.generationSpecs if spec.id == command.payload.specId), None)
         if voice_spec is not None:
-            validate_image_source(voice_spec, allowed_image_models)
+            validate_image_source(voice_spec, allowed_image_models, submitting=True)
             if pipeline_source and (str(voice_spec.modelConfigId) != pipeline_source['modelConfigId']
                                     or str(voice_spec.id) != pipeline_source['specId']):
                 raise ProjectError('生成来源已变化，请重新提交。', 409, code='revision_conflict')
