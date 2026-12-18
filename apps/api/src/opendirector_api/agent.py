@@ -1144,8 +1144,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     canvas_links = [ChatCanvasLink.model_validate(link).model_dump(mode='json')
                                     for link in resolved]
                 except Exception:
-                    logger.exception('agent.canvas_links.failed project_id=%s turn_id=%s',
-                                     project_id, turn_id)
+                    logger.exception('agent.canvas_links.failed')
                 saved = await asyncio.to_thread(conversations.update, project_id, finish={
                     'id': str(uuid5(turn_id, 'assistant')), 'role': 'assistant', 'text': text, 'status': status,
                     'model': plan['model'], 'modelIsCliDefault': plan.get('model_is_cli_default', False),

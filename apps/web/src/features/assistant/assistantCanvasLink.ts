@@ -48,6 +48,35 @@ export function canvasLinkAction(link: ChatCanvasLink): CanvasLinkAction {
   };
 }
 
+export type CanvasCandidateAction =
+  | { kind: "focus" }
+  | { kind: "reveal"; nodeId: string }
+  | { kind: "materialize"; assetId: string }
+  | { kind: "missing" }
+  | null;
+
+export function canvasNodeState(
+  nodes: ReadonlyArray<{ id: string }>,
+  hiddenNodes: ReadonlyArray<{ id: string }> | undefined,
+  id: string,
+): CanvasNodeState {
+  if (nodes.some((node) => node.id === id)) return "visible";
+  return hiddenNodes?.some((node) => node.id === id) ? "hidden" : "missing";
+}
+
+export function canvasCandidateAction(
+  candidate: ChatCanvasLinkCandidate,
+  state?: CanvasNodeState | void,
+): CanvasCandidateAction {
+  if (candidate.nodeId) {
+    const resolved = state ?? (candidate.hidden ? "hidden" : "visible");
+    if (resolved === "hidden") return { kind: "reveal", nodeId: candidate.nodeId };
+    if (resolved === "missing") return { kind: "missing" };
+    return { kind: "focus" };
+  }
+  return candidate.assetId ? { kind: "materialize", assetId: candidate.assetId } : null;
+}
+
 export function canvasLinkHintKey(action: CanvasLinkAction | null): MessageKey | null {
   if (!action) return null;
   switch (action.kind) {

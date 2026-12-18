@@ -93,6 +93,21 @@ test("a reference target that is not persisted stays an ordinary anchor", () => 
   assert.equal(links.get(String(untouched.properties.href)), undefined);
 });
 
+test("streamed project references stay plain until resolution", () => {
+  for (const [href, label] of [
+    ["notes.md", "notes.md"],
+    [`canvas:${nodeId}`, "Finished note"],
+  ]) {
+    const tree = anchorTree(href, label);
+    prepareCanvasReferences({ targets: [], neutral: true })(tree as never);
+    assert.deepEqual((tree.children[0] as HastElement).children, [{ type: "text", value: label }]);
+  }
+  const external = anchorTree("https://example.test/x", "site");
+  prepareCanvasReferences({ targets: [], neutral: true })(external as never);
+  assert.equal(anchor(external).tagName, "a");
+  assert.equal(anchor(external).properties.href, "https://example.test/x");
+});
+
 test("a materialize reference renders but reports a declarative hint", () => {
   const persisted = link({ target: "notes.md", status: "materialize", nodeId: null,
     assetId: "22222222-2222-4222-8222-222222222222", action: "materialize" });

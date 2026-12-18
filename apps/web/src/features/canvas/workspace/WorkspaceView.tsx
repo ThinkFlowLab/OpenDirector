@@ -33,7 +33,7 @@ import { TimelinePackageImport, exportTimelinePackage as exportNativeTimelinePac
 import { readLocalResource } from "../../timeline/timelineExport.ts";
 import { timelinePublication } from "../../../backend/timelinePublication";
 import { acknowledgeToolPlacement, cancelToolTask } from "../../../backend/tools.ts";
-import { createWorkspaceProject, listWorkspaceProjects, openWorkspaceProject, saveWorkspaceDocument, workspaceProjection } from "../../../backend/workspace";
+import { createWorkspaceProject, listWorkspaceProjects, openWorkspaceProject, saveWorkspaceDocument, workspaceProjection, workspaceProjectPath } from "../../../backend/workspace";
 import { studyImage } from "../../library/assets";
 import { ExampleCanvasDialog } from "./example/ExampleCanvasDialog.tsx";
 import {
@@ -45,7 +45,7 @@ import {
 import { useExampleImport } from "./example/useExampleImport.ts";
 
 import { AssistantPanel } from "../../assistant/AssistantPanel";
-import type { CanvasNodeState } from "../../assistant/assistantCanvasLink";
+import { canvasNodeState, type CanvasNodeState } from "../../assistant/assistantCanvasLink";
 import { AssetMediaActive } from "../../library/useAssetMedia.tsx";
 import { CanvasActionsContext } from "../CanvasActionsContext";
 import { CanvasConnectionLine, CanvasConnectionPreview, CanvasInteractionOverlay } from "../CanvasConnections";
@@ -514,10 +514,45 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   }
   const viewChatResult = useChatResultLocation(rt, requestCanvasEntry);
 
+  const waitForCanvasFrame = () =>
+    new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+
+  const showCanvasSurface = async () => {
+    if (workspaceMode !== "canvas") {
+      if (!(await requestCanvasEntry())) return false;
+      if (assistantLayout.mobile) setAssistantOpen(false);
+      else setAssistantOpen(true);
+      changeWorkspaceMode("canvas");
+      await waitForCanvasFrame();
+    } else if (assistantLayout.mobile && assistantOpen) {
+      setAssistantOpen(false);
+      await waitForCanvasFrame();
+    }
+    return true;
+  };
+
+  const focusCanvasItem = async (id: string) => {
+    if (!(await showCanvasSurface())) return false;
+    const current = historyRef.current.present;
+    const node = current.nodes.find((candidate) => candidate.id === id);
+    if (!node) return false;
+    selectAndFocus(node);
+    return true;
+  };
+
   const revealCanvasItem = (id: string) =>
     void (async () => {
+      invalidateScheduledAutosave();
       if (!(await persist(historyRef.current.present))) return;
       const client = creationClient(doc.id);
+      await client.refresh();
+      if (!client.snapshot.canvasItems.some((candidate) => candidate.id === id)) {
+        notify(t("assistant.reply.canvasLink.missing"));
+        return;
+      }
+      if (!(await showCanvasSurface())) return;
       await client.refresh();
       const item = client.snapshot.canvasItems.find(
         (candidate) => candidate.id === id,
@@ -526,13 +561,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         notify(t("assistant.reply.canvasLink.missing"));
         return;
       }
-      if (visibleItems(client.snapshot).has(item.id)) {
-        const shown = doc.nodes.find((candidate) => candidate.id === id);
-        if (shown) selectAndFocus(shown);
-        return;
+      if (!visibleItems(client.snapshot).has(item.id)) {
+        await showExistingItem(client, item);
+        invalidateScheduledAutosave();
+        await client.refresh();
       }
-      await showExistingItem(client, item);
-      await client.refresh();
       const projection = workspaceProjection(doc.id),
         snapshot = client.snapshot,
         next = await projection.read(snapshot);
@@ -559,18 +592,41 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       );
     })().catch((error) => notify(errorMessage(error)));
 
+  const openCanvasLinkProject = (projectId: string, nodeId?: string) => {
+    const path = workspaceProjectPath(projectId);
+    const target = nodeId
+      ? `${path}?focus=${encodeURIComponent(nodeId)}`
+      : path;
+    if (window.opendirectorDesktop) window.location.assign(target);
+    else window.open(target, "_blank", "noopener,noreferrer");
+  };
+
   const routedFocus = useRef<string | null>(null);
   useEffect(() => {
     if (!ready || routedFocus.current === doc.id) return;
     routedFocus.current = doc.id;
     const target = new URLSearchParams(window.location.search).get("focus");
     if (!target) return;
-    const node = doc.nodes.find((candidate) => candidate.id === target);
-    if (node) requestAnimationFrame(() => selectAndFocus(node));
     const url = new URL(window.location.href);
     url.searchParams.delete("focus");
     window.history.replaceState(window.history.state, "", url);
-  }, [doc.id, doc.nodes, ready, selectAndFocus]);
+    const current = historyRef.current.present;
+    const state = canvasNodeState(current.nodes, current.hiddenNodes, target);
+    if (state === "visible") {
+      void focusCanvasItem(target).catch((error) =>
+        notify(errorMessage(error)),
+      );
+    } else if (state === "hidden") {
+      notify(t("assistant.reply.canvasLink.hiddenHint"), {
+        action: {
+          label: t("assistant.reply.canvasLink.reveal"),
+          onClick: () => revealCanvasItem(target),
+        },
+      });
+    } else {
+      notify(t("assistant.reply.canvasLink.missing"));
+    }
+  }, [doc.id, ready]);
 
   const [exampleEntries, setExampleEntries] = useState<ExampleEntry[] | null>(null);
   const [welcomeExampleId, setWelcomeExampleId] = useState<string | null>(null);
@@ -3007,19 +3063,22 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           onEditResult={rt.openProjectEditor}
           onFocusCanvasNode={(id): CanvasNodeState => {
             const current = historyRef.current.present;
-            const node = current.nodes.find((candidate) => candidate.id === id);
-            if (node) {
-              rt.selectAndFocus(node);
-              return "visible";
-            }
-            return current.hiddenNodes?.some((candidate) => candidate.id === id)
-              ? "hidden"
-              : "missing";
+            const state = canvasNodeState(
+              current.nodes,
+              current.hiddenNodes,
+              id,
+            );
+            if (state === "visible")
+              void focusCanvasItem(id).catch((error) =>
+                notify(errorMessage(error)),
+              );
+            return state;
           }}
           onRevealCanvasNode={(id) => revealCanvasItem(id)}
           onMaterializeCanvasAsset={(assetId) => {
             void (async () => {
               const client = creationClient(doc.id);
+              await client.refresh();
               const asset = client.snapshot.assets.find(
                 (candidate) => candidate.id === assetId,
               );
@@ -3030,6 +3089,9 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               await viewChatResult(asset);
             })().catch((error) => notify(errorMessage(error)));
           }}
+          onOpenProject={(projectId, nodeId) =>
+            openCanvasLinkProject(projectId, nodeId)
+          }
           onModelSelections={setAssistantModels}
           onAgentModel={onAgentModel}
           onPrepareReferences={() => persist(historyRef.current.present)}

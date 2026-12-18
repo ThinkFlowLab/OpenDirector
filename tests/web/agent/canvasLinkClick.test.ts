@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canvasLinkAction, canvasLinkHintKey } from "../../../apps/web/src/features/assistant/assistantCanvasLink.ts";
-import { canvasLabel } from "../../../apps/web/src/features/assistant/assistantCanvasLink.ts";
+import {
+  canvasCandidateAction,
+  canvasLabel,
+  canvasLinkAction,
+  canvasLinkHintKey,
+  canvasNodeState,
+} from "../../../apps/web/src/features/assistant/assistantCanvasLink.ts";
 import type { ChatCanvasLinkCandidate } from "../../../apps/web/src/backend/chat.ts";
 import type { ChatCanvasLink } from "../../../apps/web/src/backend/chat.ts";
 
@@ -50,6 +55,25 @@ test("ambiguous links offer every candidate instead of a bare hint", () => {
     kind: "choose",
     candidates,
   });
+});
+
+test("live canvas state distinguishes visible, hidden, and missing targets", () => {
+  const visible = [{ id }];
+  const hidden = [{ id: other }];
+  assert.equal(canvasNodeState(visible, hidden, id), "visible");
+  assert.equal(canvasNodeState([], hidden, other), "hidden");
+  assert.equal(canvasNodeState(visible, hidden, "missing"), "missing");
+  assert.equal(canvasNodeState([], undefined, other), "missing");
+});
+
+test("choosing a hidden or removed candidate asks for the reveal or reports missing", () => {
+  const hidden = { nodeId: id, assetId: null, kind: "text", title: "Scene", hidden: true };
+  const visible = { nodeId: other, assetId: null, kind: "text", title: "Scene 2", hidden: false };
+  assert.deepEqual(canvasCandidateAction(hidden, "hidden"), { kind: "reveal", nodeId: id });
+  assert.deepEqual(canvasCandidateAction(hidden, undefined), { kind: "reveal", nodeId: id });
+  assert.deepEqual(canvasCandidateAction(visible, "visible"), { kind: "focus" });
+  assert.deepEqual(canvasCandidateAction(visible, "missing"), { kind: "missing" });
+  assert.deepEqual(canvasCandidateAction({ nodeId: null, assetId: id, kind: null, title: null, hidden: null }, undefined), { kind: "materialize", assetId: id });
 });
 
 test("a link without a usable identity reports a translated notice", () => {

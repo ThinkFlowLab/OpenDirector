@@ -4,6 +4,10 @@ function isProjectRelative(href: string): boolean {
   return !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href);
 }
 
+function isProjectReference(href: string): boolean {
+  return isProjectRelative(href) || /^(?:canvas|node|project):/i.test(href);
+}
+
 function canvasReferencePlugin({ targets, prepare, neutral }: { targets: string[]; prepare: boolean; neutral: boolean }) {
   const placeholders = new Map(targets.map((target, index) =>
     [target, `https://opendirector.invalid/canvas-reference/${index}`]));
@@ -17,7 +21,7 @@ function canvasReferencePlugin({ targets, prepare, neutral }: { targets: string[
           const href = String(child.properties.href);
           if (prepare && placeholders.has(href)) {
             child.properties.href = placeholders.get(href);
-          } else if (prepare && neutral && isProjectRelative(href)) {
+          } else if (prepare && neutral && isProjectReference(href)) {
             parent.children.splice(index, 1, ...child.children);
             index -= 1;
             continue;

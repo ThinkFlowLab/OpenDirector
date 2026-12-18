@@ -262,7 +262,7 @@ Asset generation may continue after the reply ends. Check its progress in **Gene
 
 ### Canvas links in replies
 
-Assistant replies can link to project content, including `@` mentions of an item title. A link to project content either takes you to its canvas item or shows the available action or notice:
+Assistant replies can link to project content. A link to project content either takes you to its canvas item or shows the available action or notice:
 
 - A link to a visible item selects and frames it on the canvas without changing the project.
 - A link to a hidden item shows **This link points to a hidden canvas item.** Select **Show it on the canvas** to apply the normal canvas show operation; version and permission checks still apply.

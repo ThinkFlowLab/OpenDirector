@@ -25,6 +25,11 @@ await page.addInitScript(() => {
   localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
   localStorage.setItem("opendirector.locale.v1", "en-US");
 });
+const stubRuntime = (target) => target.route("**/assistant/runtimes/default/status", (route) => route.fulfill({ json: {
+  id: "default", label: "Default", group: "default", modelSource: "settings", modelOverride: false,
+  engine: "default", supportsSkills: true, supportsAsk: true, available: true, status: "ready",
+} }));
+await stubRuntime(page);
 page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
@@ -92,7 +97,7 @@ await page.unroute(bootstrap);
 const url = `${base}/ai-tool/ai-canvas/${fixture.id}?creation=unified`;
 const node = page.locator(`.react-flow__node[data-id="${fixture.itemId}"]`);
 const panel = page.locator(".cw-assistant-panel:not([hidden])");
-const actions = panel.getByRole("group", { name: "Canvas link actions" });
+const actions = panel.locator(".cw-assistant-message.is-assistant").last().getByRole("group", { name: "Canvas link actions" });
 const visible = async () =>
   (await call(`/api/creation/projects/${fixture.id}`)).canvasItems.find(
     (candidate) => candidate.id === fixture.itemId,
@@ -127,7 +132,20 @@ try {
   await page.goto(url);
   await page.getByText("Saved on this device", { exact: true }).waitFor();
   await openChat();
-  await send("Canvas link: notes.md");
+  await panel.getByText("fixture-agent").first().waitFor();
+  await call("/api/creation-test-assistant-gate", { open: false });
+  const streamComposer = panel.locator("[contenteditable=true]").first();
+  await streamComposer.fill("Canvas link: notes.md");
+  await panel.getByRole("button", { name: "Send message" }).click();
+  await panel.locator(".cw-chat-markdown").filter({ hasText: "Here it is: Linked item" }).waitFor();
+  assert.equal(
+    await panel.locator(".cw-chat-markdown a, .cw-chat-markdown canvas-reference").count(),
+    0,
+    "streamed project references stay plain until the completed reply persists canvasLinks",
+  );
+  await shot("01a-streaming-en");
+  await call("/api/creation-test-assistant-gate", { open: true });
+  await panel.locator(".cw-chat-markdown a").first().waitFor();
   await shot("01-reply-link-en");
 
   await lastLink().click();
@@ -152,6 +170,10 @@ try {
     const item = client.snapshot.canvasItems.find((candidate) => candidate.id === itemId);
     await client.command("canvas.hide", { itemId }, [objectVersion("canvas_item", item)]);
   }, { projectId: fixture.id, itemId: fixture.itemId });
+  await page.waitForFunction(
+    (id) => document.querySelectorAll(`.react-flow__node[data-id="${id}"]`).length === 0,
+    fixture.itemId,
+  );
 
   assert.equal(await node.count(), 0, "the target starts hidden");
   await lastLink().click();
@@ -168,9 +190,16 @@ try {
   assert.equal(await lastLink().count(), 1, "the conversation survives a reveal");
   await shot("04-revealed-en");
 
-  await page.evaluate(async ({ projectId, assetId }) => {
+  await page.route(bootstrap, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<html><body></body></html>" }),
+  );
+  await page.goto(base + "/");
+  const extra = await page.evaluate(async ({ projectId, assetId }) => {
     const { createNode } = await import("/src/features/providers/model.ts");
+    const { openWorkspaceProject } = await import("/src/backend/workspace.ts");
+    const { releaseBackendProject } = await import("/src/backend/projects.ts");
     const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
+    await openWorkspaceProject({ id: projectId });
     const client = creationClient(projectId);
     await client.refresh();
     const asset = client.snapshot.assets.find((candidate) => candidate.id === assetId);
@@ -196,40 +225,67 @@ try {
       },
       [objectVersion("canvas_item", item)],
     );
+    const hidden = createNode("text", { x: 620, y: 420 }, { title: "Hidden copy" });
+    await client.command("canvas.show", {
+      item: {
+        id: hidden.id,
+        projectId,
+        kind: "text",
+        title: hidden.data.title,
+        position: hidden.position,
+        width: hidden.width,
+        height: hidden.height,
+        binding: { role: "empty" },
+      },
+    });
+    const hiddenItem = client.snapshot.canvasItems.find((candidate) => candidate.id === hidden.id);
+    await client.command(
+      "canvas.materialize",
+      {
+        itemId: hiddenItem.id,
+        asset: { assetId: asset.id, revision: asset.revision, fingerprint: asset.fingerprint, kind: asset.kind },
+      },
+      [objectVersion("canvas_item", hiddenItem)],
+    );
+    await client.refresh();
+    const materialized = client.snapshot.canvasItems.find((candidate) => candidate.id === hidden.id);
+    await client.command(
+      "canvas.hide",
+      { itemId: hidden.id },
+      [objectVersion("canvas_item", materialized)],
+    );
+    await releaseBackendProject();
+    return { hiddenCopyId: hidden.id };
   }, { projectId: fixture.id, assetId: fixture.assetId });
+  fixture.hiddenCopyId = extra.hiddenCopyId;
+  await page.unroute(bootstrap);
+  await page.goto(url);
+  await page.getByText("Saved on this device", { exact: true }).waitFor();
 
   await send("Canvas link: notes.md");
   await lastLink().click();
   await actions.waitFor();
   const options = actions.getByRole("button");
-  assert.equal(await options.count(), 3, "an ambiguous link offers the asset and every canvas target");
+  assert.equal(await options.count(), 4, "an ambiguous link offers the asset and every canvas target");
   await shot("05-ambiguous-en");
 
+  await actions.getByRole("button", { name: /Hidden copy/ }).click();
+  await actions.getByRole("status").waitFor();
+  assert.equal(
+    await actions.getByRole("status").innerText(),
+    "This link points to a hidden canvas item.",
+    "choosing a hidden candidate asks for the reveal",
+  );
+  await actions.getByRole("button", { name: "Show it on the canvas" }).click();
+  await selected(fixture.hiddenCopyId);
+
+  await lastLink().click();
+  await actions.waitFor();
   await actions.getByRole("button", { name: "Second copy" }).click();
   await page.waitForFunction(() => document.querySelectorAll(".react-flow__node.selected").length === 1);
 
   const removedNodeId = crypto.randomUUID();
-  const conversationRoute = `**/api/creation/projects/${fixture.id}/assistant`;
-  await page.route(conversationRoute, async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    for (const message of body.messages ?? []) {
-      if (message.role !== "assistant" || !message.canvasLinks?.length) continue;
-      message.canvasLinks = message.canvasLinks.map((link) => ({
-        ...link,
-        status: "focused",
-        nodeId: removedNodeId,
-        assetId: null,
-        projectId: null,
-        candidates: null,
-        action: null,
-      }));
-    }
-    await route.fulfill({ response, json: body });
-  });
-  await page.reload();
-  await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await openChat();
+  await send(`Canvas link: canvas:${removedNodeId}`);
   await lastLink().click();
   await actions.waitFor();
   assert.equal(
@@ -239,11 +295,6 @@ try {
   );
   assert.equal(await actions.getByRole("button").count(), 0);
   await shot("08-missing-en");
-  await page.unroute(conversationRoute);
-  await page.reload();
-  await page.getByText("Saved on this device", { exact: true }).waitFor();
-  await openChat();
-  await lastLink().waitFor();
 
   await page.evaluate(async ({ projectId }) => {
     const { creationClient } = await import("/src/backend/creationClient.ts");
@@ -276,32 +327,6 @@ try {
   await page.waitForFunction(() => document.querySelectorAll(".react-flow__node.selected").length === 1);
   assert.equal(await actions.count(), 0);
 
-  await page.evaluate(async ({ projectId }) => {
-    const { createNode } = await import("/src/features/providers/model.ts");
-    const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
-    const client = creationClient(projectId);
-    await client.refresh();
-    for (const [title, hide] of [["Same title", false], ["Same title", true]]) {
-      const copy = createNode("text", { x: 420, y: 520 }, { title });
-      await client.command("canvas.show", {
-        item: {
-          id: copy.id,
-          projectId,
-          kind: "text",
-          title: copy.data.title,
-          position: copy.position,
-          width: copy.width,
-          height: copy.height,
-          binding: { role: "empty" },
-        },
-      });
-      if (!hide) continue;
-      await client.refresh();
-      const item = client.snapshot.canvasItems.find((candidate) => candidate.id === copy.id);
-      await client.command("canvas.hide", { itemId: copy.id }, [objectVersion("canvas_item", item)]);
-    }
-  }, { projectId: fixture.id });
-
   const crossProject = `project:${fixture.destinationId}/canvas:${fixture.destinationItemId}`;
   await send(`Canvas link: ${crossProject}`);
   await lastLink().click();
@@ -328,6 +353,81 @@ try {
   );
   if (evidence) await opened.screenshot({ path: `${evidence}/07-open-project-en.png` });
   await opened.close();
+
+  await page.evaluate(() => localStorage.setItem("opendirector.workspaceMode.v1", "agent"));
+  await page.reload();
+  await page.getByText("Saved on this device", { exact: true }).waitFor();
+  await page.locator('.cw-workspace[data-workspace-mode="agent"]').waitFor();
+  await openChat();
+  await send(`Canvas link: canvas:${fixture.itemId}`);
+  await lastLink().click();
+  await selected(fixture.itemId);
+  await page.locator('.cw-workspace[data-workspace-mode="canvas"][data-canvas-visible="true"]').waitFor();
+  await panel.waitFor();
+  await shot("09-agent-mode-en");
+
+  const desktop = await browser.newPage({ locale: "en-US", viewport: { width: 1600, height: 1000 } });
+  try {
+    await desktop.addInitScript(() => {
+      localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+      localStorage.setItem("opendirector.locale.v1", "en-US");
+      localStorage.setItem("opendirector.workspaceMode.v1", "canvas");
+      window.opendirectorDesktop = {
+        registerSession() {},
+        setLocale() {},
+        setExporting() {},
+        onMigrationDone() { return () => {}; },
+        showMore() {},
+      };
+    });
+    await stubRuntime(desktop);
+    await desktop.route(bootstrap, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<html><body></body></html>" }),
+    );
+    await desktop.goto(base + "/");
+    const desktopFixture = await desktop.evaluate(async () => {
+      const { createDocument, createNode } = await import("/src/features/providers/model.ts");
+      const { importWorkspaceDocument } = await import("/src/backend/workspace.ts");
+      const { releaseBackendProject } = await import("/src/backend/projects.ts");
+      const first = createNode("text", { x: 120, y: 140 }, { title: "Desktop note" });
+      const saved = await importWorkspaceDocument({
+        ...createDocument("Desktop links"),
+        nodes: [first],
+        hiddenNodes: [],
+        edges: [],
+      });
+      await releaseBackendProject();
+      return { id: saved.id };
+    });
+    await desktop.unroute(bootstrap);
+    await desktop.goto(`${base}/ai-tool/ai-canvas/${desktopFixture.id}?creation=unified`);
+    await desktop.getByText("Saved on this device", { exact: true }).waitFor();
+    const desktopPanel = desktop.locator(".cw-assistant-panel:not([hidden])");
+    if (!(await desktop.locator(".cw-assistant-panel").first().isVisible())) {
+      await desktop.locator(".cw-chat-button").click();
+    }
+    await desktopPanel.waitFor();
+    await desktopPanel.getByText("fixture-agent").first().waitFor();
+    const desktopComposer = desktopPanel.locator("[contenteditable=true]").first();
+    const desktopLinksBefore = await desktopPanel.locator(".cw-chat-markdown a").count();
+    await desktopComposer.fill(`Canvas link: ${crossProject}`);
+    await desktopPanel.getByRole("button", { name: "Send message" }).click();
+    await desktop.waitForFunction(
+      (count) => document.querySelectorAll(".cw-assistant-panel .cw-chat-markdown a").length > count,
+      desktopLinksBefore,
+    );
+    await desktopPanel.getByText("Linked item", { exact: true }).last().click();
+    const desktopActions = desktopPanel.getByRole("group", { name: "Canvas link actions" }).last();
+    await desktopActions.waitFor();
+    await desktopActions.getByRole("button", { name: "Open project" }).click();
+    await desktop.waitForURL(new RegExp(`/projects/${fixture.destinationId}(?:$|[?#])`));
+    await desktop.getByText("Saved on this device", { exact: true }).waitFor();
+    await desktop.locator(`.react-flow__node.selected[data-id="${fixture.destinationItemId}"]`).waitFor();
+    assert.equal(new URL(desktop.url()).searchParams.get("focus"), null);
+    if (evidence) await desktop.screenshot({ path: `${evidence}/10-desktop-open-project-en.png` });
+  } finally {
+    await desktop.close();
+  }
 
   assert.deepEqual(errors, [], "the flow must not raise page errors");
   const chineseProject = await page.evaluate(async () => {
@@ -371,6 +471,7 @@ try {
     await chinese.addInitScript(() => {
       localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
       localStorage.setItem("opendirector.locale.v1", "zh-CN");
+      localStorage.setItem("opendirector.workspaceMode.v1", "canvas");
     });
     chinese.setDefaultTimeout(20000);
     await chinese.goto(`${base}/ai-tool/ai-canvas/${chineseProject}?creation=unified`);

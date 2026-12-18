@@ -3,32 +3,18 @@ import test from "node:test";
 import { translate } from "../../../apps/web/src/i18n/messages.ts";
 import { zhCN } from "../../../apps/web/src/i18n/messages/zh-CN/index.ts";
 import { enUS } from "../../../apps/web/src/i18n/messages/en-US/index.ts";
-import { renderCanvasMentions } from "../../../apps/web/src/features/assistant/assistantCanvasMentions.ts";
-
-type HastText = { type: "text"; value: string };
-type HastElement = { type: "element"; tagName: string; properties: Record<string, unknown>; children: HastNode[] };
-type HastNode = HastText | HastElement | { type: string };
-type HastRoot = { type: "root"; children: HastNode[] };
-
-function text(value: string): HastText {
-  return { type: "text", value };
-}
-
-function element(tagName: string, children: HastNode[], properties: Record<string, unknown> = {}): HastElement {
-  return { type: "element", tagName, properties, children };
-}
-
-function rendered(value: string, targets: string[]): HastNode[] {
-  const tree: HastRoot = { type: "root", children: [element("p", [text(value)])] };
-  renderCanvasMentions({ targets })(tree as unknown as Parameters<ReturnType<typeof renderCanvasMentions>>[0]);
-  return (tree.children[0] as HastElement).children;
-}
 
 const keys = [
   "assistant.reply.canvasLink.materialize",
   "assistant.reply.canvasLink.ambiguous",
   "assistant.reply.canvasLink.missing",
   "assistant.reply.canvasLink.crossProject",
+  "assistant.reply.canvasLink.hiddenHint",
+  "assistant.reply.canvasLink.reveal",
+  "assistant.reply.canvasLink.showOnCanvas",
+  "assistant.reply.canvasLink.actions",
+  "assistant.reply.canvasLink.openProject",
+  "assistant.reply.canvasLink.hiddenCandidate",
 ] as const;
 
 test("canvas link messages exist in both catalogs", () => {
@@ -56,36 +42,4 @@ test("canvas link outcome copy states the condition without promising an action"
     "该对象尚未放置在画布中。");
   assert.doesNotMatch(translate("en-US", "assistant.reply.canvasLink.ambiguous"), /choose/i);
   assert.doesNotMatch(translate("zh-CN", "assistant.reply.canvasLink.ambiguous"), /请选择/);
-});
-
-test("a standalone mention renders as a clickable canvas reference", () => {
-  assert.deepEqual(rendered("@Title", ["@Title"]), [
-    element("canvas-reference", [text("@Title")], { href: "@Title" }),
-  ]);
-});
-
-test("a mention glued to a word character stays plain prose", () => {
-  assert.deepEqual(rendered("foo@Title", ["@Title"]), [text("foo@Title")]);
-  assert.deepEqual(rendered("see foo@Title and @Title", ["@Title"]), [
-    text("see foo@Title and "),
-    element("canvas-reference", [text("@Title")], { href: "@Title" }),
-  ]);
-});
-
-test("CJK prose directly before a mention is a boundary, like the backend", () => {
-  assert.deepEqual(rendered("看这个@Title", ["@Title"]), [
-    text("看这个"),
-    element("canvas-reference", [text("@Title")], { href: "@Title" }),
-  ]);
-});
-
-test("a mention inside an anchor (an autolinked URL) is left untouched", () => {
-  const tree: HastRoot = {
-    type: "root",
-    children: [element("a", [text("https://x/@Title")], { href: "https://x/@Title" })],
-  };
-  renderCanvasMentions({ targets: ["@Title"] })(tree as unknown as Parameters<ReturnType<typeof renderCanvasMentions>>[0]);
-  const anchor = tree.children[0] as HastElement;
-  assert.equal(anchor.tagName, "a");
-  assert.deepEqual(anchor.children, [text("https://x/@Title")]);
 });

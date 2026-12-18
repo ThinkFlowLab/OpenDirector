@@ -7,6 +7,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 from opendirector.agent.canvas_links import (
+    canvas_link_guide,
+    canvas_link_rule,
     canvas_links_for_text,
     format_canvas_link,
     link_targets,
@@ -144,20 +146,6 @@ def test_explicit_identity_resolves_every_canvas_kind(kind):
                         'nodeId': str(item.id), 'kind': kind}
 
 
-def test_title_matching_covers_non_media_nodes_and_keeps_duplicates_ambiguous():
-    group = node(uuid4(), kind='group', title='Scene 1')
-    text = node(uuid4(), kind='text', title='Finished note')
-    duplicate_a = node(uuid4(), kind='text', title='Same title')
-    duplicate_b = node(uuid4(), kind='text', title='Same title')
-    project = snapshot(nodes=[group, text, duplicate_a, duplicate_b])
-
-    assert resolve_canvas_link('@Scene 1', project)['nodeId'] == str(group.id)
-    assert resolve_canvas_link('@Finished note', project)['nodeId'] == str(text.id)
-    ambiguous = resolve_canvas_link('@Same title', project)
-    assert ambiguous['status'] == 'ambiguous'
-    assert len(ambiguous['candidates']) == 2
-
-
 def test_code_examples_are_not_navigable_links():
     fence = '```markdown\n[Example](fenced.md)\n```'
     inline = 'Use `[Example](inline.md)` literally.'
@@ -210,16 +198,17 @@ def test_adopted_generation_asset_resolves_through_current_result():
 
 
 def test_stable_identity_does_not_depend_on_position_or_title():
-    item = node(uuid4(), title='Before')
-    original = snapshot(nodes=[item])
-    first = resolve_canvas_link('@Before', original)
-    moved = node(item.id, title='After', parent_id=uuid4())
+    stored = asset(uuid4(), 'notes.md')
+    item = node(uuid4(), title='Before', asset_id=stored.id)
+    original = snapshot(assets=[stored], nodes=[item])
+    first = resolve_canvas_link('notes.md', original)
+    moved = node(item.id, title='After', asset_id=stored.id, parent_id=uuid4())
     moved.position = NS(x=1234, y=-500)
-    after = snapshot(nodes=[moved])
+    after = snapshot(assets=[stored], nodes=[moved])
     second = resolve_canvas_link(f'canvas:{item.id}', after)
     assert first['nodeId'] == second['nodeId'] == str(item.id)
-    assert resolve_canvas_link('@Before', after)['status'] == 'missing'
-    assert resolve_canvas_link('@After', after)['nodeId'] == str(item.id)
+    assert resolve_canvas_link('Before', after)['status'] == 'missing'
+    assert resolve_canvas_link('After', after)['status'] == 'missing'
 
 
 def validated_example():
@@ -241,7 +230,7 @@ def test_unique_other_turn_filename_resolves_and_explicit_history_identity_works
 
 
 def test_material_override_links_only_to_the_displayed_asset():
-    from opendirector.application.creation_canvas import current_asset
+    from opendirector.application.creation.creation_canvas import current_asset
     from opendirector.domain.creation import ProjectSnapshot
     from test_creation_contracts import asset_ref
     data = validated_example()
@@ -276,252 +265,12 @@ def test_url_path_is_decoded_once_after_structure_parsing(target, name):
     assert links[0]['nodeId'] == str(item.id)
 
 
-def test_plain_mentions_resolve_unique_missing_and_duplicate_titles():
-    from opendirector.domain.creation import ProjectSnapshot
-    data = validated_example()
-    data['canvasItems'][0]['title'] = 'Finished note'
-    data['canvasItems'][1]['title'] = 'Same title'
-    data['canvasItems'][2]['title'] = 'Same title'
-    project = ProjectSnapshot.model_validate(data)
-    links = canvas_links_for_text('@Finished note\n@No such item\n@Same title', project, uuid4())
-    assert [link['status'] for link in links] == ['focused', 'missing', 'ambiguous']
-    assert links[0]['nodeId'] == str(project.canvasItems[0].id)
-    assert len(links[2]['candidates']) == 2
-
-
-def test_mentions_in_code_images_and_link_labels_are_ignored():
-    item = node(uuid4(), title='Finished note')
-    text = ('```\n@Finished note\n```\n`@Finished note`\n'
-            '![\u0040Finished note](image.png)\n[label @Finished note](https://example.test)')
-    assert canvas_links_for_text(text, snapshot(nodes=[item])) == []
-
-
-@pytest.mark.parametrize('suffix', ['.', ':', '"', "'", '`', '）'])
-def test_mention_trailing_punctuation_does_not_swallow_the_title(suffix):
-    item = node(uuid4(), title='Finished note')
-    links = canvas_links_for_text(f'@Finished note{suffix}', snapshot(nodes=[item]), uuid4())
-    assert [link['status'] for link in links] == ['focused']
-    assert links[0]['nodeId'] == str(item.id)
-
-
-@pytest.mark.parametrize('text', [
-    '@Finished note. Next step',
-    '@Finished note: Next step',
-    '@Finished note.',
-])
-def test_mention_sentence_punctuation_ends_the_mention_before_running_prose(text):
-    item = node(uuid4(), title='Finished note')
-    links = canvas_links_for_text(text, snapshot(nodes=[item]), uuid4())
-    assert [link['status'] for link in links] == ['focused']
-    assert links[0]['target'] == '@Finished note'
-    assert links[0]['nodeId'] == str(item.id)
-
-
 def test_empty_link_destinations_are_not_persisted_as_missing_noise():
     item = node(uuid4(), title='Finished note')
     project = snapshot(nodes=[item])
     links = canvas_links_for_text('[x]() [y]( ) [z](notes.md)', project)
     assert [link['target'] for link in links] == ['notes.md']
     assert link_targets('[x]() [y]( )') == []
-
-
-def test_mentions_keep_internal_punctuation_and_strip_only_trailing():
-    chapter = node(uuid4(), title='Chapter 2.1')
-    finished = node(uuid4(), title='Finished note')
-    project = snapshot(nodes=[chapter, finished])
-
-    links = canvas_links_for_text('See @Chapter 2.1 here', project)
-    assert [link['status'] for link in links] == ['focused']
-    assert links[0]['nodeId'] == str(chapter.id)
-    assert links[0]['target'] == '@Chapter 2.1'
-
-    links = canvas_links_for_text('@Finished note.', project)
-    assert links[0]['target'] == '@Finished note'
-    assert links[0]['nodeId'] == str(finished.id)
-
-
-def test_nonexistent_multiword_title_never_falls_back_to_a_shorter_node():
-    shorter = node(uuid4(), title='Scene')
-    project = snapshot(nodes=[shorter])
-
-
-    for text in ('@Scene 99', '@Scene 99 does not exist'):
-        link, = canvas_links_for_text(text, project, uuid4())
-        assert link['status'] == 'missing'
-        assert link['target'] == text
-
-
-@pytest.mark.parametrize(('text', 'expected'), [
-    ('看这个@标题', '@标题'),
-    ('@标题：请看', '@标题'),
-    ('@标题：', '@标题'),
-])
-def test_cjk_mention_boundaries_and_fullwidth_colon(text, expected):
-    item = node(uuid4(), title='标题')
-    links = canvas_links_for_text(text, snapshot(nodes=[item]), uuid4())
-    assert [link['status'] for link in links] == ['focused']
-    assert links[0]['target'] == expected
-    assert links[0]['nodeId'] == str(item.id)
-
-
-def test_ascii_word_glued_to_a_cjk_mention_stays_prose():
-    item = node(uuid4(), title='标题')
-    assert canvas_links_for_text('abc@标题', snapshot(nodes=[item]), uuid4()) == []
-
-
-def test_exact_title_wins_before_sentence_punctuation_is_trimmed():
-
-
-    short = node(uuid4(), title='Dr')
-    full = node(uuid4(), title='Dr. Smith')
-    note = node(uuid4(), title='Note')
-    intro = node(uuid4(), title='Note: Intro')
-    project = snapshot(nodes=[short, full, note, intro])
-    for text, expected, target in (
-            ('@Dr. Smith', full, '@Dr. Smith'),
-            ('@Dr. Smith.', full, '@Dr. Smith'),
-            ('@Dr. Smith says hello', full, '@Dr. Smith'),
-            ('@Note: Intro', intro, '@Note: Intro'),
-            ('@Note: Intro details', intro, '@Note: Intro')):
-        link, = canvas_links_for_text(text, project, uuid4())
-        assert link['status'] == 'focused'
-        assert link['target'] == target
-        assert link['nodeId'] == str(expected.id)
-
-
-def test_glued_cjk_prose_after_a_full_title_resolves_the_full_title():
-
-
-    short = node(uuid4(), title='Dr')
-    full = node(uuid4(), title='Dr. Smith')
-    link, = canvas_links_for_text('（@Dr. Smith后续',
-                                  snapshot(nodes=[short, full]), uuid4())
-    assert link['target'] == '@Dr. Smith'
-    assert link['nodeId'] == str(full.id)
-
-
-def test_a_longer_known_title_with_an_unusable_boundary_shadows_shorter_nodes():
-
-
-    nodes = [node(uuid4(), title='Dr'), node(uuid4(), title='Dr. Smith'),
-             node(uuid4(), title='标题'), node(uuid4(), title='标题生成')]
-    project = snapshot(nodes=nodes)
-    for text in ('@Dr. Smith 99', '@标题生成 99'):
-        link, = canvas_links_for_text(text, project, uuid4())
-        assert link['status'] == 'missing'
-        assert 'nodeId' not in link
-
-
-def test_a_rejected_longer_title_does_not_alias_a_shorter_mention():
-
-
-    dr = node(uuid4(), title='Dr')
-    full = node(uuid4(), title='Dr. Smith')
-    project = snapshot(nodes=[dr, full])
-    for text in ('@Dr\n@Dr. Smith 99', '@Dr. Smith 99\n@Dr'):
-        links = canvas_links_for_text(text, project, uuid4())
-        by_target = {link['target']: link for link in links}
-        assert len(by_target) == len(links), links
-        assert by_target['@Dr']['status'] == 'focused'
-        assert by_target['@Dr']['nodeId'] == str(dr.id)
-        assert by_target['@Dr. Smith 99']['status'] == 'missing'
-        assert 'nodeId' not in by_target['@Dr. Smith 99']
-
-
-@pytest.mark.parametrize(('text', 'title', 'target'), [
-    ('See @Finished note here.', 'Finished note', '@Finished note'),
-    ('See @Chapter 2.1 here.', 'Chapter 2.1', '@Chapter 2.1'),
-    ('@Finished note says hello. Next step', 'Finished note', '@Finished note'),
-])
-def test_terminal_sentence_punctuation_after_trailing_prose(text, title, target):
-
-
-    item = node(uuid4(), title=title)
-    link, = canvas_links_for_text(text, snapshot(nodes=[item]), uuid4())
-    assert link['status'] == 'focused'
-    assert link['target'] == target
-    assert link['nodeId'] == str(item.id)
-
-
-def test_markdown_title_links_keep_the_anchor_href_as_target():
-
-
-    item = node(uuid4(), title='Title')
-    project = snapshot(nodes=[item])
-    focused, = canvas_links_for_text('[Open](@Title.)', project)
-    assert focused == {'target': '@Title.', 'status': 'focused',
-                       'nodeId': str(item.id), 'kind': 'text'}
-    missing, = canvas_links_for_text('[Open](@Missing.)', project)
-    assert missing == {'target': '@Missing.', 'status': 'missing'}
-
-
-def test_missing_mentions_keep_the_target_off_following_prose():
-
-
-    project = snapshot()
-    for text, target in (
-            ('@No such item. Next step', '@No such item'),
-            ('@No such item.', '@No such item'),
-            ('@Unknown 标题、继续', '@Unknown 标题')):
-        link, = canvas_links_for_text(text, project, uuid4())
-        assert link['status'] == 'missing'
-        assert link['target'] == target
-        assert 'nodeId' not in link
-
-
-@pytest.mark.parametrize(('text', 'title', 'expected_target'), [
-    ('参见@标题、然后继续', '标题', '@标题'),
-    ('“@标题”效果不错', '标题', '@标题'),
-    ('（@标题）请继续', '标题', '@标题'),
-    ('@标题…继续', '标题', '@标题'),
-    ('@标题—继续', '标题', '@标题'),
-    ('@标题」继续', '标题', '@标题'),
-    ('@标题】继续', '标题', '@标题'),
-    ('@Finished note）后续', 'Finished note', '@Finished note'),
-])
-def test_fullwidth_punctuation_ends_a_mention_mid_sentence(text, title, expected_target):
-    item = node(uuid4(), title=title)
-    link, = canvas_links_for_text(text, snapshot(nodes=[item]), uuid4())
-    assert link['status'] == 'focused'
-    assert link['target'] == expected_target
-    assert link['nodeId'] == str(item.id)
-
-
-@pytest.mark.parametrize('text', ['用@标题生成视频', '把@标题改一下'])
-def test_cjk_prose_after_a_mention_resolves_a_known_title_prefix(text):
-
-
-    item = node(uuid4(), title='标题')
-    link, = canvas_links_for_text(text, snapshot(nodes=[item]), uuid4())
-    assert link['status'] == 'focused'
-    assert link['target'] == '@标题'
-    assert link['nodeId'] == str(item.id)
-
-
-def test_cjk_prefix_fallback_uses_the_longest_known_title():
-    short = node(uuid4(), title='标题')
-    longer = node(uuid4(), title='标题生成')
-    link, = canvas_links_for_text('用@标题生成视频', snapshot(nodes=[short, longer]), uuid4())
-    assert link['target'] == '@标题生成'
-    assert link['nodeId'] == str(longer.id)
-
-
-def test_ascii_continuation_does_not_use_the_cjk_prefix_fallback():
-
-
-    item = node(uuid4(), title='Scene')
-    link, = canvas_links_for_text('@Scene2', snapshot(nodes=[item]), uuid4())
-    assert link['status'] == 'missing'
-    assert 'nodeId' not in link
-
-
-def test_bare_title_name_is_missing_and_only_mentions_resolve_titles():
-    item = node(uuid4(), kind='group', title='Scene 1')
-    project = snapshot(nodes=[item])
-
-
-    assert resolve_canvas_link('Scene 1', project, uuid4())['status'] == 'missing'
-    assert resolve_canvas_link('@Scene 1', project, uuid4())['nodeId'] == str(item.id)
 
 
 def test_reference_style_markdown_links_are_supported():
@@ -534,7 +283,7 @@ def test_message_enrichment_only_attaches_project_references():
     item = node(uuid4(), title='Finished note')
     project = snapshot(nodes=[item])
     message = {'id': 'm', 'role': 'assistant',
-               'text': '[local](notes.md) [site](https://example.test) @Finished note'}
+               'text': f'[local](notes.md) [site](https://example.test) [item](canvas:{item.id})'}
     enriched = with_canvas_links(message, project)
     assert [link['status'] for link in enriched['canvasLinks']] == ['missing', 'focused']
     assert 'canvasLinks' not in message
@@ -544,7 +293,7 @@ def test_message_enrichment_only_attaches_project_references():
 
 def test_agent_generation_submit_stamps_provenance_and_relative_link_hits_it(tmp_path):
     import asyncio
-    from opendirector.application.creation_generation import CreationGeneration
+    from opendirector.application.creation.creation_generation import CreationGeneration
     from opendirector.domain.creation.commands import parse_command
     from opendirector.infrastructure.creation_projects import CreationProjects
     from opendirector.infrastructure.model_configs import ModelConfigs
@@ -698,8 +447,11 @@ def test_finished_turn_persists_canvas_links_across_move_rename_and_reopen(tmp_p
         assert saved['canvasLinks'] == [ChatCanvasLink(target=f'canvas:{item_id}', status='focused',
                                                      nodeId=item_id, kind='text').model_dump(mode='json')]
 
-        disk = next(tmp_path.glob('**/agent-runs/conversation.json'))
-        persisted = json.loads(disk.read_text(encoding='utf-8'))['messages'][-1]
+        conversations = [path for path in tmp_path.glob('**/agent-runs/conversations/*.json')
+                         if path.name != 'index.json']
+        persisted = next(message for path in conversations
+                         for message in json.loads(path.read_text(encoding='utf-8'))['messages']
+                         if message['id'] == saved['id'])
         assert persisted['canvasLinks'] == saved['canvasLinks']
 
         moved = client.post(root + '/commands', json={
@@ -739,13 +491,15 @@ def test_finished_turn_persists_canvas_links_across_move_rename_and_reopen(tmp_p
 
 def test_ambiguous_candidate_inside_a_hidden_group_asks_for_the_reveal():
     group = node(uuid4(), kind='group', title='Group', visible=False)
-    first = node(uuid4(), title='Same', parent_id=group.id)
-    second = node(uuid4(), title='Same', parent_id=group.id)
-    project = snapshot(nodes=[group, first, second])
+    shared = asset(uuid4(), 'shared.mp4', kind='video')
+    first = node(uuid4(), kind='video', title='Same', asset_id=shared.id, parent_id=group.id)
+    second = node(uuid4(), kind='video', title='Same', asset_id=shared.id, parent_id=group.id)
+    project = snapshot(assets=[shared], nodes=[group, first, second])
 
-    resolved = resolve_canvas_link('@Same', project)
+    resolved = resolve_canvas_link('shared.mp4', project)
     assert resolved['status'] == 'ambiguous'
-    assert [candidate['hidden'] for candidate in resolved['candidates']] == [True, True]
+    hidden = [candidate['hidden'] for candidate in resolved['candidates'] if candidate.get('nodeId')]
+    assert hidden == [True, True]
 
 def test_duplicate_names_outside_the_turn_resolve_as_a_choice_not_missing():
     turn, other_a, other_b = uuid4(), uuid4(), uuid4()
@@ -756,3 +510,36 @@ def test_duplicate_names_outside_the_turn_resolve_as_a_choice_not_missing():
     resolved = resolve_canvas_link('clip.mp4', project, turn)
     assert resolved['status'] == 'ambiguous'
     assert {candidate['assetId'] for candidate in resolved['candidates']} == {str(first.id), str(second.id)}
+
+
+def test_plain_at_mentions_are_not_links_and_never_resolve_by_title():
+    item = node(uuid4(), kind='group', title='Scene 1')
+    project = snapshot(nodes=[item])
+    assert resolve_canvas_link('@Scene 1', project, uuid4())['status'] == 'missing'
+    assert canvas_links_for_text('See @Scene 1 for details', project) == []
+
+
+def test_canvas_link_guide_and_every_runtime_instruction_share_the_format():
+    guide = canvas_link_guide()
+    assert guide['rule'] == canvas_link_rule()
+    assert guide['examples'] == {
+        'canvasItem': format_canvas_link('00000000-0000-4000-8000-000000000000'),
+        'crossProject': format_canvas_link(
+            '00000000-0000-4000-8000-000000000000',
+            '00000000-0000-4000-8000-000000000000',
+        ),
+    }
+    from opendirector.agent.runtime import RUNTIMES
+    from opendirector.agent.tools import runtime_instructions
+    for runtime in RUNTIMES:
+        assert canvas_link_rule() in runtime_instructions(runtime)
+
+
+def test_cli_discovery_and_project_summary_expose_the_canvas_link_guide():
+    from typer.testing import CliRunner
+    from opendirector.cli import app, summarize
+    result = CliRunner().invoke(app, ["capabilities", "--compact"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["canvasLinks"] == canvas_link_guide()
+    snapshot = {"project": {"id": str(uuid4()), "name": "Guide", "revision": 1}}
+    assert summarize(snapshot)["canvasLinks"] == canvas_link_guide()

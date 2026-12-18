@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from typing import Any, Mapping
-import re
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
+
 from markdown_it import MarkdownIt
 
 
@@ -20,52 +20,6 @@ def link_targets(text: str) -> list[str]:
     return targets
 
 
-_MENTION_END_ANY = '\u3001\u201d\u2026\u2014\uff09\u300d\u300f\u3011\u300b\u3009'
-_MENTION_END_AFTER_SPACE = '.:"\'\uff1a'
-
-
-def _boundary_indexes(value: str) -> list[int]:
-    indexes = []
-    for index, char in enumerate(value):
-        if char in _MENTION_END_ANY:
-            indexes.append(index)
-        elif char in _MENTION_END_AFTER_SPACE and (
-                index + 1 == len(value) or value[index + 1].isspace()):
-            indexes.append(index)
-    return indexes
-
-
-def _mention_base(value: str) -> str:
-    value = value.strip()
-    indexes = _boundary_indexes(value)
-    return value[:indexes[0]].rstrip() if indexes else value.rstrip()
-
-
-def _mention_targets(text: str) -> list[str]:
-    targets = []
-    for token in MarkdownIt().parse(text):
-        if token.type != 'inline' or not token.children:
-            continue
-        in_link = False
-        for child in token.children:
-            if child.type == 'link_open':
-                in_link = True
-            elif child.type == 'link_close':
-                in_link = False
-            elif child.type == 'text' and not in_link:
-
-
-
-
-
-
-                for match in re.finditer(
-                        r"(?<![A-Za-z0-9_])@([^@\n,;!?()[\]{}<>`\u3002\uff1b\uff0c\uff01\uff1f\uff1a]+)",
-                        child.content):
-                    targets.append('@' + match.group(1).strip())
-    return targets
-
-
 def _uuid(value: str) -> str | None:
     try:
         return str(UUID(str(value).strip()))
@@ -78,10 +32,7 @@ def _identity(target: str) -> tuple[str, Any]:
     if raw.startswith('<') and raw.endswith('>'):
         raw = raw[1:-1].strip()
     if raw.startswith(('#', '?')):
-
         return 'external', raw
-    if raw.startswith('@'):
-        return 'title', raw[1:].strip()
     if raw.startswith('project:'):
         project, separator, remainder = raw[len('project:'):].partition('/')
         if not separator:
@@ -103,8 +54,6 @@ def _identity(target: str) -> tuple[str, Any]:
     except ValueError:
         return 'missing', raw
     if parsed.scheme or parsed.netloc:
-
-
         return 'external', raw
     path = unquote(parsed.path).replace('\\', '/')
     while path.startswith('./'):
@@ -125,6 +74,17 @@ def canvas_link_rule() -> str:
     return ('Link content the user should open from the chat: a file you delivered as [name](name), '
             f'a canvas item in this project as [title]({item}), or an item in another project as '
             f'[title]({cross}). Use the real canvas item id, and the target project id for another project.')
+
+
+def canvas_link_guide() -> dict:
+    sample = '00000000-0000-4000-8000-000000000000'
+    return {
+        'rule': canvas_link_rule(),
+        'examples': {
+            'canvasItem': format_canvas_link(sample),
+            'crossProject': format_canvas_link(sample, sample),
+        },
+    }
 
 
 def format_canvas_link(node_id: str, project_id: str | None = None) -> str:
@@ -158,8 +118,6 @@ def _base_name(value: str) -> str:
 
 def _asset_matches(name: str, asset: Any) -> bool:
     if '/' in name:
-
-
         return name in {str(getattr(asset, 'name', '') or '').replace('\\', '/'),
                         str(getattr(asset, 'path', '') or '').replace('\\', '/')}
     return name in {_base_name(getattr(asset, 'name', '')),
@@ -301,66 +259,6 @@ def _resolve_name(name: str, snapshot: Any, turn_id: str | None, result: dict) -
     return {**result, 'status': 'missing'}
 
 
-_PROSE_WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*\Z")
-_CJK_CHARACTER = re.compile('[㐀-䶿一-鿿豈-﫿'
-                            '぀-ヿ가-힯]')
-
-
-def _known_titles(snapshot: Any) -> list[str]:
-    titles: list[str] = []
-    for item in _items(snapshot):
-        title = str(getattr(item, 'title', '') or '')
-        if title and title not in titles:
-            titles.append(title)
-    return titles
-
-
-def _title_prefix_accepts(remainder: str) -> bool:
-    if not remainder:
-        return True
-    first = remainder[0]
-    if first in _MENTION_END_ANY:
-        return True
-    if first in _MENTION_END_AFTER_SPACE:
-        return len(remainder) == 1 or remainder[1].isspace()
-    if first.isspace():
-
-
-        rest = _mention_base(remainder.strip())
-        return bool(rest) and all(
-            _PROSE_WORD.fullmatch(word) for word in rest.split())
-    return bool(_CJK_CHARACTER.match(remainder))
-
-
-def _resolve_title(name: str, snapshot: Any, result: dict) -> dict:
-
-
-
-
-    titles = _known_titles(snapshot)
-    prefixes = [title for title in titles if name.startswith(title)]
-    if prefixes:
-        title = max(prefixes, key=len)
-        if _title_prefix_accepts(name[len(title):]):
-            nodes = _unique([item for item in _items(snapshot)
-                             if str(getattr(item, 'title', '')) == title])
-            if len(nodes) == 1:
-                return _resolved_node(nodes[0], snapshot, {**result, 'target': '@' + title})
-            if len(nodes) > 1:
-                return {**result, 'target': '@' + title, 'status': 'ambiguous',
-                        'candidates': [_node_candidate(item, _items(snapshot)) for item in nodes]}
-
-
-
-
-
-
-    base = _mention_base(name)
-    if not base or base in titles:
-        return {**result, 'status': 'missing'}
-    return {**result, 'target': '@' + base, 'status': 'missing'}
-
-
 def resolve_canvas_link(target: str, snapshot: Any, turn_id: str | None = None) -> dict:
     raw = str(target)
     result = {'target': raw}
@@ -370,8 +268,6 @@ def resolve_canvas_link(target: str, snapshot: Any, turn_id: str | None = None) 
             return {**result, 'status': 'external'}
         if kind == 'missing':
             return {**result, 'status': 'missing'}
-        if kind == 'title':
-            return _resolve_title(value, snapshot, result)
         if kind == 'project':
             project_id, node_id = value
             if project_id != _project_id(snapshot):
@@ -386,33 +282,20 @@ def resolve_canvas_link(target: str, snapshot: Any, turn_id: str | None = None) 
             return _resolved_node(item, snapshot, result) if item is not None else {**result, 'status': 'missing'}
         return _resolve_name(value, snapshot, turn_id, result)
     except Exception:
-
-
         return {**result, 'status': 'missing'}
 
 
 def canvas_links_for_text(text: str, snapshot: Any, turn_id: str | None = None) -> list[dict]:
     result: list[dict] = []
     seen: set[str] = set()
-
-    def add(target: str, *, preserve_target: bool = False) -> None:
+    for target in link_targets(text):
         if target in seen:
-            return
+            continue
         seen.add(target)
         resolved = resolve_canvas_link(target, snapshot, turn_id)
         if resolved['status'] == 'external':
-            return
-        if preserve_target:
-
-
-
-            resolved['target'] = target
+            continue
         result.append(resolved)
-
-    for target in link_targets(text):
-        add(target, preserve_target=True)
-    for target in _mention_targets(text):
-        add(target)
     return result
 
 

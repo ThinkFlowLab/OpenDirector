@@ -12,9 +12,8 @@ import type { ToolDisplayStatus } from "./assistantActivity.ts";
 import { assistantToolText } from "./assistantToolText.ts";
 import { assistantCitationFormatter } from "./assistantCitations.ts";
 import { assistantFailureText } from "./assistantFailure";
-import { canvasLabel, canvasLinkAction, canvasLinkHintKey, type CanvasLinkAction, type CanvasNodeState } from "./assistantCanvasLink";
+import { canvasCandidateAction, canvasLabel, canvasLinkAction, canvasLinkHintKey, type CanvasLinkAction, type CanvasNodeState } from "./assistantCanvasLink";
 import { prepareCanvasReferences, renderCanvasReferences } from "./canvasReferences.ts";
-import { renderCanvasMentions } from "./assistantCanvasMentions.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
 import { chatTurnTiming } from "./turnTiming.ts";
 import { workspaceProjectPath } from "../../backend/workspace.ts";
@@ -79,6 +78,7 @@ export const AssistantReply = memo(function AssistantReply({
   onFocusCanvasNode,
   onRevealCanvasNode,
   onMaterializeCanvasAsset,
+  onOpenProject,
   t = defaultTranslate,
 }: {
   message: ChatMessage;
@@ -87,6 +87,7 @@ export const AssistantReply = memo(function AssistantReply({
   onFocusCanvasNode?: (nodeId: string) => CanvasNodeState | void;
   onRevealCanvasNode?: (nodeId: string) => void;
   onMaterializeCanvasAsset?: (assetId: string) => void;
+  onOpenProject?: (projectId: string, nodeId?: string) => void;
   /** Injected by the panel; standalone mounts fall back to the active locale. */
   t?: Translate;
 }) {
@@ -127,20 +128,18 @@ export const AssistantReply = memo(function AssistantReply({
     const rehypePlugins: StreamdownProps["rehypePlugins"] = [defaultRehypePlugins.raw,
       [prepareCanvasReferences, { targets, neutral: message.status === "streaming" }],
       defaultRehypePlugins.sanitize,
-      defaultRehypePlugins.harden, [renderCanvasReferences, { targets }],
-      [renderCanvasMentions, { targets }]];
+      defaultRehypePlugins.harden, [renderCanvasReferences, { targets }]];
     return { components, rehypePlugins };
   }, [message.canvasLinks, message.status, onFocusCanvasNode]);
   const canvasChoice = (candidate: NonNullable<CanvasLinkAction & { kind: "choose" }>["candidates"][number]) => {
-    if (candidate.nodeId) {
-      const state = onFocusCanvasNode?.(candidate.nodeId)
-        ?? (candidate.hidden ? "hidden" : "visible");
-      if (state === "hidden") onRevealCanvasNode?.(candidate.nodeId);
-      else if (state === "missing")
-        setCanvasAction({ kind: "notice", hintKey: "assistant.reply.canvasLink.missing" });
-      return;
-    }
-    if (candidate.assetId) onMaterializeCanvasAsset?.(candidate.assetId);
+    const choice = canvasCandidateAction(
+      candidate,
+      candidate.nodeId ? onFocusCanvasNode?.(candidate.nodeId) : undefined,
+    );
+    if (choice?.kind === "reveal") setCanvasAction({ kind: "reveal", nodeId: choice.nodeId });
+    else if (choice?.kind === "missing")
+      setCanvasAction({ kind: "notice", hintKey: "assistant.reply.canvasLink.missing" });
+    else if (choice?.kind === "materialize") onMaterializeCanvasAsset?.(choice.assetId);
   };
   const copyLabel =
     copyState === "copied"
@@ -198,6 +197,27 @@ export const AssistantReply = memo(function AssistantReply({
   const runningCall = runningTool !== undefined;
   return (
     <>
+      {!!message.plan?.length && <details className="cw-chat-plan cw-chat-activity">
+        <summary>
+          <CanvasIcon name="sparkle" size={15} />
+          <span>{t("assistant.reply.plan")}</span>
+          <small>{t("assistant.reply.progress", { done: message.plan.filter((step) => step.status === "completed").length, total: message.plan.length })}</small>
+          <CanvasIcon name="chevronRight" size={14} />
+        </summary>
+        <ol>{message.plan.map((step, index) => <li key={index} data-status={step.status}>
+          {step.content}
+        </li>)}</ol>
+      </details>}
+      {(message.tools?.length ?? 0) > 0 && (
+        <ExecutionHistory message={message} segments={segments} disclosure={disclosure} renderTool={renderTool} t={t} />
+      )}
+      {liveTail !== null && (
+        <div className="cw-chat-progress cw-chat-replying" role="status">
+          <span className="cw-chat-waiting" aria-hidden="true"><i /><i /><i /></span>
+          {t("assistant.reply.replyingNow")}
+        </div>
+      )}
+      {body.map(renderPart)}
       {canvasAction && (
         <div className="cw-chat-canvas-link" role="group" aria-label={t("assistant.reply.canvasLink.actions")}>
           <p role="status">
@@ -215,12 +235,15 @@ export const AssistantReply = memo(function AssistantReply({
           )}
           {canvasAction.kind === "open-project" && (
             <button type="button" onClick={() => {
-              const path = workspaceProjectPath(canvasAction.projectId);
+              const { projectId, nodeId } = canvasAction;
               setCanvasAction(null);
+              if (onOpenProject) {
+                onOpenProject(projectId, nodeId);
+                return;
+              }
+              const path = workspaceProjectPath(projectId);
               window.open(
-                canvasAction.nodeId
-                  ? `${path}?focus=${encodeURIComponent(canvasAction.nodeId)}`
-                  : path,
+                nodeId ? `${path}?focus=${encodeURIComponent(nodeId)}` : path,
                 "_blank",
                 "noopener,noreferrer",
               );
@@ -246,27 +269,6 @@ export const AssistantReply = memo(function AssistantReply({
           )}
         </div>
       )}
-      {!!message.plan?.length && <details className="cw-chat-plan cw-chat-activity">
-        <summary>
-          <CanvasIcon name="sparkle" size={15} />
-          <span>{t("assistant.reply.plan")}</span>
-          <small>{t("assistant.reply.progress", { done: message.plan.filter((step) => step.status === "completed").length, total: message.plan.length })}</small>
-          <CanvasIcon name="chevronRight" size={14} />
-        </summary>
-        <ol>{message.plan.map((step, index) => <li key={index} data-status={step.status}>
-          {step.content}
-        </li>)}</ol>
-      </details>}
-      {(message.tools?.length ?? 0) > 0 && (
-        <ExecutionHistory message={message} segments={segments} disclosure={disclosure} renderTool={renderTool} t={t} />
-      )}
-      {liveTail !== null && (
-        <div className="cw-chat-progress cw-chat-replying" role="status">
-          <span className="cw-chat-waiting" aria-hidden="true"><i /><i /><i /></span>
-          {t("assistant.reply.replyingNow")}
-        </div>
-      )}
-      {body.map(renderPart)}
       {suggestions && suggest && (
         <div className="cw-chat-suggestions" role="group" aria-label={t("assistant.reply.suggestions")}>
           {suggestions.options.map((text) => (

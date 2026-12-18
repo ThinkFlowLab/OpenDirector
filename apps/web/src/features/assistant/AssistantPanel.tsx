@@ -115,6 +115,7 @@ export function AssistantPanel({
   onFocusCanvasNode,
   onRevealCanvasNode,
   onMaterializeCanvasAsset,
+  onOpenProject,
 }: {
   documentId: string;
   readOnly?: boolean;
@@ -143,6 +144,7 @@ export function AssistantPanel({
   onFocusCanvasNode?: (nodeId: string) => CanvasNodeState | void;
   onRevealCanvasNode?: (nodeId: string) => void;
   onMaterializeCanvasAsset?: (assetId: string) => void;
+  onOpenProject?: (projectId: string, nodeId?: string) => void;
 }) {
   const t = useT();
   const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly);
@@ -648,6 +650,7 @@ export function AssistantPanel({
                   onFocusCanvasNode={onFocusCanvasNode}
                   onRevealCanvasNode={onRevealCanvasNode}
                   onMaterializeCanvasAsset={onMaterializeCanvasAsset}
+                  onOpenProject={onOpenProject}
                   onSuggestion={showSuggestions && message === latestReply ? (text) => {
                     if (!latest.current.showSuggestions || latest.current.value !== value) return;
                     editor.current?.replaceText(text);
