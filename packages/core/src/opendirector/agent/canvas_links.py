@@ -124,69 +124,25 @@ def _asset_matches(name: str, asset: Any) -> bool:
                     _base_name(getattr(asset, 'path', ''))}
 
 
-def _binding_asset_ids(item: Any) -> list[str]:
-    binding = getattr(item, 'binding', None)
-    role = getattr(binding, 'role', None)
-    reference = (getattr(binding, 'objectRef', None) if role == 'material'
-                 else getattr(binding, 'materialOverride', None) if role == 'generation'
-                 else None)
-    asset_id = getattr(reference, 'assetId', None)
-    return [str(asset_id)] if asset_id is not None else []
-
-
-def _run_id(asset: Any, snapshot: Any) -> str:
-    provenance = getattr(asset, 'provenance', None)
-    run_id = str(getattr(provenance, 'agentRunId', '') or '')
-    if run_id:
-        return run_id
-    job_id = str(getattr(provenance, 'jobId', '') or '')
-    if not job_id:
-        return ''
-    job = next((value for value in (getattr(snapshot, 'jobs', ()) or ())
-                if str(getattr(value, 'id', '')) == job_id), None)
-    return str(getattr(job, 'agentRunId', '') or '') if job is not None else ''
-
-
 def _node_result(item: Any, result: dict) -> dict:
-    visible = bool(getattr(item, 'visible', True))
     return {**result,
-            'status': 'focused' if visible else 'hidden',
             'nodeId': str(getattr(item, 'id', '')),
-            'kind': str(getattr(item, 'kind', '')),
-            **({} if visible else {'action': 'reveal'})}
+            'kind': str(getattr(item, 'kind', ''))}
 
 
-def _node_candidate(item: Any, items: tuple[Any, ...]) -> dict:
-    visible = _effective_visibility(item, items)
+def _node_candidate(item: Any, visible_ids: set[Any]) -> dict:
     return {'nodeId': str(getattr(item, 'id', '')),
             'kind': str(getattr(item, 'kind', '')),
             'title': str(getattr(item, 'title', '')),
-            'hidden': not visible}
-
-
-def _effective_visibility(item: Any, items: tuple[Any, ...]) -> bool:
-    by_id = {str(getattr(value, 'id', '')): value for value in items}
-    current = item
-    seen: set[str] = set()
-    while current is not None:
-        identity = str(getattr(current, 'id', ''))
-        if identity in seen or not bool(getattr(current, 'visible', True)):
-            return False
-        seen.add(identity)
-        parent = getattr(current, 'parentId', None)
-        current = by_id.get(str(parent)) if parent else None
-    return True
+            'hidden': getattr(item, 'id', None) not in visible_ids}
 
 
 def _resolved_node(item: Any, snapshot: Any, result: dict) -> dict:
-    output = _node_result(item, result)
-    visible = _effective_visibility(item, _items(snapshot))
-    output['status'] = 'focused' if visible else 'hidden'
-    if visible:
-        output.pop('action', None)
-    else:
-        output['action'] = 'reveal'
-    return output
+    from opendirector.application.creation.creation_canvas import visible_item_ids
+    visible = getattr(item, 'id', None) in visible_item_ids(snapshot)
+    return {**_node_result(item, result),
+            'status': 'focused' if visible else 'hidden',
+            **({} if visible else {'action': 'reveal'})}
 
 
 def _asset_candidate(asset: Any) -> dict:
@@ -206,37 +162,18 @@ def _unique(items: list[Any]) -> list[Any]:
     return result
 
 
-def _generation_links(snapshot: Any) -> list[tuple[str, str, Any]]:
-    results = {str(getattr(value, 'id', '')): value
-               for value in (getattr(snapshot, 'results', ()) or ())}
-    specs = {str(getattr(value, 'id', '')): value
-             for value in (getattr(snapshot, 'generationSpecs', ()) or ())}
-    links: list[tuple[str, str, Any]] = []
-    for item in _items(snapshot):
-        binding = getattr(item, 'binding', None)
-        if getattr(binding, 'role', None) != 'generation' or getattr(binding, 'materialOverride', None) is not None:
-            continue
-        spec_ref = (getattr(binding, 'spec', None) or getattr(binding, 'generationSpec', None)
-                    or getattr(binding, 'objectRef', None))
-        spec = specs.get(str(getattr(spec_ref, 'id', '')))
-        selected = results.get(str(getattr(spec, 'currentResultId', '')))
-        asset_ref = getattr(selected, 'asset', None)
-        asset_id = getattr(asset_ref, 'assetId', None)
-        if asset_id is None:
-            continue
-        asset = next((value for value in _assets(snapshot) if str(getattr(value, 'id', '')) == str(asset_id)), None)
-        if asset is not None:
-            links.append((str(getattr(item, 'id', '')), str(asset_id), asset))
-    return links
-
-
 def _resolve_assets(assets: list[Any], snapshot: Any, result: dict) -> dict:
-    links = _generation_links(snapshot)
+    from opendirector.application.creation.creation_canvas import current_asset, visible_item_ids
     asset_ids = {str(getattr(asset, 'id', '')) for asset in assets}
-    result_assets = {item_id: asset_id for item_id, asset_id, _asset in links}
-    nodes = _unique([item for item in _items(snapshot)
-                     if asset_ids.intersection(_binding_asset_ids(item)) or
-                     result_assets.get(str(getattr(item, 'id', ''))) in asset_ids])
+    matched = []
+    represented: set[str] = set()
+    for item in _items(snapshot):
+        asset = current_asset(snapshot, item)
+        asset_id = str(getattr(asset, 'id', '')) if asset is not None else ''
+        if asset_id in asset_ids:
+            matched.append(item)
+            represented.add(asset_id)
+    nodes = _unique(matched)
     if len(assets) == 1 and len(nodes) == 1:
         return _resolved_node(nodes[0], snapshot, result)
     if len(assets) == 1 and not nodes:
@@ -245,22 +182,18 @@ def _resolve_assets(assets: list[Any], snapshot: Any, result: dict) -> dict:
                 'assetId': str(getattr(asset, 'id', '')),
                 'kind': str(getattr(asset, 'kind', '')),
                 'action': 'materialize'}
-    represented: set[str] = set()
-    for item in nodes:
-        represented.update(_binding_asset_ids(item))
-        linked = result_assets.get(str(getattr(item, 'id', '')))
-        if linked is not None:
-            represented.add(linked)
     unplaced = [asset for asset in assets if str(getattr(asset, 'id', '')) not in represented]
+    visible = visible_item_ids(snapshot)
     return {**result, 'status': 'ambiguous',
             'candidates': [*map(_asset_candidate, unplaced),
-                           *(_node_candidate(node, _items(snapshot)) for node in nodes)]}
+                           *(_node_candidate(node, visible) for node in nodes)]}
 
 
 def _resolve_name(name: str, snapshot: Any, turn_id: str | None, result: dict) -> dict:
+    from opendirector.application.creation.creation_canvas import asset_agent_run_id
     assets = [asset for asset in _assets(snapshot) if _asset_matches(name, asset)]
     if turn_id is not None and len(assets) > 1:
-        preferred = [asset for asset in assets if _run_id(asset, snapshot) == str(turn_id)]
+        preferred = [asset for asset in assets if asset_agent_run_id(snapshot, asset) == str(turn_id)]
         if preferred:
             assets = preferred
     if assets:

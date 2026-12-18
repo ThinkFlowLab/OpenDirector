@@ -37,11 +37,13 @@ export function markDraftSubmitted(projectId: string, value: Conversation) {
   const draft = latest.get(projectId);
   if (draft?.value === value) draft.submitted = true;
 }
+const draftSignature = (value: Conversation | undefined) =>
+  value ? JSON.stringify(draftOf(value)) : "";
 export async function settleChatDraft(projectId: string): Promise<void> {
   for (;;) {
-    const value = latest.get(projectId)?.value;
+    const before = draftSignature(latest.get(projectId)?.value);
     await flushChatDraft(projectId);
-    if (latest.get(projectId)?.value === value) return;
+    if (draftSignature(latest.get(projectId)?.value) === before) return;
   }
 }
 

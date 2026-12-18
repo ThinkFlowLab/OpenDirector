@@ -239,6 +239,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     hasToolbar,
     help,
     historyRef,
+    importAbort,
     historyReplaying,
     importActionResultFiles,
     importActionResults,
@@ -611,6 +612,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     if (switchPending.current) return;
     switchPending.current = true;
     setSwitching(true);
+    const source = creationClient(doc.id);
+    source.pauseDisplayReads();
+    importAbort.current?.abort();
+    importAbort.current = null;
+    let leaving = false;
     void (async () => {
       try {
         if (!readOnly) {
@@ -629,9 +635,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }
         }
         window.location.assign(target);
+        leaving = true;
       } catch (error) {
         notify(errorMessage(error));
       } finally {
+        if (!leaving) source.resumeDisplayReads();
         switchPending.current = false;
         setSwitching(false);
       }

@@ -187,7 +187,7 @@ def test_adopted_generation_asset_resolves_through_current_result():
     asset_id, spec_id, result_id, item_id = (uuid4() for _ in range(4))
     stored = asset(asset_id, 'adopted.png', kind='image')
     item = node(item_id, kind='image', parent_id=None)
-    item.binding = NS(role='generation', objectRef=NS(id=spec_id))
+    item.binding = NS(role='generation', objectRef=NS(id=spec_id), materialOverride=None)
     result = NS(id=result_id, asset=NS(assetId=asset_id))
     spec = NS(id=spec_id, currentResultId=result_id)
     project = snapshot(assets=[stored], nodes=[item])

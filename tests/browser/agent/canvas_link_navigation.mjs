@@ -329,7 +329,9 @@ try {
   );
   await lastLink().click();
   assert.equal((await (await liveResolved).json()).status, "focused");
-  await page.waitForTimeout(150);
+  await page.evaluate(() => new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+  ));
   assert.equal(
     await actions.count(),
     0,
@@ -414,9 +416,148 @@ try {
     await releaseBackendProject();
     return saved.id;
   });
+  const narrowProject = await page.evaluate(async () => {
+    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
+    const { importWorkspaceDocument } = await import("/src/backend/workspace.ts");
+    const { releaseBackendProject } = await import("/src/backend/projects.ts");
+    const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
+    const node = createNode("text", { x: 120, y: 140 }, { title: "Narrow note" });
+    const saved = await importWorkspaceDocument({
+      ...createDocument("Canvas links narrow"),
+      nodes: [node],
+      hiddenNodes: [],
+      edges: [],
+    });
+    const client = creationClient(saved.id);
+    await client.command("asset.writeText", { name: "notes.md", text: "v1" });
+    const asset = client.snapshot.assets.find((candidate) => candidate.name === "notes.md");
+    const item = client.snapshot.canvasItems.find((candidate) => candidate.id === node.id);
+    await client.command(
+      "canvas.materialize",
+      {
+        itemId: item.id,
+        asset: { assetId: asset.id, revision: asset.revision, fingerprint: asset.fingerprint, kind: asset.kind },
+      },
+      [objectVersion("canvas_item", item)],
+    );
+    await client.command("asset.writeText", { name: "preview-draft.md", text: "preview" });
+    await releaseBackendProject();
+    return { id: saved.id, itemId: item.id };
+  });
   const recording = page.video();
   await page.close();
   if (evidence && recording) await recording.saveAs(`${evidence}/canvas-links-en.webm`);
+
+  const narrow = await browser.newPage({ locale: "en-US", viewport: { width: 640, height: 800 } });
+  narrow.setDefaultTimeout(20000);
+  narrow.on("pageerror", (error) => errors.push(error.message));
+  let preview;
+  try {
+    await narrow.addInitScript(() => {
+      localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+      localStorage.setItem("opendirector.locale.v1", "en-US");
+      localStorage.setItem("opendirector.workspaceMode.v1", "agent");
+    });
+    await stubRuntime(narrow);
+    await narrow.goto(`${base}/projects/${narrowProject.id}`);
+    await narrow.getByText("Saved on this device", { exact: true }).waitFor({ state: "attached" });
+    await narrow.locator('.cw-workspace[data-workspace-mode="agent"]').waitFor();
+    if (!(await narrow.locator(".cw-assistant-panel").first().isVisible())) {
+      await narrow.locator(".cw-chat-button").click();
+    }
+    const narrowPanel = narrow.locator(".cw-assistant-panel:not([hidden])");
+    await narrowPanel.waitFor();
+    await narrowPanel.getByText("fixture-agent").first().waitFor();
+    const narrowLinksBefore = await narrowPanel.locator(".cw-chat-markdown a").count();
+    await narrowPanel.locator("[contenteditable=true]").first().fill("Canvas link: notes.md");
+    await narrowPanel.getByRole("button", { name: "Send message" }).click();
+    await narrow.waitForFunction(
+      (count) => document.querySelectorAll(".cw-assistant-panel .cw-chat-markdown a").length > count,
+      narrowLinksBefore,
+    );
+    await narrowPanel.getByText("Linked item", { exact: true }).last().click();
+    await narrow.locator(`.react-flow__node.selected[data-id="${narrowProject.itemId}"]`).waitFor();
+    await narrow.locator('.cw-workspace[data-workspace-mode="canvas"][data-canvas-visible="true"]').waitFor();
+    await narrow.locator(".cw-assistant-panel").first().waitFor({ state: "hidden" });
+    assert.equal(await narrow.locator(".cw-assistant-panel").first().isVisible(), false);
+    if (evidence) await narrow.screenshot({ path: `${evidence}/11-narrow-en.png` });
+
+    await narrow.locator(".cw-chat-button").click();
+    await narrowPanel.waitFor();
+    const previewLinksBefore = await narrowPanel.locator(".cw-chat-markdown a").count();
+    await narrowPanel.locator("[contenteditable=true]").first().fill("Canvas link: preview-draft.md");
+    await narrowPanel.getByRole("button", { name: "Send message" }).click();
+    await narrow.waitForFunction(
+      (count) => document.querySelectorAll(".cw-assistant-panel .cw-chat-markdown a").length > count,
+      previewLinksBefore,
+    );
+    await narrow.evaluate(async ({ projectId, itemId }) => {
+      const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
+      const client = creationClient(projectId);
+      await client.refresh();
+      const item = client.snapshot.canvasItems.find((candidate) => candidate.id === itemId);
+      await client.command("canvas.hide", { itemId }, [objectVersion("canvas_item", item)]);
+    }, { projectId: narrowProject.id, itemId: narrowProject.itemId });
+    await narrow.waitForFunction(
+      (id) => document.querySelectorAll(`.react-flow__node[data-id="${id}"]`).length === 0,
+      narrowProject.itemId,
+    );
+
+    preview = await browser.newPage({ locale: "en-US", viewport: { width: 1600, height: 1000 } });
+    preview.setDefaultTimeout(20000);
+    preview.on("pageerror", (error) => errors.push(error.message));
+    await preview.addInitScript(() => {
+      localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+      localStorage.setItem("opendirector.locale.v1", "en-US");
+      localStorage.setItem("opendirector.workspaceMode.v1", "canvas");
+    });
+    await stubRuntime(preview);
+    await preview.goto(`${base}/projects/${narrowProject.id}?focus=${narrowProject.itemId}`);
+    await preview.locator(".cw-save-status").getByText("Preview mode", { exact: true }).waitFor();
+    await preview.locator('.cw-workspace[data-edit-mode="preview"]').waitFor();
+    await preview.locator(".cw-toast").filter({ hasText: "Preview mode" }).first().waitFor();
+    assert.equal(await preview.locator(`.react-flow__node[data-id="${narrowProject.itemId}"]`).count(), 0);
+    if (!(await preview.locator(".cw-assistant-panel").first().isVisible())) {
+      await preview.locator(".cw-chat-button").click();
+    }
+    const previewPanel = preview.locator(".cw-assistant-panel:not([hidden])");
+    await previewPanel.waitFor();
+    await previewPanel.getByText("fixture-agent").first().waitFor();
+    const previewLinks = previewPanel.getByText("Linked item", { exact: true });
+    await previewLinks.last().waitFor();
+    assert.equal(await previewLinks.count(), 2);
+    await previewLinks.first().click();
+    const previewActions = previewPanel.getByRole("group", { name: "Canvas link actions" });
+    await previewActions.waitFor();
+    assert.equal(
+      await previewActions.getByRole("status").innerText(),
+      "This link points to a hidden canvas item.",
+    );
+    const revealToasts = await preview.locator(".cw-toast").count();
+    await previewActions.getByRole("button", { name: "Show it on the canvas" }).click();
+    await preview.waitForFunction((count) => document.querySelectorAll(".cw-toast").length > count, revealToasts);
+    assert.ok((await preview.locator(".cw-toast").last().innerText()).includes("Preview mode"));
+    assert.equal(await preview.locator(`.react-flow__node[data-id="${narrowProject.itemId}"]`).count(), 0);
+    await previewLinks.last().click();
+    await previewActions.waitFor();
+    assert.equal(
+      await previewActions.getByRole("status").innerText(),
+      "This item is not on the canvas yet.",
+    );
+    const previewItemsBefore = (await call(`/api/creation/projects/${narrowProject.id}`)).canvasItems.length;
+    const materializeToasts = await preview.locator(".cw-toast").count();
+    await previewActions.getByRole("button", { name: "Add it to the canvas" }).click();
+    await preview.waitForFunction((count) => document.querySelectorAll(".cw-toast").length > count, materializeToasts);
+    assert.ok((await preview.locator(".cw-toast").last().innerText()).includes("Preview mode"));
+    assert.equal(
+      (await call(`/api/creation/projects/${narrowProject.id}`)).canvasItems.length,
+      previewItemsBefore,
+    );
+    if (evidence) await preview.screenshot({ path: `${evidence}/12-preview-en.png` });
+  } finally {
+    if (preview) await preview.close();
+    await narrow.close();
+  }
 
   const desktop = await browser.newPage({ locale: "en-US", viewport: { width: 1600, height: 1000 } });
   desktop.setDefaultTimeout(20000);
@@ -451,7 +592,7 @@ try {
         edges: [],
       });
       await releaseBackendProject();
-      return { id: saved.id };
+      return { id: saved.id, itemId: first.id, position: first.position };
     });
     await desktop.unroute(bootstrap);
     await desktop.goto(`${base}/ai-tool/ai-canvas/${desktopFixture.id}?creation=unified`);
@@ -482,6 +623,12 @@ try {
       await draftGate;
       await route.continue();
     });
+    const desktopBox = await desktop.locator(`.react-flow__node[data-id="${desktopFixture.itemId}"]`).boundingBox();
+    assert.ok(desktopBox, "desktop fixture node is visible");
+    await desktop.mouse.move(desktopBox.x + desktopBox.width / 2, desktopBox.y + desktopBox.height / 2);
+    await desktop.mouse.down();
+    await desktop.mouse.move(desktopBox.x + desktopBox.width / 2 + 120, desktopBox.y + desktopBox.height / 2 + 70, { steps: 6 });
+    await desktop.mouse.up();
     await desktopComposer.fill("Pending desktop draft");
     await desktopActions.getByRole("button", { name: "Open project" }).click();
     let stayedOnSource = false;
@@ -507,6 +654,10 @@ try {
     await desktop.getByText("Saved on this device", { exact: true }).waitFor();
     await desktop.locator(`.react-flow__node.selected[data-id="${fixture.destinationItemId}"]`).waitFor();
     assert.equal(new URL(desktop.url()).searchParams.get("focus"), null);
+    const sourceItem = (await call(`/api/creation/projects/${desktopFixture.id}`)).canvasItems.find(
+      (candidate) => candidate.id === desktopFixture.itemId,
+    );
+    assert.notDeepEqual(sourceItem.position, desktopFixture.position);
     if (evidence) await desktop.screenshot({ path: `${evidence}/10-desktop-open-project-en.png` });
   } finally {
     await desktop.close();
@@ -532,8 +683,7 @@ try {
     const chineseComposer = chinesePanel.locator("[contenteditable=true]").first();
     await chineseComposer.fill("Canvas link: notes.md");
     await chinesePanel.getByRole("button", { name: "发送消息" }).click();
-    await chinese.getByText("Linked item", { exact: true }).waitFor();
-    await chinese.waitForTimeout(800);
+    await chinese.locator(".cw-chat-markdown a").last().waitFor();
     await chinese.getByText("Linked item", { exact: true }).last().click();
     const chineseActions = chinesePanel.getByRole("group", { name: "画布链接操作" });
     await chineseActions.waitFor();
