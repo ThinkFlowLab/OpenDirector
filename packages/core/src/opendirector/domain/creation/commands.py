@@ -680,7 +680,7 @@ IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'canvas_position_space_r
                     'higgsfield_reference_count', 'higgsfield_reference_changed', 'higgsfield_frames', 'higgsfield_references', 'higgsfield_prompt',
                     'imagineart_model', 'imagineart_key', 'imagineart_output', 'imagineart_parameters',
                     'imagineart_mode', 'imagineart_image', 'imagineart_frames', 'imagineart_references',
-                    'imagineart_reference_changed', 'imagineart_prompt', 'imagineart_cancel',
+                    'imagineart_reference_changed', 'imagineart_prompt', 'imagineart_cancel', 'imagineart_duration',
                     'opendev_magi_model', 'opendev_magi_key', 'opendev_magi_prompt', 'opendev_magi_url',
                     'opendev_magi_reference_count', 'opendev_magi_local_reference', 'opendev_magi_reference_model',
                     'capability_unavailable', 'capability_paused', 'capability_connection_changed',

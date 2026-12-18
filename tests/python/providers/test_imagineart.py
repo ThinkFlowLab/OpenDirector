@@ -17,6 +17,9 @@ import httpx
 from PIL import Image
 import pytest
 
+from typing import get_args
+
+from opendirector.domain.creation.commands import IssueCode
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.providers.imagineart import (
     BASE, IMAGE_MODEL, VIDEO_MODEL, image_parameters, parameters,
@@ -184,9 +187,21 @@ def test_one_connection_serves_image_and_video(tmp_path):
     assert (rules['referenceMediaMinSeconds'], rules['referenceMediaSeconds']) == (2, 20)
     assert rules['maxAudios'] * rules['referenceMediaMinSeconds'] <= rules['referenceMediaSeconds']
     assert rules['generateAudioOptions'] == [True, False]
+    assert 'imagineart_duration' in get_args(IssueCode)
     assert rules['videoCapabilities']['outputs'] == [
         {'resolution': label, 'durations': list(range(4, 31))}
         for label in ('480P', '720P', '1080P')]
+    # Reusing the image connection on the video page adds the video model
+    # under the same service instead of storing the key a second time.
+    shared = ModelConfigs(tmp_path / 'shared')
+    saved_image = shared.save_many('image', BASE, [IMAGE_MODEL], 'synthetic-key',
+                                   protocol='imagineart')[0]
+    saved_video = shared.save_many('video', BASE, [VIDEO_MODEL], '',
+                                   saved_image['id'], protocol='imagineart')[0]
+    listed = shared.list()
+    assert [item['kind'] for item in listed] == ['image', 'video']
+    assert saved_image['providerId'] == saved_video['providerId']
+    assert {item['providerId'] for item in listed} == {saved_image['providerId']}
 
 
 @pytest.mark.anyio

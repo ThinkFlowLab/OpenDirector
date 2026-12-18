@@ -350,7 +350,11 @@ class ModelConfigs:
             if config_id and not existing:
                 raise ProjectError('模型配置已被删除，请重新加载。', 404)
             legacy_segmentation = existing and existing['kind'] == 'vision' and kind in {'image', 'video'}
-            if existing and existing['kind'] != kind and not legacy_segmentation:
+            # A multi-kind provider (one key for image and video) adds the
+            # other kind under the same service instead of a second copy.
+            cross_kind = bool(existing and existing['kind'] != kind
+                              and existing.get('protocol') == connection['protocol'])
+            if existing and existing['kind'] != kind and not legacy_segmentation and not cross_kind:
                 raise ProjectError('不能修改模型所属类别。')
             key = connection_key(fields[0]['url'], fields[0]['apiKey'], connection['authMode'], existing)
             if append_only:
@@ -360,7 +364,8 @@ class ModelConfigs:
                     existing = next((item for item in models if item['modelId'] in requested and
                                      all(item.get(k) == v for k, v in identity.items())), None)
                 if existing:
-                    if any(existing.get(k) != v for k, v in identity.items()):
+                    if any(existing.get(k) != v for k, v in identity.items()
+                           if not (cross_kind and k == 'kind')):
                         raise ProjectError('此操作只能添加模型，请在设置中修改服务连接。', 409, code='model_append_conflict')
                     capability_auto_check = existing.get('capabilityAutoCheck')
                     storage = None
@@ -372,14 +377,15 @@ class ModelConfigs:
             # the keys back) merges into the stored account in this same write.
             inherited_storage = next((item['storage'] for item in previous if item.get('storage')), None)
             storage_values = storage_settings(storage, existing=inherited_storage) if storage is not None else inherited_storage
-            peers = {item['modelId']: item for item in previous}
+            peers = {item['modelId']: item for item in previous if item['kind'] == kind}
             saved = []
             for field in fields:
                 old = peers.get(field['modelId'])
                 if append_only and old:
                     saved.append(old)
                     continue
-                if not append_only and old is None and len(previous) == 1 and len(fields) == 1:
+                if not append_only and old is None and len(previous) == 1 and len(fields) == 1 \
+                        and existing and existing['kind'] == kind:
                     old = existing
                 item = {'id': old['id'] if old else str(uuid4()), 'kind': kind, **field, **connection,
                         'apiKey': key, 'providerId': provider_id, 'videoAdapter': video_adapter or 'auto'}
@@ -404,7 +410,8 @@ class ModelConfigs:
                         existing['providerId'] = provider_id
                     self._write(models + additions)
                 return [self._public(item) for item in saved]
-            remaining = [item for item in models if item not in previous]
+            remaining = [item for item in models
+                         if item not in previous or item['kind'] != kind]
             for item in remaining:
                 if item.get('providerId') == provider_id:
                     item.update(url=fields[0]['url'], apiKey=key, connectionType=connection['connectionType'], authMode=connection['authMode'], proxyMode=connection['proxyMode'])

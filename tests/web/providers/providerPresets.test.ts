@@ -585,4 +585,24 @@ test("ImagineArt offers image and video models through one connection", () => {
         maxVideos: 0, maxAudios: 0, videoModes: [] } };
     assert.equal(providerPresetFor(model), "imagineart");
   }
+  const saved = (kind: "image" | "video", modelId: string): ModelConfig => ({
+    ...preset, id: `saved-${kind}`, providerId: "shared", kind, modelId,
+    url: preset.url,
+    inputRules: { profile: "", allowedKinds: [], maxImages: 0,
+      maxVideos: 0, maxAudios: 0, videoModes: [] } });
+  const image = saved("image", "imagineart-2.0");
+  const video = saved("video", "seedance-2.5");
+  const draft = { ...video, apiKey: "" };
+  // The image connection is offered for reuse on the video page, and the
+  // shared service is listed once, preferring the requested kind.
+  assert.deepEqual(
+    matchingConnections([image], "video", draft).map((item) => item.id),
+    ["saved-image"]);
+  assert.deepEqual(
+    matchingConnections([image, video], "video", draft).map((item) => item.id),
+    ["saved-video"]);
+  assert.deepEqual(
+    matchingConnections([video], "image", { ...image, apiKey: "" })
+      .map((item) => item.id),
+    ["saved-video"]);
 });

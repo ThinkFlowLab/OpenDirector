@@ -318,11 +318,21 @@ export function ModelServiceForm({
     });
   };
   const reuseConnection = (model: ModelConfig) => {
+    const peers = catalog.models.filter(
+      (item) =>
+        item.kind === kind &&
+        (model.providerId
+          ? item.providerId === model.providerId
+          : item.id === model.id),
+    );
+    const defaults = peers.length
+      ? peers.map((item) => item.modelId)
+      : [...(preset?.modelsByKind?.[kind] ?? [])];
     setConnection(model);
     resetConnection({
       kind,
       url: model.url,
-      modelId: model.modelId,
+      modelId: defaults[0] ?? model.modelId,
       connectionType: model.connectionType,
       capabilityAutoCheck: model.capabilityAutoCheck,
       inputModalities: model.inputModalities,
@@ -333,16 +343,9 @@ export function ModelServiceForm({
       proxyMode: model.proxyMode ?? "system",
       apiKey: "",
     });
-    const peers = catalog.models.filter(
-      (item) =>
-        item.kind === kind &&
-        (model.providerId
-          ? item.providerId === model.providerId
-          : item.id === model.id),
-    );
-    setSelectedModels(peers.map((item) => item.modelId));
+    setSelectedModels(defaults);
     setSelectionEdited(false);
-    setModelIds(peers.map((item) => item.modelId));
+    setModelIds(defaults);
     setLoaded(false);
     setDiscoveryError("");
     setModelOptions({});
