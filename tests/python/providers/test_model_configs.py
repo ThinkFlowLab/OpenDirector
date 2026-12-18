@@ -1476,3 +1476,20 @@ def test_append_only_reuses_legacy_connections_without_a_saved_preset(api):
     assert next(model for model in listed if model["modelId"] == "legacy-video").get("presetId") is None
     assert next(model for model in listed if model["modelId"] == "new-chat")["presetId"] == "zhipu"
     assert next(model for model in listed if model["modelId"] == "new-video")["presetId"] == "vllm-omni-local"
+
+
+def test_append_only_rejects_clearing_an_existing_preset(api):
+    client, _ = api
+    saved = client.post("/api/model-configs", json={
+        "kind": "audio", "url": "http://127.0.0.1:8000/v1", "modelId": "saved-asr",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "vllm_omni_asr",
+        "authMode": "none", "presetId": "vllm-omni-local",
+    }).json()
+    conflict = client.post("/api/model-configs/batch", json={
+        "kind": "audio", "url": "http://127.0.0.1:8000/v1", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "vllm_omni_asr", "authMode": "none",
+        "presetId": None, "modelIds": ["another-asr"], "modelOptions": {},
+        "configId": saved["id"], "storage": None, "appendOnly": True,
+    })
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "model_append_conflict"
