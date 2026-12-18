@@ -200,7 +200,8 @@ class ModelConfigs:
     @staticmethod
     def _opt_in(item, supplied, previous=None):
         chosen = bool(supplied) if supplied is not None else bool((previous or {}).get('selfHostedOptIn'))
-        if chosen:
+        # The stored connection type decides: a service saved as Provider API keeps no marker.
+        if chosen and item.get('connectionType') == 'self_hosted':
             item['selfHostedOptIn'] = True
         else:
             item.pop('selfHostedOptIn', None)

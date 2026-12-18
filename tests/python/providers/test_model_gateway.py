@@ -271,7 +271,9 @@ def test_gateway_budget_expands_only_for_the_self_hosted_choice_or_declared_rout
     assert not self_hosted_opt_in(config('https://models.example.com/v1', connectionType='self_hosted'))
     assert not self_hosted_opt_in(config('https://models.example.com/v1', selfHostedOptIn=False))
     assert not self_hosted_opt_in(config('https://models.example.com/v1', selfHostedOptIn='true'))
-    assert self_hosted_opt_in(config('https://models.example.com/v1', selfHostedOptIn=True))
+    assert not self_hosted_opt_in(config('https://models.example.com/v1', selfHostedOptIn=True))
+    assert not self_hosted_opt_in(config('https://models.example.com/v1', connectionType='api', selfHostedOptIn=True))
+    assert self_hosted_opt_in(config('https://models.example.com/v1', connectionType='self_hosted', selfHostedOptIn=True))
     for url in ('https://dashscope.aliyuncs.com/compatible-mode/v1',
                 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
                 'https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
@@ -283,19 +285,25 @@ def test_gateway_budget_expands_only_for_the_self_hosted_choice_or_declared_rout
         assert gateway_max_tokens(config(url, connectionType='self_hosted')) == CHAT_MAX_TOKENS
         assert gateway_max_tokens(config(url, selfHostedOptIn=True)) == CHAT_MAX_TOKENS
         assert gateway_max_tokens(config(url, selfHostedOptIn=True), ceiling=65536) == CHAT_MAX_TOKENS
+        assert gateway_max_tokens(config(url, connectionType='self_hosted', selfHostedOptIn=True)) == CHAT_MAX_TOKENS
         assert gateway_wait_seconds(config(url)) == 180
+        assert gateway_wait_seconds(config(url, connectionType='self_hosted', selfHostedOptIn=True)) == 180
     for url in ('https://models.example.com/v1', 'http://localhost:8000/v1'):
+        chosen = config(url, connectionType='self_hosted', selfHostedOptIn=True)
         assert gateway_max_tokens(config(url)) == CHAT_MAX_TOKENS
         assert gateway_max_tokens(config(url, connectionType='api')) == CHAT_MAX_TOKENS
         assert gateway_max_tokens(config(url, connectionType='self_hosted')) == CHAT_MAX_TOKENS
+        assert gateway_max_tokens(config(url, selfHostedOptIn=True)) == CHAT_MAX_TOKENS
+        assert gateway_max_tokens(config(url, connectionType='api', selfHostedOptIn=True)) == CHAT_MAX_TOKENS
         assert gateway_wait_seconds(config(url)) == 180
         assert gateway_wait_seconds(config(url, connectionType='self_hosted')) == 180
-        assert gateway_max_tokens(config(url, selfHostedOptIn=True)) == GATEWAY_MAX_TOKENS
+        assert gateway_wait_seconds(config(url, connectionType='api', selfHostedOptIn=True)) == 180
+        assert gateway_max_tokens(chosen) == GATEWAY_MAX_TOKENS
         assert gateway_max_tokens(config(url), ceiling=65536) == GATEWAY_MAX_TOKENS
         assert gateway_max_tokens(config(url), ceiling=16384) == 16384
-        assert gateway_max_tokens(config(url, selfHostedOptIn=True), ceiling=16384) == 16384
-        assert gateway_max_tokens(config(url, selfHostedOptIn=True), ceiling=4096) == CHAT_MAX_TOKENS
-        assert gateway_wait_seconds(config(url, selfHostedOptIn=True)) == 720
+        assert gateway_max_tokens(chosen, ceiling=16384) == 16384
+        assert gateway_max_tokens(chosen, ceiling=4096) == CHAT_MAX_TOKENS
+        assert gateway_wait_seconds(chosen) == 720
         assert gateway_wait_seconds(config(url), ceiling=16384) == 360
 
 
@@ -325,7 +333,8 @@ def test_motion_max_tokens_preserves_self_hosted_and_openai_ceilings():
     for config in (local_gpt5, local_ds_flash, local_ds_chat):
         assert gateway_max_tokens(config, 'high') == CHAT_MAX_TOKENS
         assert gateway_max_tokens({**config, 'connectionType': 'self_hosted'}, 'high') == CHAT_MAX_TOKENS
-        assert gateway_max_tokens({**config, 'selfHostedOptIn': True}, 'high') == GATEWAY_MAX_TOKENS
+        assert gateway_max_tokens({**config, 'selfHostedOptIn': True}, 'high') == CHAT_MAX_TOKENS
+        assert gateway_max_tokens({**config, 'connectionType': 'self_hosted', 'selfHostedOptIn': True}, 'high') == GATEWAY_MAX_TOKENS
 
 
 def test_gateway_budget_follows_the_declared_ceiling_and_the_admitted_floor():
@@ -404,6 +413,55 @@ def test_saved_agent_connection_decides_the_budget_the_gateway_asks_for(tmp_path
                 await asyncio.gather(*list(gateway.active))
 
     asyncio.run(run())
+    assert sent == [32768, 8192]
+
+
+def test_switching_back_to_provider_api_removes_the_self_hosted_budget(tmp_path):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    configs = ModelConfigs(tmp_path)
+    saved = configs.save('agent', 'http://localhost:8000/v1', 'reasoning-model', '',
+                         connection_type='self_hosted', auth_mode='none', self_hosted_opt_in=True)
+    assert saved['connectionType'] == 'self_hosted' and saved['selfHostedOptIn'] is True
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)['max_tokens'])
+        return httpx.Response(200, json={'text': 'ok'})
+
+    async def ask(config):
+        gateway = ModelGateway(config, 'auto', 'local-token', 'project', 'turn', httpx.MockTransport(handler))
+        wait = gateway._wait_seconds()
+        server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
+        try:
+            url = f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions'
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                response = await client.post(url, headers={'Authorization': 'Bearer local-token'},
+                                             json={'messages': [{'role': 'user', 'content': 'hello'}]})
+                assert response.status_code == 200
+        finally:
+            server.close()
+            await server.wait_closed()
+            await asyncio.gather(*list(gateway.active))
+        return wait
+
+    assert asyncio.run(ask(configs.resolve(saved['id'], 'agent'))) == 720
+
+    switched = configs.save('agent', 'http://localhost:8000/v1', 'reasoning-model', '', saved['id'],
+                            connection_type='api', auth_mode='none')
+    assert switched['connectionType'] == 'api' and 'selfHostedOptIn' not in switched
+    stored = ModelConfigs(tmp_path).resolve(saved['id'], 'agent')
+    assert stored['connectionType'] == 'api' and 'selfHostedOptIn' not in stored
+    assert asyncio.run(ask(stored)) == 180
+
+    chosen = configs.save_many('agent', 'http://localhost:8000/v1', ['reasoning-model'], '', saved['id'],
+                               connection_type='self_hosted', protocol='openai', auth_mode='none',
+                               proxy_mode='direct', self_hosted_opt_in=True)[0]
+    assert chosen['connectionType'] == 'self_hosted' and chosen['selfHostedOptIn'] is True
+    batch = configs.save_many('agent', 'http://localhost:8000/v1', ['reasoning-model'], '', saved['id'],
+                              connection_type='api', protocol='openai', auth_mode='none', proxy_mode='direct')[0]
+    assert batch['connectionType'] == 'api' and 'selfHostedOptIn' not in batch
+    assert 'selfHostedOptIn' not in ModelConfigs(tmp_path).resolve(saved['id'], 'agent')
     assert sent == [32768, 8192]
 
 

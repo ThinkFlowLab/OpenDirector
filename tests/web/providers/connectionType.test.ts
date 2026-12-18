@@ -71,6 +71,7 @@ test("the larger output budget is only requested for a connection that saved the
   const legacy = { connectionType: "self_hosted" as const };
   const chosen = { connectionType: "self_hosted" as const, selfHostedOptIn: true };
   const hosted = { connectionType: "api" as const };
+  const stale = { connectionType: "api" as const, selfHostedOptIn: true };
 
   assert.equal(savedSelfHostedOptIn(legacy), false);
   assert.equal(savedSelfHostedOptIn({ selfHostedOptIn: false }), false);
@@ -80,11 +81,13 @@ test("the larger output budget is only requested for a connection that saved the
 
   assert.equal(displayedConnectionType(legacy), "api");
   assert.equal(displayedConnectionType(hosted), "api");
+  assert.equal(displayedConnectionType(stale), "api");
   assert.equal(displayedConnectionType(chosen), "self_hosted");
 
   assert.equal(unchosenSelfHostedConnection(legacy), true);
   assert.equal(unchosenSelfHostedConnection(chosen), false);
   assert.equal(unchosenSelfHostedConnection(hosted), false);
+  assert.equal(unchosenSelfHostedConnection(stale), false);
   assert.equal(unchosenSelfHostedConnection({}), false);
 });
 

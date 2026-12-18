@@ -49,7 +49,9 @@ export function initialSelfHostedOptIn(
 }
 
 export function displayedConnectionType(value: ConnectionChoice): ConnectionType {
-  return savedSelfHostedOptIn(value) ? "self_hosted" : "api";
+  return savedConnectionType(value) === "self_hosted" && savedSelfHostedOptIn(value)
+    ? "self_hosted"
+    : "api";
 }
 
 export function unchosenSelfHostedConnection(value: ConnectionChoice): boolean {

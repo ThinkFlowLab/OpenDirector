@@ -208,7 +208,7 @@ def hosted_provider_host(hostname: str | None) -> bool:
 
 
 def self_hosted_opt_in(config: dict) -> bool:
-    return config.get("selfHostedOptIn") is True
+    return config.get("connectionType") == "self_hosted" and config.get("selfHostedOptIn") is True
 
 
 def structured_output_max_tokens(config: dict, thinking: str | None = None) -> int:
