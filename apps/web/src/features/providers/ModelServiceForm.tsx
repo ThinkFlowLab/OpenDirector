@@ -109,7 +109,10 @@ export function ModelServiceForm({
       initialDefaults?.connectionType ??
       "self_hosted",
     capabilityAutoCheck: existing?.capabilityAutoCheck,
-    presetId: initialPresetId === "custom" ? null : initialPresetId,
+    presetId:
+      initialPresetId === "custom" || presetStages(initialPreset, kind).length === 0
+        ? null
+        : initialPresetId,
     protocol:
       existing && isSegmentationModel(existing)
         ? "vllm_omni_segmentation"
@@ -349,7 +352,10 @@ export function ModelServiceForm({
       apiKey: "",
       videoAdapter: "auto",
       url: preset?.url ?? "",
-      presetId: id === "custom" ? null : id,
+      presetId:
+        id === "custom" || !preset || presetStages(preset, kind).length === 0
+          ? null
+          : id,
       protocol: preferredProtocol(preset),
       connectionType: preset?.connectionType ?? "self_hosted",
       authMode: preset?.authMode ?? "none",
@@ -358,6 +364,7 @@ export function ModelServiceForm({
   };
   const reuseConnection = (model: ModelConfig) => {
     const reusedPresetId = providerPresetFor(model);
+    const reusedPreset = PROVIDER_PRESETS.find((item) => item.id === reusedPresetId);
     setPresetId(reusedPresetId);
     setConnection(model);
     resetConnection({
@@ -370,7 +377,10 @@ export function ModelServiceForm({
       videoAdapter: model.videoAdapter,
       videoCapabilities: model.videoCapabilities,
       protocol: model.protocol ?? initialProtocol,
-      presetId: reusedPresetId === "custom" ? null : reusedPresetId,
+      presetId:
+        reusedPresetId === "custom" || presetStages(reusedPreset, kind).length === 0
+          ? null
+          : reusedPresetId,
       authMode: model.authMode ?? "bearer",
       proxyMode: model.proxyMode ?? "system",
       apiKey: "",

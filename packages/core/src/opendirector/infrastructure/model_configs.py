@@ -379,7 +379,9 @@ class ModelConfigs:
                     if any(existing.get(k) != v for k, v in identity.items()):
                         raise ProjectError('此操作只能添加模型，请在设置中修改服务连接。', 409, code='model_append_conflict')
                     stored_preset = existing.get('presetId')
-                    if stored_preset is not None and preset_id is not None and stored_preset != preset_id:
+                    if stored_preset is not None and (
+                            (preset_id is not None and stored_preset != preset_id)
+                            or (preset_id is None and clear_preset)):
                         raise ProjectError('此操作只能添加模型，请在设置中修改服务连接。', 409, code='model_append_conflict')
                     capability_auto_check = existing.get('capabilityAutoCheck')
                     storage = None

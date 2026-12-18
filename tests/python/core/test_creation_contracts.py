@@ -24,6 +24,17 @@ from opendirector.domain.input_rules import input_rules
 
 pytestmark = pytest.mark.cpu
 
+
+def test_audio_asr_service_config_projects_to_the_public_contract():
+    config = {
+        'id': str(uid(21)), 'kind': 'audio', 'url': 'http://127.0.0.1:8000/v1',
+        'modelId': 'asr', 'connectionType': 'self_hosted',
+        'protocol': 'vllm_omni_asr', 'authMode': 'none',
+    }
+    public = ModelConfigPublic.from_service(config, input_rules(config))
+    assert public.protocol == 'vllm_omni_asr'
+    assert public.inputRules.profile == 'vllm-omni-asr'
+
 ROOT = Path(__file__).resolve().parents[3]
 PROJECT = UUID(int=1)
 

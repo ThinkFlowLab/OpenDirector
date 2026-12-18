@@ -439,7 +439,8 @@ export function presetProtocol(
 
 export function providerPresetFor(model: ModelConfig): string {
   const saved = PROVIDER_PRESETS.find((preset) => preset.id === model.presetId);
-  if (saved && saved.kinds.includes(model.kind)) return saved.id;
+  if (saved && saved.kinds.includes(model.kind) && presetStages(saved, model.kind).length > 0)
+    return saved.id;
   const url = model.url.replace(/\/+$/, "");
   const candidates = PROVIDER_PRESETS.filter(
     (preset) =>

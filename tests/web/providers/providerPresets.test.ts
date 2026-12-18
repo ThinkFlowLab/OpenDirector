@@ -695,6 +695,24 @@ test("a connection saved from the local service reopens on it at every stage", (
   assert.equal(providerPresetFor(foreign), "custom");
 });
 
+test("a saved preset identity outside the local service still follows the saved URL", () => {
+  const zhipu = PROVIDER_PRESETS.find((item) => item.id === "zhipu")!;
+  const model: ModelConfig = {
+    ...zhipu, id: "saved-zhipu-url", kind: "audio", protocol: "openai",
+    modelId: "glm-tts", presetId: "zhipu", url: "https://other.test/v1",
+    inputRules: { profile: "zhipu-speech", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+  };
+  assert.equal(providerPresetFor(model), "custom");
+  assert.equal(providerPresetFor({ ...model, url: zhipu.url }), "zhipu");
+  const local: ModelConfig = {
+    ...PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!,
+    id: "saved-local-url", kind: "image", protocol: "openai",
+    presetId: LOCAL_OMNI_PRESET_ID, modelId: "m", url: "http://192.168.1.5:8000/v1",
+    inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+  };
+  assert.equal(providerPresetFor(local), LOCAL_OMNI_PRESET_ID);
+});
+
 test("the local service stays selectable for the music first-run capability", () => {
   const options = providerOptions("audio", (protocol) => protocol === "vllm_omni_music");
   assert.ok(options.some((option) => option.id === LOCAL_OMNI_PRESET_ID));
