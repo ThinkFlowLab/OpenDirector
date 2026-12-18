@@ -155,7 +155,6 @@ export function isScoreModel(model: Pick<ModelConfig, "kind" | "protocol">) {
   return model.protocol === "vllm_omni_score";
 }
 
-/** Speech recognition configurations serve audio transcription only. */
 export function isSpeechRecognitionModel(model: Pick<ModelConfig, "protocol">) {
   return model.protocol === "vllm_omni_asr";
 }
