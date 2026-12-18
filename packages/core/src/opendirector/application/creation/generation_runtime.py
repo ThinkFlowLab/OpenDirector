@@ -120,6 +120,8 @@ class GenerationRuntime(ABC):
         details = task.get('errorDetails') or {}
         if details.get('providerStatus') in {'failed', 'cancelled', 'expired'}:
             return 'retry'  # The original remote task is confirmed terminal.
+        if task.get('protocol') == 'imagineart' and metadata and metadata.get('url'):
+            return 'download'
         if task.get('externalTaskId') and (task['kind'] == 'video' or task.get('protocol') in {'comfyui', 'imagineart'}):
             return 'remote'
         if metadata and metadata.get('url'):
@@ -154,8 +156,12 @@ class GenerationRuntime(ABC):
                 if pending.suffix in {'mp4', 'mov', 'webm'} or artifact else None)
         with download_target(self.downloads, sink):
             if not artifact and hasattr(self.provider, 'resume_cached_result'):
-                return await self.provider.resume_cached_result(config, pending.suffix, pending.url, cache)
-            return await self.provider.resume_result(config, pending.suffix, pending.url)
+                result = await self.provider.resume_cached_result(config, pending.suffix, pending.url, cache)
+            else:
+                result = await self.provider.resume_result(config, pending.suffix, pending.url)
+            if not artifact and result[0] != pending.suffix:
+                await asyncio.to_thread(cache.locator, result[0], pending.url)
+            return result
 
     async def _resume_artifacts(self, config, task, cache, primary):
         if not hasattr(self.provider, 'resume_artifacts'):

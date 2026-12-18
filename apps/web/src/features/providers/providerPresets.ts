@@ -91,8 +91,6 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     modelsByKind: { video: ["sand/magi-2", "kling-video/v4.5-preview"] },
   },
   {
-    // One key covers both kinds: ImagineArt 2.0 images and Seedance 2.5
-    // video, so the same connection can be reused across the two pages.
     id: "imagineart",
     logoOrganization: "ImagineArt",
     name: "ImagineArt",

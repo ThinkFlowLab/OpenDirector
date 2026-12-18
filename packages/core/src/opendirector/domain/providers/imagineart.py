@@ -1,11 +1,4 @@
-"""ImagineArt image and video models behind one API key.
-
-The public catalog (GET https://api.imagine.art/v1/models) declares
-``imagineart-2.0`` / ``imagineart-2.0-edit`` for images and three
-Seedance 2.5 wire models for video: text, first/last frames and
-reference media are separate model IDs there, so the mode picks the ID.
-Only catalog fields may be sent; anything else is rejected upstream.
-"""
+"""ImagineArt image and video models behind one API key."""
 from ..projects import ProjectError
 
 
@@ -55,7 +48,6 @@ def validate_outputs(capabilities):
 
 
 def parameters(config, intent, mode, has_media):
-    """Frozen video parameters; the wire model follows the mode."""
     validate_model({**config, 'kind': 'video'})
     declared = config.get('videoCapabilities') or capabilities()
     validate_outputs(declared)
@@ -85,13 +77,10 @@ def parameters(config, intent, mode, has_media):
     if mode != 'first_frame':
         raise ProjectError('Seedance 2.5 支持文生视频、首尾帧和素材参考模式。', 422,
                            code='imagineart_mode')
-    # Text and frame requests have no audio switch in the catalog; they
-    # always carry generated audio, so an explicit off cannot be honored.
     if audio is not True:
         raise ProjectError('Seedance 2.5 仅在素材参考模式支持关闭生成音频。', 422,
                            code='imagineart_parameters')
     if has_media:
-        # The frames model fixes the ratio to the first frame.
         return {'model': VIDEO_FRAMES_MODEL, 'duration': int(seconds), 'resolution': resolution}
     ratio = intent.get('aspectRatio') or '16:9'
     if ratio not in VIDEO_RATIOS:
@@ -101,10 +90,7 @@ def parameters(config, intent, mode, has_media):
 
 
 def image_parameters(config, intent, has_images):
-    """Frozen image parameters; references switch to the edit model."""
     validate_model({**config, 'kind': 'image'})
-    # size records the published 2K output tier for the job execution;
-    # the wire request itself only carries the ratio.
     result = {'model': IMAGE_EDIT_MODEL if has_images else IMAGE_MODEL, 'size': '2K'}
     ratio = intent.get('aspectRatio')
     if ratio is None:

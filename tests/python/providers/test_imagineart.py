@@ -6,7 +6,9 @@ like the public catalog and generation envelope.
 import hashlib
 from io import BytesIO
 import json
+import shutil
 import socket
+import subprocess
 from uuid import uuid4
 
 import httpx
@@ -83,12 +85,28 @@ class Media:
         return self.items[identity]
 
 
-class Cloud:
-    """ImagineArt double: uploads, submit, poll and signed downloads."""
+def image_bytes(format='PNG'):
+    stream = BytesIO()
+    Image.new('RGB', (64, 64), 'red').save(stream, format)
+    return stream.getvalue()
 
-    def __init__(self, *, status='completed'):
+
+def video_bytes():
+    if not shutil.which('ffmpeg'):
+        return b'fixture-video'
+    return subprocess.run(
+        ['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x64:d=0.2',
+         '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-f', 'mp4', 'pipe:1'],
+        capture_output=True, check=True).stdout
+
+
+class Cloud:
+    def __init__(self, *, status='completed', image_format='PNG', image_url=None):
         self.requests, self.uploads, self.status = [], 0, status
         self.polls = 0
+        self.image_result = image_bytes(image_format)
+        self.video_result = video_bytes()
+        self.image_url = image_url or 'https://cdn.example.test/result.png?signature=private'
 
     def __call__(self, request):
         self.requests.append(request)
@@ -97,7 +115,7 @@ class Cloud:
             assert 'authorization' not in request.headers
             if request.method == 'PUT':
                 return httpx.Response(200)
-            return httpx.Response(200, content=b'result-bytes')
+            return httpx.Response(200, content=self.video_result if request.url.path.endswith('.mp4') else self.image_result)
         assert host == 'api.imagine.art'
         assert request.headers['authorization'] == 'Bearer synthetic-key'
         path = request.url.path
@@ -122,7 +140,7 @@ class Cloud:
                 'id': 'gen-1', 'status': 'processing'}})
         return httpx.Response(200, json={'status': 'success', 'data': {
             'id': 'gen-1', 'status': 'completed',
-            'images': [{'url': 'https://cdn.example.test/result.png?signature=private'}],
+            'images': [{'url': self.image_url}],
             'videos': [{'url': 'https://cdn.example.test/result.mp4?signature=private'}]}})
 
     def submitted(self):
@@ -208,7 +226,7 @@ async def test_image_edit_uploads_references_and_sends_only_catalog_fields():
     first, second = media.add(), media.add()
     job = task('image', referenceIds=[first, second])
     suffix, data = await adapter(media, cloud).generate(config('image'), job, submitted)
-    assert (suffix, data) == ('png', b'result-bytes')
+    assert (suffix, data) == ('png', cloud.image_result)
     assert cloud.uploads == 2
     assert cloud.submitted() == [{'model': 'imagineart-2.0-edit', 'input': {
         'prompt': 'A lighthouse at dawn', 'aspect_ratio': 'auto',
@@ -224,7 +242,7 @@ async def test_video_frames_and_references_send_exact_inputs():
                referenceRoles=[{'assetId': first, 'role': 'first_frame'},
                                {'assetId': last, 'role': 'last_frame'}])
     suffix, data = await adapter(media, cloud).generate(config(), job, submitted)
-    assert (suffix, data) == ('mp4', b'result-bytes')
+    assert (suffix, data) == ('mp4', cloud.video_result)
     assert cloud.submitted() == [{'model': 'seedance-2.5-frames', 'input': {
         'prompt': 'A lighthouse at dawn', 'resolution': '720P', 'duration': 5,
         'image_url': 'https://asset.imagine.art/processed/asset-1',
@@ -269,7 +287,7 @@ async def test_known_generation_recovers_by_polling_without_resubmitting():
     media, cloud = Media(), Cloud()
     job = task(externalTaskId='gen-1')
     suffix, data = await adapter(media, cloud).generate(config(), job, submitted)
-    assert (suffix, data) == ('mp4', b'result-bytes')
+    assert (suffix, data) == ('mp4', cloud.video_result)
     assert cloud.submitted() == []
 
 
@@ -286,3 +304,36 @@ async def test_cancel_is_honest_about_the_missing_endpoint():
     with pytest.raises(ProjectError) as failure:
         await adapter(Media(), Cloud()).cancel(config(), 'gen-1')
     assert failure.value.code == 'imagineart_cancel'
+
+
+@pytest.mark.anyio
+async def test_extensionless_signed_url_takes_format_from_result_bytes():
+    url = 'https://cdn.example.test/result?signature=private'
+    media, cloud = Media(), Cloud(image_format='JPEG', image_url=url)
+    locators = []
+
+    async def result_ready(suffix, locator):
+        locators.append((suffix, locator))
+
+    suffix, data = await adapter(media, cloud).generate(
+        config('image'), task('image'), submitted, result_ready=result_ready)
+    assert (suffix, data) == ('jpg', cloud.image_result)
+    assert locators == [('png', url), ('jpg', url)]
+
+
+@pytest.mark.anyio
+async def test_saved_result_recovers_without_the_old_connection_key():
+    url = 'https://cdn.example.test/result?signature=private'
+    cloud = Cloud(image_format='WEBP', image_url=url)
+    suffix, data = await adapter(Media(), cloud).resume_result(
+        {**config('image'), 'apiKey': ''}, 'png', url)
+    assert (suffix, data) == ('webp', cloud.image_result)
+
+
+@pytest.mark.anyio
+async def test_unrecognized_image_bytes_are_not_recorded_as_png():
+    cloud = Cloud()
+    cloud.image_result = b'not-an-image'
+    with pytest.raises(GenerationError):
+        await adapter(Media(), cloud).resume_result(
+            config('image'), 'png', 'https://cdn.example.test/result?signature=private')

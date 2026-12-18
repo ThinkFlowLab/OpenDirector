@@ -1,11 +1,4 @@
-"""ImagineArt image and video generations through one asynchronous API.
-
-Both modalities submit, then poll ``GET /generations/{id}/status``.
-Reference media are local assets while the API only accepts public HTTPS
-URLs, so each reference is parked in ImagineArt asset storage first and
-the processed URL is what gets sent. Output URLs are signed and expire,
-so results are downloaded into the project right away.
-"""
+"""ImagineArt image and video generations through one asynchronous API."""
 import asyncio
 from io import BytesIO
 import json
@@ -193,7 +186,6 @@ class ImagineArtGeneration(VolcengineGeneration):
         pinned, host_headers, extensions = await public_target(
             upload_url, schemes=('https',), unsafe=lambda: protocol_failure('prepare'),
             unresolved=lambda: transport_failure('prepare'))
-        # The signed URL is its own credential; the API key stays on the API host.
         headers = {**host_headers, 'Content-Type': item['mimeType']}
         extensions['model_secrets'] = _credentials(config)
         async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport, trust_env=False,
@@ -206,7 +198,6 @@ class ImagineArtGeneration(VolcengineGeneration):
                 value = await self._json(client, config, 'GET',
                                          f'{BASE}/assets/files/{quote(identity, safe="")}/status', 'prepare')
             except Exception as failure:
-                # A still-processing asset can briefly answer 500.
                 if getattr(getattr(failure, 'details', None), 'httpStatus', None) != 500:
                     raise
                 value = {}
@@ -253,13 +244,16 @@ class ImagineArtGeneration(VolcengineGeneration):
                     if status == 'completed':
                         outputs = value.get('videos' if task['kind'] == 'video' else 'images')
                         url = _https_url(outputs[0]['url'], 'download')
-                        suffix = 'mp4' if task['kind'] == 'video' else _image_suffix(url)
+                        suffix = 'mp4' if task['kind'] == 'video' else 'png'
                         if result_ready:
                             pending = await result_ready(suffix, url)
                             if isinstance(pending, PendingDownload):
                                 return suffix, pending
                         stage = 'download'
-                        return await self.resume_result(config, suffix, url)
+                        suffix, data = await self.resume_result(config, suffix, url)
+                        if result_ready:
+                            await result_ready(suffix, url)
+                        return suffix, data
                     if status == 'failed':
                         raise provider_failure({'status': 'failed', 'error': value.get('error')},
                                                stage=stage, http_status=200, secrets=_credentials(config))
@@ -276,10 +270,17 @@ class ImagineArtGeneration(VolcengineGeneration):
     async def resume_result(self, config, suffix, url):
         try:
             _https_url(url, 'download')
+            secrets = ((config or {}).get('apiKey') or '',)
             async with download_client(pinned=True, event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
                     trust_env=trust_environment(url, config=config),
                     timeout=httpx.Timeout(240, connect=15)) as client:
-                return suffix, await self._download(client, url, secrets=_credentials(config), public_only=True)
+                data = await self._download(client, url, secrets=secrets, public_only=True)
+            if suffix in {'png', 'jpg', 'jpeg', 'webp', 'gif'}:
+                suffix = {'image/png': 'png', 'image/jpeg': 'jpg',
+                          'image/webp': 'webp', 'image/gif': 'gif'}.get(image_type(data))
+                if not suffix:
+                    raise protocol_failure('download')
+            return suffix, data
         except httpx.TimeoutException:
             raise transport_failure('download', timeout=True) from None
         except httpx.HTTPError:
@@ -288,11 +289,6 @@ class ImagineArtGeneration(VolcengineGeneration):
             raise protocol_failure('download') from None
 
     async def cancel(self, config, external_id, *, recovery_cache=None):
-        # The API has no cancel endpoint; stopping locally does not stop billing.
         raise ProjectError('ImagineArt 接口不支持取消已提交的生成，任务可能继续运行并计费。', 422,
                            code='imagineart_cancel')
 
-
-def _image_suffix(url):
-    extension = urlsplit(url).path.rsplit('.', 1)[-1].lower()
-    return {'jpg': 'jpg', 'jpeg': 'jpg', 'webp': 'webp', 'gif': 'gif'}.get(extension, 'png')

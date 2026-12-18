@@ -40,7 +40,6 @@ async def read_service_models(config, transport=None):
         return [{'id': higgsfield.MODEL, 'videoCapabilities': higgsfield.magi2_capabilities()},
                 {'id': higgsfield.KLING, 'videoCapabilities': higgsfield.kling_capabilities()}]
     if config.get('protocol') == imagineart.PROTOCOL:
-        # Built-in declarations; listing models does not verify the key.
         if config.get('kind') == 'image':
             return [{'id': imagineart.IMAGE_MODEL}]
         return [{'id': imagineart.VIDEO_MODEL, 'videoCapabilities': imagineart.capabilities()}]
