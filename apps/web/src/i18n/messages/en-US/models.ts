@@ -232,6 +232,8 @@ export const models = {
     "3D body models reconstruct people's poses and positions for video blockout; they do not generate video.",
   "models.service.scoreNote":
     "Transcription models convert reference music into a score for YuE2 reference generation; they do not generate audio themselves.",
+  "models.service.asrNote":
+    "Speech recognition models are used by audio transcription tools; they do not generate audio themselves.",
   "models.service.videoAdapter": "Video adapter",
   "models.service.adapterAuto":
     "Auto-detect known models; use the generic first-frame API for others",
@@ -300,6 +302,7 @@ export const models = {
   "models.protocolOption.music":
     "vLLM-Omni music generation (MiniMax Music 3, YuE2)",
   "models.protocolOption.score": "vLLM-Omni transcription API (SheetSage2)",
+  "models.protocolOption.asr": "vLLM-Omni speech recognition API",
   "models.protocolOption.happywanVideo": "Alibaba Cloud Model Studio video API",
   "models.service.bailianBaseUrl": "Base URL",
   "models.service.bailianGetConnection": "Get the Model Studio Base URL and API key ({region})",

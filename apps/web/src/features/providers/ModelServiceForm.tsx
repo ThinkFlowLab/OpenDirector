@@ -183,6 +183,7 @@ export function ModelServiceForm({
   const segmentation = value.protocol === "vllm_omni_segmentation";
   const depth = value.protocol === "vllm_omni_depth";
   const score = value.protocol === "vllm_omni_score";
+  const asr = value.protocol === "vllm_omni_asr";
   const bodies = value.protocol === "vllm_omni_bodies";
   const preset = PROVIDER_PRESETS.find((item) => item.id === presetId);
   const mediaPresetModels = kind === "agent" ? undefined : preset?.modelsByKind?.[kind];
@@ -323,7 +324,7 @@ export function ModelServiceForm({
   const preferredProtocol = (preset: ProviderPreset | undefined) =>
     presetStages(preset, kind).find((stage) => stageAllowed(stage.protocol))?.protocol ??
     presetProtocol(preset, kind) ??
-    PROTOCOLS[kind][0][0];
+    initialProtocol;
   const chooseProvider = (id: string) => {
     const preset = PROVIDER_PRESETS.find((item) => item.id === id);
     setPresetId(id);
@@ -355,6 +356,8 @@ export function ModelServiceForm({
     });
   };
   const reuseConnection = (model: ModelConfig) => {
+    const reusedPresetId = providerPresetFor(model);
+    setPresetId(reusedPresetId);
     setConnection(model);
     resetConnection({
       kind,
@@ -366,7 +369,7 @@ export function ModelServiceForm({
       videoAdapter: model.videoAdapter,
       videoCapabilities: model.videoCapabilities,
       protocol: model.protocol ?? initialProtocol,
-      presetId: model.presetId ?? null,
+      presetId: reusedPresetId === "custom" ? null : reusedPresetId,
       authMode: model.authMode ?? "bearer",
       proxyMode: model.proxyMode ?? "system",
       apiKey: "",
@@ -699,6 +702,9 @@ export function ModelServiceForm({
         )}
         {score && (
           <p className="cw-model-note">{t("models.service.scoreNote")}</p>
+        )}
+        {asr && (
+          <p className="cw-model-note">{t("models.service.asrNote")}</p>
         )}
         {bodies && (
           <p className="cw-model-note">{t("models.service.bodiesNote")}</p>

@@ -591,6 +591,7 @@ test("vLLM-Omni is one local service with an endpoint per stage", () => {
     audio: [
       { paths: ["/audio/speech"], protocol: "openai" },
       { paths: ["/audio/speech"], protocol: "vllm_omni_music" },
+      { paths: ["/audio/transcriptions"], protocol: "vllm_omni_asr" },
       { paths: ["/audio/transcriptions"], protocol: "vllm_omni_score" },
     ],
     vision: [
@@ -622,6 +623,7 @@ test("saved self-hosted vLLM-Omni connections resolve to the local service", () 
     ["vllm_omni", "video"],
     ["vllm_omni_music", "audio"],
     ["vllm_omni_score", "audio"],
+    ["vllm_omni_asr", "audio"],
     ["vllm_omni_depth", "video"],
     ["vllm_omni_segmentation", "image"],
     ["vllm_omni_segmentation", "video"],
@@ -708,6 +710,7 @@ test("reopening a saved vLLM-Omni stage keeps its protocol", () => {
     ["video", "vllm_omni_segmentation"],
     ["audio", "vllm_omni_music"],
     ["audio", "vllm_omni_score"],
+    ["audio", "vllm_omni_asr"],
     ["vision", "vllm_omni"],
   ] as const) {
     const model: ModelConfig = {

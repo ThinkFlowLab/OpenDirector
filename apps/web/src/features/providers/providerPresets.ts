@@ -392,6 +392,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       audio: [
         { paths: ["/audio/speech"], protocol: "openai" },
         { paths: ["/audio/speech"], protocol: "vllm_omni_music" },
+        { paths: ["/audio/transcriptions"], protocol: "vllm_omni_asr" },
         { paths: ["/audio/transcriptions"], protocol: "vllm_omni_score" },
       ],
       vision: [
