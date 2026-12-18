@@ -26,6 +26,7 @@ export const models = {
   "models.harness.referenceImageUnsupported": "当前 Codex 模型不支持图片输入，请在 Codex 中选择支持图片的模型。",
   "models.harness.generationFailed": "Harness 未返回可用结果，请检查登录状态和生成能力设置。",
   "models.harness.loginExpired": "登录已失效，请重新登录所选 Harness。",
+  "models.harness.invalidText": "Harness 返回的正文为空、格式无效或超过 1 MiB。请先检查原结果，再决定是否重新生成。",
   "models.harness.invalidImage": "图片损坏或超出导入限制。请先检查原结果，再决定是否重新生成。",
   "models.harness.noImage": "未收到图片，请检查 Harness 的生图工具是否可用。",
   "models.harness.dispatchReverify": "当前任务的 Harness 验证已失效。请在设置中重新验证，再发起生成。",

@@ -149,6 +149,10 @@ export function generationFailureMessage(
     return t("errors.generationFailure.voiceNotFound");
   if (failure.providerCode === "harness_authentication")
     return t("models.harness.loginExpired");
+  if (failure.providerCode === "harness_timeout" || failure.providerCode === "harness_connection_lost")
+    return t("errors.tools.error.submissionUnknown");
+  if (failure.providerCode === "harness_text_invalid")
+    return t("models.harness.invalidText");
   if (failure.providerCode === "harness_image_invalid")
     return t("models.harness.invalidImage");
   if (failure.providerCode === "harness_image_missing")

@@ -394,7 +394,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                 await generate({**source, **environment}, prompt, max_tokens=100)
             except (ProjectError, TimeoutError) as error:
                 if isinstance(error, GenerationError) and error.details.providerCode in {
-                        'harness_authentication', 'harness_quota', 'harness_image_invalid', 'harness_image_missing',
+                        'harness_authentication', 'harness_quota', 'harness_text_invalid', 'harness_image_invalid', 'harness_image_missing',
                         'harness_timeout', 'harness_connection_lost'}:
                     raise ProjectError(error.details.message + error.details.suggestion, 409, code=error.details.providerCode) from error
                 raise ProjectError(error_message, 409, code=error_code) from error

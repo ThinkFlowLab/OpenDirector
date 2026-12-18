@@ -309,6 +309,9 @@ test("generated video save-limit errors distinguish known totals, received bytes
 test("Harness errors identify the failed step in both languages", () => {
   for (const [providerCode, english, chinese] of [
     ["harness_authentication", /sign in/i, /登录/],
+    ["harness_connection_lost", /before submitting again/i, /先核对/],
+    ["harness_timeout", /before submitting again/i, /先核对/],
+    ["harness_text_invalid", /text/i, /正文/],
     ["harness_image_invalid", /damaged/i, /损坏/],
     ["harness_image_missing", /image tool/i, /生图工具/],
     ["harness_settings_changed", /verification/i, /重新验证/],

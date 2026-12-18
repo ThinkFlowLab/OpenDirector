@@ -137,6 +137,23 @@ test("a missing preview preserves the successful execution and available preview
   assert.equal(refreshed.outputs, ready.outputs);
 });
 
+test("the Chinese canvas notification keeps Harness recovery instructions", () => {
+  const { snapshot, active } = fixture();
+  const model = { ...active.inputSnapshot.model, protocol: "harness_cli" as const };
+  for (const [category, providerCode, expected] of [
+    ["submission_unknown", "harness_connection_lost", /先核对/],
+    ["submission_unknown", "harness_timeout", /先核对/],
+    ["protocol", "harness_text_invalid", /检查原结果/],
+  ] as const) {
+    const job = {
+      ...active, status: "failed" as const, inputSnapshot: { ...active.inputSnapshot, model },
+      errorDetails: { category, providerCode, stage: "submit" as const, message: "生成失败。", suggestion: "" },
+    };
+    const [row] = creationJobs({ ...snapshot, jobs: [job] });
+    assert.match(row!.failure!, expected);
+  }
+});
+
 test("a failed job carries its service reason so the toast can show it", () => {
   const { snapshot, active } = fixture();
   const failure = {

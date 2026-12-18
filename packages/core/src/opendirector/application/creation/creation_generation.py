@@ -189,7 +189,8 @@ class CreationGeneration(GenerationRuntime):
                 suggestion='请在设置中重新验证 Harness，然后发起新的生成。'), 409) from error
         await self._check_harness_cancellation(task)
         result = await gateway().generate_with_harness(
-            {**config, **observed}, prompt, thinking=parameters.get('thinking', 'auto'), max_tokens=parameters.get('max_tokens', 8192))
+            {**config, **observed}, prompt, thinking=parameters.get('thinking', 'auto'),
+            max_tokens=parameters.get('max_tokens', 8192), before_dispatch=lambda: self._check_harness_cancellation(task))
         return (result,)
 
     def get_job(self, project_id, job_id):

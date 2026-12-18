@@ -59,6 +59,9 @@ send(id=91, method='item/commandExecution/requestApproval', params={'threadId': 
 approval = read()
 assert approval['id'] == 91 and approval['error']['code'] == -32601
 Path(trace).write_text(str(reference))
+if scenario == 'truncated':
+    sys.stdout.write('{')
+    sys.exit(1)
 if scenario == 'disconnect':
     sys.exit()
 if scenario == 'slow-image':
@@ -106,12 +109,13 @@ def image_bytes(format_='PNG', size=(4, 3)):
     ('usageLimitExceeded', 'harness_quota'),
     ('missing-tool', 'harness_image_missing'),
     ('malformed', 'harness_image_invalid'),
-    ('invalid-event', 'harness_generation_failed'),
-    ('invalid-item', 'harness_generation_failed'),
+    ('invalid-event', 'harness_connection_lost'),
+    ('invalid-item', 'harness_connection_lost'),
     ('non-image', 'harness_image_invalid'),
     ('broken-pixels', 'harness_image_invalid'),
     ('oversize', 'harness_image_invalid'),
     ('disconnect', 'harness_connection_lost'),
+    ('truncated', 'harness_connection_lost'),
     ('timeout', 'harness_timeout'),
 ])
 def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, failure):
@@ -166,7 +170,7 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
             asyncio.run(harness.generate(CONFIG, parts))
         assert issue.value.details.providerCode == failure
         assert 'private account' not in str(issue.value)
-        if result_source in ('disconnect', 'timeout'):
+        if failure in ('harness_connection_lost', 'harness_timeout'):
             assert issue.value.details.category == 'submission_unknown' and issue.value.details.providerStatus is None
         if result_source in ('unauthorized', 'usageLimitExceeded'):
             assert issue.value.details.category == ('quota' if result_source == 'usageLimitExceeded' else 'authentication')
@@ -203,6 +207,8 @@ def test_saved_image_limits_and_root(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(('engine', 'event', 'category'), [
+    ('codex', {'type': 'turn.started'}, 'submission_unknown'),
+    ('claude', {'type': 'assistant'}, 'submission_unknown'),
     ('claude', {'type': 'assistant', 'error': 'authentication_failed'}, 'authentication'),
     ('codex', {'type': 'turn.failed', 'error': {'codexErrorInfo': 'usageLimitExceeded'}}, 'quota'),
     ('codex', {'type': 'turn.failed', 'error': {'codexErrorInfo': 'unauthorized'}}, 'authentication'),
@@ -216,3 +222,16 @@ def test_text_turn_uses_structured_cli_error_without_leaking_output(tmp_path, mo
         asyncio.run(harness.generate({**CONFIG, 'kind': 'agent', 'url': f'harness://{engine}'}, 'Short script'))
     assert issue.value.details.category == category
     assert 'private CLI output' not in str(issue.value)
+
+
+@pytest.mark.parametrize('text', [pytest.param('\ufeff', id='bom'), '\ufeff  ', 'a\x00b', 42, None,
+                                  pytest.param('剧' * 350000, id='oversized')])
+def test_harness_rejects_unreadable_text_before_adoption(monkeypatch, text):
+    async def response(*args, **kwargs):
+        return text
+
+    monkeypatch.setattr(harness.prompt_rewrite, 'rewrite', response)
+    with pytest.raises(GenerationError) as issue:
+        asyncio.run(harness.generate({**CONFIG, 'kind': 'agent'}, 'Short script'))
+    assert issue.value.details.providerCode == 'harness_text_invalid'
+    assert issue.value.details.providerStatus == 'failed'

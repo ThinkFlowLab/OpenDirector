@@ -1,3 +1,4 @@
+import { getNodeGenerationSettings } from "../../../apps/web/src/features/canvas/generationSettings.ts";
 import { generationDefaults } from "../../../apps/web/src/features/canvas/generationCatalog.ts";
 import { createNode } from "../../../apps/web/src/features/providers/model.ts";
 import { backendBlocker, backendDurations, backendResolutions, serviceAudioSettings, serviceGenerationSettings, serviceVoice } from "../../../apps/web/src/backend/rules.ts";
@@ -248,6 +249,25 @@ test("without a configured model a new node keeps the catalog defaults", () => {
   assert.equal(settings.modelConfigId, undefined);
   assert.equal(settings.aspectRatio, "1:1");
   assert.equal(settings.resolution, "2K");
+});
+
+test("late image capabilities resolve catalog defaults without overriding other draft settings", () => {
+  const model = config("image", "codex-image", {
+    connectionType: "harness", protocol: "harness_cli",
+    inputRules: { ...image.inputRules, imageOutputs: [{ aspectRatio: "auto", size: "auto" }] },
+  });
+  for (const source of [undefined, model.id]) {
+    const settings = newNodeGenerationSettings("image", [], { image: source });
+    const node = createNode("image", undefined, { settings, prompt: "Rainy station" });
+    const resolved = getNodeGenerationSettings(node, [model]);
+    assert.equal(resolved.modelConfigId, model.id);
+    assert.equal(resolved.aspectRatio, "auto");
+    assert.equal(resolved.resolution, "auto");
+    assert.equal(backendBlocker({ ...resolved, prompt: "Rainy station" }, [], [model]), null);
+    assert.equal(settings.resolution, "2K");
+    const manual = createNode("image", undefined, { settings: { ...settings, aspectRatio: "16:9" } });
+    assert.equal(getNodeGenerationSettings(manual, [model]).aspectRatio, "16:9");
+  }
 });
 
 test("new image nodes replace unsupported catalog sizing with adapter defaults", () => {

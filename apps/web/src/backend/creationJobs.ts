@@ -67,6 +67,8 @@ export function creationJobs(
         : undefined;
     const phase = generationPhase(job);
     const videoLimitExceeded = generatedVideoLimitFailure(job.errorDetails) !== null;
+    const harnessAdvice = model.protocol === "harness_cli" &&
+      (job.errorDetails?.category === "submission_unknown" || job.errorDetails?.providerCode === "harness_text_invalid");
     const failureMessage = job.errorDetails
       ? generationFailureMessage(job.errorDetails)
       : undefined;
@@ -99,7 +101,7 @@ export function creationJobs(
         (asset ? { assetId: asset.id, state: "pending" } : undefined),
       outputs: preview ? prior?.outputs : undefined,
       videoLimitExceeded,
-      failure: getActiveLocale() === "zh-CN" && !videoLimitExceeded
+      failure: getActiveLocale() === "zh-CN" && !videoLimitExceeded && !harnessAdvice
         ? job.errorDetails?.message ?? undefined
         : failureMessage,
       message:

@@ -125,7 +125,7 @@ def _claude_result(records):
     return ''.join(parts) if parts and text == parts[-1] else text
 
 
-async def rewrite(runtime, model, thinking, messages):
+async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None):
     args = cli_args(runtime)
     model = await resolve_model(runtime, model)
     rules, user = (message['content'] for message in messages)
@@ -191,6 +191,8 @@ async def rewrite(runtime, model, thinking, messages):
                 'type': 'base64', 'media_type': 'image/jpeg', 'data': part['image_url']['url'].split(',', 1)[1]
             }} for part in parts]
             data = json.dumps({'type': 'user', 'message': {'role': 'user', 'content': content}}, ensure_ascii=False)
+        if before_dispatch is not None:
+            await before_dispatch()
         try:
             process = await asyncio.create_subprocess_exec(*args, cwd=work, env=env,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -201,18 +203,23 @@ async def rewrite(runtime, model, thinking, messages):
         try:
             output, _ = await process.communicate((data + '\n').encode())
             records = []
+            turn_open = False
             for line in output.splitlines():
                 if not line.strip():
                     continue
                 try:
                     event = json.loads(line)
                 except (ValueError, UnicodeError):
-                    if process.returncode == 0:
+                    if process.returncode == 0 and not turn_open:
                         raise
                     continue
                 if not isinstance(event, dict):
                     continue
                 records.append(event)
+                if event.get('type') == 'turn.started' or (runtime == 'claude' and event.get('type') == 'assistant'):
+                    turn_open = True
+                elif event.get('type') in {'turn.failed', 'turn.completed', 'result'}:
+                    turn_open = False
                 if runtime == 'claude' and event.get('error') == 'authentication_failed':
                     native.text_events(runtime, event)
                 if runtime == 'codex' and event.get('type') == 'turn.failed':
@@ -224,6 +231,8 @@ async def rewrite(runtime, model, thinking, messages):
                 if (process.returncode and runtime == 'codex' and event.get('type') == 'error'
                         and 'model is not supported when using Codex with a ChatGPT account' in str(event.get('message'))):
                     raise ProjectError('所选模型不支持当前 Codex 登录账户。', 409, code='prompt_optimization_cli_model')
+            if turn_open:
+                raise ProjectError('生成请求的提交结果不明。', 502, code='harness_connection_lost')
             if process.returncode != 0:
                 raise ProjectError('右侧 Agent 的 CLI 未完成提示词优化，请检查模型和登录。', 502, code='prompt_optimization_cli')
             if video and not (work / 'clip-inspected').is_file():

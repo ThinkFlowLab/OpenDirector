@@ -47,6 +47,7 @@ ENGLISH_BY_CODE = {
     'harness_text_test': 'The Harness returned no usable test text. Check its sign-in and model.',
     'harness_authentication': 'Sign in to the selected Harness again.',
     'harness_quota': 'Check the remaining quota for the Harness account.',
+    'harness_text_invalid': 'The Harness returned empty or invalid text, or more than 1 MiB. Check the original result before retrying.',
     'harness_image_invalid': 'The Harness returned a damaged or oversized image. Check the original result before retrying.',
     'harness_image_missing': 'The Harness returned no image. Check that its image tool is available.',
     'harness_timeout': 'Harness verification timed out. Check the original request before retrying.',

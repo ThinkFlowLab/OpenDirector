@@ -78,10 +78,10 @@ class InfrastructureGateway:
 
         return asyncio.run(generation_environment(runtime))
 
-    async def generate_with_harness(self, config, prompt, *, thinking: str, max_tokens: int):
+    async def generate_with_harness(self, config, prompt, *, thinking: str, max_tokens: int, before_dispatch):
         from opendirector.agent.harness_generation import generate
 
-        return await generate(config, prompt, thinking=thinking, max_tokens=max_tokens)
+        return await generate(config, prompt, thinking=thinking, max_tokens=max_tokens, before_dispatch=before_dispatch)
 
     def results(self, directory, task_id, *, video_limit_mib=None):
         if video_limit_mib is None:

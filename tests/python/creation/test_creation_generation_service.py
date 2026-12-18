@@ -1,5 +1,6 @@
 """Provider doubles exercise the real durable runtime, files and restart path."""
 import asyncio
+import sys
 from base64 import b64decode
 from contextlib import asynccontextmanager
 from io import BytesIO
@@ -115,7 +116,8 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
 
     assert CreationCanvas(store).projection(pid)['capabilities'][str(target.id)].canGenerate
 
-    async def rewrite(source, model, thinking, messages):
+    async def rewrite(source, model, thinking, messages, *, before_dispatch):
+        await before_dispatch()
         assert (source, model) == ('codex', 'fixture-vision')
         assert 'approximately 1 token' in messages[0]['content']
         content = messages[1]['content']
@@ -127,7 +129,8 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
             assert content == 'Generate this content'
         return expected.data.decode()
 
-    async def codex_image(parts, model):
+    async def codex_image(parts, model, *, before_dispatch):
+        await before_dispatch()
         assert model == 'fixture-vision'
         turn_items = harness_generation._image_turn_input(parts, tmp_path)
         assert turn_items[0]['text'] == 'Generate this content'
@@ -293,6 +296,79 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
         await runner.close()
 
 
+async def cancel_from_peer(project, peer):
+    store, pid, session = project
+    job, = store.snapshot(pid).jobs
+    assert job.phase == 'submit'
+    cancel = parse_command(dict(commandId=uuid4(), projectId=pid, type='job.cancel',
+        expectedVersions=[ver('job', job)], payload=dict(jobId=job.id)))
+    assert (await peer.execute(cancel, session=session)).status == 'applied'
+    assert store.snapshot(pid).jobs[0].status == 'cancelled'
+    return job
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('kind', ['text', 'image'])
+async def test_peer_cancel_during_harness_initialization_stops_first_request(project, monkeypatch, tmp_path, kind):
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    configs, submit = verified_harness_request(project, kind=kind)
+    runner = CreationGeneration(store, configs)
+    peer = CreationGeneration(CreationProjects(store.local), configs)
+    script = tmp_path / 'codex.py'
+    script.write_text("""
+import json, sys, time
+from pathlib import Path
+
+def pause():
+    Path(__file__).with_suffix('.ready').touch()
+    for _ in range(500):
+        if Path(__file__).with_suffix('.go').exists():
+            return
+        time.sleep(.02)
+    sys.exit(1)
+
+if '--help' in sys.argv:
+    pause()
+elif sys.argv[1] == 'exec':
+    Path(__file__).with_suffix('.sent').touch()
+else:
+    for line in sys.stdin:
+        request = json.loads(line)
+        if request['method'] == 'initialized':
+            continue
+        if request['method'] == 'turn/start':
+            Path(__file__).with_suffix('.sent').touch()
+            break
+        if request['method'] == 'thread/start':
+            pause()
+        print(json.dumps(dict(id=request['id'], result=dict(thread=dict(id='test')))), flush=True)
+""")
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(script)])
+    try:
+        receipt = await runner.execute(submit, session=session)
+        assert receipt.status == 'accepted'
+        async with asyncio.timeout(8):
+            while not script.with_suffix('.ready').exists():
+                await asyncio.sleep(.02)
+        job = await cancel_from_peer(project, peer)
+        script.with_suffix('.go').touch()
+        final = await runner.wait_for_job(pid, job.id)
+        assert not script.with_suffix('.sent').exists()
+        assert final.status == 'cancelled' and final.cancelRequested and not final.resumeAllowed
+        assert not final.asset and not store.snapshot(pid).results
+    finally:
+        script.with_suffix('.go').touch()
+        await peer.close()
+        await runner.close()
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize('kind,changed', [('text', False), ('image', False), ('image', True)])
 async def test_peer_cancel_during_harness_probe_prevents_dispatch(project, monkeypatch, kind, changed):
@@ -325,12 +401,7 @@ async def test_peer_cancel_during_harness_probe_prevents_dispatch(project, monke
         receipt = await runner.execute(submit, session=session)
         assert receipt.status == 'accepted'
         assert await asyncio.to_thread(probing.wait, 5)
-        job = store.snapshot(pid).jobs[0]
-        assert job.phase == 'submit'
-        cancel = parse_command(dict(commandId=uuid4(), projectId=pid, type='job.cancel',
-            expectedVersions=[ver('job', job)], payload=dict(jobId=job.id)))
-        assert (await peer.execute(cancel, session=session)).status == 'applied'
-        assert store.snapshot(pid).jobs[0].status == 'cancelled'
+        job = await cancel_from_peer(project, peer)
         release.set()
         final = await runner.wait_for_job(pid, job.id)
         assert not sent
@@ -546,7 +617,8 @@ async def test_harness_stages_large_reference_images_within_raw_byte_budget(proj
         return {'harnessModelId': 'fixture-vision', 'inputModalities': ['text', 'image'], 'verificationFingerprint': HARNESS_PROOF}
 
     seen = []
-    async def codex_image(parts, model):
+    async def codex_image(parts, model, *, before_dispatch):
+        await before_dispatch()
         assert model == 'fixture-vision'
         seen.extend(len(b64decode(part['image_url']['url'].partition(',')[2])) for part in parts if part['type'] == 'image_url')
         image = BytesIO()
