@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { LOCAL_OMNI_PRESET_ID, PROVIDER_PRESETS, matchingConnections, presetIdentityForReuse, presetProtocol, providerLabel, providerOptions, providerPresetFor } from "../../../apps/web/src/features/providers/providerPresets.ts";
 import { klingResolution, type ModelConfig } from "../../../apps/web/src/backend/rules.ts";
-import { bailianWorkspace, bailianWorkspaceUrl } from "../../../apps/web/src/features/canvas/bailianWorkspace.ts";
+import { bailianWorkspace } from "../../../apps/web/src/features/canvas/bailianWorkspace.ts";
 import { firstRunModelKind } from "../../../apps/web/src/features/providers/firstRunModels.ts";
 import { modelDescription } from "../../../apps/web/src/features/providers/modelDescriptions.ts";
 import { getActiveLocale, setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
