@@ -465,6 +465,68 @@ def test_switching_back_to_provider_api_removes_the_self_hosted_budget(tmp_path)
     assert sent == [32768, 8192]
 
 
+def test_switching_one_row_of_a_service_back_to_provider_api_clears_every_row(tmp_path):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    configs = ModelConfigs(tmp_path)
+    rows = configs.save_many('agent', 'http://localhost:8000/v1', ['reasoning-model', 'second-model'], '', None,
+                             connection_type='self_hosted', protocol='openai', auth_mode='none',
+                             proxy_mode='direct', self_hosted_opt_in=True)
+    assert [row['selfHostedOptIn'] for row in rows] == [True, True]
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)['max_tokens'])
+        return httpx.Response(200, json={'text': 'ok'})
+
+    async def ask(config):
+        gateway = ModelGateway(config, 'auto', 'local-token', 'project', 'turn', httpx.MockTransport(handler))
+        wait = gateway._wait_seconds()
+        server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
+        try:
+            url = f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions'
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                response = await client.post(url, headers={'Authorization': 'Bearer local-token'},
+                                             json={'messages': [{'role': 'user', 'content': 'hello'}]})
+                assert response.status_code == 200
+        finally:
+            server.close()
+            await server.wait_closed()
+            await asyncio.gather(*list(gateway.active))
+        return wait
+
+    def stored_rows():
+        return [(row['connectionType'], row.get('selfHostedOptIn')) for row in ModelConfigs(tmp_path).list()]
+
+    def stored_file_holds_marker():
+        return 'selfHostedOptIn' in (tmp_path / '.opendirector' / 'models.json').read_text(encoding='utf-8')
+
+    assert asyncio.run(ask(configs.resolve(rows[0]['id'], 'agent'))) == 720
+
+    switched = configs.save('agent', 'http://localhost:8000/v1', 'reasoning-model', '', rows[0]['id'],
+                            connection_type='api', auth_mode='none')
+    assert switched['connectionType'] == 'api' and 'selfHostedOptIn' not in switched
+    assert stored_rows() == [('api', None), ('api', None)]
+    assert not stored_file_holds_marker()
+    assert asyncio.run(ask(ModelConfigs(tmp_path).resolve(rows[1]['id'], 'agent'))) == 180
+
+    chosen = configs.save_many('agent', 'http://localhost:8000/v1', ['reasoning-model', 'second-model'], '',
+                               rows[0]['id'], connection_type='self_hosted', protocol='openai',
+                               auth_mode='none', proxy_mode='direct', self_hosted_opt_in=True)
+    assert [row['selfHostedOptIn'] for row in chosen] == [True, True]
+    assert stored_rows() == [('self_hosted', True), ('self_hosted', True)]
+    assert stored_file_holds_marker()
+
+    batch = configs.save_many('agent', 'http://localhost:8000/v1', ['reasoning-model', 'second-model'], '',
+                              rows[0]['id'], connection_type='api', protocol='openai', auth_mode='none',
+                              proxy_mode='direct')
+    assert [row['connectionType'] for row in batch] == ['api', 'api']
+    assert stored_rows() == [('api', None), ('api', None)]
+    assert not stored_file_holds_marker()
+    assert asyncio.run(ask(ModelConfigs(tmp_path).resolve(rows[1]['id'], 'agent'))) == 180
+    assert sent == [32768, 8192, 8192]
+
+
 def test_legacy_self_hosted_record_keeps_the_admitted_budget_until_the_choice_is_saved(tmp_path):
     from opendirector.infrastructure.model_configs import ModelConfigs
 
