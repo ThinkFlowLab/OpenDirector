@@ -556,7 +556,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     let item = snapshot.canvasItems.find((candidate) => candidate.id === id);
     if (!item) return "missing";
     if (!visibleItems(snapshot).has(item.id)) return "hidden";
-    if (!(await showCanvasSurface())) return "visible";
+    if (!(await showCanvasSurface()))
+      throw new Error(t("assistant.reply.canvasLink.unavailable"));
     if (!isCurrent()) return "visible";
     await client.refresh();
     if (!isCurrent()) return "visible";
@@ -570,13 +571,14 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     let current = historyRef.current.present;
     const clean =
       current.id === doc.id &&
-      client.snapshot.eventCursor === snapshot.eventCursor &&
+      client.snapshot === snapshot &&
       JSON.stringify([current.nodes, current.edges]) ===
         JSON.stringify([projection.baseline.nodes, projection.baseline.edges]);
     if (!clean) {
       const pending = current;
       invalidateScheduledAutosave();
-      if (!(await persist(pending))) return "visible";
+      if (!(await persist(pending)))
+        throw new Error(t("assistant.reply.canvasLink.unavailable"));
       if (!isCurrent() || historyRef.current.present !== pending) return "visible";
       await client.refresh();
       if (!isCurrent()) return "visible";
@@ -585,9 +587,9 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       if (!item) return "missing";
       if (!visibleItems(snapshot).has(item.id)) return "hidden";
       next = await projection.read(snapshot);
-      if (!isCurrent()) return "visible";
+      if (!isCurrent() || client.snapshot !== snapshot) return "visible";
       current = historyRef.current.present;
-      if (current.id !== doc.id) return "visible";
+      if (current.id !== doc.id || current !== pending) return "visible";
     }
     projection.baseline = next;
     projection.basis = snapshot;
@@ -3176,10 +3178,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             return state;
           }}
           onFocusLiveCanvasNode={(id, isCurrent) =>
-            focusLiveCanvasNode(id, isCurrent).catch((error) => {
-              if (isCurrent()) notify(errorMessage(error));
-              return "visible" as const;
-            })
+            focusLiveCanvasNode(id, isCurrent)
           }
           onRevealCanvasNode={(id) => revealCanvasItem(id)}
           onMaterializeCanvasAsset={(assetId) => {
