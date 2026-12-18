@@ -73,11 +73,11 @@ flowchart LR
 
 ## Publish the Docker image and Compose file
 
-- Pushing an application tag also builds the Linux amd64 image once, runs the existing Docker smoke check on that image, and packages the tested image, recovery receipt and Compose template as a reusable workflow artifact. Pull requests only build and smoke with read-only permissions; only the official publish job can write to GHCR.
-- The D1.2 release path consumes the pull-only root `docker-compose.yml` template introduced by D1.1 (#1022). Until #1022 is merged, the repository keeps the source-build `compose.yaml`, and the Docker publish step fails clearly because the release template is missing; D1.2 does not maintain a second template.
+- Pushing an official application tag also builds the Linux amd64 image once, runs the existing Docker smoke check on that image, and packages the tested image, recovery receipt and Compose template as a reusable workflow artifact. Pull requests only build and smoke with read-only permissions; only the official publish job can write to GHCR. A blank-`source-run-id` dispatch remains installer-only and skips the Docker build and publish jobs.
+- The D1.2 release path consumes the pull-only root `docker-compose.yml` template introduced by D1.1 (#1022). The template must be present, pull-only and renderable before any GHCR push; until #1022 is merged the repository keeps the source-build `compose.yaml`, and tag packaging fails clearly with the #1022 dependency instead of publishing an immutable tag. D1.2 does not maintain a second template.
 - Version tags are immutable. Before pushing, the workflow queries GHCR: a missing tag is pushed, an existing tag with the same image content is reused, and an existing tag with different content fails without overwriting it. A retry or backfill reuses the original tag-push build/smoke artifact and receipt instead of rebuilding. Rerun failed jobs in the original run, or dispatch OpenDirector release from `main` with the existing tag and the original tag-push run ID in `source-run-id`. Legacy source runs without the Docker build job skip only the Docker path, so installer, wheel and TestPyPI recovery still work.
-- The release attaches `docker-compose.yml` pinned to `ghcr.io/thinkflowlab/opendirector:vX.Y.Z@sha256:<digest>` and its `.sha256` file, and updates the release notes idempotently with the image address, version, digest and `docker compose up -d`. Retry and backfill skip assets with matching digests, fail conflicts before writing, and never use `--clobber`.
-- The version image is pushed while the GitHub Release is still a draft. Only publishing a non-draft, non-prerelease strict `vX.Y.Z` Release advances the GHCR `latest` tag, and only when that version is not older than the highest published stable SemVer release. Drafts, prereleases, older backfills, failed retries and same-digest reruns never move `latest`; rerunning the release-published job is idempotent.
+- Normal tag attachment remains draft-only and fails if a release was already published. Explicit source-run recovery/backfill may update a published release, but still skips assets with matching digests, fails conflicts before writing, and never uses `--clobber`. The release attaches `docker-compose.yml` pinned to `ghcr.io/thinkflowlab/opendirector:vX.Y.Z@sha256:<digest>` and its `.sha256` file, and updates the release notes idempotently with the image address, version, digest and `docker compose up -d`.
+- The version image is pushed while the GitHub Release is still a draft. Only publishing a non-draft, non-prerelease strict `vX.Y.Z` Release advances the GHCR `latest` tag, and only when that version is not older than the highest published stable SemVer release. Before updating `latest`, the workflow verifies the release's pinned Compose asset, checksum and Docker notes against the GHCR version-tag digest. Promotion jobs share one global `ghcr-latest` concurrency lock and recheck the highest stable release before writing. Drafts, prereleases, older backfills, failed retries and same-digest reruns never move `latest`; rerunning the release-published job is idempotent.
 
 ### Administrator setup for the Docker release
 
@@ -91,15 +91,15 @@ docker pull ghcr.io/thinkflowlab/opendirector:vX.Y.Z@sha256:<digest>
 docker compose up -d --wait
 ```
 
-Repository tests cover digest preflight, the latest guard, Compose rendering and checksums, recovery receipts, and release asset and notes handling with fixtures and fakes. They do not run a live GHCR push, an anonymous clean-host pull or a real tag release drill; verify those with the administrator prerequisites above on an actual release.
+Repository tests cover draft-release lookup, dispatch and recovery conditions, digest preflight, template validation before push, token refresh after a 401, the latest guard and release-asset consistency, global promotion serialization, Compose rendering and checksums, recovery receipts, and release asset and notes handling with fixtures and fakes. They do not run a live GHCR push, an anonymous clean-host pull or a real tag release drill; verify those with the administrator prerequisites above on an actual release.
 
 ### 发布 Docker 镜像与 Compose 文件
 
-- 推送应用标签时还会构建一次 Linux amd64 镜像，在该镜像上执行现有 Docker 冒烟检查，并将已测试镜像、恢复回执和 Compose 模板打包为可复用工作流产物。PR 只以只读权限构建和冒烟；只有官方发布作业拥有写入 GHCR 的权限。
-- D1.2 发布路径使用 D1.1（#1022）引入的根目录只拉取 `docker-compose.yml` 模板。在 #1022 合入前，仓库仍保留用于源码构建的 `compose.yaml`，Docker 发布步骤会因缺少发布模板而明确失败；D1.2 不维护第二份模板。
+- 推送官方应用标签时还会构建一次 Linux amd64 镜像，在该镜像上执行现有 Docker 冒烟检查，并将已测试镜像、恢复回执和 Compose 模板打包为可复用工作流产物。PR 只以只读权限构建和冒烟；只有官方发布作业拥有写入 GHCR 的权限。`source-run-id` 留空的手动运行仍是仅补安装包，会跳过 Docker 构建和发布作业。
+- D1.2 发布路径使用 D1.1（#1022）引入的根目录只拉取 `docker-compose.yml` 模板。任何 GHCR 推送前都要求模板存在、只拉取且可渲染；在 #1022 合入前，仓库仍保留用于源码构建的 `compose.yaml`，标签打包会因缺少发布模板及 #1022 依赖而明确失败，不会发布不可变版本标签。D1.2 不维护第二份模板。
 - 版本标签不可覆盖。推送前工作流先查询 GHCR：标签不存在才推送；已存在且镜像内容一致则复用；已存在但内容不同则直接失败，不覆盖原标签。重试或补发复用原标签推送构建和冒烟产物及回执，不重新构建。可重跑原运行中的失败作业，或从 `main` 手动运行 OpenDirector release，填写现有标签及原标签推送运行 ID 到 `source-run-id`。没有 Docker 构建作业的旧源运行只跳过 Docker 路径，安装包、wheel 和 TestPyPI 恢复仍可使用。
-- Release 附件包含固定指向 `ghcr.io/thinkflowlab/opendirector:vX.Y.Z@sha256:<digest>` 的 `docker-compose.yml` 及其 `.sha256`，并幂等更新 Release 说明，列出镜像地址、版本、摘要和 `docker compose up -d`。重试和补发会跳过摘要一致的附件，在写入前拒绝冲突，且不使用 `--clobber`。
-- 版本镜像在 GitHub Release 仍为草稿时推送。只有公开发布非草稿、非 prerelease 的严格 `vX.Y.Z` Release，且版本不旧于已发布稳定版中的最高 SemVer 时，才推进 GHCR 的 `latest` 标签。草稿、预发布、旧版补发、失败重试和同摘要重跑都不会移动 `latest`；重跑 release published 作业是幂等的。
+- 普通标签附件仍只允许写入草稿 Release，已发布 Release 会失败。显式 source-run 恢复/补发可更新已发布 Release，但仍跳过摘要一致的附件、在写入前拒绝冲突且不使用 `--clobber`。Release 附件包含固定指向 `ghcr.io/thinkflowlab/opendirector:vX.Y.Z@sha256:<digest>` 的 `docker-compose.yml` 及其 `.sha256`，并幂等更新 Release 说明，列出镜像地址、版本、摘要和 `docker compose up -d`。
+- 版本镜像在 GitHub Release 仍为草稿时推送。只有公开发布非草稿、非 prerelease 的严格 `vX.Y.Z` Release，且版本不旧于已发布稳定版中的最高 SemVer 时，才推进 GHCR 的 `latest` 标签。更新 `latest` 前会核对 Release 中固定的 Compose 附件、校验和与 Docker 说明均匹配 GHCR 版本标签摘要。所有推进任务共用全局 `ghcr-latest` 并发锁，并在写入前重新核对最高稳定版。草稿、预发布、旧版补发、失败重试和同摘要重跑都不会移动 `latest`；重跑 release published 作业是幂等的。
 
 #### Docker 发布的管理员前置设置
 
@@ -113,7 +113,7 @@ docker pull ghcr.io/thinkflowlab/opendirector:vX.Y.Z@sha256:<digest>
 docker compose up -d --wait
 ```
 
-仓库测试使用 fixture 和替身覆盖摘要预检、latest 守卫、Compose 渲染与校验和、恢复回执以及 Release 附件与说明处理。测试未执行真实 GHCR 推送、干净主机匿名拉取或真实标签发布演练；需完成上述管理员前置后在实际发布中验证。
+仓库测试使用 fixture 和替身覆盖草稿 Release 查询、手动分发与恢复条件、摘要预检、推送前模板校验、401 后刷新令牌、latest 守卫与 Release 附件一致性、全局推进串行化、Compose 渲染与校验和、恢复回执以及 Release 附件与说明处理。测试未执行真实 GHCR 推送、干净主机匿名拉取或真实标签发布演练；需完成上述管理员前置后在实际发布中验证。
 
 ## Publish the DSH plugin on npm
 

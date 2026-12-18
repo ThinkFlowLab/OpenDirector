@@ -71,6 +71,17 @@ def validate_identity(tag, commit, image_id, os_name, architecture):
         raise DockerReleaseError("Docker release images must target linux/amd64")
 
 
+def validate_compose_template(template, tag):
+    template_path = Path(template)
+    if not template_path.is_file():
+        raise DockerReleaseError(
+            "Docker Compose template is missing; root docker-compose.yml is required from D1.1 #1022"
+        )
+    text = template_path.read_text(encoding="utf-8")
+    render_compose(text, tag, f"sha256:{'0' * 64}")
+    return text
+
+
 def write_receipt(tag, commit, image_id, os_name, architecture, archive, template, output_dir):
     validate_identity(tag, commit, image_id, os_name, architecture)
     output = Path(output_dir)
@@ -81,14 +92,9 @@ def write_receipt(tag, commit, image_id, os_name, architecture, archive, templat
     if archive_path.name != ARCHIVE_NAME:
         raise DockerReleaseError(f"Docker image archive must be named {ARCHIVE_NAME}")
     template_path = Path(template)
+    validate_compose_template(template_path, tag)
     template_target = output / COMPOSE_TEMPLATE
-    if template_path.is_file():
-        shutil.copyfile(template_path, template_target)
-        template_sha256 = sha256_file(template_target)
-    else:
-        if template_target.exists():
-            template_target.unlink()
-        template_sha256 = None
+    shutil.copyfile(template_path, template_target)
     receipt = {
         "schema_version": 1,
         "tag": tag,
@@ -99,7 +105,7 @@ def write_receipt(tag, commit, image_id, os_name, architecture, archive, templat
         "archive": archive_path.name,
         "archive_sha256": sha256_file(archive_path),
         "template": COMPOSE_TEMPLATE,
-        "template_sha256": template_sha256,
+        "template_sha256": sha256_file(template_target),
     }
     (output / RECEIPT_NAME).write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return receipt
@@ -133,12 +139,11 @@ def verify_receipt(directory, tag, commit):
     template = directory / receipt["template"]
     recorded_template = receipt["template_sha256"]
     if recorded_template is None:
-        if template.exists():
-            raise DockerReleaseError("Unexpected Docker Compose template in the release artifact")
-    else:
-        recorded_template = normalize_sha256(recorded_template)
-        if not template.is_file() or sha256_file(template) != recorded_template:
-            raise DockerReleaseError("Docker Compose template does not match the release receipt")
+        raise DockerReleaseError("Docker release receipt has no Docker Compose template")
+    recorded_template = normalize_sha256(recorded_template)
+    if not template.is_file() or sha256_file(template) != recorded_template:
+        raise DockerReleaseError("Docker Compose template does not match the release receipt")
+    validate_compose_template(template, tag)
     return receipt
 
 
@@ -159,12 +164,8 @@ def render_compose(template_text, tag, digest, repository=IMAGE_REPOSITORY):
 
 
 def render_compose_files(template, tag, digest, output_dir):
-    template_path = Path(template)
-    if not template_path.is_file():
-        raise DockerReleaseError(
-            "Docker Compose template is missing; root docker-compose.yml is required from D1.1 #1022"
-        )
-    rendered = render_compose(template_path.read_text(encoding="utf-8"), tag, digest)
+    template_text = validate_compose_template(template, tag)
+    rendered = render_compose(template_text, tag, digest)
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     compose_path = output / COMPOSE_ASSET
@@ -256,12 +257,19 @@ class GhcrRegistry:
         return self._auth_token
 
     def _request(self, method, path, *, headers=None, data=None):
-        token = self._fetch_token()
-        request_headers = {"Authorization": f"Bearer {token}", **(headers or {})}
-        request = urllib.request.Request(
-            f"https://{REGISTRY}{path}", data=data, headers=request_headers, method=method,
-        )
-        return self._read_response(self._opener(request, timeout=30))
+        for attempt in range(2):
+            token = self._fetch_token()
+            request_headers = {"Authorization": f"Bearer {token}", **(headers or {})}
+            request = urllib.request.Request(
+                f"https://{REGISTRY}{path}", data=data, headers=request_headers, method=method,
+            )
+            try:
+                return self._read_response(self._opener(request, timeout=30))
+            except urllib.error.HTTPError as error:
+                if error.code == 401 and attempt == 0:
+                    self._auth_token = None
+                    continue
+                raise
 
     def get_tag(self, tag):
         try:
@@ -322,6 +330,7 @@ def run_docker(args):
 
 def publish_image(directory, tag, commit, registry, docker_runner=None):
     receipt = verify_receipt(directory, tag, commit)
+    validate_compose_template(Path(directory) / COMPOSE_TEMPLATE, tag)
     docker_runner = docker_runner or run_docker
     existing = registry.get_tag(tag)
     action, digest = preflight_publication(existing, receipt["image_id"])
@@ -404,7 +413,33 @@ def latest_decision(tag, draft, prerelease, releases):
     return "promote", None
 
 
-def promote_latest(tag, draft, prerelease, releases, registry):
+def verify_release_consistency(release, tag, digest, client):
+    if not isinstance(release, dict):
+        raise DockerReleaseError(f"Release metadata for {tag} is missing")
+    assets = {
+        asset["name"]: asset
+        for asset in release.get("assets", [])
+        if isinstance(asset, dict) and isinstance(asset.get("name"), str)
+    }
+    compose_asset = assets.get(COMPOSE_ASSET)
+    checksum_asset = assets.get(f"{COMPOSE_ASSET}.sha256")
+    if compose_asset is None or checksum_asset is None:
+        raise DockerReleaseError(f"Release {tag} is missing Docker Compose assets")
+    compose_bytes = client.download_asset(compose_asset)
+    compose_text = compose_bytes.decode("utf-8")
+    if render_compose(compose_text, tag, digest) != compose_text:
+        raise DockerReleaseError("Release docker-compose.yml does not match the published image digest")
+    compose_sha256 = hashlib.sha256(compose_bytes).hexdigest()
+    checksum_text = client.download_asset(checksum_asset).decode("utf-8")
+    if checksum_text.split() != [compose_sha256, COMPOSE_ASSET]:
+        raise DockerReleaseError("Release docker-compose.yml.sha256 does not match the attached Compose file")
+    body = release.get("body") or ""
+    if update_release_notes(body, tag, digest) != body:
+        raise DockerReleaseError("Release notes are missing the Docker image details for this digest")
+    return True
+
+
+def promote_latest(tag, draft, prerelease, releases, registry, client, refresh_releases=None):
     decision, reason = latest_decision(tag, draft, prerelease, releases)
     if decision == "skip":
         return {"action": "skip", "reason": reason, "digest": None}
@@ -412,6 +447,16 @@ def promote_latest(tag, draft, prerelease, releases, registry):
     if version_tag is None:
         raise DockerReleaseError(f"GHCR tag {tag} is not published")
     latest_tag = registry.get_tag("latest")
+    if refresh_releases is not None:
+        releases = refresh_releases()
+        decision, reason = latest_decision(tag, draft, prerelease, releases)
+        if decision == "skip":
+            return {"action": "skip", "reason": reason, "digest": None}
+    release = next(
+        (item for item in releases if isinstance(item, dict) and item.get("tag_name") == tag),
+        None,
+    )
+    verify_release_consistency(release, tag, version_tag.digest, client)
     if latest_tag is not None and latest_tag.digest == version_tag.digest:
         return {"action": "noop", "reason": "latest already points to this digest", "digest": version_tag.digest}
     digest = registry.put_tag("latest", version_tag)
@@ -505,6 +550,8 @@ def main(argv=None):
                 os.environ.get("RELEASE_PRERELEASE", "false"),
                 github_releases(),
                 registry_from_env(),
+                GhReleaseClient(),
+                refresh_releases=github_releases,
             )
             if args.github_output:
                 with args.github_output.open("a", encoding="utf-8") as output:

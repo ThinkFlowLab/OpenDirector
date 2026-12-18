@@ -66,7 +66,7 @@ def plan_uploads(local, remote):
     return skipped, uploads
 
 
-def publish_assets(directory, tag, client, *, create_draft=False):
+def publish_assets(directory, tag, client, *, create_draft=False, allow_published=False):
     release = client.get_release(tag)
     if release is None:
         if not create_draft:
@@ -75,6 +75,8 @@ def publish_assets(directory, tag, client, *, create_draft=False):
         release = client.get_release(tag)
         if release is None:
             raise ReleaseError(f"Release {tag} was not created")
+    if release.get("draft") is not True and not allow_published:
+        raise ReleaseError(f"Release {tag} is already published")
     paths = local_assets(directory)
     local = {name: sha256_file(path) for name, path in paths.items()}
     remote = {
@@ -109,13 +111,18 @@ class GhReleaseClient:
 
     def get_release(self, tag):
         try:
-            result = self._run(["gh", "api", f"repos/{self.repository}/releases/tags/{tag}"])
+            result = self._run([
+                "gh", "api", "--paginate", "--slurp",
+                f"repos/{self.repository}/releases?per_page=100",
+            ])
         except subprocess.CalledProcessError as error:
             detail = (error.stderr or "") + (error.stdout or "")
-            if "HTTP 404" in detail or "Not Found" in detail:
-                return None
-            raise ReleaseError(f"Failed to read release {tag}: {detail.strip()}") from error
-        return json.loads(result.stdout)
+            raise ReleaseError(f"Failed to list releases for {tag}: {detail.strip()}") from error
+        for page in json.loads(result.stdout):
+            for release in page:
+                if isinstance(release, dict) and release.get("tag_name") == tag:
+                    return release
+        return None
 
     def create_draft(self, tag):
         self._run(["gh", "release", "create", tag, "--verify-tag", "--draft", "--generate-notes"])
@@ -123,10 +130,10 @@ class GhReleaseClient:
     def upload_asset(self, tag, path):
         self._run(["gh", "release", "upload", tag, str(path)])
 
-    def asset_digest(self, asset):
+    def asset_bytes(self, asset):
         asset_id = asset.get("id")
         if not isinstance(asset_id, int):
-            raise ReleaseError("Release asset metadata has no digest or asset ID")
+            raise ReleaseError("Release asset metadata has no asset ID")
         result = subprocess.run(
             [
                 "gh", "api", "-H", "Accept: application/octet-stream",
@@ -135,7 +142,13 @@ class GhReleaseClient:
             check=True,
             capture_output=True,
         )
-        return hashlib.sha256(result.stdout).hexdigest()
+        return result.stdout
+
+    def asset_digest(self, asset):
+        return hashlib.sha256(self.asset_bytes(asset)).hexdigest()
+
+    def download_asset(self, asset):
+        return self.asset_bytes(asset)
 
     def update_body(self, release_id, body):
         self._run(
@@ -151,6 +164,10 @@ if __name__ == "__main__":
     upload.add_argument("--tag", required=True)
     upload.add_argument("--directory", type=Path, required=True)
     upload.add_argument("--create-draft", action="store_true")
+    upload.add_argument("--allow-published", action="store_true")
     args = parser.parse_args()
-    result = publish_assets(args.directory, args.tag, GhReleaseClient(), create_draft=args.create_draft)
+    result = publish_assets(
+        args.directory, args.tag, GhReleaseClient(),
+        create_draft=args.create_draft, allow_published=args.allow_published,
+    )
     print(json.dumps(result, ensure_ascii=False))

@@ -46,7 +46,10 @@ jobs:
       TEST_PYPI_API_TOKEN: ${{ secrets.TEST_PYPI_API_TOKEN }}
 
   docker:
-    if: github.event_name != 'release' && inputs.source-run-id == ''
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'ThinkFlowLab/OpenDirector' &&
+      !github.event.deleted
     uses: ./.github/workflows/docker-smoke.yml
     with:
       release-tag: ${{ inputs.tag || github.ref_name }}
@@ -103,7 +106,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: python3 -m scripts.ci.release_assets upload --tag "$RELEASE_TAG" --directory release-assets --create-draft
+          SOURCE_RUN_ID: ${{ inputs.source-run-id || '' }}
+        run: |
+          args=(--tag "$RELEASE_TAG" --directory release-assets --create-draft)
+          if [[ -n "$SOURCE_RUN_ID" ]]; then
+            args+=(--allow-published)
+          fi
+          python3 -m scripts.ci.release_assets upload "${args[@]}"
 
   publish-docker:
     name: Publish GHCR image and Compose file
@@ -111,9 +120,9 @@ jobs:
     if: >-
       !cancelled() &&
       github.repository == 'ThinkFlowLab/OpenDirector' &&
-      github.event_name != 'release' &&
       needs.attach-installers.result == 'success' &&
-      (needs.docker.result == 'success' || (inputs.source-run-id != '' && needs.docker.result == 'skipped'))
+      ((github.event_name == 'push' && needs.docker.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && inputs.source-run-id != '' && needs.docker.result == 'skipped'))
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     permissions:
@@ -174,7 +183,13 @@ jobs:
           python -m scripts.ci.docker_release render-compose --template downloaded-docker/docker-compose.template.yml --tag "$RELEASE_TAG" --digest "$digest" --output-dir release-docker
       - name: Attach the Docker release assets
         if: steps.source.outputs.run-docker == 'true'
-        run: python -m scripts.ci.release_assets upload --tag "$RELEASE_TAG" --directory release-docker
+        run: |
+          set -euo pipefail
+          args=(--tag "$RELEASE_TAG" --directory release-docker)
+          if [[ -n "$SOURCE_RUN_ID" ]]; then
+            args+=(--allow-published)
+          fi
+          python -m scripts.ci.release_assets upload "${args[@]}"
       - name: Update release notes with the Docker image
         if: steps.source.outputs.run-docker == 'true'
         run: |
@@ -221,6 +236,9 @@ jobs:
       github.event.release.prerelease == false
     runs-on: ubuntu-22.04
     timeout-minutes: 15
+    concurrency:
+      group: ghcr-latest
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
