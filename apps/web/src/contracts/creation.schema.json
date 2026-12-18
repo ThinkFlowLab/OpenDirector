@@ -22421,7 +22421,7 @@
           },
           "promptOverride": {
             "default": "",
-            "description": "Editable video prompt, used as guidance for a rewrite or submitted directly when locked.",
+            "description": "Manual video prompt used directly for the next generation, or repeatedly while locked.",
             "maxLength": 20000,
             "title": "Promptoverride",
             "type": "string"
@@ -46282,7 +46282,7 @@
           },
           "promptOverride": {
             "default": "",
-            "description": "Editable video prompt, used as guidance for a rewrite or submitted directly when locked.",
+            "description": "Manual video prompt used directly for the next generation, or repeatedly while locked.",
             "maxLength": 20000,
             "title": "Promptoverride",
             "type": "string"
