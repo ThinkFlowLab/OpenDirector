@@ -445,7 +445,8 @@ def test_finished_turn_persists_canvas_links_across_move_rename_and_reopen(tmp_p
         assert set(saved['canvasLinks'][0]) >= set(schema['output']['$defs']['ChatCanvasLink']['required'])
         from opendirector.domain.creation.chat import ChatCanvasLink
         assert saved['canvasLinks'] == [ChatCanvasLink(target=f'canvas:{item_id}', status='focused',
-                                                     nodeId=item_id, kind='text').model_dump(mode='json')]
+                                                     nodeId=item_id, kind='text',
+                                                     turnId=turn_id).model_dump(mode='json')]
 
         conversations = [path for path in tmp_path.glob('**/agent-runs/conversations/*.json')
                          if path.name != 'index.json']
@@ -543,3 +544,53 @@ def test_cli_discovery_and_project_summary_expose_the_canvas_link_guide():
     assert json.loads(result.output)["canvasLinks"] == canvas_link_guide()
     snapshot = {"project": {"id": str(uuid4()), "name": "Guide", "revision": 1}}
     assert summarize(snapshot)["canvasLinks"] == canvas_link_guide()
+
+
+def test_live_resolve_endpoint_re_resolves_materialize_and_missing_targets(tmp_path):
+    project_id = str(uuid4())
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}
+    root = f'/api/creation/projects/{project_id}'
+    with TestClient(create_app(LocalProjects(tmp_path)), headers=headers) as client:
+        assert client.post(root + '/commands', json={
+            'type': 'project.create', 'projectId': project_id,
+            'commandId': str(uuid4()), 'payload': {'name': 'Live links'}}).status_code == 200
+        assert client.post(root + '/open').status_code == 200
+        wrote = client.post(root + '/commands', json={
+            'type': 'asset.writeText', 'commandId': str(uuid4()), 'projectId': project_id,
+            'payload': {'name': 'future.md', 'text': 'ready'}})
+        assert wrote.status_code == 200 and wrote.json()['status'] == 'applied', wrote.text
+        saved_asset = client.get(root).json()['assets'][0]
+        def resolve(target, turn_id=None):
+            return client.post(
+                f'/api/creation/projects/{project_id}/assistant/canvas-links/resolve',
+                json={'target': target, 'turnId': turn_id})
+        first = resolve('future.md')
+        assert first.status_code == 200, first.text
+        assert first.json()['status'] == 'materialize'
+        item_id = str(uuid4())
+        shown = client.post(root + '/commands', json={
+            'type': 'creation.batch', 'commandId': str(uuid4()), 'projectId': project_id,
+            'payload': {'operations': [
+                {'type': 'canvas.show', 'payload': {'item': {
+                    'id': item_id, 'projectId': project_id, 'kind': 'text',
+                    'title': 'Future', 'binding': {'role': 'empty'}}}},
+                {'type': 'canvas.materialize', 'payload': {
+                    'itemId': item_id,
+                    'asset': {'assetId': saved_asset['id'], 'revision': saved_asset['revision'],
+                              'fingerprint': saved_asset['fingerprint'], 'kind': saved_asset['kind']}}},
+            ]}})
+        assert shown.status_code == 200 and shown.json()['status'] == 'applied', shown.text
+        live = resolve('future.md')
+        assert live.status_code == 200, live.text
+        assert live.json()['status'] == 'focused' and live.json()['nodeId'] == item_id
+        unknown = str(uuid4())
+        missing = resolve(f'canvas:{unknown}')
+        assert missing.json()['status'] == 'missing'
+        late = client.post(root + '/commands', json={
+            'type': 'canvas.show', 'commandId': str(uuid4()), 'projectId': project_id,
+            'payload': {'item': {
+                'id': unknown, 'projectId': project_id, 'kind': 'text',
+                'title': 'Late', 'binding': {'role': 'empty'}}}})
+        assert late.status_code == 200 and late.json()['status'] == 'applied', late.text
+        appeared = resolve(f'canvas:{unknown}')
+        assert appeared.json()['status'] == 'focused' and appeared.json()['nodeId'] == unknown

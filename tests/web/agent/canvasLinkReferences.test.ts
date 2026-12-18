@@ -19,6 +19,7 @@ const nodeId = "11111111-1111-4111-8111-111111111111";
 function link(overrides: Partial<ChatCanvasLink>): ChatCanvasLink {
   return {
     target: `canvas:${nodeId}`,
+    turnId: null,
     status: "focused",
     nodeId,
     assetId: null,

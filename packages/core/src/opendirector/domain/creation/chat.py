@@ -16,6 +16,7 @@ class ChatCanvasLinkCandidate(Contract):
 
 class ChatCanvasLink(Contract):
     target: str = Field(description='Original Markdown destination.')
+    turnId: UUID | None = Field(default=None, description='Originating Agent turn for live re-resolution.')
     status: Literal['focused', 'hidden', 'materialize', 'ambiguous', 'missing',
                     'cross-project', 'external'] = Field(description='Typed link resolution outcome.')
     nodeId: UUID | None = Field(default=None, description='Resolved canvas item identity.')

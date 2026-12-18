@@ -228,6 +228,11 @@ function normalizeConversation<T extends Conversation>(value: T): T {
 }
 
 const path = (id: string) => `/creation/projects/${id}/assistant`;
+export const resolveCanvasLink = (projectId: string, target: string, turnId?: string | null) =>
+  request<ChatCanvasLink>(
+    path(projectId) + "/canvas-links/resolve",
+    json("POST", { target, turnId: turnId ?? null }),
+  );
 export const conversations = (id: string, signal?: AbortSignal) =>
   request<{ activeId: string; items: ConversationSummary[] }>(
     path(id) + "/conversations",

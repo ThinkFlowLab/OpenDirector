@@ -231,17 +231,15 @@ def _generation_links(snapshot: Any) -> list[tuple[str, str, Any]]:
 
 
 def _resolve_name(name: str, snapshot: Any, turn_id: str | None, result: dict) -> dict:
+    links = _generation_links(snapshot)
     assets = [asset for asset in _assets(snapshot) if _asset_matches(name, asset)]
-    for _item_id, _asset_id, linked in _generation_links(snapshot):
-        if _asset_matches(name, linked) and linked not in assets:
-            assets.append(linked)
     if turn_id is not None and len(assets) > 1:
         preferred = [asset for asset in assets if _run_id(asset, snapshot) == str(turn_id)]
         if preferred:
             assets = preferred
     if assets:
         asset_ids = {str(getattr(asset, 'id', '')) for asset in assets}
-        result_assets = {item_id: asset_id for item_id, asset_id, _asset in _generation_links(snapshot)}
+        result_assets = {item_id: asset_id for item_id, asset_id, _asset in links}
         nodes = _unique([item for item in _items(snapshot)
                          if asset_ids.intersection(_binding_asset_ids(item)) or
                          result_assets.get(str(getattr(item, 'id', ''))) in asset_ids])
@@ -305,6 +303,8 @@ def with_canvas_links(message: Mapping[str, Any], snapshot: Any,
     if value.get('role') != 'assistant':
         return value
     links = canvas_links_for_text(str(value.get('text', '')), snapshot, turn_id)
+    if turn_id is not None:
+        links = [{**link, 'turnId': str(turn_id)} for link in links]
     if links:
         value['canvasLinks'] = links
     return value

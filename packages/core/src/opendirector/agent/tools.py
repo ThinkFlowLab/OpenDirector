@@ -17,7 +17,7 @@ from uuid import UUID, uuid5
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from opendirector.agent.decisions import AskUserInput, CompleteStepInput, DecisionStore, UpdatePlanInput, tool_task_receipt
 from pydantic_core import to_jsonable_python
-from opendirector.agent.canvas_links import canvas_link_rule
+from opendirector.agent.canvas_links import canvas_link_guide, canvas_link_rule
 from opendirector.agent.command_help import COMMANDS, EXCLUDED, PLAN_COMPLETE_STEP_HELP, PLAN_SAVE_HELP, command_help
 from opendirector.application.providers.local_engines import DeploymentControl
 from opendirector.domain.creation.base import agent_command_id
@@ -1288,6 +1288,7 @@ class AgentTools:
             )
             project_value = projected.model_dump(mode='json') if hasattr(projected, 'model_dump') else to_jsonable_python(projected)
             return {'project': project_value, 'models': self.availability.catalog(), 'commands': list(COMMANDS),
+                'canvasLinks': canvas_link_guide(),
                 'commandMetadata': {kind: {'description': model.__doc__} for kind, model in COMMANDS.items()}}
         if name in {'local_models', 'local_model_control'}:
             engines = self.generation.local_engines if self.generation is not None else None

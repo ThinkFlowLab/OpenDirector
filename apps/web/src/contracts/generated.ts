@@ -536,6 +536,7 @@ export interface CharacterWorkshopDocumentInput extends EditorDocumentBaseInput 
 
 export interface ChatCanvasLinkInput extends ContractInput {
   readonly target: string;
+  readonly turnId?: string | null;
   readonly status: "focused" | "hidden" | "materialize" | "ambiguous" | "missing" | "cross-project" | "external";
   readonly nodeId?: string | null;
   readonly assetId?: string | null;
@@ -2925,6 +2926,7 @@ export interface CharacterWorkshopDocument extends EditorDocumentBase {
 
 export interface ChatCanvasLink extends Contract {
   readonly target: string;
+  readonly turnId: string | null;
   readonly status: "focused" | "hidden" | "materialize" | "ambiguous" | "missing" | "cross-project" | "external";
   readonly nodeId: string | null;
   readonly assetId: string | null;

@@ -14,7 +14,8 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExt
 import type { NodeConflictResolution } from "../../../backend/canvasRebase.ts";
 import { checkConflictChoices, getPendingRebase, setPendingRebase, subscribePendingRebase } from "./canvasConflictStore.ts";
 import { NodeConflictOverlay } from "./NodeConflictOverlay.tsx";
-import type { AssistantModelSelection } from "../../../backend/chat.ts";
+import { resolveCanvasLink as resolveChatCanvasLink, type AssistantModelSelection } from "../../../backend/chat.ts";
+import { flushChatDraft } from "../../../backend/chatDrafts.ts";
 import { createNode, type CanvasNode } from "../../providers/model.ts";
 import { NodeVersionHistory } from "../NodeVersionHistory";
 import { videoDraftSize } from "../videoDraftSize";
@@ -542,7 +543,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     return true;
   };
 
-  const revealCanvasItem = (id: string) =>
+  const revealCanvasItem = (id: string) => {
+    if (readOnly) {
+      notify(t("canvas.workspace.preview.mode"));
+      return;
+    }
     void (async () => {
       invalidateScheduledAutosave();
       if (!(await persist(historyRef.current.present))) return;
@@ -591,14 +596,32 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }),
       );
     })().catch((error) => notify(errorMessage(error)));
+  };
 
   const openCanvasLinkProject = (projectId: string, nodeId?: string) => {
     const path = workspaceProjectPath(projectId);
     const target = nodeId
       ? `${path}?focus=${encodeURIComponent(nodeId)}`
       : path;
-    if (window.opendirectorDesktop) window.location.assign(target);
-    else window.open(target, "_blank", "noopener,noreferrer");
+    if (!window.opendirectorDesktop) {
+      window.open(target, "_blank", "noopener,noreferrer");
+      return;
+    }
+    void (async () => {
+      if (switchPending.current) return;
+      if (
+        !readOnly &&
+        !(await persistCurrentDocument(
+          () => historyRef.current.present,
+          persist,
+        ))
+      ) {
+        notify(t("canvas.workspace.error.switchSaveFailed"));
+        return;
+      }
+      if (!readOnly) await flushChatDraft(doc.id);
+      window.location.assign(target);
+    })().catch((error) => notify(errorMessage(error)));
   };
 
   const routedFocus = useRef<string | null>(null);
@@ -617,7 +640,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         notify(errorMessage(error)),
       );
     } else if (state === "hidden") {
-      notify(t("assistant.reply.canvasLink.hiddenHint"), {
+      if (readOnly) notify(t("canvas.workspace.preview.mode"));
+      else notify(t("assistant.reply.canvasLink.hiddenHint"), {
         action: {
           label: t("assistant.reply.canvasLink.reveal"),
           onClick: () => revealCanvasItem(target),
@@ -3076,6 +3100,10 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }}
           onRevealCanvasNode={(id) => revealCanvasItem(id)}
           onMaterializeCanvasAsset={(assetId) => {
+            if (readOnly) {
+              notify(t("canvas.workspace.preview.mode"));
+              return;
+            }
             void (async () => {
               const client = creationClient(doc.id);
               await client.refresh();
@@ -3091,6 +3119,9 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           }}
           onOpenProject={(projectId, nodeId) =>
             openCanvasLinkProject(projectId, nodeId)
+          }
+          onResolveCanvasLink={(link) =>
+            resolveChatCanvasLink(doc.id, link.target, link.turnId)
           }
           onModelSelections={setAssistantModels}
           onAgentModel={onAgentModel}

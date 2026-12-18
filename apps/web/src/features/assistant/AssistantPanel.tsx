@@ -6,6 +6,7 @@ import {
   type AgentRuntime,
   type AssistantModelSelection,
   type ChatAsset,
+  type ChatCanvasLink,
   type ChatMessage,
   type ModelSelections,
 } from "../../backend/chat";
@@ -116,6 +117,7 @@ export function AssistantPanel({
   onRevealCanvasNode,
   onMaterializeCanvasAsset,
   onOpenProject,
+  onResolveCanvasLink,
 }: {
   documentId: string;
   readOnly?: boolean;
@@ -145,6 +147,7 @@ export function AssistantPanel({
   onRevealCanvasNode?: (nodeId: string) => void;
   onMaterializeCanvasAsset?: (assetId: string) => void;
   onOpenProject?: (projectId: string, nodeId?: string) => void;
+  onResolveCanvasLink?: (link: ChatCanvasLink) => Promise<ChatCanvasLink>;
 }) {
   const t = useT();
   const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly);
@@ -651,6 +654,7 @@ export function AssistantPanel({
                   onRevealCanvasNode={onRevealCanvasNode}
                   onMaterializeCanvasAsset={onMaterializeCanvasAsset}
                   onOpenProject={onOpenProject}
+                  onResolveCanvasLink={onResolveCanvasLink}
                   onSuggestion={showSuggestions && message === latestReply ? (text) => {
                     if (!latest.current.showSuggestions || latest.current.value !== value) return;
                     editor.current?.replaceText(text);

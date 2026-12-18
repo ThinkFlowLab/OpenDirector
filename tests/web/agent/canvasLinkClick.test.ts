@@ -16,6 +16,7 @@ const other = "22222222-2222-4222-8222-222222222222";
 function link(overrides: Partial<ChatCanvasLink>): ChatCanvasLink {
   return {
     target: "notes.md",
+    turnId: null,
     status: "focused",
     nodeId: null,
     assetId: null,

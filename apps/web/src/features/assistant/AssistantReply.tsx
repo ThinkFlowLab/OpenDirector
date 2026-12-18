@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Streamdown, defaultRehypePlugins } from "streamdown";
 import type { Components, ExtraProps, LinkSafetyModalProps, StreamdownProps } from "streamdown";
-import type { ChatMessage, ChatTool } from "../../backend/chat";
+import type { ChatCanvasLink, ChatMessage, ChatTool } from "../../backend/chat";
 import type { Translate } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
 import { CanvasIcon } from "../canvas/CanvasIcon";
@@ -79,6 +79,7 @@ export const AssistantReply = memo(function AssistantReply({
   onRevealCanvasNode,
   onMaterializeCanvasAsset,
   onOpenProject,
+  onResolveCanvasLink,
   t = defaultTranslate,
 }: {
   message: ChatMessage;
@@ -88,6 +89,7 @@ export const AssistantReply = memo(function AssistantReply({
   onRevealCanvasNode?: (nodeId: string) => void;
   onMaterializeCanvasAsset?: (assetId: string) => void;
   onOpenProject?: (projectId: string, nodeId?: string) => void;
+  onResolveCanvasLink?: (link: ChatCanvasLink) => Promise<ChatCanvasLink>;
   /** Injected by the panel; standalone mounts fall back to the active locale. */
   t?: Translate;
 }) {
@@ -100,6 +102,20 @@ export const AssistantReply = memo(function AssistantReply({
     enabled: true,
     renderModal: (props: LinkSafetyModalProps) => props.isOpen ? <AssistantLinkInfo {...props} t={t} /> : null,
   }), [t]);
+  const canvasCallbacks = useRef({
+    onFocusCanvasNode,
+    onRevealCanvasNode,
+    onMaterializeCanvasAsset,
+    onOpenProject,
+    onResolveCanvasLink,
+  });
+  canvasCallbacks.current = {
+    onFocusCanvasNode,
+    onRevealCanvasNode,
+    onMaterializeCanvasAsset,
+    onOpenProject,
+    onResolveCanvasLink,
+  };
   const projectLinks = useMemo(() => {
     const links = new Map(message.canvasLinks?.map((link) => [link.target, link]));
     const components: Components = {
@@ -109,18 +125,26 @@ export const AssistantReply = memo(function AssistantReply({
         if (!link) return <span>{content}</span>;
         return <a href="#" onClick={(event) => {
           event.preventDefault();
-          const action = canvasLinkAction(link);
           setCanvasAction(null);
-          if (action.kind === "focus" || action.kind === "reveal") {
-            const state = onFocusCanvasNode?.(action.nodeId)
-              ?? (action.kind === "focus" ? "visible" : "hidden");
-            if (state === "hidden")
-              setCanvasAction({ kind: "reveal", nodeId: action.nodeId });
-            else if (state === "missing")
-              setCanvasAction({ kind: "notice", hintKey: "assistant.reply.canvasLink.missing" });
-            return;
-          }
-          setCanvasAction(action);
+          void (async () => {
+            const callbacks = canvasCallbacks.current;
+            const live = callbacks.onResolveCanvasLink
+              ? await callbacks.onResolveCanvasLink(link).catch(() => link)
+              : link;
+            const action = canvasLinkAction(live);
+            if (action.kind === "focus" || action.kind === "reveal") {
+              const state = callbacks.onFocusCanvasNode?.(action.nodeId)
+                ?? (action.kind === "focus" ? "visible" : "hidden");
+              if (state === "hidden")
+                setCanvasAction({ kind: "reveal", nodeId: action.nodeId });
+              else if (state === "missing")
+                setCanvasAction({ kind: "notice", hintKey: "assistant.reply.canvasLink.missing" });
+              return;
+            }
+            setCanvasAction(action);
+          })().catch(() =>
+            setCanvasAction({ kind: "notice", hintKey: "assistant.reply.canvasLink.missing" }),
+          );
         }}>{content}</a>;
       },
     };
@@ -130,7 +154,7 @@ export const AssistantReply = memo(function AssistantReply({
       defaultRehypePlugins.sanitize,
       defaultRehypePlugins.harden, [renderCanvasReferences, { targets }]];
     return { components, rehypePlugins };
-  }, [message.canvasLinks, message.status, onFocusCanvasNode]);
+  }, [message.canvasLinks, message.status]);
   const canvasChoice = (candidate: NonNullable<CanvasLinkAction & { kind: "choose" }>["candidates"][number]) => {
     const choice = canvasCandidateAction(
       candidate,

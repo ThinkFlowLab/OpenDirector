@@ -319,6 +319,21 @@ try {
   );
   await openChat();
   await shot("05c-materialized-en");
+  const liveResolved = page.waitForResponse(
+    (response) =>
+      response
+        .url()
+        .includes(`/api/creation/projects/${fixture.id}/assistant/canvas-links/resolve`) &&
+      response.request().method() === "POST",
+  );
+  await lastLink().click();
+  assert.equal((await (await liveResolved).json()).status, "focused");
+  await page.waitForTimeout(150);
+  assert.equal(
+    await actions.count(),
+    0,
+    "a persisted materialize link resolves to the placed item on click",
+  );
 
   await send("Canvas link: notes.md");
   await lastLink().click();
@@ -366,7 +381,45 @@ try {
   await panel.waitFor();
   await shot("09-agent-mode-en");
 
+  const chineseProject = await page.evaluate(async () => {
+    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
+    const { importWorkspaceDocument } = await import("/src/backend/workspace.ts");
+    const { releaseBackendProject } = await import("/src/backend/projects.ts");
+    const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
+    const nodes = [
+      createNode("text", { x: 120, y: 140 }, { title: "Finished note" }),
+      createNode("text", { x: 620, y: 140 }, { title: "Second copy" }),
+    ];
+    const saved = await importWorkspaceDocument({
+      ...createDocument("Canvas links zh"),
+      nodes,
+      hiddenNodes: [],
+      edges: [],
+    });
+    const client = creationClient(saved.id);
+    await client.command("asset.writeText", { name: "notes.md", text: "v1" });
+    const asset = client.snapshot.assets.find((candidate) => candidate.name === "notes.md");
+    for (const node of nodes) {
+      const item = client.snapshot.canvasItems.find((candidate) => candidate.id === node.id);
+      await client.command(
+        "canvas.materialize",
+        {
+          itemId: item.id,
+          asset: { assetId: asset.id, revision: asset.revision, fingerprint: asset.fingerprint, kind: asset.kind },
+        },
+        [objectVersion("canvas_item", item)],
+      );
+    }
+    await releaseBackendProject();
+    return saved.id;
+  });
+  const recording = page.video();
+  await page.close();
+  if (evidence && recording) await recording.saveAs(`${evidence}/canvas-links-en.webm`);
+
   const desktop = await browser.newPage({ locale: "en-US", viewport: { width: 1600, height: 1000 } });
+  desktop.setDefaultTimeout(20000);
+  desktop.on("pageerror", (error) => errors.push(error.message));
   try {
     await desktop.addInitScript(() => {
       localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
@@ -419,7 +472,33 @@ try {
     await desktopPanel.getByText("Linked item", { exact: true }).last().click();
     const desktopActions = desktopPanel.getByRole("group", { name: "Canvas link actions" }).last();
     await desktopActions.waitFor();
+    let releaseDraft;
+    const draftGate = new Promise((resolve) => { releaseDraft = resolve; });
+    let draftStarted;
+    const draftStartedPromise = new Promise((resolve) => { draftStarted = resolve; });
+    await desktop.route(`**/assistant/draft`, async (route) => {
+      draftStarted();
+      await draftGate;
+      await route.continue();
+    });
+    await desktopComposer.fill("Pending desktop draft");
     await desktopActions.getByRole("button", { name: "Open project" }).click();
+    let stayedOnSource = false;
+    try {
+      await Promise.race([
+        draftStartedPromise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("chat draft was not flushed")), 5000),
+        ),
+      ]);
+      stayedOnSource = desktop.url().includes(desktopFixture.id);
+    } finally {
+      releaseDraft();
+    }
+    assert.ok(
+      stayedOnSource,
+      "desktop navigation waits for the pending chat draft save",
+    );
     await desktop.waitForURL(new RegExp(`/projects/${fixture.destinationId}(?:$|[?#])`));
     await desktop.getByText("Saved on this device", { exact: true }).waitFor();
     await desktop.locator(`.react-flow__node.selected[data-id="${fixture.destinationItemId}"]`).waitFor();
@@ -430,42 +509,6 @@ try {
   }
 
   assert.deepEqual(errors, [], "the flow must not raise page errors");
-  const chineseProject = await page.evaluate(async () => {
-    const { createDocument, createNode } = await import("/src/features/providers/model.ts");
-    const { importWorkspaceDocument } = await import("/src/backend/workspace.ts");
-    const { releaseBackendProject } = await import("/src/backend/projects.ts");
-    const { creationClient, objectVersion } = await import("/src/backend/creationClient.ts");
-    const nodes = [
-      createNode("text", { x: 120, y: 140 }, { title: "Finished note" }),
-      createNode("text", { x: 620, y: 140 }, { title: "Second copy" }),
-    ];
-    const saved = await importWorkspaceDocument({
-      ...createDocument("Canvas links zh"),
-      nodes,
-      hiddenNodes: [],
-      edges: [],
-    });
-    const client = creationClient(saved.id);
-    await client.command("asset.writeText", { name: "notes.md", text: "v1" });
-    const asset = client.snapshot.assets.find((candidate) => candidate.name === "notes.md");
-    for (const node of nodes) {
-      const item = client.snapshot.canvasItems.find((candidate) => candidate.id === node.id);
-      await client.command(
-        "canvas.materialize",
-        {
-          itemId: item.id,
-          asset: { assetId: asset.id, revision: asset.revision, fingerprint: asset.fingerprint, kind: asset.kind },
-        },
-        [objectVersion("canvas_item", item)],
-      );
-    }
-    await releaseBackendProject();
-    return saved.id;
-  });
-  const recording = page.video();
-  await page.close();
-  if (evidence && recording) await recording.saveAs(`${evidence}/canvas-links-en.webm`);
-
   const chinese = await browser.newPage({ locale: "zh-CN", viewport: { width: 1600, height: 1000 } });
   try {
     await chinese.addInitScript(() => {

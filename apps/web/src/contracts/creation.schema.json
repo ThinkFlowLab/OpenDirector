@@ -5034,6 +5034,20 @@
             "title": "Target",
             "type": "string"
           },
+          "turnId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Originating Agent turn for live re-resolution.",
+            "title": "Turnid"
+          },
           "status": {
             "description": "Typed link resolution outcome.",
             "enum": [
@@ -28478,6 +28492,20 @@
             "title": "Target",
             "type": "string"
           },
+          "turnId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Originating Agent turn for live re-resolution.",
+            "title": "Turnid"
+          },
           "status": {
             "description": "Typed link resolution outcome.",
             "enum": [
@@ -28583,6 +28611,7 @@
         },
         "required": [
           "target",
+          "turnId",
           "status",
           "nodeId",
           "assetId",
