@@ -125,9 +125,11 @@ most reliable good-looking first pass is layered graphic art, not dense 3D:
    shapes must rest on the water plane and have proper closed shape. A single
    landmark (lighthouse, pagoda, pavilion, boat) sits on a rule-of-thirds line.
    No mist cards, clouds, particles, or transparent planes are needed.
-6. Palette: grade with AgX Medium High Contrast (or Punchy), add compositor
-   glare and gentle vignette. Check that the darkest 5% of pixels are dark and
-   the brightest 1% are near the sun or its reflection, with strong saturation.
+6. Palette: on Blender 4.0 or newer, grade with AgX Medium High Contrast (or
+   Punchy); Blender 3.6 LTS has no AgX, so use the Filmic view transform and
+   adjust its Look for contrast. Add compositor glare and gentle vignette.
+   Check that the darkest 5% of pixels are dark and the brightest 1% are near
+   the sun or its reflection, with strong saturation.
 
 ### Solid geometry and material sanity
 
@@ -171,19 +173,20 @@ before spending render time:
   region is the sun/moon, the sky near the horizon, or its reflection on the
   water; the darkest are near foreground silhouettes; midground layers get
   progressively lighter with haze. Use graded color management (for example
-  AgX with a medium-high contrast look), check that the histogram uses both
-  shadows and highlights, and verify colors are not washed out. If objective
-  stats show everything squeezed into a narrow bright beige band (for example
-  1% luminance quantile above about 0.25, or near-white share above about 10%),
-  reduce haze, emission, or exposure and deepen the sky and silhouettes before
-  committing to the animation.
+  AgX with a medium-high contrast look on Blender 4.0 or newer, or Filmic on
+  3.6 LTS), check that the histogram uses both shadows and highlights, and
+  verify colors are not washed out. If objective stats show everything
+  squeezed into a narrow bright beige band (for example 1% luminance quantile
+  above about 0.25, or near-white share above about 10%), reduce haze,
+  emission, or exposure and deepen the sky and silhouettes before committing
+  to the animation.
 
 ### Presentation
 
 - Add timeline text overlays for a title and a subtitle (or location/credit
-  line) using fonts already installed on the machine; keep them inside safe
-  margins with readable contrast. Timeline text cuts in and out; there are no
-  fades.
+  line) using fonts already installed on the machine (static `.ttf` or `.otf`
+  files, see the font import rule); keep them inside safe margins with
+  readable contrast. Timeline text cuts in and out; there are no fades.
 - For a cinematic piece, add a quiet procedurally generated ambient bed (for
   example filtered noise for water or wind, soft tones, sparse synthesized
   chirps) to the timeline audio track when the user asks for ambient sound or
@@ -481,11 +484,12 @@ Important CLI behavior:
   the same identity and input after an unknown delivery; a different input is
   rejected as a conflict.
 - `timeline default-font` prints the read-only installation path of the
-  bundled font. In an agent turn, copy any font file into the authorized
-  execution directory before importing it with `asset import --kind file`,
-  whatever its origin (the bundled font, a system font or another installed
-  path); a path outside the turn execution directory is rejected, and the
-  installation path does not bypass that boundary.
+  bundled font. In an agent turn, copy any static TrueType/OpenType font file
+  (`.ttf` or `.otf`) into the authorized execution directory before importing
+  it with `asset import --kind file`, whatever its origin (the bundled font, a
+  system font or another installed path); a path outside the turn execution
+  directory is rejected, and the installation path does not bypass that
+  boundary.
 - `timeline export --output <file>` destinations must not already exist. An
   unsuccessful agent export on macOS or Linux can leave an incomplete file at
   the output path; inspect the output path and choose a fresh filename for a
@@ -576,11 +580,13 @@ each media resource used by timeline clips in `data.importedAssets`. All
 asset references use the same immutable `asset` object shape (`assetId`,
 `revision`, `fingerprint`, `kind`).
 
-- Import a static font file as a project asset with
-  `asset import <font-path> --kind file`. In an agent turn, copy the font file
-  into the authorized execution directory first, whatever its origin (the
-  bundled font from `timeline default-font`, a system font or another installed
-  path); a path outside that directory is rejected. Put
+- Import a static TrueType/OpenType font file (`.ttf` or `.otf`) as a project
+  asset with `asset import <font-path> --kind file`; font collections
+  (`.ttc`/`.otc`), WOFF/WOFF2 and variable fonts are rejected with
+  `timeline_font_unsupported`. In an agent turn, copy the font file into the
+  authorized execution directory first, whatever its origin (the bundled font
+  from `timeline default-font`, a system font or another installed path); a
+  path outside that directory is rejected. Put
   `{"id": "font-1", "title": "<family>", "asset": <file-asset-ref>}` in
   `data.fonts`.
 - Add an audio clip on an `audio` track with an explicit `start` and an
