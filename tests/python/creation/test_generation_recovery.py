@@ -486,6 +486,119 @@ def test_recovery_api_checks_session_and_keeps_unknown_request_read_only(context
         assert snapshot.jobs[0].recovery == 'review' and not snapshot.jobs[0].resumeAllowed
 
 
+def test_legacy_checkpoint_without_video_save_limit_saves_canvas_edits_and_serves_history(context):
+    from opendirector.domain.creation.commands import parse_command
+    from opendirector.domain.creation.generation import Job
+    from opendirector.domain.generation import GenerationFailure
+    from opendirector.infrastructure.creation_projects import CreationProjects
+    from project_paths import project_dir
+    from test_creation_canvas_service import ver
+
+    store, session, project, configs = context
+    pid = UUID(project['id'])
+    config = configs.save('image', 'https://unused.test', 'image', 'private')
+
+    class Provider:
+        def validate(self, kind, config):
+            pass
+
+        async def generate(self, config, task, submitted):
+            raise AssertionError('No generation should run')
+
+    generation = CreationGeneration(store, configs, Provider())
+    prepared(generation, project, session, config)
+    first_id, second_id = uuid4(), uuid4()
+    receipt = store.execute(parse_command(dict(commandId=uuid4(), projectId=pid, type='creation.batch',
+        payload=dict(operations=[
+            dict(type='canvas.show', payload=dict(item=dict(id=first_id, projectId=str(pid), kind='text', title='First', binding=dict(role='empty')))),
+            dict(type='canvas.show', payload=dict(item=dict(id=second_id, projectId=str(pid), kind='text', title='Second', binding=dict(role='empty')))),
+        ]))), session=session)
+    assert receipt.status == 'applied'
+
+    job = store.snapshot(pid).jobs[0]
+    legacy_details = dict(category='provider', stage='poll', message='old provider error',
+        suggestion='check provider', providerCode='legacy', requestId='legacy-request',
+        httpStatus=503, providerStatus='failed')
+    failed = Job.model_validate({**job.model_dump(mode='json'), 'status': 'failed', 'phase': 'poll',
+        'recovery': 'retry', 'resumeAllowed': False, 'errorDetails': legacy_details,
+        'revision': job.revision + 1})
+    checkpoint = parse_command(dict(commandId=uuid4(), projectId=pid, type='job.checkpoint',
+        expectedVersions=[ver('job', job)], payload=dict(job=failed)))
+    receipt = store.commit(checkpoint, lambda current: current.model_copy(update={
+        'jobs': tuple(failed if item.id == job.id else item for item in current.jobs)}), source='background')
+    assert receipt.status == 'applied'
+
+    # Keep the checkpoint in the pre-videoSaveLimit shape: old records have no
+    # videoSaveLimit key and their stored fingerprint covers that exact shape.
+    record_path = project_dir(store, pid) / 'commits' / f'{checkpoint.commandId}.json'
+    record = json.loads(record_path.read_text(encoding='utf-8'))
+    for details in (record['command']['payload']['job']['errorDetails'],
+                    record['snapshot']['jobs'][0]['errorDetails']):
+        details.pop('videoSaveLimit', None)
+    record['receipt']['inputFingerprint'] = hashlib.sha256(json.dumps(record['command'],
+        ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    record_path.write_text(json.dumps(record, ensure_ascii=False), encoding='utf-8')
+
+    local = LocalProjects(store.local.repository)
+    reloaded = CreationProjects(local)
+    head = reloaded.history(pid)[0]
+    assert head.command.commandId == checkpoint.commandId
+    assert 'videoSaveLimit' not in head.model_dump(mode='json')['command']['payload']['job']['errorDetails']
+    store.local.release(session)
+
+    path = f'/api/creation/projects/{pid}'
+    session_id = str(uuid4())
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session_id}
+    with TestClient(create_app(LocalProjects(store.local.repository)), headers=headers) as client:
+        opened = client.post(path + '/open')
+        assert opened.status_code == 200, opened.text
+        snapshot = opened.json()
+        versions = {item['id']: item['revision'] for item in snapshot['canvasItems']}
+        with client.stream('GET', path + '/subscribe', params={'after': 0, 'protocol': 2}) as response:
+            assert response.status_code == 200, response.read()
+            assert json.loads(next(response.iter_lines()))['type'] == 'bootstrap'
+
+        hide = dict(commandId=str(uuid4()), projectId=str(pid), type='canvas.hide',
+            expectedVersions=[dict(objectType='canvas_item', id=str(first_id), revision=versions[str(first_id)])],
+            payload=dict(itemId=str(first_id)))
+        hidden = client.post(path + '/commands', json=hide)
+        assert hidden.status_code == 200 and hidden.json()['status'] == 'applied', hidden.text
+        move = dict(commandId=str(uuid4()), projectId=str(pid), type='canvas.move',
+            expectedVersions=[dict(objectType='canvas_item', id=str(second_id), revision=versions[str(second_id)])],
+            payload=dict(items=[dict(itemId=str(second_id), position=dict(x=120, y=80))]))
+        moved = client.post(path + '/commands', json=move)
+        assert moved.status_code == 200 and moved.json()['status'] == 'applied', moved.text
+        assert json.loads((project_dir(local, pid) / 'project.json').read_text(encoding='utf-8'))['head'] == move['commandId']
+        saved = client.post(path + '/open').json()
+        assert not next(item for item in saved['canvasItems'] if item['id'] == str(first_id))['visible']
+        assert next(item for item in saved['canvasItems'] if item['id'] == str(second_id))['position'] == {'x': 120, 'y': 80}
+
+    writer = CreationProjects(LocalProjects(store.local.repository))
+    current_job = writer.snapshot(pid).jobs[0]
+    limit = dict(limitBytes=1048576, bytes=2097152, sizeKind='total')
+    details = GenerationFailure(category='local', stage='save', httpStatus=413,
+        message='生成视频超限', suggestion='请调高上限', videoSaveLimit=limit)
+    limited = Job.model_validate({**current_job.model_dump(mode='json'), 'status': 'failed', 'phase': 'save',
+        'recovery': 'local', 'resumeAllowed': True, 'errorDetails': details.model_dump(mode='json'),
+        'revision': current_job.revision + 1})
+    new_checkpoint = parse_command(dict(commandId=uuid4(), projectId=pid, type='job.checkpoint',
+        expectedVersions=[ver('job', current_job)], payload=dict(job=limited)))
+    receipt = writer.commit(new_checkpoint, lambda current: current.model_copy(update={
+        'jobs': tuple(limited if item.id == current_job.id else item for item in current.jobs)}), source='background')
+    assert receipt.status == 'applied'
+    raw = json.loads((project_dir(local, pid) / 'commits' / f'{new_checkpoint.commandId}.json').read_text(encoding='utf-8'))
+    assert raw['command']['payload']['job']['errorDetails']['videoSaveLimit'] == limit
+    fresh = CreationProjects(LocalProjects(store.local.repository))
+    assert fresh.snapshot(pid).jobs[0].errorDetails.videoSaveLimit.model_dump() == limit
+    assert fresh.history(pid)[0].command.commandId == new_checkpoint.commandId
+    with TestClient(create_app(LocalProjects(store.local.repository)), headers=headers) as client:
+        response = client.get(path + '/receipts/' + str(new_checkpoint.commandId))
+        assert response.status_code == 200, response.text
+        reopened = client.post(path + '/open').json()
+        job_data = next(job for job in reopened['jobs'] if job['id'] == str(current_job.id))
+        assert job_data['errorDetails']['videoSaveLimit'] == limit
+
+
 def test_download_pool_reuses_connections_without_carrying_cookies():
     async def run():
         pool = DownloadPool()

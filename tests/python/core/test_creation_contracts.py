@@ -343,6 +343,67 @@ def test_saved_job_and_checkpoint_fingerprints_preserve_codec_field_presence(vid
         CommitRecord.model_validate_json(json.dumps(original))
 
 
+def test_generation_failure_preserves_optional_field_presence():
+    from opendirector.domain.generation import GenerationFailure
+
+    required = dict(category='local', stage='save', message='save failed', suggestion='check disk')
+    limit = dict(limitBytes=1024, bytes=2048, sizeKind='total')
+    for details in [
+        required,
+        {**required, 'providerCode': None, 'requestId': None, 'httpStatus': None,
+         'videoSaveLimit': None, 'providerStatus': None},
+        {**required, 'providerCode': 'code', 'requestId': 'request', 'httpStatus': 413,
+         'videoSaveLimit': limit, 'providerStatus': 'failed'},
+    ]:
+        failure = GenerationFailure.model_validate(details)
+        assert failure.model_dump(mode='json') == details
+        assert json.loads(failure.model_dump_json()) == details
+
+
+@pytest.mark.parametrize('limit_field', [
+    pytest.param('absent', id='legacy-absent'),
+    pytest.param('null', id='explicit-null'),
+    pytest.param('value', id='with-limit'),
+])
+def test_job_checkpoint_fingerprint_preserves_video_save_limit_field_presence(limit_field):
+    from opendirector.infrastructure.creation_records import CommitRecord
+
+    def stored_digest(data):
+        return sha256(json.dumps(data, ensure_ascii=False, sort_keys=True,
+                                 separators=(',', ':')).encode()).hexdigest()
+
+    example = project_example()
+    saved = example.model_dump(mode='json')
+    saved['generationSpecs'][0]['currentResultId'] = None
+    saved['results'] = []
+    details = dict(category='provider', stage='poll', message='provider error', suggestion='retry later',
+                   providerCode='legacy', requestId='request-1', httpStatus=503, providerStatus='failed')
+    if limit_field == 'null':
+        details['videoSaveLimit'] = None
+    elif limit_field == 'value':
+        details['videoSaveLimit'] = dict(limitBytes=1024, bytes=4096, sizeKind='received')
+    job = dict(saved['jobs'][0], status='failed', phase='poll', recovery='retry', resumeAllowed=False,
+               errorDetails=details)
+    saved['jobs'][0] = job
+    checkpoint = command('job.checkpoint', {'job': example.jobs[0]}).model_dump(mode='json')
+    checkpoint['payload']['job'] = job
+    receipt = CommandReceipt(projectId=PROJECT, commandId=uid(90), status='noop',
+                             eventCursor=saved['eventCursor'], inputFingerprint=stored_digest(checkpoint))
+    original = dict(command=checkpoint, previousHead=str(uid(89)), snapshot=saved,
+                    receipt=receipt.model_dump(mode='json'), event=None)
+
+    restored = CommitRecord.model_validate_json(json.dumps(original))
+    restored_data = restored.model_dump(mode='json')
+    assert restored.receipt.inputFingerprint == stored_digest(checkpoint)
+    assert restored_data['command']['payload']['job']['errorDetails'] == details
+    assert restored_data['snapshot']['jobs'][0]['errorDetails'] == details
+    assert CommitRecord.model_validate_json(restored.model_dump_json()) == restored
+
+    details['videoSaveLimit'] = dict(limitBytes=1024, bytes=4096, sizeKind='total')
+    with pytest.raises(ValidationError, match='Commit identity is inconsistent'):
+        CommitRecord.model_validate_json(json.dumps(original))
+
+
 def test_snapshot_excludes_selection_credentials_and_wrong_model():
     snapshot = project_example().jobs[0].inputSnapshot.model_dump(mode='json')
     snapshot['model']['apiKey'] = 'private-key'
