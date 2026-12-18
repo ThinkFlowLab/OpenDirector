@@ -155,7 +155,7 @@ export const models = {
   "models.service.protocol": "接口协议",
   "models.service.connectionType": "接入方式",
   "models.service.connectionTypeNote":
-    "自部署服务仅用于自己部署的服务：对话网关会为它申请更大的输出预算，直连自身地址而不走系统代理，并开启自动检查服务能力；托管服务商的地址保持原有预算。",
+    "自部署服务仅用于自己部署的服务：对话网关会为它申请更大的输出预算，直连自身地址而不走系统代理，并开启自动检查服务能力；已知的托管服务商地址保持原有预算。",
   "models.service.selfHosted": "自部署服务（vLLM / vLLM-Omni）",
   "models.service.providerApi": "服务商 API",
   "models.service.provider": "提供商",

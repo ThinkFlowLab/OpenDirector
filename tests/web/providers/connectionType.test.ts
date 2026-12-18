@@ -53,6 +53,6 @@ test("both connection types and their note are offered in each display language"
     assert.notEqual(provider, selfHosted);
     assert.match(selfHosted, locale === "zh-CN" ? /自部署/ : /Self-hosted/);
     assert.match(provider, locale === "zh-CN" ? /服务商/ : /Provider API/);
-    assert.match(note, locale === "zh-CN" ? /托管服务商/ : /hosted provider/);
+    assert.match(note, locale === "zh-CN" ? /已知的托管服务商地址/ : /known hosted provider address/);
   }
 });
