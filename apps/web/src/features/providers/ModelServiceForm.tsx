@@ -750,7 +750,7 @@ export function ModelServiceForm({
               ? t("models.service.tooManyModels")
               : selectedModels.length
                 ? t(
-                    choosePrimary && selectedModels.length > 1
+                    choosePrimary
                       ? "models.service.willEnableCurrent"
                       : "models.service.willEnable",
                     { count: selectedModels.length, model: currentPrimary },

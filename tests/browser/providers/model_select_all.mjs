@@ -75,6 +75,7 @@ const copy = {
     startSetup: "开始设置", configureLanguage: "配置语言模型", addLanguage: "添加语言模型",
     current: "当前", currentAria: id => `将 ${id} 设为当前模型`,
     wizardCount: n => `${n} 个模型`,
+    willEnableOne: model => `将启用 1 个模型，保存后使用 ${model} 继续`,
     saveAndContinue: "保存并继续", chooseHarness: "选择已有 Harness",
   },
   "en-US": {
@@ -91,6 +92,8 @@ const copy = {
     startSetup: "Get started", configureLanguage: "Set up a language model", addLanguage: "Add a language model",
     current: "Current", currentAria: id => `Use ${id} as the current model`,
     willEnableCurrent: model => `Will enable 2 models; continue with ${model}`,
+    willEnableOne: model => `Will enable 1 model; continue with ${model}`,
+    saveAndContinue: "Save and continue", chooseHarness: "Choose an existing harness",
   },
 };
 
@@ -553,6 +556,55 @@ try {
     await englishWizard.close();
   }
 
+  for (const locale of ["zh-CN", "en-US"]) {
+    const soloWizard = await browser.newPage({ locale, viewport: { width: 1440, height: 1000 } });
+    try {
+      soloWizard.setDefaultTimeout(15000);
+      await soloWizard.addInitScript((value) => localStorage.setItem("opendirector.locale.v1", value), locale);
+      const soloModel = `solo-model-${locale === "zh-CN" ? "zh" : "en"}`;
+      await soloWizard.route("**/api/model-configs/discover", (route) =>
+        route.fulfill({ json: { models: [soloModel] } }));
+      const soloProjectId = crypto.randomUUID();
+      await call(`/api/creation/projects/${soloProjectId}/commands`, {
+        method: "POST",
+        body: { commandId: crypto.randomUUID(), projectId: soloProjectId, type: "project.create",
+          payload: { name: `Model select wizard solo ${locale} ${soloProjectId.slice(0, 8)}` } },
+      });
+      await soloWizard.goto(`${base}/ai-tool/ai-canvas/${soloProjectId}`);
+      const soloDialog = soloWizard.locator("dialog.cw-welcome");
+      const labels = copy[locale];
+      await button(labels.startSetup, soloDialog).click();
+      await button(labels.configureLanguage, soloDialog).click();
+      await button(labels.addLanguage, soloDialog).click();
+      await soloWizard.getByRole("combobox", { name: locale === "zh-CN" ? "提供商" : "Provider", exact: true }).click();
+      await soloWizard.getByRole("option", { name: labels.zhipu, exact: true }).click();
+      await soloWizard.getByLabel("API Key", { exact: true }).fill(fixtureKey);
+      await button(labels.fetch, soloDialog).click();
+      const soloPicker = soloDialog.locator(".cw-model-picker");
+      const soloRadio = soloPicker.getByRole("radio", { name: labels.currentAria(soloModel), exact: true });
+      await soloRadio.waitFor();
+      assert.equal(await soloRadio.isChecked(), true,
+        `${locale}: the single selected model is the current model`);
+      await soloDialog.locator(".cw-model-save-status").getByText(
+        labels.willEnableOne(soloModel), { exact: true }).waitFor();
+      const soloSave = soloWizard.waitForResponse((response) =>
+        response.url().endsWith("/api/model-configs/batch") && response.request().method() === "POST");
+      await button(labels.saveAndContinue, soloDialog).click();
+      const soloReceipt = await soloSave;
+      assert.ok(soloReceipt.ok(), await soloReceipt.text());
+      const soloSaved = await soloReceipt.json();
+      createdConfigIds.push(...soloSaved.map((item) => item.id));
+      const soloChosen = soloSaved.find((item) => item.modelId === soloModel);
+      assert.ok(soloChosen, `${locale}: the single chosen model is saved`);
+      await soloDialog.getByRole("heading", { name: labels.chooseHarness, exact: true }).waitFor();
+      const soloAssistant = await call(`/api/creation/projects/${soloProjectId}/assistant`);
+      assert.equal(soloAssistant.modelSelections.agent, soloChosen.id,
+        `${locale}: saving one chosen model lands on harness setup with that model selected`);
+    } finally {
+      await soloWizard.close();
+    }
+  }
+
   assert.equal(catalog.requests.length, 2, "Only the Chinese page discovers models");
   assert.ok(catalog.requests.every((request) =>
     request.method === "GET" && request.path === zhipuModelsPath && request.authorized));
@@ -568,6 +620,7 @@ try {
       "the first-run wizard model list scrolls inside a bounded window",
       "the wizard lets the user pick one current model and saving lands directly on harness setup",
       "the first-run wizard current-model controls are localized in both languages",
+      "a single selected language model is current and named in the footer in both languages",
       "each selected model exposes its service capability toggle and editable input modality controls",
       "the first-run wizard exposes the labelled capability toggle and modality controls",
       "an edited selection survives refresh",
