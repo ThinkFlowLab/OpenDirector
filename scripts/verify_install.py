@@ -59,7 +59,9 @@ print('PASS installed video trim with FFmpeg libx264 and ffprobe')
         "assert all((web_root() / name).stat().st_size for name in ('NOTICE', 'LICENSE', 'THIRD_PARTY_LICENSES.txt')); "
         "motion_assets = web_root() / 'assets/motion-templates'; "
         "assert (motion_assets / 'three.min.js').is_file() and (motion_assets / 'three.min.js').stat().st_size > 0; "
-        "assert 'three.js authors' in (motion_assets / 'LICENSE').read_text(encoding='utf-8'); "
+        "assert (motion_assets / 'anime.min.js').is_file() and (motion_assets / 'anime.min.js').stat().st_size > 0; "
+        "lic = (motion_assets / 'LICENSE').read_text(encoding='utf-8'); "
+        "assert 'three.js authors' in lic and 'Julian Garnier' in lic; "
         "subprocess.run([executable('default'), '--version'], check=True)"],
         cwd=temporary, env=env, check=True)
     with socket.socket() as listener:
@@ -89,8 +91,11 @@ print('PASS installed video trim with FFmpeg libx264 and ffprobe')
             asset = re.search(r'(?:src|href)="(/assets/[^"]+)"', html)
             assert asset and request(asset[1]), 'Built web assets missing'
             assert request('/assets/motion-templates/three.min.js'), 'Bundled Three.js missing'
-            assert b'three.js authors' in request('/assets/motion-templates/LICENSE'), 'Bundled Three.js LICENSE missing'
-            assert b'three.js authors' in request('/api/creation/motion/render-assets/LICENSE'), 'Motion render LICENSE route missing'
+            assert request('/assets/motion-templates/anime.min.js'), 'Bundled Anime.js missing'
+            lic_bytes = request('/assets/motion-templates/LICENSE')
+            assert b'three.js authors' in lic_bytes and b'Julian Garnier' in lic_bytes, 'Bundled vendor LICENSE missing'
+            render_lic = request('/api/creation/motion/render-assets/LICENSE')
+            assert b'three.js authors' in render_lic and b'Julian Garnier' in render_lic, 'Motion render LICENSE route missing'
             identity = str(uuid4())
             command = [str(cli), '--url', base, '--project', identity]
             subprocess.run([*command, 'project', 'create', '--name', 'Installed smoke'], cwd=temporary, env=env, check=True, capture_output=True)

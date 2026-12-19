@@ -686,3 +686,131 @@ test("motion runtime mints iframe-local object URLs on od:blobs from parent and 
   for (const fn of listeners.get("pagehide") ?? []) fn({});
   assert.deepEqual(revokedUrls, ["blob:null/mock-1", "blob:null/mock-2"]);
 });
+
+test("motion-runtime-core binds ctx.anime and ctx.timeline deterministically to clip sourceT and disables default main loop", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const vm = await import("node:vm");
+  const runtimePath = fileURLToPath(
+    new URL("../../../packages/core/src/opendirector/application/motion/motion_runtime/motion-runtime-core.js", import.meta.url),
+  );
+  const srcdocPath = fileURLToPath(
+    new URL("../../../apps/web/src/features/motion/motionWebSrcdoc.ts", import.meta.url),
+  );
+  const srcdocSource = readFileSync(srcdocPath, "utf8");
+  assert.ok(srcdocSource.includes("/assets/motion-templates/anime.min.js"));
+
+  const runtimeSrc = readFileSync(runtimePath, "utf8");
+  const createdTimelines: Array<{ seeks: number[]; paused: boolean; defaults: unknown }> = [];
+  const fakeAnime = {
+    engine: { useDefaultMainLoop: true },
+    createTimeline: (opts: { defaults?: unknown }) => {
+      const rec = { seeks: [] as number[], paused: false, defaults: opts?.defaults };
+      createdTimelines.push(rec);
+      return {
+        pause: () => {
+          rec.paused = true;
+        },
+        seek: (ms: number) => {
+          rec.seeks.push(ms);
+        },
+        revert: () => {},
+      };
+    },
+  };
+  const standaloneSeeks: number[] = [];
+  const makeStyle = () => ({
+    setProperty: () => {},
+    translate: "",
+    scale: "",
+    rotate: "",
+    transform: "",
+    opacity: "",
+    visibility: "",
+    clipPath: "",
+    filter: "",
+  });
+  const clipEl = {
+    tagName: "DIV",
+    style: makeStyle(),
+    children: [],
+    textContent: "",
+    dataset: { clipId: "c1" },
+    getAttribute: (name: string) =>
+      name === "data-clip-id" ? "c1" : name === "data-start" ? "1.0" : name === "data-source-offset" ? "0.25" : null,
+    hasAttribute: () => false,
+    setAttribute: () => {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    closest: () => null,
+  };
+  const stageEl = {
+    style: makeStyle(),
+    querySelectorAll: (sel: string) => (sel === "[data-clip-id]" ? [clipEl] : []),
+    querySelector: () => null,
+    getAnimations: () => [],
+  };
+  const sandbox: Record<string, unknown> = {
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Map,
+    WeakMap,
+    Set,
+    Promise,
+    JSON,
+    RegExp,
+    Error,
+    setTimeout,
+    clearTimeout,
+    anime: fakeAnime,
+    __odAnime: [{ pause: () => {}, seek: (ms: number) => standaloneSeeks.push(ms) }],
+    innerWidth: 1920,
+    innerHeight: 1080,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    getComputedStyle: () => ({ transform: "none", visibility: "visible", opacity: "1" }),
+    document: {
+      documentElement: { style: makeStyle(), setAttribute: () => {} },
+      getElementById: (id: string) => (id === "stage" ? stageEl : null),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+  };
+  sandbox.window = sandbox;
+  let buildCount = 0;
+  sandbox.__onBuild = () => {
+    buildCount += 1;
+  };
+  sandbox.__OD_BOOT__ = {
+    baseWidth: 1920,
+    baseHeight: 1080,
+    duration: 5,
+    fps: 30,
+    initialTime: 1.5,
+    interactive: false,
+    exportMode: false,
+    theme: {},
+    overrides: {},
+    mediaBindings: [],
+    script: 'ctx.timeline("hero", () => { window.__onBuild(); }, { clipId: "c1" });',
+  };
+  vm.runInNewContext(runtimeSrc, sandbox);
+
+  assert.equal(fakeAnime.engine.useDefaultMainLoop, false);
+  assert.equal(buildCount, 1);
+  assert.equal(createdTimelines.length, 1);
+  assert.equal(createdTimelines[0].paused, true);
+  assert.deepEqual(createdTimelines[0].seeks, [750]);
+  assert.deepEqual(standaloneSeeks, [1500]);
+
+  const motionApi = sandbox.__OD_MOTION__ as { seek: (t: number) => void };
+  motionApi.seek(3.0);
+  motionApi.seek(1.5);
+  assert.equal(buildCount, 1);
+  assert.deepEqual(createdTimelines[0].seeks, [750, 2250, 750]);
+  assert.deepEqual(standaloneSeeks, [1500, 3000, 1500]);
+});

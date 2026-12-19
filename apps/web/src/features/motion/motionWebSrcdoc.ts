@@ -70,6 +70,10 @@ export function buildWebMotionSrcdoc(options: {
   const threeTag = needsThree
     ? `<script src="/assets/motion-templates/three.min.js"></script>\n`
     : "";
+  const needsAnime = /\b(?:anime|timeline)\b/.test(web.script ?? "");
+  const animeTag = needsAnime
+    ? `<script src="/assets/motion-templates/anime.min.js"></script>\n`
+    : "";
 
   const baseCss = escapeStyleClose(
     motionRuntimeBaseCss
@@ -84,7 +88,7 @@ export function buildWebMotionSrcdoc(options: {
 <head>
 <meta charset="utf-8" />
 ${cspTag}${baseTag}<meta name="viewport" content="width=device-width,initial-scale=1" />
-${threeTag}<style id="od-base-css">
+${threeTag}${animeTag}<style id="od-base-css">
 ${baseCss}
 </style>
 <style id="od-user-css">

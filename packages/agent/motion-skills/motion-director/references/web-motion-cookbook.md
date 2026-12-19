@@ -97,7 +97,8 @@ if (el) {
 
 | API | Exact Runtime Behavior |
 | --- | --- |
-| `ctx.root`, `ctx.THREE` | `#stage` DOM element; global `window.THREE` (auto-loaded offline whenever script mentions `THREE`) |
+| `ctx.root`, `ctx.THREE`, `ctx.anime` | `#stage` DOM element; global `window.THREE`; global `window.anime` (bundled MIT Anime.js v5 with `engine.useDefaultMainLoop = false`, auto-loaded offline whenever script mentions `anime` or `timeline`) |
+| `ctx.timeline(id, buildFn, opts)` | Deterministic cached Anime.js timeline seeker (`buildFn(tl, anime)` runs once per `id`/`opts.key`, paused and seeked to `opts.clipId` `sourceT`, `opts.timeSec`, or global `ctx.t` via `tl.seek(sec * 1000)`). Target inner descendants so `[data-clip-id]` root overrides remain orthogonal |
 | `ctx.t` / `ctx.time`, `ctx.duration`, `ctx.progress`, `ctx.fps`, `ctx.frame` | Current seconds, total seconds, `0..1`, fps, integer frame index |
 | `ctx.width`, `ctx.height`, `ctx.theme` | Logical `baseWidth`, `baseHeight`, and live theme object |
 | `ctx.clamp(v, lo, hi)`, `ctx.lerp(a, b, k)` | Safe finite clamping & linear interpolation |
@@ -158,3 +159,39 @@ if (canvas && ctx.THREE) {
 
 - Always set `preserveDrawingBuffer: true` so Headless Chrome frame capture never reads a cleared WebGL buffer.
 - Never allocate new `WebGLRenderer`, geometries, or textures on every `seek(t)` — cache them on `canvas.__odThree`, compute all poses strictly from `ctx.t`, and call `renderer.render(...)` exactly once per seek.
+
+### Offline Timeline Engine (`ctx.anime` & `ctx.timeline`) — Stagger, Springs & SVG Draw/Morph
+Whenever `script` mentions `anime` or `timeline`, both Studio preview and offline Headless Chrome automatically load the bundled MIT `anime.min.js` runtime with `engine.useDefaultMainLoop = false` so wall-clock timers never drift:
+
+```js
+ctx.timeline(
+  "hero-bento",
+  (tl, anime) => {
+    tl.add(
+      ".bento-card",
+      {
+        opacity: [0, 1],
+        translateY: [36, 0],
+        scale: [0.92, 1],
+        duration: 620,
+        delay: anime.stagger(95),
+        ease: anime.spring({ bounce: 0.3, duration: 580 }),
+      },
+      0,
+    ).add(
+      anime.svg.createDrawable(".spark-path"),
+      {
+        draw: ["0 0", "0 1"],
+        duration: 640,
+        ease: "outCubic",
+      },
+      "-=260",
+    );
+  },
+  { clipId: "hero-bento-clip" },
+);
+```
+
+- Always target **descendant elements** (never `[data-clip-id]` root `translate/scale/rotate`) so user stage overrides stay 100% orthogonal.
+- Pass `{ clipId }` to bind the timeline to a clip's `sourceT` (honoring timeline drag, trim, and split), `{ timeSec }` for custom time, or omit both to bind to global composition time `ctx.t`.
+- Standalone animations created via `ctx.anime.animate(..., { autoplay: false })` may also be pushed to `window.__odAnime` for automatic frame-accurate seeking.

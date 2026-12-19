@@ -43,6 +43,8 @@ _SAFE_EXACT_STATIC_PATHS = frozenset(
     {
         "/api/creation/motion/render-assets/three.min.js",
         "/assets/motion-templates/three.min.js",
+        "/api/creation/motion/render-assets/anime.min.js",
+        "/assets/motion-templates/anime.min.js",
     }
 )
 _CHROME_CONCURRENCY_SEMAPHORE = threading.BoundedSemaphore(value=3)
@@ -679,10 +681,86 @@ def _strip_outer_stage_wrapper(html: str) -> str:
 _COLD_THREE_LOCK = threading.Lock()
 _COLD_THREE_DIR: Path | None = None
 _COLD_THREE_PATH: Path | None = None
+_COLD_ANIME_PATH: Path | None = None
+_COLD_LICENSE_PATH: Path | None = None
+
+
+def _ensure_cold_vendor_dir() -> Path:
+    global _COLD_THREE_DIR
+    if _COLD_THREE_DIR is None or not _COLD_THREE_DIR.is_dir():
+        _COLD_THREE_DIR = Path(tempfile.mkdtemp(prefix="opendirector-motion-vendor-"))
+        atexit.register(shutil.rmtree, str(_COLD_THREE_DIR), True)
+    return _COLD_THREE_DIR
+
+
+def _ensure_cold_vendor_license() -> Path | None:
+    global _COLD_LICENSE_PATH
+    if _COLD_LICENSE_PATH is not None and _COLD_LICENSE_PATH.is_file():
+        return _COLD_LICENSE_PATH
+    if SOURCE_ROOT is None:
+        return None
+    three_license = SOURCE_ROOT / "node_modules" / "three" / "LICENSE"
+    anime_license = SOURCE_ROOT / "node_modules" / "animejs" / "LICENSE.md"
+    if not three_license.is_file() and not anime_license.is_file():
+        return None
+    with _COLD_THREE_LOCK:
+        if _COLD_LICENSE_PATH is not None and _COLD_LICENSE_PATH.is_file():
+            return _COLD_LICENSE_PATH
+        cache_dir = _ensure_cold_vendor_dir()
+        parts: list[str] = []
+        if three_license.is_file():
+            parts.append("=== three (MIT) ===\n" + three_license.read_text(encoding="utf-8"))
+        if anime_license.is_file():
+            parts.append("=== animejs (MIT) ===\n" + anime_license.read_text(encoding="utf-8"))
+        out_path = cache_dir / "LICENSE"
+        tmp_path = cache_dir / f"LICENSE-{os.getpid()}-{uuid4().hex[:8]}"
+        try:
+            tmp_path.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+            tmp_path.replace(out_path)
+            _COLD_LICENSE_PATH = out_path
+        except Exception as exc:
+            logger.warning("Failed to prepare cold vendor license: %s", exc)
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return None
+        return out_path
+
+
+def _ensure_cold_anime_bundle() -> Path | None:
+    global _COLD_ANIME_PATH
+    if _COLD_ANIME_PATH is not None and _COLD_ANIME_PATH.is_file():
+        return _COLD_ANIME_PATH
+    if SOURCE_ROOT is None:
+        return None
+    src_path = SOURCE_ROOT / "node_modules" / "animejs" / "dist" / "bundles" / "anime.umd.min.js"
+    if not src_path.is_file():
+        return None
+    with _COLD_THREE_LOCK:
+        if _COLD_ANIME_PATH is not None and _COLD_ANIME_PATH.is_file():
+            return _COLD_ANIME_PATH
+        cache_dir = _ensure_cold_vendor_dir()
+        out_path = cache_dir / "anime.min.js"
+        tmp_path = cache_dir / f"anime-{os.getpid()}-{uuid4().hex[:8]}.min.js"
+        try:
+            banner = b"/*! For license information please see LICENSE */\n"
+            tmp_path.write_bytes(banner + src_path.read_bytes())
+            tmp_path.replace(out_path)
+            _COLD_ANIME_PATH = out_path
+        except Exception as exc:
+            logger.warning("Failed to prepare cold animejs bundle: %s", exc)
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return None
+    _ensure_cold_vendor_license()
+    return _COLD_ANIME_PATH
 
 
 def _ensure_cold_three_bundle() -> Path | None:
-    global _COLD_THREE_DIR, _COLD_THREE_PATH
+    global _COLD_THREE_PATH
     if _COLD_THREE_PATH is not None and _COLD_THREE_PATH.is_file():
         return _COLD_THREE_PATH
     if SOURCE_ROOT is None or not (SOURCE_ROOT / "node_modules" / "three").is_dir():
@@ -693,10 +771,7 @@ def _ensure_cold_three_bundle() -> Path | None:
     with _COLD_THREE_LOCK:
         if _COLD_THREE_PATH is not None and _COLD_THREE_PATH.is_file():
             return _COLD_THREE_PATH
-        if _COLD_THREE_DIR is None or not _COLD_THREE_DIR.is_dir():
-            _COLD_THREE_DIR = Path(tempfile.mkdtemp(prefix="opendirector-motion-vendor-"))
-            atexit.register(shutil.rmtree, str(_COLD_THREE_DIR), True)
-        cache_dir = _COLD_THREE_DIR
+        cache_dir = _ensure_cold_vendor_dir()
         out_path = cache_dir / "three.min.js"
         tmp_path = cache_dir / f"three-{os.getpid()}-{uuid4().hex[:8]}.min.js"
         script = (
@@ -716,11 +791,7 @@ def _ensure_cold_three_bundle() -> Path | None:
                 timeout=30,
             )
             tmp_path.replace(out_path)
-            three_license = SOURCE_ROOT / "node_modules" / "three" / "LICENSE"
-            if three_license.is_file():
-                shutil.copy2(three_license, cache_dir / "LICENSE")
             _COLD_THREE_PATH = out_path
-            return out_path
         except Exception as exc:
             logger.warning("Failed to build cold Three.js bundle: %s", exc)
             try:
@@ -728,6 +799,8 @@ def _ensure_cold_three_bundle() -> Path | None:
             except OSError:
                 pass
             return None
+    _ensure_cold_vendor_license()
+    return _COLD_THREE_PATH
 
 
 def resolve_bundled_static_file(rel_path: str) -> Path | None:
@@ -748,10 +821,10 @@ def resolve_bundled_static_file(rel_path: str) -> Path | None:
             continue
     if clean == "assets/motion-templates/three.min.js":
         return _ensure_cold_three_bundle()
-    if clean == "assets/motion-templates/LICENSE" and SOURCE_ROOT is not None:
-        three_license = SOURCE_ROOT / "node_modules" / "three" / "LICENSE"
-        if three_license.is_file():
-            return three_license.resolve()
+    if clean == "assets/motion-templates/anime.min.js":
+        return _ensure_cold_anime_bundle()
+    if clean == "assets/motion-templates/LICENSE":
+        return _ensure_cold_vendor_license()
     return None
 
 
@@ -761,6 +834,8 @@ def _resolve_bundled_static_url(base_url: str | None, rel_path: str) -> str:
     if canonical_origin:
         if clean == "assets/motion-templates/three.min.js" and not (web_root() / clean).is_file():
             return f"{canonical_origin}/api/creation/motion/render-assets/three.min.js"
+        if clean == "assets/motion-templates/anime.min.js" and not (web_root() / clean).is_file():
+            return f"{canonical_origin}/api/creation/motion/render-assets/anime.min.js"
         return f"{canonical_origin}/{clean}"
     found = resolve_bundled_static_file(clean)
     if found is not None:
@@ -963,6 +1038,12 @@ def build_web_motion_render_html(
     needs_three = bool(re.search(r"\bTHREE\b", raw_script))
     three_url = _resolve_bundled_static_url(base_url, "assets/motion-templates/three.min.js")
     three_tag = f'<script src="{three_url}"></script>\n' if needs_three else ""
+    needs_anime = bool(re.search(r"\b(?:anime|timeline)\b", raw_script))
+    anime_tag = (
+        f'<script src="{_resolve_bundled_static_url(base_url, "assets/motion-templates/anime.min.js")}"></script>\n'
+        if needs_anime
+        else ""
+    )
     if not base_url:
         def _rewrite_asset_attr(m: re.Match[str]) -> str:
             return f'{m.group(1)}{_resolve_bundled_static_url(None, m.group(2))}{m.group(3)}'
@@ -1004,6 +1085,7 @@ def build_web_motion_render_html(
         f'<meta charset="utf-8" />\n'
         f'<meta http-equiv="Content-Security-Policy" content="{csp_policy}" />\n'
         f'{three_tag}'
+        f'{anime_tag}'
         f'<style id="od-base-css">\n{base_css}\n</style>\n'
         f'<style id="od-user-css">\n{safe_css}\n</style>\n'
         f'</head>\n'

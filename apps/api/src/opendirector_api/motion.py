@@ -510,6 +510,17 @@ def motion_routes(
             headers={"Cache-Control": "public, max-age=3600"},
         )
 
+    @router.get("/render-assets/anime.min.js")
+    async def get_motion_render_anime():
+        path = await run_in_threadpool(resolve_bundled_static_file, "assets/motion-templates/anime.min.js")
+        if path is None:
+            return Response(status_code=404, content="Not found")
+        return FileResponse(
+            path=str(path),
+            media_type="application/javascript",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
     @router.get("/render-assets/LICENSE")
     async def get_motion_render_three_license():
         path = await run_in_threadpool(resolve_bundled_static_file, "assets/motion-templates/LICENSE")
