@@ -166,7 +166,7 @@ def main(argv=None):
     report_started_at = time.time()
     suite_outcome = args.suite_outcome
     if suite_outcome == "failure" and args.timings_dir is not None:
-        if read_text(args.timings_dir / "suite-exit").strip() == "124":
+        if read_text(args.timings_dir / "suite-exit").strip() in {"124", "137"}:
             suite_outcome = "timed_out"
     try:
         run_id = int(args.run_id)

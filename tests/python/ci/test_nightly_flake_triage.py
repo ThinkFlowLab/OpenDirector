@@ -101,7 +101,12 @@ def test_nightly_triage_budget_bounds_suite_and_always_publishes_report():
     assert bounded <= job['timeout-minutes'] - 5
     assert 'timeout ' in suite['run'] and '39m' in suite['run']
     assert 'suite-start' in suite['run'] and 'suite-exit' in suite['run']
-    assert "steps.suite.outputs.timed_out != 'true'" in rerun['if']
+    assert '[ "$status" -eq 124 ]' in suite['run']
+    assert '[ "$status" -eq 137 ]' in suite['run']
+    assert collect['if'] == "steps.suite.outcome == 'failure' && steps.suite.outputs.timed_out != 'true'"
+    assert rerun['if'] == "steps.suite.outcome == 'failure' && steps.suite.outputs.timed_out != 'true'"
+    assert '--lf --last-failed-no-failures=none' in collect['run']
+    assert '--lf --last-failed-no-failures=none' in rerun['run']
     assert classify['if'] == 'always()'
     assert upload['if'] == 'always()'
     assert upload['with'] == {
@@ -212,32 +217,61 @@ def test_failed_subset_rerun_failure_stays_real_failure(tmp_path):
     assert github_output.strip() == 'classification=fail'
 
 
-def test_suite_timeout_writes_terminal_failure_and_collects_partial_tests(tmp_path):
+@pytest.mark.parametrize('exit_code', ['124', '137'])
+def test_suite_timeout_writes_terminal_failure_without_collecting(tmp_path, exit_code):
     now = time.time()
     base = now - 100
     markers = {
         'job-start': base,
         'suite-start': base + 10,
-        'collect-start': base + 50,
-        'watchlist-start': base + 52,
+        'watchlist-start': base + 50,
         'watchlist-end': base + 55,
-        'suite-exit': '124',
+        'suite-exit': exit_code,
     }
     data, summary, github_output = run_script(
         tmp_path,
         suite_outcome='failure',
         rerun_outcome='success',
-        failed_tests=('tests/a.py::test_partial',),
         watchlist_lines=('run1=pass', 'run2=pass', 'run3=pass'),
         markers=markers,
     )
     assert data['classification'] == 'fail'
     assert data['rerun'] == 'not-needed'
     assert data['suiteOutcome'] == 'timed_out'
+    assert data['failedTests'] == []
     assert data['timings']['suiteSeconds'] == pytest.approx(40.0)
-    assert data['timings']['collectSeconds'] == pytest.approx(2.0)
+    assert data['timings']['collectSeconds'] == 0.0
     assert 'Classification: **fail**' in summary
     assert github_output.strip() == 'classification=fail'
+
+
+def test_last_failed_none_does_not_select_tests_without_a_cache(tmp_path):
+    def run_collect(directory, *extra):
+        directory.mkdir()
+        (directory / 'test_sample.py').write_text('def test_one():\n    pass\n', encoding='utf-8')
+        return subprocess.run(
+            [sys.executable, '-m', 'pytest', '--noconftest', '-q', *extra],
+            cwd=directory,
+            env={
+                **os.environ,
+                'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1',
+                'PYTEST_ADDOPTS': '',
+                'PYTHONIOENCODING': 'utf-8',
+            },
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            timeout=30,
+        )
+
+    default = run_collect(tmp_path / 'default', '--lf', '--collect-only')
+    assert default.returncode == 0, default.stdout + default.stderr
+    assert 'test_sample.py::test_one' in default.stdout
+
+    none = run_collect(
+        tmp_path / 'none', '--lf', '--last-failed-no-failures=none', '--collect-only')
+    assert none.returncode == 5, none.stdout + none.stderr
+    assert 'test_sample.py::test_one' not in none.stdout
 
 
 def test_watchlist_absent_and_timeout_report_terminal_values(tmp_path):

@@ -76,19 +76,19 @@ jobs:
           status=$?
           set -e
           printf '%s\n' "$status" > "$RUNNER_TEMP/flake-triage/suite-exit"
-          if [ "$status" -eq 124 ]; then
+          if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
             echo "timed_out=true" >> "$GITHUB_OUTPUT"
           else
             echo "timed_out=false" >> "$GITHUB_OUTPUT"
           fi
           exit "$status"
       - name: Collect failed test ids
-        if: steps.suite.outcome == 'failure'
+        if: steps.suite.outcome == 'failure' && steps.suite.outputs.timed_out != 'true'
         timeout-minutes: 2
         run: |
           mkdir -p "$RUNNER_TEMP/flake-triage"
           date +%s.%N > "$RUNNER_TEMP/flake-triage/collect-start"
-          python -m pytest -m cpu --lf --collect-only -q 2>/dev/null | grep '::' > failed-tests.txt || true
+          python -m pytest -m cpu --lf --last-failed-no-failures=none --collect-only -q 2>/dev/null | grep '::' > failed-tests.txt || true
       - id: rerun
         if: steps.suite.outcome == 'failure' && steps.suite.outputs.timed_out != 'true'
         continue-on-error: true
@@ -97,7 +97,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/flake-triage"
           date +%s.%N > "$RUNNER_TEMP/flake-triage/rerun-start"
-          python -m pytest -m cpu --lf -q -ra
+          python -m pytest -m cpu --lf --last-failed-no-failures=none -q -ra
       - id: watchlist
         if: always()
         name: Probe flaky watchlist
