@@ -116,7 +116,7 @@ export function QuestionAnswerPanel({
       const target = highlighted >= 0
         ? optionRefs.current[highlighted]
         : defaultTextRef.current ?? savedCustomRef.current ?? customInputRef.current;
-      target?.focus();
+      (target ?? panel).focus();
     }
   }, [requestId, safeIndex, currentQuestion?.id, currentDraft.source]);
 
@@ -230,6 +230,7 @@ export function QuestionAnswerPanel({
   return (
     <section
       ref={panelRef}
+      tabIndex={-1}
       className="cw-question-answer-panel"
       data-question-answer-panel={requestId}
       aria-label={t("assistant.question.panelAria")}

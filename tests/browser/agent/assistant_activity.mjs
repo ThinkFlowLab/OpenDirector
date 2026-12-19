@@ -216,7 +216,7 @@ try {
   assert.ok(await customAnswer.evaluate((input) => input === document.activeElement));
   await page.reload();
   await mountQuestions("composer");
-  await option("color2").click();
+  await option("2").click();
   const saved = page.locator('[data-active-answer-source="custom"]');
   assert.ok(await saved.evaluate((button) => button === document.activeElement));
   assert.ok(await saved.evaluate((button) => {
@@ -227,9 +227,13 @@ try {
   assert.equal(await page.locator("[data-question-editor]").textContent(), "Start slowly and speed up");
   assert.ok(await submit.isEnabled());
   assert.equal(await page.locator('[aria-checked="true"]').count(), 0);
+  await previous.click();
+  await option("2").click();
+  await page.keyboard.press("Enter");
+  assert.equal(await submitted.count(), 0, "Reused option IDs must not capture Enter on an in-progress reply");
+  assert.equal(await page.locator("[data-question-editor]").textContent(), "Start slowly and speed up");
   await submit.click();
   assert.ok(await submit.isDisabled());
-  assert.match(await saved.textContent(), /Start slowly and speed up/);
   assert.equal(await submitted.textContent(), "options,custom");
 
   await page.reload();
