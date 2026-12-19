@@ -23,6 +23,8 @@ export function ModelPicker({
   onTest,
   results,
   renderRowTest,
+  currentModelId,
+  onCurrentChange,
   compact = false,
 }: {
   modelPlaceholder: string;
@@ -39,10 +41,13 @@ export function ModelPicker({
   onTest?: (id: string) => void;
   results: Record<string, ModelTestResult>;
   renderRowTest?: (id: string) => ReactNode;
+  currentModelId?: string;
+  onCurrentChange?: (id: string) => void;
   compact?: boolean;
 }) {
   const t = useT();
   const manualFieldId = useId();
+  const currentName = useId();
   const [query, setQuery] = useState("");
   const [onlySelected, setOnlySelected] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
@@ -289,6 +294,20 @@ export function ModelPicker({
                 <ModelLogo modelId={id} />
                 <span title={id}>{id}</span>
               </label>
+              {isSelected && currentModelId !== undefined && onCurrentChange && (
+                <label className="cw-model-current">
+                  <input
+                    type="radio"
+                    name={currentName}
+                    value={id}
+                    checked={id === currentModelId}
+                    disabled={disabled}
+                    aria-label={t("models.service.currentModelAria", { model: id })}
+                    onChange={() => onCurrentChange(id)}
+                  />
+                  <span>{t("models.service.currentModel")}</span>
+                </label>
+              )}
               {onTest && (
                 <button
                   type="button"

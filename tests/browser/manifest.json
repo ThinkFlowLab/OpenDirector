@@ -944,6 +944,14 @@
         "manual"
       ],
       "note": "Requires creation_server.py --workshop-fixture, FFmpeg and FFprobe. Models are explicit doubles."
+    },
+    {
+      "file": "canvas/first_run_current_model.mjs",
+      "previewSafe": true,
+      "lanes": [
+        "gate"
+      ],
+      "note": "First-run language model setup: selected rows offer a localized current-model radio, defaults and fallbacks stay valid, and saving two or thirty models connects the chosen saved config as the assistant default and lands on Harness; Settings keeps no current control."
     }
   ]
 }

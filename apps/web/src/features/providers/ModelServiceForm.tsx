@@ -32,6 +32,7 @@ import {
 import { CanvasIcon } from "../canvas/CanvasIcon";
 import { ModelPicker, type ModelTestResult } from "./ModelPicker";
 import { mergeLoadedStorage } from "./modelStorage.ts";
+import { resolveCurrentModel } from "./currentModel.ts";
 import { useT } from "../../i18n/I18nProvider";
 import {
   ConnectionFields,
@@ -75,7 +76,7 @@ export function ModelServiceForm({
   catalog: BackendModels;
   capability?: FirstRunCapability;
   onClose: () => void;
-  onSaved?: (models: ModelConfig[]) => void;
+  onSaved?: (models: ModelConfig[], current?: ModelConfig) => void;
   cancelButtonRef?: Ref<HTMLButtonElement>;
   onLockChange?: (capability: FirstRunCapability, locked: boolean) => void;
   multiModal?: boolean;
@@ -126,6 +127,7 @@ export function ModelServiceForm({
           .map((model) => model.modelId)
       : [],
   );
+  const [currentModel, setCurrentModel] = useState<string | undefined>();
   const [modelIds, setModelIds] = useState<string[]>(selectedModels);
   const [selectionEdited, setSelectionEdited] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -171,6 +173,7 @@ export function ModelServiceForm({
     };
   }, [connectionId]);
   const continuesSetup = capability === "text_response" && Boolean(onSaved);
+  const activeCurrentModel = continuesSetup ? resolveCurrentModel(selectedModels, currentModel) : undefined;
   const selectedTestFailed = continuesSetup && selectedModels.some((id) => results[id]?.status === "failed");
   const segmentation = value.protocol === "vllm_omni_segmentation";
   const depth = value.protocol === "vllm_omni_depth";
@@ -253,6 +256,7 @@ export function ModelServiceForm({
         ? [...mediaPresetModels]
         : await loadServiceModels(value, connection);
       setModelIds(models);
+      setCurrentModel(undefined);
       if (mediaPresetModels) {
         if (!connection) setSelectedModels(models);
       } else if (
@@ -318,8 +322,12 @@ export function ModelServiceForm({
         storageNeeded && storageEntered ? storage : null,
         appendOnly,
       );
-      if (onSaved) onSaved(saved);
-      else onClose();
+      if (onSaved) {
+        const currentSaved = continuesSetup && activeCurrentModel
+          ? saved.find((model) => model.modelId === activeCurrentModel)
+          : undefined;
+        onSaved(saved, currentSaved);
+      } else onClose();
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {
@@ -334,6 +342,7 @@ export function ModelServiceForm({
     setConnection(undefined);
     const presetModels = [...(preset?.modelsByKind?.[kind] ?? [])];
     setSelectedModels(presetModels);
+    setCurrentModel(undefined);
     setSelectionEdited(false);
     setModelIds(presetModels);
     setModelOptions({});
@@ -383,6 +392,7 @@ export function ModelServiceForm({
           : item.id === model.id),
     );
     setSelectedModels(peers.map((item) => item.modelId));
+    setCurrentModel(undefined);
     setSelectionEdited(false);
     setModelIds(peers.map((item) => item.modelId));
     setLoaded(false);
@@ -668,9 +678,12 @@ export function ModelServiceForm({
           onChange={(ids) => {
             keepResumeReceipts();
             setSelectedModels(ids);
+            setCurrentModel((current) => resolveCurrentModel(ids, current));
             setSelectionEdited(true);
             setError("");
           }}
+          currentModelId={continuesSetup ? activeCurrentModel : undefined}
+          onCurrentChange={continuesSetup ? setCurrentModel : undefined}
           onTest={kind === "agent" ? (id) => void test(id) : undefined}
           results={results}
           compact
@@ -732,6 +745,11 @@ export function ModelServiceForm({
                     count: selectedModels.length,
                   })
                 : t("models.service.selectAtLeastOne"))}
+          {continuesSetup && activeCurrentModel && (
+            <span className="cw-model-current-hint">
+              {t("models.service.currentModelHint", { model: activeCurrentModel })}
+            </span>
+          )}
         </div>
         {!existing && multiModal && !connection && (
           <button

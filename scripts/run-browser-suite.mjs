@@ -87,6 +87,7 @@ const workflows = [
     env: { PYTHON: "python" },
   },
   { name: "first-run setup", script: "tests/browser/canvas/first_run.mjs" },
+  { name: "first-run current model", script: "tests/browser/canvas/first_run_current_model.mjs" },
   { name: "first-run harness without model", script: "tests/browser/canvas/first_run_harness_without_model.mjs" },
   { name: "welcome draft preview", script: "tests/browser/canvas/welcome_draft_preview.mjs" },
   { name: "multimodal connection", script: "tests/browser/model_connection.mjs" },
