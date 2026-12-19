@@ -106,6 +106,7 @@ def test_nightly_triage_budget_bounds_suite_and_always_publishes_report():
     }
 
     assert suite['timeout-minutes'] < job['timeout-minutes']
+    assert 'if' not in suite
     for phase, step in budget_steps.items():
         assert f'--budget-phase {phase}' in step['run']
         assert '--job-start' in step['run']
@@ -113,6 +114,10 @@ def test_nightly_triage_budget_bounds_suite_and_always_publishes_report():
     assert 'timeout ' in suite['run']
     assert 'steps.budget-suite.outputs.seconds' in suite['run']
     assert 'suite-start' in suite['run'] and 'suite-exit' in suite['run']
+    assert "steps.budget-suite.outputs.enabled" in suite['run']
+    assert "printf '124\\n'" in suite['run']
+    assert 'timed_out=true' in suite['run']
+    assert 'exit 124' in suite['run']
     assert '[ "$status" -eq 124 ]' in suite['run']
     assert '[ "$status" -eq 137 ]' in suite['run']
     assert 'steps.budget-collect.outputs.enabled' in collect['if']
@@ -179,6 +184,23 @@ def test_budget_planner_reserves_report_headroom_for_slow_setup_and_failure_path
 
     assert triage.plan_phase('watchlist', 3600 - 360 - 10 - 59) == {'enabled': False, 'seconds': 0}
     assert triage.plan_phase('watchlist', 3600 - 360 - 10 - 60) == {'enabled': True, 'seconds': 60}
+
+
+def test_static_step_timeouts_exceed_dynamic_caps_plus_kill_grace():
+    triage = load_triage()
+    job = load_jobs()['pytest-flake-triage']
+    steps = {
+        'suite': named_step(job, 'Full Python suite'),
+        'collect': named_step(job, 'Collect failed test ids'),
+        'rerun': named_step(job, 'Rerun failed subset once'),
+        'watchlist': named_step(job, 'Probe flaky watchlist'),
+    }
+    for phase, step in steps.items():
+        outer_seconds = step['timeout-minutes'] * 60
+        dynamic_max = triage.PHASE_CAPS[phase] + triage.PHASE_GRACE_SECONDS[phase]
+        assert outer_seconds > dynamic_max
+        assert step['timeout-minutes'] < job['timeout-minutes']
+        assert dynamic_max <= triage.JOB_TIMEOUT_SECONDS - triage.REPORT_RESERVE_SECONDS
 
 
 def test_budget_cli_reads_job_start_marker_and_writes_outputs(tmp_path):
@@ -334,6 +356,32 @@ def test_suite_timeout_writes_terminal_failure_without_collecting(tmp_path, exit
     assert data['failedTests'] == []
     assert data['timings']['suiteSeconds'] == pytest.approx(40.0)
     assert data['timings']['collectSeconds'] == 0.0
+    assert 'Classification: **fail**' in summary
+    assert github_output.strip() == 'classification=fail'
+
+
+def test_budget_disabled_suite_records_setup_timing_and_terminal_failure(tmp_path):
+    now = time.time()
+    base = now - 3150
+    data, summary, github_output = run_script(
+        tmp_path,
+        suite_outcome='failure',
+        rerun_outcome='skipped',
+        watchlist_outcome='skipped',
+        markers={
+            'job-start': base,
+            'suite-start': base + 3150,
+            'suite-exit': '124',
+        },
+    )
+    assert data['classification'] == 'fail'
+    assert data['suiteOutcome'] == 'timed_out'
+    assert data['rerun'] == 'not-needed'
+    assert data['watchlist'] == 'not-run'
+    assert data['timings']['setupSeconds'] >= 3145.0
+    assert data['timings']['collectSeconds'] == 0.0
+    assert data['timings']['rerunSeconds'] == 0.0
+    assert data['timings']['watchlistSeconds'] == 0.0
     assert 'Classification: **fail**' in summary
     assert github_output.strip() == 'classification=fail'
 

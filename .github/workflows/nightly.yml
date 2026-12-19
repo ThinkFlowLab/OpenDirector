@@ -71,13 +71,17 @@ jobs:
             --job-start "$RUNNER_TEMP/flake-triage/job-start" \
             --github-output "$GITHUB_OUTPUT"
       - id: suite
-        if: steps.budget-suite.outputs.enabled == 'true'
         continue-on-error: true
         name: Full Python suite
-        timeout-minutes: 40
+        timeout-minutes: 42
         run: |
           mkdir -p "$RUNNER_TEMP/flake-triage"
           date +%s.%N > "$RUNNER_TEMP/flake-triage/suite-start"
+          if [ "${{ steps.budget-suite.outputs.enabled }}" != "true" ]; then
+            printf '124\n' > "$RUNNER_TEMP/flake-triage/suite-exit"
+            echo "timed_out=true" >> "$GITHUB_OUTPUT"
+            exit 124
+          fi
           set +e
           timeout --signal=TERM --kill-after=30s "${{ steps.budget-suite.outputs.seconds }}s" python -m pytest tests -m cpu -q -ra
           status=$?
