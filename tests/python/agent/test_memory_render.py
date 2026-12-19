@@ -1,3 +1,4 @@
+from hashlib import sha256
 import json
 from uuid import UUID, uuid4
 
@@ -119,6 +120,48 @@ def test_memory_version_is_stable_and_ignores_inactive_records():
     changed = memory_version(fold([record(1, kind='fact', text='changed')]))
     assert changed != memory_version(fold([active]))
     assert memory_version(fold([candidate])) == memory_version(fold([]))
+
+
+def test_memory_version_matches_canonical_json_hash():
+    item = MemoryRecord(
+        seq=2,
+        id=UUID('00000000-0000-0000-0000-000000000001'),
+        projectId=PROJECT,
+        kind='fact',
+        status='active',
+        scope=MemoryScope(),
+        subject='a\u2028b',
+        text='中文 "q" \\next',
+        summary='summary',
+        evidence=(MemoryEvidence(
+            turnId=UUID('22222222-2222-2222-2222-222222222222'),
+            conversationId=UUID('33333333-3333-3333-3333-333333333333'),
+            configFingerprint=FINGERPRINT,
+            source='remember',
+        ),),
+        confidence=0.5,
+        source='test',
+        createdAt='2026-01-01T00:00:00Z',
+        updatedAt='2026-01-01T00:00:00Z',
+    )
+    payload = {
+        'renderer': 'opendirector:memory-render:v1',
+        'records': [{
+            'id': '00000000-0000-0000-0000-000000000001',
+            'seq': 2,
+            'kind': 'fact',
+            'subject': 'a\u2028b',
+            'text': '中文 "q" \\next',
+            'evidenceFingerprints': [[FINGERPRINT, None]],
+        }],
+    }
+    expected = 'sha256:' + sha256(json.dumps(
+        payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False,
+    ).encode('utf-8')).hexdigest()
+    index = fold([item])
+    assert memory_version(index) == expected
+    assert memory_version(index) == expected
+    assert memory_version([item]) == expected
 
 
 def test_prepare_memory_context_shadow_records_metrics_without_prefix(tmp_path):
@@ -253,3 +296,162 @@ def test_render_envelope_handles_model_dumped_references():
     assert '"role":"input"' in rendered.text
     assert rendered.sections == ('references',)
     assert memory_version(fold([])) in rendered.text
+
+
+def test_context_snapshot_rendering_matches_full_render():
+    from opendirector.domain.creation.assets import AssetRef
+
+    asset_ref = AssetRef(
+        assetId=uuid4(), revision=1, fingerprint='sha256:' + 'b' * 64, kind='image',
+    )
+    evidence = MemoryEvidence(
+        turnId=uuid4(), conversationId=uuid4(), configFingerprint=FINGERPRINT,
+        source='remember', assetRef=asset_ref,
+    )
+    records = [
+        record(1, kind='preference', text='prefer "wide" \\ shots\nnext', updated='2026-01-01T00:00:01Z'),
+        record(2, kind='constraint', text='rule ' + 'x' * 700, updated='2026-01-01T00:00:02Z'),
+        record(3, kind='fact', text='observation 中文\u2028text',
+               updated='2026-01-01T00:00:03Z').model_copy(update={'summary': 'summary only'}),
+        record(4, kind='decision', text='decision 中文',
+               updated='2026-01-01T00:00:04Z').model_copy(update={'summary': 'decision summary'}),
+        record(5, kind='decision', text='z' * 4000, updated='2026-01-01T00:00:05Z'),
+        MemoryRecord(**{
+            **record(6, kind='fact', text='with asset').model_dump(),
+            'evidence': (evidence,),
+        }),
+        record(7, kind='correction', status='candidate', text='candidate hidden'),
+        record(8, kind='fact', status='tombstone', text='tombstone hidden'),
+    ]
+    folded = fold(records)
+    snapshot = json.loads(json.dumps(agent_memory.build_context_snapshot(folded), ensure_ascii=False))
+    references = [
+        [],
+        [{'asset': {'id': 'a1', 'name': 'shot.png'}, 'role': 'output', 'note': None}],
+        [{'id': f'ref-{index}', 'value': 'v' * (index * 7)} for index in range(1, 20)],
+    ]
+    for refs in references:
+        for max_bytes in (0, 100, 1000, 2048, 4094, 4096):
+            expected = render_envelope(records, refs, max_bytes=max_bytes, index=fold(records))
+            actual = agent_memory.render_context_snapshot(snapshot, refs, max_bytes=max_bytes)
+            assert actual == expected
+    truncated = json.loads(json.dumps(snapshot, ensure_ascii=False))
+    lines = truncated['sections']['rules']['lines']
+    truncated['sections']['rules']['lines'] = lines[:1]
+    assert agent_memory.render_context_snapshot(truncated, [], max_bytes=4096) is None
+
+
+def test_prepare_memory_context_uses_snapshot_and_falls_back_safely(tmp_path, monkeypatch):
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    store.append_record(record(1, kind='preference', text='first rule'))
+    store.append_record(record(2, kind='fact', text='first fact'))
+    versions, _ = store.read_versions()
+    expected = render_envelope(versions, [{'id': 'a1'}], max_bytes=ENVELOPE_HARD_BYTES - 2)
+    baseline = prepare_memory_context(store, 'auto', references=[{'id': 'a1'}])
+    assert baseline.prefix == expected.text
+    assert not store.context_index_path.exists()
+    index = fold(versions)
+    assert store.write_context_index(agent_memory.build_context_snapshot(index)) is True
+
+    def forbidden(self):
+        raise AssertionError('snapshot path must not parse records')
+
+    monkeypatch.setattr(MemoryStore, 'read_versions', forbidden)
+    cached = prepare_memory_context(MemoryStore(root), 'auto', references=[{'id': 'a1'}])
+    assert cached.prefix == expected.text
+    assert cached.stats['records'] == 2
+    assert cached.stats['version'] == memory_version(index)
+    monkeypatch.undo()
+
+    raw_cache = store.context_index_path.read_bytes()
+    tampered = json.loads(raw_cache)
+    tampered['sections']['rules']['lines'] = ['- [preference] tampered']
+    store.context_index_path.write_text(json.dumps(tampered), encoding='utf-8')
+    fallback = prepare_memory_context(MemoryStore(root), 'auto', references=[{'id': 'a1'}])
+    assert fallback.prefix == expected.text
+    assert 'tampered' not in fallback.prefix
+
+    store.context_index_path.write_bytes(raw_cache)
+    with store.records_path.open('a', encoding='utf-8') as stream:
+        stream.write(json.dumps(record(3, kind='constraint', text='direct append').model_dump(mode='json'),
+                              ensure_ascii=False) + '\n')
+    updated_versions, _ = store.read_versions()
+    updated_expected = render_envelope(updated_versions, [{'id': 'a1'}], max_bytes=ENVELOPE_HARD_BYTES - 2)
+    stale = prepare_memory_context(MemoryStore(root), 'auto', references=[{'id': 'a1'}])
+    assert stale.prefix == updated_expected.text
+    assert 'direct append' in stale.prefix
+    assert store.context_index_path.read_bytes() == raw_cache
+
+    store.context_index_path.unlink()
+    store.context_index_path.write_text('{broken', encoding='utf-8')
+    broken = prepare_memory_context(MemoryStore(root), 'auto', references=[{'id': 'a1'}])
+    assert broken.prefix == updated_expected.text
+    store.context_index_path.unlink()
+
+    outside = root / 'outside.json'
+    outside.write_text('{"keep":true}', encoding='utf-8')
+    store.context_index_path.symlink_to(outside)
+    symlinked = prepare_memory_context(MemoryStore(root), 'auto', references=[{'id': 'a1'}])
+    assert symlinked.prefix == updated_expected.text
+    assert store.write_context_index(agent_memory.build_context_snapshot(fold(updated_versions))) is False
+    assert outside.read_text(encoding='utf-8') == '{"keep":true}'
+    store.context_index_path.unlink()
+
+    store.context_index_path.mkdir()
+    nonregular = prepare_memory_context(MemoryStore(root), 'auto', references=[{'id': 'a1'}])
+    assert nonregular.prefix == updated_expected.text
+    assert store.write_context_index(agent_memory.build_context_snapshot(fold(updated_versions))) is False
+    store.context_index_path.rmdir()
+
+
+def test_memory_version_matches_json_dumps_for_escaped_and_multi_evidence_records():
+    from opendirector.domain.creation.assets import AssetRef
+
+    asset_ref = AssetRef(
+        assetId=uuid4(), revision=2, fingerprint='sha256:' + 'c' * 64, kind='video',
+    )
+    item = MemoryRecord(
+        seq=7,
+        id=UUID('00000000-0000-0000-0000-000000000002'),
+        projectId=PROJECT,
+        kind='decision',
+        status='active',
+        scope=MemoryScope(),
+        subject='a\u2028b "q" \\x',
+        text='中文\n\t"quote" \\ 😀 \x00\x1f / <>&',
+        summary='summary',
+        evidence=(
+            MemoryEvidence(
+                turnId=uuid4(), conversationId=uuid4(), configFingerprint=FINGERPRINT,
+                source='remember',
+            ),
+            MemoryEvidence(
+                turnId=uuid4(), conversationId=uuid4(), configFingerprint='sha256:' + 'd' * 64,
+                source='decision', assetRef=asset_ref,
+            ),
+        ),
+        confidence=0.5,
+        source='test',
+        createdAt='2026-01-01T00:00:00Z',
+        updatedAt='2026-01-01T00:00:00Z',
+    )
+    payload = {
+        'renderer': 'opendirector:memory-render:v1',
+        'records': [{
+            'id': '00000000-0000-0000-0000-000000000002',
+            'seq': 7,
+            'kind': 'decision',
+            'subject': 'a\u2028b "q" \\x',
+            'text': '中文\n\t"quote" \\ 😀 \x00\x1f / <>&',
+            'evidenceFingerprints': [
+                [FINGERPRINT, None],
+                ['sha256:' + 'd' * 64, 'sha256:' + 'c' * 64],
+            ],
+        }],
+    }
+    expected = 'sha256:' + sha256(json.dumps(
+        payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False,
+    ).encode('utf-8')).hexdigest()
+    assert memory_version(fold([item])) == expected

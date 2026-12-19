@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-import bisect
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from hashlib import sha256
+from json.encoder import encode_basestring
 import json
 import logging
 import os
+from operator import itemgetter
 from pathlib import Path
 import re
 import time
@@ -66,6 +67,8 @@ SECTION_FOR_KIND = {
 class MemoryIndex:
     records: dict[str, MemoryRecord]
     seq: int
+    version: str | None = field(default=None, compare=False, repr=False)
+    _sections: tuple | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -152,14 +155,20 @@ def asset_entries(snapshot: object | None) -> dict[str, dict]:
     return entries
 
 
+def _uuid_text(value: UUID) -> str:
+    text = value.hex
+    return f'{text[:8]}-{text[8:12]}-{text[12:16]}-{text[16:20]}-{text[20:]}'
+
+
 def fold(records) -> MemoryIndex:
     iterable = records.values() if isinstance(records, Mapping) else records
     by_id: dict[str, MemoryRecord] = {}
     seq = 0
     for item in iterable:
         record = item if isinstance(item, MemoryRecord) else MemoryRecord.model_validate(item)
-        seq = max(seq, record.seq)
-        key = str(record.id)
+        if record.seq > seq:
+            seq = record.seq
+        key = _uuid_text(record.id)
         existing = by_id.get(key)
         if existing is None or record.seq >= existing.seq:
             by_id[key] = record
@@ -174,33 +183,56 @@ def record_counts(index: MemoryIndex) -> MemoryCounts:
     return MemoryCounts(**counts)
 
 
-def memory_version(index: MemoryIndex | list[MemoryRecord]) -> str:
-    folded = index if isinstance(index, MemoryIndex) else fold(index)
+def _json_string_content(value: str) -> str:
+    if value.isprintable() and '"' not in value and '\\' not in value:
+        return value
+    return encode_basestring(value)[1:-1]
+
+
+def _canonical_version_payload(folded: MemoryIndex) -> str:
+    active = [(key, record) for key, record in folded.records.items() if record.status == 'active']
+    active.sort(key=itemgetter(0))
     rows = []
-    for record in folded.records.values():
-        if record.status != 'active':
-            continue
-        evidence = sorted(
-            {
+    append = rows.append
+    for key, record in active:
+        evidence = record.evidence
+        subject = _json_string_content(record.subject)
+        text = _json_string_content(record.text)
+        if len(evidence) == 1:
+            item = evidence[0]
+            asset = item.assetRef
+            if asset is None:
+                fingerprints = f'[["{item.configFingerprint}",null]]'
+            else:
+                fingerprints = f'[["{item.configFingerprint}","{asset.fingerprint}"]]'
+        else:
+            pairs = sorted({
                 (
                     item.configFingerprint,
                     item.assetRef.fingerprint if item.assetRef is not None else None,
                 )
-                for item in record.evidence
-            }
+                for item in evidence
+            })
+            fingerprints = '[' + ','.join(
+                f'["{config}",' + ('null' if fingerprint is None else f'"{fingerprint}"') + ']'
+                for config, fingerprint in pairs
+            ) + ']'
+        append(
+            f'{{"evidenceFingerprints":{fingerprints},"id":"{key}","kind":"{record.kind}",'
+            f'"seq":{record.seq},"subject":"{subject}","text":"{text}"}}'
         )
-        rows.append({
-            'id': str(record.id),
-            'seq': record.seq,
-            'kind': record.kind,
-            'subject': record.subject,
-            'text': record.text,
-            'evidenceFingerprints': [list(pair) for pair in evidence],
-        })
-    rows.sort(key=lambda row: row['id'])
-    payload = {'renderer': RENDERER_VERSION, 'records': rows}
-    encoded = json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
-    return 'sha256:' + sha256(encoded).hexdigest()
+    return '{"records":[' + ','.join(rows) + '],"renderer":"' + RENDERER_VERSION + '"}'
+
+
+def memory_version(index: MemoryIndex | list[MemoryRecord]) -> str:
+    if isinstance(index, MemoryIndex) and index.version is not None:
+        return index.version
+    folded = index if isinstance(index, MemoryIndex) else fold(index)
+    payload = _canonical_version_payload(folded)
+    version = 'sha256:' + sha256(payload.encode('utf-8')).hexdigest()
+    if isinstance(index, MemoryIndex):
+        object.__setattr__(index, 'version', version)
+    return version
 
 
 def build_state(
@@ -675,6 +707,34 @@ def _assemble_envelope(version: str, items: list[tuple[str, str]]) -> tuple[str,
     return '\n'.join(lines), tuple(sections)
 
 
+def _render_sections(folded: MemoryIndex) -> tuple[tuple[MemoryRecord, ...], ...]:
+    cached = folded._sections
+    if cached is not None:
+        return cached
+    rules: list[MemoryRecord] = []
+    observations: list[MemoryRecord] = []
+    decisions: list[MemoryRecord] = []
+    sections_for_kind = SECTION_FOR_KIND
+    for record in folded.records.values():
+        if record.status != 'active':
+            continue
+        section = sections_for_kind[record.kind]
+        if section == 'rules':
+            rules.append(record)
+        elif section == 'observations':
+            observations.append(record)
+        else:
+            decisions.append(record)
+    priorities = KIND_PRIORITY
+    order = lambda record: (priorities[record.kind], record.updatedAt, record.id.int)
+    rules.sort(key=order)
+    observations.sort(key=order)
+    decisions.sort(key=order)
+    result = (tuple(rules), tuple(observations), tuple(decisions))
+    object.__setattr__(folded, '_sections', result)
+    return result
+
+
 def render_envelope(
     records,
     references=(),
@@ -683,55 +743,145 @@ def render_envelope(
     index: MemoryIndex | None = None,
 ) -> RenderedEnvelope:
     folded = index if index is not None else fold(records)
-    active = [record for record in folded.records.values() if record.status == 'active']
     version = memory_version(folded)
-    items: list[tuple[str, str]] = []
-    rules = sorted(
-        (record for record in active if SECTION_FOR_KIND[record.kind] == 'rules'),
-        key=lambda record: (KIND_PRIORITY[record.kind], record.updatedAt, str(record.id)),
-    )
-    items.extend(('rules', f'- [{record.kind}] {_clean_line(record.summary or record.text)}') for record in rules)
+    rules, observations, decisions = _render_sections(folded)
     reference_lines = sorted({_reference_line(reference) for reference in references or ()})
-    items.extend(('references', line) for line in reference_lines)
-    observations = sorted(
-        (record for record in active if SECTION_FOR_KIND[record.kind] == 'observations'),
-        key=lambda record: (KIND_PRIORITY[record.kind], record.updatedAt, str(record.id)),
-    )
-    items.extend(('observations', f'- [{record.kind}] {_clean_line(record.summary or record.text)}') for record in observations)
-    decisions = sorted(
-        (record for record in active if SECTION_FOR_KIND[record.kind] == 'decisions'),
-        key=lambda record: (KIND_PRIORITY[record.kind], record.updatedAt, str(record.id)),
-    )
-    items.extend(('decisions', f'- [decision] {_clean_line(record.text or record.summary)}') for record in decisions)
+    total_items = len(rules) + len(reference_lines) + len(observations) + len(decisions)
     budget = max(0, int(max_bytes))
     soft_limit = min(ENVELOPE_SOFT_BYTES, budget)
-    if not items:
+    if not total_items:
         return RenderedEnvelope(text='', version=version, bytes=0, sections=(), dropped=0)
     base_size = len(f'<memory version="{version}">'.encode('utf-8')) + 1 + len('</memory>'.encode('utf-8'))
-    prefix_sizes: list[int] = []
-    section_name = None
+    items: list[tuple[str, str]] = []
     total = base_size
-    for section, line in items:
-        addition = len(line.encode('utf-8')) + 1
-        if section != section_name:
-            addition += len(f'[{section}]'.encode('utf-8')) + 1
+    section_name = None
+    stopped = False
+
+    def visit(section: str, lines) -> None:
+        nonlocal total, section_name, stopped
+        for line in lines:
+            if stopped:
+                return
+            addition = len(line.encode('utf-8')) + 1
+            if section != section_name:
+                addition += len(f'[{section}]'.encode('utf-8')) + 1
+            candidate = total + addition
+            if candidate > soft_limit and (items or candidate > budget):
+                stopped = True
+                return
             section_name = section
-        total += addition
-        prefix_sizes.append(total)
-    if total <= soft_limit:
-        kept = len(items)
-    else:
-        kept = bisect.bisect_right(prefix_sizes, soft_limit)
-        if kept == 0 and prefix_sizes[0] <= budget:
-            kept = 1
-    text, sections = _assemble_envelope(version, items[:kept])
+            total = candidate
+            items.append((section, line))
+
+    visit('rules', (f'- [{record.kind}] {_clean_line(record.summary or record.text)}' for record in rules))
+    visit('references', iter(reference_lines))
+    visit('observations', (f'- [{record.kind}] {_clean_line(record.summary or record.text)}' for record in observations))
+    visit('decisions', (f'- [decision] {_clean_line(record.text or record.summary)}' for record in decisions))
+    text, sections = _assemble_envelope(version, items)
     size = len(text.encode('utf-8'))
     return RenderedEnvelope(
         text=text,
         version=version,
         bytes=size,
         sections=sections,
-        dropped=len(items) - kept,
+        dropped=total_items - len(items),
+    )
+
+
+_SECTION_NAMES = ('rules', 'observations', 'decisions')
+
+
+def build_context_snapshot(index: MemoryIndex, *, version: str | None = None) -> dict:
+    resolved_version = version if version is not None else memory_version(index)
+    rules, observations, decisions = _render_sections(index)
+    active = len(rules) + len(observations) + len(decisions)
+    base_size = len(f'<memory version="{resolved_version}">'.encode('utf-8')) + 1 + len('</memory>'.encode('utf-8'))
+
+    def section_payload(section: str, records: tuple[MemoryRecord, ...]) -> dict:
+        lines: list[str] = []
+        used = base_size
+        heading_cost = len(f'[{section}]'.encode('utf-8')) + 1
+        for position, record in enumerate(records):
+            if section == 'decisions':
+                line = f'- [decision] {_clean_line(record.text or record.summary)}'
+            else:
+                line = f'- [{record.kind}] {_clean_line(record.summary or record.text)}'
+            addition = len(line.encode('utf-8')) + 1
+            if position == 0:
+                addition += heading_cost
+            lines.append(line)
+            used += addition
+            if used > ENVELOPE_HARD_BYTES:
+                break
+        return {'total': len(records), 'lines': lines}
+
+    return {
+        'seq': index.seq,
+        'version': resolved_version,
+        'active': active,
+        'sections': {
+            'rules': section_payload('rules', rules),
+            'observations': section_payload('observations', observations),
+            'decisions': section_payload('decisions', decisions),
+        },
+    }
+
+
+def render_context_snapshot(
+    snapshot: dict,
+    references=(),
+    *,
+    max_bytes: int = ENVELOPE_HARD_BYTES,
+) -> RenderedEnvelope | None:
+    version = snapshot['version']
+    sections = snapshot['sections']
+    reference_lines = sorted({_reference_line(reference) for reference in references or ()})
+    total_items = sum(sections[name]['total'] for name in _SECTION_NAMES) + len(reference_lines)
+    budget = max(0, int(max_bytes))
+    soft_limit = min(ENVELOPE_SOFT_BYTES, budget)
+    if not total_items:
+        return RenderedEnvelope(text='', version=version, bytes=0, sections=(), dropped=0)
+    base_size = len(f'<memory version="{version}">'.encode('utf-8')) + 1 + len('</memory>'.encode('utf-8'))
+    items: list[tuple[str, str]] = []
+    total = base_size
+    section_name = None
+    stopped = False
+    incomplete = False
+
+    def visit(section: str, lines, stored_total: int) -> None:
+        nonlocal total, section_name, stopped, incomplete
+        consumed = 0
+        for line in lines:
+            if stopped:
+                return
+            consumed += 1
+            addition = len(line.encode('utf-8')) + 1
+            if section != section_name:
+                addition += len(f'[{section}]'.encode('utf-8')) + 1
+            candidate = total + addition
+            if candidate > soft_limit and (items or candidate > budget):
+                stopped = True
+                return
+            section_name = section
+            total = candidate
+            items.append((section, line))
+        if not stopped and consumed == len(lines) and stored_total > len(lines):
+            incomplete = True
+
+    visit('rules', sections['rules']['lines'], sections['rules']['total'])
+    visit('references', reference_lines, len(reference_lines))
+    visit('observations', sections['observations']['lines'], sections['observations']['total'])
+    visit('decisions', sections['decisions']['lines'], sections['decisions']['total'])
+    if incomplete:
+        return None
+    text, rendered_sections = _assemble_envelope(version, items)
+    size = len(text.encode('utf-8'))
+    return RenderedEnvelope(
+        text=text,
+        version=version,
+        bytes=size,
+        sections=rendered_sections,
+        dropped=total_items - len(items),
     )
 
 
@@ -827,29 +977,14 @@ def memory_lock(store: MemoryStore, cancel=None, deadline: float | None = None, 
         store.lock.release()
 
 
-def prepare_memory_context(
-    store: MemoryStore,
+def _memory_context_from_rendered(
+    rendered: RenderedEnvelope,
+    active: int,
     mode: str,
-    *,
-    references=(),
-    conversation_id: UUID | str | None = None,
-    turn_id: UUID | str | None = None,
+    conversation_id: UUID | str | None,
+    turn_id: UUID | str | None,
 ) -> MemoryContext:
-    if mode not in {'shadow', 'auto'} or not store.exists():
-        return MemoryContext('', 0, None, {})
-    try:
-        versions, _ = store.read_versions()
-    except (MemoryCorrupt, ProjectError, OSError, ValueError):
-        return MemoryContext('', 0, None, {})
-    index = fold(versions)
-    rendered = render_envelope(
-        index.records,
-        references,
-        max_bytes=ENVELOPE_HARD_BYTES - len(MEMORY_SEPARATOR.encode('utf-8')),
-        index=index,
-    )
     version = rendered.version
-    active = sum(1 for record in index.records.values() if record.status == 'active')
     stats = {
         'bytes': rendered.bytes,
         'sections': list(rendered.sections),
@@ -878,6 +1013,56 @@ def prepare_memory_context(
         stats=stats,
         event=event,
     )
+
+
+def _refresh_context_index_safe(store: MemoryStore, index: MemoryIndex, version: str | None = None) -> None:
+    try:
+        snapshot = build_context_snapshot(index, version=version)
+        store.write_context_index(snapshot)
+    except Exception:
+        logger.exception('agent.memory.context_index.failed')
+
+
+def prepare_memory_context(
+    store: MemoryStore,
+    mode: str,
+    *,
+    references=(),
+    conversation_id: UUID | str | None = None,
+    turn_id: UUID | str | None = None,
+) -> MemoryContext:
+    if mode not in {'shadow', 'auto'} or not store.exists():
+        return MemoryContext('', 0, None, {})
+    try:
+        snapshot = store.read_context_index()
+    except (OSError, ValueError, TypeError):
+        snapshot = None
+    if snapshot is not None:
+        try:
+            rendered = render_context_snapshot(
+                snapshot,
+                references,
+                max_bytes=ENVELOPE_HARD_BYTES - len(MEMORY_SEPARATOR.encode('utf-8')),
+            )
+        except (KeyError, TypeError, ValueError):
+            rendered = None
+        if rendered is not None:
+            return _memory_context_from_rendered(
+                rendered, snapshot['active'], mode, conversation_id, turn_id,
+            )
+    try:
+        versions, _ = store.read_versions()
+    except (MemoryCorrupt, ProjectError, OSError, ValueError):
+        return MemoryContext('', 0, None, {})
+    index = fold(versions)
+    rendered = render_envelope(
+        index.records,
+        references,
+        max_bytes=ENVELOPE_HARD_BYTES - len(MEMORY_SEPARATOR.encode('utf-8')),
+        index=index,
+    )
+    active = sum(1 for record in index.records.values() if record.status == 'active')
+    return _memory_context_from_rendered(rendered, active, mode, conversation_id, turn_id)
 
 
 def record_turn(
@@ -985,6 +1170,8 @@ def record_turn(
         )
         check_deadline(cancel, deadline)
         store.write_state(new_state)
+        if new_versions:
+            _refresh_context_index_safe(store, new_index, new_state.version)
         _append_event_safe(store, {
             'type': 'extract',
             'at': timestamp,
@@ -1056,6 +1243,7 @@ def transition_record(
             compact = True
         new_state = build_state(new_index, state)
         store.write_state(new_state)
+        _refresh_context_index_safe(store, new_index, new_state.version)
         _append_event_safe(store, {
             'type': 'status',
             'at': timestamp,

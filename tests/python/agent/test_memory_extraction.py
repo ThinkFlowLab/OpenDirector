@@ -592,3 +592,42 @@ def test_memory_lock_releases_lock_when_guard_exit_fails(tmp_path):
     other = MemoryStore(root)
     other.lock.acquire(timeout=0)
     other.lock.release()
+
+
+def test_record_turn_and_transition_refresh_context_snapshot(tmp_path):
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    settings = {
+        'snapshot': snapshot(),
+    }
+    result = record_turn(
+        store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=TURN,
+        message={'id': str(TURN), 'role': 'user', 'text': '记住：keep'},
+        reply={'status': 'complete', 'text': 'done'},
+        preferences={'image': {'modelConfigId': 'cfg', 'modelName': 'M'}},
+        config_fingerprint=FINGERPRINT,
+        **settings,
+    )
+    assert store.context_index_path.exists()
+    snapshot_data = MemoryStore(root).read_context_index()
+    assert snapshot_data is not None
+    assert snapshot_data['version'] == result['version']
+    assert snapshot_data['active'] == 1
+    assert snapshot_data['sections']['rules']['total'] == 1
+    assert snapshot_data['sections']['observations']['total'] == 0
+    assert not list(store.directory.glob('.opendirector-*.tmp'))
+    entry = next(item for item in store.read_versions()[0] if item.kind == 'preference')
+    updated, idempotent, version = transition_record(
+        store, PROJECT, entry.id, 'tombstone', now='2026-01-01T00:05:00Z',
+    )
+    assert idempotent is False and updated.status == 'tombstone'
+    transitioned = MemoryStore(root).read_context_index()
+    assert transitioned is not None
+    assert transitioned['version'] == version
+    assert transitioned['active'] == 0
+    assert transitioned['sections']['rules']['total'] == 0
+    assert transitioned['sections']['observations']['total'] == 0
+    context = agent_memory.prepare_memory_context(MemoryStore(root), 'auto')
+    assert context.stats['version'] == version
+    assert context.stats['records'] == transitioned['active']
