@@ -359,3 +359,17 @@ def test_library_index_errors_are_localized(code, chinese, english):
     assert message == english
     assert message != 'Project storage is busy. Try again shortly.'
     assert localized_error_for_language('en-US', chinese=chinese, status=409, code=code) == english
+
+
+def test_remote_comfyui_errors_use_remote_english_messages():
+    from opendirector_api.localization import ENGLISH_BY_CODE
+
+    for code, chinese, english in [
+        ('remote_comfyui_prompt', '远程 ComfyUI 拒绝了这次生成请求。',
+         'The remote ComfyUI service rejected the generation request.'),
+        ('remote_comfyui_generation', '远程 ComfyUI 生成失败。', 'Remote ComfyUI generation failed.'),
+    ]:
+        assert ENGLISH_BY_CODE[code] == english
+        assert localized_error_for_language('en-US', chinese=chinese, status=502, code=code) == english
+        assert localized_error_for_language('zh-CN', chinese=chinese, status=502, code=code) == chinese
+        assert 'local' not in english.lower()
