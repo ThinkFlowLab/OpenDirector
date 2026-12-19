@@ -457,11 +457,18 @@ try {
       await reviewPage.goto(web + reviewPath.pathname + reviewPath.search);
       const selector = `dialog.cw-spend-dialog[open] [data-spend-request="${waiting.spendRequestId}"]`;
       const welcome = reviewPage.locator("dialog.cw-welcome[open]");
+      await reviewPage.locator(selector).waitFor();
+      assert.equal(await welcome.count(), 0, "Existing projects with models open the requested review directly");
+      await reviewPage.evaluate(async () => (await import("/src/backend/projects.ts")).releaseBackendProject());
+      reviewPath.searchParams.set("setup", "welcome");
+      await reviewPage.goto(web + reviewPath.pathname + reviewPath.search);
       await welcome.waitFor();
       assert.equal(await reviewPage.locator(selector).count(), 0, "Review waits until initial setup finishes");
       await welcome.getByRole("button", {name: "Get started", exact: true}).click();
       await welcome.getByRole("button", {name: "Set up a language model", exact: true}).click();
       await welcome.getByRole("button", {name: "review-translation Use this saved language model", exact: true}).click();
+      await welcome.getByRole("heading", {name: "Choose an existing harness", exact: true}).waitFor();
+      await welcome.getByRole("button", {name: "Continue", exact: true}).click();
       await welcome.getByRole("button", {name: "Create on canvas", exact: true}).click();
       await welcome.getByRole("checkbox", {name: "Generate an image", exact: true}).check();
       const imagePicker = welcome.getByRole("combobox", {name: "Choose a text-to-image model", exact: true});

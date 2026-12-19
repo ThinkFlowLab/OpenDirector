@@ -141,7 +141,7 @@ try {
       const tasks = await call(path + "/tool-tasks");
       assert.equal(tasks.tasks[0].status, "failed");
       assert.equal(final.spendCalls.filter(c => c.releaseReason === "rejected").length, 1);
-      if (en) await page.getByText(/Generation failed for “Video Blockout”/).waitFor();
+      await page.getByText(en ? /Generation failed for “3D blockout”/ : /「三维白模」生成失败/).waitFor();
     } else {
       assert.ok(final.jobs.every(j => j.status === "succeeded" && j.asset));
     }

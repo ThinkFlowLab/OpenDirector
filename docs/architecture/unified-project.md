@@ -159,6 +159,14 @@ UI、Agent 和后台完成写入共享可恢复变更通道。通知提示对象
 
 ### 调用费用记录 / Call cost records
 
+画布多结果生成使用一条带有 `batchId` 和 `batchCount` 的 `generation.submit` 命令。报价按整批数量计算。等待确认时只保存申请。确认时重新检查输入和价格，一次保存全部任务和对应的费用预留。重复确认沿用原任务，普通批次只自动启动尚未派发的任务。已记录派发失败的任务需要用户明确恢复，流水线的暂停和并发限制继续由流水线执行器控制。
+
+Canvas batches use one `generation.submit` with `batchId` and `batchCount`. The quote covers every candidate. Pending approval saves only the request. Approval checks the inputs and price again and saves all jobs and their reservations together. Replaying approval reuses the original jobs. Automatic first dispatch applies only to jobs that have never been dispatched. A recorded dispatch failure requires explicit recovery. The pipeline executor retains control of pauses and concurrency.
+
+保存生成结果时，同一次工程更新会记录任务成功和对应的调用费用。服务返回结果地址时即记录调用已完成，下载失败后可以重试读取原结果。按输出时长计价时，保存素材后以测得的时长计算费用，优先采用服务明确报告的用量。
+
+Result registration saves the successful job and its charge in the same project update. A result URL establishes that generation completed even if the download fails. Recovery can read that result again. Output-duration pricing uses the saved media duration when the provider has supplied no more authoritative usage.
+
 普通工具与选区预览通过同一个明确字段清单保存模型快照。费用申请和工具任务记录保留模型身份、执行选项、价格与对象存储位置，不保存 API 密钥、上传令牌或对象存储密钥。执行和远端控制从私有模型设置读取当前凭据，核对原模型连接，继续使用已接受的价格和参数。新的调用还会核对存储位置；已经提交的远端任务查询和取消不再上传素材，不受存储位置变化影响。更换密钥不改变报价或任务身份。
 
 Tools and selection previews persist model snapshots through the same explicit field list. Spend requests and tool records retain model identity, execution options, prices and object-storage location, without API keys, upload tokens or storage credentials. Execution and remote control resolve current credentials from private model settings, verify the accepted connection, and retain the accepted price and parameters. New calls also verify the storage location; querying or cancelling an existing remote task uploads no inputs and remains available after that location changes. Credential rotation does not change the quote or task identity.

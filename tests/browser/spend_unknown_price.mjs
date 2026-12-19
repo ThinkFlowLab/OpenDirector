@@ -193,7 +193,11 @@ try {
     const loaded = await until(() => call(path), s => s.assets.some(a => a.kind === "video") && s.canvasItems.some(i => i.kind === "video"));
     const source = loaded.canvasItems.find(i => i.kind === "video");
     await page.locator(`.react-flow__node[data-id="${source.id}"]`).click();
-    await page.getByRole("button", {name: en ? "Video blockout" : "视频脱模", exact: true}).click();
+    const toolbar = page.locator(".cw-selection-toolbar");
+    const structure = toolbar.getByRole("button", {name: en ? "Subject & structure" : "主体与结构", exact: true});
+    const more = toolbar.getByRole("button", {name: en ? "More" : "更多", exact: true});
+    await structure.or(more).first().click();
+    await page.getByRole("menuitem", {name: en ? "3D blockout" : "三维白模", exact: true}).click();
     await page.locator(".cw-spend-estimate").filter({hasText: en ? "Unknown price" : "价格未知"}).waitFor();
     const beforeBlockout = requests.filter(r => r.method === "POST").length;
     await page.locator("button.cw-va-primary").click();
