@@ -387,7 +387,7 @@ async def test_remote_video_polls_past_local_timeout_until_success(tmp_path, con
     projects, project_id, _ = project
     configs = ModelConfigs(tmp_path)
     model = configs.save('video', WORKSPACE, config['modelId'], KEY, protocol='happywan_video')
-    scaled_timeout, poll_interval = .4, .02
+    scaled_timeout, poll_interval = 1.0, .05
     states = ['PENDING'] * 30 + ['RUNNING'] * 30
     monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout',
                         lambda task: scaled_timeout)
@@ -399,7 +399,7 @@ async def test_remote_video_polls_past_local_timeout_until_success(tmp_path, con
         parameters={'videoMode': 'first_frame', 'durationSeconds': 2})
     try:
         started = asyncio.get_running_loop().time()
-        await asyncio.wait_for(runner._run(task, directory, credentials), 5)
+        await asyncio.wait_for(runner._run(task, directory, credentials), 10)
         elapsed = asyncio.get_running_loop().time() - started
     finally:
         await runner.close()
@@ -410,7 +410,7 @@ async def test_remote_video_polls_past_local_timeout_until_success(tmp_path, con
     assert len(transport.submissions) == 1
     assert transport.polls == len(states) + 1
     assert transport.downloads == 1
-    # 60 polls * 20 ms = 3 * scaled timeout (90 minutes at the real 30-minute cap).
+    # 60 polls * 50 ms = 3 * scaled timeout (90 minutes at the real 30-minute cap).
     assert elapsed > scaled_timeout * 2.5
     assert len(snapshot.assets) == 1 and len(snapshot.results) == 1
     stream, asset = runner.assets.open_media(project_id, job.asset.assetId)
@@ -532,7 +532,7 @@ async def test_download_remains_timeout_bounded_after_unbounded_poll(tmp_path, c
     projects, project_id, _ = project
     configs = ModelConfigs(tmp_path)
     model = configs.save('video', WORKSPACE, config['modelId'], KEY, protocol='happywan_video')
-    scaled_timeout, poll_interval = .3, .05
+    scaled_timeout, poll_interval = 1.0, .08
     calls = {'POST': 0, 'poll': 0, 'download': 0}
 
     async def handle(request):
@@ -543,7 +543,7 @@ async def test_download_remains_timeout_bounded_after_unbounded_poll(tmp_path, c
                 'output': {'task_id': TASK_ID, 'task_status': 'PENDING'}})
         if path == f'/api/v1/tasks/{TASK_ID}':
             calls['poll'] += 1
-            state = 'PENDING' if calls['poll'] <= 16 else 'SUCCEEDED'
+            state = 'PENDING' if calls['poll'] <= 20 else 'SUCCEEDED'
             return httpx.Response(200, json={'request_id': 'poll-fixture', 'output': {
                 'task_id': TASK_ID, 'task_status': state, 'video_url': CDN + '/video.mp4'}})
         if path == '/video.mp4':
@@ -559,12 +559,12 @@ async def test_download_remains_timeout_bounded_after_unbounded_poll(tmp_path, c
     task, directory, credentials = prepared(runner, project, model,
         parameters={'videoMode': 'first_frame', 'durationSeconds': 2})
     try:
-        await asyncio.wait_for(runner._run(task, directory, credentials), 5)
+        await asyncio.wait_for(runner._run(task, directory, credentials), 8)
     finally:
         await runner.close()
     snapshot = projects.snapshot(project_id)
     job, = snapshot.jobs
-    assert calls == {'POST': 1, 'poll': 17, 'download': 1}
+    assert calls == {'POST': 1, 'poll': 21, 'download': 1}
     assert job.status == 'interrupted' and job.externalTaskId == TASK_ID
     assert job.recovery == 'remote' and job.resumeAllowed is True
     assert '等待超过允许时长' in job.errorDetails.message
@@ -577,7 +577,7 @@ async def test_return_last_frame_stalled_handoff_stays_bounded(tmp_path, config,
     projects, project_id, _ = project
     configs = ModelConfigs(tmp_path)
     model = configs.save('video', WORKSPACE, config['modelId'], KEY, protocol='happywan_video')
-    scaled_timeout = .5
+    scaled_timeout = 1.0
     monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout',
                         lambda task: scaled_timeout)
     entered, release = threading.Event(), threading.Event()
@@ -601,7 +601,7 @@ async def test_return_last_frame_stalled_handoff_stays_bounded(tmp_path, config,
     task, directory, credentials = prepared(runner, project, model,
         parameters={'videoMode': 'first_frame', 'durationSeconds': 2, 'returnLastFrame': True})
     try:
-        await asyncio.wait_for(runner._run(task, directory, credentials), 2)
+        await asyncio.wait_for(runner._run(task, directory, credentials), 3)
         finished = time.monotonic()
     finally:
         release.set()

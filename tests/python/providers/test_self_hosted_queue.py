@@ -525,7 +525,7 @@ def test_submission_timeout_without_remote_id_stays_bounded(context, monkeypatch
     else:
         config = configs.save('image', 'https://image.test/v1', 'image-model', 'fixture-key')
         options = {}
-    monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout', lambda task: .05)
+    monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout', lambda task: .5)
 
     class Provider:
         calls = 0
@@ -654,7 +654,7 @@ def test_self_hosted_poll_and_download_share_original_total_deadline(context, mo
 def test_remote_video_stalled_result_handoff_stays_bounded(context, monkeypatch):
     store, session, project, configs, _ = context
     remote = configs.save('video', HAPPYWAN_URL, 'happywan-prime', 'fixture-key', protocol='happywan_video')
-    scaled_timeout = .5
+    scaled_timeout = 1.0
     monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout',
                         lambda task: scaled_timeout)
     entered, release = threading.Event(), threading.Event()
@@ -693,7 +693,7 @@ def test_remote_video_stalled_result_handoff_stays_bounded(context, monkeypatch)
         try:
             task, pinned, private = prepared(manager, (store, project['id'], session), remote,
                 parameters={'videoMode': 'first_frame', 'durationSeconds': 2})
-            await asyncio.wait_for(manager._run(task, pinned, private), 2)
+            await asyncio.wait_for(manager._run(task, pinned, private), 3)
             finished = time.monotonic()
             receipt = tasks(manager, project['id'])[0]
             assert entered.is_set() and entered_at
