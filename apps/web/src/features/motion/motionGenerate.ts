@@ -1,6 +1,7 @@
 import { headers, json, request, responseError } from "../../backend/api.ts";
 import { parseAssetSource } from "../../backend/assetSource.ts";
 import { resolveMediaSource } from "../../backend/creationClient.ts";
+import { abortable, readDelay } from "../../backend/resilientRead.ts";
 import { getActiveLocale, translate } from "../../i18n/messages.ts";
 import type { MotionData, MotionInputData } from "./motionPresets.ts";
 import type { MotionWebDoc } from "./motionWebDoc.ts";
@@ -389,16 +390,27 @@ function readRenderFraction(st: MotionRenderJobStatus): number {
   return 0;
 }
 
+export const DEFAULT_MOTION_RENDER_TIMEOUT_MS = 300_000;
+const DEFAULT_MOTION_RENDER_POLL_INTERVAL_MS = 280;
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException("Aborted", "AbortError");
+}
+
 export async function runWebMotionRenderJob(
   motion: MotionData,
   options?: {
     projectId?: string;
     signal?: AbortSignal;
     onProgress?: (fraction: number) => void;
+    timeoutMs?: number;
+    pollIntervalMs?: number;
   },
 ): Promise<{ jobId: string }> {
   const signal = options?.signal;
   const onProgress = options?.onProgress;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_MOTION_RENDER_TIMEOUT_MS;
+  const pollIntervalMs = options?.pollIntervalMs ?? DEFAULT_MOTION_RENDER_POLL_INTERVAL_MS;
   if (!motion.web || !motion.web.html.trim()) {
     throw new Error(translate(getActiveLocale(), "motion.error.emptyComposition"));
   }
@@ -424,52 +436,72 @@ export async function runWebMotionRenderJob(
       };
     });
 
-  const startRes = await request<MotionRenderJobStatus>("/creation/motion/render-jobs", {
-    ...json("POST", {
-      ...(options?.projectId ? { projectId: options.projectId } : {}),
-      web: motion.web,
-      width: motion.width || 1920,
-      height: motion.height || 1080,
-      fps: motion.fps || 30,
-      duration: motion.duration || 6,
-      mediaBindings,
-      audioVolume: motion.audioVolume ?? 1,
-      videoAudioVolume: motion.videoAudioVolume ?? 1,
-    }),
-    signal,
-  });
-
-  const jobId = startRes.jobId;
-  onProgress?.(readRenderFraction(startRes));
-
-  const abortListener = () => {
-    void fetch(`/api/creation/motion/render-jobs/${encodeURIComponent(jobId)}`, {
+  const runController = new AbortController();
+  let jobId: string | null = null;
+  let timeoutPhase: "start" | "poll" | null = null;
+  const timeoutError = (phase: "start" | "poll") => {
+    const key = phase === "start" ? "motion.error.renderStartTimedOut" : "motion.error.renderTimedOut";
+    const error = new Error(translate(getActiveLocale(), key));
+    error.name = "TimeoutError";
+    return error;
+  };
+  let cancelSent = false;
+  const cancelJob = () => {
+    if (cancelSent || !jobId) return;
+    cancelSent = true;
+    const job = jobId;
+    void fetch(`/api/creation/motion/render-jobs/${encodeURIComponent(job)}`, {
       method: "DELETE",
       headers,
     }).catch(() => {});
   };
-  signal?.addEventListener("abort", abortListener, { once: true });
+  const onExternalAbort = () => {
+    cancelJob();
+    runController.abort(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+  };
+  if (signal) {
+    if (signal.aborted) onExternalAbort();
+    else signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  const timeoutTimer = setTimeout(() => {
+    timeoutPhase = jobId ? "poll" : "start";
+    if (jobId) cancelJob();
+    runController.abort(timeoutError(timeoutPhase));
+  }, timeoutMs);
 
   try {
-    while (true) {
-      if (signal?.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
-      await new Promise<void>((resolve, reject) => {
-        const timer = window.setTimeout(() => {
-          signal?.removeEventListener("abort", onAbort);
-          resolve();
-        }, 280);
-        const onAbort = () => {
-          window.clearTimeout(timer);
-          reject(new DOMException("Aborted", "AbortError"));
-        };
-        signal?.addEventListener("abort", onAbort, { once: true });
-      });
+    const runSignal = runController.signal;
+    if (runSignal.aborted) throw abortReason(runSignal);
+    const startRes = await abortable(
+      request<MotionRenderJobStatus>("/creation/motion/render-jobs", {
+        ...json("POST", {
+          ...(options?.projectId ? { projectId: options.projectId } : {}),
+          web: motion.web,
+          width: motion.width || 1920,
+          height: motion.height || 1080,
+          fps: motion.fps || 30,
+          duration: motion.duration || 6,
+          mediaBindings,
+          audioVolume: motion.audioVolume ?? 1,
+          videoAudioVolume: motion.videoAudioVolume ?? 1,
+        }),
+        signal: runSignal,
+      }),
+      runSignal,
+    );
+    jobId = startRes.jobId;
+    onProgress?.(readRenderFraction(startRes));
 
-      const st = await request<MotionRenderJobStatus>(
-        `/creation/motion/render-jobs/${encodeURIComponent(jobId)}`,
-        { signal },
+    while (true) {
+      if (runSignal.aborted) throw abortReason(runSignal);
+      await readDelay(pollIntervalMs, runSignal);
+
+      const st = await abortable(
+        request<MotionRenderJobStatus>(
+          `/creation/motion/render-jobs/${encodeURIComponent(jobId)}`,
+          { signal: runSignal },
+        ),
+        runSignal,
       );
       onProgress?.(readRenderFraction(st));
       if (st.status === "done") {
@@ -483,19 +515,29 @@ export async function runWebMotionRenderJob(
         throw new DOMException("Aborted", "AbortError");
       }
     }
+  } catch (error) {
+    if (timeoutPhase) throw timeoutError(timeoutPhase);
+    throw error;
   } finally {
-    signal?.removeEventListener("abort", abortListener);
+    clearTimeout(timeoutTimer);
+    signal?.removeEventListener("abort", onExternalAbort);
   }
+}
+
+export function motionRenderVideoUrl(jobId: string, projectId?: string): string {
+  const url = `/api/creation/motion/render-jobs/${encodeURIComponent(jobId)}/video`;
+  return projectId ? `${url}?projectId=${encodeURIComponent(projectId)}` : url;
 }
 
 export async function downloadWebMotionRenderBlob(
   jobId: string,
+  projectId: string | undefined,
   signal?: AbortSignal,
 ): Promise<Blob> {
-  const videoResp = await fetch(
-    `/api/creation/motion/render-jobs/${encodeURIComponent(jobId)}/video`,
-    { headers, signal },
-  );
+  const videoResp = await fetch(motionRenderVideoUrl(jobId, projectId), {
+    headers,
+    signal,
+  });
   if (!videoResp.ok) {
     throw await responseError(videoResp);
   }
