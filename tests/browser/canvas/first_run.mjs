@@ -240,6 +240,8 @@ try {
   assert.equal((await assistant.json()).runtime, "codex");
 
   await welcome.getByRole("button", { name: "Back", exact: true }).click();
+  await welcome.getByRole("heading", { name: "Choose an existing harness" }).waitFor();
+  await welcome.getByRole("button", { name: "Back", exact: true }).click();
   await assistantTitle.waitFor();
   await configureLanguage.click();
   await welcome.getByRole("button", { name: "Add a language model", exact: true }).click();
@@ -259,10 +261,11 @@ try {
   assert.equal(keptHarness.modelSelections.agent, savedSecond.id);
 
   harnessStatus.codex = { ...codex, available: false };
-  await welcome.getByRole("button", { name: "Back", exact: true }).click();
+  await page.reload();
+  await welcomeTitle.waitFor();
+  await getStarted.click();
   await assistantTitle.waitFor();
   await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
-  await welcome.getByRole("button", { name: "Reload", exact: true }).click();
   await page.waitForFunction(() => [...document.querySelectorAll("dialog.cw-welcome button")]
     .some((button) => button.textContent?.trim().startsWith("Codex") && button.disabled));
   await welcome.getByRole("button", { name: "Back", exact: true }).click();
@@ -288,6 +291,9 @@ try {
   await assistantTitle.waitFor();
   await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
   await welcome.getByRole("button", { name: /^OpenCode/ }).click();
+  const opencodeLanguage = welcome.getByRole("searchbox", { name: "Search language models" });
+  await opencodeLanguage.waitFor();
+  await welcome.getByRole("button", { name: new RegExp(`^${languageModel}`) }).click();
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
   const switchedHarness = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
   assert.equal(switchedHarness.runtime, "opencode");

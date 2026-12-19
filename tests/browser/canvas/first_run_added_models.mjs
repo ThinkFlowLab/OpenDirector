@@ -36,6 +36,7 @@ try {
   const languageModel = `first-run-added-models-${projectId.slice(0, 8)}`;
   const addedLanguageModels = ["first-run-added-a", "first-run-added-b"].map((name) => `${name}-${projectId.slice(0, 8)}`);
   const freshLanguageModels = ["first-run-fresh-a", "first-run-fresh-b"].map((name) => `${name}-${projectId.slice(0, 8)}`);
+  let discoveredModels = addedLanguageModels;
   let blockedModel;
   await page.route(/\/api\/model-configs$/, async (route) => {
     const response = await route.fetch();
@@ -43,19 +44,23 @@ try {
     const models = configs.filter((item) => item.modelId === languageModel || addedLanguageModels.includes(item.modelId) || freshLanguageModels.includes(item.modelId));
     if (blockedModel !== undefined) {
       const index = models.findIndex((item) => item.modelId === blockedModel);
-      models[index] = {
+      if (index >= 0) models[index] = {
         ...models[index],
         availability: {
           ...models[index].availability,
-          operations: models[index].availability.operations.map((operation) => operation.profile === "text_response"
-            ? { ...operation, status: "unavailable", reasonCode: "execution_paused", checkedAt: null, expiresAt: null }
-            : operation),
+          operations: models[index].availability.operations.map((operation) => {
+            if (operation.profile !== "text_response") return operation;
+            const blocked = { ...operation, status: "unavailable", reasonCode: "execution_paused", checkedAt: null, expiresAt: null };
+            delete blocked.declaration;
+            delete blocked.execution;
+            return blocked;
+          }),
         },
       };
     }
     await route.fulfill({ response, json: models });
   });
-  await page.route("**/api/model-configs/discover", (route) => route.fulfill({ json: { models: [...addedLanguageModels, ...freshLanguageModels] } }));
+  await page.route("**/api/model-configs/discover", (route) => route.fulfill({ json: { models: discoveredModels } }));
 
   const url = `${base}/ai-tool/ai-canvas/${projectId}`;
   const welcome = page.locator("dialog.cw-welcome");
@@ -79,8 +84,12 @@ try {
   assert.ok(firstReceipt.ok(), await firstReceipt.text());
   const [savedLanguage] = await firstReceipt.json();
   configuredIds.push(savedLanguage.id);
+  await welcome.getByRole("heading", { name: "Choose an existing harness" }).waitFor();
+  await welcome.getByRole("button", { name: "Continue", exact: true }).click();
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
 
+  await welcome.getByRole("button", { name: "Back", exact: true }).click();
+  await welcome.getByRole("heading", { name: "Choose an existing harness" }).waitFor();
   await welcome.getByRole("button", { name: "Back", exact: true }).click();
   await assistantTitle.waitFor();
   await configureLanguage.click();
@@ -105,6 +114,8 @@ try {
   const beforePick = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
   assert.equal(beforePick.modelSelections.agent, savedLanguage.id);
   await addedOption.click();
+  await welcome.getByRole("heading", { name: "Choose an existing harness" }).waitFor();
+  await welcome.getByRole("button", { name: "Continue", exact: true }).click();
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
   const afterPick = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
   assert.equal(afterPick.modelSelections.agent, addedLanguages[0].id);
@@ -138,6 +149,7 @@ try {
   const stillPaused = welcome.getByRole("listitem").filter({ hasText: addedLanguages[1].modelId });
   await stillPaused.getByText("Service paused").waitFor();
   await welcome.getByRole("button", { name: "Add a language model", exact: true }).click();
+  discoveredModels = freshLanguageModels;
   await serviceUrl.fill("http://127.0.0.1:12345/v1");
   await welcome.getByRole("button", { name: "Fetch models", exact: true }).click();
   for (const model of freshLanguageModels) await welcome.getByRole("checkbox", { name: model, exact: true }).check();
