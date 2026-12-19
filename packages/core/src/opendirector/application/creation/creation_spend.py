@@ -1,5 +1,6 @@
 from collections import defaultdict
 from datetime import datetime, timezone
+from decimal import Decimal
 from uuid import UUID, uuid4, uuid5
 
 from opendirector.domain.creation.index import object_index
@@ -150,6 +151,24 @@ def resolve(before, request, decision_id, status):
     return before.model_copy(update={'spendRequests': tuple(updated if r.id == request.id else r for r in before.spendRequests)})
 
 
+def _apply_observation(calls, observation):
+    return tuple(observed_call(c, observation) if c.id == observation.callId else c for c in calls)
+
+
+def output_call(calls, job):
+    slot = int(bool(job.adapterParameters.get('score_model')))
+    call_id = uuid5(job.id, f'spend:{slot}')
+    return next((call for call in calls if call.id == call_id), None)
+
+
+def complete_output(calls, charge, duration_ms):
+    if charge is None:
+        return calls
+    facts = {} if duration_ms is None else dict(evidence='media', unit='output_second', usage=Decimal(duration_ms) / 1000)
+    observation = SpendObservation(callId=charge.id, state='completed', **facts)
+    return _apply_observation(calls, observation)
+
+
 def observe(projects, project_id, call_id, state, **facts):
     observation = SpendObservation(callId=call_id, state=state, **facts)
     for attempt in range(16):
@@ -160,8 +179,7 @@ def observe(projects, project_id, call_id, state, **facts):
         command = parse_command(dict(commandId=uuid4(), projectId=project_id, type='spend.observe', payload=observation,
             expectedVersions=[dict(objectType='spend_call', id=call.id, revision=call.revision)]))
         def apply(current):
-            return current.model_copy(update={'spendCalls': tuple(
-                observed_call(c, observation) if c.id == observation.callId else c for c in current.spendCalls)})
+            return current.model_copy(update={'spendCalls': _apply_observation(current.spendCalls, observation)})
         receipt = projects.commit(command, apply, source='background')
         if receipt.status != 'rejected':
             return

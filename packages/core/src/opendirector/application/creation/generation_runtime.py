@@ -228,6 +228,7 @@ class GenerationRuntime(ABC):
             if task.get('klingDraftOutput'):
                 await save()
             await asyncio.to_thread(cache.locator, suffix, url)
+            await retry_storage_lock(self.store.observe_spend, int(bool(task['parameters'].get('score_model'))), 'completed')
             stage = 'download'
             if task['kind'] == 'video':
                 return PendingDownload(suffix, url)

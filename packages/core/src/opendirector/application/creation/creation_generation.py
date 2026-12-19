@@ -1257,8 +1257,6 @@ class CreationGeneration(GenerationRuntime):
         if calls:
             if not job.adapterParameters.get('score_model') and task.get('status') == 'running' and task.get('phase') in {'submit', 'poll'}:
                 creation_spend.observe(self.projects, project_id, calls[0].id, 'submitted')
-            if task.get('phase') in {'download', 'save', 'adopt', 'complete'} and task.get('status') in {'running', 'succeeded'}:
-                creation_spend.observe(self.projects, project_id, calls[-1].id, 'completed')
             recoverable_queue = task.get('phase') == 'queued' and task.get('status') != 'cancelled' and not job.cancelRequested
             if task.get('status') in {'cancelled', 'failed', 'interrupted'} and not recoverable_queue:
                 failure = task.get('errorDetails') or {}
@@ -1352,8 +1350,15 @@ class CreationGeneration(GenerationRuntime):
             return self._result_asset(task, pinned)
         spec = next(s for s in before.generationSpecs if s.id == job.inputSnapshot.spec.id)
         origin = next((i for i in before.canvasItems if i.id == job.originItemId), None)
-        command = parse_command(dict(commandId=uuid5(job.id, f'register-result:{job.revision}:{spec.revision}:{origin.revision if origin else 0}'), projectId=job.projectId, type='asset.import',
-            expectedVersions=[version('job', job), version('generation_spec', spec), *([version('canvas_item', origin)] if origin else [])],
+        versions = [version('job', job), version('generation_spec', spec)]
+        if origin:
+            versions.append(version('canvas_item', origin))
+        charge = creation_spend.output_call(before.spendCalls, job)
+        if charge:
+            versions.append(version('spend_call', charge))
+        revisions = ':'.join(str(v.revision) for v in versions)
+        command = parse_command(dict(commandId=uuid5(job.id, f'register-result:{revisions}'), projectId=job.projectId, type='asset.import',
+            expectedVersions=versions,
             payload=dict(uploadHandle=handle, name=with_extension(name, suffix), expectedKind=kind or job.execution.kind)))
         extras = [(gateway().upload_asset_id(job.projectId, extra_handle), record) for extra_handle, _, _, record in staged]
         def apply(current, asset):
@@ -1398,7 +1403,8 @@ class CreationGeneration(GenerationRuntime):
                 projectId=job.projectId, specId=spec.id, jobId=job.id, inputFingerprint=job.inputFingerprint,
                 role=record['role'], variant=record.get('variant'), track=record.get('track'),
                 asset=asset_ref(next(item for item in current.assets if item.id == asset_id))) for asset_id, record in extras)
-            check = self._technical_check(media_record(asset))
+            media = media_record(asset)
+            check = self._technical_check(media)
             completed = Job.model_validate({**current_job.model_dump(), 'status': 'succeeded', 'phase': 'complete',
                 'recovery': 'done', 'resumeAllowed': False, 'asset': asset_ref(asset), 'adopted': adopt,
                 'technicalCheck': check, 'errorDetails': None, 'revision': current_job.revision + 1})
@@ -1412,6 +1418,7 @@ class CreationGeneration(GenerationRuntime):
                     adopted_item = item.model_copy(update={'binding': binding, 'editors': editors, 'width': width, 'height': height, 'revision': item.revision + 1})
             return current.model_copy(update={'assets': (*current.assets, asset), 'results': (*current.results, result, *extra_results),
                 'jobs': tuple(completed if j.id == job.id else j for j in current.jobs),
+                'spendCalls': creation_spend.complete_output(current.spendCalls, charge, media['durationMs']),
                 'canvasItems': (*tuple(adopted_item if item and i.id == item.id else i for i in current.canvasItems), *([additional] if additional else [])),
                 'generationSpecs': tuple(adopted_spec if s.id == spec.id else s for s in current.generationSpecs)})
         provenance = AssetProvenance(source='generated', jobId=job.id, inputFingerprint=job.inputFingerprint,
@@ -1426,11 +1433,6 @@ class CreationGeneration(GenerationRuntime):
                 code='revision_conflict' if conflict else 'operation_rejected')
         result = self._result_asset(task, pinned)
         task['adopted'] = self.get_job(job.projectId, job.id).adopted
-        duration = result.get('durationMs') if result else None
-        if duration is not None:
-            slot = int(bool(job.adapterParameters.get('score_model')))
-            creation_spend.observe(self.projects, job.projectId, uuid5(job.id, f'spend:{slot}'), 'completed',
-                                   evidence='media', unit='output_second', usage=Decimal(duration) / 1000)
         return result
 
     @staticmethod

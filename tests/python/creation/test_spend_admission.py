@@ -1,11 +1,13 @@
 import asyncio
 import base64
+import json
 import shutil
 from decimal import Decimal
 from uuid import uuid4
 
 import httpx
 import pytest
+from PIL import Image
 
 from generation_helpers import cancel, command, policy, review
 from opendirector.application.creation.creation_generation import CreationGeneration
@@ -240,6 +242,69 @@ async def test_changed_review_inputs_require_a_new_quote_but_still_allow_cancell
         assert not final.jobs and not final.spendCalls
     finally:
         await runner.close()
+
+
+@pytest.mark.anyio
+async def test_confirmed_batch_recovers_only_missing_dispatches_and_publishes_their_costs(project, monkeypatch):
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    model = configs.save('image', 'http://fixture.invalid/v1', 'fixture', '', connection_type='self_hosted', auth_mode='none')
+    configs.set_price(model['id'], dict(rate='0.40', unit='request', currency='USD'))
+    runner = CreationGeneration(store, configs)
+    await runner.execute(policy(store, pid, threshold='1', cap='1.20'), session=session)
+    draft = command(project, model, prompt='Three boats', parameters=dict(size='1024x1024'))
+    batch = parse_command({**draft.model_dump(), 'payload': {**draft.payload.model_dump(), 'batchCount': 3, 'batchId': uuid4()}})
+    pending = runner.prepare(batch, session=session)
+    assert pending.status == 'awaiting_confirmation' and not store.snapshot(pid).jobs
+    approval = review(pid, store.snapshot(pid).spendRequests[0])
+    receipt = runner.prepare(batch, review=approval, session=session)
+    assert receipt.status == 'accepted' and len(receipt.jobIds) == 3
+    interrupted = receipt.jobIds[0]
+    runner._record_dispatch_failure(str(pid), str(interrupted))
+    await runner.close()
+
+    reopened = CreationProjects(LocalProjects(store.local.repository))
+    recovered = CreationGeneration(reopened, configs)
+    calls, published = [], []
+    def provider(request):
+        calls.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={'data': [dict(b64_json=base64.b64encode(png((1024, 1024))).decode())]})
+    recovered.provider = GenerationProviders(recovered.store, transport=httpx.MockTransport(provider))
+    register = recovered.assets.register
+    def capture(*args, **kwargs):
+        saved = register(*args, **kwargs)
+        snapshot = reopened.snapshot(pid)
+        owner = kwargs['provenance'].jobId
+        published.append(next(c for c in snapshot.spendCalls if c.ownerId == owner))
+        return saved
+    monkeypatch.setattr(recovered.assets, 'register', capture)
+    try:
+        assert await recovered.execute(approval, session=session) == receipt
+        await done(recovered)
+        assert len(calls) == 2
+        assert (await recovered.execute(batch, session=session)) == pending
+        await recovered.start()
+        await done(recovered)
+        assert len(calls) == 2
+        assert review_status(reopened.snapshot(pid))['held'] == Decimal('0.40')
+        await recovered.recover(str(pid), str(interrupted), explicit=True)
+        await done(recovered)
+        assert await recovered.execute(approval, session=session) == receipt
+        await done(recovered)
+        final = reopened.snapshot(pid)
+        assert len(calls) == len(published) == len(final.results) == len(final.spendCalls) == 3
+        for method, path, payload in calls:
+            assert (method, path, payload['prompt'], payload['size'], payload.get('n', 1)) == (
+                'POST', '/v1/images/generations', 'Three boats', '1024x1024', 1)
+        assert {r.jobId for r in final.results} == {c.ownerId for c in published} == set(receipt.jobIds)
+        assert all(c.state == 'completed' and c.calculated == Decimal('0.40') for c in published)
+        assert review_status(final)['settled'] == Decimal('1.20') and review_status(final)['held'] == 0
+        for result in final.results:
+            with recovered.assets.open_media(pid, result.asset.assetId)[0] as stream, Image.open(stream) as image:
+                image.load()
+                assert image.size == (1024, 1024)
+    finally:
+        await recovered.close()
 
 
 @pytest.mark.anyio

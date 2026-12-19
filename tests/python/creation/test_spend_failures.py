@@ -79,9 +79,17 @@ async def test_failed_generation_releases_only_proven_unaccepted_calls(project, 
         assert status['available'] == (Decimal('.40') if reason else 0)
         previous = list(requests)
         assert await runner.execute(submit, session=session) == receipt
-        runner.checkpoint(pid, runner.task(job), str(runner.directory(pid)))
+        await done(runner)
+        saved = runner.get_job(pid, job.id)
+        runner.checkpoint(pid, runner.task(saved), str(runner.directory(pid)))
         await runner.start()
-        assert requests == previous
+        await done(runner)
+        if kind == 'download':
+            assert previous == ['POST', 'GET']
+            assert requests == [*previous, 'GET', 'GET']
+            assert review_status(store.snapshot(pid))['settled'] == Decimal('.40')
+        else:
+            assert requests == previous
         assert store.snapshot(pid).spendCalls == snapshot.spendCalls
         if reason:
             observe(store, pid, call.id, 'submitted')
