@@ -295,7 +295,7 @@ class GroupAssemble(Contract):
         return self
 class PipelineStart(Contract):
     harnessModelId: str | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None,
-        description='Explicit CLI model for generation through the active Harness. Omit to follow its default.')
+        description='Current AI assistant model for this Harness generation attempt. Omit to follow the CLI default.')
     scope: PipelineScope = Field(description='Target canvas scope to compile and execute.')
     cachePolicy: PipelineCachePolicy = Field(default='reuse', description='Cache reuse strategy for unchanged nodes.')
     forceFromItemId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
@@ -311,7 +311,7 @@ class PipelineControl(Contract):
 
 class PipelineRetry(Contract):
     harnessModelId: str | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None,
-        description='Explicit CLI model for generation through the active Harness. Omit to follow its default.')
+        description='Current AI assistant model for this Harness generation attempt. Omit to follow the CLI default.')
     executionId: UUID = Field(description='Target settled Pipeline execution ID to retry.')
     stopOnFailure: bool = Field(default=False, description='Whether to cancel remaining pending steps after the first failure.')
     maxConcurrency: Annotated[int, Field(strict=True, ge=1, le=16)] = Field(default=4,
@@ -417,7 +417,7 @@ class ReferenceRemove(Contract):
 
 class GenerationSubmit(Contract):
     harnessModelId: str | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None,
-        description='Explicit CLI model for generation through the active Harness. Omit to follow its default.')
+        description='Current AI assistant model for this Harness generation attempt. Omit to follow the CLI default.')
     specId: UUID = Field(description='Include its current generation_spec revision in expectedVersions.',
         json_schema_extra={'x-version-object-type': 'generation_spec'})
     expectedSpecRevision: Revision = Field(description='Must match the specId revision in expectedVersions.')

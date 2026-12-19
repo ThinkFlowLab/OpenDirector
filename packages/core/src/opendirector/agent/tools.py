@@ -1446,15 +1446,11 @@ class AgentTools:
         if name != 'execute_command':
             raise ProjectError('未知业务工具。')
         command_id = await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)
-        if native_runtime in {'codex', 'claude'} and runtime_model and arguments.get('type') in {
+        if native_runtime in {'codex', 'claude'} and arguments.get('type') in {
             'generation.submit', 'pipeline.start', 'pipeline.retry',
         } and isinstance(arguments.get('payload'), dict):
-            payload = arguments['payload']
-            proposed = payload.get('harnessModelId')
-            if runtime_model != 'default' and proposed and proposed != runtime_model:
-                raise ProjectError('本次生成的 Harness 模型与助手中所选模型不一致。请先在助手中切换模型。', 409,
-                                   code='harness_model_selection_changed')
-            arguments = {**arguments, 'payload': {**payload, 'harnessModelId': proposed or runtime_model}}
+            model = None if runtime_model == 'default' else runtime_model
+            arguments = {**arguments, 'payload': {**arguments['payload'], 'harnessModelId': model}}
         try:
             command = parse_command({**arguments, 'projectId': str(project_id), 'commandId': str(command_id)})
         except ValidationError as err:

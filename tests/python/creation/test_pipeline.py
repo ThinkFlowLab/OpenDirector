@@ -762,6 +762,67 @@ async def test_pending_generation_keeps_its_original_source(project, monkeypatch
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(('assistant_model', 'retry_model'), [('selected-b', 'selected-b'), (None, 'cli-default')])
+async def test_pipeline_retry_uses_current_assistant_model(project, monkeypatch, assistant_model, retry_model):
+    from opendirector.agent import harness_generation
+    from opendirector.agent.tools import AgentTools
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    store, pid, session = project
+    generation, pipelines, _ = _make_runtime(project, StubProvider())
+    configs = generation.configs
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+    node, _ = _make_text_node(project, configs.harness_sources()[0], 'Retry a short screenplay')
+    sent = []
+
+    async def environment(runtime, *, model_id=None):
+        assert runtime == 'codex'
+        return dict(harnessModelId=model_id or 'cli-default', inputModalities=['text'],
+                    verificationFingerprint='a' * 64)
+
+    async def generate(config, prompt, *, before_dispatch, **kwargs):
+        await before_dispatch()
+        sent.append(config['harnessModelId'])
+        if len(sent) == 1:
+            raise harness_generation._generation_error('harness_text_invalid', terminal=True)
+        return GeneratedArtifact('md', b'Completed screenplay')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    tools = AgentTools(store, generation, configs)
+
+    async def execute(command, model):
+        return await tools.execute(pid, uuid4(), session, 'run', 'execute_command', command, [], None, 'codex',
+                                   runtime_model=model)
+
+    try:
+        first = await execute({'type': 'pipeline.start', 'payload': {
+            'scope': {'kind': 'selection', 'itemIds': [str(node.id)]},
+        }}, 'selected-a')
+        execution_id = first['pipelineExecutionId']
+        failed = await _wait_pipeline(pipelines, pid, execution_id)
+        assert failed['status'] == 'failed'
+        assert sent == ['selected-a']
+        failed_job_id = UUID(failed['steps'][0]['jobId'])
+
+        await execute({'type': 'pipeline.retry', 'payload': {
+            'executionId': execution_id, 'harnessModelId': 'selected-a',
+        }}, assistant_model)
+        retried = await _wait_pipeline(pipelines, pid, execution_id)
+        assert retried['status'] == 'succeeded'
+        assert sent == ['selected-a', retry_model]
+        failed_job = generation.get_job(pid, failed_job_id)
+        retry_job = generation.get_job(pid, UUID(retried['steps'][0]['jobId']))
+        assert failed_job.status == 'failed' and failed_job.inputSnapshot.model.harnessModelId == 'selected-a'
+        assert retry_job.adopted and retry_job.inputSnapshot.model.harnessModelId == retry_model
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
 async def test_pipeline_cache_respects_selected_harness_model(project, monkeypatch):
     from opendirector.agent import harness_generation
     from opendirector.integrations.providers import GeneratedArtifact

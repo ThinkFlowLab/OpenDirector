@@ -2793,7 +2793,7 @@ test("canvas submissions and group retries use the current project Harness", asy
   }
 });
 
-test("generation and pipeline commands retain the assistant's explicit model", async (t) => {
+test("new generation attempts use the current assistant model", async (t) => {
   const snapshot = empty();
   const client = new CreationClient(snapshot.project.id);
   client.install(snapshot);
@@ -2815,11 +2815,14 @@ test("generation and pipeline commands retain the assistant's explicit model", a
   client.activeHarnessModel = "new-pick";
   await first;
   await client.command("pipeline.start", { scope });
+  const executionId = crypto.randomUUID();
+  await client.command("pipeline.retry", { executionId, harnessModelId: "picked" });
   client.activeHarnessModel = null;
-  await client.command("generation.submit", { specId, expectedSpecRevision: 1 });
+  await client.command("pipeline.retry", { executionId, harnessModelId: "picked" });
   assert.deepEqual(seen, [
     { type: "generation.submit", model: "picked", runtime: "codex" },
     { type: "pipeline.start", model: "new-pick", runtime: "codex" },
-    { type: "generation.submit", model: undefined, runtime: "codex" },
+    { type: "pipeline.retry", model: "new-pick", runtime: "codex" },
+    { type: "pipeline.retry", model: undefined, runtime: "codex" },
   ]);
 });

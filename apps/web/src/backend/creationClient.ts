@@ -488,9 +488,8 @@ export class CreationClient {
       : {};
     if (type === "generation.submit" || type === "pipeline.start" || type === "pipeline.retry") {
       extra["X-OpenDirector-Harness"] = this.activeHarness;
-      if ((this.activeHarness === "codex" || this.activeHarness === "claude") &&
-          this.activeHarnessModel && !("harnessModelId" in payload)) {
-        payload = { ...payload, harnessModelId: this.activeHarnessModel };
+      if (this.activeHarness === "codex" || this.activeHarness === "claude") {
+        payload = { ...payload, harnessModelId: this.activeHarnessModel ?? undefined };
       }
     }
     const body = (!commandId && this.deliveries.get(intent)) || {

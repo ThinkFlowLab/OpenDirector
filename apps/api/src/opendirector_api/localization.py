@@ -42,7 +42,6 @@ ENGLISH_BY_CODE = {
     'harness_settings': 'Could not read the Harness capability settings.',
     'harness_unsupported': 'The selected Harness has no integration for this capability.',
     'harness_not_ready': 'Install and sign in to the selected Harness first.',
-    'harness_model_selection_changed': 'This generation model differs from the model selected in the assistant. Change the assistant model before submitting.',
     'harness_model_unavailable': 'The selected Harness model is unavailable. Choose a model in the assistant and try again.',
     'harness_save_first': 'Save this Harness capability before verifying it.',
     'harness_settings_changed': 'The Harness settings or runtime changed. Verify the capability again in Settings → Model connections → External Harness.',
