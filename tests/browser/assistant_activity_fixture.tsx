@@ -31,17 +31,18 @@ export function mountReply(element: HTMLElement) {
 
 const draftKey = ["activity", "chat", "request"] as const;
 
-function QuestionFixture() {
+function QuestionFixture({ holdSubmission }: { holdSubmission: boolean }) {
   const [index, setIndex] = useState(0);
   const [draft, setDraft] = useState(() => readQuestionDraft(...draftKey));
   const [submitted, setSubmitted] = useState<string[]>();
-  if (submitted) return <output data-question-submitted>{submitted.join(",")}</output>;
+  const questionIds = holdSubmission ? ["color", "pace"] : ["pace", "duration", "shots", "color"];
+  if (submitted && !holdSubmission) return <output data-question-submitted>{submitted.join(",")}</output>;
   return (
     <QuestionAnswerPanel
       decision={{
         requestId: "request", taskId: "task", conversationId: "chat", turnId: "turn",
         messageId: "message", stage: "planning", planRevision: 1, status: "waiting_input",
-        questions: ["pace", "duration", "shots", "color"].map((id) => ({
+        questions: questionIds.map((id) => ({
           id, question: id, multiSelect: id === "shots",
           required: id === "color",
           defaultOptionIds: id === "pace" ? ["pace8"] : id === "shots" ? ["shots2"] : [],
@@ -51,6 +52,7 @@ function QuestionFixture() {
           })),
         })),
       }}
+      submitting={Boolean(submitted)}
       activeIndex={index}
       onChangeIndex={setIndex}
       draft={draft}
@@ -61,7 +63,7 @@ function QuestionFixture() {
         return next;
       }}
       onSubmit={(_, answers) => {
-        clearQuestionDraft(...draftKey);
+        if (!holdSubmission) clearQuestionDraft(...draftKey);
         setSubmitted(answers.map((answer) => answer.source));
       }}
       onDefer={() => {}}
@@ -69,10 +71,10 @@ function QuestionFixture() {
   );
 }
 
-export function mountQuestions(element: HTMLElement) {
+export function mountQuestions(element: HTMLElement, holdSubmission = false) {
   createRoot(element).render(
     <>
-      <QuestionFixture />
+      <QuestionFixture holdSubmission={holdSubmission} />
       <div hidden>
         <CanvasIcon name="check" data-reference-icon="check" />
         <CanvasIcon name="arrowRight" data-reference-icon="arrowRight" />

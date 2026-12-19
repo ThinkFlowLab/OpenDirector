@@ -19,10 +19,10 @@ const message = (calls, text = prefix) => ({
 });
 try {
   await page.goto(base + "/tests/browser/assistant_activity.html");
-  const mountQuestions = () => page.evaluate(async () => {
+  const mountQuestions = (holdSubmission = false) => page.evaluate(async (hold) => {
     const { mountQuestions } = await import("/tests/browser/assistant_activity_fixture.tsx");
-    mountQuestions(document.getElementById("activity-test"));
-  });
+    mountQuestions(document.getElementById("activity-test"), hold);
+  }, holdSubmission);
   const option = (id) => page.locator(`[data-question-option="${id}"]`);
   const focusedOption = () => page.evaluate(() => document.activeElement?.dataset.questionOption);
   const repeatKey = async (key) => {
@@ -176,6 +176,17 @@ try {
   await skip.click();
   await option("color2").click();
   await submitted.waitFor({ state: "attached" });
+
+  await page.reload();
+  await mountQuestions(true);
+  await next.click();
+  await option("pace1").click();
+  await option("color2").click();
+  assert.equal(await option("pace1").getAttribute("aria-checked"), "true");
+  assert.equal(await option("pace1").evaluate((button) => button.parentElement.scrollTop), 0);
+  await skip.click();
+  assert.ok(await skip.isDisabled(), "The final question stays mounted during submission");
+  await assertPaceDefault();
 
   await page.reload();
   await page.evaluate(async () => {

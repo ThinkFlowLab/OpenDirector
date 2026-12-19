@@ -72,23 +72,20 @@ export function QuestionAnswerPanel({
   const pendingFocus = useRef<{ requestId: string; index: number } | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
+  const optionIndex = (id: string) =>
+    currentQuestion?.options.findIndex((option) => option.id === id) ?? -1;
   const defaultHighlightIndex = () => {
-    if (!currentQuestion) return 0;
-    if (selectedIds.length > 0) {
-      const idx = currentQuestion.options.findIndex(
-        (opt) => opt.id === selectedIds[0],
-      );
-      if (idx >= 0) return idx;
-    }
+    const index = selectedIds.length ? optionIndex(selectedIds[0]) : -1;
+    if (index >= 0) return index;
     return currentDraft.source === "custom" || defaultText ? -1 : 0;
   };
   const [highlightedIndex, setHighlightedIndex] = useState(
     defaultHighlightIndex,
   );
 
-  useLayoutEffect(() => {
-    if (!selectedIds.length) return;
-    const selected = optionRefs.current[defaultHighlightIndex()];
+  function revealOption(id: string | undefined) {
+    if (!id) return;
+    const selected = optionRefs.current[optionIndex(id)];
     const list = selected?.parentElement;
     if (!selected || !list || list.scrollHeight <= list.clientHeight) return;
 
@@ -97,6 +94,10 @@ export function QuestionAnswerPanel({
     if (row.top < bounds.top || row.bottom > bounds.bottom) {
       list.scrollTop += row.top - bounds.top;
     }
+  }
+
+  useLayoutEffect(() => {
+    revealOption(selectedIds[0]);
   }, [requestId, safeIndex, currentQuestion?.id]);
 
   useLayoutEffect(() => {
@@ -163,11 +164,9 @@ export function QuestionAnswerPanel({
   };
 
   const handleSkip = () => {
-    advanceOrSubmit(
-      onUpdateDraft(currentQuestion.id, () =>
-        applyQuestionDefault(currentQuestion),
-      ),
-    );
+    const answer = applyQuestionDefault(currentQuestion);
+    revealOption(answer.selectedOptionIds[0]);
+    advanceOrSubmit(onUpdateDraft(currentQuestion.id, () => answer));
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
