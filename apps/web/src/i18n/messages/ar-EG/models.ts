@@ -322,6 +322,11 @@ export const models = {
   "models.protocolOption.minimaxVideo": "فيديو MiniMax الرسمي V2",
   "models.protocolOption.klingVideo": "واجهة فيديو Kling الرسمية",
   "models.protocolOption.higgsfieldOpen": "Higgsfield Open API",
+  "models.protocolOption.openrouterImage": "واجهة OpenRouter للصور",
+  "models.protocolOption.openrouterVideo": "واجهة OpenRouter للفيديو",
+  "models.service.openrouterNote": "Meta Muse 2 (meta/muse-image-2 / meta/muse-video-2) محدد مسبقًا افتراضيًا. اجلب النماذج لتصفح كتالوج OpenRouter كاملًا، واقرأ إعلانات الخدمة على نماذج الفيديو الفردية لمعرفة الدقات والمدد المدعومة.",
+  "models.description.openrouterMuseImage": "Meta Muse Image 2 · توليد الصور من النص وتحرير بمراجع متعددة",
+  "models.description.openrouterMuseVideo": "Meta Muse Video 2 · 720p، 4–30 ثانية، صوت أصلي ومراجع متعددة الوسائط",
   "models.protocolOption.opendevMagi": "OpenDev MAGI-2 API",
   "models.service.opendevMagiSummary": "نص ووسائط مرتبطة إلى فيديو",
   "models.service.opendevMagiReferences":

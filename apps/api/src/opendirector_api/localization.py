@@ -165,6 +165,14 @@ ENGLISH_BY_CODE = {
     'bigmodel_video_frames': 'Use text, one first-frame image, or an explicit first/last pair. Each frame slot accepts one image; a last frame requires a first frame. Reference and continuation modes are not supported.',
     'bigmodel_video_prompt': 'CogVideoX-3 prompts allow up to 512 characters. Provide a prompt or frame image.',
     'bigmodel_video_cancel': 'Remote BigModel video cancellation is not connected. The task may continue running and incur charges.',
+    'openrouter_model': 'Choose a valid OpenRouter image or video model with API key authentication.',
+    'openrouter_output': 'Choose an output resolution, aspect ratio, or integer duration supported by the OpenRouter model. OpenRouter image models use automatic sizing with aspect ratio only.',
+    'openrouter_parameters': 'Choose a video mode, aspect ratio, and audio option supported by the OpenRouter model.',
+    'openrouter_image': 'OpenRouter reference images must be valid PNG, JPEG, WebP, or GIF files, up to 20 MB each.',
+    'openrouter_frames': 'Check frame slots for this OpenRouter video model. Models without frame slots require reference mode; each frame slot takes one image and a last frame requires a first frame.',
+    'openrouter_media': 'Check the reference file format, size, and count limits for OpenRouter.',
+    'openrouter_prompt': 'Enter an OpenRouter prompt of up to 20,000 characters.',
+    'openrouter_video_cancel': 'OpenRouter does not provide a unified remote video cancellation endpoint. The task may continue running and incur charges.',
     'execution_file_link': 'Execution files must not have hard links.',
     'runninghub_model': 'Choose Kling 4.5 Preview and the official RunningHub API endpoint.',
     'runninghub_prompt': 'Enter a prompt for text-to-video. The limit is 52,000 English or 22,000 other characters, weighted proportionally for mixed text.',
@@ -435,7 +443,7 @@ ARABIC_BY_CODE = {
     'higgsfield_draft_account': 'استعد اتصال Higgsfield Open الأصلي ومعرّف مفتاح API لهذه المسودة.',
     'runninghub_frames': 'استخدم إطارًا أول واحدًا أو إطارًا أخيرًا واحدًا أو كليهما.',
     'runninghub_model': 'اختر Kling 4.5 Preview ونقطة نهاية RunningHub API الرسمية.',
-    'runninghub_output': 'اختر 480P أو 1080P ومدة صحيحة من 3 إلى 45 ثانية.',
+    'runninghub_output': 'اختر 480P أو 1080P ومدة بعدد صحيح من الثواني بين 3 و45.',
     'runninghub_prompt': 'أدخل موجّهًا لتحويل النص إلى فيديو. الحد 52,000 حرف إنجليزي أو 22,000 حرف غيره، بترجيح نسبي للنص المختلط.',
     'video_compat_interrupted': 'قُطع تحويل الفيديو. حاول مرة أخرى.',
     'audio_subtitle_source': 'لا يمكن استخدام النص المفرّغ المولّد كترجمة للدبلجة. اختر ترجمة هدف أو ملفًا مستوردًا.',
@@ -595,6 +603,14 @@ ARABIC_BY_CODE = {
     'bigmodel_video_frames': 'استخدم نصاً أو صورة إطار أول واحدة أو زوجاً صريحاً من الإطار الأول والأخير. تقبل كل خانة إطار صورة واحدة؛ ويتطلب الإطار الأخير إطاراً أول. وضعا المرجع والاستمرار غير مدعومين.',
     'bigmodel_video_prompt': 'تسمح موجهات CogVideoX-3 بما يصل إلى 512 حرفاً. قدم موجهاً أو صورة إطار.',
     'bigmodel_video_cancel': 'إلغاء فيديو BigModel عن بُعد غير متصل. قد تستمر المهمة في التشغيل وتترتب عليها رسوم.',
+    'openrouter_model': 'اختر نموذج OpenRouter صالحًا للصور أو الفيديو بمصادقة مفتاح API.',
+    'openrouter_output': 'اختر دقة إخراج أو نسبة عرض إلى ارتفاع أو مدة بعدد صحيح من الثواني يدعمها نموذج OpenRouter. نماذج صور OpenRouter تستخدم التحجيم التلقائي بنسبة العرض إلى الارتفاع فقط.',
+    'openrouter_parameters': 'اختر وضع فيديو ونسبة عرض إلى ارتفاع وخيار صوت يدعمها نموذج OpenRouter.',
+    'openrouter_image': 'يجب أن تكون الصور المرجعية في OpenRouter ملفات PNG أو JPEG أو WebP أو GIF صالحة، حتى 20 MB لكل ملف.',
+    'openrouter_frames': 'تحقق من خانات الإطارات لنموذج فيديو OpenRouter هذا. النماذج بلا خانات إطارات تتطلب وضع المراجع؛ كل خانة إطار تأخذ صورة واحدة، والإطار الأخير يتطلب إطارًا أول.',
+    'openrouter_media': 'تحقق من حدود صيغة الملفات المرجعية وحجمها وعددها في OpenRouter.',
+    'openrouter_prompt': 'أدخل موجّه OpenRouter حتى 20,000 حرف.',
+    'openrouter_video_cancel': 'لا يوفر OpenRouter نقطة نهاية موحدة لإلغاء الفيديو عن بُعد. قد تستمر المهمة في التشغيل وتترتب عليها رسوم.',
     'execution_file_link': 'يجب ألا تحتوي ملفات التنفيذ على روابط صلبة.',
     'kling_preview_mode': 'يدعم Kling 4.5 Preview النص أو الإطارين الأول والأخير فقط.',
     'kling_preview_prompt': 'أدخل موجّه Kling 4.5. تسمح الإنجليزية بـ52,000 حرف والنصوص الأخرى بـ22,000. يتقاسم النص المختلط الحدود تناسبيًا.',
@@ -605,7 +621,7 @@ ARABIC_BY_CODE = {
     'kling_frames': 'اختر مدخلات إطارات يدعمها نموذج Kling المحدد. تقبل كل خانة صورة واحدة، ويتطلب الإطار الأخير إطاراً أول. يقبل Flash الإطار الأول فقط.',
     'kling_prompt': 'أدخل موجه Kling. تسمح الإنجليزية بـ 26,000 حرف والنصوص الأخرى بـ 11,000 حرف؛ ويتقاسم النص المختلط هذه الحدود تناسبياً.',
     'kling_aspect': 'يتبع توليد Kling بالإطارات الرئيسية تأطير الصورة. اختر Auto للإطارات، أو نسبة مدعومة للنص ومراجع الصور.',
-    'kling_output': 'اختر دقة إخراج ومدة صحيحة يدعمهما نموذج Kling المحدد.',
+    'kling_output': 'اختر دقة إخراج ومدة بعدد صحيح من الثواني يدعمهما نموذج Kling المحدد.',
     'happywan_connection': 'أدخل عنوان أساس Model Studio صالحًا واستخدم مفتاح API من مساحة العمل نفسها.',
     'happywan_model': 'اختر HappyWan Standard أو HappyWan Prime.',
     'happywan_options': 'المدة أو نسبة العرض إلى الارتفاع أو خيارات الإخراج المحددة غير متاحة لهذا النموذج والوضع.',
@@ -895,8 +911,18 @@ def model_list_message(chinese: str) -> str | None:
     status = int(upstream_status[1])
     queried = re.search(r'GET (\S+?)[）)]', chinese)
     where = f", GET {queried[1]}" if queried else ""
+    endpoint_path = "/models"
+    if queried:
+        for candidate in ("/images/models", "/videos/models"):
+            if queried[1].endswith(candidate):
+                endpoint_path = candidate
+                break
     if status >= 500:
         hint = "the service is temporarily unavailable"
+    elif status == 404:
+        hint = f"the address has no {endpoint_path} endpoint; check the Base URL, which usually ends with /v1"
+    elif status == 405:
+        hint = f"the address does not accept GET {endpoint_path}; check the Base URL"
     else:
         hint = MODEL_LIST_HINTS.get(status, "the service returned an unexpected status")
     return (
@@ -921,8 +947,18 @@ def model_list_message_arabic(chinese: str) -> str | None:
     status = int(upstream_status[1])
     queried = re.search(r'GET (\S+?)[）)]', chinese)
     where = f"، \u2066GET {queried[1]}\u2069" if queried else ""
+    endpoint_path = "/models"
+    if queried:
+        for candidate in ("/images/models", "/videos/models"):
+            if queried[1].endswith(candidate):
+                endpoint_path = candidate
+                break
     if status >= 500:
         hint = "الخدمة غير متاحة مؤقتًا"
+    elif status == 404:
+        hint = f"لا يحتوي العنوان على نقطة نهاية {endpoint_path}؛ تحقق من Base URL الذي ينتهي عادةً بـ /v1"
+    elif status == 405:
+        hint = f"لا يقبل العنوان GET {endpoint_path}؛ تحقق من Base URL"
     else:
         hint = MODEL_LIST_HINTS_AR.get(status, "أعادت الخدمة حالة غير متوقعة")
     return (
@@ -955,6 +991,9 @@ def localized_error_for_language(
             translated = model_list_message_arabic(chinese)
             if translated:
                 return translated
+        size_limit = re.fullmatch(r'模型声明超过 (\d+) MB，未修改配置。', chinese)
+        if size_limit:
+            return f'يتجاوز إعلان النموذج {size_limit[1]} MB. لم يتغيّر شيء.'
         if code.startswith(('capability_', 'image_input_', 'tool_source_')):
             translated = arabic_capability_message(chinese)
             if translated:
@@ -1009,6 +1048,9 @@ def localized_error_for_language(
         translated = model_list_message(chinese)
         if translated:
             return translated
+    size_limit = re.fullmatch(r'模型声明超过 (\d+) MB，未修改配置。', chinese)
+    if size_limit:
+        return f'The model declaration exceeds {size_limit[1]} MB. Nothing was changed.'
     if code.startswith(('capability_', 'image_input_', 'tool_source_')):
         translated = english_capability_message(chinese)
         if translated:

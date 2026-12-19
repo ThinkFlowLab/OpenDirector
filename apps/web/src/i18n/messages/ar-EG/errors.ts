@@ -278,6 +278,8 @@ export const errors = {
     "أدخل عرض البكسلات وارتفاعها معًا، أو اتركهما فارغين معًا.",
   "errors.videoCapabilities.pixelRequired":
     "يحتاج هذا المحول إلى عرض وارتفاع بكسلات صريحين (لا يمكن اشتقاق إلا H3 480P و768P من المستوى).",
+  "errors.videoCapabilities.pixelUnsupported":
+    "يطلب OpenRouter الفيديو بدرجة الدقة ونسبة العرض إلى الارتفاع بدلًا من عرض وارتفاع بكسلات صريحين.",
   "errors.videoCapabilities.pixelBounds":
     "يجب أن يكون عرض المنظر الأفقي وارتفاعه عددين صحيحين من 64 إلى 8192، والعرض على الأقل بقدر الارتفاع، وأن يطابقا خطوة محاذاة البكسلات.",
   "errors.videoCapabilities.duplicateResolution": "لا يمكن تكرار الدقات.",
