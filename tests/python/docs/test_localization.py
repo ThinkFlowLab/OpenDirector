@@ -509,6 +509,16 @@ def test_storyboard_contract_messages_keep_limits_in_arabic():
     assert '--shot' in CONTRACT_MESSAGES_AR['storyboard_save']
 
 
+def test_pi_compaction_failure_is_arabic_for_arabic_requests():
+    chinese = 'Pi 自动压缩上下文连续失败，本轮已停止。请新建对话，或切换到上下文和输出上限更大的模型后重试。'
+    arabic = localized_error(request('ar-EG'), chinese=chinese, status=502,
+                             code='pi_compaction_failed')
+    assert 'ضغط سياق المحادثة' in arabic
+    assert 'ابدأ محادثة جديدة' in arabic
+    assert arabic != localized_error(request('en-US'), chinese=chinese, status=502,
+                                      code='pi_compaction_failed')
+
+
 def test_underscore_locale_tags_route_like_hyphenated_ones():
     assert timeline_error_message('timeline_package_invalid', 'ar_EG') == \
         timeline_error_message('timeline_package_invalid', 'ar-EG')

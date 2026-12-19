@@ -138,6 +138,41 @@ test("Arabic display tables do not leak Chinese", () => {
     assertArabic(translate("ar-EG", "generation.klingPreview.frameRatio"));
     assertArabic(translate("ar-EG", "generation.optimize.doneVideoOmitted"));
     assertArabic(translate("ar-EG", "models.service.klingPreviewReferences"));
+    assert.equal(
+      translate("ar-EG", "models.connection.title"),
+      "إضافة اتصال",
+    );
+    assert.equal(
+      translate("ar-EG", "models.connection.savedKinds", { count: 0 }),
+      "لم يُحفظ أي وسيط",
+    );
+    assert.equal(
+      translate("ar-EG", "models.connection.savedKinds", { count: 1 }),
+      "تم حفظ وسيط واحد",
+    );
+    assert.equal(
+      translate("ar-EG", "models.connection.savedKinds", { count: 2 }),
+      "تم حفظ وسيطين",
+    );
+    assertArabic(
+      translate("ar-EG", "models.connection.savedKinds", { count: 3 }),
+    );
+    assertArabic(
+      translate("ar-EG", "models.connection.savedKinds", { count: 11 }),
+    );
+    assertArabic(
+      translate("ar-EG", "models.connection.savedKinds", { count: 100 }),
+    );
+    assertArabic(
+      translate("ar-EG", "models.connection.rejected", {
+        kind: "الفيديو",
+        reason: translate(
+          "ar-EG",
+          "models.connection.rejectReason.requestFailed",
+        ),
+      }),
+    );
+    assertArabic(translate("ar-EG", "models.protocolOption.asr"));
     assertArabic(
       modelDescription({ protocol: "kling_video", modelId: "kling-4.5-preview" }),
     );

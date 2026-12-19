@@ -188,6 +188,8 @@ export const assistant = {
     "أعاد Agent CLI مخرجات لا يستطيع هذا التطبيق قراءتها، فلا يوجد رد لهذا الدور. تحقق من إصداره ومن تتبّع هذا الدور، أو اختر بيئة تشغيل أخرى.",
   "assistant.failure.budget":
     "سياق هذا الدور يتجاوز ميزانية الطلب. اختصر الرسالة الحالية أو أزل بعض المرفقات أو المراجع؛ أو ابدأ محادثة جديدة أو امسح المحادثات المؤرشفة، ثم أعد المحاولة.",
+  "assistant.failure.compaction":
+    "فشل Pi في ضغط سياق المحادثة مرارًا، فأُوقف هذا الدور. ابدأ محادثة جديدة أو بدّل إلى نموذج ذي حدّي سياق وإخراج أكبر، ثم حاول مرة أخرى.",
   "assistant.reply.copy": "نسخ",
   "assistant.reply.locate": "تحديد الموقع على اللوحة",
   "assistant.reply.locateItem": "عرض {title} على اللوحة",
@@ -357,6 +359,7 @@ export const assistant = {
     other: " ({count} قيد التشغيل)", two: " (قيد التشغيل: 2)", few: " ({count} قيد التشغيل)", zero: " (لا شيء قيد التشغيل)", many: " ({count} قيد التشغيل)"
   },
   "assistant.activity.thinking": "جارٍ التفكير…",
+  "assistant.activity.compacting": "جارٍ ضغط السياق…",
   "assistant.activity.plan": "تنفيذ الخطة: {step}",
   "assistant.activity.replying": "جارٍ التفكير…",
 

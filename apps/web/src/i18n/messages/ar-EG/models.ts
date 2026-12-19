@@ -141,6 +141,45 @@ export const models = {
   "models.services.heading": "اتصالات الخدمة",
   "models.services.hint": "إدارة روابط الخدمة والمصادقة والنماذج المفعّلة.",
   "models.services.add": "إضافة خدمة",
+  "models.connection.configureOthers": "إعداد وسائط أخرى أيضًا",
+  "models.connection.back": "عودة إلى نموذج الخدمة",
+  "models.connection.title": "إضافة اتصال",
+  "models.connection.subtitle": "عنوان ومفتاح واحد لعدة وسائط",
+  "models.connection.hint":
+    "أدخل العنوان والمفتاح، واختر الوسائط المراد إعدادها، ثم اجلب النماذج. يُحفظ كل وسيط على حدة، ويُبلَّغ عن أي وسيط فاشل بشكل منفصل. يمكن ضبط محوّلات الفيديو وقدراته لاحقًا في قائمة الخدمات.",
+  "models.connection.kindsLabel": "الوسائط",
+  "models.connection.protocol": "البروتوكول",
+  "models.connection.kindAddress": "يُحفظ خدمةً منفصلة على",
+  "models.connection.discover": "جلب النماذج",
+  "models.connection.discoveryFailed":
+    "لم يُرجع أي وسيط قائمة نماذج. تحقق من عنوان الخدمة والمفتاح.",
+  "models.connection.discoveryError":
+    "تعذّرت قراءة قائمة النماذج. تحقق من عنوان الخدمة والمفتاح والبروتوكول.",
+  "models.connection.discoveryNotFound": "لم يُعثر على عنوان الخدمة.",
+  "models.connection.discoveryRejected":
+    "رفضت الخدمة الطلب. تحقق من العنوان والمفتاح والبروتوكول.",
+  "models.connection.kindSelected": "تم اختيار {count}",
+  "models.connection.modelsFor": "نماذج {kind}",
+  "models.connection.unverified": "غير مُتحقق منه",
+  "models.connection.selectAtLeastOne": "اختر نموذجًا واحدًا على الأقل لوسيط واحد",
+  "models.connection.save": "حفظ الاتصال",
+  "models.connection.retryFailed": "إعادة محاولة الوسائط الفاشلة",
+  "models.connection.savedKinds": {
+    one: "تم حفظ وسيط واحد",
+    other: "تم حفظ {count} وسيط",
+    two: "تم حفظ وسيطين",
+    few: "تم حفظ {count} وسائط",
+    zero: "لم يُحفظ أي وسيط",
+    many: "تم حفظ {count} وسيطًا",
+  },
+  "models.connection.rejected":
+    "لم يُحفظ {kind}: {reason}. صحّحه وأعد محاولة هذا الوسيط فقط.",
+  "models.connection.rejectReason.invalidInput": "لم يجتز الإعداد التحقق",
+  "models.connection.rejectReason.notFound": "حُذف الاتصال، أعد تحميل القائمة",
+  "models.connection.rejectReason.requestFailed": "فشل الطلب أو لم تستجب الخدمة",
+  "models.connection.rejectReason.serviceRejected":
+    "رفضت الخدمة المصادقة أو أنها غير متاحة",
+  "models.connection.rejectReason.generic": "رفضت الخدمة الإعداد",
   "models.services.empty": "لا توجد خدمات مُعدّة",
   "models.services.support":
     "يدعم واجهات المزوّدين وخدمات vLLM / vLLM-Omni المستضافة ذاتيًا.",
@@ -305,6 +344,7 @@ export const models = {
   "models.protocolOption.music":
     "توليد موسيقى vLLM-Omni (MiniMax Music 3 وYuE2)",
   "models.protocolOption.score": "واجهة تدوين vLLM-Omni (SheetSage2)",
+  "models.protocolOption.asr": "واجهة التعرف على الكلام vLLM-Omni",
   "models.protocolOption.happywanVideo":
     "واجهة فيديو Alibaba Cloud Model Studio",
   "models.service.bailianGetKey": "الحصول على مفتاح Model Studio API ‏({region})",
