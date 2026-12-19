@@ -31,9 +31,24 @@ try {
     await page.keyboard.down(key);
     await page.keyboard.up(key);
   };
+  const next = page.locator("[data-question-next-button]");
+  const defaultText = page.getByText("Match the soundtrack", { exact: true });
+  const submitted = page.locator("[data-question-submitted]");
+  assert.equal(await option("pace2").getAttribute("aria-checked"), "true");
+  assert.equal(await option("pace1").getAttribute("aria-checked"), "false");
+  await next.click();
+  await defaultText.waitFor();
+  await next.click();
+  assert.equal(await option("shots2").getAttribute("aria-checked"), "true");
+  await next.click();
+  await option("color2").click();
+  assert.equal(await submitted.textContent(), "default,default,default,options");
+
+  await page.reload();
+  await mountQuestions();
   await option("pace1").focus();
   await repeatKey("1");
-  assert.equal(await focusedOption(), "duration1");
+  await page.locator(".cw-question-default-answer:focus").waitFor();
   await page.locator("[data-question-prev-button]").click();
   await option("pace2").hover();
   assert.equal(await focusedOption(), "pace1");
@@ -45,6 +60,7 @@ try {
     assert.equal(await icon.innerHTML(), await expected.innerHTML(), `${id} should show ${name}`);
   }
   await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
   assert.equal(await focusedOption(), "duration1");
   await repeatKey("ArrowDown");
   assert.equal(await focusedOption(), "duration3");
@@ -57,8 +73,10 @@ try {
   await option("duration1").focus();
   await page.keyboard.press("1");
   await option("shots3").hover();
-  assert.equal(await focusedOption(), "shots1");
-  await page.keyboard.press("ArrowDown");
+  assert.equal(await focusedOption(), "shots2");
+  await repeatKey("Space");
+  assert.equal(await option("shots2").getAttribute("aria-checked"), "false");
+  assert.equal(await page.locator(".cw-question-submit-button").isDisabled(), true);
   await repeatKey("Space");
   assert.equal(await option("shots2").getAttribute("aria-checked"), "true");
   await option("shots1").hover();
@@ -78,7 +96,6 @@ try {
 
   await page.locator(".cw-question-submit-button").focus();
   await repeatKey("Enter");
-  const submitted = page.locator("[data-question-submitted]");
   const assertColorUnanswered = async (key) => {
     assert.equal(await submitted.count(), 0, key);
     assert.equal(await focusedOption(), "color1", key);
@@ -101,7 +118,6 @@ try {
   await skip.click();
   await skip.click();
   await previous.click();
-  const defaultText = page.getByText("Match the soundtrack", { exact: true });
   await defaultText.waitFor();
   const left = (locator) => locator.evaluate((element) => element.getBoundingClientRect().left);
   assert.equal(await left(defaultText), await left(option("duration1").locator(".cw-question-option-label")));
@@ -117,14 +133,14 @@ try {
   await mountQuestions();
   assert.equal(await option("pace2").getAttribute("aria-checked"), "true");
   assert.equal(await option("pace1").getAttribute("aria-checked"), "false");
-  await page.locator("[data-question-next-button]").click();
+  await next.click();
   await defaultText.waitFor();
   await page.keyboard.press("ArrowDown");
   assert.equal(await focusedOption(), "duration1");
   await customAnswer.fill("12 seconds");
   assert.equal(await defaultText.count(), 0);
   await customAnswer.fill("");
-  await page.locator("[data-question-next-button]").click();
+  await next.click();
   await skip.click();
   await previous.click();
   assert.equal(await option("shots2").getAttribute("aria-checked"), "true");
@@ -132,7 +148,6 @@ try {
   assert.equal(await page.locator(".cw-question-submit-button").isDisabled(), true);
   await page.reload();
   await mountQuestions();
-  const next = page.locator("[data-question-next-button]");
   await next.click();
   await next.click();
   assert.equal(await option("shots2").getAttribute("aria-checked"), "false");

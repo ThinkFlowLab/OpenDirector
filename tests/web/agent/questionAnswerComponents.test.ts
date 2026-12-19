@@ -119,6 +119,31 @@ test("radio and checkbox rendering reflect the actual per-question selection", (
   assert.ok(html.includes("data-question-submit-button"));
 });
 
+test("an empty question list renders no panel", () => {
+  assert.equal(panel({}, { decision: { ...decision, questions: [] } }), "");
+});
+
+test("untouched optional questions show the defaults that will be submitted without Skip", () => {
+  const questions = [
+    { ...decision.questions[0], required: false, defaultOptionIds: ["5s"] },
+    { ...decision.questions[0], id: "timing", required: false, defaultText: "Match the soundtrack" },
+  ];
+  const at = (activeIndex: number) => panel({}, { decision: { ...decision, questions }, activeIndex });
+  const first = at(0);
+  assert.match(first, /aria-checked="true" data-question-option="5s"[^>]*is-highlighted/);
+  assert.match(first, /aria-checked="false" data-question-option="8s"/);
+  const second = at(1);
+  assert.match(second, /Match the soundtrack/);
+  assert.doesNotMatch(second, /is-highlighted|aria-checked="true"/);
+  assert.deepEqual(buildSubmissionAnswers(questions, {}), [
+    { questionId: "duration", source: "default", selectedOptionIds: [], customText: null },
+    { questionId: "timing", source: "default", selectedOptionIds: [], customText: null },
+  ]);
+  const cleared = { timing: applyCustomAnswerText(undefined, "") };
+  assert.doesNotMatch(panel(cleared, { decision: { ...decision, questions }, activeIndex: 1 }), /Match the soundtrack/);
+  assert.equal(buildSubmissionAnswers(questions, cleared), null);
+});
+
 test("a skipped question checks the declared option even when it is not recommended", () => {
   const question = { ...decision.questions[0], required: false, defaultOptionIds: ["5s"] };
   const draft = { duration: applyQuestionDefault(question) };

@@ -233,10 +233,11 @@ export function customAnswerTooLong(text: string): boolean {
 }
 
 export function effectiveQuestionDraftItem(
-  question: DecisionQuestion,
+  question: DecisionQuestion | undefined,
   item: QuestionAnswerDraftItem | undefined,
 ): QuestionAnswerDraftItem {
-  if (!item) return emptyQuestionDraftItem();
+  if (!question) return emptyQuestionDraftItem();
+  if (!item) return applyQuestionDefault(question);
   const typed = (item.composerText ?? "").trim();
   if (typed.length > 0) {
     return {
@@ -286,7 +287,6 @@ export function isQuestionAnswered(
   question: DecisionQuestion,
   item: QuestionAnswerDraftItem | undefined,
 ): boolean {
-  if (!item) return canUseQuestionDefault(question);
   const resolved = effectiveQuestionDraftItem(question, item);
   if (resolved.source === "custom")
     return resolved.customText.trim().length > 0 && !customAnswerTooLong(resolved.customText);
@@ -357,10 +357,10 @@ export function shouldShowQuestionSubmit(
   if (!buildSubmissionAnswers(questions, draft)) return false;
   const rawDraft = Object.hasOwn(draft, currentQuestion.id)
     ? draft[currentQuestion.id]
-    : emptyQuestionDraftItem();
+    : undefined;
   const currentDraft = effectiveQuestionDraftItem(currentQuestion, rawDraft);
   const hasTypedComposerCustom =
-    (rawDraft.composerText ?? "").trim().length > 0;
+    (rawDraft?.composerText ?? "").trim().length > 0;
   const hasSavedCustom =
     currentDraft.source === "custom" &&
     currentDraft.customText.trim().length > 0 &&

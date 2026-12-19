@@ -34,8 +34,8 @@ const draftKey = ["activity", "chat", "request"] as const;
 function QuestionFixture() {
   const [index, setIndex] = useState(0);
   const [draft, setDraft] = useState(() => readQuestionDraft(...draftKey));
-  const [submitted, setSubmitted] = useState(false);
-  if (submitted) return <output data-question-submitted />;
+  const [submitted, setSubmitted] = useState<string[]>();
+  if (submitted) return <output data-question-submitted>{submitted.join(",")}</output>;
   return (
     <QuestionAnswerPanel
       decision={{
@@ -58,9 +58,9 @@ function QuestionFixture() {
         setDraft(next);
         return next;
       }}
-      onSubmit={() => {
+      onSubmit={(_, answers) => {
         clearQuestionDraft(...draftKey);
-        setSubmitted(true);
+        setSubmitted(answers.map((answer) => answer.source));
       }}
       onDefer={() => {}}
     />
