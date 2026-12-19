@@ -455,6 +455,7 @@ class OpenRouterGeneration(VolcengineGeneration):
             suffix, data = await super().resume_result(config, suffix, url, public_only=True)
         else:
             secrets = (config.get('apiKey', ''),)
+            redirect_target = None
             try:
                 async with download_client(
                     pinned=False,
@@ -464,15 +465,30 @@ class OpenRouterGeneration(VolcengineGeneration):
                     timeout=httpx.Timeout(240, connect=15),
                 ) as client:
                     async def fetch():
-                        async with client.stream('GET', url, headers=auth_headers(config), follow_redirects=False) as response:
-                            return await bounded(response, stage='download', secrets=secrets)
-                    data = await self._retry_read(fetch)
+                        current = url
+                        for _ in range(6):
+                            async with client.stream('GET', current, headers=auth_headers(config), follow_redirects=False) as response:
+                                if response.is_redirect:
+                                    location = response.headers.get('location')
+                                    if not location:
+                                        raise protocol_failure('download')
+                                    next_url = str(httpx.URL(current).join(location))
+                                    _safe_url(next_url, config, 'download')
+                                    if _is_trusted_origin(next_url, config):
+                                        current = next_url
+                                        continue
+                                    return None, next_url
+                                return await bounded(response, stage='download', secrets=secrets), None
+                        raise protocol_failure('download')
+                    data, redirect_target = await self._retry_read(fetch)
             except httpx.TimeoutException:
                 raise transport_failure('download', timeout=True) from None
             except httpx.HTTPError:
                 raise transport_failure('download') from None
             except (httpx.InvalidURL, ValueError, TypeError):
                 raise protocol_failure('download') from None
+            if redirect_target is not None:
+                suffix, data = await super().resume_result(config, suffix, redirect_target, public_only=True)
         if suffix in {'png', 'jpg', 'jpeg', 'webp', 'gif'} and isinstance(data, bytes):
             detected = _image_suffix(data, 'download')
             if recovery_cache is not None and detected != suffix:

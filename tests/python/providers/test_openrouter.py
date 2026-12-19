@@ -1140,3 +1140,104 @@ async def test_completed_video_trusted_content_url_does_not_bypass_removed_conne
         assert len(calls) == before_count
     finally:
         await restarted.close()
+
+
+@pytest.mark.anyio
+async def test_trusted_media_redirect_strips_auth_and_blocks_private_targets(caplog):
+    png_out = make_image_bytes(fmt='PNG')
+    media_url = f'{BASE}/images/media/tok-live-1'
+    signed_gcs = 'https://cdn.test/openrouter-generated-media/0?sig=abc'
+    seen = []
+
+    def handle(request):
+        seen.append((str(request.url), request.headers.get('host'), 'authorization' in request.headers))
+        if str(request.url) == media_url:
+            assert request.headers['authorization'] == f'Bearer {SECRET}'
+            return httpx.Response(302, headers={'location': signed_gcs})
+        if request.headers.get('host') == 'cdn.test':
+            assert 'authorization' not in request.headers
+            return httpx.Response(200, content=png_out)
+        raise AssertionError(f'Unexpected request: {request.method} {request.url}')
+
+    adapter = OpenRouterGeneration(None, httpx.MockTransport(handle), 0, ())
+    assert await adapter.resume_result(IMAGE_CONFIG, 'png', media_url) == ('png', png_out)
+    assert seen == [(media_url, 'openrouter.ai', True), (signed_gcs.replace('cdn.test', '93.184.216.34'), 'cdn.test', False)]
+
+    for unsafe_target in ('http://127.0.0.1/private', 'https://127.0.0.1/private', 'https://169.254.169.254/latest'):
+        with caplog.at_level(logging.INFO):
+            def bad_redirect(request, target=unsafe_target):
+                if str(request.url) == media_url:
+                    return httpx.Response(302, headers={'location': target, 'x-request-id': SECRET})
+                raise AssertionError(f'Blocked redirect must not be fetched: {request.url}')
+
+            with pytest.raises(GenerationError):
+                await OpenRouterGeneration(None, httpx.MockTransport(bad_redirect), 0, ()).resume_result(
+                    IMAGE_CONFIG, 'png', media_url
+                )
+        assert SECRET not in caplog.text
+
+    def loop_redirect(request):
+        return httpx.Response(302, headers={'location': media_url})
+
+    with pytest.raises(GenerationError):
+        await OpenRouterGeneration(None, httpx.MockTransport(loop_redirect), 0, ()).resume_result(
+            IMAGE_CONFIG, 'png', media_url
+        )
+
+
+@pytest.mark.anyio
+async def test_public_only_download_preserves_hostname_over_http_proxy_and_still_blocks_private(monkeypatch):
+    import socket
+    from opendirector.integrations import volcengine
+
+    monkeypatch.setenv('HTTPS_PROXY', 'http://127.0.0.1:1')
+    monkeypatch.setenv('NO_PROXY', '')
+    lookup = socket.getaddrinfo
+    monkeypatch.setattr(
+        socket,
+        'getaddrinfo',
+        lambda host, port, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', port))]
+        if host == 'cdn.test'
+        else lookup(host, port, **kw),
+    )
+
+    from types import SimpleNamespace
+    recorded = []
+    proxy_transport = SimpleNamespace(_pool=SimpleNamespace(_proxy_url=httpx.URL('http://127.0.0.1:1')))
+
+    class FakeProxiedClient:
+        def _transport_for_url(self, _url):
+            return proxy_transport
+
+        def stream(self, method, target, *, headers=None, extensions=None, follow_redirects=False):
+            recorded.append((method, str(target), dict(headers or {}), dict(extensions or {}), follow_redirects))
+
+            class _Resp:
+                status_code = 200
+                is_redirect = False
+                headers = {'content-length': '2'}
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *args):
+                    return False
+
+                async def aiter_bytes(self, chunk_size=None):
+                    yield b'ok'
+
+            return _Resp()
+
+    data = await volcengine.VolcengineGeneration(None, retry_delays=())._download(
+        FakeProxiedClient(), 'https://cdn.test/object.png', secrets=(SECRET,), public_only=True
+    )
+    assert data == b'ok'
+    assert recorded == [
+        ('GET', 'https://cdn.test/object.png', {'Connection': 'close'}, {'model_secrets': (SECRET,)}, False)
+    ]
+
+    with pytest.raises(GenerationError):
+        await volcengine.VolcengineGeneration(None, retry_delays=())._download(
+            FakeProxiedClient(), 'https://127.0.0.1/private.png', secrets=(SECRET,), public_only=True
+        )
+    assert len(recorded) == 1

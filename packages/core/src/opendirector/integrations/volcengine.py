@@ -475,7 +475,11 @@ class VolcengineGeneration:
                 for _ in range(6):
                     pinned, headers, extensions = await _public_result_url(current)
                     extensions['model_secrets'] = secrets
-                    async with client.stream('GET', pinned, headers=headers, extensions=extensions,
+                    proxied = getattr(getattr(client._transport_for_url(current), '_pool', None), '_proxy_url', None) is not None
+                    target = current if proxied else pinned
+                    request_headers = {'Connection': 'close'} if proxied else headers
+                    request_extensions = {'model_secrets': secrets} if proxied else extensions
+                    async with client.stream('GET', target, headers=request_headers, extensions=request_extensions,
                                              follow_redirects=False) as response:
                         if response.is_redirect:
                             location = response.headers.get('location')
