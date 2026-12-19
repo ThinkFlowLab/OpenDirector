@@ -13,10 +13,10 @@ export function mountReply(element: HTMLElement) {
   setActiveLocale("en-US");
   const root = createRoot(element);
   return {
-    render(message: ChatMessage, thinking = false, locale: Locale = "en-US", interactive = false) {
+    render(message: ChatMessage, thinking = false, locale: Locale = "en-US", interactive = false, compacting = false) {
       setActiveLocale(locale);
       const t = ((key, params) => translate(locale, key, params)) as Translate;
-      root.render(createElement(AssistantReply, { message, thinking, t, onSuggestion: interactive ? () => {} : undefined }));
+      root.render(createElement(AssistantReply, { message, thinking, compacting, t, onSuggestion: interactive ? () => {} : undefined }));
     },
     renderPlacement(message: ChatMessage, projectId: string, visibleNodes: CanvasNode[]) {
       const canvas = { projectId, visibleNodes, locate: (id: string) => { element.dataset.located = id; } };
