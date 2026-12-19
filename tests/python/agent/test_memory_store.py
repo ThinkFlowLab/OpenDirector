@@ -101,6 +101,25 @@ def test_unknown_record_schema_and_mid_file_corruption_raise(tmp_path):
         store.read_versions()
 
 
+def test_corrupt_record_fields_mid_file_raise_and_corrupt_tail_is_ignored(tmp_path):
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    store.ensure()
+    good = record(1, UUID('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'))
+    bad = good.model_dump(mode='json')
+    bad['seq'] = 0
+    good_json = json.dumps(good.model_dump(mode='json'))
+    bad_json = json.dumps(bad)
+    store.records_path.write_text(f'{good_json}\n{bad_json}\n{good_json}\n', encoding='utf-8')
+    with pytest.raises(MemoryCorrupt, match='invalid record'):
+        store.read_versions()
+    store.records_path.write_text(f'{good_json}\n{bad_json}\n', encoding='utf-8')
+    versions, corrupt_tail = store.read_versions()
+    assert versions == [good]
+    assert corrupt_tail is True
+
+
 def test_compaction_keeps_latest_versions_and_tombstones(tmp_path):
     root = tmp_path / 'project'
     root.mkdir()
