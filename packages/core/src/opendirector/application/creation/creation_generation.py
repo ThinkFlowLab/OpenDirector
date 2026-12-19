@@ -1168,7 +1168,7 @@ class CreationGeneration(GenerationRuntime):
                 raise ContractError('missing_object', '任务不存在。', command.payload.jobId)
             if command.type == 'job.recover' and job.phase == 'queued' and job.recovery == 'submit':
                 pipelines = getattr(self, 'pipelines', None)
-                if pipelines is not None and pipelines.owns_job(job):
+                if pipelines is not None and pipelines.owns_job(job, before):
                     raise ContractError('role_restricted', '该任务正在流水线中排队，不能单独恢复。请查看流水线状态。', job.id)
             if (command.type == 'job.cancel' and not job.cancelRequested and job.status != 'succeeded'
                     and (job.status != 'cancelled' or job.resumeAllowed or job.recovery == 'review')):
@@ -1591,7 +1591,7 @@ class CreationGeneration(GenerationRuntime):
                 if job.status in {'queued', 'running', 'interrupted'} or job.status == 'failed' and job.resumeAllowed:
                     if job.cancelRequested:
                         await self.cancel(project['id'], str(job.id), None)
-                    elif pipelines is not None and pipelines.owns_job(job):
+                    elif pipelines is not None and pipelines.owns_job(job, snapshot):
                         continue
                     elif self._undispatched(job):
                         await self._resume_accepted_job(project['id'], str(job.id))

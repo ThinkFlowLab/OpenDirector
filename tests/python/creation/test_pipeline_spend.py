@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from generation_helpers import command, policy, review, settled
-from opendirector.application.creation import pipeline_spend
+from opendirector.application.creation import creation_groups, pipeline_spend
 from opendirector.application.creation.creation_generation import CreationGeneration
 from opendirector.application.creation.creation_pipeline import PipelineExecutor
 from opendirector.application.creation.creation_spend import review_status
@@ -152,13 +152,21 @@ async def test_api_restart_keeps_admitted_pipeline_requests_under_its_limit(proj
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('count', [1, 2])
-async def test_startup_recovers_ordinary_jobs_and_batches(project, count):
+@pytest.mark.parametrize('count, grouped', [(1, False), (2, False), (2, True)], ids=['single', 'batch', 'group'])
+async def test_startup_recovers_ordinary_jobs_and_batches(project, count, grouped):
     store, pid, session = project
     runner, pipelines, calls, _, model = image_pipeline(project)
-    request = command(project, model)
-    request = request.model_copy(update={'payload': request.payload.model_copy(update={'batchId': uuid4(), 'batchCount': count if count > 1 else None})})
-    assert runner.prepare(request, session=session).status == 'accepted'
+    if grouped:
+        requests = [command(project, model) for _ in range(count)]
+        group = parse_command(dict(type='generation.group', projectId=pid, commandId=uuid4(),
+            expectedVersions=[v for request in requests for v in request.expectedVersions],
+            payload=dict(members=[dict(itemId=r.payload.originItemId, specId=r.payload.specId) for r in requests])))
+        receipt = creation_groups._prepare(runner, group, group, session, 'ui', None, None)
+    else:
+        request = command(project, model)
+        request = request.model_copy(update={'payload': request.payload.model_copy(update={'batchId': uuid4(), 'batchCount': count if count > 1 else None})})
+        receipt = runner.prepare(request, session=session)
+    assert receipt.status == 'accepted', receipt
     before = store.snapshot(pid)
     assert len(before.jobs) == count and all(job.status == 'queued' for job in before.jobs)
     if count > 1:
@@ -313,6 +321,67 @@ async def test_restart_reconciles_accepted_jobs_before_pipeline_control(project,
         await restarted.close()
 
 
+async def approve_paused_pipeline(project, runner, pipelines, start):
+    store, pid, session = project
+    await runner.execute(policy(store, pid, threshold='1'), session=session)
+    await runner.execute(start, session=session)
+    assert (await _wait_pipeline(pipelines, pid, start.commandId,
+        targets=('awaiting_confirmation',)))['status'] == 'awaiting_confirmation'
+    request = store.snapshot(pid).spendRequests[-1]
+    pause = parse_command(dict(type='pipeline.pause', projectId=pid, commandId=uuid4(),
+        payload=dict(executionId=start.commandId)))
+    await runner.execute(pause, session=session)
+    assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'paused'
+    approval = review(pid, request)
+    receipt = await runner.execute(approval, session=session)
+    assert receipt.status == 'accepted'
+    assert await runner.execute(approval, session=session) == receipt
+    assert not runner.jobs
+    accepted = store.snapshot(pid)
+    assert len(accepted.jobs) == 2 and all(job.status == 'queued' for job in accepted.jobs)
+    return accepted
+
+
+@pytest.mark.anyio
+async def test_missing_execution_file_keeps_approved_jobs_paused_on_restart(project, monkeypatch, tmp_path):
+    store, pid, session = project
+    runner, pipelines, calls, start, _ = image_pipeline(project)
+    try:
+        accepted = await approve_paused_pipeline(project, runner, pipelines, start)
+    finally:
+        await pipelines.close()
+        await runner.close()
+    restarted = CreationGeneration(store, runner.configs, runner.provider)
+    recovered = PipelineExecutor(store, restarted, runner.configs)
+    restarted.pipelines = recovered
+    try:
+        with monkeypatch.context() as missing:
+            missing.setattr(recovered, 'directory', tmp_path)
+            assert not recovered._path(pid, start.commandId).exists()
+            await restarted.start()
+            await recovered.start()
+            await settled(restarted)
+            assert not calls
+            attempt = await restarted.execute(recover_job(pid, accepted.jobs[0]), session=session)
+            assert attempt.status == 'rejected' and attempt.issues[0].code == 'role_restricted'
+            assert not restarted.jobs and not calls
+            saved = store.snapshot(pid)
+            assert saved.jobs == accepted.jobs and saved.spendCalls == accepted.spendCalls
+        await recovered.start()
+        assert (await recovered.status(pid, start.commandId))['status'] == 'paused'
+        resume = parse_command(dict(type='pipeline.resume', projectId=pid, commandId=uuid4(),
+            payload=dict(executionId=start.commandId)))
+        await restarted.execute(resume, session=session)
+        assert (await _wait_pipeline(recovered, pid, start.commandId))['status'] == 'succeeded'
+        final = store.snapshot(pid)
+        assert len(calls) == len(final.results) == len(final.spendCalls) == 2
+        assert {job.id for job in final.jobs} == {job.id for job in accepted.jobs}
+        assert sum(call.calculated for call in final.spendCalls) == Decimal('1.20')
+    finally:
+        await recovered.close()
+        await restarted.close()
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize('action, interrupted', [('cancel', False), ('resume', False), ('cancel', True)],
                          ids=['cancel', 'resume', 'interrupted-cancel'])
@@ -320,22 +389,7 @@ async def test_approval_while_paused_keeps_jobs_controllable_before_and_after_re
     store, pid, session = project
     runner, pipelines, calls, start, _ = image_pipeline(project)
     try:
-        await runner.execute(policy(store, pid, threshold='1'), session=session)
-        await runner.execute(start, session=session)
-        assert (await _wait_pipeline(pipelines, pid, start.commandId,
-            targets=('awaiting_confirmation',)))['status'] == 'awaiting_confirmation'
-        request = store.snapshot(pid).spendRequests[-1]
-        pause = parse_command(dict(type='pipeline.pause', projectId=pid, commandId=uuid4(),
-            payload=dict(executionId=start.commandId)))
-        await runner.execute(pause, session=session)
-        assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'paused'
-        approval = review(pid, request)
-        receipt = await runner.execute(approval, session=session)
-        assert receipt.status == 'accepted'
-        assert await runner.execute(approval, session=session) == receipt
-        assert not runner.jobs
-        accepted = store.snapshot(pid)
-        assert len(accepted.jobs) == 2 and all(job.status == 'queued' for job in accepted.jobs)
+        accepted = await approve_paused_pipeline(project, runner, pipelines, start)
         attempt = recover_job(pid, accepted.jobs[0])
         rejected = await runner.execute(attempt, session=session, source='agent')
         assert rejected.status == 'rejected' and rejected.issues[0].code == 'role_restricted'

@@ -451,8 +451,22 @@ class PipelineExecutor:
         if not future.cancelled() and (error := future.exception()) is not None:
             logger.error('Pipeline %s in project %s exited unexpectedly', key[1], key[0], exc_info=error)
 
-    def owns_job(self, job):
-        return job.batchId is not None and self._path(job.projectId, job.batchId).is_file()
+    @staticmethod
+    def _admitted_job_id(request_id, item_id):
+        return uuid5(uuid5(request_id, str(item_id)), 'job')
+
+    def owns_job(self, job, snapshot):
+        if job.batchId is None:
+            return False
+        if self._path(job.projectId, job.batchId).is_file():
+            return True
+        for request in snapshot.spendRequests:
+            if (request.workflowId == job.batchId and request.id != job.batchId and request.status == 'accepted'
+                    and job.originItemId in request.groupItems
+                    and self._admitted_job_id(request.id, job.originItemId) == job.id):
+                logger.warning('Missing pipeline execution %s for job %s in project %s', job.batchId, job.id, job.projectId)
+                return True
+        return False
 
     async def start(self):
         self.closed = False
@@ -657,7 +671,7 @@ class PipelineExecutor:
         return True
 
     async def _record_admission(self, record, command):
-        ids = {str(member.itemId): str(uuid5(uuid5(command.commandId, str(member.itemId)), 'job'))
+        ids = {str(member.itemId): str(self._admitted_job_id(command.commandId, member.itemId))
                for member in command.payload.members}
         for step in record['steps']:
             if step['itemId'] in ids:
