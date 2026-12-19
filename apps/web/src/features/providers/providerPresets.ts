@@ -555,7 +555,8 @@ export function servicePreset(
   const exact = PROVIDER_PRESETS.find(
     (preset) =>
       preset.kinds.includes(kind) &&
-      normalizedUrl(preset.url) === normalized,
+      (normalizedUrl(preset.url) === normalized ||
+        preset.workspaceUrlPattern?.test(normalized)),
   );
   if (exact) return { protocol: exact.protocol, url };
   const host = urlHost(normalized);
@@ -580,6 +581,18 @@ export function protocolServiceUrl(
   protocol: ModelConfig["protocol"],
   url: string,
 ): string | undefined {
+  const normalized = normalizedUrl(url);
+  if (
+    normalized &&
+    PROVIDER_PRESETS.some(
+      (preset) =>
+        preset.kinds.includes(kind) &&
+        preset.protocol === protocol &&
+        preset.workspaceUrlPattern?.test(normalized),
+    )
+  ) {
+    return url;
+  }
   const host = urlHost(url);
   if (!host) return undefined;
   return PROVIDER_PRESETS.find(

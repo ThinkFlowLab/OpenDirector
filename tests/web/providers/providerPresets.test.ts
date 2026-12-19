@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PROVIDER_PRESETS, discoveredModelSelection, matchingConnections, protocolServiceUrl, providerLabel, providerOptions, providerPresetFor, servicePreset } from "../../../apps/web/src/features/providers/providerPresets.ts";
+import { PROTOCOL_OPTIONS, protocolLabel } from "../../../apps/web/src/features/canvas/modelProtocols.ts";
 import { klingResolution, type ModelConfig } from "../../../apps/web/src/backend/rules.ts";
 import { bailianWorkspace } from "../../../apps/web/src/features/canvas/bailianWorkspace.ts";
 import { modelDescription } from "../../../apps/web/src/features/providers/modelDescriptions.ts";
@@ -677,4 +678,22 @@ test("model discovery replaces stale bundled selections except matching OpenRout
     ),
     ["google/veo-3.1", "alibaba/wan-2.6"],
   );
+});
+
+test("OpenRouter is registered in multi-modal protocol options and matches regional URLs", () => {
+  assert.ok(PROTOCOL_OPTIONS.image.some(([protocol]) => protocol === "openrouter"));
+  assert.ok(PROTOCOL_OPTIONS.video.some(([protocol]) => protocol === "openrouter"));
+  assert.equal(protocolLabel("image", "openrouter"), "models.protocolOption.openrouterImage");
+  assert.equal(protocolLabel("video", "openrouter"), "models.protocolOption.openrouterVideo");
+  for (const url of [
+    "https://openrouter.ai/api/v1",
+    "https://us.openrouter.ai/api/v1",
+    "https://eu.openrouter.ai/api/v1/",
+  ]) {
+    assert.deepEqual(servicePreset([], "agent", url), { protocol: "openai", url });
+    assert.deepEqual(servicePreset([], "image", url), { protocol: "openrouter", url });
+    assert.deepEqual(servicePreset([], "video", url), { protocol: "openrouter", url });
+    assert.equal(protocolServiceUrl("image", "openrouter", url), url === "https://openrouter.ai/api/v1" ? "https://openrouter.ai/api/v1" : url);
+    assert.equal(protocolServiceUrl("video", "openrouter", url), url === "https://openrouter.ai/api/v1" ? "https://openrouter.ai/api/v1" : url);
+  }
 });
