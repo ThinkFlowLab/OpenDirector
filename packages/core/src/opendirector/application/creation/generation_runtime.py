@@ -33,6 +33,10 @@ def _self_hosted_video(task):
                                         or profile.startswith('vllm-omni-h3') or profile == 'comfyui-h3')
 
 
+def _remote_video(task):
+    return task['kind'] == 'video' and not _self_hosted_video(task)
+
+
 def _execution_timeout(task):
     if task['kind'] == 'audio' and (task.get('referenceInputs') or {}).get('profile') == 'seed-audio':
         return 3600
@@ -210,6 +214,8 @@ class GenerationRuntime(ABC):
             if conflict is not None:
                 raise conflict
 
+        timer = None
+
         async def submitted(external_id, *, request_id=None):
             nonlocal stage
             task["externalTaskId"] = external_id
@@ -219,6 +225,10 @@ class GenerationRuntime(ABC):
             stage = 'save'
             await save()
             stage = 'submit'
+            # Remote video polling follows the provider task until it reaches a
+            # terminal state; submission above and download below stay bounded.
+            if timer is not None and _remote_video(task):
+                timer.reschedule(None)
 
         async def result_ready(suffix, url):
             nonlocal stage
@@ -246,7 +256,10 @@ class GenerationRuntime(ABC):
                     slot = (scheduler.gpu_slot(task['baseURL']) if _self_hosted_video(task)
                             else provider_slot(scheduler, config or task))
                     await slots.enter_async_context(slot)
-                async with asyncio.timeout(_execution_timeout(task)):
+                async with asyncio.timeout(_execution_timeout(task)) as timer:
+                    if (_remote_video(task)
+                            and (mode == 'remote' or mode == 'submit' and task.get('externalTaskId'))):
+                        timer.reschedule(None)
                     if task.get('phase') in {'download', 'save'}:
                         task['phase'] = 'poll' if task.get('externalTaskId') else 'submit'
                     task.update(status="running", resumeAllowed=False, error=None, errorDetails=None)
@@ -276,6 +289,9 @@ class GenerationRuntime(ABC):
                     await slots.aclose()
                     if asset is None and (isinstance(data, PendingDownload) or cached):
                         stage = 'download'
+                        # Give download its own bounded window, including after
+                        # unbounded remote polling.
+                        timer.reschedule(asyncio.get_running_loop().time() + _execution_timeout(task))
                         async with scheduler.download_slot():
                             if isinstance(data, PendingDownload):
                                 self._phase(task, 'download')

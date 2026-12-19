@@ -113,6 +113,8 @@ def test_same_video_service_remains_queued_until_previous_task_finishes(context)
 def test_timeout_keeps_remote_id_and_explains_cloud_execution_continues(context, monkeypatch):
     store, _, project, configs, _ = context
     assert _execution_timeout({'kind': 'video', 'protocol': 'vllm_omni'}) == 14400
+    assert _execution_timeout({'kind': 'video', 'protocol': 'happywan_video'}) == 1800
+    assert _execution_timeout({'kind': 'audio', 'referenceInputs': {'profile': 'seed-audio'}}) == 3600
     assert _execution_timeout({'kind': 'image'}) == 1800
     monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout', lambda task: 1)
 
@@ -505,5 +507,103 @@ def test_exhausted_vllm_poll_500_preserves_remote_id_for_recovery_without_resubm
             assert recovered['status'] == 'succeeded' and recovered['externalTaskId'] == 'original-remote'
             assert not any(method == 'POST' for method, _ in calls)
         finally:
+            await manager.close()
+    asyncio.run(run())
+
+HAPPYWAN_URL = 'https://ws-fixture.cn-beijing.maas.aliyuncs.com/api/v1'
+
+
+@pytest.mark.parametrize('kind', ['video', 'image'])
+def test_submission_timeout_without_remote_id_stays_bounded(context, monkeypatch, kind):
+    store, session, project, configs, _ = context
+    if kind == 'video':
+        config = configs.save('video', HAPPYWAN_URL, 'happywan-prime', 'fixture-key', protocol='happywan_video')
+        options = {'parameters': {'videoMode': 'first_frame', 'durationSeconds': 2}}
+    else:
+        config = configs.save('image', 'https://image.test/v1', 'image-model', 'fixture-key')
+        options = {}
+    monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout', lambda task: .05)
+
+    class Provider:
+        calls = 0
+
+        def validate(self, *args):
+            pass
+
+        async def generate(self, config, task, submitted):
+            self.calls += 1
+            await asyncio.Event().wait()
+
+    async def run():
+        provider = Provider()
+        manager = CreationGeneration(store, configs, provider)
+        try:
+            task, pinned, private = prepared(manager, (store, project['id'], session), config, kind=kind, **options)
+            await asyncio.wait_for(manager._run(task, pinned, private), 2)
+            receipt = tasks(manager, project['id'])[0]
+            assert receipt['status'] == 'interrupted' and receipt['phase'] == 'submit'
+            assert receipt['externalTaskId'] is None
+            assert receipt['recovery'] == 'review' and receipt['resumeAllowed'] is False
+            assert provider.calls == 1
+            await manager.recover(project['id'], task['id'])
+            assert provider.calls == 1
+            assert tasks(manager, project['id'])[0]['recovery'] == 'review'
+        finally:
+            await manager.close()
+    asyncio.run(run())
+
+
+def test_remote_video_long_polls_keep_cloud_concurrency_and_release_on_cancel(context):
+    store, session, project, configs, _ = context
+    remote = configs.save('video', HAPPYWAN_URL, 'happywan-prime', 'fixture-key', protocol='happywan_video')
+
+    async def run():
+        started, release = asyncio.Queue(), asyncio.Event()
+
+        class Provider:
+            calls = []
+
+            def validate(self, *args):
+                pass
+
+            async def generate(self, config, task, submitted):
+                self.calls.append(task['id'])
+                await submitted('remote-' + task['id'])
+                await started.put(task['id'])
+                await release.wait()
+                return 'mp4', mp4()
+
+        provider = Provider()
+        manager = CreationGeneration(store, configs, provider)
+        capacity = manager.projects.execution.ceiling
+        try:
+            active = []
+            for _ in range(capacity):
+                job = prepared(manager, (store, project['id'], session), remote,
+                    parameters={'videoMode': 'first_frame', 'durationSeconds': 2})
+                manager._launch(*job)
+                active.append(job)
+            running = {await asyncio.wait_for(started.get(), 5) for _ in range(capacity)}
+            assert running == {job[0]['id'] for job in active}
+            queued = prepared(manager, (store, project['id'], session), remote,
+                parameters={'videoMode': 'first_frame', 'durationSeconds': 2})
+            manager._launch(*queued)
+            await asyncio.sleep(.05)
+            assert queued[0]['id'] not in provider.calls
+            assert next(t for t in tasks(manager, project['id']) if t['id'] == queued[0]['id'])['status'] == 'queued'
+            cancelled = active[0][0]['id']
+            await cancel(manager, project['id'], cancelled, session)
+            assert await asyncio.wait_for(started.get(), 5) == queued[0]['id']
+            assert cancelled not in provider.calls[capacity:]
+            receipt = next(t for t in tasks(manager, project['id']) if t['id'] == cancelled)
+            assert receipt['status'] == 'cancelled' and receipt['externalTaskId'] == 'remote-' + cancelled
+            release.set()
+            await asyncio.gather(*(job.future for job in list(manager.jobs.values())))
+            receipts = {t['id']: t for t in tasks(manager, project['id'])}
+            assert receipts[cancelled]['status'] == 'cancelled'
+            assert receipts[queued[0]['id']]['status'] == 'succeeded'
+            assert len(provider.calls) == capacity + 1
+        finally:
+            release.set()
             await manager.close()
     asyncio.run(run())
