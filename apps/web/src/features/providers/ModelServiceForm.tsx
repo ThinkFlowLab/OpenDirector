@@ -203,6 +203,7 @@ export function ModelServiceForm({
   const canSave = canFetch && selectedModels.length > 0 && selectedModels.length <= 200 &&
     !selectedTestFailed && !selectedModels.some((id) => modelErrors[id]) && !storageInvalid;
   const update = (patch: ConnectionPatch) => {
+    setConnectionResume(undefined);
     patchConnection(patch);
     if (patch.url !== undefined || patch.apiKey !== undefined ||
         patch.authMode !== undefined || patch.proxyMode !== undefined) {
@@ -214,6 +215,7 @@ export function ModelServiceForm({
     setError("");
   };
   const loadModels = async () => {
+    setConnectionResume(undefined);
     if (fetchPrerequisite) {
       setDiscoveryError(t(fetchPrerequisite));
       if (fetchPrerequisite === "generation.picker.addressRequired") setConnectionOpen(true);
@@ -300,6 +302,7 @@ export function ModelServiceForm({
     }
   };
   const chooseProvider = (id: string) => {
+    setConnectionResume(undefined);
     const preset = PROVIDER_PRESETS.find((item) => item.id === id);
     setPresetId(id);
     setProtocolChosen(true);
@@ -330,6 +333,7 @@ export function ModelServiceForm({
     });
   };
   const reuseConnection = (model: ModelConfig) => {
+    setConnectionResume(undefined);
     setConnection(model);
     setProtocolChosen(true);
     resetConnection({
@@ -408,7 +412,11 @@ export function ModelServiceForm({
         }}
         initialKinds={connectionResume?.kinds ?? draft}
         initialState={connectionResume}
-        onStateChange={setConnectionResume}
+        onStateChange={(state) => {
+          setConnectionResume(state);
+          if (state.draft?.connectionType)
+            patchConnection({ connectionType: state.draft.connectionType });
+        }}
         onClose={() => setMulti(false)}
         onSaved={(receipt) => {
           setConnectionResume(undefined);
@@ -632,6 +640,7 @@ export function ModelServiceForm({
           canFetch={canFetch}
           onFetch={() => void loadModels()}
           onChange={(ids) => {
+            setConnectionResume(undefined);
             setSelectedModels(ids);
             setSelectionEdited(true);
             setError("");
@@ -654,12 +663,13 @@ export function ModelServiceForm({
                 saved={savedModel(id)}
                 options={optionsFor(id)}
                 disabled={locked}
-                onChange={(patch) =>
+                onChange={(patch) => {
+                  setConnectionResume(undefined);
                   setModelOptions((current) => ({
                     ...current,
                     [id]: { ...current[id], ...patch },
-                  }))
-                }
+                  }));
+                }}
                 onValidity={(message) =>
                   setModelErrors((current) => ({ ...current, [id]: message }))
                 }

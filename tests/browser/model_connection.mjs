@@ -434,6 +434,60 @@ try {
   "the retry preserves the saved connection settings");
   createdIds.push(...retryRows.map((item) => item.id));
 
+  const resumeUrl = `http://127.0.0.1:12345/resume/${suffix}`;
+  const editedResumeUrl = `http://127.0.0.1:12345/resume-edited/${suffix}`;
+  const resumeForm = await openConnectionForm(resumeUrl, { connectionType: "api", key: "fixture-key" });
+  await resumeForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
+  await resumeForm.getByRole("checkbox", { name: "Image generation", exact: true }).check();
+  await resumeForm.getByRole("checkbox", { name: imageModel, exact: true }).waitFor();
+  await resumeForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await resumeForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await resumeForm.getByRole("button", { name: "Back to the service form", exact: true }).click();
+  const editedService = dialog.getByRole("form", { name: "Add service" });
+  await editedService.getByLabel("Service URL (Base URL)").fill(editedResumeUrl);
+  await editedService.getByRole("checkbox", { name: "No key required" }).check();
+  await editedService.getByRole("combobox", { name: "Network connection mode" }).selectOption("direct");
+  await editedService.getByRole("checkbox", { name: "Automatically check service capabilities" }).check();
+  const editedDiscover = "**/api/model-configs/discover";
+  await page.route(editedDiscover, (route) => {
+    const { url } = route.request().postDataJSON();
+    return url === editedResumeUrl
+      ? route.fulfill({ json: { models: chatModels } })
+      : route.fallback();
+  });
+  await editedService.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await editedService.getByRole("checkbox", { name: chatModels[0], exact: true }).waitFor();
+  await uncheckModels(editedService, [chatModels[1]]);
+  await page.unroute(editedDiscover);
+  await editedService
+    .getByRole("button", { name: "Configure other modalities too", exact: true }).click();
+  const editedMulti = dialog.getByRole("form", { name: "Add a connection" });
+  await editedMulti.waitFor();
+  assert.equal(await editedMulti.getByLabel("Service URL (Base URL)").inputValue(), editedResumeUrl,
+    "reopening after a parent edit uses the edited address");
+  assert.equal(await editedMulti.getByRole("combobox", { name: "Connection type" }).inputValue(), "api",
+    "reopening after a parent edit keeps a connection type the parent form does not edit");
+  assert.equal(await editedMulti.getByRole("checkbox", { name: "No key required" }).isChecked(), true,
+    "reopening after a parent edit uses the edited authentication mode");
+  assert.equal(await editedMulti.getByRole("combobox", { name: "Network connection mode" }).inputValue(), "direct",
+    "reopening after a parent edit uses the edited proxy mode");
+  assert.equal(
+    await editedMulti.getByRole("checkbox", { name: "Automatically check service capabilities" }).isChecked(),
+    true,
+    "reopening after a parent edit uses the edited capability auto-check setting",
+  );
+  assert.equal(await editedMulti.getByRole("checkbox", { name: "Chat agent", exact: true }).isChecked(), true,
+    "the parent modality stays enabled");
+  assert.equal(await editedMulti.getByRole("checkbox", { name: chatModels[0], exact: true }).isChecked(), true,
+    "reopening after a parent model edit uses the parent selection");
+  assert.equal(await editedMulti.getByRole("checkbox", { name: chatModels[1], exact: true }).isChecked(), false,
+    "the parent selection is not merged with the stale draft");
+  assert.equal(await editedMulti.getByRole("checkbox", { name: "Image generation", exact: true }).isChecked(), false,
+    "a stale modality selection from before the edit is discarded");
+  assert.equal(await editedMulti.getByRole("checkbox", { name: "Video generation", exact: true }).isChecked(), false,
+    "all stale modality selections from before the edit are discarded");
+  await backToServiceList(editedResumeUrl);
+
   const rejectedForm = await openConnectionForm(higgsfieldUrl, { connectionType: "api" });
   await rejectedForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
   const rejectedVideoRegion = rejectedForm.getByRole("region", { name: "Video generation" });
