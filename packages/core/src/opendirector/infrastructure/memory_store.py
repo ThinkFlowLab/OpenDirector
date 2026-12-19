@@ -9,10 +9,11 @@ import tempfile
 from uuid import UUID
 
 from filelock import FileLock
-from pydantic import TypeAdapter, ValidationError
-from pydantic_core import from_json
+from pydantic import ValidationError
 
-from opendirector.domain.memory import MemoryJournalEntry, MemoryRecord, MemoryState
+from opendirector.domain.memory import (
+    MEMORY_SECTION_NAMES, MemoryJournalEntry, MemoryRecord, MemoryState,
+)
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_records import durable_json
 from opendirector.infrastructure.directories import directory, sync_directory
@@ -25,8 +26,6 @@ EVENTS_MAX_BYTES = 1024 * 1024
 EVENTS_KEEP_ENTRIES = 500
 CONTEXT_INDEX_VERSION = 1
 CONTEXT_INDEX_MAX_BYTES = 256 * 1024
-_SECTION_NAMES = ('rules', 'observations', 'decisions')
-_RECORDS_ADAPTER = TypeAdapter(list[MemoryRecord])
 
 
 class MemoryCorrupt(Exception):
@@ -84,37 +83,33 @@ class MemoryStore:
         return child(self.journal_directory, f'{UUID(str(conversation_id))}.jsonl')
 
     @staticmethod
-    def _parse_records(raw: bytes) -> tuple[list[MemoryRecord], bool]:
-        lines = [line for line in raw.split(b'\n') if line.strip()]
-        values: list[dict] = []
-        last = len(lines) - 1
+    def _parse_records(raw: str) -> tuple[list[MemoryRecord], bool]:
+        lines = _jsonl_lines(raw)
+        nonempty = [index for index, line in enumerate(lines) if line.strip()]
+        last = nonempty[-1] if nonempty else None
+        versions: list[MemoryRecord] = []
+        corrupt_tail = False
         for index, line in enumerate(lines):
+            if not line.strip():
+                continue
+            tail = index == last
             try:
-                value = from_json(line)
-            except ValueError as error:
-                if index == last:
-                    try:
-                        return _RECORDS_ADAPTER.validate_python(values), True
-                    except ValidationError as earlier:
-                        raise MemoryCorrupt('records.jsonl contains an invalid record') from earlier
+                value = json.loads(line)
+            except json.JSONDecodeError as error:
+                if tail:
+                    corrupt_tail = True
+                    break
                 raise MemoryCorrupt('records.jsonl contains an unreadable line') from error
             if not isinstance(value, dict) or value.get('v') != 1:
                 raise MemoryCorrupt('records.jsonl uses an unknown schema')
-            values.append(value)
-        try:
-            return _RECORDS_ADAPTER.validate_python(values), False
-        except ValidationError as error:
-            failures = error.errors()
-            loc = failures[0].get('loc', ()) if failures else ()
-            bad = loc[0] if loc else None
-            if isinstance(bad, int):
-                if bad == last:
-                    try:
-                        return _RECORDS_ADAPTER.validate_python(values[:bad]), True
-                    except ValidationError as earlier:
-                        raise MemoryCorrupt('records.jsonl contains an invalid record') from earlier
+            try:
+                versions.append(MemoryRecord.model_validate(value))
+            except ValidationError as error:
+                if tail:
+                    corrupt_tail = True
+                    break
                 raise MemoryCorrupt('records.jsonl contains an invalid record') from error
-            raise MemoryCorrupt('records.jsonl contains an invalid record') from error
+        return versions, corrupt_tail
 
     def read_versions(self) -> tuple[list[MemoryRecord], bool]:
         if not self.exists():
@@ -131,7 +126,7 @@ class MemoryStore:
         if self._cache is not None and self._cache[0] == signature:
             return list(self._cache[1]), self._cache[2]
         try:
-            raw = self.records_path.read_bytes()
+            raw = self.records_path.read_text(encoding='utf-8')
         except FileNotFoundError:
             return [], False
         versions, corrupt_tail = self._parse_records(raw)
@@ -167,8 +162,12 @@ class MemoryStore:
         except OSError:
             return None
         try:
-            cache_info = os.fstat(descriptor)
-            if not stat.S_ISREG(cache_info.st_mode) or cache_info.st_size > CONTEXT_INDEX_MAX_BYTES:
+            opened_info = os.fstat(descriptor)
+            if (
+                (opened_info.st_dev, opened_info.st_ino) != (cache_info.st_dev, cache_info.st_ino)
+                or not stat.S_ISREG(opened_info.st_mode)
+                or opened_info.st_size > CONTEXT_INDEX_MAX_BYTES
+            ):
                 return None
             with os.fdopen(descriptor, 'rb') as stream:
                 descriptor = -1
@@ -182,9 +181,13 @@ class MemoryStore:
             return None
         try:
             value = json.loads(raw.decode('utf-8'))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             return None
-        if not isinstance(value, dict) or value.get('v') != CONTEXT_INDEX_VERSION:
+        if (
+            not isinstance(value, dict)
+            or set(value) != {'v', 'signature', 'checksum', 'seq', 'version', 'active', 'sections'}
+            or value.get('v') != CONTEXT_INDEX_VERSION
+        ):
             return None
         signature = value.get('signature')
         expected_signature = [
@@ -206,7 +209,7 @@ class MemoryStore:
         try:
             if self._context_checksum(value) != checksum:
                 return None
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             return None
         seq = value.get('seq')
         active = value.get('active')
@@ -216,12 +219,17 @@ class MemoryStore:
             return None
         if type(active) is not int or active < 0:
             return None
-        if not isinstance(version, str) or len(version) != 71 or not version.startswith('sha256:'):
+        if (
+            not isinstance(version, str)
+            or len(version) != 71
+            or not version.startswith('sha256:')
+            or any(character not in '0123456789abcdef' for character in version[7:])
+        ):
             return None
-        if not isinstance(sections, dict) or set(sections) != set(_SECTION_NAMES):
+        if not isinstance(sections, dict) or set(sections) != set(MEMORY_SECTION_NAMES):
             return None
         total_active = 0
-        for name in _SECTION_NAMES:
+        for name in MEMORY_SECTION_NAMES:
             entry = sections[name]
             if not isinstance(entry, dict) or set(entry) != {'total', 'lines'}:
                 return None

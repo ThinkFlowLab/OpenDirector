@@ -12,13 +12,14 @@ from operator import itemgetter
 from pathlib import Path
 import re
 import time
-from typing import Mapping
+from typing import Iterable, Mapping
 from uuid import UUID
 
 from filelock import Timeout as FileLockTimeout
 
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.memory import (
+    MEMORY_SECTION_NAMES,
     MemoryConversationState,
     MemoryCounts,
     MemoryEvidence,
@@ -735,6 +736,68 @@ def _render_sections(folded: MemoryIndex) -> tuple[tuple[MemoryRecord, ...], ...
     return result
 
 
+def _record_line(section: str, record: MemoryRecord) -> str:
+    if section == 'decisions':
+        return f'- [decision] {_clean_line(record.text or record.summary)}'
+    return f'- [{record.kind}] {_clean_line(record.summary or record.text)}'
+
+
+def _line_addition(section: str, line: str, section_name: str | None) -> int:
+    addition = len(line.encode('utf-8')) + 1
+    if section != section_name:
+        addition += len(f'[{section}]'.encode('utf-8')) + 1
+    return addition
+
+
+def _render_sectioned_envelope(
+    version: str,
+    sections: tuple[tuple[str, Iterable[str], int | None], ...],
+    total_items: int,
+    max_bytes: int,
+) -> RenderedEnvelope | None:
+    budget = max(0, int(max_bytes))
+    soft_limit = min(ENVELOPE_SOFT_BYTES, budget)
+    if not total_items:
+        return RenderedEnvelope(text='', version=version, bytes=0, sections=(), dropped=0)
+    base_size = len(f'<memory version="{version}">'.encode('utf-8')) + 1 + len('</memory>'.encode('utf-8'))
+    items: list[tuple[str, str]] = []
+    total = base_size
+    section_name = None
+    stopped = False
+    incomplete = False
+
+    def visit(section: str, lines: Iterable[str], declared_total: int | None) -> None:
+        nonlocal total, section_name, stopped, incomplete
+        consumed = 0
+        for line in lines:
+            if stopped:
+                return
+            consumed += 1
+            addition = _line_addition(section, line, section_name)
+            candidate = total + addition
+            if candidate > soft_limit and (items or candidate > budget):
+                stopped = True
+                return
+            section_name = section
+            total = candidate
+            items.append((section, line))
+        if not stopped and declared_total is not None and consumed < declared_total:
+            incomplete = True
+
+    for section, lines, declared_total in sections:
+        visit(section, lines, declared_total)
+    if incomplete:
+        return None
+    text, rendered_sections = _assemble_envelope(version, items)
+    return RenderedEnvelope(
+        text=text,
+        version=version,
+        bytes=len(text.encode('utf-8')),
+        sections=rendered_sections,
+        dropped=total_items - len(items),
+    )
+
+
 def render_envelope(
     records,
     references=(),
@@ -747,48 +810,19 @@ def render_envelope(
     rules, observations, decisions = _render_sections(folded)
     reference_lines = sorted({_reference_line(reference) for reference in references or ()})
     total_items = len(rules) + len(reference_lines) + len(observations) + len(decisions)
-    budget = max(0, int(max_bytes))
-    soft_limit = min(ENVELOPE_SOFT_BYTES, budget)
-    if not total_items:
-        return RenderedEnvelope(text='', version=version, bytes=0, sections=(), dropped=0)
-    base_size = len(f'<memory version="{version}">'.encode('utf-8')) + 1 + len('</memory>'.encode('utf-8'))
-    items: list[tuple[str, str]] = []
-    total = base_size
-    section_name = None
-    stopped = False
-
-    def visit(section: str, lines) -> None:
-        nonlocal total, section_name, stopped
-        for line in lines:
-            if stopped:
-                return
-            addition = len(line.encode('utf-8')) + 1
-            if section != section_name:
-                addition += len(f'[{section}]'.encode('utf-8')) + 1
-            candidate = total + addition
-            if candidate > soft_limit and (items or candidate > budget):
-                stopped = True
-                return
-            section_name = section
-            total = candidate
-            items.append((section, line))
-
-    visit('rules', (f'- [{record.kind}] {_clean_line(record.summary or record.text)}' for record in rules))
-    visit('references', iter(reference_lines))
-    visit('observations', (f'- [{record.kind}] {_clean_line(record.summary or record.text)}' for record in observations))
-    visit('decisions', (f'- [decision] {_clean_line(record.text or record.summary)}' for record in decisions))
-    text, sections = _assemble_envelope(version, items)
-    size = len(text.encode('utf-8'))
-    return RenderedEnvelope(
-        text=text,
-        version=version,
-        bytes=size,
-        sections=sections,
-        dropped=total_items - len(items),
+    rendered = _render_sectioned_envelope(
+        version,
+        (
+            ('rules', (_record_line('rules', record) for record in rules), None),
+            ('references', reference_lines, None),
+            ('observations', (_record_line('observations', record) for record in observations), None),
+            ('decisions', (_record_line('decisions', record) for record in decisions), None),
+        ),
+        total_items,
+        max_bytes,
     )
-
-
-_SECTION_NAMES = ('rules', 'observations', 'decisions')
+    assert rendered is not None
+    return rendered
 
 
 def build_context_snapshot(index: MemoryIndex, *, version: str | None = None) -> dict:
@@ -800,30 +834,22 @@ def build_context_snapshot(index: MemoryIndex, *, version: str | None = None) ->
     def section_payload(section: str, records: tuple[MemoryRecord, ...]) -> dict:
         lines: list[str] = []
         used = base_size
-        heading_cost = len(f'[{section}]'.encode('utf-8')) + 1
-        for position, record in enumerate(records):
-            if section == 'decisions':
-                line = f'- [decision] {_clean_line(record.text or record.summary)}'
-            else:
-                line = f'- [{record.kind}] {_clean_line(record.summary or record.text)}'
-            addition = len(line.encode('utf-8')) + 1
-            if position == 0:
-                addition += heading_cost
+        section_name = None
+        for record in records:
+            line = _record_line(section, record)
             lines.append(line)
-            used += addition
+            used += _line_addition(section, line, section_name)
+            section_name = section
             if used > ENVELOPE_HARD_BYTES:
                 break
         return {'total': len(records), 'lines': lines}
 
+    grouped = {'rules': rules, 'observations': observations, 'decisions': decisions}
     return {
         'seq': index.seq,
         'version': resolved_version,
         'active': active,
-        'sections': {
-            'rules': section_payload('rules', rules),
-            'observations': section_payload('observations', observations),
-            'decisions': section_payload('decisions', decisions),
-        },
+        'sections': {name: section_payload(name, grouped[name]) for name in MEMORY_SECTION_NAMES},
     }
 
 
@@ -836,54 +862,18 @@ def render_context_snapshot(
     version = snapshot['version']
     sections = snapshot['sections']
     reference_lines = sorted({_reference_line(reference) for reference in references or ()})
-    total_items = sum(sections[name]['total'] for name in _SECTION_NAMES) + len(reference_lines)
-    budget = max(0, int(max_bytes))
-    soft_limit = min(ENVELOPE_SOFT_BYTES, budget)
-    if not total_items:
-        return RenderedEnvelope(text='', version=version, bytes=0, sections=(), dropped=0)
-    base_size = len(f'<memory version="{version}">'.encode('utf-8')) + 1 + len('</memory>'.encode('utf-8'))
-    items: list[tuple[str, str]] = []
-    total = base_size
-    section_name = None
-    stopped = False
-    incomplete = False
-
-    def visit(section: str, lines, stored_total: int) -> None:
-        nonlocal total, section_name, stopped, incomplete
-        consumed = 0
-        for line in lines:
-            if stopped:
-                return
-            consumed += 1
-            addition = len(line.encode('utf-8')) + 1
-            if section != section_name:
-                addition += len(f'[{section}]'.encode('utf-8')) + 1
-            candidate = total + addition
-            if candidate > soft_limit and (items or candidate > budget):
-                stopped = True
-                return
-            section_name = section
-            total = candidate
-            items.append((section, line))
-        if not stopped and consumed == len(lines) and stored_total > len(lines):
-            incomplete = True
-
-    visit('rules', sections['rules']['lines'], sections['rules']['total'])
-    visit('references', reference_lines, len(reference_lines))
-    visit('observations', sections['observations']['lines'], sections['observations']['total'])
-    visit('decisions', sections['decisions']['lines'], sections['decisions']['total'])
-    if incomplete:
-        return None
-    text, rendered_sections = _assemble_envelope(version, items)
-    size = len(text.encode('utf-8'))
-    return RenderedEnvelope(
-        text=text,
-        version=version,
-        bytes=size,
-        sections=rendered_sections,
-        dropped=total_items - len(items),
+    total_items = sum(sections[name]['total'] for name in MEMORY_SECTION_NAMES) + len(reference_lines)
+    return _render_sectioned_envelope(
+        version,
+        (
+            ('rules', sections['rules']['lines'], sections['rules']['total']),
+            ('references', reference_lines, len(reference_lines)),
+            ('observations', sections['observations']['lines'], sections['observations']['total']),
+            ('decisions', sections['decisions']['lines'], sections['decisions']['total']),
+        ),
+        total_items,
+        max_bytes,
     )
-
 
 def skills_digest(selected, available) -> str:
     rows = []
@@ -1170,7 +1160,7 @@ def record_turn(
         )
         check_deadline(cancel, deadline)
         store.write_state(new_state)
-        if new_versions:
+        if new_versions or store.read_context_index() is None:
             _refresh_context_index_safe(store, new_index, new_state.version)
         _append_event_safe(store, {
             'type': 'extract',
@@ -1223,7 +1213,10 @@ def transition_record(
             raise ProjectError('记忆记录不存在。', 404, code='missing_object')
         state = store.read_state()
         if existing.status == status or existing.status == 'tombstone':
-            return existing, True, memory_version(index)
+            version = memory_version(index)
+            if store.read_context_index() is None:
+                _refresh_context_index_safe(store, index, version)
+            return existing, True, version
         seq = max(index.seq, state.seq if state is not None else 0) + 1
         updated = existing.model_copy(update={
             'seq': seq,

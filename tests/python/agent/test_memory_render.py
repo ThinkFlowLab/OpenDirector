@@ -1,5 +1,7 @@
 from hashlib import sha256
+import importlib.util
 import json
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -455,3 +457,121 @@ def test_memory_version_matches_json_dumps_for_escaped_and_multi_evidence_record
         payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False,
     ).encode('utf-8')).hexdigest()
     assert memory_version(fold([item])) == expected
+
+
+def test_context_snapshot_file_mode_and_metadata_validation(tmp_path):
+    from opendirector.infrastructure.memory_store import CONTEXT_INDEX_MAX_BYTES
+
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    store.append_record(record(1, kind='preference', text='rule'))
+    versions, _ = store.read_versions()
+    index = fold(versions)
+    snapshot = agent_memory.build_context_snapshot(index)
+    assert store.write_context_index(snapshot) is True
+    assert (store.context_index_path.stat().st_mode & 0o777) == 0o600
+    valid = json.loads(store.context_index_path.read_text(encoding='utf-8'))
+
+    mutations = []
+    extra = dict(valid)
+    extra['extra'] = True
+    mutations.append(extra)
+    bad_version = dict(valid)
+    bad_version['version'] = 'sha256:' + 'g' * 64
+    bad_version['checksum'] = store._context_checksum(bad_version)
+    mutations.append(bad_version)
+    bad_signature = dict(valid)
+    bad_signature['signature'] = [*valid['signature'][:-1], valid['signature'][-1] + 1]
+    bad_signature['checksum'] = store._context_checksum(bad_signature)
+    mutations.append(bad_signature)
+    new_keys = {key: value for key, value in valid.items()}
+    new_keys['v'] = 2
+    new_keys['checksum'] = store._context_checksum(new_keys)
+    mutations.append(new_keys)
+    for mutation in mutations:
+        store.context_index_path.write_text(json.dumps(mutation), encoding='utf-8')
+        assert store.read_context_index() is None
+    store.context_index_path.write_bytes(b'{"padding":"' + b'x' * CONTEXT_INDEX_MAX_BYTES + b'"}')
+    assert store.read_context_index() is None
+    store.context_index_path.write_bytes(b'\xff')
+    assert store.read_context_index() is None
+
+
+def test_render_envelope_matches_reference_budget_walk():
+    records = [
+        record(index, kind='decision', text=f'decision {index} ' + 'x' * (index * 17),
+               updated=f'2026-01-01T00:00:{index:02d}Z')
+        for index in range(1, 25)
+    ]
+    folded = fold(records)
+    version = memory_version(folded)
+    ordered = sorted(
+        (item for item in folded.records.values() if item.status == 'active'),
+        key=lambda item: (agent_memory.KIND_PRIORITY[item.kind], item.updatedAt, item.id.int),
+    )
+    lines = [f'- [decision] {item.text}' for item in ordered]
+    for max_bytes in (0, 1, 60, 100, 500, 2048, 4094, 4096):
+        rendered = render_envelope(records, [], max_bytes=max_bytes)
+        budget = max(0, max_bytes)
+        soft = min(ENVELOPE_SOFT_BYTES, budget)
+        base = len(f'<memory version="{version}">'.encode('utf-8')) + 1 + len('</memory>'.encode('utf-8'))
+        total = base
+        chosen = []
+        for line in lines:
+            addition = len(line.encode('utf-8')) + 1
+            if not chosen:
+                addition += len('[decisions]'.encode('utf-8')) + 1
+            if total + addition > soft and (chosen or total + addition > budget):
+                break
+            total += addition
+            chosen.append(line)
+        if not chosen:
+            expected_text, expected_sections = '', ()
+        else:
+            expected_text = '\n'.join(
+                [f'<memory version="{version}">', '[decisions]', *chosen, '</memory>'])
+            expected_sections = ('decisions',)
+        assert rendered.text == expected_text
+        assert rendered.bytes == len(expected_text.encode('utf-8'))
+        assert rendered.sections == expected_sections
+        assert rendered.dropped == len(lines) - len(chosen)
+
+
+def _load_benchmark_module():
+    path = Path(__file__).resolve().parents[3] / 'scripts' / 'bench_agent_memory.py'
+    spec = importlib.util.spec_from_file_location('bench_agent_memory_test', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_benchmark_cross_side_digest_mismatch_fails_despite_passing_local_checks():
+    bench = _load_benchmark_module()
+    first = render_envelope([record(1, kind='decision', text='alpha')])
+    second = render_envelope([record(1, kind='decision', text='beta')])
+    first_digest = bench._render_digest(first)
+    second_digest = bench._render_digest(second)
+    assert first_digest != second_digest
+
+    def side(digest):
+        return {
+            'operations': {'render_cold_100': {'samples': [1.0]}},
+            'digests': {'render_cold_100': digest},
+            'checks': {'errors': 0, 'verified': 1},
+            'errors': [],
+        }
+
+    candidate = bench.merge_results([side(first_digest)])
+    baseline = bench.merge_results([side(first_digest)])
+    assert bench.compare_output_digests(candidate, baseline) == []
+    assert bench.result_errors(candidate, baseline, []) == 0
+
+    mismatched = bench.merge_results([side(second_digest)])
+    assert mismatched['checks']['errors'] == 0
+    mismatches = bench.compare_output_digests(mismatched, baseline)
+    assert mismatches == ['render_cold_100']
+    assert bench.result_errors(mismatched, baseline, mismatches) > 0
+    mixed = bench.merge_results([side(first_digest), side(second_digest)])
+    assert mixed['digestErrors']
+    assert bench.result_errors(mixed, baseline, []) > 0
