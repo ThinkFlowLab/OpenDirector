@@ -69,6 +69,7 @@ const copy = {
     showDetails: id => `展开 ${id} 的服务能力`,
     hideDetails: id => `收起 ${id} 的服务能力`,
     capabilities: "服务能力", textInput: "文本", imageInput: "图片理解",
+    videoInput: "视频理解", audioInput: "音频理解",
     selectAll: "全选 13 个模型", deselectAll: "取消全选", count: n => `${n} 个模型`,
     search: "搜索模型", selectionRequired: "请选择至少一个模型", saveDisabled: true,
   },
@@ -80,6 +81,7 @@ const copy = {
     showDetails: id => `Show service capabilities for ${id}`,
     hideDetails: id => `Hide service capabilities for ${id}`,
     capabilities: "Service capabilities", textInput: "Text", imageInput: "Image understanding",
+    videoInput: "Video understanding", audioInput: "Audio understanding",
     selectAll: "Select all 13 models", deselectAll: "Deselect all", count: n => `${n} models`,
     search: "Search models", selectionRequired: "Select at least one model", saveDisabled: true,
   },
@@ -208,17 +210,36 @@ try {
     rows.map(row => Math.round(row.getBoundingClientRect().height)));
   assert.deepEqual(heights.map(height => height <= 48), modelIds.map(() => true),
     `selected rows keep one line: ${heights}`);
+  const listWindow = await picker.locator(".cw-model-options").evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      overflowY: style.overflowY,
+      maxHeight: style.maxHeight,
+      clientHeight: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+    };
+  });
+  assert.match(listWindow.overflowY, /auto|scroll/, "the model list has its own vertical scroll");
+  assert.notEqual(listWindow.maxHeight, "none", "the model list is capped instead of growing the page");
+  assert.ok(listWindow.clientHeight <= 360, `the model list stays inside a compact window: ${JSON.stringify(listWindow)}`);
+  assert.ok(listWindow.scrollHeight > listWindow.clientHeight,
+    `a long model list scrolls inside the window: ${JSON.stringify(listWindow)}`);
   assert.equal(await page.locator(".cw-model-option-details").count(), 0,
     "details start collapsed");
   const firstRow = rowOf(modelIds[0]);
   const detailsToggle = firstRow.getByRole("button", { name: copy["zh-CN"].showDetails(modelIds[0]), exact: true });
   assert.equal(await detailsToggle.getAttribute("aria-expanded"), "false");
+  assert.equal((await detailsToggle.innerText()).trim(), copy["zh-CN"].capabilities,
+    "the service capability toggle is a visible row control");
   await detailsToggle.click();
   const details = page.locator(".cw-model-option-details");
   await details.getByText(copy["zh-CN"].capabilities, { exact: true }).waitFor();
   assert.equal(await details.getByText(copy["zh-CN"].textInput, { exact: true }).count(), 1);
   assert.equal(await details.getByText(copy["zh-CN"].imageInput, { exact: true }).count(), 1);
+  assert.equal(await details.getByText(copy["zh-CN"].videoInput, { exact: true }).count(), 1);
+  assert.equal(await details.getByText(copy["zh-CN"].audioInput, { exact: true }).count(), 1);
   assert.equal(await details.count(), 1, "expanding one model shows its details only");
+  await picker.screenshot({ path: join(output, "zh-CN-capabilities.png") });
   assert.ok(await firstRow.evaluate(row => row.getBoundingClientRect().height) > 48,
     "an expanded row grows past one line");
   assert.equal(await checked(), modelIds.length, "expanding details keeps the selection");
@@ -304,10 +325,14 @@ try {
     const englishFirst = english.locator(".cw-model-option").first();
     const englishToggle = englishFirst.getByRole("button", { name: copy["en-US"].showDetails(modelIds[0]), exact: true });
     assert.equal((await englishToggle.getAttribute("aria-label")), copy["en-US"].showDetails(modelIds[0]));
+    assert.equal((await englishToggle.innerText()).trim(), copy["en-US"].capabilities,
+      "the English capability toggle is visible and labelled");
     await englishToggle.click();
     const englishDetails = english.locator(".cw-model-option-details");
     await englishDetails.getByText(copy["en-US"].capabilities, { exact: true }).waitFor();
     assert.equal(await englishDetails.getByText(copy["en-US"].imageInput, { exact: true }).count(), 1);
+    assert.equal(await englishDetails.getByText(copy["en-US"].videoInput, { exact: true }).count(), 1);
+    assert.equal(await englishDetails.getByText(copy["en-US"].audioInput, { exact: true }).count(), 1);
     assert.doesNotMatch(await englishDetails.innerText(), /[\u3400-\u9fff]/);
     await english.screenshot({ path: join(output, "en-US-selected.png"), fullPage: true });
     assert.equal(
@@ -394,6 +419,8 @@ try {
       "the picker keeps a visible, keyboard-focusable search box and bulk select-all button",
       "bulk selection applies to the visible rows only",
       "selected models stay one line until their capability details are expanded",
+      "a long model list scrolls inside a bounded window",
+      "each selected model exposes its service capability toggle and input modality controls",
       "an edited selection survives refresh",
       "clearing every checkbox asks for a selection",
       "one save writes one service with every enabled model",
