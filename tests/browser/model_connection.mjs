@@ -470,6 +470,7 @@ try {
     .selectOption({ label: "Local H3 (ComfyUI)" });
   await mergeForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
   await mergeForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
+  await mergeForm.getByRole("checkbox", { name: "Audio generation", exact: true }).uncheck();
   const mergeRetryRequest = page.waitForRequest(
     (request) =>
       request.method() === "POST" &&
@@ -477,7 +478,8 @@ try {
   );
   await mergeForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
   const mergeRetryBody = (await mergeRetryRequest).postDataJSON();
-  assert.deepEqual(mergeRetryBody.entries.map((entry) => entry.kind).sort(), ["audio", "video"]);
+  assert.deepEqual(mergeRetryBody.entries.map((entry) => entry.kind), ["video"],
+    "only the corrected video modality is resent while audio stays rejected");
   assert.equal(mergeRetryBody.providerId, mergeProviderId);
   await mergeForm.getByText("Saved 2 modalities", { exact: true }).waitFor();
   await mergeForm.getByText(
@@ -492,6 +494,8 @@ try {
     0,
     "a successful resend clears the previous rejection of that modality",
   );
+  await mergeForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
+  await mergeForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).waitFor();
   await mergeForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).uncheck();
   await mergeForm.getByRole("checkbox", { name: "speech-2.8-hd", exact: true }).waitFor();
   await mergeForm.getByRole("checkbox", { name: "speech-2.8-hd", exact: true }).check();
@@ -513,6 +517,36 @@ try {
   assert.ok(mergedRows.some((item) =>
     item.kind === "audio" && item.modelId === "speech-2.8-hd"));
   createdIds.push(...mergedRows.map((item) => item.id));
+
+  const callbackPage = await browser.newPage({ locale: "en-US", viewport: { width: 1200, height: 900 } });
+  try {
+    await callbackPage.goto(`${base}/tests/browser/model_connection_fixture.html`);
+    await callbackPage.evaluate(async () => {
+      const { mountMergeCallbackFixture } = await import("/tests/browser/model_connection_fixture.tsx");
+      window.callbackFixture = mountMergeCallbackFixture(document.getElementById("connection-fixture"));
+    });
+    const callbackForm = callbackPage.getByRole("form", { name: "Add a connection" });
+    await callbackForm.getByRole("button", { name: "Save connection", exact: true }).click();
+    await callbackForm.getByText("Saved 1 modality", { exact: true }).waitFor();
+    await callbackForm.getByRole("checkbox", { name: "Audio generation", exact: true }).uncheck();
+    await callbackForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+    await callbackForm.getByText("Saved 2 modalities", { exact: true }).waitFor();
+    await callbackForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
+    await callbackForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+    await callbackPage.waitForFunction(() => document.getElementById("fixture-saved")?.textContent);
+    const callbackReceipt = JSON.parse(await callbackPage.locator("#fixture-saved").innerText());
+    assert.deepEqual(callbackReceipt.saved.map((item) => item.kind), ["agent", "video", "audio"],
+      "the final success callback keeps the Chat row saved by the first pass");
+    assert.ok(callbackReceipt.saved.some((item) =>
+      item.kind === "agent" && item.modelId === "chat-a"));
+    assert.deepEqual(callbackReceipt.rejected, []);
+    assert.deepEqual(callbackReceipt.kinds, ["agent", "video", "audio"]);
+    const callbackBodies = await callbackPage.evaluate(() => window.callbackFixture.calls());
+    assert.deepEqual(callbackBodies.map((body) => body.entries.map((entry) => entry.kind)),
+      [["agent", "video", "audio"], ["video"], ["audio"]]);
+  } finally {
+    await callbackPage.close();
+  }
 
   const parentRetryUrl = `http://127.0.0.1:12345/parent-retry/${suffix}`;
   const parentBefore = new Set((await (await fetch(base + "/api/model-configs", { headers })).json())
