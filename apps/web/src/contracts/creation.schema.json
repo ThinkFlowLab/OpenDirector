@@ -7701,6 +7701,21 @@
       "GenerationSubmit": {
         "additionalProperties": false,
         "properties": {
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit CLI model for generation through the active Harness. Omit to follow its default.",
+            "title": "Harnessmodelid"
+          },
           "specId": {
             "description": "Include its current generation_spec revision in expectedVersions.",
             "format": "uuid",
@@ -12214,8 +12229,14 @@
               }
             ],
             "default": null,
-            "description": "Harness default observed at job acceptance, when available.",
+            "description": "Explicit CLI model or Harness default observed at job acceptance, when available.",
             "title": "Harnessmodelid"
+          },
+          "harnessModelExplicit": {
+            "default": false,
+            "description": "Keep the requested Harness model through queueing and recovery.",
+            "title": "Harnessmodelexplicit",
+            "type": "boolean"
           },
           "harnessVerificationFingerprint": {
             "anyOf": [
@@ -14690,6 +14711,21 @@
       "PipelineRetry": {
         "additionalProperties": false,
         "properties": {
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit CLI model for generation through the active Harness. Omit to follow its default.",
+            "title": "Harnessmodelid"
+          },
           "executionId": {
             "description": "Target settled Pipeline execution ID to retry.",
             "format": "uuid",
@@ -14779,6 +14815,21 @@
       "PipelineStart": {
         "additionalProperties": false,
         "properties": {
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit CLI model for generation through the active Harness. Omit to follow its default.",
+            "title": "Harnessmodelid"
+          },
           "scope": {
             "description": "Target canvas scope to compile and execute.",
             "discriminator": {
@@ -31121,6 +31172,21 @@
       "GenerationSubmit": {
         "additionalProperties": false,
         "properties": {
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit CLI model for generation through the active Harness. Omit to follow its default.",
+            "title": "Harnessmodelid"
+          },
           "specId": {
             "description": "Include its current generation_spec revision in expectedVersions.",
             "format": "uuid",
@@ -35794,8 +35860,14 @@
               }
             ],
             "default": null,
-            "description": "Harness default observed at job acceptance, when available.",
+            "description": "Explicit CLI model or Harness default observed at job acceptance, when available.",
             "title": "Harnessmodelid"
+          },
+          "harnessModelExplicit": {
+            "default": false,
+            "description": "Keep the requested Harness model through queueing and recovery.",
+            "title": "Harnessmodelexplicit",
+            "type": "boolean"
           },
           "harnessVerificationFingerprint": {
             "anyOf": [
@@ -38344,6 +38416,21 @@
       "PipelineRetry": {
         "additionalProperties": false,
         "properties": {
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit CLI model for generation through the active Harness. Omit to follow its default.",
+            "title": "Harnessmodelid"
+          },
           "executionId": {
             "description": "Target settled Pipeline execution ID to retry.",
             "format": "uuid",
@@ -38437,6 +38524,21 @@
       "PipelineStart": {
         "additionalProperties": false,
         "properties": {
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit CLI model for generation through the active Harness. Omit to follow its default.",
+            "title": "Harnessmodelid"
+          },
           "scope": {
             "description": "Target canvas scope to compile and execute.",
             "discriminator": {

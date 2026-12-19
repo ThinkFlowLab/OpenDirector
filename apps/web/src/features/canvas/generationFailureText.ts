@@ -157,6 +157,8 @@ export function generationFailureMessage(
     return t("models.harness.invalidImage");
   if (failure.providerCode === "harness_image_missing")
     return t("models.harness.noImage");
+  if (failure.providerCode === "harness_model_unavailable")
+    return t("models.harness.reselectModel");
   if (failure.providerCode === "harness_settings_changed")
     return t("models.harness.dispatchReverify");
   const exact = BY_MESSAGE[failure.message];

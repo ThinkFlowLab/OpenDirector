@@ -47,6 +47,7 @@ from opendirector_api.localization import localized_error_for_language, localize
 
 
 CanvasHarness = Annotated[HarnessRuntime | Literal['default'], Header(alias='X-OpenDirector-Harness')]
+CanvasHarnessModel = Annotated[str | None, Header(alias='X-OpenDirector-Harness-Model', max_length=200)]
 
 
 class FontCoverageResponse(BaseModel):
@@ -369,11 +370,13 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         return await canvas.wait_item_status(project_id, item_id, wait_seconds)
 
     @router.get('/projects/{project_id}/canvas')
-    def projection(project_id: UUID, active_harness: CanvasHarness = 'default'):
-        return canvas.projection(project_id, active_harness=active_harness)
+    def projection(project_id: UUID, active_harness: CanvasHarness = 'default',
+                   harness_model: CanvasHarnessModel = None):
+        return canvas.projection(project_id, active_harness=active_harness, harness_model=harness_model)
 
     @router.post('/projects/{project_id}/queries')
-    async def query(project_id: UUID, value: CreationQuery, request: Request, active_harness: CanvasHarness = 'default'):
+    async def query(project_id: UUID, value: CreationQuery, request: Request, active_harness: CanvasHarness = 'default',
+                    harness_model: CanvasHarnessModel = None):
         if value.projectId != project_id:
             raise ProjectError('查询不属于当前工程。')
         if value.type in {'pipeline.plan', 'pipeline.execution.get', 'pipeline.executions.list'}:
@@ -383,6 +386,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
             if value.type == 'pipeline.plan':
                 return await executor.plan(
                     project_id, value.scope, cache_policy=value.cachePolicy, force_from_item_id=value.forceFromItemId,
+                    active_harness=active_harness, harness_model_id=harness_model,
                 )
             listing = value.type == 'pipeline.executions.list'
             executions = (await executor.history(project_id, value.groupId) if listing
@@ -392,7 +396,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                 for entry in (execution, *execution['steps']):
                     entry['issue'] = localized_pipeline_issue(language, entry.get('issue'))
             return {'executions': executions} if listing else executions[0]
-        result = await canvas.query(value, generation=generation, active_harness=active_harness)
+        result = await canvas.query(value, generation=generation, active_harness=active_harness, harness_model=harness_model)
         if value.type == 'receipt.get':
             return localized_receipt(request, CommandReceipt.model_validate(result))
         if value.type == 'asset.preview' and 'preview' in result:

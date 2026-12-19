@@ -153,7 +153,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   const reportAssistantRuntime = rt.backendCatalog.reportAssistantRuntime;
   const onAgentModel = useCallback((projectId: string, selection: AssistantModelSelection | null) => {
     assistantModel.current = { projectId, selection };
-    reportAssistantRuntime(projectId, selection?.runtime ?? null);
+    reportAssistantRuntime(projectId, selection?.runtime ?? null, selection?.runtimeModel);
   }, [reportAssistantRuntime]);
   const timelineOutput = useTimelineOutput(rt.doc.id, rt.doc.nodes);
   const runLayoutPending = useRef(false);

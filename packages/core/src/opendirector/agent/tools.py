@@ -563,7 +563,7 @@ class AgentTools:
             if prior and 'result' in prior:
                 return prior['result']
             try:
-                result = await self._dispatch(*args)
+                result = await self._dispatch(*args, runtime_model=runtime_model)
             except (ProjectError, ValueError, KeyError, OSError) as err:
                 if prior and 'resultId' in prior and getattr(err, '_invalid_tool_input', False):
                     await asyncio.to_thread(self.decisions.release_read_output, project_id, turn_id, call_id, prior['resultId'])
@@ -719,7 +719,7 @@ class AgentTools:
         args = (project_id, turn_id, session, call_id, name, arguments, roots, config, native_runtime,
                 execution_directory, motion_inspect_session, stop_event, preferred_image_model, initial_image_models)
         if name not in {'timeline_package_import', 'voice_create', 'voice_delete'}:
-            return await self._execute(*args)
+            return await self._execute(*args, runtime_model=runtime_model)
         import_request = _tool_input(TimelinePackageImportFile, arguments) if name == 'timeline_package_import' else None
         command_id = await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)
         command = {'commandId': str(command_id), 'type': name, 'payload': arguments}
@@ -801,7 +801,7 @@ class AgentTools:
     async def _execute(self, project_id: UUID, turn_id: UUID, session: str, call_id: str,
                        name: str, arguments: dict, roots: list[Path], config: dict | None, native_runtime: str | None,
                        execution_directory: Path | None, motion_inspect_session=None, stop_event=None,
-                      preferred_image_model=None, initial_image_models=None) -> JsonValue:
+                       preferred_image_model=None, initial_image_models=None, *, runtime_model=None) -> JsonValue:
         if name == 'ask_user':
             payload = _tool_input(AskUserInput, arguments)
             recorded = await asyncio.to_thread(self.decisions.record_question, project_id, turn_id, call_id, payload)
@@ -1288,7 +1288,7 @@ class AgentTools:
                 raise
             snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
             canvas = CreationCanvas(self.projects)
-            models = await asyncio.to_thread(canvas.model_catalog, self.availability, native_runtime)
+            models = await asyncio.to_thread(canvas.model_catalog, self.availability, native_runtime, harness_model=runtime_model)
             projected = await asyncio.to_thread(
                 canvas.project_view, snapshot, view=view, item_ids=item_ids, model_entries=models)
             project_value = projected.model_dump(mode='json') if hasattr(projected, 'model_dump') else to_jsonable_python(projected)
@@ -1336,6 +1336,7 @@ class AgentTools:
                 if query.type == 'pipeline.plan':
                     return await executor.plan(
                         project_id, query.scope, cache_policy=query.cachePolicy, force_from_item_id=query.forceFromItemId,
+                        active_harness=native_runtime, harness_model_id=runtime_model,
                     )
                 if query.type == 'pipeline.executions.list':
                     return {'executions': await executor.history(project_id, query.groupId)}
@@ -1346,7 +1347,8 @@ class AgentTools:
                 generation = CreationGeneration(self.projects, self.configs, availability=self.availability)
                 generation.voices = self.voices
             result = await CreationCanvas(self.projects).query(
-                query, generation=generation, availability=self.availability, active_harness=native_runtime or 'default')
+                query, generation=generation, availability=self.availability, active_harness=native_runtime or 'default',
+                harness_model=runtime_model)
             if query.type == 'asset.preview' and 'preview' in result:
                 target = directory(self._execution_work_dir(project_id, turn_id, execution_directory) / 'previews')
                 target.mkdir(parents=True, exist_ok=True)
@@ -1444,6 +1446,15 @@ class AgentTools:
         if name != 'execute_command':
             raise ProjectError('未知业务工具。')
         command_id = await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)
+        if native_runtime in {'codex', 'claude'} and runtime_model and arguments.get('type') in {
+            'generation.submit', 'pipeline.start', 'pipeline.retry',
+        } and isinstance(arguments.get('payload'), dict):
+            payload = arguments['payload']
+            proposed = payload.get('harnessModelId')
+            if runtime_model != 'default' and proposed and proposed != runtime_model:
+                raise ProjectError('本次生成的 Harness 模型与助手中所选模型不一致。请先在助手中切换模型。', 409,
+                                   code='harness_model_selection_changed')
+            arguments = {**arguments, 'payload': {**payload, 'harnessModelId': proposed or runtime_model}}
         try:
             command = parse_command({**arguments, 'projectId': str(project_id), 'commandId': str(command_id)})
         except ValidationError as err:

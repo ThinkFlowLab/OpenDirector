@@ -25,7 +25,7 @@ IMAGE_LIMIT = 30 * 1024 * 1024
 IMAGE_TURN_TIMEOUT_SECONDS = 600
 
 
-async def generation_environment(runtime: str) -> dict:
+async def generation_environment(runtime: str, *, model_id=None) -> dict:
     from opendirector.agent.catalog import codex_default_choice, model_choices
     from opendirector.agent.runtime import runtime_readiness
 
@@ -34,12 +34,14 @@ async def generation_environment(runtime: str) -> dict:
                  else await runtime_readiness(runtime))
     if readiness != 'ready':
         raise ProjectError('请先安装并登录所选 Harness。', 409, code='harness_not_ready', details={'status': readiness})
-    if runtime == 'codex':
+    if runtime == 'codex' and model_id is None:
         choice = await codex_default_choice(verification_context=verification_context)
     else:
-        choice = next((row for row in await model_choices(runtime) if row.get('isDefault')), {})
+        options = (await model_choices(runtime, verification_context=verification_context) if runtime == 'codex'
+                   else await model_choices(runtime))
+        choice = next((row for row in options if (row['id'] == model_id if model_id else row.get('isDefault'))), {})
     if not choice.get('id'):
-        raise ProjectError('无法确认当前 Harness 模型，请检查登录和模型配置。', 409, code='harness_model_unavailable')
+        raise ProjectError('所选 Harness 模型不可用，请在助手中重新选择模型。', 409, code='harness_model_unavailable')
     model = choice.get('resolvedModel') if choice['id'] == 'default' else choice['id']
     modalities = ['text', 'image'] if runtime == 'codex' and codex_accepts_images(choice) else ['text']
     launcher = prompt_rewrite.cli_args(runtime)
@@ -61,9 +63,11 @@ async def generation_environment(runtime: str) -> dict:
     return environment
 
 
-async def checked_generation_environment(configs, runtime: str, *, observe=False, verifying=None) -> dict:
+async def checked_generation_environment(configs, runtime: str, *, observe=False, verifying=None, model_id=None) -> dict:
     try:
         async with guard_harness_login(configs, runtime, verifying=verifying):
+            if model_id is not None:
+                return await generation_environment(runtime, model_id=model_id)
             return await generation_environment(runtime)
     except ProjectError:
         if observe:
@@ -78,6 +82,8 @@ def _generation_error(code, *, terminal=False, message='Harness 未返回可用�
         category, message, suggestion = 'authentication', 'Harness 登录已失效。', '请重新登录所选 Harness。'
     elif code == 'harness_quota':
         category, message, suggestion = 'quota', '模型账户余额或套餐额度不足。', '请检查 Harness 账户额度。'
+    elif code == 'harness_model_unavailable':
+        message = suggestion = '所选 Harness 模型不可用，请在助手中重新选择模型。'
     elif code == 'harness_text_invalid':
         category, message, suggestion = 'protocol', 'Harness 返回的正文为空、格式无效或超过 1 MiB。', '请检查原结果后决定是否重新生成。'
     elif code == 'harness_image_invalid':
@@ -283,6 +289,8 @@ async def generate(config, prompt, *, thinking='auto', max_tokens=8192, before_d
                 _require_image_input(selected)
 
         async def dispatch(*, reported_model=None):
+            if config.get('harnessModelExplicit') and reported_model and reported_model != model:
+                raise _generation_error('harness_model_unavailable', terminal=True)
             if needs_image_input and reported_model and reported_model != model:
                 from opendirector.agent.catalog import model_choices
 
@@ -320,6 +328,8 @@ async def generate(config, prompt, *, thinking='auto', max_tokens=8192, before_d
             raise _generation_error('harness_authentication', terminal=True) from error
         if error.code == 'harness_quota':
             raise _generation_error('harness_quota', terminal=True) from error
+        if error.code == 'prompt_optimization_cli_model':
+            raise _generation_error('harness_model_unavailable', terminal=True) from error
         if error.code == 'harness_connection_lost':
             raise _generation_error(error.code) from error
         raise _generation_error('harness_generation_failed') from error

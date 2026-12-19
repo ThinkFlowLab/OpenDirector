@@ -2792,3 +2792,34 @@ test("canvas submissions and group retries use the current project Harness", asy
     globalThis.fetch = previousFetch;
   }
 });
+
+test("generation and pipeline commands retain the assistant's explicit model", async (t) => {
+  const snapshot = empty();
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  const seen: { type: string; model?: string; runtime: string | null }[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
+    const command = JSON.parse(String(options.body));
+    seen.push({
+      type: command.type,
+      model: command.payload.harnessModelId,
+      runtime: new Headers(options.headers).get("X-OpenDirector-Harness"),
+    });
+    return Response.json({ status: "accepted", eventCursor: snapshot.eventCursor });
+  });
+  const specId = crypto.randomUUID();
+  const scope = { kind: "selection" as const, itemIds: [crypto.randomUUID()] };
+  client.activeHarness = "codex";
+  client.activeHarnessModel = "picked";
+  const first = client.command("generation.submit", { specId, expectedSpecRevision: 1 });
+  client.activeHarnessModel = "new-pick";
+  await first;
+  await client.command("pipeline.start", { scope });
+  client.activeHarnessModel = null;
+  await client.command("generation.submit", { specId, expectedSpecRevision: 1 });
+  assert.deepEqual(seen, [
+    { type: "generation.submit", model: "picked", runtime: "codex" },
+    { type: "pipeline.start", model: "new-pick", runtime: "codex" },
+    { type: "generation.submit", model: undefined, runtime: "codex" },
+  ]);
+});

@@ -695,7 +695,7 @@ async def test_assistant_pipeline_checks_restored_image_source(project):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('change', ['none', 'verify_again', 'switch_source'])
+@pytest.mark.parametrize('change', ['none', 'selected_model', 'verify_again', 'switch_source'])
 async def test_pending_generation_keeps_its_original_source(project, monkeypatch, change):
     from opendirector.agent import harness_generation
     from opendirector.integrations.providers import GeneratedArtifact
@@ -717,18 +717,21 @@ async def test_pending_generation_keeps_its_original_source(project, monkeypatch
     _link(project, first, second, spec)
     sent = []
 
-    async def environment(runtime):
-        return dict(harnessModelId='same', inputModalities=['text'], verificationFingerprint='a' * 64)
+    async def environment(runtime, *, model_id=None):
+        if change == 'selected_model':
+            assert model_id == 'pinned' and gate.is_set()
+        return dict(harnessModelId=model_id or 'same', inputModalities=['text'], verificationFingerprint='a' * 64)
 
     async def generate(source, prompt, *, before_dispatch, **kwargs):
         await before_dispatch()
-        sent.append(source['id'])
+        sent.append((source['id'], source['harnessModelId']))
         return GeneratedArtifact('md', b'Final')
 
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation, 'generate', generate)
     start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
-                               payload=dict(scope=dict(kind='from_node', itemId=first.id))))
+                               payload=dict(scope=dict(kind='from_node', itemId=first.id),
+                                            **({'harnessModelId': 'pinned'} if change == 'selected_model' else {}))))
     try:
         await generation.execute(start, session=session, active_harness='codex')
         await asyncio.wait_for(provider.barrier_ready.wait(), 5)
@@ -742,17 +745,57 @@ async def test_pending_generation_keeps_its_original_source(project, monkeypatch
         gate.set()
         status = await _wait_pipeline(pipelines, pid, start.commandId)
         assert provider.calls == ['first']
-        if change != 'none':
+        if change not in {'none', 'selected_model'}:
             assert status['status'] == 'failed' and not sent
             retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
                                        payload=dict(executionId=start.commandId)))
             await generation.execute(retry, session=session, active_harness='codex')
             status = await _wait_pipeline(pipelines, pid, start.commandId)
         assert status['status'] == 'succeeded'
-        assert sent == ([] if change == 'switch_source' else [str(spec.modelConfigId)])
+        model = 'pinned' if change == 'selected_model' else 'same'
+        assert sent == ([] if change == 'switch_source' else [(str(spec.modelConfigId), model)])
         assert provider.calls == (['first', 'second'] if change == 'switch_source' else ['first'])
     finally:
         gate.set()
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+async def test_pipeline_cache_respects_selected_harness_model(project, monkeypatch):
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    store, pid, session = project
+    generation, pipelines, _ = _make_runtime(project, StubProvider())
+    configs = generation.configs
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+    node, _ = _make_text_node(project, configs.harness_sources()[0], 'Selected model screenplay')
+    sent = []
+
+    async def environment(runtime, *, model_id=None):
+        assert runtime == 'codex' and model_id in {'first', 'second'}
+        return dict(harnessModelId=model_id, inputModalities=['text'], verificationFingerprint='a' * 64)
+
+    async def generate(config, prompt, *, before_dispatch, **kwargs):
+        await before_dispatch()
+        sent.append(config['harnessModelId'])
+        return GeneratedArtifact('md', b'Completed screenplay')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    try:
+        for model in ('first', 'second', 'second'):
+            command = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+                payload=dict(scope=dict(kind='selection', itemIds=[node.id]), harnessModelId=model)))
+            receipt = await generation.execute(command, session=session, active_harness='codex')
+            status = await _wait_pipeline(pipelines, pid, receipt.pipelineExecutionId)
+            assert status['status'] == 'succeeded', (model, status['issue'], [step['issue'] for step in status['steps']], sent)
+        assert sent == ['first', 'second']
+        assert status['steps'][0]['status'] == 'cached'
+    finally:
         await pipelines.close()
         await generation.close()
 

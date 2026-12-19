@@ -357,11 +357,14 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         return local_models.annotate([local_runtime_state(dict(item)) for item in catalog.list()])
 
     @app.get('/api/harness-generation')
-    async def harness_sources(runtime: HarnessRuntime | None = None):
+    async def harness_sources(runtime: HarnessRuntime | None = None, model_id: str | None = None):
         from opendirector.agent.harness_generation import checked_generation_environment
 
-        environment = (await checked_generation_environment(model_configs, runtime, observe=True)
-                       if runtime and HARNESS_CAPABILITIES[runtime] else {})
+        if model_id and model_id != 'default' and runtime and HARNESS_CAPABILITIES[runtime]:
+            environment = await checked_generation_environment(model_configs, runtime, model_id=model_id)
+        else:
+            environment = (await checked_generation_environment(model_configs, runtime, observe=True)
+                           if runtime and HARNESS_CAPABILITIES[runtime] else {})
         return await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment=environment)
 
     @app.put('/api/harness-generation')

@@ -197,15 +197,21 @@ export function useBackendModels(projectId: string) {
   const [harnessVerification, setHarnessVerification] = useState<{
     runtime: HarnessRuntime; kind: HarnessCapability;
   } | null>(null);
-  const [assistantRuntime, setAssistantRuntime] = useState<{ projectId: string; runtime: AgentRuntime } | null>(null);
-  const reportAssistantRuntime = useCallback((id: string, runtime: AgentRuntime | null) => {
-    creationClient(id).activeHarness = runtime ?? "default";
+  const [assistantRuntime, setAssistantRuntime] = useState<{ projectId: string; runtime: AgentRuntime; model: string | null } | null>(null);
+  const reportAssistantRuntime = useCallback((id: string, runtime: AgentRuntime | null, model?: string | null) => {
+    const client = creationClient(id);
+    client.activeHarness = runtime ?? "default";
+    const selected = model && model !== "default" ? model : null;
+    client.activeHarnessModel = selected;
     setAssistantRuntime(current => {
       if (!runtime) return current?.projectId === id ? null : current;
-      return current?.projectId === id && current.runtime === runtime ? current : { projectId: id, runtime };
+      return current?.projectId === id && current.runtime === runtime && current.model === selected
+        ? current : { projectId: id, runtime, model: selected };
     });
   }, []);
-  const runtime = assistantRuntime?.projectId === projectId ? assistantRuntime.runtime : null;
+  const selection = assistantRuntime?.projectId === projectId ? assistantRuntime : null;
+  const runtime = selection?.runtime ?? null;
+  const selectedModel = selection?.model ?? null;
   const activeHarness = runtime && runtime !== "default" ? runtime : null;
   const [harnessCheck, setHarnessCheck] = useState<{
     projectId: string; runtime: HarnessRuntime; attempt: number; status: RuntimeInfo["status"];
@@ -227,8 +233,8 @@ export function useBackendModels(projectId: string) {
     harnessCheck?.projectId === projectId && harnessCheck.runtime === activeHarness && harnessCheck.attempt === harnessAttempt
       ? harnessCheck.status : "checking";
   const harnessScope = useMemo(() => activeHarness && activeHarnessStatus === "ready"
-    ? { projectId, runtime: activeHarness, attempt: harnessAttempt } : null,
-  [projectId, activeHarness, activeHarnessStatus, harnessAttempt]);
+    ? { projectId, runtime: activeHarness, attempt: harnessAttempt, model: selectedModel } : null,
+  [projectId, activeHarness, activeHarnessStatus, harnessAttempt, selectedModel]);
   const currentHarnessScope = useRef(harnessScope);
   const [harnessState, setHarnessState] = useState<{
     scope: NonNullable<typeof harnessScope>; catalog?: HarnessGenerationCatalog; error?: string;
@@ -249,7 +255,9 @@ export function useBackendModels(projectId: string) {
     const sequence = ++harnessSequence.current;
     setHarnessState(null);
     try {
-      const catalog = await request<HarnessGenerationCatalog>(`/harness-generation?runtime=${harnessScope.runtime}`);
+      const params = new URLSearchParams({ runtime: harnessScope.runtime });
+      if (harnessScope.model) params.set("model_id", harnessScope.model);
+      const catalog = await request<HarnessGenerationCatalog>(`/harness-generation?${params}`);
       if (alive.current && sequence === harnessSequence.current) {
         setHarnessState({ scope: harnessScope, catalog });
       }
@@ -264,9 +272,10 @@ export function useBackendModels(projectId: string) {
     const sequence = ++harnessSequence.current;
     const catalog = await request<HarnessGenerationCatalog>(`/harness-generation${path}`, init);
     if (alive.current && sequence === harnessSequence.current) {
-      setHarnessState({ scope: harnessScope, catalog });
+      if (harnessScope.model) await refreshHarness();
+      else setHarnessState({ scope: harnessScope, catalog });
     }
-  }, [harnessScope]);
+  }, [harnessScope, refreshHarness]);
   const saveHarnessCapabilities = (value: HarnessCapabilitiesInput) => updateHarness(value.runtime, "", json("PUT", value));
   const verifyHarnessCapability = async (runtime: HarnessRuntime, kind: HarnessCapability, force: boolean) => {
     const verification = { runtime, kind };

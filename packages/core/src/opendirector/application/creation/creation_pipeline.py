@@ -9,6 +9,7 @@ from filelock import FileLock, Timeout
 
 from opendirector.application.creation.creation_workflow_assembly import CreationWorkflowAssembly
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, harness_config_id
 from opendirector.domain.creation.pipeline import (
     ACTIVE_EXECUTION_STATUSES,
     TERMINAL_EXECUTION_STATUSES,
@@ -175,26 +176,33 @@ class PipelineExecutor:
             'updatedAt': record.get('updatedAt'),
         }
 
-    def _compile(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None):
+    def _compile(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None,
+                 active_harness=None, harness_model_id=None):
         snapshot = self.projects.snapshot(project_id)
+        harness_models = {UUID(harness_config_id(active_harness, kind)): harness_model_id
+                          for kind in HARNESS_CAPABILITIES.get(active_harness, ())
+                          if harness_model_id and harness_model_id != 'default'}
         return snapshot, compile_pipeline(
             snapshot,
             scope,
             cache_policy=cache_policy,
             force_from_item_id=force_from_item_id,
+            harness_models=harness_models,
         )
 
-    async def plan(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None) -> dict:
+    async def plan(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None,
+                   active_harness=None, harness_model_id=None) -> dict:
         _, graph = await asyncio.to_thread(
             self._compile,
             UUID(str(project_id)),
             scope,
             cache_policy=cache_policy,
             force_from_item_id=force_from_item_id,
+            active_harness=active_harness, harness_model_id=harness_model_id,
         )
         return graph.model_dump(mode='json')
 
-    def _bind_sources(self, steps, snapshot, active_harness, image_models_for):
+    def _bind_sources(self, steps, snapshot, active_harness, image_models_for, harness_model_id):
         items = {str(item.id): item for item in snapshot.canvasItems}
         specs = {spec.id: spec for spec in snapshot.generationSpecs}
         proofs = self.generation.pipeline_harness_proofs(active_harness, specs.values())
@@ -208,6 +216,8 @@ class PipelineExecutor:
             model_id = str(spec.modelConfigId)
             step['source'] = {'specId': str(spec.id), 'modelConfigId': model_id,
                               'harnessVerificationFingerprint': proofs.get(model_id)}
+            if model_id in proofs and harness_model_id:
+                step['source']['harnessModelId'] = harness_model_id
             step['allowedImageModels'] = image_models_for(spec.id) if image_models_for and spec.kind == 'image' else ()
 
     def _accept_start(self, project_id: UUID, payload, operation_id: UUID, session, input_fingerprint,
@@ -231,13 +241,14 @@ class PipelineExecutor:
                     payload.scope,
                     cache_policy=payload.cachePolicy,
                     force_from_item_id=payload.forceFromItemId,
+                    active_harness=active_harness, harness_model_id=payload.harnessModelId,
                 )
                 if graph.issues:
                     first = graph.issues[0]
                     raise ProjectError(first.message, 409, code=first.code)
 
                 steps = [_step_record(step) for step in graph.steps]
-                self._bind_sources(steps, snapshot, active_harness, image_models_for)
+                self._bind_sources(steps, snapshot, active_harness, image_models_for, payload.harnessModelId)
                 all_cached = all(step['status'] == 'cached' for step in steps)
                 now = time_ns()
                 record = {
@@ -350,7 +361,8 @@ class PipelineExecutor:
                                 step['jobId'] = None
                                 step['issue'] = None
                                 retry_steps.append(step)
-                        self._bind_sources(retry_steps, self.projects.snapshot(project_id), active_harness, image_models_for)
+                        self._bind_sources(retry_steps, self.projects.snapshot(project_id), active_harness,
+                                           image_models_for, payload.harnessModelId if payload else None)
                         record['status'] = 'queued'
                     elif action == 'adopt':
                         if status != 'awaiting_input':
@@ -582,6 +594,7 @@ class PipelineExecutor:
                             'expectedSpecRevision': spec.revision,
                             'originItemId': str(item.id),
                             'batchId': str(execution_id),
+                            'harnessModelId': step.get('source', {}).get('harnessModelId'),
                         },
                     })
                     step['command'] = command.model_dump(mode='json')

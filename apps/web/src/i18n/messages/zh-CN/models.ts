@@ -29,6 +29,7 @@ export const models = {
   "models.harness.invalidText": "Harness 返回的正文为空、格式无效或超过 1 MiB。请先检查原结果，再决定是否重新生成。",
   "models.harness.invalidImage": "图片损坏或超出导入限制。请先检查原结果，再决定是否重新生成。",
   "models.harness.noImage": "未收到图片，请检查 Harness 的生图工具是否可用。",
+  "models.harness.reselectModel": "所选 Harness 模型不可用，请在助手中重新选择模型。",
   "models.harness.dispatchReverify": "当前任务的 Harness 验证已失效。请在设置中重新验证，再发起生成。",
   "models.harness.codexText": "Codex · 文本",
   "models.harness.codexImage": "Codex · 生图",

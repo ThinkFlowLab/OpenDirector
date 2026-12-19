@@ -321,7 +321,9 @@ class ModelSnapshot(Contract):
     kind: ModelKind = Field(description='Business object or media type.')
     modelId: str = Field(min_length=1, max_length=200, description='Provider-native model identifier.')
     harnessModelId: str | None = Field(default=None, exclude_if=lambda value: value is None,
-        min_length=1, max_length=200, description='Harness default observed at job acceptance, when available.')
+        min_length=1, max_length=200, description='Explicit CLI model or Harness default observed at job acceptance, when available.')
+    harnessModelExplicit: bool = Field(default=False, exclude_if=lambda value: not value,
+        description='Keep the requested Harness model through queueing and recovery.')
     harnessVerificationFingerprint: Digest | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Fingerprint of the verified Harness environment at job acceptance.')
     url: str = Field(min_length=1, max_length=2048, description='Provider API base URL.')
@@ -344,6 +346,8 @@ class ModelSnapshot(Contract):
 
     @model_validator(mode='after')
     def connection(self):
+        if self.harnessModelExplicit and self.harnessModelId is None:
+            raise ValueError('Explicit Harness model selection requires a model ID')
         if self.protocol != HARNESS_PROTOCOL and (self.harnessModelId is not None or self.harnessVerificationFingerprint is not None):
             raise ValueError('Native model selection and verification require a Harness generation source')
         ModelConnection(kind=self.kind, url=self.url, modelId=self.modelId,

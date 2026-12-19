@@ -759,6 +759,7 @@ export interface GenerationSpecRefInput extends ContractInput {
 }
 
 export interface GenerationSubmitInput extends ContractInput {
+  readonly harnessModelId?: string | null;
   readonly specId: string;
   readonly expectedSpecRevision: number;
   readonly originItemId?: string | null;
@@ -1173,6 +1174,7 @@ export interface ModelSnapshotInput extends ContractInput {
   readonly kind: "agent" | "image" | "video" | "audio" | "vision";
   readonly modelId: string;
   readonly harnessModelId?: string | null;
+  readonly harnessModelExplicit?: boolean;
   readonly harnessVerificationFingerprint?: string | null;
   readonly url: string;
   readonly protocol: "openai" | "volcengine" | "higgsfield_open" | "opendev_magi" | "bigmodel_video" | "happywan_video" | "kling_video" | "runninghub" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score" | "vllm_omni_bodies" | "vllm_omni_asr" | "comfyui" | "harness_cli";
@@ -1438,6 +1440,7 @@ export interface PipelineResumeCommandInput extends CommandBaseInput {
 }
 
 export interface PipelineRetryInput extends ContractInput {
+  readonly harnessModelId?: string | null;
   readonly executionId: string;
   readonly stopOnFailure?: boolean;
   readonly maxConcurrency?: number;
@@ -1449,6 +1452,7 @@ export interface PipelineRetryCommandInput extends CommandBaseInput {
 }
 
 export interface PipelineStartInput extends ContractInput {
+  readonly harnessModelId?: string | null;
   readonly scope: GroupPipelineScopeInput | SelectionPipelineScopeInput | FromNodePipelineScopeInput;
   readonly cachePolicy?: "reuse" | "force_from_node" | "force_all";
   readonly forceFromItemId?: string | null;
@@ -3134,6 +3138,7 @@ export interface GenerationSpecRef extends Contract {
 }
 
 export interface GenerationSubmit extends Contract {
+  readonly harnessModelId?: string | null;
   readonly specId: string;
   readonly expectedSpecRevision: number;
   readonly originItemId: string | null;
@@ -3547,6 +3552,7 @@ export interface ModelSnapshot extends Contract {
   readonly kind: "agent" | "image" | "video" | "audio" | "vision";
   readonly modelId: string;
   readonly harnessModelId?: string | null;
+  readonly harnessModelExplicit?: boolean;
   readonly harnessVerificationFingerprint?: string | null;
   readonly url: string;
   readonly protocol: "openai" | "volcengine" | "higgsfield_open" | "opendev_magi" | "bigmodel_video" | "happywan_video" | "kling_video" | "runninghub" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score" | "vllm_omni_bodies" | "vllm_omni_asr" | "comfyui" | "harness_cli";
@@ -3812,6 +3818,7 @@ export interface PipelineResumeCommand extends CommandBase {
 }
 
 export interface PipelineRetry extends Contract {
+  readonly harnessModelId?: string | null;
   readonly executionId: string;
   readonly stopOnFailure: boolean;
   readonly maxConcurrency: number;
@@ -3823,6 +3830,7 @@ export interface PipelineRetryCommand extends CommandBase {
 }
 
 export interface PipelineStart extends Contract {
+  readonly harnessModelId?: string | null;
   readonly scope: GroupPipelineScope | SelectionPipelineScope | FromNodePipelineScope;
   readonly cachePolicy: "reuse" | "force_from_node" | "force_all";
   readonly forceFromItemId?: string | null;

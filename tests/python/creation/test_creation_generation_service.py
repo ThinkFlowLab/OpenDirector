@@ -872,6 +872,123 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('entry', ['canvas', 'assistant', 'restart'])
+@pytest.mark.parametrize('available', [True, False])
+@pytest.mark.parametrize('engine', ['codex', 'claude'])
+async def test_explicit_assistant_model_survives_queueing(project, monkeypatch, tmp_path, entry, available, engine):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from opendirector_api.creation import creation_routes
+
+    from opendirector.agent import catalog, harness_generation, runtime
+    from opendirector.agent.context import RunContext
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+    from opendirector.application.creation import generation_runtime
+
+    store, pid, session = project
+    configs, request = verified_harness_request(project, engine=engine)
+    sent = []
+    checks = []
+    queued = False
+    slot = generation_runtime.provider_slot
+
+    @asynccontextmanager
+    async def acquire(*args, **kwargs):
+        nonlocal queued
+        async with slot(*args, **kwargs):
+            queued = True
+            yield
+
+    async def readiness(runtime_name, **kwargs):
+        assert runtime_name == engine
+        return 'ready'
+
+    async def choices(runtime_name, *, verification_context=None):
+        assert runtime_name == engine
+        default = 'new-default' if queued else 'old-default'
+        options = [dict(id=default, isDefault=True, inputModalities=['text'])]
+        if available or not queued:
+            options.append(dict(id='selected-model', isDefault=False, inputModalities=['text', 'image']))
+        return options
+
+    async def environment(engine, *, model_id=None):
+        checks.append(model_id)
+        value = await real_environment(engine, model_id=model_id)
+        value['verificationFingerprint'] = HARNESS_PROOF
+        return value
+
+    async def generate(source, prompt, *, before_dispatch, **kwargs):
+        await before_dispatch()
+        sent.append(source['harnessModelId'])
+        return GeneratedArtifact('md', b'Script from the selected model')
+
+    real_environment = harness_generation.generation_environment
+    monkeypatch.setattr(runtime, 'runtime_readiness', readiness)
+    monkeypatch.setattr(catalog, 'model_choices', choices)
+    monkeypatch.setattr(harness_generation.prompt_rewrite, 'cli_args', lambda _: [sys.executable])
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    monkeypatch.setattr(generation_runtime, 'provider_slot', acquire)
+    runner = CreationGeneration(store, configs)
+    try:
+        if entry != 'assistant':
+            body = request.model_dump(mode='json')
+            body['payload']['harnessModelId'] = 'selected-model'
+            if entry == 'restart':
+                receipt = await asyncio.to_thread(runner.prepare, parse_command(body),
+                                                  session=session, active_harness=engine)
+                accepted, job_id = receipt.status, receipt.jobIds[0]
+                await runner.close()
+                reopened = CreationProjects(LocalProjects(store.local.repository))
+                runner = CreationGeneration(reopened, ModelConfigs(reopened.local.repository))
+                await runner.start()
+            else:
+                app = FastAPI()
+                app.include_router(creation_routes(store, runner))
+                async with AsyncClient(transport=ASGITransport(app=app), base_url='http://testserver') as client:
+                    headers = {'X-OpenDirector-Session': session, 'X-OpenDirector-Harness': engine,
+                               'X-OpenDirector-Harness-Model': 'selected-model'}
+                    precheck = await client.post(f'/api/creation/projects/{pid}/queries', headers=headers, json={
+                        'type': 'generation.precheck', 'projectId': str(pid), 'queryId': str(uuid4()),
+                        'specIds': [body['payload']['specId']],
+                    })
+                    assert precheck.raise_for_status().json()['allReady']
+                    response = await client.post(f'/api/creation/projects/{pid}/commands', headers=headers, json=body)
+                    receipt = response.raise_for_status().json()
+                accepted, job_id = receipt['status'], UUID(receipt['jobIds'][0])
+        else:
+            context = RunContext(runtime=engine, project_id=pid, turn_id=uuid4(), session=session,
+                directory=tmp_path, config=None, messages=[], selected_skills=[], runtime_model='selected-model')
+            gateway = ToolGateway(AgentTools(store, runner, configs), context)
+            try:
+                precheck = await gateway.call('precheck', 'query', {
+                    'type': 'generation.precheck', 'specIds': [str(request.payload.specId)],
+                })
+                assert not precheck.error and precheck.value['allReady'], precheck.value
+                response = await gateway.call('submit', 'execute_command',
+                    request.model_dump(mode='json', exclude={'projectId', 'commandId'}))
+                assert not response.error, response.value
+                accepted, job_id = response.value['status'], UUID(response.value['jobIds'][0])
+            finally:
+                await gateway.close()
+        assert accepted == 'accepted'
+        job = await runner.wait_for_job(pid, job_id)
+        assert job.inputSnapshot.model.harnessModelId == 'selected-model'
+        assert job.inputSnapshot.model.harnessModelExplicit
+        assert job.inputSnapshot.model.inputModalities == (('text', 'image') if engine == 'codex' else ('text',))
+        assert checks and set(checks) == {'selected-model'}
+        if available:
+            assert job.status == 'succeeded' and job.adopted
+            assert sent == ['selected-model'] and job.harnessExecutionModelId == 'selected-model'
+        else:
+            assert not sent and job.asset is None and not job.adopted
+            assert job.errorDetails.providerCode == 'harness_model_unavailable'
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('failure,renew', [('harness_authentication', False), ('harness_authentication', True),
                                            ('harness_quota', False)])
 async def test_cli_failure_only_revokes_matching_login_revisions(project, monkeypatch, failure, renew):

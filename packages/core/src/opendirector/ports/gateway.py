@@ -50,7 +50,7 @@ class InfrastructurePorts(Protocol):
     def settings(self, repository: Path):
         """Application preference store for one data directory."""
 
-    def harness_generation_environment(self, configs, runtime: str):
+    def harness_generation_environment(self, configs, runtime: str, *, model_id=None):
         """Read the active CLI and model for synchronous generation admission."""
 
     async def generate_with_harness(self, config, prompt, *, thinking: str, max_tokens: int, before_dispatch, on_model=None):

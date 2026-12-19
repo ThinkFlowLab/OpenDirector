@@ -44,7 +44,7 @@ assert Path(start['params']['cwd']).resolve() == Path.cwd()
 assert start['params']['ephemeral'] is True
 assert start['params']['sandbox'] == 'read-only'
 assert start['params']['approvalPolicy'] == 'never'
-resolved = 'new-model' if scenario in ('lost-input', 'new-vision') else 'fixture-model'
+resolved = 'new-model' if scenario in ('lost-input', 'new-vision', 'model-replaced') else 'fixture-model'
 send(id=start['id'], result={'thread': {'id': 'fixture-thread'}, 'model': resolved})
 turn = read()
 assert turn['method'] == 'turn/start'
@@ -141,6 +141,7 @@ def image_bytes(format_='PNG', size=(4, 3)):
     ('other-thread-no-ack', 'harness_connection_lost'),
     ('other-turn-before-ack', 'harness_connection_lost'),
     ('lost-input', 'harness_reference_image_unsupported'),
+    ('model-replaced', 'harness_model_unavailable'),
     ('new-vision', None),
     ('usageLimitExceeded', 'harness_quota'),
     ('missing-tool', 'harness_image_missing'),
@@ -209,9 +210,10 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
             return [{'id': 'new-model', 'inputModalities': inputs}]
 
         monkeypatch.setattr(catalog, 'model_choices', choices)
+    config = {**CONFIG, 'harnessModelExplicit': result_source == 'model-replaced'}
     if failure:
         with pytest.raises(GenerationError) as issue:
-            asyncio.run(harness.generate(CONFIG, parts))
+            asyncio.run(harness.generate(config, parts))
         assert issue.value.details.providerCode == failure
         assert 'private account' not in str(issue.value)
         if failure in ('harness_connection_lost', 'harness_timeout'):
@@ -219,11 +221,11 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
         if failure in ('harness_authentication', 'harness_quota'):
             assert issue.value.details.category == ('quota' if failure == 'harness_quota' else 'authentication')
     else:
-        artifact = asyncio.run(harness.generate(CONFIG, parts))
+        artifact = asyncio.run(harness.generate(config, parts))
         assert artifact.suffix == suffix and artifact.data == expected
         with Image.open(BytesIO(artifact.data)) as image:
             assert getattr(image, 'n_frames', 1) == frames and image.size == (4, 3)
-    if result_source == 'lost-input' or result_source.endswith(('-before-ack', '-no-ack')):
+    if result_source in {'lost-input', 'model-replaced'} or result_source.endswith(('-before-ack', '-no-ack')):
         assert not trace.exists()
     else:
         assert trace.is_file()

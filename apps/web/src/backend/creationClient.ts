@@ -99,6 +99,7 @@ type ReferenceEdgeEvidence = {
  * business graph, browser result ownership or generation history is persisted. */
 export class CreationClient {
   activeHarness: AgentRuntime = "default";
+  activeHarnessModel: string | null = null;
   snapshot!: ProjectSnapshot;
   referenceStates = new Map<
     string,
@@ -422,7 +423,10 @@ export class CreationClient {
     const projection = await storageRequest<{
       snapshot: ProjectSnapshot;
       edges: ReferenceEdgeEvidence[];
-    }>(`${creationPath(this.id)}/canvas`, { headers: { "X-OpenDirector-Harness": this.activeHarness } });
+    }>(`${creationPath(this.id)}/canvas`, { headers: {
+      "X-OpenDirector-Harness": this.activeHarness,
+      ...(this.activeHarnessModel ? { "X-OpenDirector-Harness-Model": this.activeHarnessModel } : {}),
+    } });
     if (
       !this.snapshot ||
       projection.snapshot.eventCursor >= this.snapshot.eventCursor
@@ -484,6 +488,10 @@ export class CreationClient {
       : {};
     if (type === "generation.submit" || type === "pipeline.start" || type === "pipeline.retry") {
       extra["X-OpenDirector-Harness"] = this.activeHarness;
+      if ((this.activeHarness === "codex" || this.activeHarness === "claude") &&
+          this.activeHarnessModel && !("harnessModelId" in payload)) {
+        payload = { ...payload, harnessModelId: this.activeHarnessModel };
+      }
     }
     const body = (!commandId && this.deliveries.get(intent)) || {
       commandId: commandId ?? crypto.randomUUID(),
