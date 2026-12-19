@@ -607,3 +607,41 @@ def test_remote_video_long_polls_keep_cloud_concurrency_and_release_on_cancel(co
             release.set()
             await manager.close()
     asyncio.run(run())
+
+
+def test_self_hosted_poll_and_download_share_original_total_deadline(context, monkeypatch):
+    store, _, project, configs, _ = context
+    scaled_timeout, poll_delay = 1.0, .6
+    monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout',
+                        lambda task: scaled_timeout)
+    downloads = []
+
+    class Provider:
+        def validate(self, *args):
+            pass
+
+        async def generate(self, config, task, submitted, result_ready=None):
+            await submitted('self-hosted-remote')
+            await asyncio.sleep(poll_delay)
+            return 'mp4', await result_ready('mp4', 'https://download.test/result.mp4')
+
+        async def resume_result(self, config, suffix, url):
+            downloads.append(url)
+            await asyncio.sleep(60)
+
+    async def run():
+        manager = CreationGeneration(store, configs, Provider())
+        try:
+            task, pinned, private = prepare(manager, context)
+            started = asyncio.get_running_loop().time()
+            await asyncio.wait_for(manager._run(task, pinned, private), 5)
+            elapsed = asyncio.get_running_loop().time() - started
+            receipt = tasks(manager, project['id'])[0]
+            assert downloads == ['https://download.test/result.mp4']
+            assert receipt['status'] == 'interrupted' and receipt['externalTaskId'] == 'self-hosted-remote'
+            assert receipt['recovery'] == 'remote' and receipt['resumeAllowed'] is True
+            assert scaled_timeout * .8 < elapsed < scaled_timeout * 1.3
+            assert not store.snapshot(project['id']).assets
+        finally:
+            await manager.close()
+    asyncio.run(run())

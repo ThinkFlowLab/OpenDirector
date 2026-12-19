@@ -215,9 +215,10 @@ class GenerationRuntime(ABC):
                 raise conflict
 
         timer = None
+        unbounded_poll = False
 
         async def submitted(external_id, *, request_id=None):
-            nonlocal stage
+            nonlocal stage, unbounded_poll
             task["externalTaskId"] = external_id
             if request_id is not None:
                 task["providerRequestId"] = request_id
@@ -229,6 +230,7 @@ class GenerationRuntime(ABC):
             # terminal state; submission above and download below stay bounded.
             if timer is not None and _remote_video(task):
                 timer.reschedule(None)
+                unbounded_poll = True
 
         async def result_ready(suffix, url):
             nonlocal stage
@@ -260,6 +262,7 @@ class GenerationRuntime(ABC):
                     if (_remote_video(task)
                             and (mode == 'remote' or mode == 'submit' and task.get('externalTaskId'))):
                         timer.reschedule(None)
+                        unbounded_poll = True
                     if task.get('phase') in {'download', 'save'}:
                         task['phase'] = 'poll' if task.get('externalTaskId') else 'submit'
                     task.update(status="running", resumeAllowed=False, error=None, errorDetails=None)
@@ -289,9 +292,10 @@ class GenerationRuntime(ABC):
                     await slots.aclose()
                     if asset is None and (isinstance(data, PendingDownload) or cached):
                         stage = 'download'
-                        # Give download its own bounded window, including after
-                        # unbounded remote polling.
-                        timer.reschedule(asyncio.get_running_loop().time() + _execution_timeout(task))
+                        # Only replenish download time when polling disabled the
+                        # shared deadline; other tasks keep their remaining budget.
+                        if unbounded_poll:
+                            timer.reschedule(asyncio.get_running_loop().time() + _execution_timeout(task))
                         async with scheduler.download_slot():
                             if isinstance(data, PendingDownload):
                                 self._phase(task, 'download')
