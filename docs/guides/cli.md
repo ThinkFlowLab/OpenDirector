@@ -75,7 +75,29 @@ Keep the draft private. It includes text and positions and is limited to 4 MiB. 
 
 After placement, choose a scene or shot in the assistant reply to focus it on the canvas. Earlier replies follow the item's current position. Hidden or deleted items stay unavailable.
 
+### 核对局部改稿 / Review shot text changes
+
+```bash
+opendirector canvas storyboard-diff --draft draft.json --version VERSION --file changes.json
+```
+
+用放入时保存的完整草稿和确认版本。按回执中的镜头 ID 提交 `{"changes":[{"itemId":"UUID","text":"含出处的完整新文本"}]}`。每次 1–12 镜，UTF-8 JSON 上限 512 KiB。独立终端加 `--project PROJECT_UUID`。只读比较原稿、当前文本和拟议文本，跳过原稿未改或已应用的内容。读取已转成素材的手改文本需要运行中的 API。
+
+Use the draft and version from placement. Submit 1–12 distinct shot IDs from the receipt with full replacement Markdown including citations. Supply UTF-8 JSON up to 512 KiB. Add `--project PROJECT_UUID` in a standalone terminal. The comparison skips unchanged proposals and already applied text. Reading asset-backed edits requires the running API.
+
+保留 `conflict` 手改、`locked` 锁定和 `unavailable` 不可用的节点。确认具体改动后重查差异，只对仍一致且获准的 `review` 项用返回的 `expectedVersion` 执行 `canvas text update`。每镜单独提交，逐项核对回执。
+
+Leave conflict, locked and unavailable items untouched. After explicit approval, rerun the comparison. For each unchanged, approved `review` entry, use its `expectedVersion` with `canvas text update`. Each update commits separately. Check each receipt.
+
+上一轮获准的文本也可能与原稿不同。仅当用户澄清某镜的文本冲突后，把该行的 `currentRevision` 作为 `resolvedRevision` 随选定文本再次预览。版本变化后需重新澄清，写入仍需另外确认。没有返回 `currentRevision` 时保留原状。
+
+A previous approved edit can differ from the original draft too. After the user resolves a specific text conflict, copy that row's `currentRevision` into `resolvedRevision` alongside the chosen text and preview again. Ask again if the revision changes. Get separate approval to write. Leave conflicts without `currentRevision` untouched.
+
 ### 画布坐标与分组 / Canvas coordinates and groups
+
+单独设置锁定状态会保留分组。首次打开项目也会保留已有锁。需要解锁时，在画布右键菜单选择「解锁」。显式传入 `--parent-id null` 才会移到顶层。
+
+Changing a lock preserves group membership. Existing locks persist the first time you open a project. Choose Unlock from the canvas context menu to release a lock. Pass `--parent-id null` explicitly to move a node to the root.
 
 `canvas.show` 和 `canvas.createGeneration` 接受 `positionSpace: "canvas"`，`canvas.move` 可在每个 `items` 条目中指定它。服务端会减去所有祖先分组的偏移。传 `"parent"` 时使用组内坐标。新建分组子节点必须显式指定坐标空间。顶层节点的两种坐标相同。在 `creation batch` 中，使用画布坐标的子节点应排在其父组之后。例如父组在 `(1600, 620)`，子节点用 `"canvas"` 提交 `(1650, 700)`，保存的组内坐标为 `(50, 80)`。
 
