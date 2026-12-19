@@ -126,12 +126,14 @@ try {
   assert.deepEqual(await protocolLabels("Image generation"), [
     "OpenAI-compatible API (including gpt-image and vLLM-Omni Z-Image-Turbo)",
     "Volcengine Ark / Agent Plan",
+    "ImagineArt API",
     "vLLM-Omni segmentation API (SAM 3)",
     "Local image (ComfyUI)",
   ]);
   const videoLabels = await protocolLabels("Video generation");
   assert.equal(new Set(videoLabels).size, videoLabels.length, "video protocol labels are distinct");
   assert.ok(videoLabels.includes("vLLM-Omni 3D body API (SAM 3D Body)"));
+  assert.ok(videoLabels.includes("ImagineArt API"));
   await form.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
   await form.getByRole("checkbox", { name: ttsModel, exact: true }).waitFor();
   assert.deepEqual(await protocolLabels("Audio generation"), [
