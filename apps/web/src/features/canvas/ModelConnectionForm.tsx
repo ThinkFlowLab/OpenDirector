@@ -73,6 +73,7 @@ const REJECT_REASONS: Record<string, MessageKey> = {
   model_storage_invalid: "models.connection.rejectReason.invalidInput",
   model_storage_incomplete: "models.connection.rejectReason.invalidInput",
   not_found: "models.connection.rejectReason.notFound",
+  request_failed: "models.connection.rejectReason.requestFailed",
   model_list_http_error: "models.connection.rejectReason.serviceRejected",
 };
 const DISCOVERY_REASONS: Record<string, MessageKey> = {

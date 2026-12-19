@@ -148,6 +148,7 @@ export const models = {
   "models.connection.rejected": "{kind}未保存：{reason}。修正后可只重试该模态。",
   "models.connection.rejectReason.invalidInput": "配置未通过校验",
   "models.connection.rejectReason.notFound": "连接已被删除，请重新加载",
+  "models.connection.rejectReason.requestFailed": "请求失败或服务未响应",
   "models.connection.rejectReason.serviceRejected": "服务拒绝鉴权或不可用",
   "models.connection.rejectReason.generic": "服务拒绝了该配置",
   "models.services.empty": "暂无服务配置",

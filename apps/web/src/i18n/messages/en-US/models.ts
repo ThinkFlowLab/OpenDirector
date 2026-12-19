@@ -154,6 +154,7 @@ export const models = {
   "models.connection.rejected": "{kind} was not saved: {reason}. Fix it and retry just that modality.",
   "models.connection.rejectReason.invalidInput": "the configuration did not pass validation",
   "models.connection.rejectReason.notFound": "the connection was deleted, reload the list",
+  "models.connection.rejectReason.requestFailed": "the request failed or the service did not respond",
   "models.connection.rejectReason.serviceRejected": "the service rejected authentication or is unavailable",
   "models.connection.rejectReason.generic": "the service rejected the configuration",
   "models.services.empty": "No services configured",

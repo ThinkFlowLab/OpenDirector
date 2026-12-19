@@ -340,9 +340,26 @@ try {
       })
       : route.continue();
   });
+  const requestFailure = "the request failed or the service did not respond";
   await retryForm.getByRole("button", { name: "Save connection", exact: true }).click();
   await retryForm.getByText("Saved 1 modality", { exact: true }).waitFor();
-  await retryForm.getByText("Video generation was not saved", { exact: false }).waitFor();
+  await retryForm.getByText(
+    `Video generation was not saved: ${requestFailure}`,
+    { exact: false },
+  ).waitFor();
+  await retryForm.getByRole("button", { name: "Back to the service form", exact: true }).click();
+  const serviceAfterFailure = dialog.getByRole("form", { name: "Add service" });
+  await serviceAfterFailure.waitFor();
+  await serviceAfterFailure
+    .getByRole("button", { name: "Configure other modalities too", exact: true }).click();
+  await retryForm.getByText("Saved 1 modality", { exact: true }).waitFor();
+  await retryForm.getByText(
+    `Video generation was not saved: ${requestFailure}`,
+    { exact: false },
+  ).waitFor();
+  await retryForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await retryForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await retryForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
   const failedRetryRequest = page.waitForRequest(
     (request) =>
       request.method() === "POST" &&
@@ -359,7 +376,10 @@ try {
     "a retry of an address that never saved sends no connection id");
   await failedRetry;
   await retryForm.getByText("Saved 1 modality", { exact: true }).waitFor();
-  await retryForm.getByText("Video generation was not saved", { exact: false }).waitFor();
+  await retryForm.getByText(
+    `Video generation was not saved: ${requestFailure}`,
+    { exact: false },
+  ).waitFor();
   const retryVideo = retryForm.getByRole("region", { name: "Video generation" });
   await retryVideo.getByRole("combobox", { name: "Protocol" })
     .selectOption({ label: "Local H3 (ComfyUI)" });

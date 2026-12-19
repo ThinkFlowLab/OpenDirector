@@ -105,9 +105,9 @@ Server behavior:
 2. Allocate or reuse `providerId`.
 3. Save each entry through the existing `save_many()` path so per-kind rules, duplicate checks and capability declarations still apply.
 4. Apply the connection fields to every peer carrying that `providerId`, as `save()` already does.
-5. Return `{providerId, saved: [ModelConfig], rejected: [{kind, code}], kinds: [kind]}`.
+5. Return `{providerId, saved: [ModelConfig], rejected: [{kind, code, message?}], kinds: [kind]}`. `message` is a diagnostic kept on the receipt and is never rendered.
 
-Failure semantics: entries are independent commits. A rejected entry (invalid model id, missing capability declaration, key rejected for that kind) does not roll back the saved ones; the response reports both sets and the UI offers "retry failed kinds". A retry sends the `providerId` of the address that saved only when that address received a receipt; an address that never saved has no connection to reuse, so its retry omits `providerId` instead of sending an empty id. This must not be described as all-or-nothing success. When every entry of one request is rejected the endpoint answers 400 with code `connection_entries_rejected` and no receipt; only that code makes the client record the address's modalities as rejected, so the localized reason and the retry action appear. Other errors remain a footer error without a fabricated receipt, and a pass that saved nothing prints no saved count. A pass retains the receipts of the addresses it does not send and drops from them the kinds it resends, so a retry that fails again keeps the other address's receipt, and a retry whose modality now resolves to another address replaces its stale rejection instead of leaving the form incomplete.
+Failure semantics: entries are independent commits. A rejected entry (invalid model id, missing capability declaration, key rejected for that kind) does not roll back the saved ones; the response reports both sets with its diagnostic `message`, and the UI renders a localized reason from `code` and offers "retry failed kinds". A retry sends the `providerId` of the address that saved only when that address received a receipt; an address that never saved has no connection to reuse, so its retry omits `providerId` instead of sending an empty id. This must not be described as all-or-nothing success. When every entry of one request is rejected the endpoint answers 400 with code `connection_entries_rejected` and no receipt; the client records those modalities as rejected with that code, so the localized reason and the retry action appear. A request-level failure (a network error or any other failed response without a receipt, such as a 503) records the attempted modalities as pending rejections with code `request_failed` and its own localized reason, still without a fabricated server receipt. Receipts and pending rejections are lifted into the parent form state, so leaving and reopening the multi-modal step keeps the saved and rejected modalities for retry. A pass retains the receipts of the addresses it does not send and drops from them the kinds it resends, so a retry that fails again keeps the other address's receipt, and a retry whose modality now resolves to another address replaces its stale rejection instead of leaving the form incomplete. A pass that saved nothing prints no saved count.
 
 Replay: the request carries no operation id. Replaying a save without `providerId` allocates a new connection; replaying with the returned `providerId` reuses it. The endpoint is not idempotent on its own.
 
@@ -138,7 +138,9 @@ Replay: the request carries no operation id. Replaying a save without `providerI
    discovery selects exactly the ids it returned, so the default reflects what the account can
    actually list. Models declared by the matching provider preset but absent from that result are
    merged into the list marked `Unverified` and stay unchecked; the user may select them
-   deliberately. Later discoveries keep the user's existing selection.
+   deliberately. Later discoveries keep explicitly selected ids and retain an auto-selected
+   id only when the new result still returns it; a dropped auto-selected preset stays listed,
+   unchecked, and marked `Unverified`.
 5. Selecting models across sections enables one `Save connection` action; the footer reports
    `Will enable N models` (pluralized) for the current selection. Saving groups the selection by
    resolved address.
