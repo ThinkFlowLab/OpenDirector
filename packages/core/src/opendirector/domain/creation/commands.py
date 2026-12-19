@@ -418,10 +418,14 @@ class GenerationSubmit(Contract):
     previousJobId: UUID | None = Field(default=None, description='Previous generation attempt ID.')
     adoptionPolicy: Literal['if_current', 'candidate_only'] = Field(default='if_current', description='Policy for adopting the completed result.')
     batchId: UUID | None = Field(default=None, description='Generation batch ID.')
+    batchCount: int | None = Field(default=None, ge=2, le=8, exclude_if=lambda value: value is None,
+        description='Atomically accept this many jobs before dispatch; the first may adopt, the remainder are candidates.')
     showAdditionalResult: bool = Field(default=False, description='Whether to display an additional result item.')
 
     @model_validator(mode='after')
     def presentation(self):
+        if self.batchCount is not None and (self.batchId is None or self.sourceDraftJobId is not None):
+            raise ValueError('Batch admission requires a batch ID and cannot finalize a draft job')
         if self.confirmedUnknownJobId and (not self.sourceDraftJobId or self.previousJobId):
             raise ValueError('Confirm a specific unknown draft finalization without a separate previousJobId')
         if self.showAdditionalResult and (self.originItemId is None or self.adoptionPolicy != 'candidate_only'):
@@ -625,8 +629,11 @@ _OPERATIONS = tuple(create_model(name + 'Operation', __base__=Contract,
 Operation = Annotated[Union[_OPERATIONS], Field(discriminator='type')]
 
 
+MAX_BATCH_OPERATIONS = 500
+
+
 class BatchPayload(Contract):
-    operations: tuple[Operation, ...] = Field(min_length=1, max_length=500, description='Ordered operations committed as one atomic transaction.')
+    operations: tuple[Operation, ...] = Field(min_length=1, max_length=MAX_BATCH_OPERATIONS, description='Ordered operations committed as one atomic transaction.')
 
 
 BatchCommand = create_model('BatchCommand', __base__=CommandBase,
