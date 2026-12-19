@@ -26,7 +26,7 @@ memory/
 ```
 
 - `records.jsonl`、journal 与 `events.jsonl` 的 JSONL 行解析只按 `\n` 切分，不把 `U+2028`/`U+2029`/`U+0085` 等合法 JSON 字符当作行分隔符；含这些字符的记录、journal 与事件写后重开保持完整。
-- `records.jsonl` 追加完整 JSON 行并 `fsync`；写路径拒绝符号链接和非常规文件，新建文件在 POSIX 上使用 `0600`（仅属主可读写）。
+- `records.jsonl` 追加完整 JSON 行并 `fsync`；若已有文件末尾是缺少换行符的完整 JSON 行，追加前先补齐 `\n` 边界，避免新条目与上一行粘连；写路径拒绝符号链接和非常规文件，新建文件在 POSIX 上使用 `0600`（仅属主可读写）。
 - 压缩阈值：records 文件超过 4 MiB，或版本数超过当前记录数的 8 倍；压缩保留每个 id 的最新版本以及所有 `tombstone`/`suppressed` 版本，经临时文件、`fsync`、原子替换发布。
 - 每个会话 journal 最多 200 条或 512 KiB，超出时在锁内原子重建尾部（始终保留最新一条）；若 journal 尾部已有损坏片段，追加新条目前会原子重写为已解析条目加新条目，避免新记录落在坏片段之后。journal 不每轮注入。journal 序号取持久化 journal 最大 `seq` 与会话游标 `journalEvents` 的较大值加一：若 journal 追加后超时或中断导致 state 游标落后，下一回合会从 journal 恢复序号并把 state 游标推进到新序号，不复用旧序号。
 - `events.jsonl` 超过 1 MiB 时裁剪到最新且不超过 500 条。
@@ -59,7 +59,7 @@ memory/
 | 本轮发布的 `agent_written` 资产（存在于当前 snapshot） | `fact` / `asset.<assetId>` | `active`，带 `AssetRef` 指针 |
 | `DecisionStore` 中属于该回合的已答复决策 | `decision` / `decision.<requestId>` | `active`，只保存 decisionId 与问答摘要，引用 `agent-runs/decisions.json` |
 | 带 `revisionOf` 的用户修订 | `correction` / `revision` | `candidate`；至少两个不同回合的相同修订才提升为 active |
-| 用户文本以 `记住`/`remember`（可带冒号）开头 | `fact` / `remember` | `candidate`，只进候选，不注入 |
+| 用户文本以 `记住`/`remember`（可带冒号）开头 | `fact` / `remember` | `candidate`，只进候选，不注入；从结构化 `content` 的 `text` 分段取文本，无文本分段时回退 `text` 字段 |
 | 工具回执/失败/普通对话 | — | 只写 journal |
 
 - 配置变化时，**下一次完整回合抽取**把 evidence 指纹与当前 `configFingerprint` 不同的 active 记录降级为 `candidate`；只读 GET 只计算 `configMismatch`，不写。
@@ -82,7 +82,7 @@ memory/
 
 路由前缀 `/api/creation/projects/{project_id}/memory`，在 `create_app` 注册：
 
-- `GET ''?status=&kind=&conversationId=&limit=`：只读，不持写锁、不进入 `local.transaction()` 或恢复流程；常规路径使用 `_navigation_basis`，存在待恢复 publication journal 时只读解析 intent 并匹配候选目录清单（不获取 publication lock、不调用 `_recover()`），blocked 工程返回 409 `storage_unavailable`，发布期间目录移动会清空导航索引并重试一次。返回 `{version, mode, records, stats}`；每条 record 附带 `validity`（`current|stale|missing`）与 `configMismatch`。`stats` 含 `counts`、`seq`、`configFingerprint`。`off` 或无 sidecar 时返回 `{version:null, mode, records:[], stats:{}}`，其中 `mode` 为当前取值（`off`/`shadow`/`auto`）。未知工程保持既有 404。
+- `GET ''?status=&kind=&conversationId=&limit=`：只读，不持写锁、不进入 `local.transaction()` 或恢复流程；常规路径使用 `_navigation_basis`，存在待恢复 publication journal 时只读解析 intent 并匹配候选目录清单，要求清单 id/head 匹配且唯一（多于一个匹配返回 409 `storage_unavailable`，与发布恢复的唯一定位规则一致；不获取 publication lock、不调用 `_recover()`），blocked 工程返回 409 `storage_unavailable`，发布期间目录移动会清空导航索引并重试一次。返回 `{version, mode, records, stats}`；每条 record 附带 `validity`（`current|stale|missing`）与 `configMismatch`。`stats` 含 `counts`、`seq`、`configFingerprint`。`off` 或无 sidecar 时返回 `{version:null, mode, records:[], stats:{}}`，其中 `mode` 为当前取值（`off`/`shadow`/`auto`）。未知工程保持既有 404。
 - `DELETE /{record_id}`：追加 `tombstone`，幂等；要求 `x-opendirector-session` 与工程租约。先在短事务内解析工程目录并校验租约，`off` 时到此直接返回 `{id, status, idempotent:true, version:null, record:null}` 且不触碰 `memory/`；`shadow`/`auto` 下无 sidecar 返回 404 `missing_object`，存在 sidecar 时获取 `memory/.lock`（等待期间用短事务 guard 校验工程目录后非阻塞重试，不持有事务等待），拿到锁后再进入 `local.transaction()` 复核工程目录与租约并追加状态，返回 `{id, status, idempotent, version, record}`。
 - `POST /{record_id}/suppress`：追加 `suppressed`，幂等；租约、`off` 行为与响应同上。
 - 本批不新增前端或 i18n 文案，也不返回 journal 原文。
@@ -90,8 +90,8 @@ memory/
 ## 性能门槛与验证
 
 - 首次加载（≤10k 记录）p95 ≤10ms；信封渲染热 p95 ≤30ms、冷 ≤100ms、硬超时 150ms；抽取 8s 超时；影子上下文 delta <5ms。
-- 本地 WSL2 临时目录实测（2026-12-17，候选源码 `fa783a8d` 回执）：100 条典型记录冷加载 1.43ms（文件 69,584 字节）、100 条信封渲染 0.56–0.72ms（5 次，median 0.58）；`shadow` 上下文准备 0.59–0.69ms（8 次，median 0.65，不写事件，不获取写锁），每轮新建 store 时 `off` 0.15–0.31ms（median 0.17）对 `shadow` 首次 2.59–2.70ms（median 2.66）与后续 2.10–2.33ms（median 2.26）；后台事件追加独立测量 0.32–0.64ms（median 0.38，events 尾部 3,024 字节，不占用回复路径）；10/1,000 条冷加载 0.26ms/15.51ms；10k 条活跃记录冷加载 196.39–285.37ms（3 次：285.37、196.39、255.86ms）、热缓存读取 0.04–0.08ms、fold 10.59ms、渲染首次 89.51ms 与复测 85.30–87.19ms（一次 215.15ms 离群）（文件 6,997,788 字节，纯 Python JSON + Pydantic 逐行校验是冷加载主耗时，10k 全量渲染/冷加载未达到 10ms/30ms 目标；诊断事件仍在后台任务中追加且不 `fsync`；默认 `off`，`shadow`/`auto` 需显式开启）。
-- 单元测试：`tests/python/agent/test_memory_store.py`、`test_memory_extraction.py`、`test_memory_render.py`、`test_memory_api.py`、`tests/python/core/test_local_json.py`；集成测试在 `tests/python/agent/test_assistant_conversations.py` 覆盖 off 不创建、shadow 与 off 上下文逐字节一致、auto 注入位置与不落盘、配置降级、素材删除对账、会话删除清理、超时/异常隔离、未完成回合跳过、持锁时回复不等待记忆锁、超时 worker 无迟到写入、锁内到期不写入、journal 追加后超时导致 state 游标落后的恢复（下一回合不复用序号）、管理删除与会话删除等待记忆锁时不持有工程事务、guard 退出异常时释放记忆锁、符号链接 `memory/` 降级且不中断回复、`shadow`/`auto` 下 `memory/` 或 `memory/journal` 为符号链接时会话删除仍成功且不触碰外部目标、`off` 不计算 `configFingerprint`、`auto` reserve 使用与 `fit_context` 一致的 JSON 序列化字节增量、`auto` 预算失败或前缀为空时不调度 `auto_envelope` 注入事件、工程回收后后台事件任务/管理写端点/会话删除不重建目录、锁内逐条追加检查截止时间；存储测试覆盖 Unicode 行分隔符往返与损坏 journal 尾部重写；管理 API 测试覆盖符号链接 `memory/` 的写端点返回 409 且不触碰目标、管理写端点与会话删除不重建已回收工程目录；渲染测试覆盖 `correction` 归入 `[observations]` 小节。
+- 本地 WSL2 临时目录实测（2026-12-19，候选源码 `2dbbda93` 回执）：100 条典型记录冷加载 1.41ms（文件 69,584 字节）、100 条信封渲染 0.56–0.90ms（5 次，median 0.58）；`shadow` 上下文准备 0.59–0.68ms（8 次，median 0.62，不写事件，不获取写锁），每轮新建 store 时 `off` 0.16–0.32ms（median 0.20）对 `shadow` 首次 2.33–2.80ms（median 2.53）与后续 2.23–2.81ms（median 2.37）；后台事件追加独立测量 0.33–0.93ms（median 0.37，events 尾部 3,024 字节，不占用回复路径）；10/1,000 条冷加载 0.23ms/12.78ms；10k 条活跃记录冷加载 213.15–282.92ms（3 次：282.92、213.15、259.91ms）、热缓存读取 0.04–0.08ms、fold 9.43ms、渲染首次 86.74ms 与复测 81.55–91.14ms（一次 207.75ms 离群）（文件 6,997,788 字节，纯 Python JSON + Pydantic 逐行校验是冷加载主耗时，10k 全量渲染/冷加载未达到 10ms/30ms 目标；诊断事件仍在后台任务中追加且不 `fsync`；默认 `off`，`shadow`/`auto` 需显式开启）。
+- 单元测试：`tests/python/agent/test_memory_store.py`、`test_memory_extraction.py`、`test_memory_render.py`、`test_memory_api.py`、`tests/python/core/test_local_json.py`；集成测试在 `tests/python/agent/test_assistant_conversations.py` 覆盖 off 不创建、shadow 与 off 上下文逐字节一致、auto 注入位置与不落盘、配置降级、素材删除对账、会话删除清理、超时/异常隔离、未完成回合跳过、持锁时回复不等待记忆锁、超时 worker 无迟到写入、锁内到期不写入、journal 追加后超时导致 state 游标落后的恢复（下一回合不复用序号）、管理删除与会话删除等待记忆锁时不持有工程事务、guard 退出异常时释放记忆锁、符号链接 `memory/` 降级且不中断回复、`shadow`/`auto` 下 `memory/` 或 `memory/journal` 为符号链接时会话删除仍成功且不触碰外部目标、`off` 不计算 `configFingerprint`、`auto` reserve 使用与 `fit_context` 一致的 JSON 序列化字节增量、`auto` 预算失败或前缀为空时不调度 `auto_envelope` 注入事件、工程回收后后台事件任务/管理写端点/会话删除不重建目录、锁内逐条追加检查截止时间；存储测试覆盖 Unicode 行分隔符往返、损坏 journal 尾部重写与缺少尾部换行符的 journal/records 追加；管理 API 测试覆盖符号链接 `memory/` 的写端点返回 409 且不触碰目标、管理写端点与会话删除不重建已回收工程目录、publication journal 两个匹配候选目录时返回 409 `storage_unavailable`；抽取测试覆盖真实 UI 结构化 `content` 文本分段的 `remember` 与 `revisionOf`；`test_local_json.py` 覆盖缺少尾部换行符时 `append_jsonl` 补齐行边界；渲染测试覆盖 `correction` 归入 `[observations]` 小节。
 - CI 分片：上述新测试列入 `scripts/ci/python_shards.json` 的 `agent-cli`。
 
 ## 已知边界
