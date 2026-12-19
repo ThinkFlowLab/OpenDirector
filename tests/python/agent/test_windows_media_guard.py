@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
+import time
 import types
 
 import pytest
@@ -332,6 +334,148 @@ def test_normal_nonzero_exit_is_not_marked_and_corrected_retry_runs(tmp_path, ca
     assert corrected == 0
     assert len(calls) == 2
     assert not (state / 'ffmpeg.failed').exists()
+
+
+def test_concurrent_calls_launch_failed_tool_once(tmp_path, capsys):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(real)]),
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+    }
+    launched = []
+    release = threading.Event()
+    second_launched = threading.Event()
+    lock = threading.Lock()
+
+    def runner(command, **kwargs):
+        with lock:
+            launched.append(command)
+            if len(launched) == 2:
+                second_launched.set()
+        if len(launched) == 1:
+            release.wait(5)
+        return 0xC0000142
+
+    results = []
+    errors = []
+
+    def call():
+        try:
+            results.append(windows_media_guard.run_tool('ffmpeg', ['-version'], env=env, runner=runner))
+        except BaseException as error:
+            errors.append(error)
+
+    first = threading.Thread(target=call)
+    second = threading.Thread(target=call)
+    try:
+        first.start()
+        deadline = time.monotonic() + 5
+        while not launched and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(launched) == 1
+        second.start()
+        assert not second_launched.wait(0.5)
+        assert len(launched) == 1
+    finally:
+        release.set()
+        first.join(5)
+        second.join(5)
+    assert not errors
+    assert launched == [[str(real / 'ffmpeg.exe'), '-version']]
+    assert len(results) == 2
+    assert all(windows_media_guard.status_code(code) == 0xC0000142 for code in results)
+    assert (state / 'ffmpeg.failed').is_file()
+    diagnostic = capsys.readouterr().err
+    assert 'not launched again' in diagnostic
+
+
+def test_concurrent_normal_calls_both_succeed(tmp_path):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(real)]),
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+    }
+    launched = []
+    lock = threading.Lock()
+
+    def runner(command, **kwargs):
+        with lock:
+            launched.append(command)
+        return 0
+
+    results = []
+    threads = [
+        threading.Thread(
+            target=lambda: results.append(
+                windows_media_guard.run_tool('ffmpeg', ['-version'], env=env, runner=runner)))
+        for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    assert results == [0, 0]
+    assert len(launched) == 2
+    assert not (state / 'ffmpeg.failed').exists()
+    assert not list((state).glob('*.failed'))
+
+
+def test_concurrent_tools_have_independent_locks(tmp_path):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    fake_tool(real / 'ffprobe.exe')
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(real)]),
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+    }
+    ffmpeg_started = threading.Event()
+    release_ffmpeg = threading.Event()
+    ffprobe_done = threading.Event()
+    results = {}
+    errors = []
+
+    def ffmpeg_runner(command, **kwargs):
+        ffmpeg_started.set()
+        release_ffmpeg.wait(5)
+        return 0xC0000142
+
+    def ffprobe_runner(command, **kwargs):
+        ffprobe_done.set()
+        return 0
+
+    def run(tool, runner):
+        try:
+            results[tool] = windows_media_guard.run_tool(tool, ['-version'], env=env, runner=runner)
+        except BaseException as error:
+            errors.append(error)
+
+    ffmpeg_thread = threading.Thread(target=run, args=('ffmpeg', ffmpeg_runner))
+    ffprobe_thread = threading.Thread(target=run, args=('ffprobe', ffprobe_runner))
+    try:
+        ffmpeg_thread.start()
+        assert ffmpeg_started.wait(5)
+        ffprobe_thread.start()
+        assert ffprobe_done.wait(0.5)
+    finally:
+        release_ffmpeg.set()
+        ffmpeg_thread.join(5)
+        ffprobe_thread.join(5)
+    assert not errors
+    assert results['ffprobe'] == 0
+    assert windows_media_guard.status_code(results['ffmpeg']) == 0xC0000142
+    assert (state / 'ffmpeg.failed').is_file()
+    assert not (state / 'ffprobe.failed').exists()
 
 
 def test_new_turn_environment_resets_failed_media_tool_state(

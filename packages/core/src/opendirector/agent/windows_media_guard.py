@@ -1,7 +1,10 @@
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
+import time
 
 
 TOOLS = ('ffmpeg', 'ffprobe')
@@ -73,6 +76,50 @@ def _path_key(value):
     return os.path.normcase(os.path.abspath(str(value)))
 
 
+_LOCKS_GUARD = threading.Lock()
+_LOCKS = {}
+
+
+@contextmanager
+def _tool_lock(state_dir, tool):
+    if not state_dir:
+        yield
+        return
+    lock_path = Path(state_dir) / f'{tool}.lock'
+    with _LOCKS_GUARD:
+        thread_lock = _LOCKS.setdefault(_path_key(lock_path), threading.Lock())
+    with thread_lock:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock_path, 'a+b') as handle:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b'\0')
+                handle.flush()
+            if os.name == 'nt':
+                import msvcrt
+                while True:
+                    handle.seek(0)
+                    try:
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError as error:
+                        if error.errno not in (11, 13, 35, 36) and getattr(error, 'winerror', None) != 33:
+                            raise
+                        time.sleep(0.05)
+                try:
+                    yield
+                finally:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 def _pathextensions(pathext):
     if pathext is None:
         pathext = DEFAULT_PATHEXT
@@ -108,25 +155,26 @@ def run_tool(tool, arguments, env=None, state_dir=None, shim_dir=None, runner=su
     env = os.environ if env is None else env
     state_dir = env.get(STATE_ENV) if state_dir is None else state_dir
     shim_dir = env.get(SHIM_DIR_ENV) if shim_dir is None else shim_dir
-    failed = blocked_status(state_dir, tool)
-    if failed is not None:
-        print(failure_message(tool, failed, blocked=True), file=sys.stderr, flush=True)
-        return failed
-    executable = find_executable(tool, env.get('PATH', ''), shim_dir, env.get('PATHEXT'))
-    if executable is None:
-        print(f'{tool} (.exe or .com) was not found on PATH.', file=sys.stderr, flush=True)
-        return 9009
-    try:
-        code = runner([str(executable), *arguments], env=env)
-    except OSError as error:
-        code = getattr(error, 'winerror', None) or error.errno or 1
-        record_failure(state_dir, tool, code)
-        print(f'{tool} failed to start: {error}', file=sys.stderr, flush=True)
-        return status_code(code)
-    if initialization_failure(code):
-        record_failure(state_dir, tool, code)
-        print(failure_message(tool, code), file=sys.stderr, flush=True)
-    return code
+    with _tool_lock(state_dir, tool):
+        failed = blocked_status(state_dir, tool)
+        if failed is not None:
+            print(failure_message(tool, failed, blocked=True), file=sys.stderr, flush=True)
+            return failed
+        executable = find_executable(tool, env.get('PATH', ''), shim_dir, env.get('PATHEXT'))
+        if executable is None:
+            print(f'{tool} (.exe or .com) was not found on PATH.', file=sys.stderr, flush=True)
+            return 9009
+        try:
+            code = runner([str(executable), *arguments], env=env)
+        except OSError as error:
+            code = getattr(error, 'winerror', None) or error.errno or 1
+            record_failure(state_dir, tool, code)
+            print(f'{tool} failed to start: {error}', file=sys.stderr, flush=True)
+            return status_code(code)
+        if initialization_failure(code):
+            record_failure(state_dir, tool, code)
+            print(failure_message(tool, code), file=sys.stderr, flush=True)
+        return code
 
 
 def make_launcher(directory, tool):
