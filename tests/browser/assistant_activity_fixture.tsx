@@ -34,7 +34,7 @@ export function mountReply(element: HTMLElement) {
 
 const draftKey = ["activity", "chat", "request"] as const;
 
-type QuestionMode = "standard" | "pending" | "composer";
+type QuestionMode = "standard" | "pending" | "composer" | "long-impact";
 
 function QuestionFixture({ mode }: { mode: QuestionMode }) {
   const holdSubmission = mode !== "standard";
@@ -63,7 +63,8 @@ function QuestionFixture({ mode }: { mode: QuestionMode }) {
           defaultOptionIds: id === "pace" ? [optionId(id, 8)] : id === "shots" ? [optionId(id, 2)] : [],
           defaultText: id === "duration" ? "Match the soundtrack" : null,
           options: (id === "pace" ? [1, 2, 3, 4, 5, 6, 7, 8] : [1, 2, 3]).map((n) => ({
-            id: optionId(id, n), label: String(n), impact: id,
+            id: optionId(id, n), label: String(n),
+            impact: mode === "long-impact" && n === 8 ? "快速切换，带动节奏。".repeat(50) : id,
           })),
         })),
       }}

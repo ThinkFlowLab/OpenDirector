@@ -200,6 +200,27 @@ try {
   await assertPaceDefault();
 
   await page.reload();
+  await page.locator("#activity-test").evaluate((host) => { host.style.width = "320px"; });
+  await mountQuestions("long-impact");
+  await next.click();
+  const assertLongImpact = async () => {
+    assert.equal(await option("pace8").getAttribute("aria-checked"), "true");
+    assert.ok(await option("pace8").evaluate((button) => {
+      const list = button.parentElement.getBoundingClientRect();
+      const visible = (selector) => {
+        const rect = button.querySelector(selector).getBoundingClientRect();
+        return rect.height > 0 && rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1;
+      };
+      return button.clientHeight > list.height && visible(".cw-question-option-label") && visible(".cw-question-option-arrow svg");
+    }), "The label and checkmark should be visible even if the description exceeds the list height");
+  };
+  await assertLongImpact();
+  await option("pace8").evaluate((button) => { button.parentElement.scrollTop = 0; });
+  await submit.click();
+  assert.ok(await submit.isDisabled());
+  await assertLongImpact();
+
+  await page.reload();
   await mountQuestions("pending");
   await next.click();
   await assertPaceDefault();
