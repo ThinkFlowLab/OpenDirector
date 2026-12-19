@@ -39,6 +39,7 @@
       "tests/python/agent/test_bundled_pi.py",
       "tests/python/agent/test_pi_runtime.py",
       "tests/python/agent/test_skill_snapshot.py",
+      "tests/python/agent/test_skills_catalog.py",
       "tests/python/providers/test_speech_transcription.py",
       "tests/python/agent/test_wait_outcome.py",
       "tests/python/agent/test_workbuddy_runtime.py"
