@@ -4,7 +4,7 @@ from typing import Literal
 from opendirector.domain.rule_facts import (AGENT_IMAGE_BYTES, DEFAULT_VIDEO_BYTES,
     REFERENCE_CONTENT_PARTS, SEED_AUDIO_MODEL_PREFIX)
 from opendirector.domain.providers.video_capabilities import capability_fields, seedance_20_variant, seedance_25_variant
-from .providers import happywan
+from .providers import happywan, openrouter
 from .providers.moss_image import MOSS_IMAGE_PROMPT_CHARACTERS, is_moss_image
 from .providers.moss_speech import is_moss_speech
 from .providers.minimax_speech import MINIMAX_SPEECH_MODELS, MINIMAX_SPEECH_TEXT_CHARACTERS, is_minimax_speech
@@ -34,6 +34,22 @@ def _adapter_rules(config):
         if 'image' not in (config.get('inputModalities') or ()):
             return {**rules, 'profile': 'harness', 'allowedKinds': ['text'], 'maxImages': 0}
         return {**rules, 'profile': 'harness'}
+    if config.get('protocol') == openrouter.PROTOCOL:
+        openrouter.validate_model(config)
+        if kind == 'image':
+            rules.update(profile=openrouter.IMAGE_PROFILE, allowedKinds=['text', 'image'], maxImages=10,
+                         imageBytes=openrouter.IMAGE_BYTES, requestBytes=openrouter.REQUEST_BYTES,
+                         maxPromptCharacters=openrouter.PROMPT_LIMIT)
+            return rules
+        rules.update(profile=openrouter.VIDEO_PROFILE, allowedKinds=['text', 'image', 'video', 'audio'],
+                     maxImages=20, maxVideos=5, maxAudios=5, imageBytes=openrouter.IMAGE_BYTES,
+                     videoBytes=openrouter.VIDEO_BYTES, audioBytes=openrouter.AUDIO_BYTES,
+                     requestBytes=openrouter.REQUEST_BYTES, maxPromptCharacters=openrouter.PROMPT_LIMIT,
+                     videoModes=['first_frame', 'reference'],
+                     frameRoles=['first_frame', 'last_frame'] if openrouter.supports_frame_images(model) else [],
+                     audioReferenceStandalone=True, generateAudioOptions=[True, False],
+                     aspectRatios=list(openrouter.video_ratios(model)))
+        return rules
     if config.get('protocol') == 'higgsfield_open':
         validate_model(config)
         if model == higgsfield.KLING:

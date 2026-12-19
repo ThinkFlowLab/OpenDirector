@@ -1250,6 +1250,42 @@ def test_inflight_harness_verification_only_updates_its_original_setting(api, mo
     assert calls == (['image', 'image'] if change != 'unrelated-text-setting' else ['image'])
 
 
+def test_harness_verification_runs_the_model_selected_in_assistant(api, monkeypatch):
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    client, store = api
+    configs = ModelConfigs(store.repository)
+    configs.save_harness_capabilities('codex', ['agent'])
+    resolved, sent = [], []
+
+    async def environment(runtime, *, model_id=None):
+        assert runtime == 'codex'
+        resolved.append(model_id)
+        return {'harnessModelId': model_id or 'default', 'inputModalities': ['text'],
+                'verificationFingerprint': 'proof'}
+
+    async def generate(config, prompt, *, before_dispatch, **kwargs):
+        await before_dispatch()
+        sent.append(config['harnessModelId'])
+        if not config.get('harnessModelExplicit') or config['harnessModelId'] != 'selected':
+            raise harness_generation._generation_error('harness_text_invalid', terminal=True)
+        return GeneratedArtifact('md', b'The sky is blue.')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    endpoint = '/api/harness-generation'
+    response = client.post(endpoint + '/verify', json={
+        'runtime': 'codex', 'kind': 'agent', 'modelId': 'selected',
+    })
+    assert response.status_code == 200, response.text
+    assert sent == ['selected']
+    assert resolved and set(resolved) == {'selected'}
+    catalog = client.get(endpoint, params={'runtime': 'codex', 'model_id': 'another'}).raise_for_status().json()
+    assert catalog['connections'][0]['verified'] == ['agent']
+    assert sent == ['selected']
+
+
 @pytest.mark.parametrize('later_success', [False, True])
 def test_harness_failed_image_login_only_revokes_prior_text_verification(api, monkeypatch, later_success):
     from opendirector.agent import harness_generation

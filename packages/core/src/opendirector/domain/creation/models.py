@@ -14,7 +14,7 @@ from .base import Contract, Digest
 from .harness_sources import HARNESS_CAPABILITIES, HARNESS_PROTOCOL, harness_config, harness_runtime
 
 ModelKind = Literal['agent', 'image', 'video', 'audio', 'vision']
-Protocol = Literal['openai', 'volcengine', 'higgsfield_open', 'opendev_magi', 'bigmodel_video', 'happywan_video', 'kling_video', 'runninghub', 'minimax_video_v2', 'vllm_omni', 'vllm_omni_segmentation', 'vllm_omni_music', 'vllm_omni_depth', 'vllm_omni_score', 'vllm_omni_bodies', 'vllm_omni_asr', 'comfyui', 'harness_cli']
+Protocol = Literal['openai', 'volcengine', 'openrouter', 'higgsfield_open', 'opendev_magi', 'bigmodel_video', 'happywan_video', 'kling_video', 'runninghub', 'minimax_video_v2', 'vllm_omni', 'vllm_omni_segmentation', 'vllm_omni_music', 'vllm_omni_depth', 'vllm_omni_score', 'vllm_omni_bodies', 'vllm_omni_asr', 'comfyui', 'harness_cli']
 VideoMode = Literal['first_frame', 'reference', 'continuation', 'control', 'edit', 'extend']
 ImageQuality = Literal['auto', 'low', 'medium', 'high']
 Count = Annotated[int, Field(strict=True, ge=0)]
@@ -28,7 +28,7 @@ class VideoCapabilities(ExistingVideoCapabilities):
 
 class ImageOutput(Contract):
     aspectRatio: str = Field(pattern=r'^(?:auto|[1-9]\d?:[1-9]\d?)$', description='Output width-to-height ratio.')
-    size: str = Field(pattern=r'^(?:auto|2K|[1-9]\d{2,3}x[1-9]\d{2,3})$', description='Supported image dimensions or size preset.')
+    size: str = Field(pattern=r'^(?:auto|2K|[1-9]\d{2,3}x[1-9]\d{2,3})$', description='Supported image dimensions, size preset, or auto when the provider chooses dimensions.')
 
 
 class VoiceLibraryCapabilities(Contract):
@@ -204,8 +204,8 @@ class ModelConnection(Contract):
                     or self.videoCapabilities is not None or self.modelId != harness_config(runtime, self.kind)['modelId']):
                 raise ValueError('Invalid Harness generation source')
             return self
-        allowed = {'agent': {'openai'}, 'image': {'openai', 'volcengine', 'vllm_omni_segmentation', 'comfyui'},
-                   'video': {'higgsfield_open', 'opendev_magi', 'bigmodel_video', 'happywan_video', 'kling_video', 'runninghub', 'minimax_video_v2', 'vllm_omni', 'volcengine', 'vllm_omni_segmentation', 'vllm_omni_depth', 'vllm_omni_bodies', 'comfyui'},
+        allowed = {'agent': {'openai'}, 'image': {'openai', 'volcengine', 'openrouter', 'vllm_omni_segmentation', 'comfyui'},
+                   'video': {'openrouter', 'higgsfield_open', 'opendev_magi', 'bigmodel_video', 'happywan_video', 'kling_video', 'runninghub', 'minimax_video_v2', 'vllm_omni', 'volcengine', 'vllm_omni_segmentation', 'vllm_omni_depth', 'vllm_omni_bodies', 'comfyui'},
                    'audio': {'openai', 'volcengine', 'vllm_omni_music', 'vllm_omni_score'}, 'vision': {'vllm_omni'}}
         if self.protocol not in allowed[self.kind]:
             raise ValueError('Protocol is incompatible with model category')

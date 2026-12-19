@@ -383,11 +383,12 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         from opendirector.application.providers.harness_login import guard_harness_login
 
         runtime, kind = value.runtime, value.kind
+        model_id = None if value.modelId == "default" else value.modelId
         if kind not in HARNESS_CAPABILITIES[runtime]:
             raise ProjectError('此 Harness 未接入所选生成能力。', 422, code='harness_unsupported')
         _, revision = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind, force=value.force)
         async with harness_configuration:
-            environment = await checked_generation_environment(model_configs, runtime, verifying=kind)
+            environment = await checked_generation_environment(model_configs, runtime, verifying=kind, model_id=model_id)
             fingerprint = capability_fingerprint(environment, kind)
             current = await asyncio.to_thread(model_configs.harness_for_verification, runtime, kind,
                                               expected_revision=revision, fingerprint=fingerprint)
@@ -404,7 +405,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                 error_message = '未收到可用的测试文本，请检查 Harness 的登录和模型。'
 
             async def check_environment():
-                current = await checked_generation_environment(model_configs, runtime, verifying=kind)
+                current = await checked_generation_environment(model_configs, runtime, verifying=kind, model_id=model_id)
                 if capability_fingerprint(current, kind) != fingerprint:
                     raise ProjectError('Harness 环境已变化，请重新验证。', 409, code='harness_settings_changed')
                 return current
@@ -415,13 +416,14 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
 
             try:
                 async with guard_harness_login(model_configs, runtime):
-                    await generate({**source, **environment}, prompt, max_tokens=100, before_dispatch=before_dispatch)
+                    config = {**source, **environment, 'harnessModelExplicit': model_id is not None}
+                    await generate(config, prompt, max_tokens=100, before_dispatch=before_dispatch)
             except (ProjectError, TimeoutError) as error:
                 if isinstance(error, ProjectError) and error.code == 'harness_settings_changed':
                     raise
                 if isinstance(error, GenerationError) and error.details.providerCode in {
                         'harness_authentication', 'harness_quota', 'harness_text_invalid', 'harness_image_invalid', 'harness_image_missing',
-                        'harness_timeout', 'harness_connection_lost'}:
+                        'harness_timeout', 'harness_connection_lost', 'harness_model_unavailable'}:
                     raise ProjectError(error.details.message + error.details.suggestion, 409, code=error.details.providerCode) from error
                 raise ProjectError(error_message, 409, code=error_code) from error
             environment = await check_environment()

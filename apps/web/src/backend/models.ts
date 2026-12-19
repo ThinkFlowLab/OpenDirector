@@ -335,7 +335,9 @@ export function useBackendModels(projectId: string) {
     const verification = { runtime, kind };
     setHarnessVerification(verification);
     try {
-      await updateHarness(runtime, "/verify", json("POST", { runtime, kind, force }));
+      await updateHarness(runtime, "/verify", json("POST", {
+        runtime, kind, force, modelId: harnessScope?.model ?? undefined,
+      }));
     } catch (failure) {
       await refreshHarness();
       throw failure;

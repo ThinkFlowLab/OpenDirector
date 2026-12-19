@@ -5430,6 +5430,14 @@
               "bigmodel_video_frames",
               "bigmodel_video_prompt",
               "bigmodel_video_cancel",
+              "openrouter_model",
+              "openrouter_output",
+              "openrouter_parameters",
+              "openrouter_image",
+              "openrouter_frames",
+              "openrouter_media",
+              "openrouter_prompt",
+              "openrouter_video_cancel",
               "runninghub_model",
               "runninghub_prompt",
               "runninghub_aspect",
@@ -9525,7 +9533,7 @@
             "type": "string"
           },
           "size": {
-            "description": "Supported image dimensions or size preset.",
+            "description": "Supported image dimensions, size preset, or auto when the provider chooses dimensions.",
             "pattern": "^(?:auto|2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
             "title": "Size",
             "type": "string"
@@ -11674,6 +11682,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -11874,6 +11883,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -12061,6 +12071,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -12264,6 +12275,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -28849,6 +28861,14 @@
               "bigmodel_video_frames",
               "bigmodel_video_prompt",
               "bigmodel_video_cancel",
+              "openrouter_model",
+              "openrouter_output",
+              "openrouter_parameters",
+              "openrouter_image",
+              "openrouter_frames",
+              "openrouter_media",
+              "openrouter_prompt",
+              "openrouter_video_cancel",
               "runninghub_model",
               "runninghub_prompt",
               "runninghub_aspect",
@@ -33092,7 +33112,7 @@
             "type": "string"
           },
           "size": {
-            "description": "Supported image dimensions or size preset.",
+            "description": "Supported image dimensions, size preset, or auto when the provider chooses dimensions.",
             "pattern": "^(?:auto|2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
             "title": "Size",
             "type": "string"
@@ -35317,6 +35337,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -35508,6 +35529,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -35701,6 +35723,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -35908,6 +35931,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",

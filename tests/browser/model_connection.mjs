@@ -30,6 +30,7 @@ const connectionUrl = `http://127.0.0.1:12345/v1/${suffix}`;
 const ttsUrl = `http://127.0.0.1:12345/tts/${suffix}`;
 const higgsfieldUrl = "https://api.higgsfield.ai";
 const minimaxUrl = "https://api.minimax.cn/v1";
+const openrouterUrl = "https://openrouter.ai/api/v1";
 const optionUrl = `http://127.0.0.1:12345/options/${suffix}`;
 const optionChatModel = `connection-chat-options-${suffix}`;
 const rejectedSpeechModel = `speech-unknown-${suffix}`;
@@ -56,15 +57,19 @@ try {
           ? { kind, protocol, error: null,
               models: protocol === "bigmodel_video"
                 ? [rejectedVideoModel]
-                : url.replace(/\/+$/, "") === higgsfieldUrl
-                  ? [retriedVideoModel, "sand/magi-2"]
-                  : [retriedVideoModel] }
+                : protocol === "openrouter"
+                  ? ["meta/muse-video-2"]
+                  : url.replace(/\/+$/, "") === higgsfieldUrl
+                    ? [retriedVideoModel, "sand/magi-2"]
+                    : [retriedVideoModel] }
           : { kind, protocol, error: null,
               models: kind === "agent"
                 ? chatModels
                 : kind === "audio"
                   ? url === minimaxUrl ? [rejectedSpeechModel] : [ttsModel]
-                  : imageDiscoveryOverride ?? [imageModel] }),
+                  : protocol === "openrouter"
+                    ? ["meta/muse-image-2"]
+                    : imageDiscoveryOverride ?? [imageModel] }),
       },
     });
   });
@@ -125,12 +130,14 @@ try {
     .getByRole("combobox", { name: "Protocol" }).locator("option").allInnerTexts();
   assert.deepEqual(await protocolLabels("Image generation"), [
     "OpenAI-compatible API (including gpt-image and vLLM-Omni Z-Image-Turbo)",
+    "OpenRouter image API",
     "Volcengine Ark / Agent Plan",
     "vLLM-Omni segmentation API (SAM 3)",
     "Local image (ComfyUI)",
   ]);
   const videoLabels = await protocolLabels("Video generation");
   assert.equal(new Set(videoLabels).size, videoLabels.length, "video protocol labels are distinct");
+  assert.ok(videoLabels.includes("OpenRouter video API"));
   assert.ok(videoLabels.includes("vLLM-Omni 3D body API (SAM 3D Body)"));
   await form.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
   await form.getByRole("checkbox", { name: ttsModel, exact: true }).waitFor();
@@ -958,6 +965,44 @@ try {
   assert.equal(soleRows.length, 1, "the corrected model saves under the rejected address");
   createdIds.push(...soleRows.map((item) => item.id));
 
+  const openrouterForm = await openConnectionForm(openrouterUrl, {
+    connectionType: "api",
+    key: "fixture-only",
+  });
+  await openrouterForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
+  await openrouterForm.getByRole("checkbox", { name: "Image generation", exact: true }).check();
+  await openrouterForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  assert.equal(
+    await openrouterForm.getByRole("region", { name: "Image generation" })
+      .getByRole("combobox", { name: "Protocol" }).inputValue(),
+    "openrouter",
+    "OpenRouter address preselects the OpenRouter image protocol",
+  );
+  assert.equal(
+    await openrouterForm.getByRole("region", { name: "Video generation" })
+      .getByRole("combobox", { name: "Protocol" }).inputValue(),
+    "openrouter",
+    "OpenRouter address preselects the OpenRouter video protocol",
+  );
+  await openrouterForm.getByRole("checkbox", { name: "meta/muse-image-2", exact: true }).waitFor();
+  await openrouterForm.getByRole("checkbox", { name: "meta/muse-video-2", exact: true }).waitFor();
+  await openrouterForm.getByRole("checkbox", { name: "meta/muse-image-2", exact: true }).check();
+  await openrouterForm.getByRole("checkbox", { name: "meta/muse-video-2", exact: true }).check();
+  await openrouterForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await openrouterForm.waitFor({ state: "hidden" });
+  const openrouterRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !beforeIds.has(item.id) && item.url === openrouterUrl);
+  assert.deepEqual(
+    openrouterRows.map((item) => [item.kind, item.protocol, item.modelId]).sort(),
+    [
+      ["image", "openrouter", "meta/muse-image-2"],
+      ["video", "openrouter", "meta/muse-video-2"],
+    ],
+    "OpenRouter image and video save together under protocol openrouter",
+  );
+  assert.equal(new Set(openrouterRows.map((item) => item.providerId)).size, 1);
+  createdIds.push(...openrouterRows.map((item) => item.id));
+
   const ttsForm = await openConnectionForm(ttsUrl, { connectionType: "self_hosted" });
   await ttsForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
   await ttsForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
@@ -1081,7 +1126,7 @@ try {
 } finally {
   await browser.close();
   for (const id of createdIds) await fetch(base + "/api/model-configs/" + id, { method: "DELETE", headers });
-  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, "https://api.minimax.cn/v2", optionUrl, `http://127.0.0.1:12345/parent-retry/${suffix}`, `http://127.0.0.1:12345/modal-identity/${suffix}`, `http://127.0.0.1:12346/modal-identity-edited/${suffix}`, `http://127.0.0.1:12345/modal-clear/${suffix}`, `http://127.0.0.1:12346/modal-clear-edited/${suffix}`];
+  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, openrouterUrl, "https://api.minimax.cn/v2", optionUrl, `http://127.0.0.1:12345/parent-retry/${suffix}`, `http://127.0.0.1:12345/modal-identity/${suffix}`, `http://127.0.0.1:12346/modal-identity-edited/${suffix}`, `http://127.0.0.1:12345/modal-clear/${suffix}`, `http://127.0.0.1:12346/modal-clear-edited/${suffix}`];
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const after = await (await fetch(base + "/api/model-configs", { headers })).json();
     const ours = after.filter((row) => urls.includes(row.url) && !beforeIds.has(row.id));

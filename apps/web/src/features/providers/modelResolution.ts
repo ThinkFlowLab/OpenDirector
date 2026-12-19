@@ -108,7 +108,10 @@ export function newNodeGenerationSettings(
     defaults.modelConfigId = preferred.image;
   const settings = applyModelResolution(defaults, resolveGenerationModel(defaults, mode, models, preferred));
   const config = backendModel(settings, [...models]);
-  if (config?.protocol === "higgsfield_open" && config.inputRules.videoCapabilities)
+  if (
+    (config?.protocol === "higgsfield_open" || config?.protocol === "openrouter") &&
+    config.inputRules.videoCapabilities
+  )
     settings.durationSeconds = config.inputRules.videoCapabilities.defaultDuration;
   return config
     ? serviceGenerationSettings(settings, config, [], true)
