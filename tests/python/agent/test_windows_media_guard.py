@@ -15,18 +15,19 @@ from opendirector.agent import cli_transport, windows_media_guard
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
 
 ROOT = Path(__file__).resolve().parents[3]
+REAL_PROBE = windows_media_guard._probe
 PROCESS_GUARD = '''import os
 import sys
 import time
 from opendirector.agent import windows_media_guard
 
-tool, state, real, count, release, ready = sys.argv[1:7]
+tool, state, real, probe_count, launch_count, release, ready = sys.argv[1:8]
 with open(ready, 'w', encoding='utf-8') as stream:
     stream.write('ready')
 
-def runner(command, **kwargs):
-    with open(count, 'a', encoding='utf-8') as stream:
-        stream.write('call\\n')
+def probe(executable, env):
+    with open(probe_count, 'a', encoding='utf-8') as stream:
+        stream.write('probe\\n')
     deadline = time.monotonic() + 10
     while not os.path.exists(release):
         if time.monotonic() > deadline:
@@ -34,13 +35,18 @@ def runner(command, **kwargs):
         time.sleep(0.01)
     return 0xC0000142
 
+def runner(command, **kwargs):
+    with open(launch_count, 'a', encoding='utf-8') as stream:
+        stream.write('launch\\n')
+    return 0
+
 env = {
     **os.environ,
     'PATH': real + os.pathsep + os.environ.get('PATH', ''),
     'OPENDIRECTOR_MEDIA_TOOL_STATE': state,
     'OPENDIRECTOR_MEDIA_TOOL_SHIM': state + '-shim',
 }
-result = windows_media_guard.run_tool(tool, [], env=env, runner=runner)
+result = windows_media_guard.run_tool(tool, [], env=env, runner=runner, probe=probe)
 sys.exit(windows_media_guard.exit_status(result))
 '''
 LOADER_FAILURES = (
@@ -57,6 +63,11 @@ def fake_tool(path, code=0):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('')
     return path
+
+
+@pytest.fixture(autouse=True)
+def successful_probe(monkeypatch):
+    monkeypatch.setattr(windows_media_guard, '_probe', lambda executable, env: 0)
 
 
 @pytest.fixture
@@ -403,7 +414,7 @@ def test_healthy_tool_later_loader_failure_blocks_retry(tmp_path, capsys):
     assert 'not launched again' in capsys.readouterr().err
 
 
-def test_concurrent_calls_launch_failed_tool_once(tmp_path, capsys):
+def test_concurrent_probe_failure_launches_once_and_blocks(tmp_path, capsys):
     shim = tmp_path / 'shim'
     state = tmp_path / 'state'
     real = tmp_path / 'real'
@@ -413,26 +424,34 @@ def test_concurrent_calls_launch_failed_tool_once(tmp_path, capsys):
         windows_media_guard.STATE_ENV: str(state),
         windows_media_guard.SHIM_DIR_ENV: str(shim),
     }
-    launched = []
+    probes = []
+    launches = []
     release = threading.Event()
-    second_launched = threading.Event()
+    second_probe = threading.Event()
     lock = threading.Lock()
 
-    def runner(command, **kwargs):
+    def probe(executable, env):
         with lock:
-            launched.append(command)
-            if len(launched) == 2:
-                second_launched.set()
-        if len(launched) == 1:
+            probes.append(executable)
+            if len(probes) == 2:
+                second_probe.set()
+            first = len(probes) == 1
+        if first:
             release.wait(5)
-        return 0xC0000142
+            return 0xC0000142
+        return 0
+
+    def runner(command, **kwargs):
+        launches.append(command)
+        return 0
 
     results = []
     errors = []
 
     def call():
         try:
-            results.append(windows_media_guard.run_tool('ffmpeg', ['-version'], env=env, runner=runner))
+            results.append(
+                windows_media_guard.run_tool('ffmpeg', ['-version'], env=env, runner=runner, probe=probe))
         except BaseException as error:
             errors.append(error)
 
@@ -441,23 +460,116 @@ def test_concurrent_calls_launch_failed_tool_once(tmp_path, capsys):
     try:
         first.start()
         deadline = time.monotonic() + 5
-        while not launched and time.monotonic() < deadline:
+        while not probes and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert len(launched) == 1
+        assert len(probes) == 1
         second.start()
-        assert not second_launched.wait(0.5)
-        assert len(launched) == 1
+        assert not second_probe.wait(0.5)
+        assert len(probes) == 1
     finally:
         release.set()
         first.join(5)
         second.join(5)
     assert not errors
-    assert launched == [[str(real / 'ffmpeg.exe'), '-version']]
+    assert len(probes) == 1
+    assert launches == []
     assert len(results) == 2
     assert all(windows_media_guard.status_code(code) == 0xC0000142 for code in results)
     assert (state / 'ffmpeg.failed').is_file()
+    assert not (state / 'ffmpeg.healthy').exists()
     diagnostic = capsys.readouterr().err
     assert 'not launched again' in diagnostic
+
+
+@pytest.mark.parametrize('outcome', ['loader', 'oserror'])
+def test_probe_failure_blocks_without_launching_actual(tmp_path, capsys, outcome):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(real)]),
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+    }
+    probes = []
+    launches = []
+
+    def probe(executable, env):
+        probes.append(executable)
+        if outcome == 'loader':
+            return 0xC0000142
+        raise OSError('probe failed')
+
+    def runner(command, **kwargs):
+        launches.append(command)
+        return 0
+
+    first = windows_media_guard.run_tool(
+        'ffmpeg', ['-sample'], env=env, runner=runner, probe=probe)
+    assert first != 0
+    assert len(probes) == 1
+    assert launches == []
+    assert (state / 'ffmpeg.failed').is_file()
+    assert not (state / 'ffmpeg.healthy').exists()
+    diagnostic = capsys.readouterr().err
+    if outcome == 'loader':
+        assert '0xC0000142' in diagnostic
+    else:
+        assert 'probe failed' in diagnostic
+
+    second = windows_media_guard.run_tool(
+        'ffmpeg', ['-sample'], env=env, runner=runner, probe=probe)
+    assert windows_media_guard.status_code(second) == windows_media_guard.status_code(first)
+    assert len(probes) == 1
+    assert launches == []
+    assert 'not launched again' in capsys.readouterr().err
+
+
+def test_probe_non_loader_code_marks_healthy(tmp_path):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(real)]),
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+    }
+    probes = []
+    launches = []
+
+    def probe(executable, env):
+        probes.append(executable)
+        return 1
+
+    result = windows_media_guard.run_tool(
+        'ffmpeg', ['-sample'], env=env,
+        runner=lambda command, **kwargs: launches.append(command) or 0,
+        probe=probe)
+    assert result == 0
+    assert len(probes) == 1
+    assert len(launches) == 1
+    assert (state / 'ffmpeg.healthy').is_file()
+    assert not (state / 'ffmpeg.failed').exists()
+
+
+def test_default_probe_runs_version_with_devnull(tmp_path, monkeypatch):
+    calls = []
+    executable = tmp_path / 'ffmpeg.exe'
+    env = {'PATHEXT': '.EXE'}
+    monkeypatch.setattr(
+        windows_media_guard.subprocess, 'call',
+        lambda command, **kwargs: calls.append((command, kwargs)) or 7)
+    assert REAL_PROBE(executable, env) == 7
+    command, kwargs = calls[0]
+    assert command == [str(executable), '-version']
+    assert kwargs == {
+        'env': env,
+        'stdin': windows_media_guard.subprocess.DEVNULL,
+        'stdout': windows_media_guard.subprocess.DEVNULL,
+        'stderr': windows_media_guard.subprocess.DEVNULL,
+    }
 
 
 def test_concurrent_normal_calls_both_succeed(tmp_path):
@@ -493,6 +605,55 @@ def test_concurrent_normal_calls_both_succeed(tmp_path):
     assert len(launched) == 2
     assert not (state / 'ffmpeg.failed').exists()
     assert not list((state).glob('*.failed'))
+
+
+def test_cold_concurrent_calls_overlap_after_probe(tmp_path):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(real)]),
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+    }
+    probes = []
+    barrier = threading.Barrier(2, timeout=2)
+    launched = []
+    lock = threading.Lock()
+    results = []
+    errors = []
+
+    def probe(executable, env):
+        probes.append(executable)
+        return 0
+
+    def runner(command, **kwargs):
+        barrier.wait()
+        with lock:
+            launched.append(command)
+        return 0
+
+    def call():
+        try:
+            results.append(
+                windows_media_guard.run_tool(
+                    'ffmpeg', ['-version'], env=env, runner=runner, probe=probe))
+        except BaseException as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=call) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    assert not errors
+    assert len(probes) == 1
+    assert results == [0, 0]
+    assert len(launched) == 2
+    assert (state / 'ffmpeg.healthy').is_file()
+    assert not (state / 'ffmpeg.failed').exists()
+    assert windows_media_guard._LOCKS == {}
 
 
 def test_warmed_concurrent_calls_overlap(tmp_path):
@@ -670,6 +831,8 @@ def test_complex_arguments_stdio_and_exit_code_pass_through(tmp_path):
     script.write_text(
         f'#!{sys.executable}\n'
         'import json, os, sys\n'
+        'if sys.argv[1:] == ["-version"]:\n'
+        '    sys.exit(0)\n'
         'data = sys.stdin.buffer.read()\n'
         'out = json.dumps({"argv": sys.argv[1:], "stdin": data.decode("utf-8")}, ensure_ascii=False)\n'
         'sys.stdout.buffer.write(out.encode("utf-8"))\n'
@@ -719,7 +882,8 @@ def windows_python_exe(path, source):
 def test_concurrent_guard_processes_share_state_lock(tmp_path):
     real = tmp_path / 'real'
     state = tmp_path / 'state'
-    count = tmp_path / 'count.txt'
+    probe_count = tmp_path / 'probe.txt'
+    launch_count = tmp_path / 'launch.txt'
     release = tmp_path / 'release'
     fake_tool(real / 'ffmpeg.exe')
     helper = tmp_path / 'guard_process.py'
@@ -734,7 +898,7 @@ def test_concurrent_guard_processes_share_state_lock(tmp_path):
     def command(ready):
         return [
             sys.executable, str(helper), 'ffmpeg', str(state), str(real),
-            str(count), str(release), str(ready),
+            str(probe_count), str(launch_count), str(release), str(ready),
         ]
 
     first_ready = tmp_path / 'ready-first'
@@ -745,12 +909,12 @@ def test_concurrent_guard_processes_share_state_lock(tmp_path):
     try:
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
-            if first_ready.exists() and count.exists() and count.read_text(encoding='utf-8').strip():
+            if first_ready.exists() and probe_count.exists() and probe_count.read_text(encoding='utf-8').strip():
                 break
             if first.poll() is not None:
                 break
             time.sleep(0.01)
-        assert count.exists() and len(count.read_text(encoding='utf-8').splitlines()) == 1
+        assert probe_count.exists() and len(probe_count.read_text(encoding='utf-8').splitlines()) == 1
         second = subprocess.Popen(
             command(second_ready), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         deadline = time.monotonic() + 5
@@ -760,7 +924,7 @@ def test_concurrent_guard_processes_share_state_lock(tmp_path):
         assert second_ready.exists()
         deadline = time.monotonic() + 0.5
         while time.monotonic() < deadline:
-            assert len(count.read_text(encoding='utf-8').splitlines()) == 1
+            assert len(probe_count.read_text(encoding='utf-8').splitlines()) == 1
             time.sleep(0.02)
         assert second.poll() is None
         release.write_text('go', encoding='utf-8')
@@ -778,7 +942,8 @@ def test_concurrent_guard_processes_share_state_lock(tmp_path):
     assert first.returncode != 0
     assert second.returncode != 0
     assert b'not launched again' in second_err
-    assert len(count.read_text(encoding='utf-8').splitlines()) == 1
+    assert len(probe_count.read_text(encoding='utf-8').splitlines()) == 1
+    assert not launch_count.exists() or not launch_count.read_text(encoding='utf-8').strip()
     assert (state / 'ffmpeg.failed').is_file()
 
 
@@ -792,6 +957,8 @@ def test_windows_generated_launcher_passes_arguments_stdio_exit_and_blocks(tmp_p
     env = cli_transport.environment(work, 'socket-1')
     source = (
         'import json, os, sys\n'
+        'if sys.argv[1:] == ["-version"]:\n'
+        '    sys.exit(0)\n'
         'with open(os.environ["FAKE_COUNT"], "a", encoding="utf-8") as stream:\n'
         '    stream.write("call\\n")\n'
         'data = sys.stdin.buffer.read()\n'
@@ -868,6 +1035,8 @@ def test_windows_powershell_uses_path_launcher_and_blocks_failed_tool(tmp_path):
     env = cli_transport.environment(work, 'socket')
     source = (
         'import json, os, sys\n'
+        'if sys.argv[1:] == ["-version"]:\n'
+        '    sys.exit(0)\n'
         'with open(os.environ["FAKE_COUNT"], "a", encoding="utf-8") as stream:\n'
         '    stream.write("call\\n")\n'
         'with open(os.environ["FAKE_ARGS_FILE"], "w", encoding="utf-8") as stream:\n'

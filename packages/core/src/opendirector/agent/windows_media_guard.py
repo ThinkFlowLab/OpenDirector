@@ -183,8 +183,15 @@ def find_executable(tool, path, shim_dir=None, pathext=None):
     return None
 
 
-def _launch(tool, arguments, env, state_dir, shim_dir, runner, record_success):
-    executable = find_executable(tool, env.get('PATH', ''), shim_dir, env.get('PATHEXT'))
+def _probe(executable, env):
+    return subprocess.call(
+        [str(executable), '-version'], env=env,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _launch(tool, arguments, env, state_dir, shim_dir, runner, record_success, executable=None):
+    if executable is None:
+        executable = find_executable(tool, env.get('PATH', ''), shim_dir, env.get('PATHEXT'))
     if executable is None:
         print(f'{tool} (.exe or .com) was not found on PATH.', file=sys.stderr, flush=True)
         return 9009
@@ -203,7 +210,8 @@ def _launch(tool, arguments, env, state_dir, shim_dir, runner, record_success):
     return code
 
 
-def run_tool(tool, arguments, env=None, state_dir=None, shim_dir=None, runner=subprocess.call):
+def run_tool(tool, arguments, env=None, state_dir=None, shim_dir=None, runner=subprocess.call,
+             probe=None):
     if tool not in TOOLS:
         raise ValueError(f'Unsupported media tool: {tool}')
     env = os.environ if env is None else env
@@ -215,13 +223,33 @@ def run_tool(tool, arguments, env=None, state_dir=None, shim_dir=None, runner=su
         return failed
     if healthy_marker(state_dir, tool):
         return _launch(tool, arguments, env, state_dir, shim_dir, runner, record_success=False)
+    resolved = None
     with _tool_lock(state_dir, tool):
         failed = blocked_status(state_dir, tool)
         if failed is not None:
             print(failure_message(tool, failed, blocked=True), file=sys.stderr, flush=True)
             return failed
-        healthy = healthy_marker(state_dir, tool)
-        return _launch(tool, arguments, env, state_dir, shim_dir, runner, record_success=not healthy)
+        if not healthy_marker(state_dir, tool):
+            resolved = find_executable(tool, env.get('PATH', ''), shim_dir, env.get('PATHEXT'))
+            if resolved is None:
+                print(f'{tool} (.exe or .com) was not found on PATH.', file=sys.stderr, flush=True)
+                return 9009
+            probe_runner = _probe if probe is None else probe
+            try:
+                probe_code = probe_runner(resolved, env)
+            except OSError as error:
+                code = getattr(error, 'winerror', None) or error.errno or 1
+                record_failure(state_dir, tool, code)
+                print(f'{tool} failed to start: {error}', file=sys.stderr, flush=True)
+                return status_code(code)
+            if initialization_failure(probe_code):
+                record_failure(state_dir, tool, probe_code)
+                print(failure_message(tool, probe_code), file=sys.stderr, flush=True)
+                return probe_code
+            record_healthy(state_dir, tool)
+    return _launch(
+        tool, arguments, env, state_dir, shim_dir, runner,
+        record_success=False, executable=resolved)
 
 
 def make_launcher(directory, tool):
