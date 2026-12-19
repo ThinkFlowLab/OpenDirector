@@ -146,14 +146,20 @@ try {
       assert.ok(final.jobs.every(j => j.status === "succeeded" && j.asset));
     }
     const turnSpend = assistant.locator(".cw-spend-estimate");
-    await turnSpend.locator("summary").click();
-    await until(() => turnSpend.innerText(), text => (operation === "pipeline" ? /0\.80/ : /0\.40/).test(text));
+    const amount = operation === "pipeline" ? "0.80" : "0.40";
+    const settled = en ? `Spent so far USD ${amount} · Reserved for tasks USD 0.00`
+      : `已用金额 ${amount} 美元 · 任务占用 0.00 美元`;
+    async function checkSettlement() {
+      await turnSpend.locator("summary").click();
+      await until(() => turnSpend.innerText(), text => text.replace(/\s+/g, " ").includes(settled));
+    }
+    await checkSettlement();
     assert.equal(await editor.innerText(), draft);
     await until(() => call(path + "/assistant"), value => value.draft === draft);
     if (evidence) await page.screenshot({path: `${evidence}/spend-agent-${operation}-${locale}.png`});
     await page.reload();
     await page.locator('.cw-workspace[aria-busy="false"]').waitFor();
-    await turnSpend.locator("summary").waitFor();
+    await checkSettlement();
     await until(() => editor.innerText(), text => text.replaceAll("\u200b", "") === draft);
     assert.deepEqual((await call(path)).spendCalls, final.spendCalls);
     assert.equal(requests.length - before, 2);
