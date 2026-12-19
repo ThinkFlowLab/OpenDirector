@@ -1,0 +1,114 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+TOOLS = ('ffmpeg', 'ffprobe')
+INITIALIZATION_FAILURES = frozenset((0xC0000142, 0xC0000135, 0xC000007B))
+STATE_ENV = 'OPENDIRECTOR_MEDIA_TOOL_STATE'
+SHIM_DIR_ENV = 'OPENDIRECTOR_MEDIA_TOOL_SHIM'
+
+
+def status_code(code):
+    return int(code) & 0xFFFFFFFF
+
+
+def exit_status(code):
+    value = status_code(code)
+    return value - 0x100000000 if value >= 0x80000000 else value
+
+
+def initialization_failure(code):
+    return status_code(code) in INITIALIZATION_FAILURES
+
+
+def failure_message(tool, code, blocked=False):
+    status = status_code(code)
+    if blocked:
+        return (f'{tool} was not launched again because it failed to initialize earlier in this turn '
+                f'(exit status 0x{status:08X} / {status}). Further {tool} launches are blocked for this turn; '
+                'start a new turn to retry.')
+    return (f'{tool} failed to initialize (exit status 0x{status:08X} / {status}). '
+            f'Further {tool} launches are blocked for this turn; start a new turn to retry.')
+
+
+def marker_path(state_dir, tool):
+    return Path(state_dir) / f'{tool}.failed'
+
+
+def blocked_status(state_dir, tool):
+    if not state_dir:
+        return None
+    path = marker_path(state_dir, tool)
+    try:
+        return int(path.read_text(encoding='utf-8').strip(), 16)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return 0xC0000142
+
+
+def record_failure(state_dir, tool, code):
+    if not state_dir:
+        return
+    try:
+        path = marker_path(state_dir, tool)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'{status_code(code):08X}', encoding='utf-8')
+    except OSError:
+        pass
+
+
+def find_executable(tool, path, shim_dir=None):
+    shim = os.path.normcase(os.path.abspath(str(shim_dir))) if shim_dir else None
+    for entry in path.split(os.pathsep):
+        if len(entry) >= 2 and entry[0] == entry[-1] == '"':
+            entry = entry[1:-1]
+        if not entry:
+            continue
+        if shim is not None and os.path.normcase(os.path.abspath(entry)) == shim:
+            continue
+        candidate = Path(entry) / f'{tool}.exe'
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def run_tool(tool, arguments, env=None, state_dir=None, shim_dir=None, runner=subprocess.call):
+    if tool not in TOOLS:
+        raise ValueError(f'Unsupported media tool: {tool}')
+    env = os.environ if env is None else env
+    state_dir = env.get(STATE_ENV) if state_dir is None else state_dir
+    shim_dir = env.get(SHIM_DIR_ENV) if shim_dir is None else shim_dir
+    failed = blocked_status(state_dir, tool)
+    if failed is not None:
+        print(failure_message(tool, failed, blocked=True), file=sys.stderr, flush=True)
+        return failed
+    executable = find_executable(tool, env.get('PATH', ''), shim_dir)
+    if executable is None:
+        print(f'{tool}.exe was not found on PATH.', file=sys.stderr, flush=True)
+        return 9009
+    try:
+        code = runner([str(executable), *arguments], env=env)
+    except OSError as error:
+        code = getattr(error, 'winerror', None) or error.errno or 1
+        record_failure(state_dir, tool, code)
+        print(f'{tool} failed to start: {error}', file=sys.stderr, flush=True)
+        return status_code(code)
+    if initialization_failure(code):
+        record_failure(state_dir, tool, code)
+        print(failure_message(tool, code), file=sys.stderr, flush=True)
+    return code
+
+
+def main(argv=None):
+    argv = list(sys.argv if argv is None else argv)
+    if len(argv) < 2 or argv[1] not in TOOLS:
+        print(f'usage: {Path(argv[0]).name} <ffmpeg|ffprobe> [args...]', file=sys.stderr, flush=True)
+        return 2
+    return exit_status(run_tool(argv[1], argv[2:]))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

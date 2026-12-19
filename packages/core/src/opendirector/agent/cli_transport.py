@@ -8,8 +8,13 @@ import shlex
 import sys
 import time
 
+from opendirector.agent import windows_media_guard
 from opendirector.agent.gateway import wait_outcome
 from opendirector.domain.projects import ProjectError
+
+
+def _windows():
+    return os.name == 'nt'
 
 
 def environment(work, socket, bridge_env=None):
@@ -18,8 +23,16 @@ def environment(work, socket, bridge_env=None):
     env.update(bridge_env or {'OPENDIRECTOR_AGENT_SOCKET': socket})
     cli_bin = work / '.opendirector-bin'
     cli_bin.mkdir(exist_ok=True)
-    if os.name == 'nt':
+    if _windows():
         (cli_bin / 'opendirector.cmd').write_text(f'@"{sys.executable}" -B -X utf8 -m opendirector.cli %*\n')
+        state_dir = cli_bin / '.media-state'
+        state_dir.mkdir(exist_ok=True)
+        for tool in windows_media_guard.TOOLS:
+            (state_dir / f'{tool}.failed').unlink(missing_ok=True)
+            (cli_bin / f'{tool}.cmd').write_text(
+                f'@"{sys.executable}" -B -X utf8 -m opendirector.agent.windows_media_guard {tool} %*\n')
+        env[windows_media_guard.STATE_ENV] = str(state_dir)
+        env[windows_media_guard.SHIM_DIR_ENV] = str(cli_bin)
     else:
         launcher = cli_bin / 'opendirector'
         launcher.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, '-B', '-m', 'opendirector.cli']) + ' "$@"\n')
