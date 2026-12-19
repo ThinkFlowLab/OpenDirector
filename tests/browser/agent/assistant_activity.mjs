@@ -33,15 +33,16 @@ try {
   const next = page.locator("[data-question-next-button]");
   const defaultText = page.getByText("Match the soundtrack", { exact: true });
   const submitted = page.locator("[data-question-submitted]");
-  const assertPaceDefault = async () => {
-    assert.equal(await option("pace1").getAttribute("aria-checked"), "false");
-    assert.equal(await option("pace8").getAttribute("aria-checked"), "true");
-    assert.ok(await option("pace8").evaluate((button) => {
+  const assertPaceChoice = async (selected, other) => {
+    assert.equal(await option(other).getAttribute("aria-checked"), "false");
+    assert.equal(await option(selected).getAttribute("aria-checked"), "true");
+    assert.ok(await option(selected).evaluate((button) => {
       const row = button.getBoundingClientRect();
       const list = button.parentElement.getBoundingClientRect();
       return row.top > list.top - 1 && row.bottom < list.bottom + 1;
-    }), "The checked default should be fully visible in the option list");
+    }), "The checked answer should be fully visible in the option list");
   };
+  const assertPaceDefault = () => assertPaceChoice("pace8", "pace1");
   await page.evaluate(() => {
     const input = document.createElement("input");
     document.body.prepend(input);
@@ -187,6 +188,14 @@ try {
   await skip.click();
   assert.ok(await skip.isDisabled(), "The final question stays mounted during submission");
   await assertPaceDefault();
+
+  await page.reload();
+  await mountQuestions(true);
+  await next.click();
+  await assertPaceDefault();
+  await option("pace8").press("1");
+  assert.ok(await skip.isDisabled());
+  await assertPaceChoice("pace1", "pace8");
 
   await page.reload();
   await page.evaluate(async () => {

@@ -150,8 +150,12 @@ export function QuestionAnswerPanel({
   const advanceOrSubmit = (nextDraft: QuestionGroupDraft) => {
     const action = resolveNextAnswerAction(questions, nextDraft, safeIndex);
     if (!action) return;
-    if ("nextIndex" in action) changeQuestion(action.nextIndex);
-    else void onSubmit(requestId, action.answers);
+    if ("nextIndex" in action) {
+      changeQuestion(action.nextIndex);
+      return;
+    }
+    revealOption(nextDraft[currentQuestion.id]?.selectedOptionIds[0]);
+    void onSubmit(requestId, action.answers);
   };
 
   const handleOptionClick = (optionId: string, index: number) => {
@@ -164,9 +168,11 @@ export function QuestionAnswerPanel({
   };
 
   const handleSkip = () => {
-    const answer = applyQuestionDefault(currentQuestion);
-    revealOption(answer.selectedOptionIds[0]);
-    advanceOrSubmit(onUpdateDraft(currentQuestion.id, () => answer));
+    advanceOrSubmit(
+      onUpdateDraft(currentQuestion.id, () =>
+        applyQuestionDefault(currentQuestion),
+      ),
+    );
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
