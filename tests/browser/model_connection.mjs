@@ -1083,6 +1083,109 @@ try {
   assert.equal(new Set(reusedRows.map((item) => item.providerId)).size, 1,
     "keyless connection reuse keeps the existing provider id");
 
+  const staleParentUrl = `http://127.0.0.1:12345/stale-parent/${suffix}`;
+  const staleModalUrl = `http://127.0.0.1:12346/stale-modal/${suffix}`;
+  const staleParentModel = `stale-parent-chat-${suffix}`;
+  const staleModalModel = `stale-modal-chat-${suffix}`;
+  const staleParentDiscover = "**/api/model-configs/discover";
+  await page.route(staleParentDiscover, (route) => route.fulfill({
+    json: { models: [staleParentModel] },
+  }));
+  const staleParentForm = await openConnectionForm(staleParentUrl, { multi: false });
+  await staleParentForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  const staleParentCheckbox = staleParentForm.getByRole("checkbox", { name: staleParentModel, exact: true });
+  await staleParentCheckbox.waitFor();
+  assert.equal(await staleParentCheckbox.isChecked(), true,
+    "the parent form selects a model at its own address before opening the modal");
+  await staleParentForm.getByRole("button", { name: "Configure other modalities too", exact: true }).click();
+  const staleModal = dialog.getByRole("form", { name: "Add a connection" });
+  await staleModal.getByLabel("Service URL (Base URL)").fill(staleModalUrl);
+  const staleModalDiscover = "**/api/model-configs/discover-many";
+  await page.route(staleModalDiscover, (route) => {
+    const { kinds, url } = route.request().postDataJSON();
+    if (url !== staleModalUrl) return route.fallback();
+    return route.fulfill({
+      json: {
+        results: kinds.map(({ kind, protocol }) => ({
+          kind, protocol, error: null, models: kind === "agent" ? [staleModalModel] : [],
+        })),
+      },
+    });
+  });
+  await staleModal.getByRole("button", { name: "Fetch models", exact: true }).click();
+  const staleModalCheckbox = staleModal.getByRole("checkbox", { name: staleModalModel, exact: true });
+  await staleModalCheckbox.waitFor();
+  assert.equal(await staleModalCheckbox.isChecked(), true,
+    "the modal selects a model discovered at its edited address");
+  const staleConnections = "**/api/model-configs/connections";
+  await page.route(staleConnections, (route) => route.fulfill({
+    status: 503,
+    json: { detail: "rejected for test" },
+  }));
+  await staleModal.getByRole("button", { name: "Save connection", exact: true }).click();
+  await staleModal.getByRole("button", { name: "Retry failed modalities", exact: true }).waitFor();
+  await page.unroute(staleConnections);
+  await staleModal.getByRole("button", { name: "Back to the service form", exact: true }).click();
+  const staleService = dialog.getByRole("form", { name: "Add service" });
+  await staleService.waitFor();
+  await staleService.locator("details.cw-model-connection-details summary").click();
+  const staleAutoCheck = staleService.getByRole("checkbox", {
+    name: "Automatically check service capabilities",
+  });
+  const staleNextAutoCheck = !(await staleAutoCheck.isChecked());
+  if (staleNextAutoCheck) await staleAutoCheck.check();
+  else await staleAutoCheck.uncheck();
+  await staleService.getByRole("combobox", { name: "Network connection mode" }).selectOption("system");
+  await staleService.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await staleService.getByRole("checkbox", { name: staleParentModel, exact: true }).waitFor();
+  await staleService.getByRole("button", { name: "Configure other modalities too", exact: true }).click();
+  const staleReopened = dialog.getByRole("form", { name: "Add a connection" });
+  await staleReopened.waitFor();
+  assert.equal(await staleReopened.getByLabel("Service URL (Base URL)").inputValue(), staleModalUrl,
+    "the modal keeps the address that owns its rejected attempt");
+  assert.equal(
+    await staleReopened.getByRole("combobox", { name: "Network connection mode" }).inputValue(),
+    "system",
+    "a parent proxy edit still applies when the modal retains its own kinds",
+  );
+  assert.equal(
+    await staleReopened.getByRole("checkbox", { name: "Automatically check service capabilities" }).isChecked(),
+    staleNextAutoCheck,
+    "a parent auto-check edit still applies when the modal retains its own kinds",
+  );
+  assert.equal(
+    await staleReopened.getByRole("checkbox", { name: staleParentModel, exact: true }).count(),
+    0,
+    "models selected at the parent address are not shown under the retained modal address",
+  );
+  const staleReopenedCheckbox = staleReopened.getByRole("checkbox", { name: staleModalModel, exact: true });
+  assert.equal(await staleReopenedCheckbox.isChecked(), true,
+    "the modal keeps its own selected model at the retained modal address");
+  await page.unroute(staleModalDiscover);
+  await page.unroute(staleParentDiscover);
+  const staleRetryRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  await staleReopened.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const staleRetryBody = (await staleRetryRequest).postDataJSON();
+  assert.equal(staleRetryBody.url, staleModalUrl);
+  assert.deepEqual(staleRetryBody.entries.map((entry) => entry.kind), ["agent"]);
+  assert.deepEqual(staleRetryBody.entries[0].modelIds, [staleModalModel],
+    "retrying after parent non-identity edits submits the modal address's own model selection");
+  assert.equal(
+    staleRetryBody.entries.some((entry) => entry.modelIds.includes(staleParentModel)),
+    false,
+    "the parent address's model is never submitted to the retained modal address",
+  );
+  await staleReopened.waitFor({ state: "hidden" });
+  const staleRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !beforeIds.has(item.id) && item.url === staleModalUrl);
+  assert.equal(staleRows.length, 1, "the retried modal model saves under the modal address");
+  assert.equal(staleRows[0].modelId, staleModalModel);
+  createdIds.push(...staleRows.map((item) => item.id));
+
   assert.deepEqual(errors, []);
 
   await dialog.getByRole("button", { name: "Overview", exact: true }).click();
@@ -1126,7 +1229,7 @@ try {
 } finally {
   await browser.close();
   for (const id of createdIds) await fetch(base + "/api/model-configs/" + id, { method: "DELETE", headers });
-  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, openrouterUrl, "https://api.minimax.cn/v2", optionUrl, `http://127.0.0.1:12345/parent-retry/${suffix}`, `http://127.0.0.1:12345/modal-identity/${suffix}`, `http://127.0.0.1:12346/modal-identity-edited/${suffix}`, `http://127.0.0.1:12345/modal-clear/${suffix}`, `http://127.0.0.1:12346/modal-clear-edited/${suffix}`];
+  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, openrouterUrl, "https://api.minimax.cn/v2", optionUrl, `http://127.0.0.1:12345/parent-retry/${suffix}`, `http://127.0.0.1:12345/modal-identity/${suffix}`, `http://127.0.0.1:12346/modal-identity-edited/${suffix}`, `http://127.0.0.1:12345/modal-clear/${suffix}`, `http://127.0.0.1:12346/modal-clear-edited/${suffix}`, `http://127.0.0.1:12345/stale-parent/${suffix}`, `http://127.0.0.1:12346/stale-modal/${suffix}`];
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const after = await (await fetch(base + "/api/model-configs", { headers })).json();
     const ours = after.filter((row) => urls.includes(row.url) && !beforeIds.has(row.id));

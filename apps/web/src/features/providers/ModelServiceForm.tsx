@@ -216,17 +216,19 @@ export function ModelServiceForm({
       if (!current) return current;
       const hasAttempt =
         current.receipts.length > 0 || Object.keys(current.pending).length > 0;
+      const draft = hasAttempt && current.draft
+        ? {
+            url: current.draft.url,
+            apiKey: current.draft.apiKey,
+            authMode: current.draft.authMode,
+            connectionType: current.draft.connectionType,
+          }
+        : undefined;
       return {
         receipts: current.receipts,
         pending: current.pending,
-        draft: hasAttempt && current.draft
-          ? {
-              url: current.draft.url,
-              apiKey: current.draft.apiKey,
-              authMode: current.draft.authMode,
-              connectionType: current.draft.connectionType,
-            }
-          : undefined,
+        draft,
+        kinds: draft ? current.kinds : undefined,
       };
     });
   const update = (patch: ConnectionPatch) => {
