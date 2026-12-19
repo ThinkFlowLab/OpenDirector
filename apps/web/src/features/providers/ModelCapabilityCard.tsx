@@ -102,6 +102,7 @@ export function ModelCapabilityCard({
             Number(next.defaultDuration),
             next.dimensionStep,
             nextAdapter,
+            connection.protocol,
           )
         : null;
       onChange({ videoCapabilities: capabilities, videoAdapter: nextAdapter });
@@ -318,6 +319,7 @@ export function ModelCapabilityCard({
             <VideoCapabilitiesEditor
               value={draft}
               adapter={adapter}
+              protocol={connection.protocol}
               onChange={(next) => updateDraft(next)}
             />
           </>

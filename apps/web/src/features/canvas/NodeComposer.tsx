@@ -730,7 +730,8 @@ export function NodeComposer({
       ? !(value === "continuation" || value === "control" || value === "edit" || value === "extend"
           ? serviceModes.includes(value)
           : value === "first-last"
-            ? serviceModes.includes("first_frame")
+            ? serviceModes.includes("first_frame") &&
+              config?.inputRules.frameRoles?.length !== 0
             : serviceModes.includes("reference") ||
               serviceModes.includes("first_frame"))
       : Boolean(model?.videoModes && !model.videoModes.includes(value)));
@@ -2235,6 +2236,7 @@ export function NodeComposer({
                   [...incomingNodes, ...(pinnedPrecheck ?? [])].some(
                     (node) => node.data.kind === "image" || node.data.kind === "audio",
                   ))) ||
+              config?.protocol === "openrouter" ||
               config?.protocol === "opendev_magi") && (
               <label className="cw-audio-toggle">
                 <span>

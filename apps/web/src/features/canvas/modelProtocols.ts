@@ -10,6 +10,7 @@ export const PROTOCOL_OPTIONS: Record<ConnectionKind, readonly ProtocolOption[]>
   agent: [["openai", "models.protocolOption.openaiAgent"]],
   image: [
     ["openai", "models.protocolOption.openaiImage"],
+    ["openrouter", "models.protocolOption.openrouterImage"],
     ["volcengine", "models.protocolOption.volcengine"],
     ["imagineart", "models.protocolOption.imagineart"],
     ["vllm_omni_segmentation", "models.protocolOption.segmentation"],
@@ -18,6 +19,7 @@ export const PROTOCOL_OPTIONS: Record<ConnectionKind, readonly ProtocolOption[]>
   video: [
     ["comfyui", "models.protocolOption.comfyuiLocal"],
     ["vllm_omni", "models.protocolOption.videos"],
+    ["openrouter", "models.protocolOption.openrouterVideo"],
     ["minimax_video_v2", "models.protocolOption.minimaxVideo"],
     ["happywan_video", "models.protocolOption.happywanVideo"],
     ["runninghub", "models.protocolOption.runninghub"],

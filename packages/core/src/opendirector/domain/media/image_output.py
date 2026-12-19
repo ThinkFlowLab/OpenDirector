@@ -7,6 +7,11 @@ from math import log
 from ..projects import ProjectError
 from .video_output import RATIOS
 from ..providers.bigmodel_image import BIGMODEL_IMAGE_OUTPUTS
+from ..providers.openrouter import (
+    IMAGE_OUTPUTS as OPENROUTER_IMAGE_OUTPUTS,
+    IMAGE_PROFILE as OPENROUTER_IMAGE_PROFILE,
+    validate_image_output as validate_openrouter_image_output,
+)
 
 
 def image_outputs(config, profile):
@@ -15,6 +20,8 @@ def image_outputs(config, profile):
     if profile == 'imagineart-image':
         from ..providers.imagineart import IMAGE_RATIOS
         return [dict(aspectRatio=ratio, size='2K') for ratio in IMAGE_RATIOS]
+    if profile == OPENROUTER_IMAGE_PROFILE:
+        return [dict(aspectRatio=ratio, size=size) for ratio, size in OPENROUTER_IMAGE_OUTPUTS]
     if profile == 'bigmodel-glm-image':
         return [dict(aspectRatio=ratio, size=size) for ratio, size in BIGMODEL_IMAGE_OUTPUTS]
     if profile == 'minimax-h3-image':
@@ -51,6 +58,8 @@ def image_outputs(config, profile):
 
 
 def resolve_image_output(config, rules, parameters):
+    if rules['profile'] == OPENROUTER_IMAGE_PROFILE:
+        return validate_openrouter_image_output(parameters.get('aspectRatio'), parameters.get('size', 'auto'))
     outputs = rules['imageOutputs']
     ratio, size = parameters.get('aspectRatio'), parameters.get('size', 'auto')
     if _minimax_h3_edit_sizes(config) and ratio is None and 'x' in size:
