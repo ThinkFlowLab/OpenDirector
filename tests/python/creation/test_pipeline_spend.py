@@ -312,7 +312,11 @@ async def test_approval_while_paused_keeps_jobs_controllable_before_and_after_re
             payload=dict(executionId=start.commandId)))
         await runner.execute(pause, session=session)
         assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'paused'
-        assert (await runner.execute(review(pid, request), session=session)).status == 'accepted'
+        approval = review(pid, request)
+        receipt = await runner.execute(approval, session=session)
+        assert receipt.status == 'accepted'
+        assert await runner.execute(approval, session=session) == receipt
+        assert not runner.jobs
         accepted = store.snapshot(pid)
         assert len(accepted.jobs) == 2 and all(job.status == 'queued' for job in accepted.jobs)
         assert not calls

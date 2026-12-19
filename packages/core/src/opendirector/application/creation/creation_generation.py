@@ -1106,11 +1106,13 @@ class CreationGeneration(GenerationRuntime):
             if source != 'ui':
                 raise ProjectError('请在工程窗口中确认费用。', 403, code='spend_human_review')
             replay = self.projects.replay(command)
-            if replay:
-                if replay.status == 'accepted':
-                    await self._dispatch_receipt(command.projectId, replay)
+            if replay and (replay.status != 'accepted' or not replay.jobIds):
                 return replay
             request = creation_spend.get_request(self.projects.snapshot(command.projectId), command.payload.requestId)
+            if replay:
+                if request.specId is not None:
+                    await self._dispatch_receipt(command.projectId, replay)
+                return replay
             if request.status != 'pending':
                 raise ProjectError('该费用请求已经处理，请查看工程费用记录。', 409, code='spend_reviewed')
             if command.payload.decision == 'cancel':
