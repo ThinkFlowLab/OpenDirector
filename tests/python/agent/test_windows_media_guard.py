@@ -70,6 +70,15 @@ def successful_probe(monkeypatch):
     monkeypatch.setattr(windows_media_guard, '_probe', lambda executable, env: 0)
 
 
+def make_script_tool(path, source):
+    if os.name == 'nt':
+        return windows_python_exe(path, source)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'#!{sys.executable}\n' + source, encoding='utf-8')
+    path.chmod(0o755)
+    return path
+
+
 @pytest.fixture
 def fake_launchers(monkeypatch):
     created = []
@@ -559,8 +568,8 @@ def test_default_probe_runs_version_with_devnull(tmp_path, monkeypatch):
     executable = tmp_path / 'ffmpeg.exe'
     env = {'PATHEXT': '.EXE'}
     monkeypatch.setattr(
-        windows_media_guard.subprocess, 'call',
-        lambda command, **kwargs: calls.append((command, kwargs)) or 7)
+        windows_media_guard.subprocess, 'run',
+        lambda command, **kwargs: calls.append((command, kwargs)) or types.SimpleNamespace(returncode=7))
     assert REAL_PROBE(executable, env) == 7
     command, kwargs = calls[0]
     assert command == [str(executable), '-version']
@@ -569,7 +578,163 @@ def test_default_probe_runs_version_with_devnull(tmp_path, monkeypatch):
         'stdin': windows_media_guard.subprocess.DEVNULL,
         'stdout': windows_media_guard.subprocess.DEVNULL,
         'stderr': windows_media_guard.subprocess.DEVNULL,
+        'timeout': windows_media_guard.PROBE_TIMEOUT,
+        'check': False,
     }
+
+
+def test_probe_timeout_is_retryable(tmp_path, monkeypatch, capsys):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(real)]),
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+    }
+    attempts = []
+    launches = []
+
+    def probe(executable, env):
+        attempts.append(executable)
+        if len(attempts) == 1:
+            raise windows_media_guard.subprocess.TimeoutExpired(
+                [str(executable), '-version'], windows_media_guard.PROBE_TIMEOUT)
+        return 0
+
+    def runner(command, **kwargs):
+        launches.append(command)
+        return 0
+
+    timed_out = windows_media_guard.run_tool(
+        'ffmpeg', ['-sample'], env=env, runner=runner, probe=probe)
+    assert timed_out == windows_media_guard.PROBE_TIMEOUT_EXIT
+    assert launches == []
+    assert not (state / 'ffmpeg.failed').exists()
+    assert not (state / 'ffmpeg.healthy').exists()
+    diagnostic = capsys.readouterr().err
+    assert 'timed out' in diagnostic and 'retry' in diagnostic
+    assert windows_media_guard._LOCKS == {}
+
+    retried = windows_media_guard.run_tool(
+        'ffmpeg', ['-sample'], env=env, runner=runner, probe=probe)
+    assert retried == 0
+    assert len(attempts) == 2
+    assert launches == [[str(real / 'ffmpeg.exe'), '-sample']]
+    assert (state / 'ffmpeg.healthy').is_file()
+    assert not (state / 'ffmpeg.failed').exists()
+
+
+def test_blocking_probe_does_not_block_second_caller_indefinitely(tmp_path, capsys):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(real)]),
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+    }
+    first_probe = threading.Event()
+    probes = []
+    launches = []
+    lock = threading.Lock()
+    results = []
+    errors = []
+
+    def probe(executable, env):
+        with lock:
+            probes.append(executable)
+            first = len(probes) == 1
+        if first:
+            first_probe.set()
+            time.sleep(0.15)
+            raise windows_media_guard.subprocess.TimeoutExpired(
+                [str(executable), '-version'], windows_media_guard.PROBE_TIMEOUT)
+        return 0
+
+    def runner(command, **kwargs):
+        launches.append(command)
+        return 0
+
+    def call():
+        try:
+            results.append(
+                windows_media_guard.run_tool(
+                    'ffmpeg', ['-sample'], env=env, runner=runner, probe=probe))
+        except BaseException as error:
+            errors.append(error)
+
+    first = threading.Thread(target=call)
+    second = threading.Thread(target=call)
+    try:
+        first.start()
+        assert first_probe.wait(5)
+        second.start()
+        first.join(5)
+        second.join(5)
+    finally:
+        if first.is_alive() or second.is_alive():
+            first.join(0.1)
+            second.join(0.1)
+    assert not first.is_alive() and not second.is_alive()
+    assert not errors
+    assert len(probes) == 2
+    assert windows_media_guard.PROBE_TIMEOUT_EXIT in [
+        windows_media_guard.status_code(code) for code in results
+    ]
+    assert 0 in results
+    assert launches == [[str(real / 'ffmpeg.exe'), '-sample']]
+    assert (state / 'ffmpeg.healthy').is_file()
+    assert 'timed out' in capsys.readouterr().err
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX blocking script fixture')
+def test_default_probe_timeout_kills_blocking_tool_and_is_retryable(tmp_path, monkeypatch, capsys):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    real = tmp_path / 'real'
+    marker = tmp_path / 'probe-marker'
+    source = (
+        'import os, sys, time\n'
+        'if sys.argv[1:] == ["-version"]:\n'
+        '    path = os.environ["FAKE_PROBE_MARKER"]\n'
+        '    if not os.path.exists(path):\n'
+        '        with open(path, "w", encoding="utf-8") as stream:\n'
+        '            stream.write("blocked")\n'
+        '        time.sleep(5)\n'
+        '    sys.exit(0)\n'
+        'sys.exit(0)\n'
+    )
+    make_script_tool(real / 'ffmpeg.exe', source)
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(real)]),
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+        'FAKE_PROBE_MARKER': str(marker),
+    }
+    monkeypatch.setattr(windows_media_guard, '_probe', REAL_PROBE)
+    monkeypatch.setattr(windows_media_guard, 'PROBE_TIMEOUT', 0.2)
+    launches = []
+
+    def runner(command, **kwargs):
+        launches.append(command)
+        return 0
+
+    timed_out = windows_media_guard.run_tool('ffmpeg', ['-sample'], env=env, runner=runner)
+    assert timed_out == windows_media_guard.PROBE_TIMEOUT_EXIT
+    assert launches == []
+    assert not (state / 'ffmpeg.failed').exists()
+    assert not (state / 'ffmpeg.healthy').exists()
+    assert 'timed out' in capsys.readouterr().err
+    assert windows_media_guard._LOCKS == {}
+
+    retried = windows_media_guard.run_tool('ffmpeg', ['-sample'], env=env, runner=runner)
+    assert retried == 0
+    assert launches == [[str(real / 'ffmpeg.exe'), '-sample']]
+    assert (state / 'ffmpeg.healthy').is_file()
+    assert not (state / 'ffmpeg.failed').exists()
 
 
 def test_concurrent_normal_calls_both_succeed(tmp_path):

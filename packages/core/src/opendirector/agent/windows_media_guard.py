@@ -20,6 +20,8 @@ INITIALIZATION_FAILURES = frozenset((
 ))
 STATE_ENV = 'OPENDIRECTOR_MEDIA_TOOL_STATE'
 SHIM_DIR_ENV = 'OPENDIRECTOR_MEDIA_TOOL_SHIM'
+PROBE_TIMEOUT = 5
+PROBE_TIMEOUT_EXIT = 124
 
 
 def status_code(code):
@@ -184,9 +186,11 @@ def find_executable(tool, path, shim_dir=None, pathext=None):
 
 
 def _probe(executable, env):
-    return subprocess.call(
+    result = subprocess.run(
         [str(executable), '-version'], env=env,
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        timeout=PROBE_TIMEOUT, check=False)
+    return result.returncode
 
 
 def _launch(tool, arguments, env, state_dir, shim_dir, runner, record_success, executable=None):
@@ -237,6 +241,13 @@ def run_tool(tool, arguments, env=None, state_dir=None, shim_dir=None, runner=su
             probe_runner = _probe if probe is None else probe
             try:
                 probe_code = probe_runner(resolved, env)
+            except subprocess.TimeoutExpired as error:
+                timeout = getattr(error, 'timeout', None) or PROBE_TIMEOUT
+                print(
+                    f'{tool} initialization check timed out after {timeout:g}s; '
+                    'retry the command or start a new turn.',
+                    file=sys.stderr, flush=True)
+                return PROBE_TIMEOUT_EXIT
             except OSError as error:
                 code = getattr(error, 'winerror', None) or error.errno or 1
                 record_failure(state_dir, tool, code)
