@@ -21,6 +21,7 @@ const protocolLabels: Record<string, MessageKey> = {
   runninghub: "models.protocolOption.runninghub",
   kling_video: "models.protocolOption.klingVideo",
   higgsfield_open: "models.protocolOption.higgsfieldOpen",
+  imagineart: "models.protocolOption.imagineart",
   opendev_magi: "models.protocolOption.opendevMagi",
   bigmodel_video: "models.protocolOption.bigmodelVideo",
   volcengine: "models.protocolOption.volcengine",

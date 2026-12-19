@@ -58,6 +58,7 @@ export function ModelCapabilityCard({
     "kling_video",
     "bigmodel_video",
     "higgsfield_open",
+    "imagineart",
     "opendev_magi",
   ].includes(connection.protocol);
   const nativeKey = `${connection.protocol}:${modelId}`;
@@ -178,6 +179,8 @@ export function ModelCapabilityCard({
               ? "models.service.opendevMagiSummary"
               : klingPreview || officialPreview
               ? "models.service.klingPreviewSummary"
+              : connection.protocol === "imagineart"
+              ? "models.service.imagineartSummary"
               : connection.protocol === "higgsfield_open"
               ? "models.service.higgsfieldSummary"
               : connection.protocol === "happywan_video"
@@ -218,6 +221,8 @@ export function ModelCapabilityCard({
               ? "models.service.klingOfficialPreviewReferences"
               : klingPreview
               ? "models.service.klingPreviewReferences"
+              : connection.protocol === "imagineart"
+              ? "models.service.imagineartReferences"
               : connection.protocol === "higgsfield_open"
               ? "models.service.higgsfieldReferences"
               : connection.protocol === "happywan_video"

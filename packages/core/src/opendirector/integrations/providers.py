@@ -24,6 +24,7 @@ from opendirector.integrations.runninghub import RunningHubGeneration
 from opendirector.integrations.kling_video import KlingVideoGeneration
 from opendirector.integrations.happywan_video import HappyWanVideoGeneration
 from opendirector.integrations.higgsfield_open import HiggsfieldOpenGeneration
+from opendirector.integrations.imagineart import ImagineArtGeneration
 from opendirector.integrations.opendev_magi import OpenDevMagiGeneration
 from opendirector.integrations.bigmodel_video import BigModelVideoGeneration
 from opendirector.integrations.vllm_omni import VllmOmniGeneration, download_omni_video, _continuation_failure, _missing_latents, _upload, continuation_rejection, timeline_guide_parts, reference_upload
@@ -65,6 +66,7 @@ class GenerationProviders(VolcengineGeneration):
         self.runninghub = RunningHubGeneration(store, transport, poll_interval, retry_delays)
         self.kling_video = KlingVideoGeneration(store, transport, poll_interval, retry_delays)
         self.higgsfield_open = HiggsfieldOpenGeneration(store, transport, poll_interval, retry_delays)
+        self.imagineart = ImagineArtGeneration(store, transport, poll_interval, retry_delays)
         self.opendev_magi = OpenDevMagiGeneration(store, transport, 5, (5, 5))
         self.vllm_omni = VllmOmniGeneration(store, transport, poll_interval, retry_delays)
         self.comfyui = ComfyLocalGeneration(store, transport, poll_interval)
@@ -86,6 +88,8 @@ class GenerationProviders(VolcengineGeneration):
             return self.happywan_video
         if config and config.get('protocol') == 'higgsfield_open':
             return self.higgsfield_open
+        if config and config.get('protocol') == 'imagineart':
+            return self.imagineart
         if config and config.get('protocol') == 'bigmodel_video':
             return self.bigmodel_video
         if config and config.get('protocol') == 'runninghub':
@@ -146,6 +150,8 @@ class GenerationProviders(VolcengineGeneration):
         video_cache = (recovery_cache if suffix == 'mp4' and config
                        and config.get('protocol') == 'vllm_omni' and config.get('kind') == 'video' else None)
         # Accepted results remain downloadable after a model leaves the catalog.
+        if config and config.get('protocol') == 'imagineart':
+            return await self.imagineart.resume_result(config, suffix, url)
         if config and is_minimax_speech(config):
             result = await self.minimax_speech.download(config, url)
             return result.suffix, result.data
@@ -205,6 +211,8 @@ class GenerationProviders(VolcengineGeneration):
             return await self.happywan_video.generate(config, task, submitted, result_ready=result_ready, extra_ready=extra_ready)
         if config.get('protocol') == 'higgsfield_open':
             return await self.higgsfield_open.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
+        if config.get('protocol') == 'imagineart':
+            return await self.imagineart.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
         if config.get('protocol') == 'opendev_magi':
             return await self.opendev_magi.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
         if input_rules(config)['profile'] == 'bigmodel-glm-image':
@@ -392,6 +400,8 @@ class GenerationProviders(VolcengineGeneration):
             return await self.opendev_magi.cancel(config, external_id)
         if config.get('protocol') == 'higgsfield_open':
             return await self.higgsfield_open.cancel(config, external_id, recovery_cache=recovery_cache)
+        if config.get('protocol') == 'imagineart':
+            return await self.imagineart.cancel(config, external_id, recovery_cache=recovery_cache)
         adapter = self._profile_adapter(config)
         if adapter:
             return await adapter.cancel(config, external_id)

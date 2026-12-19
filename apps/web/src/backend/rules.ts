@@ -95,6 +95,7 @@ export interface ModelConfig {
     | "openai"
     | "volcengine"
     | "higgsfield_open"
+    | "imagineart"
     | "opendev_magi"
     | "minimax_video_v2"
     | "happywan_video"
@@ -658,6 +659,8 @@ export function serviceVideoSettings(
   const next = { ...settings };
   if (config.protocol === "opendev_magi") next.videoMode = "reference";
   else if (modelChanged) next.referenceMediaUrls = undefined;
+  if (config.protocol === "imagineart" && next.videoMode === "first-last")
+    next.audioEnabled = true;
   const caps = config.inputRules.videoCapabilities;
   const durations = backendDurations(config);
   if (durations.length && !durationMatches(next.durationSeconds, durations, config.inputRules.fractionalDuration))
@@ -881,10 +884,12 @@ export function backendBlocker(
   if (
     settings.mode === "video" &&
     settings.audioEnabled === false &&
-    !generateAudioOptions({
+    (!generateAudioOptions({
       published: rules.generateAudioOptions ?? null,
       protocol: config.protocol,
-    }).includes(false)
+    }).includes(false) ||
+      (config.protocol === "imagineart" &&
+        backendVideoMode(settings, references, config) !== "reference"))
   )
     return tNow("errors.rules.audioDisable");
   if (settings.mode === "video") {

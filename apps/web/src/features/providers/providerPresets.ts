@@ -112,6 +112,17 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     authMode: "bearer",
   },
   {
+    id: "imagineart",
+    logoOrganization: "ImagineArt",
+    name: "ImagineArt",
+    kinds: ["image", "video"],
+    url: "https://api.imagine.art/v1",
+    protocol: "imagineart",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { image: ["imagineart-2.0"], video: ["seedance-2.5"] },
+  },
+  {
     id: "bigmodel",
     name: "智谱 BigModel",
     logoOrganization: "zai-org",
@@ -488,7 +499,7 @@ export function reusableServices(
   return models.filter((model) => {
     if (!allowedSources.some(({ kind, protocol }) =>
       model.kind === kind && model.protocol === protocol)) return false;
-    const key = JSON.stringify([model.providerId ?? model.id, model.kind, model.protocol, model.url]);
+    const key = JSON.stringify([model.providerId ?? model.id, model.protocol, model.url]);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -501,6 +512,19 @@ export function matchingConnections(
   value: ModelConfigInput,
 ): ModelConfig[] {
   const address = value.url.replace(/\/+$/, "");
-  return reusableServices(models, [{ kind, protocol: value.protocol }])
+  const kinds = new Set<ModelKind>([kind]);
+  for (const preset of PROVIDER_PRESETS) {
+    if (preset.protocol === value.protocol &&
+        preset.url.replace(/\/+$/, "") === address &&
+        preset.kinds.length === 2 &&
+        preset.kinds.includes("image") && preset.kinds.includes("video") &&
+        preset.kinds.includes(kind)) {
+      for (const presetKind of preset.kinds) kinds.add(presetKind);
+    }
+  }
+  const ordered = [...models].sort(
+    (a, b) => Number(b.kind === kind) - Number(a.kind === kind));
+  return reusableServices(ordered,
+    [...kinds].map((presetKind) => ({ kind: presetKind, protocol: value.protocol })))
     .filter((model) => model.url.replace(/\/+$/, "") === address);
 }
