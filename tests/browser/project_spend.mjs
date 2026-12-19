@@ -324,7 +324,7 @@ try {
     await page.getByRole("button", {name: en ? "Settings" : "设置", exact: true}).click();
     const second = () => page.evaluate(async ({pid, itemId}) => {
       const {creationClient} = await import("/src/backend/creationClient.ts");
-      return creationClient(pid).submit(itemId, "if_current", undefined, undefined, 3);
+      return creationClient(pid).submit(itemId, "if_current", crypto.randomUUID(), undefined, undefined, 3);
     }, {pid, itemId});
     assert.equal((await second()).status, "awaiting_confirmation");
     await page.locator("dialog.cw-spend-dialog:not([open])").waitFor({state: "attached"});
@@ -395,6 +395,7 @@ try {
         const specId = crypto.randomUUID();
         const parent = client.snapshot.canvasItems.find(item => item.id === groupId);
         await client.command("canvas.createGeneration", {
+          positionSpace: "parent",
           spec: {id: specId, projectId: pid, kind: "image", purpose: "generation", modelConfigId: modelId, prompt, parameters: {size: "1024x1024"}},
           item: {id: crypto.randomUUID(), projectId: pid, kind: "image", parentId: groupId, position: {x: 60 + i * 360, y: 80},
             binding: {role: "generation", objectRef: {id: specId}}},
@@ -443,7 +444,7 @@ try {
       const quote = await cli(["query", "generation.quote", "--file", "-"], {specId: spec.id, originItemId: item.id, count: 3});
       assert.equal(Number(quote.amount), 1.2);
       const body = {expectedVersions: [{objectType:"canvas_item", id:item.id, revision:item.revision}, {objectType:"generation_spec", id:spec.id, revision:spec.revision}],
-        payload:{specId:spec.id, expectedSpecRevision:spec.revision, originItemId:item.id, count:3}};
+        payload:{specId:spec.id, expectedSpecRevision:spec.revision, originItemId:item.id, batchId:crypto.randomUUID(), batchCount:3}};
       const args = ["--operation-id", crypto.randomUUID(), "generation", "submit", "--file", "-"];
       const waiting = await cli(args, body);
       assert.equal(waiting.status, "awaiting_confirmation");

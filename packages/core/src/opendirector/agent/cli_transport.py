@@ -19,10 +19,10 @@ def environment(work, socket, bridge_env=None):
     cli_bin = work / '.opendirector-bin'
     cli_bin.mkdir(exist_ok=True)
     if os.name == 'nt':
-        (cli_bin / 'opendirector.cmd').write_text(f'@"{sys.executable}" -X utf8 -m opendirector.cli %*\n')
+        (cli_bin / 'opendirector.cmd').write_text(f'@"{sys.executable}" -B -X utf8 -m opendirector.cli %*\n')
     else:
         launcher = cli_bin / 'opendirector'
-        launcher.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, '-m', 'opendirector.cli']) + ' "$@"\n')
+        launcher.write_text('#!/bin/sh\nexec ' + shlex.join([sys.executable, '-B', '-m', 'opendirector.cli']) + ' "$@"\n')
         launcher.chmod(0o700)
     env['PATH'] = str(cli_bin) + os.pathsep + env.get('PATH', '')
     return env
@@ -78,6 +78,18 @@ async def start_server(gateway, queue, endpoint, pending):
                     'resultTruncated': len(detail) > 65536,
                     **({'waitOutcome': observed} if observed else {}),
                     'timing': {'spawn': spawn, 'work': round(time.monotonic() - received, 3)}})
+                if not outcome.error and isinstance(outcome.value, dict):
+                    if name == 'ask_user' and outcome.value.get('status') == 'waiting_input' and outcome.value.get('decision'):
+                        await queue.put({
+                            'type': 'decision',
+                            'decision': outcome.value['decision'],
+                            'task': outcome.value.get('task'),
+                        })
+                    elif name == 'update_plan' and outcome.value.get('task'):
+                        await queue.put({
+                            'type': 'task',
+                            'task': outcome.value['task'],
+                        })
             except (ProjectError, ValueError, KeyError, OSError, TimeoutError) as failure:
                 response = {'error': str(failure)}
             writer.write(json.dumps(response, ensure_ascii=False).encode() + b'\n')

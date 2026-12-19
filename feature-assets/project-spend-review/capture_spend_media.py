@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from opendirector.application.creation_tool_assets import CreationToolAssets
+from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
 
 
 @pytest.fixture(autouse=True)

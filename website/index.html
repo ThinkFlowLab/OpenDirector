@@ -33,6 +33,7 @@
         <a href="#film">{{navFilm}}</a>
         <a href="#install">{{navInstall}}</a>
         <a href="#community">{{navCommunity}}</a>
+        <a class="nav-guides" href="{{guidesHref}}">{{navGuides}}</a>
       </div>
       <div class="slot">
         <div class="languages" role="group" aria-label="{{language}}">
@@ -60,7 +61,7 @@
             <details{{menuHidden}}>
               <summary class="primary"><span>{{downloads}}</span></summary>
               <div class="download-panel">
-                <ul>{{desktopOptions}}</ul>
+                <ul>{{desktopOptions}}<li><a href="{{installHref}}#macos-first-launch">{{macHelp}}</a></li></ul>
               </div>
             </details>
           </div>
@@ -119,6 +120,7 @@
         <p>{{featuresIntro}}</p>
       </div>
       <div class="bento" data-reveal>{{features}}</div>
+      <div class="guide-actions">{{guideLinks}}</div>
     </section>
 
     <section class="studio-band" id="motion-studio" aria-labelledby="motion-heading">
@@ -197,7 +199,7 @@
       <div class="install-methods" data-reveal>
         <article class="method method-desktop">
           <h3>{{desktopTitle}}</h3>
-          <p>{{desktopBody}}</p>
+          <p>{{desktopBody}} <a href="{{installHref}}#macos-first-launch">{{macHelp}}</a></p>
           <div class="desktop-list">{{desktopButtons}}</div>
         </article>
         <article class="method">
@@ -260,7 +262,7 @@
               <span class="star-text"><strong>{{starTitle}}</strong><span>{{starBody}}</span></span>
             </a>
             <figure class="wechat">
-              <img src="{{siteRoot}}community-wechat.png" alt="" width="938" height="1290" loading="lazy">
+              <img src="{{siteRoot}}community-wechat.png" alt="" width="720" height="1140" loading="lazy">
               <figcaption><strong>{{wechatTitle}}</strong>{{wechatBody}}</figcaption>
             </figure>
           </div>

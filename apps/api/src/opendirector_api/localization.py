@@ -10,14 +10,17 @@ from fastapi import Request
 
 
 from opendirector.domain.timeline_errors import timeline_error_message
-from opendirector.domain.url_import import url_import_message
+from opendirector.domain.library.url_import import url_import_message
 
 from opendirector.domain.creation.commands import CommandReceipt
+from opendirector.domain.creation.replacement_prompts import PICTURE_MISMATCH
 from opendirector.domain.creation.contract_messages import contract_message
-from opendirector.domain.capabilities import Capability
-from opendirector.domain.capability_messages import english_capability_message, missing_tool_model_message
+from opendirector.domain.providers.capabilities import Capability
+from opendirector.domain.providers.capability_messages import english_capability_message, missing_tool_model_message
 
+from opendirector.domain.creation.plan_guides import GUIDE_MISMATCH
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
+from opendirector.domain.providers.local_models import ERRORS as LOCAL_MODEL_ERRORS
 
 ENGLISH_BY_CODE = {
     'spend_human_review': 'Review spending in the project window.',
@@ -28,7 +31,22 @@ ENGLISH_BY_CODE = {
     'spend_quote_changed': 'The request, price or balance changed. Review the current batch.',
     'spend_cap': 'This batch exceeds the available project budget.',
     'spend_unknown': 'Set a price in the project currency to determine the maximum cost.',
-    "desktop_auth_required": "The desktop connection has expired. Reopen the application.",
+    "context_budget_exceeded": "This turn's context is over the request budget. Shorten the current message or remove some attachments or references; alternatively, start a new conversation or clear archived conversations, then retry.",
+    "canvas_position_space_required": "Specify canvas or parent positionSpace when creating an item inside a group.",
+    "h3_timeline_guides_single_model": "Configure native timeline guides for one FastH3 model at a time.",
+    "h3_timeline_guides_mixed": "Use either generated-video guides or standalone keyframes for this segment.",
+    "workflow_assembly_busy": "This assembly run is already processing. Wait for its result.",
+    "workflow_media_invalid": "The source frames, geometry, or soundtrack do not match the assembly.",
+    "workflow_media_failed": "Media processing failed. Check FFmpeg and the source videos.",
+    "pipeline_assembly_changed": "The group assembly recipe changed during execution.",
+    "pipeline_assembly_invalid": "The group, timeline, or upstream job required for assembly is unavailable.",
+    "h3_timeline_guides_unsupported": "This deployment or video mode does not support H3 segment timeline guides.",
+    "h3_timeline_guides_deployment": "Native timeline guide settings require a compatible self-hosted FastH3 endpoint.",
+    "h3_timeline_guides_source_limit": "Use exactly one source video for an H3 segment.",
+
+    'local_moss_generation': 'Local MOSS image generation failed.',
+    'local_moss_output': 'ComfyUI did not return the requested PNG image.',
+    'local_moss_mode': 'The MOSS memory profile or acceleration mode changed. Review the task before retrying.',
     'local_h3_not_installed': 'The local H3 runtime is not installed. Open Settings, Local model, and install it first.',
     'local_h3_not_running': 'The local H3 runtime is not running. Start it before generating.',
     'local_h3_installing': 'The local H3 runtime is already being installed.',
@@ -49,6 +67,9 @@ ENGLISH_BY_CODE = {
     'local_h3_uninstall_empty': 'Select at least one local model item to remove.',
     'local_h3_path': 'That install path cannot be used. Choose an empty absolute folder.',
     'local_h3_folder_picker': 'The folder picker could not be opened.',
+    'transcription_source': 'Provide one audio or video recording.',
+    'transcription_generation': 'Speech recognition models serve the transcription tool. Choose a speech synthesis model for generation.',
+    **{code: text[1] for code, text in LOCAL_MODEL_ERRORS.items()},
     'model_storage_invalid': 'The object storage settings are not valid. Check the access key, secret key, bucket and region.',
     'model_storage_incomplete': 'Object storage needs an access key, secret key, bucket and region. Fill in all four or leave them empty.',
     'video_compression_preset': 'Choose a valid compression preset.',
@@ -62,9 +83,12 @@ ENGLISH_BY_CODE = {
     'keyframe_time': 'Each keyframe needs its own time, earlier than the end of the video and at least 1/24 second from the others.',
     'keyframe_image': 'A keyframe must be a PNG, JPEG or WebP image within the size limit.',
     'agent_cli_login': 'The Agent CLI is not signed in, or its credential was rejected. Sign in with that CLI, or choose another runtime in the Agent panel.',
+    'agent_cli_cleanup_failed': 'The Agent CLI process tree may still be running. Check system processes before retrying.',
     'agent_cli_exit': 'The Agent CLI exited before this turn finished. Check its sign-in and configuration; this turn\'s trace keeps its output.',
     'agent_cli_output_invalid': 'The Agent CLI produced no usable output. Check its sign-in and configuration; this turn\'s trace keeps its output.',
-    'higgsfield_model': 'Choose MAGI-2 with the official Higgsfield Open API address.',
+    'h3_duration': 'Choose an H3 video duration from 4 to 15 seconds.',
+    'fasth3_duration': 'Choose a duration from 4 to 30 seconds that the FastH3 model supports.',
+    'higgsfield_model': 'Choose a supported video model with the official Higgsfield Open API address.',
     'higgsfield_key': 'Enter your Higgsfield Open KEY_ID:KEY_SECRET.',
     'higgsfield_output': 'MAGI-2 supports 1080p and whole-second durations from 4 to 30 seconds.',
     'higgsfield_parameters': 'Choose an aspect ratio and audio option supported by MAGI-2.',
@@ -77,6 +101,10 @@ ENGLISH_BY_CODE = {
     'higgsfield_reference_changed': 'A reference asset changed. Review the inputs before submitting again.',
     'higgsfield_frames': 'Each frame slot accepts one image. A last frame requires a first frame.',
     'higgsfield_references': 'Reference mode requires at least one image, video, or audio clip. Check the reference roles.',
+    'higgsfield_kling_output': 'Kling 4.5 Preview supports 480p drafts, 1080p finals and whole seconds from 3 to 45.',
+    'higgsfield_kling_mode': 'Kling 4.5 Preview supports text or first/last frames only.',
+    'higgsfield_kling_parameters': 'Choose a supported aspect ratio. Kling 4.5 Preview has no audio switch.',
+    'higgsfield_kling_prompt': 'Kling 4.5 Preview allows up to 52,000 characters. Text-to-video requires a prompt.',
     'higgsfield_prompt': 'MAGI-2 prompts allow up to 15,000 characters. Text-to-video requires a prompt.',
     'nextlabs_token': 'The NextLabs upload token is invalid.',
     'opendev_magi_model': 'Choose OpenDev MAGI-2 with the official API address.',
@@ -97,6 +125,7 @@ ENGLISH_BY_CODE = {
     'prompt_optimization_too_large': 'The references are too large for prompt optimization. Reduce their size or number and try again.',
     'prompt_optimization_result': 'The model did not return a usable prompt. Your original text was kept.',
     'prompt_optimization_provider': 'The text model could not optimize the prompt. Check its settings and try again. Your original text was kept.',
+    'prompt_optimization_timeout': 'Prompt optimization timed out. Your original prompt was kept. Try again later.',
     'image_quality_unsupported': 'This model does not support the selected image quality. Choose Auto or select another model.',
     'audio_music_unsupported': 'Seed Audio creates narration and dialogue only. Use a music model for instrumental music.',
     'reference_image_too_small': 'A reference image is smaller than the service minimum. Use a larger image.',
@@ -110,10 +139,10 @@ ENGLISH_BY_CODE = {
     'audio_reference_image': 'That reference cannot be sent: Seed Audio takes PNG, JPEG or WEBP images within the size limit.',
     'audio_reference_audio': 'Voice references must be WAV or MP3 and 2 to 30 seconds long.',
     'audio_reference_count': 'Seed Audio takes at most one image, one video, or six voice references up to 180 seconds in total.',
-    'audio_reference_mix': 'Seed Audio cannot combine these inputs: send one image, one video with optional voice clips, or voice clips alone.',
+    'audio_reference_mix': 'Seed Audio cannot combine these inputs: send one image alone (describe the voice in the prompt), one video with optional voice clips, or voice clips alone.',
     'audio_reference_video': 'A video reference must be MP4 or MOV, 4 seconds to 6 minutes.',
     'audio_dubbing_video': 'A dubbing source must be an MP4 clip of 4 seconds to 6 minutes.',
-    'audio_dubbing_source': 'Dubbing needs a source video to re-voice.',
+    'audio_dubbing_source': 'Dubbing needs a connected video or a public video link Ark can fetch.',
     'audio_separation_video': 'Track separation takes one audio input and no video.',
     'audio_subtitle_scope': 'A subtitle file is used only when dubbing a referenced video.',
     'audio_subtitle_asset': 'The subtitle must be an SRT file within the size limit.',
@@ -121,12 +150,20 @@ ENGLISH_BY_CODE = {
     'audio_subtitle_format': 'The subtitle must be valid SRT: each cue needs a start --> end timing line.',
     'audio_subtitle_order': 'Subtitle cue start times must increase in file order.',
     'audio_subtitle_range': 'The subtitle timeline must fall within the referenced video duration.',
+    'audio_subtitle_source': 'The generated source transcript cannot be used as a dubbing subtitle. Choose a target subtitle or an imported file.',
     'audio_subtitle_transport': 'A subtitle file needs a fetchable address: configure object storage before dubbing with subtitles.',
     'seed_audio_storage': 'This task needs media the provider can fetch. Configure the model account object storage first.',
     'seed_audio_storage_rejected': 'Object storage rejected the upload. Check the bucket, region and access keys.',
     'seed_audio_storage_timeout': 'The object storage upload timed out. Check the network and try again.',
     'seed_audio_storage_unreachable': 'Object storage could not be reached. Check the endpoint, network and proxy settings.',
     'audio_voice_scope': 'Voice selection applies to speech or voice-reference generation only. Dubbing keeps the source voice and separation has no voice.',
+    'audio_video_source': 'A public video link is only supported by Seed Audio.',
+    'audio_video_link_url': 'The video link must be a public http(s) address that does not point at a private network.',
+    'audio_video_link_download': 'The video could not be downloaded. Check that the page is public and playable, then try again.',
+    'audio_video_link_unsupported': 'This page cannot be converted into a video file. Use a direct video link or upload the video.',
+    'audio_video_link_duration': 'The video link must point to a 4-second to 6-minute video.',
+    'audio_video_link_size': 'The downloaded video is over 50 MB. Use a shorter clip or upload the video.',
+    'audio_video_link_storage': 'Converting a web-page link needs object storage. Configure it, or use a direct video link or an uploaded video.',
     'audio_output_video_scope': 'A playable re-voiced video needs a referenced video with speech or voice-reference generation.',
     'bigmodel_video_model': 'The BigModel video protocol supports CogVideoX-3 only.',
     'bigmodel_video_output': 'Choose a supported CogVideoX-3 pixel size and a 5- or 10-second duration. The size determines the aspect ratio.',
@@ -135,6 +172,22 @@ ENGLISH_BY_CODE = {
     'bigmodel_video_prompt': 'CogVideoX-3 prompts allow up to 512 characters. Provide a prompt or frame image.',
     'bigmodel_video_cancel': 'Remote BigModel video cancellation is not connected. The task may continue running and incur charges.',
     'execution_file_link': 'Execution files must not have hard links.',
+    'runninghub_model': 'Choose Kling 4.5 Preview and the official RunningHub API endpoint.',
+    'runninghub_prompt': 'Enter a prompt for text-to-video. The limit is 52,000 English or 22,000 other characters, weighted proportionally for mixed text.',
+    'runninghub_aspect': 'Choose a supported ratio. Frame inputs determine the output ratio.',
+    'runninghub_output': 'Choose 480P or 1080P and an integer duration from 3 to 45 seconds.',
+    'runninghub_frames': 'Use one first frame, one last frame, or both.',
+    'runninghub_cancel': 'RunningHub remote cancellation is unavailable. The task may continue and incur charges.',
+    'runninghub_draft': 'Select a successful 480p Kling 4.5 Preview draft from this node.',
+    'draft_expired': 'The provider reports this draft has expired. The saved video remains available.',
+    'submission_unknown': 'Finalization acceptance is unknown. Check with the provider and confirm before another paid submission.',
+    'draft_final_exists': 'This draft already has a finalization job. Check generation history or recover the existing job.',
+    'higgsfield_draft_account': 'Restore the original Higgsfield Open connection and API Key ID for this draft.',
+    'runninghub_expired': 'Draft conversion is available for 14 days after successful generation.',
+    'runninghub_account': 'Restore the original RunningHub connection and API key for this draft.',
+    'kling_preview_mode': 'Kling 4.5 Preview supports text or first/last frames only.',
+    'kling_preview_prompt': 'Enter a Kling 4.5 prompt. English allows 52,000 characters and other text 22,000. Mixed text shares the limits proportionally.',
+    'kling_draft_account': 'Restore the original Kling Open Platform connection and API key for this draft.',
     'kling_model': 'This Kling protocol does not support the selected model.',
     'kling_mode': 'Kling currently supports first/last frames and image-reference generation.',
     'kling_image': 'Kling requires valid PNG or JPEG images up to 30 MB, at least 300 pixels on each edge, with an aspect ratio of 0.4–2.5. Video and audio references are not supported here.',
@@ -142,7 +195,7 @@ ENGLISH_BY_CODE = {
     'kling_prompt': 'Enter a Kling prompt. English allows 26,000 characters and other text 11,000 characters; mixed text shares these limits proportionally.',
     'kling_aspect': 'Kling keyframe generation follows the image framing. Choose Auto for frames, or a supported ratio for text and image references.',
     'kling_output': 'Choose an output resolution and integer duration supported by the selected Kling model.',
-    'happywan_connection': 'Enter a valid Model Studio workspace ID and use an API key from the same region.',
+    'happywan_connection': 'Enter a valid Model Studio Base URL and use an API key from the same workspace.',
     'happywan_model': 'Choose HappyWan Standard or HappyWan Prime.',
     'happywan_options': 'The selected duration, aspect ratio or output options are unavailable for this model and mode.',
     'happywan_source': 'Video editing and extension require a single source video.',
@@ -155,10 +208,12 @@ ENGLISH_BY_CODE = {
     'image_input_count': 'Too many input images.',
     'image_input_bytes': 'The input images exceed the size limit.',
     'image_input_mask': 'Check the image selection.',
-    'tool_source_count': 'Check the number of source images.',
+    'tool_source_count': 'Check the number and order of source assets required for this tool.',
     'tool_source_type': 'Source assets must be images.',
+    'tool_source_kind': 'Each source asset must be a supported video for this tool.',
     'capability_connection_changed': 'The model connection changed during the capability check. Submit again.',
     'tool_concept_translation': 'Use a short English subject description, or add a chat model in Models to translate it automatically.',
+    'tool_depth_unreachable': 'Could not connect to the depth model. No depth request was sent. Check the service and port forwarding, then try again.',
     'tool_no_video_match': 'The requested subject was not found in the video. Try a different description.',
     'tool_structure_reference_duration': 'Structure reference needs a clip no longer than 30 seconds. Trim the video first.',
     'tool_structure_reference_frames': 'Structure reference processes at most 2048 frames at a time. Trim the video or lower its frame rate first.',
@@ -189,6 +244,54 @@ ENGLISH_BY_CODE = {
     'voice_provider_timeout': 'The voice service timed out. Check its status and try again.',
     'voice_name_taken': 'This account already has a voice with that name. Choose another name.',
     'voice_provider_quota': 'The voice service account has insufficient balance or resource packages. Top up and try again.',
+    "workshop_short": "The effective video is shorter than 0.5 seconds.",
+    "workshop_media": "Media processing failed. Check FFmpeg and the video file.",
+    "workshop_duration": "Unexpected generated duration. The raw result is retained for inspection and recovery.",
+    "workshop_binding": "Select a person and bind character references.",
+    "workshop_binding_conflict": "Selections of the same person are bound to different replacements. Choose the same replacement and retry.",
+    "workshop_anchor_limit": "Each segment supports up to 26 source characters, with up to 20 selections per character.",
+    "workshop_model": "Configure an image understanding model and a video model supporting joint video and image references with declared output specifications.",
+    "workshop_budget": "References or segment duration exceed model limits. Adjust the inputs.",
+    "workshop_image_model": "Select an image editing model that accepts reference images and a multimodal analysis model.",
+    "workshop_image_geometry": "The model returned an unexpected aspect ratio. The original result is retained. Retry or choose another image model.",
+    "workshop_image_generation": "The replacement image could not be generated. Check the image editing model or retry.",
+    "workshop_image_reference": "The image model rejected its inputs. Check the source keyframe and character reference images.",
+    "workshop_keyframe_failed": "Some keyframe previews failed. Retry the missing previews or continue with the previews that are ready.",
+    "workshop_image_moderation": "The image service rejected an input during content review. Check the keyframe and character reference images, then retry with images that meet the service’s requirements.",
+    "workshop_discard_confirmation": "The candidate list changed. Review the candidates to remove and try again.",
+    "workshop_analysis_connect": "Could not connect to the analysis model. Test the connection in model settings. If the endpoint uses a local tunnel, restore it, or select another connected model and generate again.",
+    "workshop_analysis_timeout": "The analysis model did not respond in time. Retry later or select another analysis model and generate again.",
+    "workshop_analysis_auth": "The analysis service denied access. Check the model API key, account, or permissions and retry.",
+    "workshop_analysis_incomplete": "The analysis model did not return a complete response. Resume this task or select another analysis model and generate again.",
+    "workshop_analysis_response": "The analysis service returned an error or dropped the connection. Test the model in settings and retry.",
+    "workshop_analysis_budget": "Character analysis exceeds the model server’s multimodal encoder budget. Check the server configuration or adjust the references.",
+    "workshop_harness_selection": "Select an image-capable model in the Agent panel or choose a configured multimodal model in the workshop.",
+    "workshop_harness_unsupported": "This harness does not support standalone image analysis in the workshop. Select Codex or Claude Code in the Agent panel, or choose a configured multimodal model.",
+    "workshop_harness_unavailable": "The selected harness model is unavailable. Check that the CLI is installed and select a model in the Agent panel.",
+    "workshop_analysis_harness": "The harness could not complete character analysis. Check its CLI login and confirm the selected model accepts images.",
+    "workshop_analysis_harness_model": "The current Codex sign-in does not support the selected model. Switch to an available Codex model in the Agent panel, then resume this task.",
+    "workshop_prompt_harness": "The harness could not write the prompt. Check its CLI login and model selection, then resume this task.",
+    "workshop_prompt_write": "The multimodal model did not return usable editing directions. Try again.",
+    "workshop_prompt_missing": "The prompt is locked for this segment. Enter a video generation prompt or unlock it before generating.",
+    "workshop_keyframe_prompt_write": "Could not write the keyframe prompts. Retry the missing images or continue with available previews.",
+    "workshop_prompt_too_long": "The prompt is too long after adding the replacement boundary. Shorten the prompt and try again.",
+    "workshop_analysis": "Person analysis could not be verified. Add an anchor and retry.",
+    "workshop_incomplete": "The current clips could not be read. Check that the source and result media are still available.",
+    "workshop_no_segments": "There are no clips to export. Import and segment the source video first.",
+    "workshop_edit_range": "Split inside a segment or select adjacent segments to merge.",
+    "workshop_replace_confirmation": "The result track already contains a clip. Confirm replacement first.",
+    "workshop_conflict": "The workshop changed. Refresh and retry.",
+    "workshop_run_missing": "This candidate no longer exists. Refresh and retry.",
+    "workshop_service": "The model service could not be connected or is unavailable (it may not be running, the address may be wrong, or the network may be down). Check the model service and retry.",
+    "workshop_submission_unknown": "The video model did not return a task ID. The original submission could not be confirmed.",
+    "workshop_active": "This segment has an active task. Inspect or resume the existing task.",
+    "workshop_generation": "Generation did not complete. Inspect shared job records and resume the original task.",
+    "workshop_video_not_sent": "Could not connect to the video service. The request was not sent. Resume the original task when the connection is available.",
+    "workshop_video_image_moderation": "Ark flagged a reference image for possible copyright restrictions and did not identify which image. Enter the registered asset IDs under Authorized Ark assets, then generate the segment again.",
+    "workshop_ark_source_required": "Seedance requires this segment’s registered Ark asset ID. Download the prepared reference clip under Authorized Ark assets, register it, and enter its ID.",
+    "ark_video_reference_asset_required": "Seedance requires a registered Ark asset ID for the reference video. Configure the Ark asset for this segment first.",
+    "workshop_interrupted": "Local processing was interrupted. The remote task may still be running; resume the original task.",
+
     "moss_speech_text": "Enter the text to read aloud.",
     "moss_speech_voice": "Enter a Voice ID available to your MOSS account.",
     "moss_speech_reference": "MOSS speech generation does not accept references. Enter speech text and a Voice ID.",
@@ -203,6 +306,7 @@ ENGLISH_BY_CODE = {
     "video_compat_missing_asset": "This video node has no video asset to convert.",
     "video_compat_task_missing": "This video conversion task does not exist.",
     "video_compat_unsupported_video_codec": "This video codec cannot be remuxed into MP4 without re-encoding. Convert it to H.264 or HEVC first.",
+    "video_compat_interrupted": "Video conversion was interrupted. Try again.",
     "video_compat_timeout": "Video conversion timed out. Retry later or convert the file locally before importing.",
     "video_compat_failed": "Could not convert the video into a browser-compatible version. Check the source file format and integrity.",
     "asset_text_api_unavailable": "canvas text show requires a running API to read the complete Markdown source. Start the API and check OPENDIRECTOR_API_URL.",
@@ -268,6 +372,24 @@ ENGLISH_BY_CODE = {
     "missing_object": "The requested item no longer exists.",
     "not_found": "The requested item no longer exists.",
     "revision_conflict": "This item changed since it was loaded. Reload it and try again.",
+    "ask_mode_runtime_unsupported": "This Agent runtime does not support Ask mode. Choose a runtime that supports Ask mode.",
+    "task_conversation_changed": "Switch back to the conversation that owns this task before continuing.",
+    "task_waiting_input": "This task already has an unanswered question. Wait for the answer before continuing.",
+    "decision_answer_invalid": (
+        "Answer every required question and submit at most one answer per current question. "
+        "Choose from the available options or enter nonblank custom text."
+    ),
+    "decision_answer_conflict": "A different answer was already submitted for this question. Review the saved answer before continuing.",
+    "decision_version_invalidated": "This question is no longer valid. Check the current task status before continuing.",
+    "decision_not_answered": "Submit an answer to this question before resuming the task.",
+    "plan_missing": "The task has no plan to confirm. Save the plan first.",
+    "plan_revision_stale": "This turn or plan revision is no longer current. Check the current task status before continuing.",
+    "plan_confirmation_required": "Check the current plan status and complete any required confirmation before continuing.",
+    "plan_step_reexecution_required": "This revision may repeat a write. Confirm which executed steps to keep or run again before revising the plan.",
+    "plan_step_kind_mismatch": "Only inspection steps can record an inspection result.",
+    "continuation_status_unknown": "Verify the status of the previous operation before running a revised plan.",
+    "continuation_resume_failed": "The assistant could not start the continuation. Retry using the saved answer.",
+    "continuation_plan_missing": "The assistant did not save an updated plan. Retry using the saved answer.",
     "preview_expired": "The preview expired. Generate it again.",
     "reference_invalid": "A reference is no longer valid. Select it again and retry.",
     "role_restricted": "This item does not allow that operation.",
@@ -277,10 +399,20 @@ ENGLISH_BY_CODE = {
     "canvas_run_layout_conflict": "Locked Run areas overlap. Unlock one of the groups and try again.",
     "canvas_run_layout_shared_object": "Two Runs use the same editable object. Copy the configuration or editor document and try again.",
     "storage_unavailable": "A stored file is missing or has changed. Restore the file and try again.",
+    "catalog_storage_error": "Project catalog database error. Check directory permissions, disk space, and file locks; existing project data will not be removed.",
     "capability_unsupported": "This capability is not supported yet.",
+    "tool_adapter_conflict": "The saved model adapter does not support this capability. Check the adapter in Settings.",
+    "tool_connection_invalid": "Choose a compatible saved service or enter a new service URL.",
+    "model_key_required": "Enter an API key for this service. Saved keys can only be used at the original URL.",
+    "model_append_conflict": "This action can only add models. Change the service connection in Settings.",
+    "tool_model_incompatible": "This model and protocol do not support the requested tool. Check the model ID.",
+    "tool_model_not_listed": "The service did not list this model. Check the model ID and service URL.",
+    "tool_connection_changed": "The saved connection changed during the check. Refresh and try again.",
+    "tool_model_probe_failed": "Could not read the model list. Check the service URL, API key and /models endpoint.",
     "model_list_http_error": "Could not load the model list from the service.",
     "operation_rejected": "The operation was rejected. Reload the item and try again.",
     "storage_busy": "Project storage is busy. Try again shortly.",
+    "model_busy": "The model is busy. Try again shortly.",
     "project_open_elsewhere": "This project is open in another window. Close it there and try again.",
     "session_expired": "This project was closed or its session expired. Reopen it and save again.",
     "local_only": "Only this computer can access the project service.",
@@ -368,6 +500,11 @@ def localized_error_for_language(
     code: str = "operation_rejected",
     required_capability: Capability | None = None,
 ) -> str:
+    if code == 'reference_invalid' and chinese == PICTURE_MISMATCH and wants_english_language(language):
+        return 'The picture numbers in the prompt do not match this segment’s image references.'
+    if code == 'agent_dependency_unavailable' and 'git' in chinese.lower():
+        return (chinese if not wants_english_language(language) else
+                'Bundled Agent requires Git. Install Git and ensure git is on PATH, then restart the service.')
     specific = (timeline_error_message(code, language) or url_import_message(code, language, chinese)
                 or contract_message(code, language, chinese))
     if specific is not None:
@@ -387,6 +524,12 @@ def localized_error_for_language(
         translated = english_capability_message(chinese)
         if translated:
             return translated
+    if code == 'reference_invalid' and chinese == GUIDE_MISMATCH:
+        return 'Restore the anchor, guide source and frame order from the published plan.'
+    if code == 'reference_invalid':
+        segment = re.fullmatch(r'组装片段「(.+)」的生成任务缺少来源画布节点（originItemId）。', chinese, re.DOTALL)
+        if segment:
+            return f'The generation job for assembly segment “{segment[1]}” is missing its source canvas node (originItemId).'
     if code == 'command_conflict' and chinese == '该工程标识已经使用。':
         return 'This project ID is already in use.'
     if code == 'invalid_input' and chinese == '对象标识已存在。':

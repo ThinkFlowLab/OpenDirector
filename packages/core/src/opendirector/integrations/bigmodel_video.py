@@ -8,7 +8,8 @@ from urllib.parse import quote, urlsplit
 import httpx
 from PIL import Image, UnidentifiedImageError
 
-from opendirector.domain.bigmodel_video import COGVIDEO_SIZES, cogvideo_capabilities
+from opendirector.integrations.downloads import PendingDownload
+from opendirector.domain.providers.bigmodel_video import COGVIDEO_SIZES, cogvideo_capabilities
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_headers, trust_environment
@@ -100,9 +101,9 @@ class BigModelVideoGeneration(VolcengineGeneration):
                                            secrets=(config.get('apiKey', ''),))
                 return value
         except httpx.TimeoutException as error:
-            raise transport_failure(stage, timeout=True, error=error) from None
+            raise transport_failure(stage, timeout=True, kind=type(error).__name__) from None
         except httpx.HTTPError as error:
-            raise transport_failure(stage, error=error) from None
+            raise transport_failure(stage, kind=type(error).__name__) from None
         except (ValueError, TypeError):
             raise protocol_failure(stage) from None
 
@@ -143,7 +144,9 @@ class BigModelVideoGeneration(VolcengineGeneration):
                         url = outputs[0]['url']
                         self._result_url(url, config)
                         if result_ready:
-                            await result_ready('mp4', url)
+                            pending = await result_ready('mp4', url)
+                            if isinstance(pending, PendingDownload):
+                                return 'mp4', pending
                         stage = 'download'
                         return await self.resume_result(config, 'mp4', url)
                     if value.get('task_status') != 'PROCESSING':

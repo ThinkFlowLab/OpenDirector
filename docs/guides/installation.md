@@ -14,9 +14,30 @@ The desktop DMG is for Apple silicon Macs. Download it from [OpenDirector's offi
 
 If **Open Anyway** is missing, try opening OpenDirector from **Applications** once and return to **Privacy & Security**. If your organization manages the Mac, contact your administrator.
 
-If Finder can't open the DMG, download it again and compare its SHA-256 with the `.sha256` file next to that exact installer on GitHub Releases. Run `shasum -a 256` followed by the path to the downloaded DMG to print its checksum. If the DMG still won't open, report the exact message and the macOS version.
+### The DMG won’t open or “OpenDirector is damaged and can’t be opened”
 
-If macOS says the **app** is damaged, reports malware, or says the app will damage your computer, stop and report the alert.
+**Stop and contact your administrator or the maintainers if macOS says the app will damage your computer, detects malware, or your Mac is managed.** A damaged app alert can also mean the files were modified. Do not remove quarantine based on that alert alone.
+
+1. Download a fresh DMG and its matching `.dmg.sha256` file from the official release above. In Terminal, type `shasum -a 256` followed by a space, drag the DMG into Terminal and press Return. Compare the first 64 characters with the hash in the checksum file. Stop and report a missing checksum, a mismatch or a DMG that Finder cannot open.
+2. Replace the copy in **Applications** with OpenDirector from the verified DMG. Run the following command in Terminal to check the app signature, then try opening the app again only if the check succeeds. This build uses an ad hoc signature, so this check cannot establish developer identity.
+
+   ```sh
+   codesign --verify --deep --strict /Applications/OpenDirector.app
+   ```
+
+3. Stop if signature verification fails. If verification succeeds but the damaged app alert persists with no other warning, you can remove the quarantine flag from this app. Do this only if you trust the source and accept the risk of skipping the download quarantine check. This cannot repair corrupted files.
+
+   ```sh
+   xattr -d com.apple.quarantine /Applications/OpenDirector.app
+   ```
+
+4. Reopen OpenDirector from **Applications**. If the command fails or the app still won’t open, do not retry with `sudo`. Report the exact message, macOS version and installer filename to the maintainers.
+
+## Install the Desktop terminal command
+
+Open **Manage terminal command** from the OpenDirector app menu on macOS or Linux, or the workbench’s **More** menu on macOS or Windows. Choose **Install**, then open a new terminal and run `opendirector --help`.
+
+The guide shows the Desktop command location, the executable found on PATH, and the launcher's target. If the command directory is missing from PATH or another installation comes first, follow the instructions in the guide. Check the launcher target. Choose **Repair** to update the entry or **Remove** to delete it. Desktop can recognize previous installation paths on macOS and Windows only. If it cannot identify the entry, the guide offers only **Close**.
 
 ## Upgrade from an earlier Desktop release
 
@@ -27,6 +48,41 @@ If Desktop finds projects in its previous data folder, choose **Migrate now** to
 The wizard shows the source, destination, total file size, and free space. Migration retains the original folders. An existing unified model or preference takes precedence if both workspaces have it. The first confirmed run brings across missing model settings and credentials. Files used by Electron itself, including its logs and language preference, stay in the Electron user data folder.
 
 To run the same checks from a user terminal, use `opendirector migration detect`. Run `opendirector migration run --yes` when ready to copy. Quit the earlier application before copying. You can still open the legacy workspace with an earlier app or choose it explicitly with `OPENDIRECTOR_ROOT`.
+
+## Check for desktop updates
+
+In **Settings → About**, select **Check for updates**. You can also use the **OpenDirector** menu on macOS or **More** on Windows. About shows the installed version, platform, and last successful check.
+
+The packaged app checks public GitHub releases daily by default. It waits one minute after launch, then checks hourly whether a day has passed since the last success. Turn off **Check for updates automatically** in About to check manually only. Development builds support manual checks only. Preferences and cached release details stay outside your projects. Requests carry no project data or account credentials.
+
+A badge appears when a newer installer is available for macOS arm64 or Windows x64. Open the badge to read the release notes formatted in Markdown. The app hides remote images and displays link labels as text. Open the official release page to follow links. If the latest release lacks your installer, you may see an earlier compatible upgrade. If no compatible upgrade exists, About links to the release without offering a download.
+
+- **Download** opens the official installer link in your system browser. You choose when to install and restart. The Mac build uses an ad hoc signature. The Windows installer is unsigned.
+- **Remind me later** closes the details and keeps the badge.
+- **Skip this version** hides that reminder across restarts. You can still check manually. A higher compatible version restores the badge.
+
+If a check fails, check your connection and try again. If GitHub limits requests, wait until the time shown or visit [official releases](https://github.com/ThinkFlowLab/OpenDirector/releases).
+
+## Check for updates in a browser or terminal
+
+Open **Settings → About** in your browser. The version, platform, and installation method belong to the connected server. Browsers connected to Desktop share its checks, preferences, and skipped version. A standalone `opendirector serve` process uses the same daily schedule by default and shares results across tabs. Use manual checks with `opendirector dev`.
+
+For source, pip, and uv installations, a badge means a new official release exists. Ask the server maintainer to follow the upgrade instructions in About. Confirm wheel availability at the original package source. Save local edits before updating and rebuilding a source checkout.
+
+Run these commands to check the local installation without starting a server or opening a project.
+
+```sh
+opendirector version
+opendirector update
+opendirector update --check
+opendirector update --dry-run
+opendirector update --check --json
+opendirector --url http://127.0.0.1:18005 update
+```
+
+`version` shows the installed version. `update` checks for a new release and shows its notes and upgrade instructions. Use `--check` for a summary or `--dry-run` to preview the steps. Add `--json` for structured output. A failed check exits with code 1. To query a running server, put `--url` before the command and replace the example address.
+
+These commands leave software, source files, and running services unchanged. The command bundled with Desktop points you to the app installer. Avoid using pip to change its embedded runtime.
 
 <a name="source-installation"></a>
 
@@ -127,4 +183,10 @@ In a new terminal, enter the checkout and reactivate the virtual environment: ru
 
 Source and wheel installs use `~/.opendirector/` by default. Set `OPENDIRECTOR_ROOT` to choose a different data directory, such as a checkout that already contains source-install projects. Application resources are read from the installation.
 
+Frame extraction decodes video in software by default. For source and wheel installs on Apple Silicon Macs, you can try hardware decoding by starting `opendirector serve` with `OPENDIRECTOR_HWACCEL=auto`; unset it or set `off` to return to software. This currently applies to sources with a single H.264 video stream in limited-range 8-bit 4:2:0 (`yuv420p`) without rotation or other stream side data, when the FFmpeg on `PATH` lists `videotoolbox` in `ffmpeg -hwaccels`; other platforms, formats and builds keep software decoding. In the verified samples (B-frames, variable frame rate) with FFmpeg 6.1 and 9.1, extracted frames matched the software result pixel for pixel; rotated sources stay on software decoding. If VideoToolbox is unavailable, FFmpeg's own fallback keeps the operation working; if the hardware run reports errors or its decoded format changes mid-stream, a single software retry within the same time limit replaces its output. The server log records the FFmpeg path and version, the requested decoder and the backend actually confirmed (`videotoolbox`, `software` or `unknown`) with any fallback reason.
+
 After updating source, run `python -m pip install -e .` again before starting. Python source edits take effect directly. For web edits, use `opendirector dev` or reinstall to rebuild the application served by `serve`. See the [validation guide](../development/validation.md) for development checks.
+
+### Large generated videos
+
+Set **Settings → General → Generated video save limit** for original vLLM-Omni and FastH3-Omni MP4 results. The default is 256 MiB and the maximum is 1 GiB. If a saved result is too large, open the limit setting from generation history, change it, and resume the original task without regenerating. Other providers and media keep their existing limits. Allow roughly three times the result size in free space for caching, staging, and final publication. Self-hosted administrators can set `OPENDIRECTOR_GENERATED_VIDEO_MAX_MIB` (an integer from 1 to 1024) on the Host as a fallback when no user preference is saved.

@@ -10,10 +10,12 @@ from uuid import uuid4
 
 import httpx
 
+from opendirector.integrations.downloads import PendingDownload, download_client, download_sink
 from opendirector.integrations.ark_parameters import normalize_ark_parameters
 from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, public_target, trust_environment
 
-from opendirector.domain.assets import MAX_ASSET_BYTES
+from opendirector.domain.creation.models import storage_ready
+from opendirector.domain.library.assets import MAX_ASSET_BYTES
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GenerationError
 from opendirector.integrations.chat_completions import ChatCompletions, chat_payload
@@ -21,8 +23,8 @@ from opendirector.integrations.reference_inputs import generation_references, re
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
 from opendirector.integrations.seed_audio import (audio_artifacts as seed_audio_artifacts, is_seed_audio,
     dubbing_artifacts as seed_audio_dubbing_artifacts, dubbing_body as seed_audio_dubbing_body,
-    request_body as seed_audio_body, video_type as seed_audio_video_type)
-from opendirector.integrations import tos_transfer
+    quoted_speech, request_body as seed_audio_body, video_type as seed_audio_video_type)
+from opendirector.integrations import tos_transfer, video_ingest
 from opendirector.media import processing as media
 from opendirector.media.probe import require_ffprobe
 
@@ -31,8 +33,23 @@ def endpoint(base, suffix):
     return base.rstrip("/") if base.rstrip("/").endswith(suffix) else base.rstrip("/") + suffix
 
 
+async def _download_chunks(response):
+    if response.status_code == 206 or 'content-range' in response.headers:
+        raise protocol_failure('download')
+    length = response.headers.get('content-length')
+    size = 0
+    async for chunk in response.aiter_bytes(chunk_size=128 * 1024):
+        size += len(chunk)
+        yield chunk
+    if length is not None and response.headers.get('content-encoding', 'identity').lower() == 'identity':
+        if not length.isdecimal() or size != int(length):
+            raise protocol_failure('download')
+
+
 async def bounded(response, *, stage, secrets=(), limit=MAX_ASSET_BYTES):
     await checked(response, stage=stage, secrets=secrets)
+    if stage == 'download' and (sink := download_sink()) is not None:
+        return await sink(_download_chunks(response), limit)
     data = bytearray()
     async for chunk in response.aiter_bytes():
         data.extend(chunk)
@@ -77,7 +94,7 @@ class VolcengineGeneration:
     async def resume_result(self, config, suffix, url, *, public_only=False):
         secrets = (config['apiKey'],) if config else ()
         try:
-            async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport, trust_env=trust_environment(url, config=config), timeout=httpx.Timeout(240, connect=15)) as client:
+            async with download_client(pinned=public_only, event_hooks=MODEL_HTTP_HOOKS, transport=self.transport, trust_env=trust_environment(url, config=config), timeout=httpx.Timeout(240, connect=15)) as client:
                 return suffix, await self._download(client, url, secrets=secrets, public_only=public_only)
         except httpx.TimeoutException:
             raise transport_failure('download', timeout=True) from None
@@ -100,7 +117,7 @@ class VolcengineGeneration:
     def prepare_inputs(self, project_id, node, config, *, complete=True):
         prepared = generation_references(self.store, {**node, 'projectId': project_id}, config, complete=complete)
         if (config.get('protocol') in {None, 'volcengine'}
-                and node['kind'] == 'video' and prepared.get('videos')):
+                and node['kind'] == 'video' and any(not v.startswith('asset://') for v in prepared['videos'])):
             self._require_storage(config)
         return {'profile': prepared['rules']['profile'], 'references': prepared['manifest']}
 
@@ -151,9 +168,9 @@ class VolcengineGeneration:
                     await result_ready('png', result['url'])
                 return await self._download(client, result["url"], secrets=secrets)
         except httpx.TimeoutException as error:
-            raise transport_failure(stage, timeout=True, error=error) from None
+            raise transport_failure(stage, timeout=True, kind=type(error).__name__) from None
         except httpx.HTTPError as error:
-            raise transport_failure(stage, error=error) from None
+            raise transport_failure(stage, kind=type(error).__name__) from None
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 
@@ -169,7 +186,7 @@ class VolcengineGeneration:
 
         suffix, data = await self.generate(config, task, submitted, result_ready=result_ready,
                                           extra_ready=extra_ready)
-        if not extras:
+        if not extras or isinstance(data, PendingDownload):
             return (GeneratedArtifact(suffix, data, track=task.get('primaryTrack')),)
         produced = [GeneratedArtifact(suffix, data, track=task.get('primaryTrack'))]
         produced.extend(await self._download_artifacts(config, extras))
@@ -254,7 +271,9 @@ class VolcengineGeneration:
                         content.extend({'type': 'audio_url', 'audio_url': {'url': audio}, 'role': 'reference_audio'} for audio in prepared['audios'])
                         video_urls = {}
                         for video in prepared.get('videos', []):
-                            if video not in video_urls:
+                            if video.startswith('asset://'):
+                                video_urls[video] = video
+                            elif video not in video_urls:
                                 header, encoded = video.split(';base64,', 1)
                                 mime = header.removeprefix('data:')
                                 suffix = {'video/mp4': 'mp4', 'video/quicktime': 'mov'}[mime]
@@ -279,7 +298,9 @@ class VolcengineGeneration:
                         if value.get("status") == "succeeded":
                             stage = 'download'
                             if result_ready:
-                                await result_ready('mp4', value['content']['video_url'])
+                                pending = await result_ready('mp4', value['content']['video_url'])
+                                if isinstance(pending, PendingDownload):
+                                    return 'mp4', pending
                             return "mp4", await self._download(client, value["content"]["video_url"], secrets=secrets)
                         if value.get("status") in {"failed", "cancelled", "expired"}:
                             raise provider_failure(value, stage=stage, headers=response_headers,
@@ -288,17 +309,24 @@ class VolcengineGeneration:
                             raise protocol_failure(stage)
                         await asyncio.sleep(self.poll_interval)
                 if kind == "audio" and is_seed_audio(config["modelId"]) and task["parameters"].get("taskType") == "dubbing":
-                    if not prepared["videos"]:
-                        raise ProjectError("翻配需要引用一段视频。", 422, code="audio_dubbing_source")
+                    video_urls = prepared.get("videoUrls") or []
+                    if not (prepared["videos"] or video_urls):
+                        raise ProjectError("翻配需要引用一段视频，或粘贴方舟可访问的公开视频链接。", 422,
+                                           code="audio_dubbing_source")
                     subtitle_url = None
                     if prepared.get("subtitle"):
-                        if not self._storage_ready(config):
+                        if not storage_ready(config.get("storage")):
                             raise ProjectError("字幕文件需要可拉取的地址，请先配置对象存储后再提交翻配。", 422,
                                                code="audio_subtitle_transport")
                         subtitle_url = await self._publish_media(config, task["id"], prepared["subtitle"], "srt",
                                                                  "application/x-subrip", noun="字幕")
-                    source = await self._publish_media(config, task["id"], prepared["videos"][0], "mp4", "video/mp4",
-                                                       noun="视频")
+                    if video_urls:
+                        source = await self._host_video_source(
+                            config, task["id"],
+                            await video_ingest.ark_video_source(client, video_urls[0], secrets=secrets))
+                    else:
+                        source = await self._publish_media(config, task["id"], prepared["videos"][0], "mp4",
+                                                           "video/mp4", noun="视频")
                     payload = seed_audio_dubbing_body(config, source, task["parameters"], subtitle_url)
                     stage = 'submit'
                     async with client.stream("POST", endpoint(config["url"], "/contents/generations"),
@@ -313,8 +341,16 @@ class VolcengineGeneration:
                             await extra_ready(role, variant, track, extra_suffix, url)
                     return artifacts[0][2], await self._download(client, artifacts[0][1], secrets=secrets)
                 if kind == "audio" and is_seed_audio(config["modelId"]):
+                    scripted = (task["parameters"].get("taskType") == "text2audio"
+                                and quoted_speech(prompt) is not None)
+                    video_urls = prepared.get('videoUrls') or []
+                    hosted = {}
                     videos = []
-                    for data in prepared['videos']:
+                    for video_url in (() if scripted else video_urls):
+                        source = await video_ingest.ark_video_source(client, video_url, secrets=secrets)
+                        hosted[video_url] = source
+                        videos.append(await self._host_video_source(config, task["id"], source))
+                    for data in (() if scripted else prepared['videos']):
                         content_type = seed_audio_video_type(data)
                         videos.append(await self._publish_media(
                             config, task["id"], data, "mov" if content_type == "video/quicktime" else "mp4",
@@ -334,13 +370,22 @@ class VolcengineGeneration:
                         task['primaryTrack'] = artifacts[0][4]
                     audio_suffix = payload['output_format']
                     output_video = bool(task["parameters"].get('output_video'))
-                    if output_video and not prepared['videos']:
+                    if output_video and not (prepared['videos'] or video_urls):
                         raise ProjectError("可播放配音成片需要引用一段视频。", 422, code="audio_output_video_scope")
                     if output_video:
                         if extra_ready:
                             await extra_ready('audio_track', None, 'composite:0', audio_suffix, artifacts[0][1])
                         audio = await self._download(client, artifacts[0][1], secrets=secrets)
-                        muxed = await asyncio.to_thread(media.replace_audio, prepared['videos'][0], audio,
+                        if prepared['videos']:
+                            picture = prepared['videos'][0]
+                        else:
+                            source = hosted.get(video_urls[0])
+                            if source is None:
+                                source = await video_ingest.ark_video_source(
+                                    client, video_urls[0], secrets=secrets)
+                            picture = source.data if source.data is not None else await self._download(
+                                client, video_urls[0], secrets=secrets, public_only=True)
+                        muxed = await asyncio.to_thread(media.replace_audio, picture, audio,
                                                         audio_suffix=audio_suffix)
                         url = await self._publish_media(config, task["id"], muxed, "mp4", "video/mp4", noun="视频")
                         if result_ready:
@@ -377,18 +422,23 @@ class VolcengineGeneration:
                         raise protocol_failure(stage, message='语音结果未完整返回，未保存不完整音频。')
                     return "mp3", bytes(data)
         except httpx.TimeoutException as error:
-            raise transport_failure(stage, timeout=True, error=error) from None
+            raise transport_failure(stage, timeout=True, kind=type(error).__name__) from None
         except httpx.HTTPError as error:
-            raise transport_failure(stage, error=error) from None
+            raise transport_failure(stage, kind=type(error).__name__) from None
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 
-    def _storage_ready(self, config):
-        storage = config.get("storage") or {}
-        return all(storage.get(key) for key in ("accessKey", "secretKey", "bucket", "region"))
+    async def _host_video_source(self, config, task_id, source):
+        if source.url:
+            return source.url
+        if not storage_ready(config.get("storage")):
+            raise ProjectError("网页视频需要先配置对象存储转存，或改用视频直链/上传视频。", 422,
+                               code="audio_video_link_storage")
+        return await self._publish_media(config, task_id, source.data, source.suffix,
+                                         source.content_type, noun="视频")
 
     def _require_storage(self, config):
-        if not self._storage_ready(config):
+        if not storage_ready(config.get("storage")):
             raise ProjectError("该任务需要先配置对象存储，方舟只能拉取可访问的地址。", 422,
                                code="seed_audio_storage")
 

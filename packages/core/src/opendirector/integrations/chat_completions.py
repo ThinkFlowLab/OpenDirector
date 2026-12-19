@@ -500,9 +500,9 @@ class ChatCompletions:
                                 raise ProjectError("模型工具调用不完整，未执行。", 502)
                         yield {"type": "assistant_message", "message": message}
         except httpx.TimeoutException as error:
-            raise transport_failure("submit", timeout=True, error=error) from None
+            raise transport_failure("submit", timeout=True, kind=type(error).__name__) from None
         except httpx.HTTPError as error:
-            raise transport_failure("submit", status=502, error=error) from None
+            raise transport_failure("submit", status=502, kind=type(error).__name__) from None
         except (ValueError, TypeError, KeyError, AttributeError):
             raise ProjectError("模型返回了无法识别的流式数据，请检查 Responses API 兼容性。", 502) from None
 
@@ -641,8 +641,8 @@ class ChatCompletions:
                                 raise ProjectError("模型工具调用不完整，未执行。", 502)
                         yield {"type": "assistant_message", "message": message}
         except httpx.TimeoutException as error:
-            raise transport_failure('submit', timeout=True, error=error) from None
+            raise transport_failure('submit', timeout=True, kind=type(error).__name__) from None
         except httpx.HTTPError as error:
-            raise transport_failure('submit', status=502, error=error) from None
+            raise transport_failure('submit', status=502, kind=type(error).__name__) from None
         except (ValueError, TypeError, KeyError, AttributeError):
             raise ProjectError("模型返回了无法识别的流式数据，请检查 Chat Completions 兼容性。", 502) from None

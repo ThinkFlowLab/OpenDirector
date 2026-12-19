@@ -40,6 +40,7 @@ TIMELINE_FONT_TOTAL_BYTES = 64 * 1024 * 1024
 TIMELINE_DURATION_EPSILON = 0.0005
 FRAME_IMAGE_LIMIT = 2
 PROMPT_MAX_LENGTH = 20000
+VIDEO_PROMPT_MAX_LENGTH = 52000
 REFERENCE_CONTENT_PARTS = 2000
 TEXT_MAX_TOKENS = 32768
 TEXT_DEFAULT_MAX_TOKENS = 8192
@@ -77,6 +78,7 @@ def facts_payload():
         'defaultVideoBytes': DEFAULT_VIDEO_BYTES,
         'frameImageLimit': FRAME_IMAGE_LIMIT,
         'promptMaxLength': PROMPT_MAX_LENGTH,
+        'videoPromptMaxLength': VIDEO_PROMPT_MAX_LENGTH,
         'referenceContentParts': REFERENCE_CONTENT_PARTS,
         'textMaxTokens': TEXT_MAX_TOKENS,
         'textDefaultMaxTokens': TEXT_DEFAULT_MAX_TOKENS,
@@ -106,7 +108,7 @@ def aspect_ratio_choices(spec):
     if kind == 'image':
         return ['auto', *_unique(ratio for ratio in spec.get('imageOutputRatios') or [] if ratio != 'auto')]
     if kind == 'video' and published is not None:
-        if video_mode in {'control', 'edit', 'extend'} or (video_mode == 'first-last' and spec.get('protocol') not in {'higgsfield_open', 'happywan_video', 'comfyui'}):
+        if video_mode in {'control', 'edit', 'extend'} or (video_mode == 'first-last' and spec.get('modelId') != 'kling-4.5-preview' and spec.get('protocol') not in {'higgsfield_open', 'happywan_video', 'runninghub', 'comfyui'}):
             return ['auto']
         return ['auto', *list(published)]
     framed = spec.get('protocol') == 'volcengine' or bool(spec.get('dimensioned'))
@@ -186,7 +188,7 @@ def reference_byte_limit(spec):
 def prompt_optional_with_media(spec):
     """These profiles can generate with media alone."""
     profile = spec.get('profile')
-    return bool(spec.get('hasMedia')) and (profile == 'higgsfield-magi-2'
+    return bool(spec.get('hasMedia')) and (profile in {'higgsfield-magi-2', 'higgsfield-kling-4.5-preview', 'runninghub'}
         or profile == 'happywan' and spec.get('mode') not in {'edit', 'extend'})
 
 
@@ -207,6 +209,8 @@ _CASES = (
     ('magi2-media-prompt-optional', 'promptOptionalWithMedia', {'profile': 'higgsfield-magi-2', 'hasMedia': True}),
     ('magi2-text-prompt-required', 'promptOptionalWithMedia', {'profile': 'higgsfield-magi-2', 'hasMedia': False}),
     ('other-model-prompt-required', 'promptOptionalWithMedia', {'profile': 'minimax-h3-official', 'hasMedia': True}),
+    ('runninghub-frame-prompt-optional', 'promptOptionalWithMedia', {'profile': 'runninghub', 'hasMedia': True}),
+    ('runninghub-text-ratios', 'aspectRatioChoices', {'kind': 'video', 'protocol': 'runninghub', 'videoMode': 'first-last', 'publishedRatios': ['4:3']}),
     ('happywan-frame-prompt-optional', 'promptOptionalWithMedia', {'profile': 'happywan', 'mode': 'first_frame', 'hasMedia': True}),
     ('happywan-edit-prompt-required', 'promptOptionalWithMedia', {'profile': 'happywan', 'mode': 'edit', 'hasMedia': True}),
     ('image-ratios-drop-auto-and-duplicates', 'aspectRatioChoices', {
@@ -353,6 +357,7 @@ function unique(values: readonly string[]): string[] {
 export function aspectRatioChoices(input: {
   readonly kind: string;
   readonly videoMode?: string | null;
+  readonly modelId?: string;
   readonly publishedRatios: readonly string[] | null;
   readonly protocol?: string | null;
   readonly dimensioned: boolean;
@@ -365,7 +370,7 @@ export function aspectRatioChoices(input: {
     ];
   }
   if (input.kind === "video" && input.publishedRatios != null) {
-    if (input.videoMode === "control" || input.videoMode === "edit" || input.videoMode === "extend" || (input.videoMode === "first-last" && input.protocol !== "higgsfield_open" && input.protocol !== "happywan_video" && input.protocol !== "comfyui")) return ["auto"];
+    if (input.videoMode === "control" || input.videoMode === "edit" || input.videoMode === "extend" || (input.videoMode === "first-last" && input.modelId !== "kling-4.5-preview" && input.protocol !== "higgsfield_open" && input.protocol !== "happywan_video" && input.protocol !== "runninghub" && input.protocol !== "comfyui")) return ["auto"];
     return ["auto", ...input.publishedRatios];
   }
   const framed = input.protocol === "volcengine" || input.dimensioned;
@@ -484,7 +489,7 @@ export function promptOptionalWithMedia(input: {
   readonly mode?: string;
   readonly hasMedia: boolean;
 }): boolean {
-  return input.hasMedia && (input.profile === "higgsfield-magi-2" ||
+  return input.hasMedia && (input.profile === "higgsfield-magi-2" || input.profile === "higgsfield-kling-4.5-preview" || input.profile === "runninghub" ||
     (input.profile === "happywan" && input.mode !== "edit" && input.mode !== "extend"));
 }
 

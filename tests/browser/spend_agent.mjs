@@ -95,11 +95,12 @@ try {
       for (let index = 0; index < 2; index++) {
         const specId = crypto.randomUUID();
         await client.command("canvas.createGeneration", {
+          positionSpace: "parent",
           spec: {id: specId, projectId: pid, kind: "image", purpose: "generation", modelConfigId: modelId,
             prompt: "Blue", parameters: {size: "1024x1024"}},
           item: {id: crypto.randomUUID(), projectId: pid, kind: "image", parentId: groupId,
             position: {x: index * 400, y: 0}, binding: {role: "generation", objectRef: {id: specId}}},
-        });
+        }, [objectVersion("canvas_item", client.snapshot.canvasItems.find(item => item.id === groupId))]);
       }
     }, {pid, operation, modelId: added[0].id});
     if (operation === "tool") {
