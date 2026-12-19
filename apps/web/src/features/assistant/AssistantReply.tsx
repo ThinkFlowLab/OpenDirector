@@ -73,12 +73,14 @@ function ToolActivity({ tool, t, open, onOpenChange }: {
 export const AssistantReply = memo(function AssistantReply({
   message,
   thinking,
+  compacting = false,
   onSuggestion,
   canvas,
   t = defaultTranslate,
 }: {
   message: ChatMessage;
   thinking: boolean;
+  compacting?: boolean;
   canvas?: { projectId: string; visibleNodes: CanvasNode[]; locate: (id: string) => void };
   onSuggestion?: (text: string) => void;
   /** Injected by the panel; standalone mounts fall back to the active locale. */
@@ -171,7 +173,7 @@ export const AssistantReply = memo(function AssistantReply({
       {(message.tools?.length ?? 0) > 0 && (
         <ExecutionHistory message={message} segments={segments} disclosure={disclosure} renderTool={renderTool} t={t} />
       )}
-      {liveTail !== null && (
+      {liveTail !== null && !compacting && (
         <div className="cw-chat-progress cw-chat-replying" role="status">
           <span className="cw-chat-waiting" aria-hidden="true"><i /><i /><i /></span>
           {t("assistant.reply.replyingNow")}
@@ -195,15 +197,15 @@ export const AssistantReply = memo(function AssistantReply({
           ))}
         </div>
       )}
-      {streaming && (liveTail === null || runningCall) && (
+      {streaming && (compacting || liveTail === null || runningCall) && (
         <div className="cw-chat-progress" role="status" aria-live="polite">
           <span className="cw-chat-waiting" aria-hidden="true"><i /><i /><i /></span>
           {runningTool && <ToolIcon tool={runningTool} />}
-          {activityProgress(message, thinking, t)}
+          {activityProgress(message, thinking, t, compacting)}
         </div>
       )}
       {timing && <small className="cw-assistant-message-status cw-assistant-turn-timing">{timing}</small>}
-      {(!message.text || message.errorCode === "agent_cli_cleanup_failed") &&
+      {(!message.text || message.errorCode === "agent_cli_cleanup_failed" || !!message.error) &&
         (!message.tools?.length || !!message.error) &&
         message.status !== "streaming" && (
           <p className={message.error ? "cw-chat-progress is-failed" : "cw-chat-progress"}>

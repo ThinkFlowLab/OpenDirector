@@ -643,6 +643,7 @@ export function AssistantPanel({
                   canvas={message.text.includes(canvasMarker) ? {
                     projectId: documentId, visibleNodes, locate: onLocateCanvasItem,
                   } : undefined}
+                  compacting={!browsing && chat.compactingNow}
                   t={t}
                   onSuggestion={showSuggestions && message === latestReply ? (text) => {
                     if (!latest.current.showSuggestions || latest.current.value !== value) return;
@@ -687,9 +688,11 @@ export function AssistantPanel({
               ) : (
                 (masked ? maskSecrets(message.text) : message.text) ||
                 (message.status === "streaming"
-                  ? !browsing && chat.thinkingNow
-                    ? t("assistant.activity.thinking")
-                    : t("assistant.activity.replying")
+                  ? !browsing && chat.compactingNow
+                    ? t("assistant.activity.compacting")
+                    : !browsing && chat.thinkingNow
+                      ? t("assistant.activity.thinking")
+                      : t("assistant.activity.replying")
                   : assistantFailureText(message, t) || t("assistant.reply.empty"))
               )}
             </div>

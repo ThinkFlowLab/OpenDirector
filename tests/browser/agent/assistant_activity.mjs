@@ -177,6 +177,11 @@ try {
   await render(message([]), true);
   await page.getByText("Thinking…", { exact: true }).waitFor();
   assert.equal(await page.locator(".cw-chat-execution-history").count(), 0);
+  await page.evaluate((value) => window.replyFixture.render(value, true, "en-US", false, true), message([]));
+  await page.getByText("Compacting context…", { exact: true }).waitFor();
+  await page.evaluate((value) => window.replyFixture.render(value, false, "zh-CN", false, true), message([]));
+  await page.getByText("正在压缩上下文…", { exact: true }).waitFor();
+  await render(message([]), false);
   await render(message([], "Hello there"));
   await page.locator(".cw-chat-markdown").getByText("Hello there").waitFor();
   assert.equal(await page.locator(".cw-chat-execution-history").count(), 0);
@@ -382,6 +387,20 @@ try {
   }
   await render({ ...failed, status: "complete", errorCode: "agent_cli_login" });
   assert.ok((await page.locator(".cw-chat-progress.is-failed").innerText()).includes("The Agent CLI is not signed in"));
+  for (const [locale, expected] of [
+    ["zh-CN", "Pi 多次压缩上下文失败"],
+    ["en-US", "Pi failed to compact the conversation context"],
+  ]) {
+    const partial = {
+      ...failed, status: "interrupted", text: "Partial reply.",
+      error: "stored error", errorCode: "pi_compaction_failed",
+    };
+    await page.evaluate(({ value, locale }) => window.replyFixture.render(value, false, locale), { value: partial, locale });
+    const line = page.locator(".cw-chat-progress.is-failed");
+    await line.waitFor();
+    assert.ok((await line.innerText()).includes(expected));
+    assert.ok((await page.locator(".cw-chat-markdown").innerText()).includes("Partial reply."));
+  }
   await render({ ...failed, status: "interrupted", error: "Agent 执行失败，请检查后端日志。", errorCode: undefined });
   assert.equal(await page.locator(".cw-chat-progress.is-failed").innerText(), "Agent 执行失败，请检查后端日志。");
   await render({ id: "reply", role: "assistant", status: "interrupted", text: "" });
