@@ -4,6 +4,13 @@ import time
 from pathlib import Path
 
 
+JOB_TIMEOUT_SECONDS = 3600
+REPORT_RESERVE_SECONDS = 360
+PHASE_CAPS = {"suite": 2400, "collect": 120, "rerun": 480, "watchlist": 240}
+PHASE_MINIMUMS = {"suite": 60, "collect": 30, "rerun": 60, "watchlist": 60}
+PHASE_GRACE_SECONDS = {"suite": 30, "collect": 10, "rerun": 10, "watchlist": 10}
+
+
 def read_text(path):
     try:
         return Path(path).read_text(encoding="utf-8")
@@ -11,16 +18,22 @@ def read_text(path):
         return ""
 
 
-def read_marker(directory, name):
-    if directory is None:
+def read_epoch_file(path):
+    if path is None:
         return None
-    text = read_text(Path(directory) / name).strip()
+    text = read_text(path).strip()
     if not text:
         return None
     try:
         return float(text.split()[0])
     except ValueError:
         return None
+
+
+def read_marker(directory, name):
+    if directory is None:
+        return None
+    return read_epoch_file(Path(directory) / name)
 
 
 def first_marker(directory, names):
@@ -35,6 +48,15 @@ def elapsed_seconds(start, end):
     if start is None or end is None or end < start:
         return 0.0
     return round(end - start, 3)
+
+
+def plan_phase(phase, elapsed_seconds, *, job_timeout_seconds=JOB_TIMEOUT_SECONDS,
+               reserve_seconds=REPORT_RESERVE_SECONDS):
+    remaining = (job_timeout_seconds - reserve_seconds - max(0.0, elapsed_seconds)
+                 - PHASE_GRACE_SECONDS[phase])
+    seconds = min(PHASE_CAPS[phase], max(0, int(remaining)))
+    enabled = seconds >= PHASE_MINIMUMS[phase]
+    return {"enabled": enabled, "seconds": seconds if enabled else 0}
 
 
 def load_timings(directory, report_started_at, report_finished_at):
@@ -64,13 +86,25 @@ def load_timings(directory, report_started_at, report_finished_at):
         "collectSeconds": elapsed_seconds(collect_start, collect_end),
         "rerunSeconds": elapsed_seconds(rerun_start, rerun_end),
         "watchlistSeconds": elapsed_seconds(watchlist_start, watchlist_end),
-        "reportingSeconds": elapsed_seconds(reporting_start, report_finished_at),
+        "reportingPrepareSeconds": elapsed_seconds(reporting_start, report_finished_at),
     }
     if job_start is not None:
-        timings["totalSeconds"] = elapsed_seconds(job_start, report_finished_at)
+        timings["elapsedBeforeReportWriteSeconds"] = elapsed_seconds(job_start, report_finished_at)
     else:
-        timings["totalSeconds"] = round(sum(timings.values()), 3)
+        timings["elapsedBeforeReportWriteSeconds"] = round(sum(timings.values()), 3)
     return timings
+
+
+def finalize_timings(directory, now):
+    job_start = read_marker(directory, "job-start")
+    report_start = read_marker(directory, "report-start")
+    report_end = read_marker(directory, "report-end")
+    upload_start = read_marker(directory, "upload-start")
+    return {
+        "reportStepSeconds": elapsed_seconds(report_start, report_end),
+        "uploadSeconds": elapsed_seconds(upload_start, now),
+        "jobTotalSeconds": elapsed_seconds(job_start, now),
+    }
 
 
 def classify(suite_outcome, rerun_outcome):
@@ -134,19 +168,29 @@ def format_summary(report):
         f"- Rerun of failed subset: {report['rerun']}",
         f"- Watchlist (3 runs): {report['watchlist']}",
         (
-            "- Phase timings (seconds): "
+            "- Phase timings before report write (seconds): "
             f"setup={timings['setupSeconds']:.2f}, "
             f"suite={timings['suiteSeconds']:.2f}, "
             f"collect={timings['collectSeconds']:.2f}, "
             f"rerun={timings['rerunSeconds']:.2f}, "
             f"watchlist={timings['watchlistSeconds']:.2f}, "
-            f"reporting={timings['reportingSeconds']:.2f}, "
-            f"total={timings['totalSeconds']:.2f}"
+            f"reporting_prepare={timings['reportingPrepareSeconds']:.2f}, "
+            f"elapsed_before_write={timings['elapsedBeforeReportWriteSeconds']:.2f}"
         ),
     ]
     if report["failedTests"]:
         lines.extend(["- Failed tests:", "", "```", *report["failedTests"], "```"])
     return "\n".join(lines) + "\n"
+
+
+def format_final_summary(timings):
+    return (
+        "\n## Python flake triage finalization\n\n"
+        "- Post-upload timings (seconds): "
+        f"report_step={timings['reportStepSeconds']:.2f}, "
+        f"upload={timings['uploadSeconds']:.2f}, "
+        f"job_total={timings['jobTotalSeconds']:.2f}\n"
+    )
 
 
 def main(argv=None):
@@ -157,12 +201,34 @@ def main(argv=None):
     parser.add_argument("--failed-tests", type=Path)
     parser.add_argument("--watchlist-results", type=Path)
     parser.add_argument("--timings-dir", type=Path)
+    parser.add_argument("--budget-phase", choices=sorted(PHASE_CAPS))
+    parser.add_argument("--job-start", type=Path)
+    parser.add_argument("--finalize", action="store_true")
     parser.add_argument("--sha", default="")
     parser.add_argument("--run-id", default="0")
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--github-output", type=Path)
     args = parser.parse_args(argv)
+    if args.budget_phase:
+        started = read_epoch_file(args.job_start)
+        elapsed = max(0.0, time.time() - started) if started is not None else 0.0
+        plan = plan_phase(args.budget_phase, elapsed)
+        if args.github_output is not None:
+            with args.github_output.open("a", encoding="utf-8") as output:
+                output.write(f"enabled={'true' if plan['enabled'] else 'false'}\n")
+                output.write(f"seconds={plan['seconds']}\n")
+        print(json.dumps(plan))
+        return 0
+    if args.finalize:
+        timings = finalize_timings(args.timings_dir, time.time())
+        if args.summary is not None:
+            with args.summary.open("a", encoding="utf-8") as output:
+                output.write(format_final_summary(timings))
+        print(json.dumps(timings))
+        return 0
+    if args.output is None:
+        parser.error("--output is required")
     report_started_at = time.time()
     suite_outcome = args.suite_outcome
     if suite_outcome == "failure" and args.timings_dir is not None:

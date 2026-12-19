@@ -89,33 +89,122 @@ def run_script(tmp_path, *, suite_outcome='success', rerun_outcome='skipped',
 def test_nightly_triage_budget_bounds_suite_and_always_publishes_report():
     job = load_jobs()['pytest-flake-triage']
     assert job['timeout-minutes'] >= 60
+    names = [step.get('name') for step in job['steps']]
     suite = named_step(job, 'Full Python suite')
     collect = named_step(job, 'Collect failed test ids')
     rerun = named_step(job, 'Rerun failed subset once')
     watchlist = named_step(job, 'Probe flaky watchlist')
     classify = named_step(job, 'Classify outcome and write flake report')
+    markers = named_step(job, 'Mark report end and upload start')
     upload = named_step(job, 'Upload flake report')
+    finalize = named_step(job, 'Finalize triage timing')
+    budget_steps = {
+        'suite': named_step(job, 'Plan suite budget'),
+        'collect': named_step(job, 'Plan collect budget'),
+        'rerun': named_step(job, 'Plan rerun budget'),
+        'watchlist': named_step(job, 'Plan watchlist budget'),
+    }
 
     assert suite['timeout-minutes'] < job['timeout-minutes']
-    bounded = sum(step['timeout-minutes'] for step in (suite, collect, rerun, watchlist))
-    assert bounded <= job['timeout-minutes'] - 5
-    assert 'timeout ' in suite['run'] and '39m' in suite['run']
+    for phase, step in budget_steps.items():
+        assert f'--budget-phase {phase}' in step['run']
+        assert '--job-start' in step['run']
+        assert '--github-output' in step['run']
+    assert 'timeout ' in suite['run']
+    assert 'steps.budget-suite.outputs.seconds' in suite['run']
     assert 'suite-start' in suite['run'] and 'suite-exit' in suite['run']
     assert '[ "$status" -eq 124 ]' in suite['run']
     assert '[ "$status" -eq 137 ]' in suite['run']
-    assert collect['if'] == "steps.suite.outcome == 'failure' && steps.suite.outputs.timed_out != 'true'"
-    assert rerun['if'] == "steps.suite.outcome == 'failure' && steps.suite.outputs.timed_out != 'true'"
+    assert 'steps.budget-collect.outputs.enabled' in collect['if']
+    assert "steps.suite.outcome == 'failure'" in collect['if']
+    assert "steps.suite.outputs.timed_out != 'true'" in collect['if']
+    assert 'steps.budget-collect.outputs.seconds' in collect['run']
     assert '--lf --last-failed-no-failures=none' in collect['run']
+    assert 'steps.budget-rerun.outputs.enabled' in rerun['if']
+    assert "steps.suite.outcome == 'failure'" in rerun['if']
+    assert "steps.suite.outputs.timed_out != 'true'" in rerun['if']
+    assert 'steps.budget-rerun.outputs.seconds' in rerun['run']
     assert '--lf --last-failed-no-failures=none' in rerun['run']
+    assert 'steps.budget-watchlist.outputs.enabled' in watchlist['if']
+    assert 'steps.budget-watchlist.outputs.seconds' in watchlist['run']
     assert classify['if'] == 'always()'
+    assert markers['if'] == 'always()'
+    assert 'report-end' in markers['run'] and 'upload-start' in markers['run']
     assert upload['if'] == 'always()'
     assert upload['with'] == {
         'name': 'flake-report',
         'path': 'flake-report.json',
     }
+    assert finalize['if'] == 'always()'
+    assert '--finalize' in finalize['run']
+    assert '--timings-dir' in finalize['run']
+    assert '--summary' in finalize['run']
+    assert names.index('Mark report end and upload start') < names.index('Upload flake report')
+    assert names.index('Upload flake report') < names.index('Finalize triage timing')
     assert 'scripts/nightly/flake_triage.py' in classify['run']
     assert '--timings-dir' in classify['run']
     assert '--output flake-report.json' in classify['run']
+    assert 'report-start' in classify['run']
+
+
+def test_budget_planner_reserves_report_headroom_for_slow_setup_and_failure_path():
+    triage = load_triage()
+    assert triage.JOB_TIMEOUT_SECONDS == 3600
+    assert triage.REPORT_RESERVE_SECONDS == 360
+    assert triage.plan_phase('suite', 120) == {'enabled': True, 'seconds': 2400}
+    assert triage.plan_phase('collect', 120) == {'enabled': True, 'seconds': 120}
+    assert triage.plan_phase('rerun', 120) == {'enabled': True, 'seconds': 480}
+    assert triage.plan_phase('watchlist', 120) == {'enabled': True, 'seconds': 240}
+
+    slow_elapsed = 900
+    suite = triage.plan_phase('suite', slow_elapsed)
+    assert suite == {'enabled': True, 'seconds': 2310}
+    slow_elapsed += suite['seconds'] + triage.PHASE_GRACE_SECONDS['suite']
+    assert slow_elapsed + triage.REPORT_RESERVE_SECONDS == triage.JOB_TIMEOUT_SECONDS
+    for phase in ('collect', 'rerun', 'watchlist'):
+        assert triage.plan_phase(phase, slow_elapsed) == {'enabled': False, 'seconds': 0}
+
+    failure_elapsed = 480
+    suite = triage.plan_phase('suite', failure_elapsed)
+    assert suite == {'enabled': True, 'seconds': 2400}
+    failure_elapsed += suite['seconds'] + triage.PHASE_GRACE_SECONDS['suite']
+    collect = triage.plan_phase('collect', failure_elapsed)
+    assert collect == {'enabled': True, 'seconds': 120}
+    failure_elapsed += collect['seconds'] + triage.PHASE_GRACE_SECONDS['collect']
+    rerun = triage.plan_phase('rerun', failure_elapsed)
+    assert rerun == {'enabled': True, 'seconds': 190}
+    failure_elapsed += rerun['seconds'] + triage.PHASE_GRACE_SECONDS['rerun']
+    assert triage.plan_phase('watchlist', failure_elapsed) == {'enabled': False, 'seconds': 0}
+    assert failure_elapsed + triage.REPORT_RESERVE_SECONDS == triage.JOB_TIMEOUT_SECONDS
+
+    assert triage.plan_phase('watchlist', 3600 - 360 - 10 - 59) == {'enabled': False, 'seconds': 0}
+    assert triage.plan_phase('watchlist', 3600 - 360 - 10 - 60) == {'enabled': True, 'seconds': 60}
+
+
+def test_budget_cli_reads_job_start_marker_and_writes_outputs(tmp_path):
+    marker = tmp_path / 'job-start'
+    marker.write_text(f'{time.time() - 1000}\n', encoding='utf-8')
+    github_output = tmp_path / 'github-output.txt'
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            '--budget-phase', 'suite',
+            '--job-start', str(marker),
+            '--github-output', str(github_output),
+        ],
+        cwd=ROOT,
+        env={**os.environ, 'PYTHONIOENCODING': 'utf-8'},
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    data = json.loads(result.stdout)
+    assert data['enabled'] is True
+    assert 2200 <= data['seconds'] <= 2240
+    assert github_output.read_text(encoding='utf-8') == f"enabled=true\nseconds={data['seconds']}\n"
 
 
 @pytest.mark.parametrize(('suite_outcome', 'rerun_outcome', 'classification', 'rerun'), [
@@ -159,12 +248,16 @@ def test_pass_path_report_keeps_existing_fields_and_records_phase_timings(tmp_pa
     assert timings['collectSeconds'] == 0.0
     assert timings['rerunSeconds'] == 0.0
     assert timings['watchlistSeconds'] == pytest.approx(5.0)
-    assert timings['reportingSeconds'] >= 0.0
-    assert timings['totalSeconds'] >= 95.0
+    assert timings['reportingPrepareSeconds'] >= 0.0
+    assert timings['elapsedBeforeReportWriteSeconds'] >= 95.0
+    assert 'reportingSeconds' not in timings
+    assert 'totalSeconds' not in timings
     assert 'Classification: **pass**' in summary
+    assert 'Phase timings before report write' in summary
     assert 'setup=10.00' in summary and 'suite=40.00' in summary
     assert 'collect=0.00' in summary and 'rerun=0.00' in summary
-    assert 'watchlist=5.00' in summary and 'reporting=' in summary and 'total=' in summary
+    assert 'watchlist=5.00' in summary
+    assert 'reporting_prepare=' in summary and 'elapsed_before_write=' in summary
     assert github_output.strip() == 'classification=pass'
 
 
@@ -295,4 +388,43 @@ def test_watchlist_absent_and_timeout_report_terminal_values(tmp_path):
     )
     assert data['watchlist'] == 'run1=pass run2=fail incomplete'
     assert data['timings']['watchlistSeconds'] >= 0.0
-    assert math.isfinite(data['timings']['totalSeconds'])
+    assert math.isfinite(data['timings']['elapsedBeforeReportWriteSeconds'])
+
+
+def test_finalize_timing_reads_post_upload_markers_and_appends_summary(tmp_path):
+    triage = load_triage()
+    timing = tmp_path / 'timing'
+    write_markers(timing, {
+        'job-start': 100,
+        'report-start': 460,
+        'report-end': 465,
+        'upload-start': 465,
+    })
+    assert triage.finalize_timings(timing, 485) == {
+        'reportStepSeconds': 5.0,
+        'uploadSeconds': 20.0,
+        'jobTotalSeconds': 385.0,
+    }
+    summary = tmp_path / 'summary.md'
+    summary.write_text('existing\n', encoding='utf-8')
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            '--finalize',
+            '--timings-dir', str(timing),
+            '--summary', str(summary),
+        ],
+        cwd=ROOT,
+        env={**os.environ, 'PYTHONIOENCODING': 'utf-8'},
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    text = summary.read_text(encoding='utf-8')
+    assert text.startswith('existing\n')
+    assert '## Python flake triage finalization' in text
+    assert 'report_step=5.00' in text
+    assert 'upload=' in text and 'job_total=' in text
