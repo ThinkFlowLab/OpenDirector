@@ -21,7 +21,7 @@ from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector_api import agent
 from opendirector_api.main import create_app
-from test_assistant_conversations import empty_skills, frames
+from test_assistant_conversations import _memory_directory, _memory_records, _memory_wait, empty_skills, frames
 
 pytestmark = pytest.mark.cpu
 
@@ -235,6 +235,71 @@ def test_task_segments_preserve_turn_references(configured_agent, monkeypatch, f
             assert run.earlier_references == expected_earlier
             if run.task_stage != 'executing':
                 assert 'Latest user refinement request for this decision:\nRefine the same plan' in run.messages[-1]['content']
+
+
+@pytest.mark.parametrize('mode', ['shadow', 'auto'])
+def test_project_memory_records_assistant_segments(configured_agent, monkeypatch, tmp_path, mode):
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', mode)
+
+    async def stream(runtimes, run):
+        emit = ask_stream if run.task_stage == 'planning' else note_stream
+        async for event in emit(runtimes, run):
+            yield event
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    with TestClient(create_app(configured_agent), headers=session_headers()) as client:
+        _, root = open_project(client, 'Answer and publication memory')
+        directory, _ = _memory_directory(tmp_path, root)
+        store = agent.MemoryStore(directory)
+        conv = ask_turn(client, root, 'Plan the storyboard')
+        cid = conv['conversationId']
+        task_id = conv['tasks'][0]['taskId']
+        decision, = conv['decisions']
+        assert _memory_wait(lambda: len(store.read_journal(cid)[0]) == 1)
+        answer = submit_answer(client, root, decision, 'duration', 'options', selectedOptionIds=['8s'])
+        resumed = frames(client.post(root + f"/assistant/continuations/{answer['continuationId']}"))[-1]
+        assert resumed['error'] is None
+        assert _memory_wait(lambda: len(store.read_journal(cid)[0]) == 2)
+        done = frames(client.post(root + f'/assistant/tasks/{task_id}/confirm-plan', json={'planRevision': 1}))[-1]
+        assert done['error'] is None
+        assert _memory_wait(lambda: len(store.read_journal(cid)[0]) == 3)
+        messages = client.get(root + '/assistant').json()['messages']
+        assert [m['role'] for m in messages] == ['user', 'assistant', 'assistant', 'assistant']
+        asset, = client.get(root).json()['assets']
+        _, continuation, execution = store.read_journal(cid)[0]
+        assert str(continuation.turnId) == answer['continuationId']
+        assert continuation.decisionIds == (decision['requestId'],)
+        assert str(execution.turnId) == messages[-1]['turnId']
+        assert execution.publishedAssets[0]['id'] == asset['id']
+        subjects = {r.subject for r in _memory_records(directory).records.values() if r.status == 'active'}
+        assert subjects == {f"decision.{decision['requestId']}", f"asset.{asset['id']}"}
+
+
+@pytest.mark.parametrize('mode', ['shadow', 'auto'])
+def test_project_memory_uses_the_task_selection(configured_agent, monkeypatch, tmp_path, mode):
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', mode)
+    reads = record_plan_references(monkeypatch)
+    with TestClient(create_app(configured_agent), headers=session_headers()) as client:
+        pid, root = open_project(client, 'Task reference memory')
+        directory, _ = _memory_directory(tmp_path, root)
+        store = agent.MemoryStore(directory)
+        a, b, c = (write_script(client, pid, root, name) for name in ('A', 'B', 'C'))
+        initial = ask_turn(client, root, 'Inspect', assets=[a])
+        cid = initial['conversationId']
+        assert _memory_wait(lambda: len(store.read_journal(cid)[0]) == 1)
+        ask_turn(client, root, 'Replace the selection', assets=[b, c])
+        task, = ask_turn(client, root, 'Keep those files')['tasks']
+        done = frames(client.post(root + f"/assistant/tasks/{task['taskId']}/confirm-plan", json={'planRevision': 3}))[-1]
+        assert done['error'] is None
+        assert _memory_wait(lambda: len(store.read_journal(cid)[0]) == 4)
+        entries = {entry.turnId: entry for entry in store.read_journal(cid)[0]}
+        for run, _ in reads[-2:]:
+            assert [ref['asset']['assetId'] for ref in entries[run.turn_id].refs] == [b, c]
+            content = run.messages[-1]['content']
+            assert ('<memory ' in content) == (mode == 'auto')
+            if mode == 'auto':
+                prefix = content.split('</memory>')[0]
+                assert '[references]' in prefix and b in prefix and c in prefix and a not in prefix
 
 
 def record_plan_references(monkeypatch, question_turn_id=None):

@@ -260,6 +260,7 @@ class MemoryRequest:
     config_fingerprint: str
     mode: str
     injected_version: str | None = None
+    references: tuple[dict, ...] = ()
 
 
 class Conversations:
@@ -475,14 +476,18 @@ class Conversations:
                          if item.get('role') == 'user' and item.get('id') == str(request.turn_id)),
                         None,
                     )
-                    if message is None:
-                        return None
                     reply_id = str(uuid5(request.turn_id, 'assistant'))
                     reply = next(
                         (item for item in messages
                          if item.get('role') == 'assistant' and item.get('id') == reply_id),
                         None,
                     )
+                    if message is None:
+                        if not reply or reply.get('segmentKind') not in ('continuation', 'execution') or (
+                            reply.get('turnId') != str(request.turn_id)
+                        ):
+                            return None
+                        message = {}
                     if reply is None:
                         reply = {'status': 'missing'}
                     snapshot = None
@@ -493,9 +498,6 @@ class Conversations:
                     )
                     published = reply.get('publishedAssets') or {}
                     assets = published.get('assets') if isinstance(published, dict) else None
-                    refs = tuple(
-                        dict(item) for item in (message.get('turnReferences') or []) if isinstance(item, dict)
-                    )
                     agent_memory.check_deadline(cancel, deadline)
                     return agent_memory.record_turn(
                         store,
@@ -509,7 +511,7 @@ class Conversations:
                         decisions=tuple(decisions),
                         snapshot=snapshot,
                         config_fingerprint=request.config_fingerprint,
-                        refs=refs,
+                        refs=request.references,
                         mode=request.mode,
                         injected_version=request.injected_version,
                         cancel=cancel,
@@ -1594,6 +1596,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         memory_mode_value = agent_memory.memory_mode()
         config_fingerprint_value: str | None = None
         memory_injected_version: str | None = None
+        references = tuple(message.get('turnReferences') or ())
 
         def record_failure(failure: Exception) -> None:
             nonlocal status, error
@@ -1710,6 +1713,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                      and item['id'] in task_turn_ids and item.get('turnReferences')),
                     {},
                 )
+                references = tuple(reference_message.get('turnReferences') or ())
                 earlier_messages = [item for item in history
                                     if item.get('role') == 'user' and item is not reference_message]
 
@@ -1734,7 +1738,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         agent_memory.prepare_memory_context,
                         memory_store,
                         memory_mode_value,
-                        references=tuple(message.get('turnReferences') or ()),
+                        references=references,
                         conversation_id=chain.conversation_id,
                         turn_id=turn_id,
                     )
@@ -1783,7 +1787,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 skills=plan['available'],
                 conversation_id=chain.conversation_id,
                 edited_documents=edited_documents,
-                turn_references=tuple(TurnReference.model_validate(ref) for ref in reference_message.get('turnReferences', [])),
+                turn_references=tuple(TurnReference.model_validate(ref) for ref in references),
                 earlier_references=tuple(TurnReference.model_validate(ref) for item in earlier_messages
                                          for ref in item.get('turnReferences', [])),
                 mode=mode,
@@ -1914,6 +1918,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                             config_fingerprint=config_fingerprint_value,
                             mode=memory_mode_value,
                             injected_version=memory_injected_version,
+                            references=references,
                         ))
             chain.last = saved
         return saved, error, status
