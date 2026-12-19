@@ -87,6 +87,19 @@ export function QuestionAnswerPanel({
   );
 
   useLayoutEffect(() => {
+    if (!selectedIds.length) return;
+    const selected = optionRefs.current[defaultHighlightIndex()];
+    const list = selected?.parentElement;
+    if (!selected || !list || list.scrollHeight <= list.clientHeight) return;
+
+    const row = selected.getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    if (row.top < bounds.top || row.bottom > bounds.bottom) {
+      list.scrollTop += row.top - bounds.top;
+    }
+  }, [requestId, safeIndex, currentQuestion?.id]);
+
+  useLayoutEffect(() => {
     const highlighted = defaultHighlightIndex();
     setHighlightedIndex(highlighted);
 

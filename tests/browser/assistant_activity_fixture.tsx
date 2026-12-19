@@ -44,9 +44,11 @@ function QuestionFixture() {
         questions: ["pace", "duration", "shots", "color"].map((id) => ({
           id, question: id, multiSelect: id === "shots",
           required: id === "color",
-          defaultOptionIds: id === "pace" || id === "shots" ? [id + "2"] : [],
+          defaultOptionIds: id === "pace" ? ["pace8"] : id === "shots" ? ["shots2"] : [],
           defaultText: id === "duration" ? "Match the soundtrack" : null,
-          options: [1, 2, 3].map((n) => ({ id: id + n, label: String(n), impact: id })),
+          options: (id === "pace" ? [1, 2, 3, 4, 5, 6, 7, 8] : [1, 2, 3]).map((n) => ({
+            id: id + n, label: String(n), impact: id,
+          })),
         })),
       }}
       activeIndex={index}

@@ -23,7 +23,6 @@ try {
     const { mountQuestions } = await import("/tests/browser/assistant_activity_fixture.tsx");
     mountQuestions(document.getElementById("activity-test"));
   });
-  await mountQuestions();
   const option = (id) => page.locator(`[data-question-option="${id}"]`);
   const focusedOption = () => page.evaluate(() => document.activeElement?.dataset.questionOption);
   const repeatKey = async (key) => {
@@ -34,8 +33,26 @@ try {
   const next = page.locator("[data-question-next-button]");
   const defaultText = page.getByText("Match the soundtrack", { exact: true });
   const submitted = page.locator("[data-question-submitted]");
-  assert.equal(await option("pace2").getAttribute("aria-checked"), "true");
-  assert.equal(await option("pace1").getAttribute("aria-checked"), "false");
+  const assertPaceDefault = async () => {
+    assert.equal(await option("pace1").getAttribute("aria-checked"), "false");
+    assert.equal(await option("pace8").getAttribute("aria-checked"), "true");
+    assert.ok(await option("pace8").evaluate((button) => {
+      const row = button.getBoundingClientRect();
+      const list = button.parentElement.getBoundingClientRect();
+      return row.top > list.top - 1 && row.bottom < list.bottom + 1;
+    }), "The checked default should be fully visible in the option list");
+  };
+  await page.evaluate(() => {
+    const input = document.createElement("input");
+    document.body.prepend(input);
+    input.focus();
+  });
+  await mountQuestions();
+  await assertPaceDefault();
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), "INPUT");
+  await page.reload();
+  await mountQuestions();
+  await assertPaceDefault();
   await next.click();
   await defaultText.waitFor();
   await next.click();
@@ -127,12 +144,11 @@ try {
   await page.keyboard.press("ArrowUp");
   assert.equal(await focusedOption(), "duration3");
   await previous.click();
-  assert.equal(await focusedOption(), "pace2");
-  assert.equal(await option("pace2").getAttribute("aria-checked"), "true");
+  assert.equal(await focusedOption(), "pace8");
+  await assertPaceDefault();
   await page.reload();
   await mountQuestions();
-  assert.equal(await option("pace2").getAttribute("aria-checked"), "true");
-  assert.equal(await option("pace1").getAttribute("aria-checked"), "false");
+  await assertPaceDefault();
   await next.click();
   await defaultText.waitFor();
   await page.keyboard.press("ArrowDown");
