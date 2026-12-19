@@ -15,6 +15,34 @@ from opendirector.agent import cli_transport, windows_media_guard
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
 
 ROOT = Path(__file__).resolve().parents[3]
+PROCESS_GUARD = '''import os
+import sys
+import time
+from opendirector.agent import windows_media_guard
+
+tool, state, real, count, release, ready = sys.argv[1:7]
+with open(ready, 'w', encoding='utf-8') as stream:
+    stream.write('ready')
+
+def runner(command, **kwargs):
+    with open(count, 'a', encoding='utf-8') as stream:
+        stream.write('call\\n')
+    deadline = time.monotonic() + 10
+    while not os.path.exists(release):
+        if time.monotonic() > deadline:
+            raise TimeoutError('release wait timed out')
+        time.sleep(0.01)
+    return 0xC0000142
+
+env = {
+    **os.environ,
+    'PATH': real + os.pathsep + os.environ.get('PATH', ''),
+    'OPENDIRECTOR_MEDIA_TOOL_STATE': state,
+    'OPENDIRECTOR_MEDIA_TOOL_SHIM': state + '-shim',
+}
+result = windows_media_guard.run_tool(tool, [], env=env, runner=runner)
+sys.exit(windows_media_guard.exit_status(result))
+'''
 LOADER_FAILURES = (
     0xC0000142,
     0xC0000135,
@@ -90,6 +118,10 @@ def test_windows_environment_installs_media_tool_launchers(tmp_path, monkeypatch
     cli_bin = work / '.opendirector-bin'
     cli_bin.mkdir(parents=True)
     (cli_bin / 'ffmpeg.cmd').write_text('old')
+    state_dir = cli_bin / '.media-state'
+    state_dir.mkdir()
+    (state_dir / 'ffmpeg.failed').write_text('C0000142')
+    (state_dir / 'ffmpeg.healthy').write_text('1')
     env = cli_transport.environment(work, 'socket')
     assert Path(env['PATH'].split(os.pathsep)[0]) == cli_bin
     assert (cli_bin / 'opendirector.cmd').is_file()
@@ -100,7 +132,8 @@ def test_windows_environment_installs_media_tool_launchers(tmp_path, monkeypatch
         assert (cli_bin, tool) in fake_launchers
         state = cli_bin / '.media-state'
         assert state.is_dir()
-        assert (state / f'{tool}.failed').parent == state
+        assert not (state / f'{tool}.failed').exists()
+        assert not (state / f'{tool}.healthy').exists()
     assert env[windows_media_guard.STATE_ENV] == str(cli_bin / '.media-state')
     assert env[windows_media_guard.SHIM_DIR_ENV] == str(cli_bin)
 
@@ -328,12 +361,46 @@ def test_normal_nonzero_exit_is_not_marked_and_corrected_retry_runs(tmp_path, ca
     failed = windows_media_guard.run_tool('ffmpeg', ['-i', 'bad.mp4'], env=env, runner=runner)
     assert failed == exit_code
     assert not (state / 'ffmpeg.failed').exists()
+    assert (state / 'ffmpeg.healthy').is_file()
     assert capsys.readouterr().err == ''
 
     corrected = windows_media_guard.run_tool('ffmpeg', ['-i', 'good.mp4'], env=env, runner=runner)
     assert corrected == 0
     assert len(calls) == 2
     assert not (state / 'ffmpeg.failed').exists()
+    assert (state / 'ffmpeg.healthy').is_file()
+
+
+def test_healthy_tool_later_loader_failure_blocks_retry(tmp_path, capsys):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(real)]),
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+    }
+    warm = windows_media_guard.run_tool('ffmpeg', ['-version'], env=env, runner=lambda command, **kwargs: 0)
+    assert warm == 0
+    assert (state / 'ffmpeg.healthy').is_file()
+    assert not (state / 'ffmpeg.failed').exists()
+    calls = []
+
+    def failing(command, **kwargs):
+        calls.append(command)
+        return 0xC0000139
+
+    failed = windows_media_guard.run_tool('ffmpeg', ['-version'], env=env, runner=failing)
+    assert windows_media_guard.status_code(failed) == 0xC0000139
+    assert (state / 'ffmpeg.failed').is_file()
+    assert not (state / 'ffmpeg.healthy').exists()
+    assert '0xC0000139' in capsys.readouterr().err
+
+    blocked = windows_media_guard.run_tool('ffmpeg', ['-version'], env=env, runner=failing)
+    assert windows_media_guard.status_code(blocked) == 0xC0000139
+    assert len(calls) == 1
+    assert 'not launched again' in capsys.readouterr().err
 
 
 def test_concurrent_calls_launch_failed_tool_once(tmp_path, capsys):
@@ -428,6 +495,68 @@ def test_concurrent_normal_calls_both_succeed(tmp_path):
     assert not list((state).glob('*.failed'))
 
 
+def test_warmed_concurrent_calls_overlap(tmp_path):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(real)]),
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+    }
+    warm = windows_media_guard.run_tool('ffmpeg', ['-version'], env=env, runner=lambda command, **kwargs: 0)
+    assert warm == 0
+    assert (state / 'ffmpeg.healthy').is_file()
+    barrier = threading.Barrier(2, timeout=2)
+    launched = []
+    lock = threading.Lock()
+    results = []
+    errors = []
+
+    def runner(command, **kwargs):
+        barrier.wait()
+        with lock:
+            launched.append(command)
+        return 0
+
+    def call():
+        try:
+            results.append(
+                windows_media_guard.run_tool('ffmpeg', ['-version'], env=env, runner=runner))
+        except BaseException as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=call) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    assert not errors
+    assert results == [0, 0]
+    assert len(launched) == 2
+    assert windows_media_guard._LOCKS == {}
+
+
+def test_locks_registry_releases_distinct_state_dirs(tmp_path):
+    shim = tmp_path / 'shim'
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    for index in range(6):
+        state = tmp_path / f'state-{index}'
+        env = {
+            'PATH': os.pathsep.join([str(shim), str(real)]),
+            windows_media_guard.STATE_ENV: str(state),
+            windows_media_guard.SHIM_DIR_ENV: str(shim),
+        }
+        code = 0xC0000142 if index % 2 else 0
+        result = windows_media_guard.run_tool(
+            'ffmpeg', ['-version'], env=env,
+            runner=lambda command, **kwargs: code)
+        assert result == code
+    assert windows_media_guard._LOCKS == {}
+
+
 def test_concurrent_tools_have_independent_locks(tmp_path):
     shim = tmp_path / 'shim'
     state = tmp_path / 'state'
@@ -492,11 +621,13 @@ def test_new_turn_environment_resets_failed_media_tool_state(
         'ffmpeg', ['-version'], env=first_env, runner=lambda command, **kwargs: 0xC0000142)
     assert windows_media_guard.status_code(failed) == 0xC0000142
     assert (work / '.opendirector-bin/.media-state/ffmpeg.failed').is_file()
+    (work / '.opendirector-bin/.media-state/ffprobe.healthy').write_text('1')
     capsys.readouterr()
 
     second_env = cli_transport.environment(work, 'socket-2')
     second_env['PATH'] = os.pathsep.join([str(work / '.opendirector-bin'), str(real)])
     assert not (work / '.opendirector-bin/.media-state/ffmpeg.failed').exists()
+    assert not (work / '.opendirector-bin/.media-state/ffprobe.healthy').exists()
     calls = []
     retried = windows_media_guard.run_tool(
         'ffmpeg', ['-version'], env=second_env,
@@ -583,6 +714,72 @@ def windows_python_exe(path, source):
     maker.clobber = True
     maker.force = True
     return Path(maker.make(script.name)[0])
+
+
+def test_concurrent_guard_processes_share_state_lock(tmp_path):
+    real = tmp_path / 'real'
+    state = tmp_path / 'state'
+    count = tmp_path / 'count.txt'
+    release = tmp_path / 'release'
+    fake_tool(real / 'ffmpeg.exe')
+    helper = tmp_path / 'guard_process.py'
+    helper.write_text(PROCESS_GUARD, encoding='utf-8')
+    env = {
+        **os.environ,
+        'PYTHONPATH': os.pathsep.join(filter(None, [
+            str(ROOT / 'packages/core/src'), os.environ.get('PYTHONPATH'),
+        ])),
+    }
+
+    def command(ready):
+        return [
+            sys.executable, str(helper), 'ffmpeg', str(state), str(real),
+            str(count), str(release), str(ready),
+        ]
+
+    first_ready = tmp_path / 'ready-first'
+    second_ready = tmp_path / 'ready-second'
+    first = subprocess.Popen(
+        command(first_ready), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    second = None
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if first_ready.exists() and count.exists() and count.read_text(encoding='utf-8').strip():
+                break
+            if first.poll() is not None:
+                break
+            time.sleep(0.01)
+        assert count.exists() and len(count.read_text(encoding='utf-8').splitlines()) == 1
+        second = subprocess.Popen(
+            command(second_ready), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not second_ready.exists():
+            assert second.poll() is None
+            time.sleep(0.01)
+        assert second_ready.exists()
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            assert len(count.read_text(encoding='utf-8').splitlines()) == 1
+            time.sleep(0.02)
+        assert second.poll() is None
+        release.write_text('go', encoding='utf-8')
+        first_out, first_err = first.communicate(timeout=10)
+        second_out, second_err = second.communicate(timeout=10)
+    finally:
+        try:
+            release.write_text('go', encoding='utf-8')
+        except OSError:
+            pass
+        for process in (first, second):
+            if process is not None and process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+    assert first.returncode != 0
+    assert second.returncode != 0
+    assert b'not launched again' in second_err
+    assert len(count.read_text(encoding='utf-8').splitlines()) == 1
+    assert (state / 'ffmpeg.failed').is_file()
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Windows generated launcher test')

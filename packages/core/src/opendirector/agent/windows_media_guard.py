@@ -49,6 +49,10 @@ def marker_path(state_dir, tool):
     return Path(state_dir) / f'{tool}.failed'
 
 
+def healthy_path(state_dir, tool):
+    return Path(state_dir) / f'{tool}.healthy'
+
+
 def blocked_status(state_dir, tool):
     if not state_dir:
         return None
@@ -61,6 +65,10 @@ def blocked_status(state_dir, tool):
         return 0xC0000142
 
 
+def healthy_marker(state_dir, tool):
+    return bool(state_dir) and healthy_path(state_dir, tool).is_file()
+
+
 def record_failure(state_dir, tool, code):
     if not state_dir:
         return
@@ -68,6 +76,18 @@ def record_failure(state_dir, tool, code):
         path = marker_path(state_dir, tool)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f'{status_code(code):08X}', encoding='utf-8')
+        healthy_path(state_dir, tool).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def record_healthy(state_dir, tool):
+    if not state_dir:
+        return
+    try:
+        path = healthy_path(state_dir, tool)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('1', encoding='utf-8')
     except OSError:
         pass
 
@@ -86,38 +106,52 @@ def _tool_lock(state_dir, tool):
         yield
         return
     lock_path = Path(state_dir) / f'{tool}.lock'
+    key = _path_key(lock_path)
     with _LOCKS_GUARD:
-        thread_lock = _LOCKS.setdefault(_path_key(lock_path), threading.Lock())
-    with thread_lock:
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(lock_path, 'a+b') as handle:
-            handle.seek(0, os.SEEK_END)
-            if handle.tell() == 0:
-                handle.write(b'\0')
-                handle.flush()
-            if os.name == 'nt':
-                import msvcrt
-                while True:
-                    handle.seek(0)
+        entry = _LOCKS.get(key)
+        if entry is None:
+            entry = [threading.Lock(), 0]
+            _LOCKS[key] = entry
+        entry[1] += 1
+        thread_lock = entry[0]
+    try:
+        with thread_lock:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(lock_path, 'a+b') as handle:
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b'\0')
+                    handle.flush()
+                if os.name == 'nt':
+                    import msvcrt
+                    while True:
+                        handle.seek(0)
+                        try:
+                            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                            break
+                        except OSError as error:
+                            if error.errno not in (11, 13, 35, 36) and getattr(error, 'winerror', None) != 33:
+                                raise
+                            time.sleep(0.05)
                     try:
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                        break
-                    except OSError as error:
-                        if error.errno not in (11, 13, 35, 36) and getattr(error, 'winerror', None) != 33:
-                            raise
-                        time.sleep(0.05)
-                try:
-                    yield
-                finally:
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-                try:
-                    yield
-                finally:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                        yield
+                    finally:
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                    try:
+                        yield
+                    finally:
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        with _LOCKS_GUARD:
+            entry = _LOCKS.get(key)
+            if entry is not None:
+                entry[1] -= 1
+                if entry[1] == 0:
+                    del _LOCKS[key]
 
 
 def _pathextensions(pathext):
@@ -149,32 +183,45 @@ def find_executable(tool, path, shim_dir=None, pathext=None):
     return None
 
 
+def _launch(tool, arguments, env, state_dir, shim_dir, runner, record_success):
+    executable = find_executable(tool, env.get('PATH', ''), shim_dir, env.get('PATHEXT'))
+    if executable is None:
+        print(f'{tool} (.exe or .com) was not found on PATH.', file=sys.stderr, flush=True)
+        return 9009
+    try:
+        code = runner([str(executable), *arguments], env=env)
+    except OSError as error:
+        code = getattr(error, 'winerror', None) or error.errno or 1
+        record_failure(state_dir, tool, code)
+        print(f'{tool} failed to start: {error}', file=sys.stderr, flush=True)
+        return status_code(code)
+    if initialization_failure(code):
+        record_failure(state_dir, tool, code)
+        print(failure_message(tool, code), file=sys.stderr, flush=True)
+    elif record_success:
+        record_healthy(state_dir, tool)
+    return code
+
+
 def run_tool(tool, arguments, env=None, state_dir=None, shim_dir=None, runner=subprocess.call):
     if tool not in TOOLS:
         raise ValueError(f'Unsupported media tool: {tool}')
     env = os.environ if env is None else env
     state_dir = env.get(STATE_ENV) if state_dir is None else state_dir
     shim_dir = env.get(SHIM_DIR_ENV) if shim_dir is None else shim_dir
+    failed = blocked_status(state_dir, tool)
+    if failed is not None:
+        print(failure_message(tool, failed, blocked=True), file=sys.stderr, flush=True)
+        return failed
+    if healthy_marker(state_dir, tool):
+        return _launch(tool, arguments, env, state_dir, shim_dir, runner, record_success=False)
     with _tool_lock(state_dir, tool):
         failed = blocked_status(state_dir, tool)
         if failed is not None:
             print(failure_message(tool, failed, blocked=True), file=sys.stderr, flush=True)
             return failed
-        executable = find_executable(tool, env.get('PATH', ''), shim_dir, env.get('PATHEXT'))
-        if executable is None:
-            print(f'{tool} (.exe or .com) was not found on PATH.', file=sys.stderr, flush=True)
-            return 9009
-        try:
-            code = runner([str(executable), *arguments], env=env)
-        except OSError as error:
-            code = getattr(error, 'winerror', None) or error.errno or 1
-            record_failure(state_dir, tool, code)
-            print(f'{tool} failed to start: {error}', file=sys.stderr, flush=True)
-            return status_code(code)
-        if initialization_failure(code):
-            record_failure(state_dir, tool, code)
-            print(failure_message(tool, code), file=sys.stderr, flush=True)
-        return code
+        healthy = healthy_marker(state_dir, tool)
+        return _launch(tool, arguments, env, state_dir, shim_dir, runner, record_success=not healthy)
 
 
 def make_launcher(directory, tool):
