@@ -22,6 +22,8 @@ type KindState = {
   serviceUrl: string;
   models: string[];
   selected: string[];
+  autoSelected: string[];
+  modelOptions: Record<string, ModelOptions>;
   discovered: string[];
   error: string;
   fetched: boolean;
@@ -30,8 +32,18 @@ type KindState = {
 export type ConnectionKindDraft = {
   enabled: boolean;
   protocol?: Protocol;
+  protocolChosen?: boolean;
   models?: string[];
   selected?: string[];
+  modelOptions?: Record<string, ModelOptions>;
+};
+export type ConnectionSaveAttempt = {
+  url: string;
+  receipt: ConnectionSaveReceipt;
+};
+export type ConnectionFormState = {
+  receipts: ConnectionSaveAttempt[];
+  pending: Partial<Record<ConnectionKind, string>>;
 };
 export type ConnectionDraft = {
   url?: string;
@@ -139,19 +151,22 @@ function initialKindStates(
   const state = {} as Record<ConnectionKind, KindState>;
   for (const { id } of MODEL_KINDS) {
     const value = draft?.[id];
-    const match = value?.protocol ? undefined : supportedMatch(id, models, url);
+    const protocolChosen = Boolean(value?.protocolChosen && value.protocol);
+    const match = protocolChosen ? undefined : supportedMatch(id, models, url);
+    const protocol = protocolChosen
+      ? value!.protocol!
+      : match?.protocol ?? value?.protocol ?? PROTOCOL_OPTIONS[id][0][0];
     state[id] = {
       enabled: value?.enabled ?? (!draft && id === "agent"),
-      protocol:
-        value?.protocol ??
-        match?.protocol ??
-        PROTOCOL_OPTIONS[id][0][0],
-      protocolChosen: Boolean(value?.protocol),
-      serviceUrl: value?.protocol
-        ? (protocolServiceUrl(id, value.protocol, url) ?? url)
+      protocol,
+      protocolChosen,
+      serviceUrl: protocolChosen
+        ? (protocolServiceUrl(id, protocol, url) ?? url)
         : (match?.url ?? url),
       models: value?.models ?? [],
       selected: value?.selected ?? [],
+      autoSelected: [],
+      modelOptions: value?.modelOptions ?? {},
       discovered: value?.models ?? [],
       error: "",
       fetched: Boolean(value?.models?.length),
@@ -167,12 +182,16 @@ export function ModelConnectionForm({
   onSaved,
   initial,
   initialKinds,
+  initialState,
+  onStateChange,
 }: {
   catalog: BackendModels;
   onClose: () => void;
   onSaved?: (receipt: ConnectionSaveReceipt) => void;
   initial?: ConnectionDraft;
   initialKinds?: Partial<Record<ConnectionKind, ConnectionKindDraft>>;
+  initialState?: ConnectionFormState;
+  onStateChange?: (state: ConnectionFormState) => void;
 }) {
   const t = useT();
   const fieldId = useId();
@@ -190,13 +209,28 @@ export function ModelConnectionForm({
   const [discoveryError, setDiscoveryError] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [receipts, setReceipts] = useState<
-    { url: string; receipt: ConnectionSaveReceipt }[]
-  >([]);
+  const [receipts, setReceipts] = useState<ConnectionSaveAttempt[]>(
+    initialState?.receipts ?? [],
+  );
+  const [pending, setPending] = useState<Partial<Record<ConnectionKind, string>>>(
+    initialState?.pending ?? {},
+  );
   const discoverySeq = useRef<Partial<Record<ConnectionKind, number>>>({});
   const receipt = mergeReceipts(receipts);
   const enabled = (Object.keys(kinds) as ConnectionKind[]).filter((kind) => kinds[kind].enabled);
-  const retrying = new Set(receipt?.rejected.map((item) => item.kind) ?? []);
+  const retrying = new Set<ConnectionKind>([
+    ...(receipt?.rejected.map((item) => item.kind) ?? []),
+    ...(Object.keys(pending) as ConnectionKind[]),
+  ]);
+  const pendingRejected = (Object.keys(pending) as ConnectionKind[])
+    .map((kind) => ({ kind, code: pending[kind]! }))
+    .sort((left, right) =>
+      MODEL_KINDS.findIndex((spec) => spec.id === left.kind)
+      - MODEL_KINDS.findIndex((spec) => spec.id === right.kind));
+  const rejected = [
+    ...(receipt?.rejected ?? []).filter((item) => !(item.kind in pending)),
+    ...pendingRejected,
+  ];
   const selectedCount = enabled
     .filter((kind) => !retrying.size || retrying.has(kind))
     .reduce((total, kind) => total + kinds[kind].selected.length, 0);
@@ -210,8 +244,8 @@ export function ModelConnectionForm({
       const next = {} as Record<ConnectionKind, KindState>;
       for (const kind of Object.keys(current) as ConnectionKind[])
         next[kind] = {
-          ...current[kind], models: [], selected: [], discovered: [], error: "",
-          fetched: false, selectionInitialized: false,
+          ...current[kind], models: [], selected: [], autoSelected: [], discovered: [],
+          error: "", fetched: false, selectionInitialized: false,
         };
       return next;
     });
@@ -277,17 +311,24 @@ export function ModelConnectionForm({
             ? result.models
             : [...new Set([...declared, ...result.models])];
           const discovered = result.error ? [] : [...new Set(result.models)];
-          const kept = result.error
+          const previousAuto = new Set(state.autoSelected);
+          const explicit = result.error
             ? []
-            : state.selected.filter((id) => models.includes(id));
-          const selected =
-            !state.selectionInitialized && !kept.length
-              ? discovered
-              : kept;
+            : state.selected.filter(
+                (id) => !previousAuto.has(id) && models.includes(id),
+              );
+          const keptAuto = result.error
+            ? []
+            : state.autoSelected.filter((id) => discovered.includes(id));
+          const initialAuto =
+            !result.error && !state.selectionInitialized ? discovered : [];
+          const autoSelected = [...new Set([...keptAuto, ...initialAuto])];
+          const selected = [...new Set([...explicit, ...autoSelected])];
           next[result.kind] = {
             ...state,
             models,
             selected,
+            autoSelected,
             discovered,
             error: result.error?.code ?? "",
             fetched: !result.error,
@@ -319,12 +360,21 @@ export function ModelConnectionForm({
       if (!kinds[kind].selected.length) continue;
       if (retrying.size && !retrying.has(kind)) continue;
       const modelIds = kinds[kind].selected;
-      const modelOptions: Record<string, ModelOptions> | undefined =
-        kind === "agent"
-          ? Object.fromEntries(
-              modelIds.map((id) => [id, { inputModalities: ["text", "image"] }]),
-            )
-          : undefined;
+      const configured = kinds[kind].modelOptions;
+      let modelOptions: Record<string, ModelOptions> | undefined;
+      if (kind === "agent") {
+        modelOptions = Object.fromEntries(
+          modelIds.map((id) => [
+            id,
+            configured[id] ?? { inputModalities: ["text", "image"] },
+          ]),
+        );
+      } else {
+        const selectedOptions = Object.fromEntries(
+          modelIds.filter((id) => configured[id]).map((id) => [id, configured[id]]),
+        );
+        if (Object.keys(selectedOptions).length) modelOptions = selectedOptions;
+      }
       const target = kinds[kind].serviceUrl || url;
       groups.set(target, [...(groups.get(target) ?? []), {
         kind,
@@ -340,7 +390,7 @@ export function ModelConnectionForm({
     setBusy(true);
     setError("");
     const sent = new Set<string>([...groups.values()].flat().map((entry) => entry.kind));
-    const saved: { url: string; receipt: ConnectionSaveReceipt }[] = receipts
+    const saved: ConnectionSaveAttempt[] = receipts
       .filter((item) => !groups.has(item.url))
       .map((item) => ({
         url: item.url,
@@ -352,6 +402,7 @@ export function ModelConnectionForm({
         },
       }))
       .filter((item) => item.receipt.saved.length > 0 || item.receipt.rejected.length > 0);
+    const nextPending: Partial<Record<ConnectionKind, string>> = { ...pending };
     let failure = "";
     try {
       for (const [target, entries] of groups) {
@@ -368,23 +419,27 @@ export function ModelConnectionForm({
             entries,
           });
           saved.push({ url: target, receipt: result });
+          for (const entry of entries) delete nextPending[entry.kind];
         } catch (problem) {
           failure = failure || errorMessage(problem);
-          if (previous) {
-            saved.push({ url: target, receipt: previous });
-          } else if (problem instanceof ApiError && problem.code === "connection_entries_rejected") {
-            saved.push({ url: target, receipt: {
-              providerId: "",
-              saved: [],
-              rejected: entries.map((entry) => ({ kind: entry.kind, code: problem.code })),
-              kinds: [],
-            } });
-          }
+          if (previous) saved.push({ url: target, receipt: previous });
+          const code = problem instanceof ApiError
+            && problem.code === "connection_entries_rejected"
+            ? problem.code
+            : "request_failed";
+          for (const entry of entries) nextPending[entry.kind] = code;
         }
       }
       setReceipts(saved);
+      setPending(nextPending);
+      onStateChange?.({ receipts: saved, pending: nextPending });
       const combined = mergeReceipts(saved);
-      if (!failure && combined && !combined.rejected.length) onSaved?.(combined);
+      if (
+        !failure
+        && combined
+        && !combined.rejected.length
+        && Object.keys(nextPending).length === 0
+      ) onSaved?.(combined);
     } finally {
       setBusy(false);
     }
@@ -533,6 +588,8 @@ export function ModelConnectionForm({
                               serviceUrl,
                               models: [],
                               selected: [],
+                              autoSelected: [],
+                              modelOptions: {},
                               discovered: [],
                               fetched: false,
                               error: "",
@@ -584,6 +641,7 @@ export function ModelConnectionForm({
                                 selected: event.currentTarget.checked
                                   ? [...state.selected, id]
                                   : state.selected.filter((item) => item !== id),
+                                autoSelected: state.autoSelected.filter((item) => item !== id),
                               })} />
                             {id}
                           </label>
@@ -602,16 +660,16 @@ export function ModelConnectionForm({
           })}
         </fieldset>
         {discoveryError && <p className="cw-model-feedback" role="alert">{discoveryError}</p>}
-        {receipt && (
+        {(receipt || rejected.length > 0) && (
           <div className="cw-connection-receipt" role="status">
-            {receipt.saved.length > 0 && (
+            {receipt && receipt.saved.length > 0 && (
               <p>{t("models.connection.savedKinds", {
                 count: new Set(receipt.saved.map((item) => item.kind)).size,
               })}</p>
             )}
-            {receipt.rejected.length > 0 && (
+            {rejected.length > 0 && (
               <ul>
-                {receipt.rejected.map((item) => (
+                {rejected.map((item) => (
                   <li key={item.kind}>{t("models.connection.rejected", {
                     kind: t(MODEL_KINDS.find((spec) => spec.id === item.kind)?.labelKey ?? "models.category.agent"),
                     reason: t(REJECT_REASONS[item.code] ?? "models.connection.rejectReason.generic"),
@@ -637,7 +695,7 @@ export function ModelConnectionForm({
         </button>
         <button type="submit" className="cw-settings-button cw-settings-button-primary"
           disabled={locked || selectedCount === 0}>
-          {receipt?.rejected.length ? t("models.connection.retryFailed") : t("models.connection.save")}
+          {rejected.length ? t("models.connection.retryFailed") : t("models.connection.save")}
         </button>
         {error && <p className="cw-model-feedback" role="alert">{error}</p>}
       </footer>

@@ -9,12 +9,14 @@ import type {
 } from "./rules.ts";
 import {
   availabilityBatches,
+  availabilityErrorSummary,
   availabilityModelKey,
   availabilityMatchesModel,
   currentAvailabilityForCatalog,
   failedAvailability,
   nextAvailabilityDelay,
   receiveAvailability,
+  updateAvailabilityErrors,
   type ModelAvailability,
 } from "./availability.ts";
 import type { AvailabilityCatalog } from "../contracts/generated.ts";
@@ -216,7 +218,10 @@ export function useBackendModels() {
   const latestQuery = useRef(new Map<string, number>());
   const alive = useRef(true);
   const [availabilityRevision, setAvailabilityRevision] = useState(0);
-  const [availabilityError, setAvailabilityError] = useState("");
+  const [availabilityErrors, setAvailabilityErrors] = useState<
+    Readonly<Record<string, string>>
+  >({});
+  const availabilityError = availabilityErrorSummary(availabilityErrors);
   const [checkingIds, setCheckingIds] = useState<ReadonlySet<string>>(
     new Set(),
   );
@@ -293,7 +298,12 @@ export function useBackendModels() {
         const received = new Map(
           result.models.map((item) => [item.configId, item]),
         );
-        setAvailabilityError("");
+        const clearedIds = [...initial.keys()].filter(
+          (id) => latestQuery.current.get(id) === serial,
+        );
+        setAvailabilityErrors((current) =>
+          updateAvailabilityErrors(current, clearedIds, null),
+        );
         const identityChanged = modelsRef.current.some((model) => {
           const expected = initial.get(model.id);
           const observation = received.get(model.id);
@@ -345,7 +355,12 @@ export function useBackendModels() {
               : model,
           ),
         );
-        setAvailabilityError(errorMessage(failure));
+        const failedIds = [...initial.keys()].filter(
+          (id) => latestQuery.current.get(id) === serial,
+        );
+        setAvailabilityErrors((current) =>
+          updateAvailabilityErrors(current, failedIds, errorMessage(failure)),
+        );
       } finally {
         if (alive.current)
           setCheckingIds(
@@ -482,6 +497,7 @@ export function useBackendModels() {
     updateSettings,
     availabilityRevision,
     availabilityError,
+    availabilityErrors,
     checkingIds,
     refreshAvailability,
   };

@@ -330,6 +330,35 @@ def test_discover_models_without_model_id_and_preserve_key(api, monkeypatch):
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("protocol", ["omitted", None])
+def test_connection_routes_accept_omitted_and_null_protocol(api, monkeypatch, protocol):
+    client, _ = api
+
+    async def models(config):
+        return [{"id": "model-a"}]
+
+    monkeypatch.setattr('opendirector.application.providers.model_catalog.read_service_models', models)
+    extra = {} if protocol == "omitted" else {"protocol": None}
+    discover = client.post('/api/model-configs/discover', json=payload(modelId='', **extra))
+    assert discover.status_code == 200, discover.text
+    assert discover.json() == {'models': ['model-a']}
+    discover_many = client.post('/api/model-configs/discover-many', json={
+        "url": "https://models.example/v1", "apiKey": "test-secret",
+        "kinds": [{"kind": "agent", **extra}],
+    })
+    assert discover_many.status_code == 200, discover_many.text
+    assert discover_many.json()["results"][0]["protocol"] == "openai"
+    batch = client.post('/api/model-configs/batch', json=payload(modelIds=['model-a'], **extra))
+    assert batch.status_code == 200, batch.text
+    assert batch.json()[0]["protocol"] == "openai"
+    connection = client.post('/api/model-configs/connections', json={
+        "url": "https://models.example/v1", "apiKey": "test-secret",
+        "entries": [{"kind": "agent", "modelIds": ["chat-a"], **extra}],
+    })
+    assert connection.status_code == 200, connection.text
+    assert connection.json()["rejected"] == []
+
+
 def test_read_service_models_protocol():
     import asyncio
     import httpx

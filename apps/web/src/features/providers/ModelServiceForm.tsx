@@ -44,6 +44,7 @@ import { firstRunModelKind, type FirstRunCapability } from "./firstRunModels";
 import { PROTOCOL_OPTIONS } from "../canvas/modelProtocols";
 import {
   ModelConnectionForm,
+  type ConnectionFormState,
   type ConnectionKindDraft,
 } from "../canvas/ModelConnectionForm";
 
@@ -140,6 +141,8 @@ export function ModelServiceForm({
   const [storageLoading, setStorageLoading] = useState(Boolean(connection?.id));
   const [storageOpen, setStorageOpen] = useState(false);
   const [multi, setMulti] = useState(false);
+  const [protocolChosen, setProtocolChosen] = useState(false);
+  const [connectionResume, setConnectionResume] = useState<ConnectionFormState>();
   const locked = busy || discovering || testing;
   useLayoutEffect(() => {
     if (!capability) return;
@@ -299,6 +302,7 @@ export function ModelServiceForm({
   const chooseProvider = (id: string) => {
     const preset = PROVIDER_PRESETS.find((item) => item.id === id);
     setPresetId(id);
+    setProtocolChosen(true);
     setConnection(undefined);
     const presetModels = [...(preset?.modelsByKind?.[kind] ?? [])];
     setSelectedModels(presetModels);
@@ -327,6 +331,7 @@ export function ModelServiceForm({
   };
   const reuseConnection = (model: ModelConfig) => {
     setConnection(model);
+    setProtocolChosen(true);
     resetConnection({
       kind,
       url: model.url,
@@ -381,8 +386,12 @@ export function ModelServiceForm({
       [kind]: {
         enabled: true,
         protocol: value.protocol ?? PROTOCOL_OPTIONS[kind][0][0],
+        protocolChosen,
         models: modelIds.length ? modelIds : selectedModels,
         selected: selectedModels,
+        modelOptions: Object.fromEntries(
+          selectedModels.map((id) => [id, optionsFor(id)]),
+        ),
       },
     };
     return (
@@ -398,8 +407,11 @@ export function ModelServiceForm({
             value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
         }}
         initialKinds={draft}
+        initialState={connectionResume}
+        onStateChange={setConnectionResume}
         onClose={() => setMulti(false)}
         onSaved={(receipt) => {
+          setConnectionResume(undefined);
           const saved = receipt.saved.filter((model) => model.kind === kind);
           if (onSaved) onSaved(saved);
           else onClose();

@@ -213,7 +213,7 @@ export function ModelSettings({
                           checking={catalog.checkingIds.has(member.id)}
                           error={
                             member.availability?.reasonCode === "query_failed"
-                              ? catalog.availabilityError || undefined
+                              ? catalog.availabilityErrors[member.id] || undefined
                               : undefined
                           }
                           onRefresh={() =>

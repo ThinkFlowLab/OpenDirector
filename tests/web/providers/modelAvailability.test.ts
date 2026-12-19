@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   availabilityBatches,
   availabilityBlocker,
+  availabilityErrorSummary,
   availabilityInputLimit,
   availabilityDelay,
   availabilityMatchesModel,
@@ -11,6 +12,7 @@ import {
   failedAvailability,
   nextAvailabilityExpiry,
   receiveAvailability,
+  updateAvailabilityErrors,
   type AvailabilityClock,
 } from "../../../apps/web/src/backend/availability.ts";
 import type {
@@ -426,4 +428,30 @@ test("availability refreshes split saved ids into endpoint-sized batches", () =>
   assert.deepEqual(batches.flat(), ids);
   assert.deepEqual(availabilityBatches([]), []);
   assert.deepEqual(availabilityBatches(["a", "b"], 1), [["a"], ["b"]]);
+});
+
+test("per-model availability errors do not depend on batch completion order", () => {
+  const successFirst = updateAvailabilityErrors(
+    updateAvailabilityErrors({}, ["a", "b"], "service unavailable"),
+    ["a"],
+    null,
+  );
+  const failureLast = updateAvailabilityErrors(
+    updateAvailabilityErrors({}, ["a"], null),
+    ["b"],
+    "service unavailable",
+  );
+  assert.deepEqual(successFirst, { b: "service unavailable" });
+  assert.deepEqual(failureLast, successFirst);
+  assert.equal(availabilityErrorSummary(successFirst), "service unavailable");
+  const mixed = updateAvailabilityErrors(
+    updateAvailabilityErrors({}, ["b"], "second diagnostic"),
+    ["a"],
+    "first diagnostic",
+  );
+  assert.equal(
+    availabilityErrorSummary(mixed),
+    "first diagnostic second diagnostic",
+  );
+  assert.equal(availabilityErrorSummary(updateAvailabilityErrors(mixed, ["a", "b"], null)), "");
 });

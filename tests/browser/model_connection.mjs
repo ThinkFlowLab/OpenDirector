@@ -30,6 +30,8 @@ const connectionUrl = `http://127.0.0.1:12345/v1/${suffix}`;
 const ttsUrl = `http://127.0.0.1:12345/tts/${suffix}`;
 const higgsfieldUrl = "https://api.higgsfield.ai";
 const minimaxUrl = "https://api.minimax.cn/v1";
+const optionUrl = `http://127.0.0.1:12345/options/${suffix}`;
+const optionChatModel = `connection-chat-options-${suffix}`;
 const rejectedSpeechModel = `speech-unknown-${suffix}`;
 const before = await (await fetch(base + "/api/model-configs", { headers })).json();
 const beforeIds = new Set(before.map((item) => item.id));
@@ -44,6 +46,7 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   let discoveryCalls = 0;
+  let imageDiscoveryOverride = null;
   await page.route("**/api/model-configs/discover-many", async (route) => {
     discoveryCalls += 1;
     const { kinds, url } = route.request().postDataJSON();
@@ -61,14 +64,14 @@ try {
                 ? chatModels
                 : kind === "audio"
                   ? url === minimaxUrl ? [rejectedSpeechModel] : [ttsModel]
-                  : [imageModel] }),
+                  : imageDiscoveryOverride ?? [imageModel] }),
       },
     });
   });
 
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?setup=models`);
   const dialog = page.locator("dialog");
-  async function openConnectionForm(url, { connectionType, key } = {}) {
+  async function openConnectionForm(url, { connectionType, key, multi: openMulti = true } = {}) {
     const service = dialog.getByRole("form", { name: "Add service" });
     const add = dialog.getByRole("button", { name: "Add service", exact: true });
     const row = dialog.locator(".cw-model-setup-row").filter({ hasText: "Text model" });
@@ -86,6 +89,7 @@ try {
     } else {
       await form.getByRole("checkbox", { name: "No key required" }).check();
     }
+    if (!openMulti) return form;
     await form.getByRole("button", { name: "Configure other modalities too", exact: true }).click();
     const multi = dialog.getByRole("form", { name: "Add a connection" });
     if (connectionType)
@@ -123,6 +127,7 @@ try {
     "OpenAI-compatible API (including gpt-image and vLLM-Omni Z-Image-Turbo)",
     "Volcengine Ark / Agent Plan",
     "vLLM-Omni segmentation API (SAM 3)",
+    "Local image (ComfyUI)",
   ]);
   const videoLabels = await protocolLabels("Video generation");
   assert.equal(new Set(videoLabels).size, videoLabels.length, "video protocol labels are distinct");
@@ -134,6 +139,7 @@ try {
     "Volcengine Speech / Agent Plan",
     "vLLM-Omni music generation (MiniMax Music 3, YuE2)",
     "vLLM-Omni transcription API (SheetSage2)",
+    "vLLM-Omni speech recognition API",
   ]);
   await form.getByRole("checkbox", { name: "Audio generation", exact: true }).uncheck();
   const videoRegion = form.getByRole("region", { name: "Video generation" });
@@ -171,6 +177,14 @@ try {
     );
   }
   createdIds.push(...added.map((item) => item.id));
+
+  await form.getByRole("button", { name: "Back to the service form", exact: true }).click();
+  await dialog.getByRole("form", { name: "Add service" }).waitFor();
+  await dialog.getByRole("form", { name: "Add service" })
+    .getByRole("button", { name: "Configure other modalities too", exact: true }).click();
+  await form.getByText("Saved 2 modalities", { exact: true }).waitFor();
+  await form.getByText("Video generation was not saved", { exact: false }).waitFor();
+  await form.getByRole("checkbox", { name: "Video generation", exact: true }).check();
 
   await videoRegion.getByRole("combobox", { name: "Protocol" })
     .selectOption({ label: "MiniMax official video V2" });
@@ -225,7 +239,39 @@ try {
     "comfyui",
     "an address with no match returns the modality to its default protocol",
   );
+  const manualProtocol = presetForm.getByRole("region", { name: "Video generation" })
+    .getByRole("combobox", { name: "Protocol" });
+  await manualProtocol.selectOption({ label: "Higgsfield Open API" });
+  await presetForm.getByLabel("Service URL (Base URL)").fill("http://127.0.0.1:19877/v1");
+  assert.equal(
+    await manualProtocol.inputValue(),
+    "higgsfield_open",
+    "an explicitly chosen protocol survives an address edit",
+  );
   await backToServiceList(presetUrl);
+
+  imageDiscoveryOverride = ["MiniMax-H3-Image"];
+  const refreshForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
+  await refreshForm.getByRole("checkbox", { name: "Image generation", exact: true }).check();
+  await refreshForm.getByRole("checkbox", { name: "MiniMax-H3-Image", exact: true }).waitFor();
+  const firstImage = refreshForm.getByRole("checkbox", { name: "MiniMax-H3-Image", exact: true });
+  const explicitImage = refreshForm.getByRole("checkbox", { name: "MiniMax-H3-Image-Highspeed", exact: true });
+  assert.equal(await firstImage.isChecked(), true, "a newly discovered preset model is auto-selected");
+  await explicitImage.check();
+  imageDiscoveryOverride = [imageModel];
+  await refreshForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await refreshForm.getByRole("checkbox", { name: imageModel, exact: true }).waitFor();
+  assert.equal(await firstImage.isChecked(), false,
+    "a refresh drops a model that was only auto-selected");
+  assert.match(
+    await refreshForm.locator('.cw-connection-model-row[data-model-id="MiniMax-H3-Image"]').innerText(),
+    /Unverified/,
+    "a dropped auto-selected model stays listed as unverified",
+  );
+  assert.equal(await explicitImage.isChecked(), true,
+    "a refresh keeps an explicitly selected model that is no longer returned");
+  await backToServiceList(minimaxUrl);
+  imageDiscoveryOverride = null;
 
   const videoV2Url = "https://api.minimax.cn/v2";
   const splitForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
@@ -289,8 +335,8 @@ try {
     const { url } = route.request().postDataJSON();
     return url === videoV2Url
       ? route.fulfill({
-        status: 400,
-        json: { detail: "no models saved", code: "connection_entries_rejected" },
+        status: 503,
+        json: { detail: "service unavailable" },
       })
       : route.continue();
   });
@@ -304,7 +350,7 @@ try {
   );
   const failedRetry = page.waitForResponse(
     (response) => response.url().endsWith("/api/model-configs/connections")
-      && response.request().method() === "POST" && response.status() === 400,
+      && response.request().method() === "POST" && response.status() === 503,
   );
   await retryForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
   const failedRetryBody = (await failedRetryRequest).postDataJSON();
@@ -514,6 +560,42 @@ try {
   assert.ok(ttsRow.inputRules.voiceLibrary, "a self-hosted vLLM TTS model exposes the voice library");
   createdIds.push(ttsRow.id);
 
+  const optionDiscover = "**/api/model-configs/discover";
+  await page.route(optionDiscover, (route) => route.fulfill({
+    json: { models: [optionChatModel] },
+  }));
+  const optionService = await openConnectionForm(optionUrl, { multi: false });
+  await optionService.getByRole("button", { name: "Fetch models", exact: true }).click();
+  const optionModel = optionService.getByRole("checkbox", { name: optionChatModel, exact: true });
+  await optionModel.waitFor();
+  assert.equal(await optionModel.isChecked(), true, "a newly discovered model is selected");
+  await optionService.locator(".cw-model-option")
+    .filter({ hasText: optionChatModel }).locator(".cw-model-row-toggle").click();
+  await optionService.getByRole("checkbox", { name: "Image understanding", exact: true }).uncheck();
+  await optionService.getByRole("button", { name: "Configure other modalities too", exact: true }).click();
+  const optionMulti = dialog.getByRole("form", { name: "Add a connection" });
+  const optionSaveRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  await optionMulti.getByRole("button", { name: "Save connection", exact: true }).click();
+  const optionBody = (await optionSaveRequest).postDataJSON();
+  assert.deepEqual(
+    optionBody.entries.find((entry) => entry.kind === "agent")
+      .modelOptions[optionChatModel].inputModalities,
+    ["text"],
+    "per-model options configured before opening the connection form survive the save payload",
+  );
+  await optionMulti.waitFor({ state: "hidden" });
+  await page.unroute(optionDiscover);
+  const optionRow = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .find((item) => item.modelId === optionChatModel);
+  assert.ok(optionRow, "the configured model saved through the connection form");
+  assert.deepEqual(optionRow.inputModalities, ["text"],
+    "the text-only model persists its modalities after the connection save");
+  createdIds.push(optionRow.id);
+
   assert.deepEqual(errors, []);
 
   await dialog.getByRole("button", { name: "Overview", exact: true }).click();
@@ -557,7 +639,7 @@ try {
 } finally {
   await browser.close();
   for (const id of createdIds) await fetch(base + "/api/model-configs/" + id, { method: "DELETE", headers });
-  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, "https://api.minimax.cn/v2"];
+  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, "https://api.minimax.cn/v2", optionUrl];
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const after = await (await fetch(base + "/api/model-configs", { headers })).json();
     const ours = after.filter((row) => urls.includes(row.url) && !beforeIds.has(row.id));

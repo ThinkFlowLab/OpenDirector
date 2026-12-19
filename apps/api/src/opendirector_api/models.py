@@ -96,7 +96,7 @@ MODEL_KIND = Literal["agent", "image", "video", "audio", "vision"]
 
 class ConnectionDiscoveryKind(Model):
     kind: MODEL_KIND
-    protocol: "Protocol" = None
+    protocol: Protocol | None = None
 
 
 class ConnectionDiscoveryRequest(Model):
@@ -110,7 +110,7 @@ class ConnectionDiscoveryRequest(Model):
 
 class ConnectionEntry(Model):
     kind: MODEL_KIND
-    protocol: "Protocol" = None
+    protocol: Protocol | None = None
     modelIds: list[str] = Field(min_length=1, max_length=200)
     modelOptions: dict[str, ModelOptions] = Field(default_factory=dict, max_length=200)
 
