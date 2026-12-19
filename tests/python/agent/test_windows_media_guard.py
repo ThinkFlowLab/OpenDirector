@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -12,12 +13,34 @@ from opendirector.agent import cli_transport, windows_media_guard
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
 
 ROOT = Path(__file__).resolve().parents[3]
+LOADER_FAILURES = (
+    0xC0000142,
+    0xC0000135,
+    0xC000007B,
+    0xC0000139,
+    0xC0000138,
+    0xC000012F,
+)
 
 
 def fake_tool(path, code=0):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('')
     return path
+
+
+@pytest.fixture
+def fake_launchers(monkeypatch):
+    created = []
+
+    def make(directory, tool):
+        path = Path(directory) / f'{tool}.exe'
+        path.write_bytes(b'launcher')
+        created.append((Path(directory), tool))
+        return path
+
+    monkeypatch.setattr(windows_media_guard, 'make_launcher', make)
+    return created
 
 
 def subprocess_env(tmp_path, real_bin, **updates):
@@ -43,6 +66,9 @@ def subprocess_env(tmp_path, real_bin, **updates):
     (3221225794, True),
     (0xC0000135, True),
     (0xC000007B, True),
+    (0xC0000139, True),
+    (0xC0000138, True),
+    (0xC000012F, True),
     (0, False),
     (1, False),
     (2, False),
@@ -56,20 +82,20 @@ def test_initialization_status_classification(code, expected):
         assert '0x' + f'{code & 0xFFFFFFFF:08X}' in windows_media_guard.failure_message('ffmpeg', code)
 
 
-def test_windows_environment_installs_media_tool_wrappers(tmp_path, monkeypatch):
+def test_windows_environment_installs_media_tool_launchers(tmp_path, monkeypatch, fake_launchers):
     monkeypatch.setattr(cli_transport, '_windows', lambda: True)
     work = tmp_path / 'work'
-    work.mkdir()
-    env = cli_transport.environment(work, 'socket')
     cli_bin = work / '.opendirector-bin'
+    cli_bin.mkdir(parents=True)
+    (cli_bin / 'ffmpeg.cmd').write_text('old')
+    env = cli_transport.environment(work, 'socket')
     assert Path(env['PATH'].split(os.pathsep)[0]) == cli_bin
     assert (cli_bin / 'opendirector.cmd').is_file()
+    assert 'opendirector.cli %*' in (cli_bin / 'opendirector.cmd').read_text(encoding='utf-8')
     for tool in windows_media_guard.TOOLS:
-        wrapper = cli_bin / f'{tool}.cmd'
-        assert wrapper.is_file()
-        text = wrapper.read_text(encoding='utf-8')
-        assert f'opendirector.agent.windows_media_guard {tool} %*' in text
-        assert sys.executable in text
+        assert (cli_bin / f'{tool}.exe').is_file()
+        assert not (cli_bin / f'{tool}.cmd').exists()
+        assert (cli_bin, tool) in fake_launchers
         state = cli_bin / '.media-state'
         assert state.is_dir()
         assert (state / f'{tool}.failed').parent == state
@@ -77,7 +103,52 @@ def test_windows_environment_installs_media_tool_wrappers(tmp_path, monkeypatch)
     assert env[windows_media_guard.SHIM_DIR_ENV] == str(cli_bin)
 
 
-def test_initialization_failure_blocks_same_turn_launch_of_only_that_tool(tmp_path, capsys):
+def test_make_launcher_uses_distlib_entry_point(tmp_path, monkeypatch):
+    recorded = {}
+
+    class Maker:
+        def __init__(self, source_dir, target_dir):
+            self.source_dir = source_dir
+            self.target_dir = target_dir
+
+        def make(self, specification, options=None):
+            recorded['source_dir'] = self.source_dir
+            recorded['specification'] = specification
+            recorded['options'] = options
+            recorded['settings'] = (self.force, self.clobber, getattr(self, 'executable', None), self.variants)
+            path = Path(self.target_dir) / 'ffmpeg.exe'
+            path.write_bytes(b'launcher')
+            return [str(path)]
+
+    scripts = types.ModuleType('distlib.scripts')
+    scripts.ScriptMaker = Maker
+    package = types.ModuleType('distlib')
+    package.scripts = scripts
+    monkeypatch.setitem(sys.modules, 'distlib', package)
+    monkeypatch.setitem(sys.modules, 'distlib.scripts', scripts)
+
+    path = windows_media_guard.make_launcher(tmp_path, 'ffmpeg')
+    assert path == tmp_path / 'ffmpeg.exe'
+    assert recorded['source_dir'] == str(Path(windows_media_guard.__file__).parent)
+    assert recorded['specification'] == 'ffmpeg=opendirector.agent.windows_media_guard:main_ffmpeg'
+    assert recorded['options'] == {'interpreter_args': ['-B', '-X', 'utf8']}
+    assert recorded['settings'] == (True, True, None, {''})
+
+
+def test_tool_entrypoints_forward_to_guard(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        windows_media_guard, 'run_tool',
+        lambda tool, arguments: calls.append((tool, arguments)) or -1073741502)
+    monkeypatch.setattr(sys, 'argv', ['ffmpeg.exe', '-i', 'R&D.mp4'])
+    assert windows_media_guard.main_ffmpeg() == -1073741502
+    monkeypatch.setattr(sys, 'argv', ['ffprobe.exe', '-version'])
+    assert windows_media_guard.main_ffprobe() == -1073741502
+    assert calls == [('ffmpeg', ['-i', 'R&D.mp4']), ('ffprobe', ['-version'])]
+
+
+@pytest.mark.parametrize('loader_code', LOADER_FAILURES)
+def test_initialization_failure_blocks_same_turn_launch_of_only_that_tool(tmp_path, capsys, loader_code):
     shim = tmp_path / 'shim'
     state = tmp_path / 'state'
     real = tmp_path / 'real'
@@ -92,17 +163,17 @@ def test_initialization_failure_blocks_same_turn_launch_of_only_that_tool(tmp_pa
 
     def runner(command, **kwargs):
         calls.append(command)
-        return -1073741502 if Path(command[0]).name == 'ffmpeg.exe' else 0
+        return loader_code if Path(command[0]).name == 'ffmpeg.exe' else 0
 
     first = windows_media_guard.run_tool('ffmpeg', ['-version'], env=env, runner=runner)
-    assert first == -1073741502
+    assert first == loader_code
     assert calls == [[str(real / 'ffmpeg.exe'), '-version']]
     assert (state / 'ffmpeg.failed').is_file()
     diagnostic = capsys.readouterr().err
-    assert 'ffmpeg' in diagnostic and '0xC0000142' in diagnostic
+    assert 'ffmpeg' in diagnostic and f'0x{loader_code:08X}' in diagnostic
 
     second = windows_media_guard.run_tool('ffmpeg', ['-i', 'missing.mp4'], env=env, runner=runner)
-    assert windows_media_guard.status_code(second) == 0xC0000142
+    assert windows_media_guard.status_code(second) == loader_code
     assert calls == [[str(real / 'ffmpeg.exe'), '-version']]
     diagnostic = capsys.readouterr().err
     assert 'not launched again' in diagnostic and 'blocked for this turn' in diagnostic
@@ -111,6 +182,91 @@ def test_initialization_failure_blocks_same_turn_launch_of_only_that_tool(tmp_pa
     assert probe == 0
     assert calls[-1] == [str(real / 'ffprobe.exe'), '-version']
     assert not (state / 'ffprobe.failed').exists()
+
+
+def test_shim_exe_is_skipped_and_real_exe_resolved(tmp_path):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    real = tmp_path / 'real'
+    fake_tool(shim / 'ffmpeg.exe')
+    fake_tool(real / 'ffmpeg.exe')
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(real)]),
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+    }
+    calls = []
+    result = windows_media_guard.run_tool(
+        'ffmpeg', ['-version'], env=env,
+        runner=lambda command, **kwargs: calls.append(command) or 0)
+    assert result == 0
+    assert calls == [[str(real / 'ffmpeg.exe'), '-version']]
+
+
+@pytest.mark.parametrize('extension', ['.cmd', '.bat', '.com'])
+def test_non_exe_earlier_path_entry_is_resolved(tmp_path, extension):
+    shim = tmp_path / 'shim'
+    state = tmp_path / 'state'
+    earlier = tmp_path / 'earlier'
+    later = tmp_path / 'later'
+    fake_tool(shim / 'ffmpeg.exe')
+    fake_tool(later / 'ffmpeg.exe')
+    launcher = fake_tool(earlier / f'ffmpeg{extension}')
+    env = {
+        'PATH': os.pathsep.join([str(shim), str(earlier), str(later)]),
+        'PATHEXT': '.COM;.EXE;.BAT;.CMD',
+        windows_media_guard.STATE_ENV: str(state),
+        windows_media_guard.SHIM_DIR_ENV: str(shim),
+    }
+    calls = []
+    result = windows_media_guard.run_tool(
+        'ffmpeg', ['-version'], env=env,
+        runner=lambda command, **kwargs: calls.append(command) or 0)
+    assert result == 0
+    assert calls == [[str(launcher), '-version']]
+
+
+def test_pathext_order_within_one_directory(tmp_path):
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    fake_tool(real / 'ffmpeg.cmd')
+    env = {
+        'PATH': os.pathsep.join([str(real)]),
+        'PATHEXT': '.CMD;.EXE',
+        windows_media_guard.STATE_ENV: str(tmp_path / 'state'),
+    }
+    calls = []
+    windows_media_guard.run_tool(
+        'ffmpeg', [], env=env,
+        runner=lambda command, **kwargs: calls.append(command) or 0)
+    assert calls == [[str(real / 'ffmpeg.cmd')]]
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX script fixture')
+def test_non_exe_earlier_path_launcher_runs_on_posix(tmp_path):
+    shim = tmp_path / 'shim'
+    earlier = tmp_path / 'earlier'
+    later = tmp_path / 'later'
+    fake_tool(shim / 'ffmpeg.exe')
+    fake_tool(later / 'ffmpeg.exe')
+    launcher = earlier / 'ffmpeg.cmd'
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    launcher.write_text(
+        f'#!{sys.executable}\n'
+        'import json, sys\n'
+        'print(json.dumps(sys.argv[1:], ensure_ascii=False))\n',
+        encoding='utf-8',
+    )
+    launcher.chmod(0o755)
+    _, state, env = subprocess_env(tmp_path, earlier)
+    env['PATH'] = os.pathsep.join([str(shim), str(earlier), str(later)])
+    result = subprocess.run(
+        [sys.executable, '-m', 'opendirector.agent.windows_media_guard', 'ffmpeg', '-i', 'R&D.mp4'],
+        capture_output=True, env=env, cwd=tmp_path, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout.decode('utf-8')) == ['-i', 'R&D.mp4']
+    assert not (state / 'ffmpeg.failed').exists()
 
 
 @pytest.mark.parametrize('exit_code', [1, 255])
@@ -142,7 +298,8 @@ def test_normal_nonzero_exit_is_not_marked_and_corrected_retry_runs(tmp_path, ca
     assert not (state / 'ffmpeg.failed').exists()
 
 
-def test_new_turn_environment_resets_failed_media_tool_state(tmp_path, monkeypatch, capsys):
+def test_new_turn_environment_resets_failed_media_tool_state(
+        tmp_path, monkeypatch, capsys, fake_launchers):
     monkeypatch.setattr(cli_transport, '_windows', lambda: True)
     work = tmp_path / 'work'
     work.mkdir()
@@ -193,6 +350,7 @@ def test_startup_oserror_marks_tool_and_blocks_retry(tmp_path, capsys):
     assert 'not launched again' in capsys.readouterr().err
 
 
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX executable fixture')
 def test_complex_arguments_stdio_and_exit_code_pass_through(tmp_path):
     shim = tmp_path / 'shim'
     real = tmp_path / 'real'
@@ -235,16 +393,125 @@ def test_complex_arguments_stdio_and_exit_code_pass_through(tmp_path):
     assert not (state / 'ffmpeg.failed').exists()
 
 
-@pytest.mark.skipif(os.name != 'nt', reason='Windows cmd wrapper test')
-def test_windows_cmd_wrapper_runs_guard_and_reports_missing_real_tool(tmp_path):
+def windows_python_exe(path, source):
+    from distlib.scripts import ScriptMaker
+
+    script = path.with_suffix('.py')
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text('#!python\n' + source, encoding='utf-8', newline='\n')
+    maker = ScriptMaker(str(script.parent), str(script.parent))
+    maker.executable = sys.executable
+    maker.clobber = True
+    maker.force = True
+    return Path(maker.make(script.name)[0])
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows generated launcher test')
+def test_windows_generated_launcher_passes_arguments_stdio_exit_and_blocks(tmp_path):
     work = tmp_path / 'work'
     work.mkdir()
-    env = cli_transport.environment(work, 'socket')
-    env['PATH'] = str(work / '.opendirector-bin')
-    wrapper = work / '.opendirector-bin' / 'ffmpeg.cmd'
-    result = subprocess.run(
-        [os.environ['COMSPEC'], '/d', '/c', str(wrapper), '-version'],
-        cwd=work, env=env, capture_output=True, timeout=20,
+    real = tmp_path / 'real'
+    real.mkdir()
+    count = tmp_path / 'count.txt'
+    env = cli_transport.environment(work, 'socket-1')
+    source = (
+        'import json, os, sys\n'
+        'with open(os.environ["FAKE_COUNT"], "a", encoding="utf-8") as stream:\n'
+        '    stream.write("call\\n")\n'
+        'data = sys.stdin.buffer.read()\n'
+        'out = json.dumps({"argv": sys.argv[1:], "stdin": data.decode("utf-8")}, ensure_ascii=False)\n'
+        'sys.stdout.buffer.write(out.encode("utf-8"))\n'
+        'sys.stderr.buffer.write("媒体错误".encode("utf-8"))\n'
+        'sys.exit(int(os.environ.get("FAKE_EXIT", "0")))\n'
     )
-    assert result.returncode == 9009
-    assert b'ffmpeg.exe was not found on PATH.' in result.stderr
+    windows_python_exe(real / 'ffmpeg.exe', source)
+    shim_dir = work / '.opendirector-bin'
+    env['PATH'] = os.pathsep.join([str(shim_dir), str(real), env.get('PATH', '')])
+    env['FAKE_COUNT'] = str(count)
+    env['FAKE_EXIT'] = '7'
+    arguments = [
+        '-filter_complex', '[0:a]pan=stereo|c0=c0|c1=c1',
+        'C:\\clips\\R&D\\100%\\input file "quoted".mp4',
+        '场景𠮷.mp4',
+    ]
+    command = ['ffmpeg.exe', *arguments]
+    stdin = '猫 stdin\n'.encode('utf-8')
+
+    first = subprocess.run(
+        command, input=stdin, capture_output=True, env=env, cwd=work, timeout=20,
+    )
+    assert first.returncode == 7
+    assert first.stderr == '媒体错误'.encode('utf-8')
+    assert json.loads(first.stdout.decode('utf-8')) == {'argv': arguments, 'stdin': '猫 stdin\n'}
+    assert len(count.read_text(encoding='utf-8').splitlines()) == 1
+
+    env['FAKE_EXIT'] = '0'
+    retried = subprocess.run(
+        command, input=stdin, capture_output=True, env=env, cwd=work, timeout=20,
+    )
+    assert retried.returncode == 0
+    assert json.loads(retried.stdout.decode('utf-8')) == {'argv': arguments, 'stdin': '猫 stdin\n'}
+    assert len(count.read_text(encoding='utf-8').splitlines()) == 2
+
+    env['FAKE_EXIT'] = '-1073741502'
+    failed = subprocess.run(
+        command, input=stdin, capture_output=True, env=env, cwd=work, timeout=20,
+    )
+    assert windows_media_guard.status_code(failed.returncode) == 0xC0000142
+    assert b'0xC0000142' in failed.stderr
+    assert len(count.read_text(encoding='utf-8').splitlines()) == 3
+
+    blocked = subprocess.run(
+        command, input=stdin, capture_output=True, env=env, cwd=work, timeout=20,
+    )
+    assert windows_media_guard.status_code(blocked.returncode) == 0xC0000142
+    assert b'not launched again' in blocked.stderr
+    assert len(count.read_text(encoding='utf-8').splitlines()) == 3
+
+    next_env = cli_transport.environment(work, 'socket-2')
+    next_env['PATH'] = os.pathsep.join([str(shim_dir), str(real), next_env.get('PATH', '')])
+    next_env['FAKE_COUNT'] = str(count)
+    next_env['FAKE_EXIT'] = '0'
+    reset = subprocess.run(
+        command, input=stdin, capture_output=True, env=next_env, cwd=work, timeout=20,
+    )
+    assert reset.returncode == 0
+    assert len(count.read_text(encoding='utf-8').splitlines()) == 4
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows PowerShell launcher test')
+def test_windows_generated_launcher_preserves_powershell_arguments(tmp_path):
+    from opendirector.agent.windows_powershell import system_powershell
+
+    work = tmp_path / 'work'
+    work.mkdir()
+    real = tmp_path / 'real'
+    real.mkdir()
+    args_file = tmp_path / 'args.json'
+    env = cli_transport.environment(work, 'socket')
+    source = (
+        'import json, os, sys\n'
+        'with open(os.environ["FAKE_ARGS_FILE"], "w", encoding="utf-8") as stream:\n'
+        '    json.dump(sys.argv[1:], stream, ensure_ascii=False)\n'
+        'sys.exit(0)\n'
+    )
+    windows_python_exe(real / 'ffmpeg.exe', source)
+    shim_dir = work / '.opendirector-bin'
+    env['PATH'] = os.pathsep.join([str(shim_dir), str(real), env.get('PATH', '')])
+    env['FAKE_ARGS_FILE'] = str(args_file)
+    wrapper = shim_dir / 'ffmpeg.exe'
+    arguments = [
+        '-filter_complex', '[0:a]pan=stereo|c0=c0|c1=c1',
+        "C:\\clips\\R&D\\100%\\input file 'quoted'.mp4",
+    ]
+
+    def quote(value):
+        return "'" + value.replace("'", "''") + "'"
+
+    command = '& ' + quote(str(wrapper)) + ' ' + ' '.join(quote(value) for value in arguments)
+    result = subprocess.run(
+        [str(system_powershell()), '-NoProfile', '-NonInteractive', '-Command', command],
+        cwd=work, env=env, capture_output=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr.decode(errors='replace')
+    assert json.loads(args_file.read_text(encoding='utf-8')) == arguments

@@ -5,7 +5,15 @@ import sys
 
 
 TOOLS = ('ffmpeg', 'ffprobe')
-INITIALIZATION_FAILURES = frozenset((0xC0000142, 0xC0000135, 0xC000007B))
+DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD'
+INITIALIZATION_FAILURES = frozenset((
+    0xC0000142,
+    0xC0000135,
+    0xC000007B,
+    0xC0000139,
+    0xC0000138,
+    0xC000012F,
+))
 STATE_ENV = 'OPENDIRECTOR_MEDIA_TOOL_STATE'
 SHIM_DIR_ENV = 'OPENDIRECTOR_MEDIA_TOOL_SHIM'
 
@@ -60,18 +68,35 @@ def record_failure(state_dir, tool, code):
         pass
 
 
-def find_executable(tool, path, shim_dir=None):
-    shim = os.path.normcase(os.path.abspath(str(shim_dir))) if shim_dir else None
+def _path_key(value):
+    return os.path.normcase(os.path.abspath(str(value)))
+
+
+def _pathextensions(pathext):
+    if pathext is None:
+        pathext = DEFAULT_PATHEXT
+    return tuple(dict.fromkeys(
+        ext.strip().lower() for ext in pathext.split(';') if ext.strip())) or (
+            '.com', '.exe', '.bat', '.cmd')
+
+
+def find_executable(tool, path, shim_dir=None, pathext=None):
+    shim = _path_key(shim_dir) if shim_dir else None
+    extensions = _pathextensions(pathext)
     for entry in path.split(os.pathsep):
         if len(entry) >= 2 and entry[0] == entry[-1] == '"':
             entry = entry[1:-1]
         if not entry:
             continue
-        if shim is not None and os.path.normcase(os.path.abspath(entry)) == shim:
+        directory = Path(entry)
+        if shim is not None and _path_key(directory) == shim:
             continue
-        candidate = Path(entry) / f'{tool}.exe'
-        if candidate.is_file():
-            return candidate
+        if directory.name.lower() == '.opendirector-bin':
+            continue
+        for extension in extensions:
+            candidate = directory / f'{tool}{extension}'
+            if candidate.is_file():
+                return candidate
     return None
 
 
@@ -85,9 +110,9 @@ def run_tool(tool, arguments, env=None, state_dir=None, shim_dir=None, runner=su
     if failed is not None:
         print(failure_message(tool, failed, blocked=True), file=sys.stderr, flush=True)
         return failed
-    executable = find_executable(tool, env.get('PATH', ''), shim_dir)
+    executable = find_executable(tool, env.get('PATH', ''), shim_dir, env.get('PATHEXT'))
     if executable is None:
-        print(f'{tool}.exe was not found on PATH.', file=sys.stderr, flush=True)
+        print(f'{tool} was not found on PATH.', file=sys.stderr, flush=True)
         return 9009
     try:
         code = runner([str(executable), *arguments], env=env)
@@ -100,6 +125,32 @@ def run_tool(tool, arguments, env=None, state_dir=None, shim_dir=None, runner=su
         record_failure(state_dir, tool, code)
         print(failure_message(tool, code), file=sys.stderr, flush=True)
     return code
+
+
+def make_launcher(directory, tool):
+    from distlib.scripts import ScriptMaker
+
+    maker = ScriptMaker(str(Path(__file__).parent), str(directory))
+    maker.force = True
+    maker.clobber = True
+    maker.variants = {''}
+    path, = maker.make(
+        f'{tool}=opendirector.agent.windows_media_guard:main_{tool}',
+        {'interpreter_args': ['-B', '-X', 'utf8']},
+    )
+    return Path(path)
+
+
+def _entry(tool):
+    return exit_status(run_tool(tool, sys.argv[1:]))
+
+
+def main_ffmpeg():
+    return _entry('ffmpeg')
+
+
+def main_ffprobe():
+    return _entry('ffprobe')
 
 
 def main(argv=None):

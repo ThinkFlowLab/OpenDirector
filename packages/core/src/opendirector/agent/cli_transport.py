@@ -29,8 +29,8 @@ def environment(work, socket, bridge_env=None):
         state_dir.mkdir(exist_ok=True)
         for tool in windows_media_guard.TOOLS:
             (state_dir / f'{tool}.failed').unlink(missing_ok=True)
-            (cli_bin / f'{tool}.cmd').write_text(
-                f'@"{sys.executable}" -B -X utf8 -m opendirector.agent.windows_media_guard {tool} %*\n')
+            (cli_bin / f'{tool}.cmd').unlink(missing_ok=True)
+            windows_media_guard.make_launcher(cli_bin, tool)
         env[windows_media_guard.STATE_ENV] = str(state_dir)
         env[windows_media_guard.SHIM_DIR_ENV] = str(cli_bin)
     else:
