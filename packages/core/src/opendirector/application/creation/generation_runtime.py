@@ -226,14 +226,15 @@ class GenerationRuntime(ABC):
             stage = 'save'
             await save()
             stage = 'submit'
-            # Remote video polling follows the provider task until it reaches a
-            # terminal state; submission above and download below stay bounded.
             if timer is not None and _remote_video(task):
                 timer.reschedule(None)
                 unbounded_poll = True
 
         async def result_ready(suffix, url):
-            nonlocal stage
+            nonlocal stage, unbounded_poll
+            if timer is not None and unbounded_poll:
+                timer.reschedule(asyncio.get_running_loop().time() + _execution_timeout(task))
+                unbounded_poll = False
             stage = 'save'
             if task.get('klingDraftOutput'):
                 await save()
@@ -292,8 +293,6 @@ class GenerationRuntime(ABC):
                     await slots.aclose()
                     if asset is None and (isinstance(data, PendingDownload) or cached):
                         stage = 'download'
-                        # Only replenish download time when polling disabled the
-                        # shared deadline; other tasks keep their remaining budget.
                         if unbounded_poll:
                             timer.reschedule(asyncio.get_running_loop().time() + _execution_timeout(task))
                         async with scheduler.download_slot():

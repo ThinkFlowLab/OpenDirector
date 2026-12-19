@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from uuid import uuid4
 
 import pytest
@@ -11,6 +12,7 @@ from test_tool_tasks import mp4
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.infrastructure.generation_results import GenerationResults
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GenerationProviders
 
@@ -643,5 +645,63 @@ def test_self_hosted_poll_and_download_share_original_total_deadline(context, mo
             assert scaled_timeout * .8 < elapsed < scaled_timeout * 1.3
             assert not store.snapshot(project['id']).assets
         finally:
+            await manager.close()
+    asyncio.run(run())
+
+
+def test_remote_video_stalled_result_handoff_stays_bounded(context, monkeypatch):
+    store, session, project, configs, _ = context
+    remote = configs.save('video', HAPPYWAN_URL, 'happywan-prime', 'fixture-key', protocol='happywan_video')
+    scaled_timeout = .2
+    monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout',
+                        lambda task: scaled_timeout)
+    entered, release = threading.Event(), threading.Event()
+    stalled = []
+    original_locator = GenerationResults.locator
+
+    def stalled_locator(self, suffix, url):
+        if not stalled:
+            stalled.append(True)
+            entered.set()
+            release.wait(5)
+            return None
+        return original_locator(self, suffix, url)
+
+    monkeypatch.setattr(GenerationResults, 'locator', stalled_locator)
+
+    class Provider:
+        submissions = 0
+
+        def validate(self, *args):
+            pass
+
+        async def generate(self, config, task, submitted, result_ready=None):
+            self.submissions += 1
+            await submitted('remote-handoff')
+            await result_ready('mp4', 'https://download.test/result.mp4')
+            raise AssertionError('stalled handoff did not time out')
+
+        async def resume_result(self, config, suffix, url):
+            raise AssertionError('download must not start after a stalled handoff')
+
+    async def run():
+        provider = Provider()
+        manager = CreationGeneration(store, configs, provider)
+        try:
+            task, pinned, private = prepared(manager, (store, project['id'], session), remote,
+                parameters={'videoMode': 'first_frame', 'durationSeconds': 2})
+            started = asyncio.get_running_loop().time()
+            await asyncio.wait_for(manager._run(task, pinned, private), 1)
+            elapsed = asyncio.get_running_loop().time() - started
+            receipt = tasks(manager, project['id'])[0]
+            assert entered.is_set()
+            assert receipt['status'] == 'interrupted' and receipt['externalTaskId'] == 'remote-handoff'
+            assert receipt['recovery'] == 'remote' and receipt['resumeAllowed'] is True
+            assert provider.submissions == 1
+            snapshot = store.snapshot(project['id'])
+            assert not snapshot.assets and not snapshot.results
+            assert scaled_timeout * .8 < elapsed < scaled_timeout * 3
+        finally:
+            release.set()
             await manager.close()
     asyncio.run(run())
