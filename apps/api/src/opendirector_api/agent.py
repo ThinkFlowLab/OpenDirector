@@ -120,7 +120,7 @@ def active_messages(messages):
             if str(message.get('id')) not in gone and str(message.get('id')) not in reply_ids]
 
 
-def revision_error(messages, revision_of):
+def revision_error(messages, revision_of, *, recover_streaming: bool = False):
     """Why a turn may not be revised, or None when it may.
 
     Only the newest turn can be revised, and only once: a second revision would
@@ -136,7 +136,10 @@ def revision_error(messages, revision_of):
         return '只能修订刚才停止的那条消息。'
     reply = next((message for message in messages
                   if message['id'] == str(uuid5(UUID(revision_of), 'assistant'))), None)
-    if reply is None or reply.get('status') not in {'stopped', 'interrupted'}:
+    status = reply.get('status') if reply else None
+    if recover_streaming and status == 'streaming':
+        status = 'interrupted'
+    if status not in {'stopped', 'interrupted'}:
         return '只能修订已停止的消息。'
     return None
 
@@ -317,7 +320,7 @@ class Conversations:
                finish: dict | None = None, conversation_id: UUID | None = None,
                finish_turn_id: UUID | None = None, edited_documents: dict[str, int] | None = None,
                before_begin=None, expected_revision: int | None = None,
-               agent_session: str | None = None) -> dict:
+               agent_session: str | None = None, recover_streaming: bool = False) -> dict:
         finish_mono, finish_at = (_monotonic(), _utc_now()) if finish is not None else (None, None)
         mutating = draft is not None or begin is not None or begin_segment is not None or finish is not None
         needs_snapshot = (
@@ -348,7 +351,7 @@ class Conversations:
                     raise ProjectError('对话已在别处更新，请刷新后重试。', 409)
                 revision_of = begin.get('revisionOf')
                 if revision_of is not None:
-                    blocked = revision_error(value['messages'], str(revision_of))
+                    blocked = revision_error(value['messages'], str(revision_of), recover_streaming=recover_streaming)
                     if blocked:
                         raise ProjectError(blocked, 409)
                     begin['inheritedJobs'] = inherited_jobs(
@@ -573,7 +576,8 @@ class Conversations:
             project_id, event, 'agent.memory.envelope_event.failed project_id=%s', project_id,
         )
 
-    def queue(self, project_id: UUID, session: str, message: dict, conversation_id: UUID | None = None) -> dict:
+    def queue(self, project_id: UUID, session: str, message: dict, conversation_id: UUID | None = None,
+              *, recover_streaming: bool = False) -> dict:
         """Store a supplementary message that runs after the active turn.
 
         The record keeps the shape of an accepted turn, so the run that picks it
@@ -595,7 +599,7 @@ class Conversations:
                 raise ProjectError('对话已在别处更新，请刷新后重试。', 409)
             revision_of = message.get('revisionOf')
             if revision_of is not None:
-                blocked = revision_error(value['messages'], str(revision_of))
+                blocked = revision_error(value['messages'], str(revision_of), recover_streaming=recover_streaming)
                 if blocked:
                     raise ProjectError(blocked, 409)
                 message['inheritedJobs'] = inherited_jobs(
@@ -795,6 +799,15 @@ class Conversations:
                           'finishedAt': _timestamp(reply.get('finishedAt')),
                           'durationMs': _duration_ms(reply.get('durationMs'))})
         return {'conversationId': found['conversationId'], 'active': found['conversationId'] == index.active, 'turns': turns}
+
+    def is_live_turn(self, project_id: UUID, turn_id: UUID) -> bool:
+        with self._conv_scope(project_id) as (directory, _):
+            index = self.index(directory, project_id)
+            cid = index.data['turnId'].get(str(turn_id))
+            if not cid:
+                return False
+            reply = _live_reply(self.projects, project_id, index.get(cid), None)
+            return reply == str(uuid5(turn_id, 'assistant'))
 
     def conversation_of(self, project_id: UUID, turn_id: UUID) -> str:
         """Id of the conversation that persisted this executed turn, current or archived."""
@@ -1195,7 +1208,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
 
         # Sample liveness before reading. If a turn finishes during this read,
         # the client will still check again and receive every final byte.
-        headers['X-Trace-Running'] = '1' if any(chain.turn == turn_id for chain in active.get(project_id, {}).copy().values()) else '0'
+        local = any(chain.turn == turn_id for chain in active.get(project_id, {}).copy().values())
+        headers['X-Trace-Running'] = '1' if local or conversations.is_live_turn(project_id, turn_id) else '0'
         if not file.is_file():
             return Response(status_code=404, headers=headers)
         try:
@@ -1762,11 +1776,12 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 memory_injected_version = memory_version_candidate
             if memory_event and memory_prefix:
                 schedule_memory_event(project_id, memory_event)
+            check_dispatch = segment_meta is not None or bool(task_record and task_record.get('referencedAssetIds'))
             dispatched_marked = False
 
             async def mark_dispatched() -> None:
                 nonlocal dispatched_marked
-                if dispatched_marked or segment_meta is None:
+                if dispatched_marked or not check_dispatch:
                     return
                 await asyncio.to_thread(decisions.mark_model_dispatched, project_id, effective_task_id, turn_id)
                 dispatched_marked = True
@@ -1797,7 +1812,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 rebuild_native_context=bool(
                     budget_stats.get('omittedTurns') or (non_queued and non_queued[-1]['id'] != reply_id)
                 ),
-                on_dispatched=mark_dispatched if segment_meta is not None else None,
+                on_dispatched=mark_dispatched if check_dispatch else None,
             )
             async with aclosing(runtimes.stream(run)) as stream:
                 async for event in stream:
@@ -1938,14 +1953,13 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         chain or it starts a new one.
         """
         project_id = chain.project_id
-        turn_id, saved, error, status = chain.turn, None, None, 'complete'
+        saved, error = None, None
         run_session = plan['run_session']
         stop_dispatch_renewal = threading.Event()
         in_flight_dispatch_renewal: asyncio.Task[bool] | None = None
         try:
             while True:
                 saved, error, status = await produce_one(chain, plan)
-                turn_id = UUID(plan['message']['id'])
                 if status != 'complete' or chain.stopped:
                     break
                 next_session = str(uuid4())
@@ -1975,13 +1989,14 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         break
                 previous_session, run_session = run_session, next_session
                 await release_session(previous_session)
+                previous_turn = chain.turn
                 chain.turn = UUID(dispatched['message']['id'])
                 chain.is_continuation = False
                 publish_runs(project_id)
                 enriched_dispatched = await asyncio.to_thread(
                     _enrich_conversation, project_id, dispatched['conversation'], decisions, chain.turn
                 )
-                chain.events.put({'type': 'end', 'turnId': str(turn_id), 'nextTurnId': str(chain.turn),
+                chain.events.put({'type': 'end', 'turnId': str(previous_turn), 'nextTurnId': str(chain.turn),
                                   'conversation': enriched_dispatched, 'error': None})
                 if chain.stopped:
                     message = dispatched['message']
@@ -1993,7 +2008,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 plan['run_session'] = run_session
                 saved = None
         except asyncio.CancelledError:
-            status, error = 'stopped', None
+            error = None
             raise
         finally:
             stop_dispatch_renewal.set()
@@ -2003,7 +2018,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     await pending_dispatch_renewal
             if run_session is not None:
                 await release_session(run_session)
-            chain.events.put({'type': 'end', 'turnId': str(turn_id), 'nextTurnId': None,
+            chain.events.put({'type': 'end', 'turnId': str(chain.turn), 'nextTurnId': None,
                               'conversation': saved if saved is not None else chain.last, 'error': None,
                               **({'_failure': error} if error else {})})
             release_chain(chain)
@@ -2414,7 +2429,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             try:
                 plan['start'] = await asyncio.to_thread(conversations.update, project_id, session,
                     begin=plan['message'], conversation_id=value.conversationId,
-                    before_begin=revalidate(plan), agent_session=run_session)
+                    before_begin=revalidate(plan), agent_session=run_session, recover_streaming=True)
             except ProjectError as failure:
                 # The message points at a thread that is no longer the active one.
                 # Clients of this endpoint read that from the stream, so report it
@@ -2450,7 +2465,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             check = revalidate(plan)
             if check is not None:
                 await asyncio.to_thread(check)
-            await asyncio.to_thread(conversations.queue, project_id, session, plan['message'], cid)
+            await asyncio.to_thread(conversations.queue, project_id, session, plan['message'], cid,
+                                    recover_streaming=True)
             start_session = str(uuid4())
             dispatched = await asyncio.to_thread(conversations.dispatch, project_id, session, start_session, cid)
             if dispatched is None:

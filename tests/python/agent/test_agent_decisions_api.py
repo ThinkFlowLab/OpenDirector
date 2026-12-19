@@ -813,6 +813,8 @@ def test_plan_actions_use_latest_selection(configured_agent, monkeypatch, action
     ('read', 'reorder', None),
     ('read', 'expand', None),
     ('write', 'replace', False),
+    ('write', 'deleted', True),
+    ('write', 'deleted', False),
     ('write', 'reorder', True),
     ('write', 'same', None),
     ('inspection', 'same', None),
@@ -857,8 +859,8 @@ def test_plan_receipts_follow_selected_inputs(configured_agent, monkeypatch, kin
     with TestClient(create_app(configured_agent), headers=session_headers()) as client:
         pid, root = open_project(client, 'Receipt inputs')
         a, b = (write_script(client, pid, root, name) for name in ('a', 'b'))
-        initial = [a] if selection in {'replace', 'expand'} else [a, b]
-        replacement = {'replace': [b], 'reorder': [b, a], 'expand': [a, b], 'same': initial}[selection]
+        initial = [a] if selection in {'replace', 'deleted', 'expand'} else [a, b]
+        replacement = {'replace': [b], 'deleted': [b], 'reorder': [b, a], 'expand': [a, b], 'same': initial}[selection]
         task, = ask_turn(client, root, 'Process the first file', assets=initial)['tasks']
         path = root + f"/assistant/tasks/{task['taskId']}"
         confirm = path + '/confirm-plan'
@@ -866,6 +868,10 @@ def test_plan_receipts_follow_selected_inputs(configured_agent, monkeypatch, kin
         paused, = first['conversation']['tasks']
         assert paused['stage'] == 'waiting_input'
         original, = paused['acceptedReceipts']
+        if selection == 'deleted':
+            delete_script(client, pid, root, a)
+            if retain:
+                assert client.get(root + '/assistant').json()['decisions'][0]['status'] == 'invalidated'
         task, = ask_turn(client, root, 'Use this selection instead', assets=replacement)['tasks']
         if retain is not None:
             task, = ask_turn(client, root, 'Use the same steps')['tasks']
@@ -894,7 +900,164 @@ def test_plan_receipts_follow_selected_inputs(configured_agent, monkeypatch, kin
         assert processed == (['a.md'] if reuse else ['a.md', 'a.md' if selection == 'expand' else 'b.md'])
         if kind == 'write':
             names = {asset['name'] for asset in client.get(root).json()['assets']}
-            assert names == {'a.md', 'b.md', *(f'out-{name}' for name in processed)}
+            inputs = {'b.md'} if selection == 'deleted' else {'a.md', 'b.md'}
+            assert names == inputs | {f'out-{name}' for name in processed}
+
+
+def assert_invalid_refinement(client, root):
+    result = client.post(root + '/assistant/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'mode': 'ask', 'text': 'Shorten the plan',
+    })
+    end = frames(result)[-1]
+    assert end['error'] and end['conversation']['messages'][-1]['errorCode'] == 'reference_invalid'
+
+
+@pytest.mark.parametrize('removed', ['current', 'unused', 'after_interruption'])
+def test_ask_refinement_rechecks_latest_selection(configured_agent, monkeypatch, removed):
+    reads = record_plan_references(monkeypatch)
+    with TestClient(create_app(configured_agent), headers=session_headers()) as client:
+        pid, root = open_project(client, 'Refine a replaced selection')
+        assets = {name: write_script(client, pid, root, name) for name in ('original', 'current', 'unused')}
+        ask_turn(client, root, 'Inspect A', assets=[assets['original']])
+        task, = ask_turn(client, root, 'Use B instead', assets=[assets['current']])['tasks']
+        assert task['stage'] == 'waiting_confirmation' and task['planRevision'] == 2
+        if removed == 'after_interruption':
+            async def interrupt(runtimes, run):
+                await run.on_dispatched()
+                yield {'type': 'delta', 'text': 'Preparing'}
+                raise RuntimeError('Interrupted refinement')
+
+            with monkeypatch.context() as patch:
+                patch.setattr(agent.AgentRuntimes, 'stream', interrupt)
+                failed = client.post(root + '/assistant/turns', json={
+                    'id': str(uuid4()), 'runtime': 'default', 'mode': 'ask', 'text': 'Shorten the clip',
+                })
+                assert frames(failed)[-1]['conversation']['tasks'][0]['stage'] == 'interrupted'
+            removed = 'current'
+        delete_script(client, pid, root, assets[removed])
+        if removed == 'current':
+            for language, text in [('zh-CN', '请重新选择此引用'), ('en-US', 'Select it again')]:
+                assert_invalid_refinement(client, root)
+                localized = client.get(root + '/assistant', headers={'Accept-Language': language}).json()
+                assert text in localized['messages'][-1]['error']
+                saved, = localized['tasks']
+                assert saved['planRevision'] == 2 and not saved['acceptedReceipts']
+                assert len(reads) == 2
+            path = root + f"/assistant/tasks/{task['taskId']}/confirm-plan"
+            assert client.post(path, json={'planRevision': 2}).status_code == 409
+            expected = assets['original']
+            revised, = ask_turn(client, root, 'Use A again', assets=[expected])['tasks']
+        else:
+            expected = assets['current']
+            revised, = ask_turn(client, root, 'Shorten the plan')['tasks']
+        assert revised['taskId'] == task['taskId'] and revised['planRevision'] == 3
+        assert len(reads) == 3
+        run, references = reads[-1]
+        assert [str(ref.asset.assetId) for ref in run.turn_references] == [expected]
+        assert references == [ref.observation() for ref in run.turn_references]
+
+
+@pytest.mark.parametrize(('refinement', 'plan_only'), [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize('unrelated', [False, True])
+def test_planning_rechecks_inputs_before_dispatch(configured_agent, monkeypatch, refinement, plan_only, unrelated):
+    reads = record_plan_references(monkeypatch)
+    stream_plan = agent.AgentRuntimes.stream
+    dispatched = []
+    with TestClient(create_app(configured_agent), headers=session_headers()) as client:
+        pid, root = open_project(client, 'Check Ask inputs at dispatch')
+        source = write_script(client, pid, root)
+        removed = write_script(client, pid, root, 'other') if unrelated else source
+        if refinement:
+            ask_turn(client, root, 'Inspect script', assets=[source])
+
+        async def stream(runtimes, run):
+            await asyncio.to_thread(delete_script, client, pid, root, removed)
+            if run.on_dispatched:
+                await run.on_dispatched()
+            dispatched.append(run.turn_id)
+            async for event in stream_plan(runtimes, run):
+                yield event
+
+        monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+        result = client.post(root + '/assistant/turns', json={
+            'id': str(uuid4()), 'runtime': 'default', 'mode': 'auto' if plan_only else 'ask', 'planOnly': plan_only,
+            'text': 'Shorten the plan' if refinement else 'Inspect script',
+            'assets': [] if refinement else [source],
+        })
+        end = frames(result)[-1]
+        if unrelated:
+            assert end['error'] is None and len(dispatched) == 1
+            assert [str(ref.asset.assetId) for ref in reads[-1][0].turn_references] == [source]
+            return
+        assert end['error'] and end['conversation']['messages'][-1]['errorCode'] == 'reference_invalid'
+        assert not dispatched
+        saved, = client.get(root + '/assistant').json()['tasks']
+        assert not saved['acceptedReceipts'] and saved['confirmedPlanRevision'] is None
+        if refinement:
+            monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream_plan)
+            assert_invalid_refinement(client, root)
+            assert len(reads) == 1
+            path = root + f"/assistant/tasks/{saved['taskId']}/confirm-plan"
+            assert client.post(path, json={'planRevision': 1}).status_code == 409
+            assert not dispatched
+
+
+@pytest.mark.parametrize('segment', ['planning', 'resuming', 'plan_only'])
+@pytest.mark.parametrize('unrelated', [False, True])
+def test_plan_save_rechecks_inputs_after_dispatch(configured_agent, monkeypatch, segment, unrelated):
+    with TestClient(create_app(configured_agent), headers=session_headers()) as client:
+        pid, root = open_project(client, 'Remove input during inference')
+        source, other = (write_script(client, pid, root, name) for name in ('source', 'other'))
+        api = root + '/assistant'
+        if segment != 'plan_only':
+            record_plan_references(monkeypatch)
+            ask_turn(client, root, 'Plan the clip', assets=[source])
+        if segment == 'resuming':
+            monkeypatch.setattr(agent.AgentRuntimes, 'stream', ask_stream)
+            question, = ask_turn(client, root, 'Shorten the clip')['decisions']
+            answer = submit_answer(client, root, question, 'duration', 'options', selectedOptionIds=['8s'])
+
+        results = []
+
+        async def stream(runtimes, run):
+            await run.on_dispatched()
+            await asyncio.to_thread(delete_script, client, pid, root, other if unrelated else source)
+            if segment != 'plan_only':
+                gateway = ToolGateway(runtimes.business, run)
+                try:
+                    result = await gateway.call('plan', 'update_plan', {'summary': 'Eight seconds', 'steps': ['Write']})
+                    results.append(result.value.get('code'))
+                finally:
+                    await gateway.close()
+            yield {'type': 'delta', 'text': 'Eight seconds'}
+
+        monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+        if segment == 'resuming':
+            response = client.post(api + '/continuations/' + answer['continuationId'])
+        else:
+            fields = {'mode': 'auto', 'planOnly': True, 'assets': [source]} if segment == 'plan_only' else {'mode': 'ask'}
+            response = client.post(api + '/turns', json={
+                'id': str(uuid4()), 'runtime': 'default', 'text': 'Make it 8 seconds', **fields,
+            })
+        end = frames(response)[-1]
+        saved = client.get(api).json()
+        task, = saved['tasks']
+        if segment == 'plan_only':
+            assert saved['messages'][-1].get('errorCode') == (None if unrelated else 'reference_invalid')
+        else:
+            assert results == [None if unrelated else 'reference_invalid']
+        assert task['planRevision'] == int(segment != 'plan_only') + int(unrelated)
+        assert not task['pendingWrites'] and not task['acceptedReceipts']
+        if unrelated:
+            assert end['error'] is None and task['stage'] == 'waiting_confirmation'
+        else:
+            assert task['stage'] == 'interrupted' and task['errorCode'] == 'reference_invalid'
+            if segment == 'resuming':
+                assert saved['decisions'][0]['status'] == 'invalidated'
+            if segment != 'plan_only':
+                record_plan_references(monkeypatch)
+                revised, = ask_turn(client, root, 'Use the other file', assets=[other])['tasks']
+                assert revised['taskId'] == task['taskId'] and revised['stage'] == 'waiting_confirmation'
 
 
 @pytest.mark.parametrize('read_first', [False, True])
@@ -2613,8 +2776,10 @@ def test_peer_cannot_interrupt_live_segment(fake_default_agent, assistant_hosts,
                     view = b.get(path).json()
                     assert view['tasks'][0]['stage'] == saved['stage']
                     assert view['messages'][-1]['status'] == 'streaming'
+                    assert 'activeTurnId' not in view
                     assert decisions.read_bytes() == before
                 assert b.get(conversation + '/trace').json()['turns'][-1]['status'] == 'streaming'
+                assert b.get(f'{api}/traces/{runs[0]}/model?cursor=').headers['X-Trace-Running'] == '1'
                 assert b.post(root + '/edit-session').json()['mode'] == 'edit'
                 assert b.post(conversation + '/activate').status_code == 200
                 assert decisions.read_bytes() == before

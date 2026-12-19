@@ -446,8 +446,10 @@ def test_stop_and_interruption_of_a_dispatched_turn_keep_its_duration(gated, man
         assert wait_until(lambda: 'b' in contexts)
         manual.advance(250)
         assert client.post(path + f'/turns/{stopped}/stop').status_code == 200
-        frames(running.result(timeout=10))
+        ends = [event for event in frames(running.result(timeout=10)) if event['type'] == 'end']
+    assert [(event['turnId'], event['nextTurnId']) for event in ends] == [(plain, stopped), (stopped, None)]
     done = replies(client, path)
+    assert ends[-1]['conversation']['messages'][-1] == done[1]
     assert [item['status'] for item in done] == ['complete', 'stopped']
     assert done[1]['durationMs'] == 250 and done[1]['startedAt'] and done[1]['finishedAt']
     assert trace_of(client, path)[stopped]['durationMs'] == 250

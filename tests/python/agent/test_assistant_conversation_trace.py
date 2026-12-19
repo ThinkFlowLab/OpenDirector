@@ -103,6 +103,29 @@ def test_interrupted_streaming_turn_is_not_reported_as_running(assistant, tmp_pa
     assert turns[0]['status'] == 'interrupted'
 
 
+def test_peer_trace_cursor_follows_only_the_live_turn_until_execution_lock_release(assistant, tmp_path):
+    client, path, _ = assistant
+    project, owner = new_conversations(assistant, tmp_path)
+    conversation = client.get(path).json()['conversationId']
+    previous, live = str(uuid4()), str(uuid4())
+    send(client, path, conversation, 'Done', turn_id=previous)
+    url = f'{path}/traces/{live}/model?cursor='
+    with owner.projects._assistant_execution_lock(project, UUID(conversation)):
+        owner.update(project, begin=begin_message(live))
+        missing = client.get(url)
+        assert missing.status_code == 404 and missing.headers['X-Trace-Running'] == '1'
+        assert client.get(f'{path}/traces/{previous}/model?cursor=').headers['X-Trace-Running'] == '0'
+        file = conversation_file(tmp_path).parent.parent / f'{live}.model.jsonl'
+        file.write_bytes(b'{}\n')
+        first = client.get(url)
+        assert first.content == b'{}\n' and first.headers['X-Trace-Running'] == '1'
+        with file.open('ab') as stream:
+            stream.write(b'{"last":true}\n')
+    final = client.get(url + first.headers['X-Trace-Cursor'])
+    assert final.content == b'{"last":true}\n' and final.headers['X-Trace-Running'] == '0'
+    assert client.get(path).json()['messages'][-1]['status'] == 'interrupted'
+
+
 def test_trace_resolves_archived_and_aliased_conversations_without_activating(assistant, tmp_path):
     client, path, _ = assistant
     first = client.get(path).json()['conversationId']

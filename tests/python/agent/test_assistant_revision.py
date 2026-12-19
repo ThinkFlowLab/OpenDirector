@@ -7,17 +7,19 @@ Covered behaviours follow the agreed design:
 * ``expectedRevision`` guards concurrent writes inside the same transaction.
 * A revision carries a snapshot of the original turn's accepted jobs.
 """
+from contextlib import contextmanager
 import json
 import threading
 import time
 from io import BytesIO
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from PIL import Image
 
 from fastapi.testclient import TestClient
 import pytest
 
+from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector_api.main import create_app
 from opendirector_api import agent
@@ -38,6 +40,12 @@ def tool_emitted():
 
 @pytest.fixture
 def assistant(tmp_path, monkeypatch, tool_emitted):
+    with new_assistant(tmp_path, monkeypatch, tool_emitted) as opened:
+        yield opened
+
+
+@contextmanager
+def new_assistant(tmp_path, monkeypatch, tool_emitted):
     contexts = []
     release = threading.Event()
 
@@ -326,13 +334,43 @@ def test_inherited_jobs_resolves_the_job_receipt_by_call_id():
         assert set(item) == {'commandId', 'callId', 'name', 'jobId'}, item
 
 
-def test_a_running_turn_rejects_a_concurrent_submission(assistant):
+@pytest.mark.parametrize('endpoint', ['turns', 'messages'])
+def test_revision_after_restart_accepts_the_interrupted_reply(tmp_path, monkeypatch, tool_emitted, endpoint):
+    original = str(uuid4())
+    with new_assistant(tmp_path, monkeypatch, tool_emitted) as (client, path, contexts, release):
+        root = path.removesuffix('/assistant')
+        pid = UUID(root.rsplit('/', 1)[-1])
+        store = agent.Conversations(CreationProjects(LocalProjects(tmp_path)))
+        store.update(pid, client.headers['X-OpenDirector-Session'], begin={
+            'id': original, 'role': 'user', 'text': 'Old request', 'status': 'complete',
+            'mode': 'ask', 'runtime': 'default', 'model': 'test-model',
+        })
+    release.set()
+    with TestClient(create_app(LocalProjects(tmp_path)), headers=client.headers) as reopened:
+        reopened.post(root + '/open').raise_for_status()
+        state = conversation(reopened, path)
+        assert state['messages'][-1]['status'] == 'interrupted'
+        assert store.update(pid)['messages'][-1]['status'] == 'streaming'
+        response = reopened.post(f'{path}/{endpoint}', json={
+            'id': str(uuid4()), 'mode': 'ask', 'text': 'New request', 'revisionOf': original,
+            'conversationId': state['conversationId'], 'expectedRevision': state['revision'],
+        })
+        assert response.status_code == 200, response.text
+        assert error_of(response) is None
+        _, previous, revised, reply = store.update(pid)['messages']
+        assert previous['status'] == 'interrupted'
+        assert revised['revisionOf'] == original and reply['status'] == 'complete'
+        assert len(contexts) == 1 and 'Old request' not in json.dumps(contexts[0])
+
+
+@pytest.mark.parametrize('endpoint', ['turns', 'messages'])
+def test_a_running_turn_rejects_a_concurrent_submission(assistant, endpoint):
     """A second submit while a turn is running is refused before it streams."""
     client, path, contexts, release = assistant
     active = conversation(client, path)['conversationId']
     thread, original, captured = open_turn(client, path, active, 'OLD-标记')
     try:
-        blocked = client.post(path + '/turns', json={'id': str(uuid4()), 'runtime': 'default',
+        blocked = client.post(f'{path}/{endpoint}', json={'id': str(uuid4()), 'runtime': 'default',
             'conversationId': active, 'text': 'concurrent', 'revisionOf': original})
         assert blocked.status_code == 409, blocked.text
     finally:

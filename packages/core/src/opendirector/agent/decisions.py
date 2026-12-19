@@ -35,6 +35,7 @@ from opendirector.agent.decision_models import (
     related_versions_valid,
     strip_recommended_marker,
 )
+from opendirector.agent.references import invalid_chat_reference
 from opendirector.application.creation.creation_media_publication import replay_motion_publication
 from opendirector.application.timeline.creation_timeline_packages import CreationTimelinePackages
 from opendirector.domain.creation.base import agent_call_command_id
@@ -357,15 +358,33 @@ class DecisionStore:
             raise ProjectError('此回合已无权更新任务，请查看当前任务状态。', 409, code='plan_revision_stale')
 
     def _plan_inputs_current(self, project_id, directory, index, task, snapshot=None):
-        if task['latestTurnId'] in index.superseded_turns(task['conversationId']):
-            return False
+        return (
+            task['latestTurnId'] not in index.superseded_turns(task['conversationId'])
+            and self._missing_plan_input(project_id, directory, task, snapshot) is None
+        )
+
+    def _missing_plan_input(self, project_id, directory, task, snapshot=None):
         refs = task.get('referencedAssetIds')
         if not refs:
-            return True
+            return None
         if snapshot is None:
             _, manifest = self.projects._find(None, project_id)
             snapshot = self.projects._current(None, project_id, directory, manifest).snapshot
-        return set(refs).issubset(str(asset.id) for asset in snapshot.assets)
+        available = {str(asset.id) for asset in snapshot.assets}
+        return next((ref for ref in refs if ref not in available), None)
+
+    def _require_planning_inputs(self, project_id, directory, data, task, snapshot=None):
+        missing = self._missing_plan_input(project_id, directory, task, snapshot)
+        if missing is None:
+            return
+        if task['stage'] in {'planning', 'resuming'}:
+            decision = data['decisions'].get(task.get('activeDecisionId'))
+            if decision is not None:
+                self._invalidate_decision(decision, task)
+            task.update(stage='interrupted', errorCode='reference_invalid')
+            task.pop('pendingModelTurnId', None)
+            self._write_raw(directory, data)
+        raise invalid_chat_reference(missing)
 
     @staticmethod
     def _replace_plan_inputs(task, index, turn_id, asset_ids):
@@ -434,9 +453,17 @@ class DecisionStore:
                     if (
                         candidate.get('plan') is not None
                         and candidate['stage'] in {'planning', 'waiting_confirmation', 'execution_failed', 'interrupted'}
-                        and self._plan_inputs_current(project_id, directory, index, candidate)
+                        and candidate['latestTurnId'] not in index.superseded_turns(cid)
                     ):
-                        reusable = candidate
+                        missing = None if referenced_asset_ids else self._missing_plan_input(project_id, directory, candidate)
+                        if missing is None:
+                            reusable = candidate
+                        elif candidate['acceptedReceipts'] or not any(
+                            d['taskId'] == candidate['taskId'] and d['turnId'] == candidate['latestTurnId']
+                            and d['status'] == 'invalidated' and d['answers'] is None
+                            for d in data['decisions'].values()
+                        ):
+                            raise invalid_chat_reference(missing)
                 if reusable is not None:
                     reusable.update(
                         mode=mode,
@@ -748,6 +775,8 @@ class DecisionStore:
             self._require_current_turn(data, task, turn_id)
             if stage == 'executing' and task.get('planOnly') and payload.planOnly is False:
                 raise ProjectError('此回合已无权更新任务，请查看当前任务状态。', 409, code='plan_revision_stale')
+            if task['mode'] == 'ask' or task.get('planOnly') or payload.planOnly:
+                self._require_planning_inputs(project_id, directory, data, task)
             if payload.planOnly:
                 task['planOnly'] = True
             previous_revision = task['planRevision']
@@ -931,6 +960,7 @@ class DecisionStore:
                 elif task['stage'] != 'running' and task.get('plan') is not None:
                     task['stage'] = 'planning'
                 elif task.get('planOnly') and reply_text.strip():
+                    self._require_planning_inputs(project_id, directory, data, task)
                     self._apply_plan_update_locked(task, reply_text.strip(), extract_plan_steps(reply_text), str(turn_id))
                     task['stage'] = 'waiting_confirmation'
                 else:
@@ -1155,6 +1185,9 @@ class DecisionStore:
     ) -> None:
         with self._open_store(project_id, include_snapshot=True) as (_, directory, snapshot, data):
             task = data['tasks'].get(str(task_id))
+            if task and task['stage'] == 'planning' and task['latestTurnId'] == str(turn_id):
+                self._require_planning_inputs(project_id, directory, data, task, snapshot)
+                return
             if (
                 task is None or task.get('pendingModelTurnId') != str(turn_id)
                 or task['stage'] not in {'resuming', 'executing'}
