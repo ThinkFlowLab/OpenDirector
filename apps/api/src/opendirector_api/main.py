@@ -39,6 +39,7 @@ from opendirector.integrations.chat_completions import ChatCompletions
 from opendirector_api.creation import creation_routes, preview_until_disconnect
 from opendirector_api.event_hub import ProjectEventHub
 from opendirector_api.agent import agent_routes
+from opendirector_api.memory import memory_routes
 from opendirector_api.motion import motion_routes
 from opendirector_api.library import library_routes
 from opendirector_api.voices import voice_routes
@@ -173,6 +174,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
     app.include_router(creation_routes(creation_projects, creation_generation,
         prompt_optimization, event_hub=event_hub, workshop=character_workshop))
     app.include_router(agent_routes(creation_projects, creation_generation, model_configs, chat_provider, active=active_agents, event_hub=event_hub))
+    app.include_router(memory_routes(creation_projects))
     app.include_router(motion_routes(motion_generation, projects=creation_projects))
     app.include_router(library_routes(creation_projects))
     app.include_router(voice_routes(creation_generation.voices))
