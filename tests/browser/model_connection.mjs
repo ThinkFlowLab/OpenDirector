@@ -323,7 +323,10 @@ try {
 
   const retryBefore = new Set((await (await fetch(base + "/api/model-configs", { headers })).json())
     .map((item) => item.id));
-  const retryForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
+  const retryForm = await openConnectionForm(minimaxUrl, { connectionType: "api", key: "fixture-key" });
+  await retryForm.getByRole("checkbox", { name: "No key required" }).check();
+  await retryForm.getByRole("combobox", { name: "Network connection mode" }).selectOption("system");
+  await retryForm.getByRole("checkbox", { name: "Automatically check service capabilities" }).uncheck();
   await retryForm.getByRole("checkbox", { name: "Chat agent", exact: true }).uncheck();
   await retryForm.getByRole("checkbox", { name: "Image generation", exact: true }).check();
   await retryForm.getByRole("checkbox", { name: imageModel, exact: true }).waitFor();
@@ -357,6 +360,19 @@ try {
     `Video generation was not saved: ${requestFailure}`,
     { exact: false },
   ).waitFor();
+  assert.equal(await retryForm.getByRole("combobox", { name: "Connection type" }).inputValue(), "api",
+    "reopening keeps the connection type from the partial save");
+  assert.equal(await retryForm.getByLabel("Service URL (Base URL)").inputValue(), minimaxUrl,
+    "reopening keeps the connection address");
+  assert.equal(await retryForm.getByRole("checkbox", { name: "No key required" }).isChecked(), true,
+    "reopening keeps the authentication mode");
+  assert.equal(await retryForm.getByRole("combobox", { name: "Network connection mode" }).inputValue(), "system",
+    "reopening keeps the proxy mode");
+  assert.equal(
+    await retryForm.getByRole("checkbox", { name: "Automatically check service capabilities" }).isChecked(),
+    false,
+    "reopening keeps the capability auto-check setting",
+  );
   await retryForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
   await retryForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
   await retryForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
@@ -372,6 +388,10 @@ try {
   await retryForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
   const failedRetryBody = (await failedRetryRequest).postDataJSON();
   assert.equal(failedRetryBody.url, videoV2Url);
+  assert.equal(failedRetryBody.connectionType, "api");
+  assert.equal(failedRetryBody.authMode, "none");
+  assert.equal(failedRetryBody.proxyMode, "system");
+  assert.equal(failedRetryBody.capabilityAutoCheck, false);
   assert.equal(failedRetryBody.providerId, undefined,
     "a retry of an address that never saved sends no connection id");
   await failedRetry;
@@ -393,6 +413,10 @@ try {
   await retryForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
   const recoveredBody = (await recoveredRequest).postDataJSON();
   assert.equal(recoveredBody.url, minimaxUrl);
+  assert.equal(recoveredBody.connectionType, "api");
+  assert.equal(recoveredBody.authMode, "none");
+  assert.equal(recoveredBody.proxyMode, "system");
+  assert.equal(recoveredBody.capabilityAutoCheck, false);
   assert.ok(recoveredBody.providerId,
     "a retry that resolves to the saved address joins its connection");
   await retryForm.waitFor({ state: "hidden" });
@@ -404,6 +428,10 @@ try {
     "a successful retry clears the rejection of the address that failed");
   assert.equal(new Set(retryRows.map((item) => item.providerId)).size, 1,
     "the retried modality joins the connection that already saved");
+  assert.ok(retryRows.every((item) =>
+    item.connectionType === "api" && item.authMode === "none"
+    && item.proxyMode === "system" && item.capabilityAutoCheck === false),
+  "the retry preserves the saved connection settings");
   createdIds.push(...retryRows.map((item) => item.id));
 
   const rejectedForm = await openConnectionForm(higgsfieldUrl, { connectionType: "api" });

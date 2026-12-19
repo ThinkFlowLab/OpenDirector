@@ -397,7 +397,7 @@ export function ModelServiceForm({
     return (
       <ModelConnectionForm
         catalog={catalog}
-        initial={{
+        initial={connectionResume?.draft ?? {
           url: value.url,
           apiKey: value.apiKey,
           authMode: value.authMode,
@@ -406,7 +406,7 @@ export function ModelServiceForm({
           capabilityAutoCheck:
             value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
         }}
-        initialKinds={draft}
+        initialKinds={connectionResume?.kinds ?? draft}
         initialState={connectionResume}
         onStateChange={setConnectionResume}
         onClose={() => setMulti(false)}

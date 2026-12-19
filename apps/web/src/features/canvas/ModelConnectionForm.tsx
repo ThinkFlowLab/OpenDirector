@@ -35,7 +35,11 @@ export type ConnectionKindDraft = {
   protocolChosen?: boolean;
   models?: string[];
   selected?: string[];
+  autoSelected?: string[];
   modelOptions?: Record<string, ModelOptions>;
+  discovered?: string[];
+  fetched?: boolean;
+  selectionInitialized?: boolean;
 };
 export type ConnectionSaveAttempt = {
   url: string;
@@ -44,6 +48,8 @@ export type ConnectionSaveAttempt = {
 export type ConnectionFormState = {
   receipts: ConnectionSaveAttempt[];
   pending: Partial<Record<ConnectionKind, string>>;
+  draft?: ConnectionDraft;
+  kinds?: Partial<Record<ConnectionKind, ConnectionKindDraft>>;
 };
 export type ConnectionDraft = {
   url?: string;
@@ -144,6 +150,28 @@ function mergeReceipts(
   };
 }
 
+function kindDrafts(kinds: Record<ConnectionKind, KindState>): Partial<Record<ConnectionKind, ConnectionKindDraft>> {
+  const drafts: Partial<Record<ConnectionKind, ConnectionKindDraft>> = {};
+  for (const { id } of MODEL_KINDS) {
+    const state = kinds[id];
+    drafts[id] = {
+      enabled: state.enabled,
+      protocol: state.protocol,
+      protocolChosen: state.protocolChosen,
+      models: [...state.models],
+      selected: [...state.selected],
+      autoSelected: [...state.autoSelected],
+      modelOptions: Object.fromEntries(
+        Object.entries(state.modelOptions).map(([modelId, options]) => [modelId, { ...options }]),
+      ),
+      discovered: [...state.discovered],
+      fetched: state.fetched,
+      selectionInitialized: state.selectionInitialized,
+    };
+  }
+  return drafts;
+}
+
 function initialKindStates(
   draft: Partial<Record<ConnectionKind, ConnectionKindDraft>> | undefined,
   url: string,
@@ -166,12 +194,12 @@ function initialKindStates(
         : (match?.url ?? url),
       models: value?.models ?? [],
       selected: value?.selected ?? [],
-      autoSelected: [],
+      autoSelected: value?.autoSelected ?? [],
       modelOptions: value?.modelOptions ?? {},
-      discovered: value?.models ?? [],
+      discovered: value?.discovered ?? value?.models ?? [],
       error: "",
-      fetched: Boolean(value?.models?.length),
-      selectionInitialized: Boolean(value?.selected?.length),
+      fetched: value?.fetched ?? Boolean(value?.models?.length),
+      selectionInitialized: value?.selectionInitialized ?? Boolean(value?.selected?.length),
     };
   }
   return state;
@@ -196,15 +224,17 @@ export function ModelConnectionForm({
 }) {
   const t = useT();
   const fieldId = useId();
-  const [url, setUrl] = useState(initial?.url ?? "");
-  const [apiKey, setApiKey] = useState(initial?.apiKey ?? "");
+  const startDraft = initialState?.draft ?? initial;
+  const startUrl = startDraft?.url ?? "";
+  const [url, setUrl] = useState(startUrl);
+  const [apiKey, setApiKey] = useState(startDraft?.apiKey ?? "");
   const [showKey, setShowKey] = useState(false);
-  const [authMode, setAuthMode] = useState<"none" | "bearer">(initial?.authMode ?? "bearer");
-  const [connectionType, setConnectionType] = useState<"api" | "self_hosted">(initial?.connectionType ?? "api");
-  const [proxyMode, setProxyMode] = useState<"system" | "direct">(initial?.proxyMode ?? "direct");
-  const [capabilityAutoCheck, setCapabilityAutoCheck] = useState(initial?.capabilityAutoCheck ?? true);
+  const [authMode, setAuthMode] = useState<"none" | "bearer">(startDraft?.authMode ?? "bearer");
+  const [connectionType, setConnectionType] = useState<"api" | "self_hosted">(startDraft?.connectionType ?? "api");
+  const [proxyMode, setProxyMode] = useState<"system" | "direct">(startDraft?.proxyMode ?? "direct");
+  const [capabilityAutoCheck, setCapabilityAutoCheck] = useState(startDraft?.capabilityAutoCheck ?? true);
   const [kinds, setKinds] = useState(() =>
-    initialKindStates(initialKinds, initial?.url ?? "", catalog.models),
+    initialKindStates(initialState?.kinds ?? initialKinds, startUrl, catalog.models),
   );
   const [discovering, setDiscovering] = useState(false);
   const [discoveryError, setDiscoveryError] = useState("");
@@ -236,6 +266,15 @@ export function ModelConnectionForm({
     .filter((kind) => !retrying.size || retrying.has(kind))
     .reduce((total, kind) => total + kinds[kind].selected.length, 0);
   const locked = busy || discovering;
+  const currentState = (
+    nextReceipts: ConnectionSaveAttempt[] = receipts,
+    nextPending: Partial<Record<ConnectionKind, string>> = pending,
+  ): ConnectionFormState => ({
+    receipts: nextReceipts,
+    pending: nextPending,
+    draft: { url, apiKey, authMode, connectionType, proxyMode, capabilityAutoCheck },
+    kinds: kindDrafts(kinds),
+  });
   const update = (kind: ConnectionKind, patch: Partial<KindState>) =>
     setKinds((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }));
   const resetDiscovery = () => {
@@ -433,7 +472,7 @@ export function ModelConnectionForm({
       }
       setReceipts(saved);
       setPending(nextPending);
-      onStateChange?.({ receipts: saved, pending: nextPending });
+      onStateChange?.(currentState(saved, nextPending));
       const combined = mergeReceipts(saved);
       if (
         !failure
@@ -456,7 +495,11 @@ export function ModelConnectionForm({
     >
       <header className="cw-model-editor-header">
         <button type="button" className="cw-settings-button cw-settings-button-icon"
-          aria-label={t("models.connection.back")} onClick={onClose} disabled={locked}>
+          aria-label={t("models.connection.back")}
+          onClick={() => {
+            onStateChange?.(currentState());
+            onClose();
+          }} disabled={locked}>
           <CanvasIcon name="back" size={18} />
         </button>
         <div>
