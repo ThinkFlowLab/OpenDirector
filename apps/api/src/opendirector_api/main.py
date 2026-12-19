@@ -53,6 +53,7 @@ from opendirector_api.skills import skill_routes
 from opendirector_api.voices import voice_routes
 from opendirector.local_comfyui.models.h3_lite import H3LiteManager
 from opendirector.local_comfyui.image_runtime import H3ImageManager, MossManager, QwenImageManager
+from opendirector.domain.providers.comfyui import is_local_comfyui
 from opendirector.domain.providers.local_models import local_error
 from opendirector_api.lan import LanAccess
 from opendirector_api.local_models import local_model_routes
@@ -143,7 +144,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     local_moss = creation_generation.provider.comfy_moss.manager if generation_provider is None else MossManager()
 
     def local_runtime_state(item: dict) -> dict:
-        if item.get('protocol') == 'comfyui':
+        if is_local_comfyui(item):
             try:
                 runtime = image_managers.get(item['modelId'], h3_lite)
                 port = urlparse(item['url']).port or runtime.supervisor.port
