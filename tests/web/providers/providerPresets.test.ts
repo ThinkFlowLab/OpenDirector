@@ -1646,6 +1646,17 @@ test("reopening a saved vLLM-Omni stage keeps its protocol", () => {
   }
 });
 
+test("the speech recognition stage note requires a transcription server in both languages", () => {
+  const en = translate("en-US", "models.service.asrNote");
+  const zh = translate("zh-CN", "models.service.asrNote");
+  assert.match(en, /requires an ASR server that implements \/audio\/transcriptions/);
+  assert.match(en, /not the default vLLM-Omni server at http:\/\/127\.0\.0\.1:8000/);
+  assert.match(zh, /需要实现 \/audio\/transcriptions 的 ASR 服务/);
+  assert.match(zh, /而不是 http:\/\/127\.0\.0\.1:8000 上的默认 vLLM-Omni 服务/);
+  assert.doesNotMatch(en, /[\u4e00-\u9fff]/);
+  assert.doesNotMatch(zh, /Speech recognition/);
+});
+
 test("the local vLLM-Omni service reads in both languages", () => {
   const preset = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
   const previous = getActiveLocale();

@@ -262,7 +262,7 @@ export const models = {
   "models.service.scoreNote":
     "Transcription models convert reference music into a score for YuE2 reference generation; they do not generate audio themselves.",
   "models.service.asrNote":
-    "Speech recognition models are used by audio transcription tools; they do not generate audio themselves.",
+    "Speech recognition models are used by audio transcription tools; they do not generate audio themselves. This stage requires an ASR server that implements /audio/transcriptions, not the default vLLM-Omni server at http://127.0.0.1:8000.",
   "models.service.videoAdapter": "Video adapter",
   "models.service.adapterAuto":
     "Auto-detect known models; use the generic first-frame API for others",

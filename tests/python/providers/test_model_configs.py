@@ -1542,19 +1542,31 @@ def test_malformed_saved_preset_id_is_rejected_on_read(tmp_path, preset_id):
         ModelConfigs(tmp_path).list()
 
 
-def test_preset_id_is_bounded_on_write(tmp_path):
+@pytest.mark.parametrize("preset_id", [5, ["a"], "", "x" * 65])
+def test_preset_id_is_bounded_on_write(tmp_path, preset_id):
     configs = ModelConfigs(tmp_path)
-    with pytest.raises(ProjectError) as too_long:
+    with pytest.raises(ProjectError) as rejected:
         configs.save("image", "http://127.0.0.1:8000/v1", "m", "",
                      connection_type="self_hosted", protocol="openai", auth_mode="none",
-                     preset_id="x" * 65)
-    assert too_long.value.code == "model_preset_invalid"
-    with pytest.raises(ProjectError) as empty:
+                     preset_id=preset_id)
+    assert rejected.value.code == "model_preset_invalid"
+    with pytest.raises(ProjectError) as rejected_many:
         configs.save_many("image", "http://127.0.0.1:8000/v1", ["m"], "",
                           connection_type="self_hosted", protocol="openai", auth_mode="none",
-                          preset_id="")
-    assert empty.value.code == "model_preset_invalid"
+                          preset_id=preset_id)
+    assert rejected_many.value.code == "model_preset_invalid"
     assert ModelConfigs(tmp_path).list() == []
+
+
+def test_saved_preset_id_none_is_allowed_on_read(tmp_path):
+    configs = ModelConfigs(tmp_path)
+    configs.save("image", "http://127.0.0.1:8000/v1", "m", "",
+                 connection_type="self_hosted", protocol="openai", auth_mode="none",
+                 preset_id="vllm-omni-local")
+    data = json.loads(configs.path.read_text())
+    data["models"][0]["presetId"] = None
+    configs.path.write_text(json.dumps(data))
+    assert ModelConfigs(tmp_path).list()[0]["presetId"] is None
 
 
 def test_omitted_preset_update_preserves_compatible_peer_identity(api):

@@ -128,10 +128,8 @@ class ModelConfigs:
                     raise ValueError()
                 if 'capabilityAutoCheck' in item and type(item['capabilityAutoCheck']) is not bool:
                     raise ValueError()
-                if 'presetId' in item and not (
-                        item['presetId'] is None
-                        or isinstance(item['presetId'], str) and 0 < len(item['presetId']) <= 64):
-                    raise ValueError()
+                if 'presetId' in item:
+                    preset_identity(item['presetId'])
                 identifier(item["id"])
                 if 'storage' in item:
                     storage_settings(item['storage'])
