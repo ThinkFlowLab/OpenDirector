@@ -131,24 +131,16 @@ def events(raw: dict, state: dict) -> list[dict]:
         reason = raw.get('reason')
         error_message = raw.get('errorMessage')
         update = {'type': 'compaction', 'active': False, 'reason': reason}
-        if not error_message:
+        if not error_message or raw.get('aborted'):
             state.pop('compaction_failures', None)
-            state.pop('compaction_failure_signature', None)
             return [update]
         if reason == 'overflow':
             if not raw.get('willRetry'):
                 state['terminal_error'] = (str(error_message), None)
             return [update]
         if reason == 'threshold':
-            result = raw.get('result') or {}
-            tokens = result.get('tokensBefore') if isinstance(result, dict) else None
-            if tokens is None:
-                tokens = raw.get('tokensBefore')
-            signature = (reason, str(error_message), tokens)
-            failures = (state.get('compaction_failures', 0) + 1
-                        if state.get('compaction_failure_signature') == signature else 1)
+            failures = state.get('compaction_failures', 0) + 1
             state['compaction_failures'] = failures
-            state['compaction_failure_signature'] = signature
             if failures >= COMPACTION_FAILURE_LIMIT:
                 raise ProjectError(COMPACTION_FAILED_MESSAGE, 502, code='pi_compaction_failed')
         return [update]

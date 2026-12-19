@@ -111,10 +111,14 @@ if mode == 'compaction_progress':
     emit({'type': 'agent_settled', 'aborted': False})
     raise SystemExit(0)
 if mode == 'threshold_compaction_repeated_failed':
-    for _ in range(2):
+    errors = [
+        'Auto-compaction failed: Summarization failed: generation hit the token cap',
+        'Auto-compaction failed: Summarization failed: upstream reset',
+    ]
+    for error in errors:
         emit({'type': 'compaction_start', 'reason': 'threshold'})
         emit({'type': 'compaction_end', 'reason': 'threshold', 'aborted': False, 'willRetry': False,
-              'errorMessage': 'Auto-compaction failed: Summarization failed: generation hit the token cap'})
+              'errorMessage': error})
     emit(end('stop', None, content=[]))
     emit({'type': 'agent_settled', 'aborted': False})
     raise SystemExit(0)
@@ -352,6 +356,22 @@ def test_repeated_threshold_compaction_failures_stop_the_turn(cli, tmp_path, mon
     assert exc.value.code == 'pi_compaction_failed'
     trace = next(tmp_path.rglob('*.pi.jsonl')).read_text()
     assert trace.count('compaction_end') == 2
+    assert 'generation hit the token cap' in trace and 'upstream reset' in trace
+
+
+def test_threshold_compaction_break_resets_on_abort_and_counts_changing_errors():
+    state = {}
+    failure = lambda message: {
+        'type': 'compaction_end', 'reason': 'threshold', 'aborted': False, 'errorMessage': message,
+    }
+    pi.events(failure('first error'), state)
+    update = pi.events({'type': 'compaction_end', 'reason': 'threshold', 'aborted': True,
+                        'errorMessage': 'Aborted'}, state)
+    assert update == [{'type': 'compaction', 'active': False, 'reason': 'threshold'}]
+    pi.events(failure('second error'), state)
+    with pytest.raises(ProjectError, match='压缩上下文连续失败') as exc:
+        pi.events(failure('third error'), state)
+    assert exc.value.code == 'pi_compaction_failed'
 
 
 def test_successful_compaction_resets_threshold_failure_count(cli, tmp_path, monkeypatch):

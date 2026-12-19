@@ -95,24 +95,33 @@ def normalize_usage(raw: object) -> dict[str, int] | None:
     return usage
 
 
+COMPACTION_SYSTEM_PREFIX = (
+    "You are a context summarization assistant. Your task is to read a conversation"
+)
+
+
 def is_compaction_request(messages: object) -> bool:
     if not isinstance(messages, list):
         return False
-    texts: list[str] = []
     for message in messages:
-        if not isinstance(message, dict):
+        if not isinstance(message, dict) or message.get("role") not in ("system", "developer"):
             continue
         content = message.get("content")
         if isinstance(content, str):
-            texts.append(content)
+            text = content
         elif isinstance(content, list):
-            for block in content:
-                if isinstance(block, dict) and block.get("type") == "text":
-                    text = block.get("text")
-                    if isinstance(text, str):
-                        texts.append(text)
-    combined = "\n".join(texts)
-    return "context summarization assistant" in combined
+            text = "\n".join(
+                block["text"]
+                for block in content
+                if isinstance(block, dict)
+                and block.get("type") == "text"
+                and isinstance(block.get("text"), str)
+            )
+        else:
+            continue
+        if text.lstrip().startswith(COMPACTION_SYSTEM_PREFIX):
+            return True
+    return False
 
 
 def _merge_usage(previous: dict[str, int] | None, observed: dict[str, int] | None) -> dict[str, int] | None:

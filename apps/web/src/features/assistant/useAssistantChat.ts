@@ -45,6 +45,7 @@ import type { CanvasNode } from "../providers/model";
 import { pendingCanvasReferences } from "../canvas/pendingCanvasReferences.ts";
 import type { Translate } from "../../i18n/I18nProvider.tsx";
 import { turnRequest, type ChatEditing } from "./chatTurnRequest.ts";
+import { nextCompactingNow } from "./compactionState";
 
 export interface ProjectChatAsset extends ReferenceAsset {
   kind: string;
@@ -677,6 +678,7 @@ export function useAssistantChat(
             clearConfirmedTurns(projectId, event.conversation);
           }
           if (!alive.current) return;
+          setCompactingNow((active) => nextCompactingNow(active, event));
           if (event.type === "start") {
             setStarted(true);
             // Accept the server's draft reset while keeping current picker selections.
@@ -699,7 +701,6 @@ export function useAssistantChat(
             }));
           } else if (event.type === "delta" || event.type === "replace") {
             setThinkingNow(false);
-            setCompactingNow(false);
             setValue((previous) => ({
               ...previous,
               messages: previous.messages.map((message) =>
@@ -720,9 +721,6 @@ export function useAssistantChat(
             }));
           } else if (event.type === "thinking") {
             setThinkingNow(true);
-            setCompactingNow(false);
-          } else if (event.type === "compaction") {
-            setCompactingNow(event.active);
           } else if (event.type === "plan") {
             setValue((previous) => ({
               ...previous,
@@ -731,7 +729,6 @@ export function useAssistantChat(
             }));
           } else if (event.type === "tool") {
             setThinkingNow(false);
-            setCompactingNow(false);
             const { type, ...tool } = event;
             setValue((previous) => ({
               ...previous,
@@ -746,7 +743,6 @@ export function useAssistantChat(
             }));
             if (event.status !== "running") onEnd.current();
           } else if (event.type === "end") {
-            setCompactingNow(false);
             if (event.nextTurnId) turnId.current = event.nextTurnId;
             const messages = event.conversation?.messages;
             // The reply can finish before the next draft reaches autosave.

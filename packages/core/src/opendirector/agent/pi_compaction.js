@@ -2,25 +2,48 @@ const SUMMARY_MAX_TOKENS = 4096;
 const SUMMARY_CHARS_PER_TOKEN = 0.75;
 const PREVIOUS_SUMMARY_MAX_CHARS = 16000;
 const CONVERSATION_MAX_CHARS = 60000;
+const MIN_INPUT_TOKENS = 1024;
+const PROMPT_OVERHEAD_TOKENS = 256;
+const CUSTOM_INSTRUCTIONS_MAX_CHARS = 2000;
 const TOOL_RESULT_MAX_CHARS = 2000;
 const MESSAGE_TEXT_MAX_CHARS = 8000;
+const SUMMARY_SYSTEM_PROMPT =
+  "You are a context summarization assistant. Your task is to read a conversation between a user and an AI assistant, then produce a structured summary following the exact format specified.\n\n" +
+  "Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.";
+
+function positiveNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
 
 function clip(text, maxChars) {
   const value = String(text ?? "");
-  if (value.length <= maxChars) return value;
-  const suffix = `\n[... ${value.length - maxChars} more characters truncated]`;
-  return `${value.slice(0, Math.max(0, maxChars - suffix.length))}${suffix}`;
+  const limit = Math.max(0, Math.floor(Number(maxChars) || 0));
+  if (value.length <= limit) return value;
+  if (limit === 0) return "";
+  const suffix = `\n[... ${value.length - limit} more characters truncated]`;
+  if (limit <= suffix.length) return value.slice(0, limit);
+  return `${value.slice(0, limit - suffix.length)}${suffix}`;
 }
 
-function summaryBudget(modelMaxTokens) {
-  const maxTokens = Math.max(
-    256,
-    Math.min(SUMMARY_MAX_TOKENS, Number(modelMaxTokens) || SUMMARY_MAX_TOKENS),
+export function summaryBudget(modelMaxTokens, modelContextWindow) {
+  const modelLimit = positiveNumber(modelMaxTokens);
+  const contextWindow = positiveNumber(modelContextWindow);
+  let maxTokens = Math.min(
+    SUMMARY_MAX_TOKENS,
+    modelLimit ? Math.max(1, Math.floor(modelLimit)) : SUMMARY_MAX_TOKENS,
   );
+  if (contextWindow) {
+    maxTokens = Math.max(
+      1,
+      Math.min(maxTokens, Math.floor(contextWindow - MIN_INPUT_TOKENS)),
+    );
+  }
   return {
     maxTokens,
-    maxChars: Math.max(128, Math.floor(maxTokens * SUMMARY_CHARS_PER_TOKEN)),
-    targetTokens: Math.max(128, Math.floor(maxTokens / 2)),
+    maxChars: Math.max(1, Math.floor(maxTokens * SUMMARY_CHARS_PER_TOKEN)),
+    targetTokens: Math.max(1, Math.floor(maxTokens / 2)),
+    contextWindow,
   };
 }
 
@@ -42,7 +65,7 @@ function serializeMessages(messages) {
       if (text) parts.push(`[User]: ${clip(text, MESSAGE_TEXT_MAX_CHARS)}`);
     } else if (message.role === "assistant") {
       const blocks = Array.isArray(message.content) ? message.content : [];
-      const text = contentText(blocks).trim();
+      const text = contentText(message.content).trim();
       if (text) parts.push(`[Assistant]: ${clip(text, MESSAGE_TEXT_MAX_CHARS)}`);
       const toolCalls = blocks
         .filter((block) => block && block.type === "toolCall")
@@ -82,15 +105,7 @@ export function buildSummaryPrompt(
   customInstructions,
   budget = summaryBudget(SUMMARY_MAX_TOKENS),
 ) {
-  const messages = [...(preparation.messagesToSummarize ?? []), ...(preparation.turnPrefixMessages ?? [])];
-  const conversation = clip(serializeMessages(messages), CONVERSATION_MAX_CHARS);
-  const previous = String(preparation.previousSummary ?? "").trim();
-  const parts = [];
-  if (previous) {
-    parts.push(`<previous-summary>\n${clip(previous, PREVIOUS_SUMMARY_MAX_CHARS)}\n</previous-summary>`);
-  }
-  parts.push(`<conversation>\n${conversation}\n</conversation>`);
-  parts.push(
+  const baseInstructions =
     "You are a context summarization assistant for a long running agent task. " +
     "Rewrite and compress the optional previous summary plus the new conversation into one fresh, compact checkpoint. " +
     "Do NOT preserve every detail from the previous summary: drop superseded details, resolved blockers, old logs, " +
@@ -101,9 +116,54 @@ export function buildSummaryPrompt(
     "Use this exact structure:\n\n" +
     "## Goal\n## Constraints & Preferences\n## Progress\n### Done\n### In Progress\n### Blocked\n" +
     "## Key Decisions\n## Next Steps\n## Critical Context\n\n" +
-    "Do NOT continue the conversation and do NOT call tools. Output only the summary.",
+    "Do NOT continue the conversation and do NOT call tools. Output only the summary.";
+  const customLimit = budget.contextWindow
+    ? Math.min(
+        CUSTOM_INSTRUCTIONS_MAX_CHARS,
+        Math.max(
+          0,
+          Math.floor(
+            Math.max(0, budget.contextWindow - budget.maxTokens) *
+              0.15 *
+              SUMMARY_CHARS_PER_TOKEN,
+          ),
+        ),
+      )
+    : CUSTOM_INSTRUCTIONS_MAX_CHARS;
+  const custom = clip(String(customInstructions ?? "").trim(), customLimit);
+  const customSection = custom ? `\n\nAdditional focus: ${custom}` : "";
+  const instructions = `${baseInstructions}${customSection}`;
+  const overheadTokens =
+    Math.ceil((SUMMARY_SYSTEM_PROMPT.length + baseInstructions.length) / 3) +
+    Math.ceil(customSection.length / SUMMARY_CHARS_PER_TOKEN) +
+    PROMPT_OVERHEAD_TOKENS;
+  const inputCharLimit = budget.contextWindow
+    ? Math.floor(
+        Math.max(
+          0,
+          budget.contextWindow - budget.maxTokens - overheadTokens,
+        ) * SUMMARY_CHARS_PER_TOKEN,
+      )
+    : PREVIOUS_SUMMARY_MAX_CHARS + CONVERSATION_MAX_CHARS;
+  const previousRaw = String(preparation.previousSummary ?? "").trim();
+  const previous = previousRaw
+    ? clip(
+        previousRaw,
+        Math.min(PREVIOUS_SUMMARY_MAX_CHARS, Math.floor(inputCharLimit * 0.25)),
+      )
+    : "";
+  const conversationLimit = Math.min(
+    CONVERSATION_MAX_CHARS,
+    Math.max(0, inputCharLimit - previous.length - (previous ? 37 : 0)),
   );
-  if (customInstructions) parts.push(`Additional focus: ${customInstructions}`);
+  const messages = [...(preparation.messagesToSummarize ?? []), ...(preparation.turnPrefixMessages ?? [])];
+  const conversation = clip(serializeMessages(messages), conversationLimit);
+  const parts = [];
+  if (previous) {
+    parts.push(`<previous-summary>\n${previous}\n</previous-summary>`);
+  }
+  parts.push(`<conversation>\n${conversation}\n</conversation>`);
+  parts.push(instructions);
   return parts.join("\n\n");
 }
 
@@ -111,16 +171,18 @@ export default function piCompactionExtension(pi) {
   pi.on("session_before_compact", async (event, ctx) => {
     const preparation = event?.preparation;
     const model = ctx?.model;
-    const complete = ctx?.modelRegistry?.complete;
-    if (!preparation || !model || typeof complete !== "function") return undefined;
-    const budget = summaryBudget(model.maxTokens);
+    const registry = ctx?.modelRegistry;
+    const streamSimple = registry?.streamSimple;
+    if (!preparation || !model || typeof streamSimple !== "function") return undefined;
+    const budget = summaryBudget(model.maxTokens, model.contextWindow);
     const prompt = buildSummaryPrompt(preparation, event.customInstructions, budget);
     let response;
     try {
-      response = await complete.call(
-        ctx.modelRegistry,
+      const stream = streamSimple.call(
+        registry,
         model,
         {
+          systemPrompt: SUMMARY_SYSTEM_PROMPT,
           messages: [
             {
               role: "user",
@@ -131,12 +193,12 @@ export default function piCompactionExtension(pi) {
         },
         {
           maxTokens: budget.maxTokens,
-          reasoning: "off",
           signal: event.signal,
           cacheRetention: "none",
           sessionId: event.sessionId,
         },
       );
+      response = await stream?.result?.();
     } catch {
       return undefined;
     }

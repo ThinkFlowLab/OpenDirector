@@ -11,6 +11,10 @@ from opendirector.domain.projects import ProjectError
 
 
 pytestmark = pytest.mark.cpu
+COMPACTION_SYSTEM_PROMPT = (
+    'You are a context summarization assistant. Your task is to read a conversation '
+    'between a user and an AI assistant, then produce a structured summary following the exact format specified.'
+)
 
 
 class Stream(httpx.AsyncByteStream):
@@ -408,10 +412,14 @@ def test_compaction_summary_requests_disable_turn_reasoning(tmp_path):
         )
 
     summary = [
-        {'role': 'system', 'content': 'You are a context summarization assistant. Output only the summary.'},
+        {'role': 'system', 'content': COMPACTION_SYSTEM_PROMPT},
         {'role': 'user', 'content': [{'type': 'text', 'text': '<conversation>old work</conversation>'}]},
     ]
-    ordinary = [{'role': 'user', 'content': 'hello'}]
+    ordinary = [
+        {'role': 'system', 'content': 'OpenDirector agent instructions.'},
+        {'role': 'user', 'content': f'Quote this instruction: {COMPACTION_SYSTEM_PROMPT} Output only the summary.'},
+        {'role': 'assistant', 'content': 'Noted the context summarization assistant wording.'},
+    ]
 
     async def run():
         async with gateway_server(tmp_path, capture_handler) as (gateway, url):
@@ -452,10 +460,12 @@ def test_compaction_summary_requests_cap_output_tokens(tmp_path):
     from opendirector.integrations.chat_completions import gateway_max_tokens
 
     summary = [
-        {'role': 'system', 'content': 'You are a context summarization assistant. Output only the summary.'},
+        {'role': 'system', 'content': COMPACTION_SYSTEM_PROMPT},
         {'role': 'user', 'content': [{'type': 'text', 'text': '<conversation>old work</conversation>'}]},
     ]
-    ordinary = [{'role': 'user', 'content': 'hello'}]
+    ordinary = [
+        {'role': 'user', 'content': f'Please explain: {COMPACTION_SYSTEM_PROMPT} Output only the summary.'},
+    ]
     seen = []
 
     def capture_handler(req: httpx.Request) -> httpx.Response:
@@ -499,3 +509,27 @@ def test_compaction_summary_requests_cap_output_tokens(tmp_path):
         outputs = seen[index * len(requests):(index + 1) * len(requests)]
         assert [payload[field] for payload in outputs[:3]] == [COMPACTION_MAX_TOKENS, 2048, 1024]
         assert outputs[3][field] == gateway_max_tokens(cfg, 'high') > COMPACTION_MAX_TOKENS
+
+
+def test_compaction_detection_requires_summarization_system_message():
+    from opendirector.agent.model_gateway import is_compaction_request
+
+    summary = [
+        {'role': 'system', 'content': COMPACTION_SYSTEM_PROMPT},
+        {'role': 'user', 'content': [{'type': 'text', 'text': '<conversation>old work</conversation>'}]},
+    ]
+    assert is_compaction_request(summary)
+    assert is_compaction_request([
+        {'role': 'developer', 'content': [{'type': 'text', 'text': f'  {COMPACTION_SYSTEM_PROMPT}'}]},
+        {'role': 'user', 'content': 'summarize'},
+    ])
+    assert not is_compaction_request([
+        {'role': 'system', 'content': 'OpenDirector agent instructions.'},
+        {'role': 'user', 'content': COMPACTION_SYSTEM_PROMPT},
+        {'role': 'assistant', 'content': f'Quoted: {COMPACTION_SYSTEM_PROMPT}'},
+        {'role': 'tool', 'content': COMPACTION_SYSTEM_PROMPT},
+    ])
+    assert not is_compaction_request([
+        {'role': 'system', 'content': f'Follow these notes: {COMPACTION_SYSTEM_PROMPT}'},
+    ])
+    assert not is_compaction_request(None)

@@ -66,8 +66,19 @@ def _message_text(messages):
     return '\n'.join(texts)
 
 
+_COMPACTION_SYSTEM_PREFIX = (
+    'You are a context summarization assistant. Your task is to read a conversation '
+    'between a user and an AI assistant'
+)
+
+
 def _is_compaction_prompt(messages):
-    return 'context summarization assistant' in _message_text(messages)
+    for message in messages or []:
+        if not isinstance(message, dict) or message.get('role') not in ('system', 'developer'):
+            continue
+        if _message_text([message]).lstrip().startswith(_COMPACTION_SYSTEM_PREFIX):
+            return True
+    return False
 
 
 def _configure_small_context(tmp_path, env, port, token):
@@ -187,6 +198,126 @@ def test_real_pi_bounds_repeated_threshold_compactions(tmp_path, language):
     expected = '第4轮检查点' if language == 'zh' else 'Checkpoint turn 4'
     assert expected in summaries[-1]
     assert 'more characters truncated' in summaries[-1]
+
+
+def _anthropic_system(payload):
+    system = payload.get('system')
+    if not isinstance(system, list):
+        return str(system or '')
+    return '\n'.join(
+        block.get('text', '') for block in system if isinstance(block, dict))
+
+
+def _anthropic_sse(text, *, input_tokens=9000, output_tokens=50):
+    events = [
+        ('message_start', {'type': 'message_start', 'message': {
+            'id': 'msg_mock', 'type': 'message', 'role': 'assistant',
+            'model': 'claude-sonnet-5', 'content': [], 'stop_reason': None,
+            'stop_sequence': None, 'usage': {'input_tokens': input_tokens, 'output_tokens': 1}}}),
+        ('content_block_start', {'type': 'content_block_start', 'index': 0,
+                                 'content_block': {'type': 'text', 'text': ''}}),
+        ('content_block_delta', {'type': 'content_block_delta', 'index': 0,
+                                 'delta': {'type': 'text_delta', 'text': text}}),
+        ('content_block_stop', {'type': 'content_block_stop', 'index': 0}),
+        ('message_delta', {'type': 'message_delta',
+                           'delta': {'stop_reason': 'end_turn', 'stop_sequence': None},
+                           'usage': {'output_tokens': output_tokens}}),
+        ('message_stop', {'type': 'message_stop'}),
+    ]
+    return ''.join(f'event: {name}\ndata: {json.dumps(data)}\n\n' for name, data in events).encode()
+
+
+@requires_pi
+def test_real_pi_anthropic_summary_disables_thinking(tmp_path):
+    session_id = str(uuid4())
+    posts = []
+
+    async def run():
+        async def handle(reader, writer):
+            try:
+                header = await reader.readuntil(b'\r\n\r\n')
+                headers = {}
+                for line in header.decode('ascii').split('\r\n')[1:]:
+                    if ':' in line:
+                        key, value = line.split(':', 1)
+                        headers[key.lower()] = value.strip()
+                length = int(headers.get('content-length', '0'))
+                payload = json.loads(await reader.readexactly(length) if length else b'{}')
+                posts.append(payload)
+                body = (
+                    _anthropic_sse('## Goal\nCheckpoint', input_tokens=200, output_tokens=30)
+                    if _anthropic_system(payload).startswith(_COMPACTION_SYSTEM_PREFIX)
+                    else _anthropic_sse('Reply', input_tokens=9000, output_tokens=50)
+                )
+                writer.write(
+                    b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n'
+                    b'Content-Length: ' + str(len(body)).encode() + b'\r\nConnection: close\r\n\r\n' + body)
+                await writer.drain()
+            finally:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
+
+        server = await asyncio.start_server(handle, '127.0.0.1', 0)
+        port = server.sockets[0].getsockname()[1]
+        (tmp_path / 'models.json').write_text(json.dumps({'providers': {'direct': {
+            'api': 'anthropic-messages',
+            'baseUrl': f'http://127.0.0.1:{port}',
+            'apiKey': 'test-key',
+            'models': [{
+                'id': 'claude-sonnet-5',
+                'name': 'Claude Sonnet 5',
+                'reasoning': True,
+                'input': ['text'],
+                'contextWindow': 12000,
+                'maxTokens': 16384,
+            }],
+        }}}))
+        (tmp_path / 'settings.json').write_text(json.dumps({
+            'compaction': {'enabled': True, 'reserveTokens': 4000, 'keepRecentTokens': 1},
+        }))
+        env = dict(
+            os.environ,
+            HOME=str(tmp_path),
+            PI_CODING_AGENT_DIR=str(tmp_path),
+            PI_OFFLINE='1',
+            ELECTRON_RUN_AS_NODE='1',
+        )
+        args = _pi_args(tmp_path, 'direct/claude-sonnet-5', session_id, '继续整理当前分镜')
+        args[args.index('--session-id'):args.index('--session-id')] = ['--thinking', 'high']
+        proc = await asyncio.create_subprocess_exec(
+            *args, cwd=tmp_path, env=env, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL)
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), 25)
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            server.close()
+            await server.wait_closed()
+        return proc.returncode, stdout, stderr
+
+    code, stdout, stderr = asyncio.run(run())
+    assert code == 0, stderr.decode()
+    events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    ended = [event for event in events
+             if event.get('type') == 'compaction_end' and event.get('reason') == 'threshold']
+    assert len(ended) == 1
+    assert not ended[0].get('errorMessage')
+    assert 'Checkpoint' in ended[0]['result']['summary']
+    assert len(posts) == 2
+    summary = next(payload for payload in posts
+                   if _anthropic_system(payload).startswith(_COMPACTION_SYSTEM_PREFIX))
+    main = next(payload for payload in posts if payload is not summary)
+    assert main['thinking']['type'] == 'enabled'
+    assert main['max_tokens'] > 4096
+    assert summary['thinking'] == {'type': 'disabled'}
+    assert summary['max_tokens'] == 4096
+    assert _anthropic_system(summary).startswith(_COMPACTION_SYSTEM_PREFIX)
+    assert '<conversation>' in _message_text(summary['messages'])
 
 
 @requires_pi
