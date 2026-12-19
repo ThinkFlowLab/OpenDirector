@@ -101,6 +101,7 @@ export const generation = {
   "spend.operation.video.edit": "视频编辑",
   "spend.operation.video.matting": "视频抠像",
   "spend.operation.video.motion_capture": "深度动作捕捉",
+  "spend.operation.audio.transcribe": "语音转录",
   "spend.operation.audio.separate": "音轨分离",
   "spend.operation.audio.speech": "语音合成",
   "spend.operation.audio.music": "音乐生成",

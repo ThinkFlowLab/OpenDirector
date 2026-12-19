@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { PriceLine, SpendQuote } from "../../../apps/web/src/contracts/generated.ts";
 import { generationOutput, money, uniformOutputPrice } from "../../../apps/web/src/features/canvas/spendPresentation.ts";
+import { translate } from "../../../apps/web/src/i18n/messages.ts";
+
+test("transcription has a readable name on quotes and cost history", () => {
+  assert.equal(translate("zh-CN", "spend.operation.audio.transcribe"), "语音转录");
+  assert.equal(translate("en-US", "spend.operation.audio.transcribe"), "Speech transcription");
+});
 
 function quote(operations: string[], count: number, candidates?: number): SpendQuote {
   const lines: PriceLine[] = operations.map(operation => ({

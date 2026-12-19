@@ -101,6 +101,7 @@ export const generation = {
   "spend.operation.video.edit": "Video editing",
   "spend.operation.video.matting": "Video matting",
   "spend.operation.video.motion_capture": "Depth capture",
+  "spend.operation.audio.transcribe": "Speech transcription",
   "spend.operation.audio.separate": "Audio separation",
   "spend.operation.audio.speech": "Speech synthesis",
   "spend.operation.audio.music": "Music generation",

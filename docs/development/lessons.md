@@ -8,7 +8,7 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## Model snapshots and private credentials
 
-- **Credential snapshot follow-up:** A pre-submission check of [PR #481](https://github.com/ThinkFlowLab/OpenDirector/pull/481) found that tool snapshots excluded `apiKey` but copied object-storage credentials into pending cost requests and project commits. Use an explicit public-field projection for ordinary tools and previews, and resolve credentials only for execution. Exercise confirmation, cancellation and restart with configured storage and upload tokens; inspect full project responses, immutable commit files and task records, as well as the outbound authentication. [Regression](../../tests/test_tool_model_credentials.py)
+- **Credential snapshot follow-up:** A pre-submission check of [PR #481](https://github.com/ThinkFlowLab/OpenDirector/pull/481) found that tool snapshots excluded `apiKey` but copied object-storage credentials into pending cost requests and project commits. Use an explicit public-field projection for ordinary tools and previews, and resolve credentials only for execution. Exercise confirmation, cancellation and restart with configured storage and upload tokens; inspect full project responses, immutable commit files and task records, as well as the outbound authentication. [Regression](../../tests/python/media_tools/test_tool_model_credentials.py)
 
 ## Batch admission and recovery ownership
 
