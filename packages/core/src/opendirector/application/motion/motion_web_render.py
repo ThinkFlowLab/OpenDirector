@@ -46,6 +46,7 @@ _SAFE_EXACT_STATIC_PATHS = frozenset(
     }
 )
 _CHROME_CONCURRENCY_SEMAPHORE = threading.BoundedSemaphore(value=3)
+_TERMINAL_JOB_STATUSES = frozenset({"done", "failed", "cancelled"})
 
 _MOTION_RENDER_ERROR_MESSAGES: dict[str, str] = {
     "motion_media_missing": "动效引用的媒体资产缺失或无法读取，请重新连接素材节点后重试。",
@@ -1646,7 +1647,7 @@ class MotionWebRenderManager:
         expired_jobs = [
             jid
             for jid, job in self._jobs.items()
-            if job.get("status") in {"done", "failed", "cancelled"} and now - job.get("updatedAt", now) > 600
+            if job.get("status") in _TERMINAL_JOB_STATUSES and now - job.get("updatedAt", now) > 600
         ]
         for jid in expired_jobs:
             job = self._jobs.pop(jid, None)
@@ -2085,6 +2086,15 @@ class MotionWebRenderManager:
                         job["error"] = _MOTION_RENDER_ERROR_MESSAGES.get(err_code, "Web 动效导出失败。")
                         job["errorCode"] = err_code
                         job["updatedAt"] = time.monotonic()
+            except BaseException:
+                logger.exception("motion_web_render.interrupted")
+                with self._lock:
+                    if job["status"] == "running":
+                        job["status"] = "failed"
+                        job["error"] = _MOTION_RENDER_ERROR_MESSAGES["motion_render_failed"]
+                        job["errorCode"] = "motion_render_failed"
+                        job["updatedAt"] = time.monotonic()
+                raise
             finally:
                 self.remove_page(page_token)
                 with self._lock:
@@ -2113,14 +2123,37 @@ class MotionWebRenderManager:
                         job["status"] = "cancelled"
                         job["updatedAt"] = time.monotonic()
                         should_cleanup_tmp = True
+                    elif job["status"] == "running":
+                        job["status"] = "failed"
+                        job["error"] = _MOTION_RENDER_ERROR_MESSAGES["motion_render_failed"]
+                        job["errorCode"] = "motion_render_failed"
+                        job["updatedAt"] = time.monotonic()
+                        should_cleanup_tmp = True
                     elif job["status"] == "failed":
                         should_cleanup_tmp = True
                 if should_cleanup_tmp:
                     shutil.rmtree(tmp_dir, ignore_errors=True)
                 done_event.set()
 
+        def _drop_unstarted_job() -> None:
+            with self._lock:
+                self._jobs.pop(job_id, None)
+            self.remove_page(page_token)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
         thread = threading.Thread(target=_worker, name=f"od-web-motion-{job_id[:8]}", daemon=True)
-        thread.start()
+        try:
+            thread.start()
+        except Exception as exc:
+            _drop_unstarted_job()
+            raise ProjectError(
+                _MOTION_RENDER_ERROR_MESSAGES["motion_render_failed"],
+                status=503,
+                code="motion_render_failed",
+            ) from exc
+        except BaseException:
+            _drop_unstarted_job()
+            raise
         return self.get_status(job_id)
 
     def active_job_count(self) -> int:
@@ -2132,25 +2165,31 @@ class MotionWebRenderManager:
             job = self._jobs.get(job_id)
             if not job:
                 raise ProjectError("未找到对应的动效导出任务。", status=404, code="motion_render_not_found")
-            return {
-                "jobId": job["jobId"],
-                "status": job["status"],
-                "frame": job["frame"],
-                "totalFrames": job["totalFrames"],
-                "percent": job["percent"],
-                "progress": round(float(job["percent"]) / 100.0, 4),
-                "error": job["error"],
-                "errorCode": job.get("errorCode"),
-            }
+            return self._status_locked(job)
 
-    def cancel_job(self, job_id: str) -> None:
+    @staticmethod
+    def _status_locked(job: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "jobId": job["jobId"],
+            "status": job["status"],
+            "frame": job["frame"],
+            "totalFrames": job["totalFrames"],
+            "percent": job["percent"],
+            "progress": round(float(job["percent"]) / 100.0, 4),
+            "error": job["error"],
+            "errorCode": job.get("errorCode"),
+        }
+
+    def cancel_job(self, job_id: str) -> dict[str, Any]:
         chrome_to_close: _ChromePipeSession | None = None
         ffmpeg_to_kill: subprocess.Popen[bytes] | None = None
         done_event: threading.Event | None = None
         with self._lock:
             job = self._jobs.get(job_id)
             if not job:
-                return
+                raise ProjectError("未找到对应的动效导出任务。", status=404, code="motion_render_not_found")
+            if job.get("status") in _TERMINAL_JOB_STATUSES:
+                return self._status_locked(job)
             job["cancelled"] = True
             cancel_ev = job.get("cancelEvent")
             if isinstance(cancel_ev, threading.Event):
@@ -2171,9 +2210,12 @@ class MotionWebRenderManager:
             done_event.wait(timeout=0.25)
         with self._lock:
             job = self._jobs.get(job_id)
-            if job and job["status"] == "running":
+            if not job:
+                raise ProjectError("未找到对应的动效导出任务。", status=404, code="motion_render_not_found")
+            if job["status"] == "running":
                 job["status"] = "cancelled"
                 job["updatedAt"] = time.monotonic()
+            return self._status_locked(job)
 
     def get_video_path(self, job_id: str, *, expected_project_id: str | None = None) -> Path:
         with self._lock:
