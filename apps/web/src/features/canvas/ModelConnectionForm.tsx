@@ -7,7 +7,7 @@ import {
   type ConnectionSaveReceipt,
   type ModelOptions,
 } from "../../backend/models.ts";
-import type { ModelConfig } from "../../backend/rules.ts";
+import type { ModelConfig, ModelKind } from "../../backend/rules.ts";
 import { useT } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/types";
 import { CanvasIcon } from "./CanvasIcon";
@@ -147,6 +147,30 @@ function mergeReceipts(
     saved: items.flatMap((item) => item.receipt.saved),
     rejected: items.flatMap((item) => item.receipt.rejected),
     kinds: [...new Set(items.flatMap((item) => item.receipt.kinds))],
+  };
+}
+
+function mergeAttemptReceipt(
+  previous: ConnectionSaveReceipt,
+  result: ConnectionSaveReceipt,
+  resent: ReadonlySet<ModelKind>,
+): ConnectionSaveReceipt {
+  return {
+    providerId: result.providerId,
+    saved: [
+      ...previous.saved.filter((row) => !resent.has(row.kind)),
+      ...result.saved,
+    ],
+    rejected: [
+      ...previous.rejected.filter((entry) => !resent.has(entry.kind)),
+      ...result.rejected,
+    ],
+    kinds: [
+      ...new Set([
+        ...previous.kinds.filter((kind) => !resent.has(kind)),
+        ...result.kinds,
+      ]),
+    ],
   };
 }
 
@@ -458,7 +482,13 @@ export function ModelConnectionForm({
             providerId: previous?.providerId || undefined,
             entries,
           });
-          saved.push({ url: target, receipt: result });
+          const resent = new Set<ModelKind>(entries.map((entry) => entry.kind));
+          saved.push({
+            url: target,
+            receipt: previous
+              ? mergeAttemptReceipt(previous, result, resent)
+              : result,
+          });
           for (const entry of entries) delete nextPending[entry.kind];
         } catch (problem) {
           failure = failure || errorMessage(problem);

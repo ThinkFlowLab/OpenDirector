@@ -434,6 +434,161 @@ try {
   "the retry preserves the saved connection settings");
   createdIds.push(...retryRows.map((item) => item.id));
 
+  const mergeBefore = new Set((await (await fetch(base + "/api/model-configs", { headers })).json())
+    .map((item) => item.id));
+  const mergeForm = await openConnectionForm(minimaxUrl, { connectionType: "api" });
+  await mergeForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await mergeForm.getByRole("region", { name: "Video generation" })
+    .getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Zhipu BigModel video API (CogVideoX-3)" });
+  await mergeForm.getByRole("checkbox", { name: "Audio generation", exact: true }).check();
+  await mergeForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await mergeForm.getByRole("checkbox", { name: chatModels[0], exact: true }).waitFor();
+  await mergeForm.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
+  await uncheckModels(mergeForm, [chatModels[1]]);
+  await mergeForm.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).waitFor();
+  await mergeForm.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).check();
+  await mergeForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).waitFor();
+  await mergeForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).check();
+  await mergeForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await mergeForm.getByText("Saved 1 modality", { exact: true }).waitFor();
+  await mergeForm.getByText(
+    "Video generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  await mergeForm.getByText(
+    "Audio generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  const mergeSaved = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !mergeBefore.has(item.id) && item.url === minimaxUrl);
+  const mergeProviderId = mergeSaved.find((item) => item.kind === "agent")?.providerId;
+  assert.ok(mergeProviderId, "the chat modality saved a connection receipt");
+  createdIds.push(...mergeSaved.map((item) => item.id));
+  await mergeForm.getByRole("region", { name: "Video generation" })
+    .getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Local H3 (ComfyUI)" });
+  await mergeForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await mergeForm.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
+  const mergeRetryRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  await mergeForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const mergeRetryBody = (await mergeRetryRequest).postDataJSON();
+  assert.deepEqual(mergeRetryBody.entries.map((entry) => entry.kind).sort(), ["audio", "video"]);
+  assert.equal(mergeRetryBody.providerId, mergeProviderId);
+  await mergeForm.getByText("Saved 2 modalities", { exact: true }).waitFor();
+  await mergeForm.getByText(
+    "Audio generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  assert.equal(
+    await mergeForm.getByText(
+      "Video generation was not saved: the configuration did not pass validation",
+      { exact: false },
+    ).count(),
+    0,
+    "a successful resend clears the previous rejection of that modality",
+  );
+  await mergeForm.getByRole("checkbox", { name: rejectedSpeechModel, exact: true }).uncheck();
+  await mergeForm.getByRole("checkbox", { name: "speech-2.8-hd", exact: true }).waitFor();
+  await mergeForm.getByRole("checkbox", { name: "speech-2.8-hd", exact: true }).check();
+  const mergeFinalRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  await mergeForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const mergeFinalBody = (await mergeFinalRequest).postDataJSON();
+  assert.equal(mergeFinalBody.providerId, mergeProviderId);
+  assert.deepEqual(mergeFinalBody.entries.map((entry) => entry.kind), ["audio"]);
+  await mergeForm.waitFor({ state: "hidden" });
+  const mergedRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !mergeBefore.has(item.id) && item.providerId === mergeProviderId);
+  assert.deepEqual([...new Set(mergedRows.map((item) => item.kind))].sort(),
+    ["agent", "audio", "video"],
+    "the final retry receipt and saved rows keep the modalities saved by earlier passes");
+  assert.ok(mergedRows.some((item) =>
+    item.kind === "audio" && item.modelId === "speech-2.8-hd"));
+  createdIds.push(...mergedRows.map((item) => item.id));
+
+  const parentRetryUrl = `http://127.0.0.1:12345/parent-retry/${suffix}`;
+  const parentBefore = new Set((await (await fetch(base + "/api/model-configs", { headers })).json())
+    .map((item) => item.id));
+  const parentRetryForm = await openConnectionForm(parentRetryUrl, { connectionType: "api" });
+  await parentRetryForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await parentRetryForm.getByRole("region", { name: "Video generation" })
+    .getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Zhipu BigModel video API (CogVideoX-3)" });
+  await parentRetryForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await parentRetryForm.getByRole("checkbox", { name: chatModels[0], exact: true }).waitFor();
+  await parentRetryForm.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
+  await uncheckModels(parentRetryForm, [chatModels[1]]);
+  await parentRetryForm.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).waitFor();
+  await parentRetryForm.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).check();
+  await parentRetryForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await parentRetryForm.getByText("Saved 1 modality", { exact: true }).waitFor();
+  await parentRetryForm.getByText(
+    "Video generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  const parentSaved = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !parentBefore.has(item.id) && item.url === parentRetryUrl);
+  const parentProviderId = parentSaved.find((item) => item.kind === "agent")?.providerId;
+  assert.ok(parentProviderId, "the partial save created a connection for its saved modality");
+  createdIds.push(...parentSaved.map((item) => item.id));
+  await parentRetryForm.getByRole("button", { name: "Back to the service form", exact: true }).click();
+  const parentService = dialog.getByRole("form", { name: "Add service" });
+  await parentService.waitFor();
+  const parentAutoCheck = parentService.getByRole("checkbox", {
+    name: "Automatically check service capabilities",
+  });
+  const nextAutoCheck = !(await parentAutoCheck.isChecked());
+  if (nextAutoCheck) await parentAutoCheck.check();
+  else await parentAutoCheck.uncheck();
+  await parentService.getByRole("combobox", { name: "Network connection mode" })
+    .selectOption("system");
+  await parentService
+    .getByRole("button", { name: "Configure other modalities too", exact: true }).click();
+  const parentMulti = dialog.getByRole("form", { name: "Add a connection" });
+  await parentMulti.getByText("Saved 1 modality", { exact: true }).waitFor();
+  await parentMulti.getByText(
+    "Video generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  assert.equal(await parentMulti.getByRole("combobox", { name: "Network connection mode" }).inputValue(), "system",
+    "reopening after a parent proxy edit uses the edited proxy mode");
+  assert.equal(
+    await parentMulti.getByRole("checkbox", { name: "Automatically check service capabilities" }).isChecked(),
+    nextAutoCheck,
+    "reopening after a parent auto-check edit uses the edited setting",
+  );
+  await parentMulti.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await parentMulti.getByRole("region", { name: "Video generation" })
+    .getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Local H3 (ComfyUI)" });
+  await parentMulti.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await parentMulti.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
+  const parentRetryRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  await parentMulti.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const parentRetryBody = (await parentRetryRequest).postDataJSON();
+  assert.equal(parentRetryBody.url, parentRetryUrl);
+  assert.equal(parentRetryBody.providerId, parentProviderId,
+    "a retry after a parent proxy or auto-check edit still joins the saved connection");
+  assert.equal(parentRetryBody.proxyMode, "system");
+  assert.equal(parentRetryBody.capabilityAutoCheck, nextAutoCheck);
+  await parentMulti.waitFor({ state: "hidden" });
+  const parentRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !parentBefore.has(item.id) && item.providerId === parentProviderId);
+  assert.deepEqual([...new Set(parentRows.map((item) => item.kind))].sort(), ["agent", "video"]);
+  createdIds.push(...parentRows.map((item) => item.id));
+
   const resumeUrl = `http://127.0.0.1:12345/resume/${suffix}`;
   const editedResumeUrl = `http://127.0.0.1:12345/resume-edited/${suffix}`;
   const resumeForm = await openConnectionForm(resumeUrl, { connectionType: "api", key: "fixture-key" });
@@ -698,6 +853,29 @@ try {
     "the text-only model persists its modalities after the connection save");
   createdIds.push(optionRow.id);
 
+  const reuseBefore = await (await fetch(base + "/api/model-configs", { headers })).json();
+  const reuseBeforeUrlIds = reuseBefore
+    .filter((item) => item.url === connectionUrl).map((item) => item.id).sort();
+  const reuseService = await openConnectionForm(connectionUrl, { multi: false });
+  const reuseButton = reuseService.getByRole("button", { name: /Reuse saved connection/ });
+  await reuseButton.waitFor();
+  await reuseButton.click();
+  assert.equal(
+    await reuseService.getByRole("button", { name: "Configure other modalities too", exact: true }).count(),
+    0,
+    "reusing a saved connection hides the multi-modal step",
+  );
+  await reuseService.getByRole("button", { name: "Save service", exact: true }).click();
+  await reuseService.waitFor({ state: "hidden" });
+  const reuseAfter = await (await fetch(base + "/api/model-configs", { headers })).json();
+  const reusedRows = reuseAfter.filter((item) => item.url === connectionUrl);
+  assert.deepEqual(reusedRows.map((item) => item.id).sort(), reuseBeforeUrlIds,
+    "keyless connection reuse creates no new rows or provider");
+  assert.equal(reuseAfter.length, reuseBefore.length,
+    "keyless connection reuse keeps the stored row count unchanged");
+  assert.equal(new Set(reusedRows.map((item) => item.providerId)).size, 1,
+    "keyless connection reuse keeps the existing provider id");
+
   assert.deepEqual(errors, []);
 
   await dialog.getByRole("button", { name: "Overview", exact: true }).click();
@@ -741,7 +919,7 @@ try {
 } finally {
   await browser.close();
   for (const id of createdIds) await fetch(base + "/api/model-configs/" + id, { method: "DELETE", headers });
-  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, "https://api.minimax.cn/v2", optionUrl];
+  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, "https://api.minimax.cn/v2", optionUrl, `http://127.0.0.1:12345/parent-retry/${suffix}`];
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const after = await (await fetch(base + "/api/model-configs", { headers })).json();
     const ours = after.filter((row) => urls.includes(row.url) && !beforeIds.has(row.id));

@@ -202,8 +202,19 @@ export function ModelServiceForm({
     );
   const canSave = canFetch && selectedModels.length > 0 && selectedModels.length <= 200 &&
     !selectedTestFailed && !selectedModels.some((id) => modelErrors[id]) && !storageInvalid;
+  const keepResumeReceipts = () =>
+    setConnectionResume((current) =>
+      current ? { receipts: current.receipts, pending: current.pending } : current,
+    );
   const update = (patch: ConnectionPatch) => {
-    setConnectionResume(undefined);
+    if (
+      patch.url !== undefined ||
+      patch.apiKey !== undefined ||
+      patch.nextLabsToken !== undefined ||
+      patch.authMode !== undefined ||
+      patch.connectionType !== undefined
+    ) setConnectionResume(undefined);
+    else keepResumeReceipts();
     patchConnection(patch);
     if (patch.url !== undefined || patch.apiKey !== undefined ||
         patch.authMode !== undefined || patch.proxyMode !== undefined) {
@@ -215,7 +226,7 @@ export function ModelServiceForm({
     setError("");
   };
   const loadModels = async () => {
-    setConnectionResume(undefined);
+    keepResumeReceipts();
     if (fetchPrerequisite) {
       setDiscoveryError(t(fetchPrerequisite));
       if (fetchPrerequisite === "generation.picker.addressRequired") setConnectionOpen(true);
@@ -640,7 +651,7 @@ export function ModelServiceForm({
           canFetch={canFetch}
           onFetch={() => void loadModels()}
           onChange={(ids) => {
-            setConnectionResume(undefined);
+            keepResumeReceipts();
             setSelectedModels(ids);
             setSelectionEdited(true);
             setError("");
@@ -664,7 +675,7 @@ export function ModelServiceForm({
                 options={optionsFor(id)}
                 disabled={locked}
                 onChange={(patch) => {
-                  setConnectionResume(undefined);
+                  keepResumeReceipts();
                   setModelOptions((current) => ({
                     ...current,
                     [id]: { ...current[id], ...patch },
@@ -707,7 +718,7 @@ export function ModelServiceForm({
                   })
                 : t("models.service.selectAtLeastOne"))}
         </div>
-        {!existing && multiModal && (
+        {!existing && multiModal && !connection && (
           <button
             type="button"
             className="cw-settings-button"
