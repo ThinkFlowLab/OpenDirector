@@ -256,6 +256,7 @@ try {
   const [savedSecond] = await secondReceipt.json();
   configuredIds.push(savedSecond.id);
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
+  await welcome.getByText("Selected assistant: Codex", { exact: true }).waitFor();
   const keptHarness = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
   assert.equal(keptHarness.runtime, "codex");
   assert.equal(keptHarness.modelSelections.agent, savedSecond.id);
