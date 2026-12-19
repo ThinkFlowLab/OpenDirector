@@ -320,6 +320,9 @@ def test_text_refinements_keep_latest_task_reference_group(configured_agent, mon
             assert str(run.task_id) == task_id
             assert references == [ref.observation() for ref in expected]
             assert run.earlier_references == earlier
+            latest = run.messages[-1]['content']
+            assert all(asset in latest for asset in assets[1:3])
+            assert assets[0] not in latest and assets[3] not in latest
 
 
 @pytest.mark.parametrize(('endpoint', 'mode', 'prior_status'), [
@@ -716,6 +719,7 @@ def test_plan_actions_use_latest_selection(configured_agent, monkeypatch, action
         if removed:
             delete_script(client, pid, root, assets[removed])
         path = root + f"/assistant/tasks/{task['taskId']}/"
+        monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '4200')
         result = client.post(path + action, json={'planRevision': 3})
         if removed == 'current':
             assert result.status_code == 409 and result.json()['code'] == 'plan_revision_stale'
@@ -731,9 +735,101 @@ def test_plan_actions_use_latest_selection(configured_agent, monkeypatch, action
         run, references = reads[-1]
         assert run.task_stage == 'executing'
         assert [str(ref.asset.assetId) for ref in run.turn_references] == [assets['current']]
+        assert run.rebuild_native_context
+        assert assets['current'] in run.messages[-1]['content']
+        assert assets['original'] not in run.messages[-1]['content']
         assert references == [ref.observation() for ref in run.turn_references]
         if removed is None:
             assert run.earlier_references == reads[0][0].turn_references
+
+
+@pytest.mark.parametrize(('kind', 'selection', 'retain'), [
+    ('inspection', 'replace', None),
+    ('read', 'reorder', None),
+    ('read', 'expand', None),
+    ('write', 'replace', False),
+    ('write', 'reorder', True),
+    ('write', 'same', None),
+    ('inspection', 'same', None),
+])
+def test_plan_receipts_follow_selected_inputs(configured_agent, monkeypatch, kind, selection, retain):
+    processed, failures = [], []
+
+    async def stream(runtimes, run):
+        gateway = ToolGateway(runtimes.business, run)
+        try:
+            if run.task_stage == 'planning':
+                saved = await gateway.call('plan', 'update_plan', {
+                    'summary': 'Process selected files', 'steps': [{'content': 'Process first file', 'kind': kind}],
+                })
+                if saved.error:
+                    failures.append(saved.value['code'])
+                else:
+                    yield {'type': 'task', 'task': saved.value['task']}
+            else:
+                step, = run.current_plan['steps']
+                if step['status'] != 'completed':
+                    name = run.turn_references[0].name
+                    processed.append(name)
+                    call = f"cli:{step['operationId']}"
+                    if kind == 'write':
+                        result = await gateway.call(call, 'execute_command', {
+                            'type': 'asset.writeText', 'payload': {'name': f'out-{name}', 'text': name},
+                        })
+                    elif kind == 'read':
+                        result = await gateway.call(call, 'read_project', {})
+                        assert result.value['turnReferences'] == [ref.observation() for ref in run.turn_references]
+                    else:
+                        result = await gateway.call(call, 'complete_step', {'stepId': step['id'], 'summary': name})
+                    assert result.error is None, result.error
+                    if len(processed) == 1:
+                        yield await ask_event(gateway, 'duration')
+            yield {'type': 'delta', 'text': 'Check the selected files.'}
+        finally:
+            await gateway.close()
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    with TestClient(create_app(configured_agent), headers=session_headers()) as client:
+        pid, root = open_project(client, 'Receipt inputs')
+        a, b = (write_script(client, pid, root, name) for name in ('a', 'b'))
+        initial = [a] if selection in {'replace', 'expand'} else [a, b]
+        replacement = {'replace': [b], 'reorder': [b, a], 'expand': [a, b], 'same': initial}[selection]
+        task, = ask_turn(client, root, 'Process the first file', assets=initial)['tasks']
+        path = root + f"/assistant/tasks/{task['taskId']}"
+        confirm = path + '/confirm-plan'
+        first = frames(client.post(confirm, json={'planRevision': 1}))[-1]
+        paused, = first['conversation']['tasks']
+        assert paused['stage'] == 'waiting_input'
+        original, = paused['acceptedReceipts']
+        task, = ask_turn(client, root, 'Use this selection instead', assets=replacement)['tasks']
+        if retain is not None:
+            task, = ask_turn(client, root, 'Use the same steps')['tasks']
+            assert failures == ['plan_step_reexecution_required'] * 2
+            assert task['stage'] == 'planning' and task['planRevision'] == paused['planRevision']
+            assert client.post(confirm, json={'planRevision': task['planRevision']}).status_code == 409
+            changed = client.post(path + '/adjust-plan', json={
+                'planRevision': task['planRevision'], 'expectedTurnId': task['latestTurnId'],
+                'retainStepIds': ['step-1'] if retain else [],
+            })
+            assert changed.status_code == 200, changed.text
+            task = changed.json()['task']
+        else:
+            assert not failures
+        reuse = selection == 'same' or retain
+        assert task['stage'] == 'waiting_confirmation'
+        assert task['plan']['steps'][0]['status'] == ('completed' if reuse else 'pending')
+        for _ in range(2):
+            end = frames(client.post(confirm, json={'planRevision': task['planRevision']}))[-1]
+            assert end['error'] is None
+        saved, = client.get(root + '/assistant').json()['tasks']
+        assert saved['stage'] == 'completed' and not saved['pendingWrites']
+        assert saved['acceptedReceipts'][0] == original
+        assert len(saved['acceptedReceipts']) == (1 if reuse else 2)
+        assert saved['plan']['steps'][0]['operationId'] == saved['acceptedReceipts'][-1]['commandId']
+        assert processed == (['a.md'] if reuse else ['a.md', 'a.md' if selection == 'expand' else 'b.md'])
+        if kind == 'write':
+            names = {asset['name'] for asset in client.get(root).json()['assets']}
+            assert names == {'a.md', 'b.md', *(f'out-{name}' for name in processed)}
 
 
 @pytest.mark.parametrize('read_first', [False, True])
@@ -1476,6 +1572,61 @@ def test_confirm_plan_rolls_back_claim_if_conversation_switched_before_launch(co
         assert reverted['stage'] == 'waiting_confirmation'
         assert reverted['confirmedPlanRevision'] is None
         assert reverted['errorCode'] == 'plan_execution_start_failed' and reverted['error'] is None
+
+
+@pytest.mark.parametrize('segment', ['continuation', 'execution'])
+@pytest.mark.parametrize('checkpoint', ['preparation', 'dispatch', 'unrelated'])
+def test_segment_rechecks_inputs_before_dispatch(configured_agent, monkeypatch, segment, checkpoint):
+    dispatched = []
+    continuation = segment == 'continuation'
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', ask_stream if continuation else note_stream)
+    with TestClient(create_app(configured_agent), headers=session_headers()) as client:
+        pid, root = open_project(client, 'Check inputs at dispatch')
+        source = write_script(client, pid, root)
+        removed = write_script(client, pid, root, 'other') if checkpoint == 'unrelated' else source
+        initial = ask_turn(client, root, 'Plan', assets=[source])
+        task_id = initial['tasks'][0]['taskId']
+        if continuation:
+            answer = submit_answer(client, root, initial['decisions'][0], 'duration', 'options', selectedOptionIds=['8s'])
+            path, body = root + f"/assistant/continuations/{answer['continuationId']}", None
+            code = 'decision_version_invalidated'
+        else:
+            path, body = root + f'/assistant/tasks/{task_id}/confirm-plan', {'planRevision': 1}
+            code = 'plan_revision_stale'
+
+        async def prepare(*args):
+            if checkpoint == 'preparation':
+                await asyncio.to_thread(delete_script, client, pid, root, removed)
+            return []
+
+        async def stream(runtimes, run):
+            if checkpoint != 'preparation':
+                await asyncio.to_thread(delete_script, client, pid, root, removed)
+            await run.on_dispatched()
+            dispatched.append(run.turn_id)
+            async for event in note_stream(runtimes, run):
+                yield event
+
+        monkeypatch.setattr(agent, 'skills', prepare)
+        monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+        result = client.post(path, json=body)
+        task = DecisionStore(CreationProjects(configured_agent)).get_task(UUID(pid), task_id)
+        assert not task.get('pendingModelTurnId')
+        if checkpoint == 'unrelated':
+            assert frames(result)[-1]['error'] is None and len(dispatched) == 1
+            assert task['stage'] == ('waiting_confirmation' if continuation else 'completed')
+            return
+        if checkpoint == 'preparation':
+            assert result.status_code == 409 and result.json()['code'] == code
+        else:
+            end = frames(result)[-1]
+            assert end['error'] and end['conversation']['messages'][-1]['errorCode'] == code
+        assert task['stage'] == ('interrupted' if continuation else 'waiting_confirmation')
+        assert task['confirmedPlanRevision'] is None and not task['acceptedReceipts']
+        assert not client.get(root).json()['assets']
+        retry = client.post(path, json=body)
+        assert retry.status_code == 409 and retry.json()['code'] == code
+        assert not dispatched
 
 
 def test_confirm_plan_merges_updated_draft_models_and_falls_back_when_original_agent_removed(tmp_path, monkeypatch):

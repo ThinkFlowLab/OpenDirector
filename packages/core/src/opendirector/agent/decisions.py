@@ -367,6 +367,28 @@ class DecisionStore:
             snapshot = self.projects._current(None, project_id, directory, manifest).snapshot
         return set(refs).issubset(str(asset.id) for asset in snapshot.assets)
 
+    @staticmethod
+    def _replace_plan_inputs(task, index, turn_id, asset_ids):
+        cid = task['conversationId']
+        turns = set(task['segmentTurnIds'])
+        messages = index.get(cid)['messages'] if cid in index.data['items'] else []
+
+        def selection(ids, fallback):
+            for message in reversed(messages):
+                if message['id'] in ids and message.get('turnReferences'):
+                    return [[ref['asset'], ref.get('sourceVersion'), ref.get('sourceRole')]
+                            for ref in message['turnReferences']]
+            return fallback
+
+        previous = task.get('previousPlanInputs')
+        if previous is None:
+            previous = selection(turns, task['referencedAssetIds'])
+        task['referencedAssetIds'] = list(dict.fromkeys(map(str, asset_ids)))
+        if selection({turn_id}, task['referencedAssetIds']) == previous:
+            task.pop('previousPlanInputs', None)
+        else:
+            task['previousPlanInputs'] = previous
+
     def begin_task(
         self,
         project_id: UUID,
@@ -427,7 +449,7 @@ class DecisionStore:
                         errorCode=None,
                     )
                     if referenced_asset_ids:
-                        reusable['referencedAssetIds'] = list(dict.fromkeys(map(str, referenced_asset_ids)))
+                        self._replace_plan_inputs(reusable, index, tid, referenced_asset_ids)
                     if tid not in reusable.setdefault('segmentTurnIds', []):
                         reusable['segmentTurnIds'].append(tid)
                     self._write_raw(directory, data)
@@ -604,13 +626,14 @@ class DecisionStore:
         old_keys = [(step['content'], step.get('kind', 'write')) for step in old_steps]
         keys = [(step.content, step.kind) for step in steps]
         same_summary = bool(current_plan and current_plan['summary'] == cleaned_summary)
-        unchanged = same_summary and old_keys == keys
+        inputs_changed = 'previousPlanInputs' in task
+        unchanged = same_summary and old_keys == keys and not inputs_changed
         if unchanged and not force_revision:
             return current_plan
 
         appended_steps = keys[len(old_keys):]
         auto_append = (
-            allow_auto_append and same_summary and bool(appended_steps)
+            allow_auto_append and same_summary and not inputs_changed and bool(appended_steps)
             and keys[:len(old_keys)] == old_keys and not set(old_keys).intersection(appended_steps)
         )
         if (
@@ -625,6 +648,7 @@ class DecisionStore:
             previous_by_key = {
                 key: step for key, step in zip(old_keys, old_steps)
                 if old_counts[key] == counts[key] == 1 and step['id'] in retain_step_ids
+                and (not inputs_changed or key[1] == 'write')
             }
             if len(previous_by_key) != len(retain_step_ids):
                 raise ProjectError('计划步骤已变更，请检查保留的步骤。', 409, code='plan_revision_stale')
@@ -695,6 +719,7 @@ class DecisionStore:
             'updatedAtTurnId': str(turn_id),
             'modelAuthored': True,
         }
+        task.pop('previousPlanInputs', None)
         task['planRevision'] = next_revision
         task['plan'] = plan_obj
         task['confirmedPlanRevision'] = None
@@ -1125,16 +1150,36 @@ class DecisionStore:
             self._write_raw(directory, data, publish_guard=lease_write)
             return {'state': 'claimed', 'continuationId': exec_cid, 'task': task}
 
-    def mark_model_dispatched(self, project_id: UUID, task_id: UUID, turn_id: UUID) -> None:
-        with self._open_store(project_id) as (_, directory, _, data):
+    def mark_model_dispatched(
+        self, project_id: UUID, task_id: UUID, turn_id: UUID, *, inspect_only: bool = False,
+    ) -> None:
+        with self._open_store(project_id, include_snapshot=True) as (_, directory, snapshot, data):
             task = data['tasks'].get(str(task_id))
             if (
                 task is None or task.get('pendingModelTurnId') != str(turn_id)
                 or task['stage'] not in {'resuming', 'executing'}
             ):
                 raise ProjectError('此执行片段的启动许可已失效。', 409, code='plan_revision_stale')
-            task.pop('pendingModelTurnId')
-            self._write_raw(directory, data)
+            index = ConversationIndex(directory, project_id)
+            if task['stage'] == 'resuming':
+                decision = data['decisions'].get(task.get('activeDecisionId'))
+                if decision is None or not self._decision_is_current(
+                    snapshot.model_dump(mode='json'), task, decision, index.superseded_turns(task['conversationId']),
+                ):
+                    if decision is not None:
+                        self._invalidate_decision(decision, task)
+                    task.update(stage='interrupted', activeDecisionId=None, pendingContinuationId=None)
+                    task.pop('pendingModelTurnId')
+                    self._write_raw(directory, data)
+                    raise ProjectError('相关素材或计划版本已变更，旧问题已失效，不会覆盖新内容。', 409, code='decision_version_invalidated')
+            elif not self._plan_inputs_current(project_id, directory, index, task, snapshot):
+                task.update(stage='waiting_confirmation', confirmedPlanRevision=None)
+                task.pop('pendingModelTurnId')
+                self._write_raw(directory, data)
+                raise ProjectError('计划版本已变更，旧确认已失效，请确认最新计划版本。', 409, code='plan_revision_stale')
+            if not inspect_only:
+                task.pop('pendingModelTurnId')
+                self._write_raw(directory, data)
 
     def adjust_plan(
         self, project_id: UUID, session: str, task_id: UUID | str, payload: PlanAdjustInput,

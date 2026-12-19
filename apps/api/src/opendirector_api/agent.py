@@ -946,20 +946,19 @@ def _build_context_messages(
     decisions_by_message: dict[str, dict],
     *,
     current_segment: dict | None = None,
+    reference_message: dict,
 ) -> list[dict]:
     context: list[dict] = []
-    refinement_turn_id = (
-        current_segment['task'].get('latestTurnId')
-        if current_segment is not None and current_segment['kind'] == 'continuation' else None
-    )
-    original_request = None
-    refinement_request = None
+    task = current_segment['task'] if current_segment else None
+    original_request = refinement_request = None
+    current_sources = ''
     for message in messages:
         if message['role'] == 'user':
-            content = message['text'] or '(empty reply)'
+            text = message['text'] or '(empty reply)'
+            sources = ''
             bound = [TurnReference.model_validate(ref).observation() for ref in message.get('turnReferences', [])]
             if bound:
-                content += '\nProject references in chat order: ' + json.dumps(bound, ensure_ascii=False)
+                sources += '\nProject references in chat order: ' + json.dumps(bound, ensure_ascii=False)
             references = []
             for attachment in message.get('assets', []):
                 asset = assets.get(attachment['id'])
@@ -972,18 +971,15 @@ def _build_context_messages(
                         'metadata': asset.metadata.model_dump(mode='json', exclude_none=True),
                     })
             if references:
-                content += '\nReferenced project assets: ' + json.dumps(references, ensure_ascii=False)
-                content += '\nThese are asset references, not visual observations. Inspect media with available tools before describing its contents.'
-            context.append({'role': 'user', 'content': content})
-            if current_segment is not None and message['id'] == current_segment['task']['taskId']:
-                original_request = content
-            if (
-                current_segment is not None
-                and refinement_turn_id
-                and refinement_turn_id != current_segment['task']['taskId']
-                and message['id'] == refinement_turn_id
-            ):
-                refinement_request = content
+                sources += '\nReferenced project assets: ' + json.dumps(references, ensure_ascii=False)
+                sources += '\nThese are asset references, not visual observations. Inspect media with available tools before describing its contents.'
+            context.append({'role': 'user', 'content': text + sources})
+            if message is reference_message:
+                current_sources = sources
+            if task and message['id'] == task['taskId']:
+                original_request = text
+            elif task and message['id'] == task.get('latestTurnId'):
+                refinement_request = text
         elif message['role'] == 'assistant':
             content = message.get('text') or '(empty reply)'
             decision = decisions_by_message.get(message['id'])
@@ -1001,7 +997,6 @@ def _build_context_messages(
                 })
 
     if current_segment is not None:
-        task = current_segment['task']
         block = (
             build_continuation_prompt_block(task, current_segment['decision'])
             if current_segment['kind'] == 'continuation' else build_execution_prompt_block(task)
@@ -1011,6 +1006,9 @@ def _build_context_messages(
         if refinement_request:
             block += '\n\nLatest user refinement request for this decision:\n' + refinement_request
         context.append({'role': 'user', 'content': block})
+
+    if current_sources and (current_segment or reference_message is not messages[-1]):
+        context[-1]['content'] += '\n\nCurrent task inputs:' + current_sources
 
     if preferences and context and context[-1]['role'] == 'user':
         context[-1]['content'] += '\nUser model preferences for this turn: ' + json.dumps(preferences, ensure_ascii=False)
@@ -1703,6 +1701,18 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             snapshot = await asyncio.to_thread(projects.snapshot, project_id)
             assets = {str(asset.id): asset for asset in snapshot.assets}
             decisions_by_message = {d['messageId']: d for d in raw_state['decisions']}
+            reference_message = message
+            earlier_messages = history[:-1]
+            if task_record is not None:
+                task_turn_ids = {task_record['taskId'], *task_record.get('segmentTurnIds', [])}
+                reference_message = next(
+                    (item for item in reversed(history) if item.get('role') == 'user'
+                     and item['id'] in task_turn_ids and item.get('turnReferences')),
+                    {},
+                )
+                earlier_messages = [item for item in history
+                                    if item.get('role') == 'user' and item is not reference_message]
+
             context = _build_context_messages(
                 plan['directory'],
                 history,
@@ -1710,6 +1720,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 plan['preferences'],
                 decisions_by_message,
                 current_segment=segment_meta,
+                reference_message=reference_message,
             )
             memory_prefix = ''
             memory_reserve = 0
@@ -1755,18 +1766,6 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     return
                 await asyncio.to_thread(decisions.mark_model_dispatched, project_id, effective_task_id, turn_id)
                 dispatched_marked = True
-
-            reference_message = message
-            earlier_messages = history[:-1]
-            if task_record is not None:
-                task_turn_ids = {task_record['taskId'], *task_record.get('segmentTurnIds', [])}
-                reference_message = next(
-                    (item for item in reversed(history) if item.get('role') == 'user'
-                     and item['id'] in task_turn_ids and item.get('turnReferences')),
-                    {},
-                )
-                earlier_messages = [item for item in history
-                                    if item.get('role') == 'user' and item is not reference_message]
 
             run = RunContext(
                 runtime=message['runtime'],
@@ -2208,6 +2207,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             if claimed['state'] != 'claimed':
                 raise ProjectError('计划执行已受理，请查询原执行片段。', 409, code='plan_execution_already_claimed')
             current_segment_meta = {**current_segment_meta, 'task': claimed['task']}
+        else:
+            await asyncio.to_thread(
+                decisions.mark_model_dispatched, project_id, UUID(task['taskId']), segment_turn_id, inspect_only=True,
+            )
         run_session = str(uuid4())
         seg = {
             **segment_begin,
