@@ -41,6 +41,7 @@ export const trace = {
   "trace.export.button": "下载原始轨迹（.zip）",
   "trace.export.working": "正在打包原始轨迹…",
   "trace.export.warning": "原始轨迹可能包含密钥、提示词、工具参数、模型响应和私有路径。仅供本地排障，分享前请检查文件内容。继续下载？",
+  "trace.export.partial": "压缩包已保存。有 {count} 个来源因超过 {limit} MiB 上限（含 ZIP 开销）被省略。manifest.json 记录了被省略的来源：大小已知时记录准确大小，否则记录停止读取前已读的字节数作为下限。",
   "trace.export.failed": "原始轨迹下载失败，未保存不完整压缩包。",
   "trace.export.cancel": "取消",
   "trace.export.blockedRunning": "有轮次仍在执行。请等待执行结束后再下载原始轨迹。",

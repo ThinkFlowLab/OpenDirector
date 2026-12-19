@@ -11,7 +11,7 @@ import { createTraceCursor, type TraceSnapshot } from "./traceCursor.ts";
 import { readTurnJobs, turnJobView, type TurnJob } from "./traceJobs.ts";
 import TraceTimingOverview from "./TraceTimingOverview.tsx";
 import { downloadFile } from "../library/assets.ts";
-import { conversationTraceArchive, TraceExportError } from "./traceExport.ts";
+import { conversationTraceArchive, MAX_ARCHIVE_BYTES, TraceExportError } from "./traceExport.ts";
 import { maskSecrets } from "../canvas/secretText.ts";
 
 import "./assistant-trace.css";
@@ -333,6 +333,7 @@ function ConversationTrace({ project, conversationId, target, turns }: {
   const initial = initialTurn(turns, target);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const exportAbort = useRef<AbortController | null>(null);
   const running = turns.some((item) => item.status === "streaming");
   useEffect(() => () => exportAbort.current?.abort(), []);
@@ -358,9 +359,14 @@ function ConversationTrace({ project, conversationId, target, turns }: {
     exportAbort.current = controller;
     setExporting(true);
     setExportError(null);
+    setExportNotice(null);
     try {
       const archive = await conversationTraceArchive(project, conversationId, { signal: controller.signal });
       downloadFile(archive, "opendirector-trace-" + conversationId + ".zip");
+      if (archive.omitted > 0) {
+        setExportNotice(t("trace.export.partial", {
+          count: archive.omitted, limit: Math.round(MAX_ARCHIVE_BYTES / 1048576) }));
+      }
     } catch (error) {
       setExportError(exportMessage(error));
     } finally {
@@ -400,6 +406,7 @@ function ConversationTrace({ project, conversationId, target, turns }: {
         </button>
         {exporting && <button type="button" onClick={() => exportAbort.current?.abort()}>{t("trace.export.cancel")}</button>}
         {running && !exporting && <span role="status">{t("trace.export.blockedRunning")}</span>}
+        {exportNotice && !exportError && <span role="status">{exportNotice}</span>}
         {exportError && <span role="alert">{exportError}</span>}
       </div>
       <TraceTimingOverview turns={turns} selected={selected} onSelect={reveal} />
