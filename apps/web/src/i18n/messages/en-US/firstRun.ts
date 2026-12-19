@@ -21,6 +21,8 @@ export const firstRun = {
   "firstRun.searchModels": "Search language models",
   "firstRun.noMatchingModels": "No language models match your search.",
   "firstRun.useSavedModel": "Use this saved language model",
+  "firstRun.pickAddedModel": "Added {count} language models. Pick one to continue to step 2.",
+  "firstRun.modelJustAdded": "New · pick to continue",
   "firstRun.addLanguageModel": "Add a language model",
   "firstRun.harnessAction": "Use an existing harness",
   "firstRun.continueStep": "Continue",

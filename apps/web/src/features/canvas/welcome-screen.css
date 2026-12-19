@@ -120,6 +120,17 @@ html[data-desktop-platform="win32"]:not([data-desktop-fullscreen]) .cw-welcome {
   padding: 9px 12px;
   font: inherit;
 }
+.cw-welcome-added-hint {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--cw-control-accent, var(--settings-border));
+  border-radius: 8px;
+  color: var(--settings-text);
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--settings-hover);
+}
+.cw-welcome-option small.cw-welcome-new-model { color: var(--cw-control-accent, var(--settings-text)); font-weight: 600; }
 .cw-welcome-options { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .cw-welcome-model-list {
   max-height: min(46vh, 420px);
