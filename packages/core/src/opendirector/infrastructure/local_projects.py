@@ -155,7 +155,7 @@ def append_jsonl(path: Path, value, *, sync: bool = True) -> None:
             raise ProjectError("不能写入符号链接项目文件。", 409)
         if not stat.S_ISREG(existing.st_mode):
             raise ProjectError("项目内部文件必须是常规文件。", 409)
-    flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY
+    flags = os.O_APPEND | os.O_CREAT | os.O_RDWR
     if hasattr(os, 'O_NOFOLLOW'):
         flags |= os.O_NOFOLLOW
     try:
@@ -168,7 +168,12 @@ def append_jsonl(path: Path, value, *, sync: bool = True) -> None:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or target.is_symlink():
             raise ProjectError("项目内部文件必须是常规文件。", 409)
-        payload = (json.dumps(value, ensure_ascii=False) + "\n").encode("utf-8")
+        prefix = ""
+        if info.st_size > 0:
+            os.lseek(fd, -1, os.SEEK_END)
+            if os.read(fd, 1) != b"\n":
+                prefix = "\n"
+        payload = (prefix + json.dumps(value, ensure_ascii=False) + "\n").encode("utf-8")
         view = memoryview(payload)
         while view:
             written = os.write(fd, view)

@@ -49,16 +49,24 @@ def _readonly_journal_basis(projects, project_id: UUID) -> tuple[Path, object]:
     previous_head = record.get('previousHead')
     if previous_head is not None:
         heads.add(str(previous_head))
+    matches: list[tuple[Path, object]] = []
     for name in dict.fromkeys(candidates):
         try:
             path = child(projects.root, name)
             if not path.exists():
                 continue
             manifest = projects._manifest(path)
+            if str(manifest.id) != str(project_id) or str(manifest.head) not in heads:
+                continue
+            if any(path.samefile(other) for other, _ in matches):
+                continue
         except (ProjectError, OSError, ValueError, TypeError, KeyError):
             continue
-        if str(manifest.id) == str(project_id) and str(manifest.head) in heads:
-            return path, manifest
+        matches.append((path, manifest))
+    if len(matches) > 1:
+        raise ProjectError('无法唯一定位待提交工程，原文件已保留。', 409, code='storage_unavailable')
+    if matches:
+        return matches[0]
     raise ProjectError('工程不在 projects 中或清单无法读取，请刷新工程列表。', 404)
 
 

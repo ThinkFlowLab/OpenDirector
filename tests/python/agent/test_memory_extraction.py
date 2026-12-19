@@ -125,6 +125,29 @@ def test_extract_turn_consumes_complete_turn_signals_only():
     assert correction.source == 'deterministic:v1:revision'
 
 
+def test_extract_turn_reads_text_parts_from_structured_content():
+    message = {
+        'id': str(TURN), 'role': 'user', 'text': '记住：wide shots',
+        'content': [
+            {'type': 'reference', 'sourceRole': 'subject'},
+            {'type': 'text', 'text': '记住：wide shots'},
+        ],
+    }
+    drafts = extract_turn(inputs(message=message))
+    assert [(draft.kind, draft.subject, draft.text) for draft in drafts] == [
+        ('fact', 'remember', 'wide shots'),
+    ]
+    revision = {
+        'id': str(uuid4()), 'role': 'user', 'text': 'use 24 fps',
+        'content': [{'type': 'text', 'text': 'use 24 fps'}],
+        'revisionOf': str(TURN),
+    }
+    corrections = extract_turn(inputs(turn_id=uuid4(), message=revision))
+    assert [(draft.kind, draft.subject, draft.text) for draft in corrections] == [
+        ('correction', 'revision', 'use 24 fps'),
+    ]
+
+
 def test_extract_turn_skips_non_complete_and_non_trigger_text():
     interrupted = extract_turn(inputs(
         reply={'status': 'interrupted'},

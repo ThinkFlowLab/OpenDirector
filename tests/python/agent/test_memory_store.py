@@ -282,6 +282,32 @@ def test_append_journal_entry_rewrites_a_corrupt_tail(tmp_path):
     assert all(json.loads(line) for line in raw_lines if line.strip())
 
 
+def test_append_jsonl_family_preserves_a_line_without_trailing_newline(tmp_path):
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    conversation_id = uuid4()
+    store.append_journal_entry(conversation_id, journal_entry(1, conversation_id))
+    journal_path = store.journal_path(conversation_id)
+    journal_path.write_text(journal_path.read_text(encoding='utf-8').rstrip('\n'), encoding='utf-8')
+    entries, corrupt = store.read_journal(conversation_id)
+    assert not corrupt and [item.seq for item in entries] == [1]
+    store.append_journal_entry(conversation_id, journal_entry(2, conversation_id))
+    reopened = MemoryStore(root)
+    entries, corrupt = reopened.read_journal(conversation_id)
+    assert not corrupt and [item.seq for item in entries] == [1, 2]
+
+    first_id, second_id = uuid4(), uuid4()
+    store.append_record(record(1, first_id))
+    store.records_path.write_text(store.records_path.read_text(encoding='utf-8').rstrip('\n'),
+                                  encoding='utf-8')
+    store.append_record(record(2, second_id))
+    versions, corrupt = reopened.read_versions()
+    assert not corrupt and [(item.seq, item.id) for item in versions] == [
+        (1, first_id), (2, second_id),
+    ]
+
+
 def test_journal_path_requires_valid_conversation_id(tmp_path):
     store = MemoryStore(tmp_path)
     with pytest.raises(ValueError):

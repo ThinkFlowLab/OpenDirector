@@ -201,6 +201,15 @@ def test_append_jsonl_completes_partial_writes_fsyncs_and_rejects_links(tmp_path
         assert stat.S_IMODE(created.stat().st_mode) == 0o600
 
 
+def test_append_jsonl_adds_a_line_boundary_after_a_complete_line_without_newline(tmp_path):
+    path = tmp_path / 'events.jsonl'
+    path.write_text('{"existing":true}', encoding='utf-8')
+    local.append_jsonl(path, {'n': 1})
+    assert [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()] == [
+        {'existing': True}, {'n': 1},
+    ]
+
+
 def test_write_jsonl_replaces_atomically_and_cleans_temp_on_failure(tmp_path, monkeypatch):
     path = tmp_path / 'records.jsonl'
     local.write_jsonl(path, [{'n': 1}])

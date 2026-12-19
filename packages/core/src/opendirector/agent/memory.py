@@ -269,6 +269,24 @@ def _evidence(inputs: MemoryTurnInput, source: str, **extra) -> MemoryEvidence:
     )
 
 
+def _message_text(message: Mapping) -> str:
+    content = message.get('content')
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        joined = ''.join(
+            part.get('text')
+            for part in content
+            if isinstance(part, Mapping)
+            and part.get('type') == 'text'
+            and isinstance(part.get('text'), str)
+        )
+        if joined.strip():
+            return joined.strip()
+    text = message.get('text')
+    return text.strip() if isinstance(text, str) else ''
+
+
 def extract_turn(inputs: MemoryTurnInput) -> list[MemoryDraft]:
     reply = inputs.reply if isinstance(inputs.reply, Mapping) else {}
     if reply.get('status') != 'complete':
@@ -364,7 +382,7 @@ def extract_turn(inputs: MemoryTurnInput) -> list[MemoryDraft]:
             confidence=0.95,
             source='deterministic:v1:decision',
         ))
-    content = str(message.get('content') or message.get('text') or '').strip()
+    content = _message_text(message)
     if message.get('revisionOf') and content:
         text = _truncate(content, 500)
         drafts.append(MemoryDraft(

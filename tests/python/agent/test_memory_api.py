@@ -248,6 +248,31 @@ def test_memory_get_reads_stale_publication_journal_without_recovery(api, monkey
     assert files_after == files_before
 
 
+def test_memory_get_rejects_ambiguous_publication_journal(api, monkeypatch):
+    client, _, project, pid, project_dir, _ = api
+    store = MemoryStore(project_dir)
+    store.append_record(build_record(pid, 1, kind='preference', text='active rule'))
+    original_checkpoint = CreationProjects._checkpoint
+
+    def interrupt(self, stage):
+        if stage == 'bundle_written':
+            raise ProjectError('simulated publication interruption', 409, code='storage_unavailable')
+        return original_checkpoint(self, stage)
+
+    monkeypatch.setattr(CreationProjects, '_checkpoint', interrupt)
+    command_id = uuid4()
+    command = {'type': 'canvas.show', 'commandId': str(command_id), 'projectId': str(pid), 'payload': {'item': {
+        'id': str(uuid4()), 'projectId': str(pid), 'kind': 'text', 'title': 'Ambiguous',
+        'binding': {'role': 'empty'}}}}
+    failed = client.post(project + '/commands', json=command)
+    assert failed.status_code >= 400
+    duplicate = project_dir.parent / f'.opendirector-creation-{pid.hex}-{command_id.hex}'
+    shutil.copytree(project_dir, duplicate)
+    response = client.get(project + '/memory')
+    assert response.status_code == 409
+    assert response.json()['code'] == 'storage_unavailable'
+
+
 def test_memory_get_remains_readable_during_publication_rename(api, monkeypatch):
     client, _, project, pid, project_dir, _ = api
     store = MemoryStore(project_dir)
