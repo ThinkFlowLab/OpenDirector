@@ -493,6 +493,22 @@ def test_domain_arabic_tables_match_their_base_tables():
     assert set(TIMELINE_MESSAGES_AR) == set(TIMELINE_MESSAGES)
 
 
+def test_storyboard_contract_messages_keep_limits_in_arabic():
+    from opendirector.domain.creation.contract_messages import (
+        CONTRACT_MESSAGES_AR, contract_message, contract_text)
+    codes = (
+        'preview_expired', 'storyboard_save', 'storyboard_revision',
+        'storyboard_draft', 'canvas_run_layout_extent', 'storyboard_input',
+        'storyboard_source', 'storyboard_range', 'storyboard_limit')
+    for code in codes:
+        localized = contract_message(code, 'ar-EG', contract_text(code))
+        assert localized == CONTRACT_MESSAGES_AR[code]
+    assert '524,288' in CONTRACT_MESSAGES_AR['storyboard_revision']
+    assert '524,288' in CONTRACT_MESSAGES_AR['storyboard_input']
+    assert '4,194,304' in CONTRACT_MESSAGES_AR['storyboard_draft']
+    assert '--shot' in CONTRACT_MESSAGES_AR['storyboard_save']
+
+
 def test_underscore_locale_tags_route_like_hyphenated_ones():
     assert timeline_error_message('timeline_package_invalid', 'ar_EG') == \
         timeline_error_message('timeline_package_invalid', 'ar-EG')

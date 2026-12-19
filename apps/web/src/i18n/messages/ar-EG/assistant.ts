@@ -189,6 +189,10 @@ export const assistant = {
   "assistant.failure.budget":
     "سياق هذا الدور يتجاوز ميزانية الطلب. اختصر الرسالة الحالية أو أزل بعض المرفقات أو المراجع؛ أو ابدأ محادثة جديدة أو امسح المحادثات المؤرشفة، ثم أعد المحاولة.",
   "assistant.reply.copy": "نسخ",
+  "assistant.reply.locate": "تحديد الموقع على اللوحة",
+  "assistant.reply.locateItem": "عرض {title} على اللوحة",
+  "assistant.reply.locateRepeated": "عرض {title} على اللوحة ({index}/{total})",
+  "assistant.reply.unavailable": "العنصر غير متاح",
   "assistant.reply.suggestions": "ردود مقترحة",
   "assistant.reply.useSuggestion": "استخدام هذا الاقتراح كنص مسودة",
   "assistant.reply.copyReply": "نسخ الرد",
