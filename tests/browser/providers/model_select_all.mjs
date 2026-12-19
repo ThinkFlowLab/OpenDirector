@@ -73,7 +73,9 @@ const copy = {
     selectAll: "全选 13 个模型", deselectAll: "取消全选", count: n => `${n} 个模型`,
     search: "搜索模型", selectionRequired: "请选择至少一个模型", saveDisabled: true,
     startSetup: "开始设置", configureLanguage: "配置语言模型", addLanguage: "添加语言模型",
+    current: "当前", currentAria: id => `将 ${id} 设为当前模型`,
     wizardCount: n => `${n} 个模型`,
+    saveAndContinue: "保存并继续", chooseHarness: "选择已有 Harness",
   },
   "en-US": {
     settings: "Settings", models: "Model connections", agentOverview: "Text model", add: "Add service",
@@ -86,11 +88,15 @@ const copy = {
     videoInput: "Video understanding", audioInput: "Audio understanding",
     selectAll: "Select all 13 models", deselectAll: "Deselect all", count: n => `${n} models`,
     search: "Search models", selectionRequired: "Select at least one model", saveDisabled: true,
+    startSetup: "Get started", configureLanguage: "Set up a language model", addLanguage: "Add a language model",
+    current: "Current", currentAria: id => `Use ${id} as the current model`,
+    willEnableCurrent: model => `Will enable 2 models; continue with ${model}`,
   },
 };
 
 const browser = await launchBrowser();
 let createdService = null;
+const createdConfigIds = [];
 let catalog = null;
 try {
   const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1500, height: 1000 } });
@@ -457,6 +463,20 @@ try {
       `the wizard model list stays inside a compact window: ${JSON.stringify(wizardWindow)}`);
     assert.ok(wizardWindow.scrollHeight > wizardWindow.clientHeight,
       `a long wizard model list scrolls inside the window: ${JSON.stringify(wizardWindow)}`);
+    const wizardPrimaryId = wizardModels[11];
+    const wizardRadios = wizardPicker.getByRole("radio");
+    assert.equal(await wizardRadios.count(), wizardModels.length,
+      "every selected wizard model can be chosen as the current model");
+    assert.equal((await wizardPicker.locator(".cw-model-current").first().innerText()).trim(), copy["zh-CN"].current);
+    assert.equal(await wizardPicker.getByRole("radio", { name: copy["zh-CN"].currentAria(wizardModels[0]) }).isChecked(), true,
+      "the first selected model starts as the current model");
+    await wizardPicker.getByRole("radio", { name: copy["zh-CN"].currentAria(wizardPrimaryId) }).check();
+    assert.equal(await wizardPicker.getByRole("radio", { name: copy["zh-CN"].currentAria(wizardPrimaryId) }).isChecked(), true);
+    assert.equal(await wizardPicker.getByRole("radio", { name: copy["zh-CN"].currentAria(wizardModels[0]) }).isChecked(), false,
+      "only one language model is the current model");
+    await dialog.locator(".cw-model-save-status").getByText(
+      `将启用 ${wizardModels.length} 个模型，保存后使用 ${wizardPrimaryId} 继续`, { exact: true }).waitFor();
+    await wizard.screenshot({ path: join(output, "zh-CN-wizard-current.png") });
     const wizardRows = await wizardPicker.locator(".cw-model-option").evaluateAll(rows =>
       rows.map(row => Math.round(row.getBoundingClientRect().height)));
     assert.deepEqual(wizardRows.map(height => height <= 48), wizardModels.map(() => true),
@@ -480,9 +500,57 @@ try {
     await (wizardImageInitial ? wizardImage.check() : wizardImage.uncheck());
     await wizardToggle.click();
     await wizard.screenshot({ path: join(output, "zh-CN-wizard-selected.png") });
+    const wizardSave = wizard.waitForResponse((response) =>
+      response.url().endsWith("/api/model-configs/batch") && response.request().method() === "POST");
+    await button(copy["zh-CN"].saveAndContinue, dialog).click();
+    const wizardReceipt = await wizardSave;
+    assert.ok(wizardReceipt.ok(), await wizardReceipt.text());
+    const wizardSaved = await wizardReceipt.json();
+    createdConfigIds.push(...wizardSaved.map((item) => item.id));
+    const wizardChosen = wizardSaved.find((item) => item.modelId === wizardPrimaryId);
+    assert.ok(wizardChosen, "the chosen current model is saved with the service");
+    await dialog.getByRole("heading", { name: copy["zh-CN"].chooseHarness, exact: true }).waitFor();
+    await wizard.screenshot({ path: join(output, "zh-CN-wizard-harness.png") });
+    const wizardAssistant = await call(`/api/creation/projects/${wizardId}/assistant`);
+    assert.equal(wizardAssistant.modelSelections.agent, wizardChosen.id,
+      "saving with the chosen current model lands directly on harness setup");
     console.log(JSON.stringify({ wizardWindow }));
   } finally {
     await wizard.close();
+  }
+
+  const englishWizard = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 1000 } });
+  try {
+    englishWizard.setDefaultTimeout(15000);
+    await englishWizard.addInitScript(() => localStorage.setItem("opendirector.locale.v1", "en-US"));
+    const englishModels = ["wizard-en-01", "wizard-en-02"];
+    await englishWizard.route("**/api/model-configs/discover", (route) =>
+      route.fulfill({ json: { models: englishModels } }));
+    const englishWizardId = crypto.randomUUID();
+    await call(`/api/creation/projects/${englishWizardId}/commands`, {
+      method: "POST",
+      body: { commandId: crypto.randomUUID(), projectId: englishWizardId, type: "project.create",
+        payload: { name: `Model select wizard en ${englishWizardId.slice(0, 8)}` } },
+    });
+    await englishWizard.goto(`${base}/ai-tool/ai-canvas/${englishWizardId}`);
+    const englishDialog = englishWizard.locator("dialog.cw-welcome");
+    await button(copy["en-US"].startSetup, englishDialog).click();
+    await button(copy["en-US"].configureLanguage, englishDialog).click();
+    await button(copy["en-US"].addLanguage, englishDialog).click();
+    await englishWizard.getByRole("combobox", { name: "Provider", exact: true }).click();
+    await englishWizard.getByRole("option", { name: copy["en-US"].zhipu, exact: true }).click();
+    await englishWizard.getByLabel("API Key", { exact: true }).fill(fixtureKey);
+    await button(copy["en-US"].fetch, englishDialog).click();
+    const englishWizardPicker = englishDialog.locator(".cw-model-picker");
+    await englishWizardPicker.getByRole("radio", { name: copy["en-US"].currentAria(englishModels[1]), exact: true }).waitFor();
+    assert.equal((await englishWizardPicker.locator(".cw-model-current").first().innerText()).trim(), copy["en-US"].current);
+    await englishWizardPicker.getByRole("radio", { name: copy["en-US"].currentAria(englishModels[1]), exact: true }).check();
+    await englishDialog.locator(".cw-model-save-status").getByText(
+      copy["en-US"].willEnableCurrent(englishModels[1]), { exact: true }).waitFor();
+    assert.doesNotMatch(await englishDialog.locator(".cw-model-save-status").innerText(), /[\u3400-\u9fff]/);
+    await englishWizard.screenshot({ path: join(output, "en-US-wizard-current.png") });
+  } finally {
+    await englishWizard.close();
   }
 
   assert.equal(catalog.requests.length, 2, "Only the Chinese page discovers models");
@@ -498,6 +566,8 @@ try {
       "selected models stay one line until their capability details are expanded",
       "a long model list scrolls inside a bounded window",
       "the first-run wizard model list scrolls inside a bounded window",
+      "the wizard lets the user pick one current model and saving lands directly on harness setup",
+      "the first-run wizard current-model controls are localized in both languages",
       "each selected model exposes its service capability toggle and editable input modality controls",
       "the first-run wizard exposes the labelled capability toggle and modality controls",
       "an edited selection survives refresh",
@@ -513,6 +583,7 @@ try {
         await deleteService(config.id);
     }
   }
+  for (const id of createdConfigIds) await deleteService(id);
   await browser.close();
   catalog?.close();
 }
