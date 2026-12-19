@@ -1,0 +1,222 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { GenerationFailure } from "../../../apps/web/src/contracts/generated.ts";
+import type { ModelConfig } from "../../../apps/web/src/backend/rules.ts";
+import { assistantToolText } from "../../../apps/web/src/features/assistant/assistantToolText.ts";
+import { PREVIEW_LABEL_KEYS } from "../../../apps/web/src/features/canvas/creationPreviewText.ts";
+import { generationFailureMessage } from "../../../apps/web/src/features/canvas/generationFailureText.ts";
+import { toolReasonText } from "../../../apps/web/src/features/media-tools/toolReasonText.ts";
+import { toolTaskError, toolTaskPhase } from "../../../apps/web/src/features/media-tools/toolTaskText.ts";
+import { translateToolText } from "../../../apps/web/src/features/media-tools/toolText.ts";
+import { capabilityErrorText } from "../../../apps/web/src/features/providers/capabilityErrorText.ts";
+import { modelDescription } from "../../../apps/web/src/features/providers/modelDescriptions.ts";
+import { providerLabel, providerOptions } from "../../../apps/web/src/features/providers/providerPresets.ts";
+import { getActiveLocale, setActiveLocale, translate } from "../../../apps/web/src/i18n/messages.ts";
+
+const CJK = /[\u3400-\u9fff]/;
+const ARABIC = /[\u0600-\u06ff]/;
+
+function assertArabic(value: string | undefined) {
+  assert.equal(typeof value, "string");
+  assert.match(value!, ARABIC);
+  assert.doesNotMatch(value!, CJK);
+}
+
+function assertNoCjk(value: string | undefined) {
+  if (value === undefined) return;
+  assert.doesNotMatch(value, CJK);
+}
+
+function failure(patch: Partial<GenerationFailure>): GenerationFailure {
+  return {
+    category: "input",
+    stage: "submit",
+    message: "生成服务拒绝了输入内容或参数。",
+    suggestion: "请检查生成要求、参数和模型支持范围。",
+    providerCode: null,
+    requestId: null,
+    httpStatus: 400,
+    providerStatus: null,
+    ...patch,
+  };
+}
+
+test("Arabic plurals use zero one two few many and other forms", () => {
+  assert.equal(translate("ar-EG", "common.count.items", { count: 0 }), "لا عناصر");
+  assert.equal(translate("ar-EG", "common.count.items", { count: 1 }), "عنصر واحد");
+  assert.equal(translate("ar-EG", "common.count.items", { count: 2 }), "عنصران");
+  assert.equal(
+    translate("ar-EG", "common.count.items", { count: 3 }),
+    "\u20683\u2069 عناصر",
+  );
+  assert.equal(
+    translate("ar-EG", "common.count.items", { count: 11 }),
+    "\u206811\u2069 عنصرًا",
+  );
+  assert.equal(
+    translate("ar-EG", "common.count.items", { count: 100 }),
+    "\u2068100\u2069 عنصر",
+  );
+  assert.equal(
+    translate("ar-EG", "common.count.items", { count: 1234567 }),
+    "\u20681,234,567\u2069 عنصرًا",
+  );
+  assert.equal(
+    translate("ar-EG", "assistant.reply.showEarlier", { count: 2 }),
+    "عرض استدعاءين سابقين",
+  );
+  assert.equal(
+    translate("ar-EG", "library.selected", { count: 3 }),
+    "تم تحديد \u20683\u2069 عناصر",
+  );
+  assert.equal(
+    translate("ar-EG", "errors.mask.recognized", { count: 1 }),
+    "تم التعرف على عنصر واحد. عدّله بالتحديد السريع أو الفرشاة أو الممحاة.",
+  );
+  assert.equal(
+    translate("ar-EG", "errors.mask.recognized", { count: 5 }),
+    "تم التعرف على \u20685\u2069 عناصر. عدّلها بالتحديد السريع أو الفرشاة أو الممحاة.",
+  );
+  assert.equal(
+    translate("en-US", "errors.mask.recognized", { count: 2 }),
+    "Recognized 2 objects. Adjust them with quick select, the brush, or the eraser.",
+  );
+});
+
+test("Arabic display tables do not leak Chinese", () => {
+  const previous = getActiveLocale();
+  setActiveLocale("ar-EG");
+  try {
+    assertArabic(translateToolText("ar-EG", "视频压缩"));
+    assertArabic(translateToolText("ar-EG", "压缩档位"));
+    assertArabic(toolReasonText("需要接入具备「图像编辑、视频局部重绘」能力的模型。"));
+    assertArabic(toolReasonText("接入图像分割模型后可自动识别选区；仍可手动画选区。"));
+    assertArabic(toolReasonText("服务未开放图片编辑。", undefined, "operation_disabled"));
+    assertArabic(assistantToolText("本轮工具入口已关闭。"));
+    assertArabic(assistantToolText("新的中文错误"));
+    assertArabic(
+      assistantToolText(
+        "工具调用标识被用于不同输入。",
+        undefined,
+        "command_conflict",
+      ),
+    );
+    assertArabic(
+      assistantToolText("Cannot parse this file.", undefined, "docx_invalid"),
+    );
+    assertArabic(
+      assistantToolText(
+        "The DOCX body text is too long.",
+        undefined,
+        "docx_text_limit",
+      ),
+    );
+    assertArabic(
+      assistantToolText("Cannot read this workbook.", undefined, "xlsx_invalid"),
+    );
+    assertArabic(
+      assistantToolText("No readable cells.", undefined, "xlsx_empty"),
+    );
+    assertArabic(
+      assistantToolText("Workbook exceeds the read limit.", undefined, "xlsx_limit"),
+    );
+    assertArabic(
+      assistantToolText("Cannot decode this CSV.", undefined, "csv_encoding"),
+    );
+    assertArabic(
+      assistantToolText("Invalid CSV.", undefined, "csv_invalid"),
+    );
+    assertArabic(
+      assistantToolText("This CSV has no readable content.", undefined, "csv_empty"),
+    );
+    assertArabic(
+      assistantToolText("The CSV exceeds 64 KiB.", undefined, "csv_limit"),
+    );
+    assertArabic(translate("ar-EG", "assistant.failure.budget"));
+    assertArabic(translate("ar-EG", "generation.klingDraft.generate"));
+    assertArabic(translate("ar-EG", "generation.klingDraft.confirm"));
+    assertArabic(translate("ar-EG", "generation.klingPreview.frameRatio"));
+    assertArabic(translate("ar-EG", "generation.optimize.doneVideoOmitted"));
+    assertArabic(translate("ar-EG", "models.service.klingPreviewReferences"));
+    assertArabic(
+      modelDescription({ protocol: "kling_video", modelId: "kling-4.5-preview" }),
+    );
+    assertArabic(
+      modelDescription({
+        protocol: "higgsfield_open",
+        modelId: "kling-video/v4.5-preview",
+      }),
+    );
+    assertArabic(capabilityErrorText("该模型不支持文字回复。"));
+    assertArabic(capabilityErrorText("最多支持 4 张图片，当前为 5 张。"));
+    assertArabic(capabilityErrorText("请添加图片。"));
+    assertArabic(capabilityErrorText("图片尺寸不符合服务要求。"));
+    assertArabic(generationFailureMessage(failure({})));
+    assertArabic(
+      generationFailureMessage(
+        failure({ message: "供应商判定提示词或参考图片违反内容政策，已拒绝生成。" }),
+      ),
+    );
+    assertArabic(
+      generationFailureMessage(
+        failure({
+          category: "local",
+          stage: "download",
+          httpStatus: 413,
+          message: "生成视频超限 / Generated video exceeds the limit (1 MiB; 2097152 bytes).",
+          videoSaveLimit: { limitBytes: 1024 * 1024, bytes: 2 * 1024 * 1024, sizeKind: "total" },
+        }),
+      ),
+    );
+    assertArabic(
+      generationFailureMessage(
+        failure({
+          category: "local",
+          stage: "download",
+          httpStatus: 413,
+          message: "生成视频超限 / Generated video exceeds the limit (1 MiB; 2097152 bytes).",
+          videoSaveLimit: { limitBytes: 1024 * 1024, bytes: 1024 * 1024 + 1, sizeKind: "received" },
+        }),
+      ),
+    );
+    assertArabic(
+      generationFailureMessage(
+        failure({
+          category: "local",
+          stage: "download",
+          httpStatus: 413,
+          message: "生成视频超限 / Generated video exceeds the limit (1 MiB; 2097152 bytes).",
+        }),
+      ),
+    );
+    assertArabic(toolTaskPhase("准备素材"));
+    assertArabic(toolTaskPhase("正在增强细节（2/4）"));
+    assertArabic(toolTaskPhase("正在渲染结构参考"));
+    assertArabic(toolTaskError("服务重启，任务已中断，请重新提交。"));
+    assertArabic(toolTaskError("新的中文错误"));
+    assertArabic(
+      toolTaskError("后端文案已更新", undefined, {
+        code: "tool_structure_reference_duration",
+      }),
+    );
+    assertArabic(modelDescription({ protocol: "minimax_video_v2", modelId: "MiniMax-H3" }));
+    assertArabic(modelDescription({ protocol: "kling_video", modelId: "kling-4.0-flash" }));
+    assertArabic(providerLabel({ protocol: "comfyui", kind: "video" } as ModelConfig));
+    for (const kind of ["video", "image", "audio", "agent"] as const) {
+      for (const option of providerOptions(kind)) {
+        assertNoCjk(option.name);
+        assertNoCjk(option.group);
+        assertNoCjk(option.optionLabel);
+      }
+    }
+    assert.match(
+      providerOptions("video").find((option) => option.id === "bigmodel-video")?.name ?? "",
+      ARABIC,
+    );
+    for (const key of Object.values(PREVIEW_LABEL_KEYS)) {
+      assertArabic(translate("ar-EG", key));
+    }
+  } finally {
+    setActiveLocale(previous);
+  }
+});

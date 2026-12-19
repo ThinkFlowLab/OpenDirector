@@ -1,9 +1,13 @@
 /** Locale contracts shared by the React provider, domain modules and tests. */
-export type Locale = "zh-CN" | "en-US";
+export type Locale = "zh-CN" | "en-US" | "ar-EG";
 
 export type PluralMessage = {
   one: string;
   other: string;
+  zero?: string;
+  two?: string;
+  few?: string;
+  many?: string;
 };
 
 export type MessageEntry = string | PluralMessage;

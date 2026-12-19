@@ -96,6 +96,25 @@ test("screenplay scenes retain source ranges, cast, silent action and mixed-lang
   assert.equal(parseScreenplay("## 场2 日 外\n△ 门关上了。").seconds, 0);
 });
 
+test("Arabic scene headings accept Arabic-Indic and Extended Arabic-Indic digits", () => {
+  const body = "\nالشخصيات: ليلى، عمر\n△ تدفع ليلى التذكرة الأخيرة عبر الطاولة.\nعمر (بهدوء): وأنت؟";
+  for (const digits of ["12", "١٢", "۱۲", "١2"]) {
+    const script = parseScreenplay(`## المشهد ${digits} داخلي. المحطة – ليل${body}`);
+    assert.equal(script.scenes.length, 1);
+    assert.equal(script.scenes[0]?.number, 12);
+    assert.deepEqual(script.scenes[0]?.cast, ["ليلى", "عمر"]);
+    assert.equal(script.dialogueCount, 1);
+    assert.deepEqual([...script.scenes[0]!.speakers.keys()], ["عمر"]);
+  }
+  const script = parseScreenplay([
+    "## المشهد ١ داخلي. المحطة – نهار", "الشخصيات: ليلى", "ليلى: مرحبًا.",
+    "## المشهد ۲ داخلي. الرصيف – ليل", "الشخصيات: عمر", "عمر: أهلًا.",
+  ].join("\n"));
+  assert.deepEqual(script.scenes.map(scene => scene.number), [1, 2]);
+  assert.deepEqual([...script.scenes[1]!.speakers.keys()], ["عمر"]);
+  assert.equal(script.dialogueCount, 2);
+});
+
 test("public address cues stay in the scene without becoming cast or dialogue", () => {
   const script = parseScreenplay([
     "## 场1 夜 外 站台", "出场：林夏、广播、陈舟", "广播（VO）：开往南川的车即将发车。",

@@ -13,6 +13,7 @@ import { messages, localeFor } from './locale.mjs';
 import { commandPath } from './command.mjs';
 import { showCommandGuide } from './command-guide.mjs';
 import { permissionGranted } from './permissions.mjs';
+import { isSupportedLocale, readLocalePreference, writeLocalePreference } from './locale.mjs';
 
 app.setName('OpenDirector');
 const desktopChrome = ['darwin', 'win32'].includes(process.platform);
@@ -34,7 +35,7 @@ let managingCommand = false;
 let exporting = false;
 let quitting = false;
 let quitPending = false;
-let locale = localeFor(app.getLocale());
+let locale = 'en-US';
 const text = () => messages[locale];
 const userData = app.getPath('userData');
 const logs = join(userData, 'logs');
@@ -84,9 +85,9 @@ function trusted(event) {
   return !!current && event.sender === current.webContents && event.senderFrame === current.webContents.mainFrame && ownedURL(event.senderFrame.url);
 }
 ipcMain.on('desktop:locale', (event, value) => {
-  if (!trusted(event) || !['en-US', 'zh-CN'].includes(value)) return;
+  if (!trusted(event) || !isSupportedLocale(value)) return;
   locale = value;
-  writeFileSync(join(userData, 'locale'), value, { mode: 0o600 });
+  writeLocalePreference(join(userData, 'locale'), value);
   migration?.localize();
   menu();
 });
@@ -204,6 +205,8 @@ async function manageCommand() {
 }
 
 async function start() {
+  try { locale = readLocalePreference(join(userData, 'locale'), app.getLocale()); }
+  catch (error) { log.write(`Locale read failed: ${error.message}\n`); }
   void updates.start();
   powerMonitor.on('resume', updates.resume);
   app.once('will-quit', updates.stop);

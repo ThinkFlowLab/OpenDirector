@@ -6,11 +6,13 @@
       "id": "image-canvas",
       "title": {
         "zh-CN": "图像创作示例画布",
-        "en-US": "Image creation example canvas"
+        "en-US": "Image creation example canvas",
+        "ar-EG": "لوحة أمثلة إنشاء الصور"
       },
       "summary": {
         "zh-CN": "图片生成、主体替换与参考素材的入门示例",
-        "en-US": "Image generation, subject replacement and references"
+        "en-US": "Image generation, subject replacement and references",
+        "ar-EG": "توليد الصور واستبدال العناصر والمواد المرجعية"
       },
       "url": "https://lz.qaiu.top/parser?url=https://pan.quark.cn/s/3e10a6c3591b",
       "filename": "图像创作示例画布.zip",
@@ -29,11 +31,13 @@
       "id": "video-canvas",
       "title": {
         "zh-CN": "视频创作示例画布",
-        "en-US": "Video creation example canvas"
+        "en-US": "Video creation example canvas",
+        "ar-EG": "لوحة أمثلة إنشاء الفيديو"
       },
       "summary": {
         "zh-CN": "时间线、文生视频与图生视频的组合示例",
-        "en-US": "Timeline with text-to-video and image-to-video"
+        "en-US": "Timeline with text-to-video and image-to-video",
+        "ar-EG": "خط زمني مع تحويل النص إلى فيديو والصورة إلى فيديو"
       },
       "url": "https://lz.qaiu.top/parser?url=https://pan.quark.cn/s/cd71337cbb1f",
       "filename": "视频创作示例画布.zip",
