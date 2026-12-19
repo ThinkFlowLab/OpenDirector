@@ -588,7 +588,10 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
         assert job.agentRunId == (turn if kind == 'image' else None)
         assert job.inputSnapshot.model.protocol == 'harness_cli'
         assert job.inputSnapshot.model.harnessModelId == 'fixture-vision'
-        assert job.harnessExecutionModelId == ('fixture-session' if kind == 'image' and not with_reference else 'fixture-vision')
+        if kind == 'text':
+            assert job.harnessExecutionModelId is None
+        else:
+            assert job.harnessExecutionModelId == ('fixture-vision' if with_reference else 'fixture-session')
         if kind == 'image':
             assert job.adapterParameters == {}
             assert job.execution.size == 'auto'
@@ -863,7 +866,7 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
         if change in {'none', 'model', 'inputs'}:
             assert sent == [observed['harnessModelId']] and job.status == 'succeeded' and job.adopted
             assert job.inputSnapshot.model.harnessModelId == 'same-cli-model'
-            assert job.harnessExecutionModelId == sent[0]
+            assert job.harnessExecutionModelId is None
         else:
             assert not sent and job.status == 'failed' and job.asset is None
             assert job.errorDetails.providerCode == 'harness_settings_changed'
@@ -980,7 +983,7 @@ async def test_explicit_assistant_model_survives_queueing(project, monkeypatch, 
         assert checks and set(checks) == {'selected-model'}
         if available:
             assert job.status == 'succeeded' and job.adopted
-            assert sent == ['selected-model'] and job.harnessExecutionModelId == 'selected-model'
+            assert sent == ['selected-model'] and job.harnessExecutionModelId is None
         else:
             assert not sent and job.asset is None and not job.adopted
             assert job.errorDetails.providerCode == 'harness_model_unavailable'
@@ -1802,7 +1805,7 @@ print(json.dumps(dict(type='result', subtype='success', result=result, is_error=
         assert job.status == 'succeeded', job.errorDetails
         assert job.adopted and job.inputSnapshot.model.url == 'harness://claude'
         assert job.inputSnapshot.model.harnessModelId == resolved_model
-        assert job.harnessExecutionModelId == ('claude-reported' if reply == 'complete' else resolved_model)
+        assert job.harnessExecutionModelId == ('claude-reported' if reply == 'complete' else None)
         assert job.inputSnapshot.model.inputModalities == ('text',)
         stream, asset = runner.assets.open_media(pid, job.asset.assetId)
         with stream:

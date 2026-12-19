@@ -205,11 +205,12 @@ class AgentRuntimes:
 
     async def stream(self, run: RunContext) -> AsyncIterator[AgentEvent]:
         runtime_spec(run.runtime)
-        if run.runtime == 'codex' and not run.runtime_model:
+        follows_cli_default = run.runtime == 'codex' and not run.runtime_model
+        if follows_cli_default:
             run = replace(run, runtime_model=await resolve_runtime_model(run.runtime, run.runtime_model))
             if run.runtime_model:
                 yield {'type': 'model', 'model': run.runtime_model}
-        gateway = ToolGateway(self.business, run)
+        gateway = ToolGateway(self.business, run, follows_cli_default=follows_cli_default)
         try:
             adapter = self.jiuwenswarm if run.runtime == 'jiuwenswarm' else self.adapter
             async with (guard_harness_login(self.business.configs, run.runtime),

@@ -286,9 +286,10 @@ class _AsyncRWLock:
 
 
 class ToolGateway:
-    def __init__(self, business: AgentTools, run: RunContext):
+    def __init__(self, business: AgentTools, run: RunContext, *, follows_cli_default: bool = False):
         self.business = business
         self.run = run
+        self.selected_harness_model = None if follows_cli_default else run.runtime_model
         self.model_selections = dict(run.model_selections)
         self.preferred_image_model = None if run.automatic_image_selection else self.model_selections.get('image')
         self.execution_directory: Path | None = None
@@ -433,8 +434,8 @@ class ToolGateway:
                     self.run.runtime if self.run.config is None else None,
                     self.execution_directory, **({'runtime_model': self.run.runtime_model, 'thinking': self.run.thinking}
                         if name in {'prompt_optimize', 'workshop'} else {}),
-                    **({'runtime_model': self.run.runtime_model} if name in {'execute_command', 'read_project', 'query'}
-                       and self.run.runtime in {'codex', 'claude'} and self.run.runtime_model else {}),
+                    **({'runtime_model': self.selected_harness_model} if name in {'execute_command', 'read_project', 'query'}
+                       and self.run.runtime in {'codex', 'claude'} and self.selected_harness_model else {}),
                     **({'stop_event': self.stop_event} if name in {'motion_inspect', 'motion_render'} else {}),
                     **({'preferred_image_model': self.preferred_image_model,
                         'initial_image_models': self.run.initial_image_models}

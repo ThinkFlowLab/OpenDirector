@@ -823,6 +823,70 @@ async def test_pipeline_retry_uses_current_assistant_model(project, monkeypatch,
 
 
 @pytest.mark.anyio
+async def test_assistant_follow_default_resolves_at_generation_submission(project, monkeypatch):
+    from opendirector.agent import harness_generation, runtime
+    from opendirector.agent.context import RunContext
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    store, pid, session = project
+    generation, pipelines, _ = _make_runtime(project, StubProvider())
+    configs = generation.configs
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+    node, _ = _make_text_node(project, configs.harness_sources()[0], 'Write a short closing scene')
+    agents = runtime.AgentRuntimes(store, generation, configs)
+    launches = []
+    selection = 'default-a'
+    executions = []
+
+    async def resolve_model(runtime_id, model):
+        assert runtime_id == 'codex' and model is None
+        return selection
+
+    async def environment(runtime_id, *, model_id=None):
+        assert runtime_id == 'codex'
+        return dict(harnessModelId=model_id or selection, inputModalities=['text'],
+                    verificationFingerprint='a' * 64)
+
+    async def generate(config, prompt, *, before_dispatch, **kwargs):
+        await before_dispatch()
+        launches.append(config['harnessModelId'])
+        return GeneratedArtifact('md', b'A quiet closing scene')
+
+    async def stream(run, gateway):
+        nonlocal selection
+        assert run.runtime_model == 'default-a'
+        selection = 'default-b'
+        result = await gateway.call('start', 'execute_command', {
+            'type': 'pipeline.start',
+            'payload': {'scope': {'kind': 'selection', 'itemIds': [str(node.id)]}},
+        })
+        assert not result.error, result.value
+        executions.append(result.value['pipelineExecutionId'])
+        yield {'type': 'delta', 'text': 'Submitted'}
+
+    monkeypatch.setattr(runtime, 'resolve_runtime_model', resolve_model)
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    monkeypatch.setattr(agents.adapter, 'stream', stream)
+    run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
+                     directory=store.local.root, config=None, messages=[], selected_skills=[])
+    try:
+        assert [event['type'] async for event in agents.stream(run)] == ['model', 'delta']
+        result = await _wait_pipeline(pipelines, pid, executions[0])
+        assert result['status'] == 'succeeded'
+        job = generation.get_job(pid, UUID(result['steps'][0]['jobId']))
+        assert launches == ['default-b']
+        assert job.inputSnapshot.model.harnessModelId == 'default-b'
+        assert not job.inputSnapshot.model.harnessModelExplicit
+        assert job.harnessExecutionModelId is None
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
 async def test_pipeline_cache_respects_selected_harness_model(project, monkeypatch):
     from opendirector.agent import harness_generation
     from opendirector.integrations.providers import GeneratedArtifact
