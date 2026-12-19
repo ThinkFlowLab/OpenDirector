@@ -37,6 +37,7 @@
 .cw-question-option-item, .cw-question-default-answer { display: flex; align-items: flex-start; gap: 11px; padding: 10px 11px; border: 1px solid transparent; border-radius: 12px; }
 .cw-question-option-item { width: 100%; background: transparent; color: var(--chat-text, light-dark(#30343c, #ededee)); font: inherit; text-align: left; cursor: pointer; transition: background 0.14s, border-color 0.14s, opacity 0.14s; }
 .cw-question-option-item:is(.is-highlighted, .is-selected, :hover:not(:disabled)) { background: #ffffff0c; border-color: #ffffff10; }
+.cw-question-option-item.is-custom-saved { max-height: 9em; overflow-y: auto; }
 .cw-question-option-item:disabled { opacity: 0.5; cursor: not-allowed; }
 .cw-question-option-item:focus-visible { outline-offset: -2px; }
 .cw-question-option-num { display: inline-grid; flex-shrink: 0; place-items: center; width: 21px; height: 21px; margin-top: 1px; border-radius: 6px; background: #ffffff12; color: var(--chat-muted, light-dark(#62636c, #a6a6aa)); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; transition: background 0.14s, color 0.14s; }

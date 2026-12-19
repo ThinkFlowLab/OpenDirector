@@ -31,13 +31,18 @@ export function mountReply(element: HTMLElement) {
 
 const draftKey = ["activity", "chat", "request"] as const;
 
-function QuestionFixture({ holdSubmission }: { holdSubmission: boolean }) {
+type QuestionMode = "standard" | "pending" | "composer";
+
+function QuestionFixture({ mode }: { mode: QuestionMode }) {
+  const holdSubmission = mode !== "standard";
+  const [editing, setEditing] = useState<string>();
   const [index, setIndex] = useState(0);
   const [draft, setDraft] = useState(() => readQuestionDraft(...draftKey));
   const [submitted, setSubmitted] = useState<string[]>();
   const questionIds = holdSubmission ? ["color", "pace"] : ["pace", "duration", "shots", "color"];
-  if (submitted && !holdSubmission) return <output data-question-submitted>{submitted.join(",")}</output>;
-  return (
+  const result = submitted && <output data-question-submitted>{submitted.join(",")}</output>;
+  if (submitted && !holdSubmission) return result;
+  const panel = (
     <QuestionAnswerPanel
       decision={{
         requestId: "request", taskId: "task", conversationId: "chat", turnId: "turn",
@@ -66,15 +71,23 @@ function QuestionFixture({ holdSubmission }: { holdSubmission: boolean }) {
         if (!holdSubmission) clearQuestionDraft(...draftKey);
         setSubmitted(answers.map((answer) => answer.source));
       }}
+      onEditCustomInComposer={mode === "composer" ? (_, text) => setEditing(text) : undefined}
       onDefer={() => {}}
     />
   );
+  return (
+    <>
+      {panel}
+      {editing && <output data-question-editor>{editing}</output>}
+      {result}
+    </>
+  );
 }
 
-export function mountQuestions(element: HTMLElement, holdSubmission = false) {
+export function mountQuestions(element: HTMLElement, mode: QuestionMode = "standard") {
   createRoot(element).render(
     <>
-      <QuestionFixture holdSubmission={holdSubmission} />
+      <QuestionFixture mode={mode} />
       <div hidden>
         <CanvasIcon name="check" data-reference-icon="check" />
         <CanvasIcon name="arrowRight" data-reference-icon="arrowRight" />

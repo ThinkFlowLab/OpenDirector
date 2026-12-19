@@ -19,10 +19,10 @@ const message = (calls, text = prefix) => ({
 });
 try {
   await page.goto(base + "/tests/browser/assistant_activity.html");
-  const mountQuestions = (holdSubmission = false) => page.evaluate(async (hold) => {
+  const mountQuestions = (mode = "standard") => page.evaluate(async (fixture) => {
     const { mountQuestions } = await import("/tests/browser/assistant_activity_fixture.tsx");
-    mountQuestions(document.getElementById("activity-test"), hold);
-  }, holdSubmission);
+    mountQuestions(document.getElementById("activity-test"), fixture);
+  }, mode);
   const option = (id) => page.locator(`[data-question-option="${id}"]`);
   const focusedOption = () => page.evaluate(() => document.activeElement?.dataset.questionOption);
   const repeatKey = async (key) => {
@@ -179,7 +179,7 @@ try {
   await submitted.waitFor({ state: "attached" });
 
   await page.reload();
-  await mountQuestions(true);
+  await mountQuestions("pending");
   await next.click();
   await option("pace1").click();
   await option("color2").click();
@@ -190,12 +190,47 @@ try {
   await assertPaceDefault();
 
   await page.reload();
-  await mountQuestions(true);
+  await mountQuestions("pending");
+  await next.click();
+  await assertPaceDefault();
+  await option("pace8").evaluate((button) => { button.parentElement.scrollTop = 0; });
+  const submit = page.locator("[data-question-submit-button]");
+  await submit.click();
+  assert.ok(await submit.isDisabled());
+  await assertPaceDefault();
+
+  await page.reload();
+  await mountQuestions("pending");
   await next.click();
   await assertPaceDefault();
   await option("pace8").press("1");
   assert.ok(await skip.isDisabled());
   await assertPaceChoice("pace1", "pace8");
+
+  await page.reload();
+  await mountQuestions("pending");
+  await next.click();
+  await customAnswer.fill("Start slowly and speed up");
+  await previous.click();
+  await next.click();
+  assert.ok(await customAnswer.evaluate((input) => input === document.activeElement));
+  await page.reload();
+  await mountQuestions("composer");
+  await option("color2").click();
+  const saved = page.locator('[data-active-answer-source="custom"]');
+  assert.ok(await saved.evaluate((button) => button === document.activeElement));
+  assert.ok(await saved.evaluate((button) => {
+    const { left, top } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(left + 12, top + 12));
+  }));
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator("[data-question-editor]").textContent(), "Start slowly and speed up");
+  assert.ok(await submit.isEnabled());
+  assert.equal(await page.locator('[aria-checked="true"]').count(), 0);
+  await submit.click();
+  assert.ok(await submit.isDisabled());
+  assert.match(await saved.textContent(), /Start slowly and speed up/);
+  assert.equal(await submitted.textContent(), "options,custom");
 
   await page.reload();
   await page.evaluate(async () => {

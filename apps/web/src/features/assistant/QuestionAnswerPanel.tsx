@@ -68,6 +68,8 @@ export function QuestionAnswerPanel({
     : [];
   const defaultText = currentDraft.source === "default" ? currentDraft.customText : "";
   const defaultTextRef = useRef<HTMLDivElement>(null);
+  const savedCustomRef = useRef<HTMLButtonElement>(null);
+  const customInputRef = useRef<HTMLTextAreaElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const pendingFocus = useRef<{ requestId: string; index: number } | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -111,7 +113,9 @@ export function QuestionAnswerPanel({
     const panel = panelRef.current;
     const active = panel?.ownerDocument.activeElement;
     if (panel && (active === panel.ownerDocument.body || panel.contains(active ?? null))) {
-      const target = defaultTextRef.current ?? optionRefs.current[Math.max(0, highlighted)];
+      const target = highlighted >= 0
+        ? optionRefs.current[highlighted]
+        : defaultTextRef.current ?? savedCustomRef.current ?? customInputRef.current;
       target?.focus();
     }
   }, [requestId, safeIndex, currentQuestion?.id, currentDraft.source]);
@@ -147,6 +151,11 @@ export function QuestionAnswerPanel({
   );
   const showFooter = hasDefault || showNextButton || showSubmitButton;
 
+  const submitAnswers = (answers: DecisionAnswerSubmissionItem[], selectedId: string | undefined) => {
+    revealOption(selectedId);
+    void onSubmit(requestId, answers);
+  };
+
   const advanceOrSubmit = (nextDraft: QuestionGroupDraft) => {
     const action = resolveNextAnswerAction(questions, nextDraft, safeIndex);
     if (!action) return;
@@ -154,8 +163,7 @@ export function QuestionAnswerPanel({
       changeQuestion(action.nextIndex);
       return;
     }
-    revealOption(nextDraft[currentQuestion.id]?.selectedOptionIds[0]);
-    void onSubmit(requestId, action.answers);
+    submitAnswers(action.answers, nextDraft[currentQuestion.id]?.selectedOptionIds[0]);
   };
 
   const handleOptionClick = (optionId: string, index: number) => {
@@ -235,7 +243,7 @@ export function QuestionAnswerPanel({
               {t("assistant.question.multiSelectBadge")}
             </span>
           )}
-          {currentQuestion.required === false && (
+          {hasDefault && (
             <span className="cw-question-optional-badge">
               {t("assistant.question.optionalBadge")}
             </span>
@@ -349,40 +357,40 @@ export function QuestionAnswerPanel({
               </button>
             );
           })}
-
-          {hasSavedCustom && onEditCustomInComposer && (
-            <button
-              type="button"
-              className="cw-question-option-item is-selected is-custom-saved"
-              data-active-answer-source="custom"
-              disabled={submitting || disabled}
-              onClick={() =>
-                onEditCustomInComposer(
-                  currentQuestion.id,
-                  currentDraft.customText,
-                )
-              }
-            >
-              <span
-                className="cw-question-option-num is-active"
-                aria-hidden="true"
-              >
-                <CanvasIcon name="pencil" size={12} />
-              </span>
-              <span className="cw-question-option-copy">
-                <span className="cw-question-option-label">
-                  {currentDraft.customText}
-                </span>
-                <span className="cw-question-option-impact">
-                  {t("assistant.question.editCustomAnswer")}
-                </span>
-              </span>
-              <span className="cw-question-option-arrow" aria-hidden="true">
-                <CanvasIcon name="arrowRight" size={16} />
-              </span>
-            </button>
-          )}
         </div>
+        {hasSavedCustom && onEditCustomInComposer && (
+          <button
+            ref={savedCustomRef}
+            type="button"
+            className="cw-question-option-item is-selected is-custom-saved"
+            data-active-answer-source="custom"
+            disabled={submitting || disabled}
+            onClick={() =>
+              onEditCustomInComposer(
+                currentQuestion.id,
+                currentDraft.customText,
+              )
+            }
+          >
+            <span
+              className="cw-question-option-num is-active"
+              aria-hidden="true"
+            >
+              <CanvasIcon name="pencil" size={12} />
+            </span>
+            <span className="cw-question-option-copy">
+              <span className="cw-question-option-label">
+                {currentDraft.customText}
+              </span>
+              <span className="cw-question-option-impact">
+                {t("assistant.question.editCustomAnswer")}
+              </span>
+            </span>
+            <span className="cw-question-option-arrow" aria-hidden="true">
+              <CanvasIcon name="arrowRight" size={16} />
+            </span>
+          </button>
+        )}
         {defaultText && (
           <div className="cw-question-default-answer" ref={defaultTextRef} tabIndex={-1}>
             <span className="cw-question-option-num is-active" aria-hidden="true">
@@ -396,6 +404,7 @@ export function QuestionAnswerPanel({
         )}
         {!onEditCustomInComposer && (
           <textarea
+            ref={customInputRef}
             className="cw-question-custom-input"
             data-question-custom-input={currentQuestion.id}
             aria-invalid={tooLong || undefined}
@@ -451,7 +460,7 @@ export function QuestionAnswerPanel({
                 disabled={!canSubmit}
                 onClick={() => {
                   if (submissionPayload) {
-                    void onSubmit(requestId, submissionPayload);
+                    submitAnswers(submissionPayload, selectedIds[0]);
                   }
                 }}
               >

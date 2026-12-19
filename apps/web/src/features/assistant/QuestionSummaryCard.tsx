@@ -5,6 +5,7 @@ import type { MessageKey } from "../../i18n/types.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
 import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
 import {
+  canUseQuestionDefault,
   formatAnsweredValue,
   formatContinuationError,
   formatOrderedOptionsSummary,
@@ -104,7 +105,7 @@ export function QuestionSummaryCard({
             >
               <div className="cw-question-summary-title">
                 <span>{question.question}</span>
-                {question.required === false && (
+                {canUseQuestionDefault(question) && (
                   <small className="cw-question-optional-badge">
                     {t("assistant.question.optionalBadge")}
                   </small>

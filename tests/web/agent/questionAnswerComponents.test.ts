@@ -123,6 +123,22 @@ test("an empty question list renders no panel", () => {
   assert.equal(panel({}, { decision: { ...decision, questions: [] } }), "");
 });
 
+test("optional badges in the panel and summary require a usable default", () => {
+  for (const defaults of [{}, { defaultOptionIds: ["8s"] }, { defaultText: "Match the music" }]) {
+    const question = { ...decision.questions[0], required: false, ...defaults };
+    const record = { ...decision, questions: [question] };
+    const html = panel({}, { decision: record });
+    const summary = renderToStaticMarkup(createElement(QuestionSummaryCard, {
+      decision: { ...record, status: "answer_saved" },
+    }));
+    const skippable = Object.keys(defaults).length > 0;
+    assert.equal(html.includes("data-question-default-button"), skippable);
+    assert.equal(html.includes("cw-question-optional-badge"), skippable);
+    assert.equal(summary.includes("cw-question-optional-badge"), skippable);
+    assert.equal(Boolean(buildSubmissionAnswers([question], {})), skippable);
+  }
+});
+
 test("untouched optional questions show the defaults that will be submitted without Skip", () => {
   const questions = [
     { ...decision.questions[0], required: false, defaultOptionIds: ["5s"] },
