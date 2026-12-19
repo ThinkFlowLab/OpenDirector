@@ -100,7 +100,7 @@ try {
       await page.getByText("Endpoints: /audio/transcriptions", { exact: true }).waitFor();
       await page
         .getByText(
-          "Speech recognition models are used by audio transcription tools; they do not generate audio themselves.",
+          "Speech recognition models are used by audio transcription tools; they do not generate audio themselves. This stage requires an ASR server that implements /audio/transcriptions, not the default vLLM-Omni server at http://127.0.0.1:8000.",
           { exact: true },
         )
         .waitFor();
@@ -302,7 +302,7 @@ try {
     .waitFor();
   await page
     .getByText(
-      "Speech recognition models are used by audio transcription tools; they do not generate audio themselves.",
+      "Speech recognition models are used by audio transcription tools; they do not generate audio themselves. This stage requires an ASR server that implements /audio/transcriptions, not the default vLLM-Omni server at http://127.0.0.1:8000.",
       { exact: true },
     )
     .waitFor();
