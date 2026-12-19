@@ -181,6 +181,8 @@ export const assistant = {
     "The Agent CLI returned output this app cannot read, so this turn has no reply. Check its version and this turn's trace, or choose another runtime.",
   "assistant.failure.budget":
     "This turn's context is over the request budget. Shorten the current message or remove some attachments or references; alternatively, start a new conversation or clear archived conversations, then retry.",
+  "assistant.failure.compaction":
+    "Pi failed to compact the conversation context repeatedly, so this turn was stopped. Start a new conversation or switch to a model with larger context and output limits, then try again.",
   "assistant.reply.copy": "Copy",
   "assistant.reply.locate": "Locate on canvas",
   "assistant.reply.locateItem": "Show {title} on canvas",
@@ -351,6 +353,7 @@ export const assistant = {
     other: " ({count} running)",
   },
   "assistant.activity.thinking": "Thinking…",
+  "assistant.activity.compacting": "Compacting context…",
   "assistant.activity.plan": "Running plan: {step}",
   "assistant.activity.replying": "Thinking…",
 

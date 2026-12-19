@@ -131,6 +131,7 @@ export function useAssistantChat(
   const [stopping, setStopping] = useState(false);
   const [adding, setAdding] = useState(false);
   const [thinkingNow, setThinkingNow] = useState(false);
+  const [compactingNow, setCompactingNow] = useState(false);
   const [threads, setThreads] = useState<ConversationSummary[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [threadsError, setThreadsError] = useState("");
@@ -281,6 +282,7 @@ export function useAssistantChat(
       setStarted(false);
       setStopping(false);
       setThinkingNow(false);
+      setCompactingNow(false);
       uploadController.current?.abort();
       listController.current?.abort();
     };
@@ -654,6 +656,7 @@ export function useAssistantChat(
     setStarted(false);
     setError("");
     setThinkingNow(false);
+    setCompactingNow(false);
     const abort = new AbortController();
     controller.current = abort;
     turnId.current = id;
@@ -670,6 +673,7 @@ export function useAssistantChat(
           const preserveDraft = replay || accepted;
           if (event.type === "start") {
             accepted = true;
+            setCompactingNow(false);
             clearConfirmedTurns(projectId, event.conversation);
           }
           if (!alive.current) return;
@@ -695,6 +699,7 @@ export function useAssistantChat(
             }));
           } else if (event.type === "delta" || event.type === "replace") {
             setThinkingNow(false);
+            setCompactingNow(false);
             setValue((previous) => ({
               ...previous,
               messages: previous.messages.map((message) =>
@@ -713,8 +718,12 @@ export function useAssistantChat(
                   ]).values()) }
                 : message),
             }));
-          } else if (event.type === "thinking") setThinkingNow(true);
-          else if (event.type === "plan") {
+          } else if (event.type === "thinking") {
+            setThinkingNow(true);
+            setCompactingNow(false);
+          } else if (event.type === "compaction") {
+            setCompactingNow(event.active);
+          } else if (event.type === "plan") {
             setValue((previous) => ({
               ...previous,
               messages: previous.messages.map((message) => message.id === assistantId
@@ -722,6 +731,7 @@ export function useAssistantChat(
             }));
           } else if (event.type === "tool") {
             setThinkingNow(false);
+            setCompactingNow(false);
             const { type, ...tool } = event;
             setValue((previous) => ({
               ...previous,
@@ -736,6 +746,7 @@ export function useAssistantChat(
             }));
             if (event.status !== "running") onEnd.current();
           } else if (event.type === "end") {
+            setCompactingNow(false);
             if (event.nextTurnId) turnId.current = event.nextTurnId;
             const messages = event.conversation?.messages;
             // The reply can finish before the next draft reaches autosave.
@@ -763,6 +774,7 @@ export function useAssistantChat(
         setStarted(false);
         setStopping(false);
         setThinkingNow(false);
+        setCompactingNow(false);
         onEnd.current();
         void refreshConversations();
       }
@@ -788,6 +800,7 @@ export function useAssistantChat(
     rememberChat(projectId, saved);
     setValue(saved);
     setThinkingNow(false);
+    setCompactingNow(false);
     void refreshConversations();
     return true;
   };
@@ -957,6 +970,7 @@ export function useAssistantChat(
     started,
     stopping,
     thinkingNow,
+    compactingNow,
     threads,
     threadsLoading,
     threadsError,
