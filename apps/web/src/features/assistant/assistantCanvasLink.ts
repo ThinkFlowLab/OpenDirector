@@ -3,6 +3,13 @@ import type { MessageKey } from "../../i18n/types";
 
 export type CanvasNodeState = "visible" | "hidden" | "missing";
 
+export type CanvasNavigationSequence = { current: number };
+
+export function beginCanvasNavigation(sequence: CanvasNavigationSequence) {
+  const request = ++sequence.current;
+  return () => request === sequence.current;
+}
+
 export type CanvasLinkAction =
   | { kind: "focus"; nodeId: string }
   | { kind: "reveal"; nodeId: string }

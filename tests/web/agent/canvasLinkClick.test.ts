@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  beginCanvasNavigation,
   canvasCandidateAction,
   canvasLabel,
   canvasLinkAction,
@@ -151,4 +152,13 @@ test("the live canvas document guard includes hidden nodes", () => {
     sameCanvasDocument(base, { ...base, nodes: [{ id: other }] }),
     false,
   );
+});
+
+test("one shared navigation sequence invalidates earlier reply clicks", () => {
+  const sequence = { current: 0 };
+  const earlier = beginCanvasNavigation(sequence);
+  assert.equal(earlier(), true);
+  const later = beginCanvasNavigation(sequence);
+  assert.equal(earlier(), false);
+  assert.equal(later(), true);
 });

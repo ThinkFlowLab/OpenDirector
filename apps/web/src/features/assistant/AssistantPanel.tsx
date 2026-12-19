@@ -155,6 +155,7 @@ export function AssistantPanel({
   onFocusLiveCanvasNode?: (nodeId: string, isCurrent: () => boolean) => Promise<CanvasNodeState>;
 }) {
   const t = useT();
+  const navigationSequence = useRef(0);
   const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly);
   const { value } = chat;
   const browsing = chat.browsingWhileRunning;
@@ -664,6 +665,7 @@ export function AssistantPanel({
                   onOpenProject={onOpenProject}
                   onResolveCanvasLink={onResolveCanvasLink}
                   onFocusLiveCanvasNode={onFocusLiveCanvasNode}
+                  navigationSequence={navigationSequence}
                   onSuggestion={showSuggestions && message === latestReply ? (text) => {
                     if (!latest.current.showSuggestions || latest.current.value !== value) return;
                     editor.current?.replaceText(text);

@@ -14,7 +14,7 @@ import type { ToolDisplayStatus } from "./assistantActivity.ts";
 import { assistantToolText } from "./assistantToolText.ts";
 import { assistantCitationFormatter } from "./assistantCitations.ts";
 import { assistantFailureText } from "./assistantFailure";
-import { canvasCandidateAction, canvasLabel, canvasLinkAction, canvasLinkHintKey, type CanvasLinkAction, type CanvasNodeState } from "./assistantCanvasLink";
+import { beginCanvasNavigation, canvasCandidateAction, canvasLabel, canvasLinkAction, canvasLinkHintKey, type CanvasLinkAction, type CanvasNavigationSequence, type CanvasNodeState } from "./assistantCanvasLink";
 import { prepareCanvasReferences, renderCanvasReferences } from "./canvasReferences.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
 import { chatTurnTiming } from "./turnTiming.ts";
@@ -84,6 +84,7 @@ export const AssistantReply = memo(function AssistantReply({
   onOpenProject,
   onResolveCanvasLink,
   onFocusLiveCanvasNode,
+  navigationSequence,
   t = defaultTranslate,
 }: {
   message: ChatMessage;
@@ -96,6 +97,7 @@ export const AssistantReply = memo(function AssistantReply({
   onOpenProject?: (projectId: string, nodeId?: string) => void;
   onResolveCanvasLink?: (link: ChatCanvasLink) => Promise<ChatCanvasLink>;
   onFocusLiveCanvasNode?: (nodeId: string, isCurrent: () => boolean) => Promise<CanvasNodeState>;
+  navigationSequence?: CanvasNavigationSequence;
   /** Injected by the panel; standalone mounts fall back to the active locale. */
   t?: Translate;
 }) {
@@ -124,7 +126,8 @@ export const AssistantReply = memo(function AssistantReply({
     onResolveCanvasLink,
     onFocusLiveCanvasNode,
   };
-  const clickSequence = useRef(0);
+  const localNavigationSequence = useRef(0);
+  const clickSequence = navigationSequence ?? localNavigationSequence;
   const projectLinks = useMemo(() => {
     const links = new Map(message.canvasLinks?.map((link) => [link.target, link]));
     const components: Components = {
@@ -134,8 +137,7 @@ export const AssistantReply = memo(function AssistantReply({
         if (!link) return <span>{content}</span>;
         return <a href="#" onClick={(event) => {
           event.preventDefault();
-          const request = ++clickSequence.current;
-          const isCurrent = () => request === clickSequence.current;
+          const isCurrent = beginCanvasNavigation(clickSequence);
           setCanvasAction(null);
           void (async () => {
             const callbacks = canvasCallbacks.current;
@@ -173,10 +175,9 @@ export const AssistantReply = memo(function AssistantReply({
       defaultRehypePlugins.sanitize,
       defaultRehypePlugins.harden, [renderCanvasReferences, { targets }]];
     return { components, rehypePlugins };
-  }, [message.canvasLinks, message.status]);
+  }, [message.canvasLinks, message.status, clickSequence]);
   const canvasChoice = (candidate: NonNullable<CanvasLinkAction & { kind: "choose" }>["candidates"][number]) => {
-    const request = ++clickSequence.current;
-    const isCurrent = () => request === clickSequence.current;
+    const isCurrent = beginCanvasNavigation(clickSequence);
     const choice = canvasCandidateAction(candidate, candidate.hidden ? "hidden" : "visible");
     if (choice?.kind === "reveal") {
       setCanvasAction({ kind: "reveal", nodeId: choice.nodeId });

@@ -805,6 +805,160 @@ try {
     );
     await stale.unroute(staleResolve);
     await stale.unroute(staleCanvas);
+    const crossReplyCount = await staleMessages.count();
+    assert.ok(crossReplyCount >= 2);
+    const earlierReply = staleMessages.nth(crossReplyCount - 2);
+    const earlierLink = earlierReply.getByText("Linked item", { exact: true });
+    await earlierLink.waitFor();
+    const armCrossReply = (mode) => {
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      let markStarted;
+      const startedPromise = new Promise((resolve) => { markStarted = resolve; });
+      return { mode, gate, release, startedPromise, markStarted };
+    };
+    let pendingCrossReply = null;
+    await stale.route(staleResolve, async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.target === "grouped-clip.mp4") {
+        const pending = pendingCrossReply;
+        assert.ok(pending, "the earlier reply resolves through the delayed gate");
+        pending.markStarted();
+        await pending.gate;
+        await route.fulfill({
+          json: pending.mode === "focus"
+            ? {
+                target: body.target,
+                turnId: body.turnId,
+                status: "focused",
+                nodeId: fixture.itemId,
+                assetId: null,
+                projectId: null,
+                kind: "text",
+                action: "focus",
+                candidates: null,
+              }
+            : {
+                target: body.target,
+                turnId: body.turnId,
+                status: "ambiguous",
+                nodeId: null,
+                assetId: null,
+                projectId: null,
+                kind: null,
+                action: null,
+                candidates: [{
+                  nodeId: fixture.itemId,
+                  assetId: null,
+                  kind: "text",
+                  title: "Delayed earlier reply",
+                  hidden: false,
+                }],
+              },
+        });
+        return;
+      }
+      if (body.target === `canvas:${fixture.itemId}`) {
+        await route.fulfill({
+          json: pendingCrossReply?.mode === "focus"
+            ? {
+                target: body.target,
+                turnId: body.turnId,
+                status: "focused",
+                nodeId: fixture.groupedVideoId,
+                assetId: null,
+                projectId: null,
+                kind: "text",
+                action: "focus",
+                candidates: null,
+              }
+            : {
+                target: body.target,
+                turnId: body.turnId,
+                status: "cross-project",
+                nodeId: fixture.itemId,
+                assetId: null,
+                projectId: fixture.destinationMissingId,
+                kind: null,
+                action: null,
+                candidates: null,
+              },
+        });
+        return;
+      }
+      await route.continue();
+    });
+    pendingCrossReply = armCrossReply("focus");
+    await earlierLink.click();
+    await pendingCrossReply.startedPromise;
+    await lastStaleLink.click();
+    await stale.locator(
+      `.react-flow__node.selected[data-id="${fixture.groupedVideoId}"]`,
+    ).waitFor();
+    const firstEarlierResolved = stale.waitForResponse((response) =>
+      response.url().includes(`/api/creation/projects/${fixture.id}/assistant/canvas-links/resolve`)
+      && response.request().postDataJSON()?.target === "grouped-clip.mp4",
+    );
+    pendingCrossReply.release();
+    await firstEarlierResolved;
+    await stale.waitForTimeout(500);
+    await stale.evaluate(() => new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    ));
+    assert.equal(
+      await stale.locator(`.react-flow__node.selected[data-id="${fixture.groupedVideoId}"]`).count(),
+      1,
+      "the later reply focus stays active after an earlier delayed resolve",
+    );
+    assert.equal(
+      await stale.locator(`.react-flow__node.selected[data-id="${fixture.itemId}"]`).count(),
+      0,
+      "an earlier reply's delayed resolve cannot move the canvas back",
+    );
+    pendingCrossReply = armCrossReply("card");
+    await earlierLink.click();
+    await pendingCrossReply.startedPromise;
+    await lastStaleLink.click();
+    await lastCard.getByRole("status").filter({
+      hasText: `This link points to another project. · ${fixture.destinationMissingId}`,
+    }).waitFor();
+    const secondEarlierResolved = stale.waitForResponse((response) =>
+      response.url().includes(`/api/creation/projects/${fixture.id}/assistant/canvas-links/resolve`)
+      && response.request().postDataJSON()?.target === "grouped-clip.mp4",
+    );
+    pendingCrossReply.release();
+    await secondEarlierResolved;
+    await stale.waitForTimeout(200);
+    await stale.evaluate(() => new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    ));
+    assert.equal(
+      await earlierReply.getByRole("group", { name: "Canvas link actions" }).count(),
+      0,
+      "a superseded earlier reply cannot open an action card",
+    );
+    assert.equal(
+      await stalePanel.getByRole("button", { name: "Delayed earlier reply" }).count(),
+      0,
+    );
+    assert.equal(
+      await lastCard.getByRole("status").innerText(),
+      `This link points to another project. · ${fixture.destinationMissingId}`,
+      "the later reply action card stays active after an earlier delayed resolve",
+    );
+    assert.equal(
+      await lastCard.getByRole("button", { name: "Open project" }).count(),
+      1,
+    );
+    assert.equal(
+      await stale.locator(`.react-flow__node.selected[data-id="${fixture.groupedVideoId}"]`).count(),
+      1,
+    );
+    assert.equal(
+      await stale.locator(`.react-flow__node.selected[data-id="${fixture.itemId}"]`).count(),
+      0,
+    );
+    await stale.unroute(staleResolve);
     stripped = false;
     await stale.goto(`${base}/projects/${fixture.id}?staleCandidate=1`);
     await stale.getByText("Saved on this device", { exact: true }).waitFor({ timeout: 30000 });
