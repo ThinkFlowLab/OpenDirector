@@ -112,6 +112,7 @@ export const generation = {
   "spend.usage.provider": "服务报告用量",
   "spend.usage.execution": "已完成请求用量",
   "spend.usage.media": "保存媒体的实测时长",
+  "spend.turnPending": "费用待确认 · {amount}",
   "spend.turn": "本轮媒体费用",
   "spend.toolQuote": "工具预计费用 {amount}",
   "spend.operation.image": "图片生成",

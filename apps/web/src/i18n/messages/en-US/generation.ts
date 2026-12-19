@@ -112,6 +112,7 @@ export const generation = {
   "spend.usage.provider": "Provider usage",
   "spend.usage.execution": "Confirmed request units",
   "spend.usage.media": "Measured output duration",
+  "spend.turnPending": "Awaiting cost approval · {amount}",
   "spend.turn": "Media for this turn",
   "spend.toolQuote": "Estimated tool cost {amount}",
   "spend.operation.image": "Image generation",

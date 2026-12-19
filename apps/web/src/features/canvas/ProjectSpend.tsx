@@ -44,21 +44,30 @@ export function TurnSpend({ projectId, turnId }: { projectId: string; turnId: st
   const snapshot = useSnapshot(projectId);
   const hasCosts = snapshot?.jobs.some(job => job.agentRunId === turnId) ||
     snapshot?.spendRequests?.some(request => request.agentRunId === turnId);
-  const [result, setResult] = useState<{projectId: string; turnId: string; status: SpendStatus}>();
+  const cursor = snapshot?.eventCursor;
+  const [result, setResult] = useState<{projectId: string; turnId: string; cursor: number; status: SpendStatus}>();
   const status = result?.projectId === projectId && result.turnId === turnId ? result.status : undefined;
   useEffect(() => {
-    if (!hasCosts) return;
+    if (!hasCosts || cursor == null) return;
     const abort = new AbortController();
     void spendQuery<SpendStatus>(projectId, "spend.status", {agentRunId: turnId}, abort.signal)
-      .then(value => { if (!abort.signal.aborted) setResult({projectId, turnId, status: value}); }).catch(() => {});
+      .then(value => { if (!abort.signal.aborted) setResult({projectId, turnId, cursor, status: value}); }).catch(() => {});
     return () => abort.abort();
-  }, [hasCosts, projectId, turnId, snapshot?.eventCursor]);
-  if (!hasCosts || !status?.turn?.callCount) return null;
-  const { settled, held, unknown } = status.turn;
-  return <details className="cw-spend-estimate"><summary>{t("spend.turn")}</summary>
-    {t("spend.summary", { settled: money(settled, status.policy.currency, locale), held: money(held, status.policy.currency, locale) })}
-    {unknown > 0 && <p>{t("spend.coverage", { count: unknown })}</p>}
-  </details>;
+  }, [hasCosts, projectId, turnId, cursor]);
+  if (!hasCosts || !status) return null;
+  const { turn, policy } = status;
+  const pending = result?.cursor === cursor ? status.pending.filter(entry => entry.request.agentRunId === turnId) : [];
+  return <>
+    {pending.map(({request, amount, reason}) => {
+      const estimate = reason === "stale" || reason === "stale_inputs" ? t("spend.estimateUnavailable")
+        : amount == null ? t("spend.unknown") : money(amount, policy.currency, locale);
+      return <p key={request.id} className="cw-spend-estimate">{t("spend.turnPending", {amount: estimate})}</p>;
+    })}
+    {turn && turn.callCount > 0 && <details className="cw-spend-estimate"><summary>{t("spend.turn")}</summary>
+      {t("spend.summary", { settled: money(turn.settled, policy.currency, locale), held: money(turn.held, policy.currency, locale) })}
+      {turn.unknown > 0 && <p>{t("spend.coverage", { count: turn.unknown })}</p>}
+    </details>}
+  </>;
 }
 
 export function GenerationEstimate({ projectId, itemId, count, modelId, prompt, priceRevision, draft }: {

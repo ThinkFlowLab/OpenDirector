@@ -64,7 +64,7 @@ try {
     ["image", "spend-agent-image", "openai", "0.40"],
     ...(!previous ? [["vision", "facebook/sam3", "vllm_omni", "0.40"]] : []),
     ["video", "depth-anything/DA3-LARGE-1.1", "vllm_omni_depth", "0.40"],
-    ["video", "jetjodh/sam-3d-body-dinov3", "vllm_omni_bodies", "0"],
+    ["video", "jetjodh/sam-3d-body-dinov3", "vllm_omni_bodies", "0.40"],
   ]) {
     const config = await call("/api/model-configs", {kind, modelId, protocol, url,
       authMode: "none", connectionType: "self_hosted", capabilityAutoCheck: false});
@@ -113,18 +113,40 @@ try {
     const editor = assistant.getByRole("textbox", {name: en ? "Message content" : "消息内容", exact: true});
     await until(() => call(path + "/assistant"), c => !!c.modelSelections.agent);
     const before = requests.length;
-    await editor.fill(`Spend review: ${operation}`);
-    await assistant.getByRole("button", {name: en ? "Send message" : "发送消息", exact: true}).click();
+    const send = assistant.getByRole("button", {name: en ? "Send message" : "发送消息", exact: true});
     const dialog = page.locator("dialog.cw-spend-dialog[open]");
-    await dialog.waitFor();
-    const pending = await call(path);
-    assert.equal(pending.jobs.length, 0);
-    assert.equal(pending.spendCalls?.length ?? 0, 0);
-    assert.equal(requests.length, before);
-    const conversation = await until(() => call(path + "/assistant"), c => c.messages.at(-1)?.status === "complete");
-    const turnId = conversation.messages[0].id;
-    assert.equal(pending.spendRequests[0].agentRunId, turnId);
-    await page.keyboard.press("Escape");
+    const quote = assistant.getByText(en ? /Awaiting cost approval/ : /费用待确认/);
+    const preview = operation === "pipeline" ? (en ? "USD 0.80" : "0.80 美元") : (en ? "Unknown price" : "价格未知");
+    async function requestReview() {
+      await editor.fill(`Spend review: ${operation}`);
+      await send.click();
+      await dialog.waitFor();
+      const pending = await call(path);
+      const review = pending.spendRequests.find(r => r.status === "pending");
+      const conversation = await until(() => call(path + "/assistant"), c => c.messages.at(-1)?.status === "complete");
+      assert.equal(review.agentRunId, conversation.messages.at(-2).id);
+      assert.equal(pending.jobs.length, 0);
+      assert.equal(pending.spendCalls?.length ?? 0, 0);
+      assert.equal(requests.length, before);
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({state: "hidden"});
+      await quote.filter({hasText: preview}).waitFor();
+      assert.equal(await quote.count(), 1);
+      return review.agentRunId;
+    }
+    if (operation === "pipeline") {
+      await requestReview();
+      await page.locator(".cw-spend-toggle").click();
+      await dialog.locator(".cw-spend-cancel").click();
+      await quote.waitFor({state: "hidden"});
+      const cancelled = await call(path);
+      assert.equal(cancelled.spendRequests[0].status, "cancelled");
+      assert.equal(cancelled.jobs.length, 0);
+      assert.equal(cancelled.spendCalls?.length ?? 0, 0);
+      assert.equal(requests.length, before);
+    }
+    const turnId = await requestReview();
+    if (evidence) await page.screenshot({path: `${evidence}/spend-agent-pending-${operation}-${locale}.png`});
     const draft = en ? "Keep this draft" : "保留此草稿";
     await editor.fill(draft);
     await page.locator(".cw-spend-toggle").click();
@@ -150,6 +172,7 @@ try {
     const settled = en ? `Spent so far USD ${amount} · Reserved for tasks USD 0.00`
       : `已用金额 ${amount} 美元 · 任务占用 0.00 美元`;
     async function checkSettlement() {
+      await quote.waitFor({state: "hidden"});
       await turnSpend.locator("summary").click();
       await until(() => turnSpend.innerText(), text => text.replace(/\s+/g, " ").includes(settled));
     }
