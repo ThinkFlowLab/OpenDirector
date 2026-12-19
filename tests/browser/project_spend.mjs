@@ -155,8 +155,9 @@ try {
     const en = locale === "en-US", pid = crypto.randomUUID(), path = `/api/creation/projects/${pid}`;
     await call(path + "/commands", { type: "project.create", commandId: crypto.randomUUID(), projectId: pid, payload: { name: "Spend " + pid.slice(0, 8) } });
     const evidence = process.env.CREATION_BROWSER_EVIDENCE;
-    const page = await browser.newPage({ locale, viewport: { width: 1480, height: 940 },
-      ...(evidence ? {recordVideo: {dir: evidence, size: {width: 1480, height: 940}}} : {}) });
+    const viewport = {width: 1480, height: 940};
+    const pageOptions = {locale, viewport, ...(evidence ? {recordVideo: {dir: evidence, size: viewport}} : {})};
+    const page = await browser.newPage(pageOptions);
     page.setDefaultTimeout(20000);
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -453,11 +454,13 @@ try {
       await page.evaluate(async () => (await import("/src/backend/projects.ts")).releaseBackendProject());
       await page.goto("about:blank");
       const reviewPath = new URL(waiting.reviewUrl, web);
-      const reviewPage = await browser.newPage({locale: "en-US"});
+      const reviewPage = await browser.newPage(pageOptions);
       await reviewPage.goto(web + reviewPath.pathname + reviewPath.search);
       const selector = `dialog.cw-spend-dialog[open] [data-spend-request="${waiting.spendRequestId}"]`;
       const welcome = reviewPage.locator("dialog.cw-welcome[open]");
-      await reviewPage.locator(selector).waitFor();
+      const estimate = reviewPage.locator(selector).locator(".cw-spend-amount").filter({hasText: /USD\s1\.20/});
+      await estimate.waitFor();
+      if (evidence) await reviewPage.screenshot({path: `${evidence}/cli-review-en-US.png`});
       assert.equal(await welcome.count(), 0, "Existing projects with models open the requested review directly");
       await reviewPage.evaluate(async () => (await import("/src/backend/projects.ts")).releaseBackendProject());
       reviewPath.searchParams.set("setup", "welcome");
@@ -475,15 +478,18 @@ try {
       if (await imagePicker.count()) await imagePicker.selectOption(model.id);
       await welcome.getByRole("button", {name: "Start creating", exact: true}).click();
       await welcome.waitFor({state: "hidden"});
+      await estimate.waitFor();
       await reviewPage.locator(selector).getByRole("button", {name: "Cancel generation"}).click();
       await until(() => call(groupPath), s => s.spendRequests.at(-1).status === "cancelled");
+      await reviewPage.locator(selector).waitFor({state: "hidden"});
+      const reviewRecording = reviewPage.video();
       await reviewPage.close();
+      if (evidence) await reviewRecording.saveAs(`${evidence}/cli-review-en-US.webm`);
       assert.equal((await call(groupPath)).jobs.length, 0);
       assert.equal(posts.length - before, 6);
       console.log("Standalone CLI over HTTP: USD 1.20, replayed request, browser cancellation and zero calls");
     }
-    const toolPage = await browser.newPage({locale, viewport: {width: 1480, height: 940},
-      ...(evidence ? {recordVideo: {dir: evidence, size: {width: 1480, height: 940}}} : {})});
+    const toolPage = await browser.newPage(pageOptions);
     try {
       await checkToolEstimate(toolPage, locale, evidence);
     } finally {
