@@ -409,7 +409,7 @@ def test_last_failed_none_does_not_select_tests_without_a_cache(tmp_path):
         directory.mkdir()
         (directory / 'test_sample.py').write_text('def test_one():\n    pass\n', encoding='utf-8')
         return subprocess.run(
-            [sys.executable, '-m', 'pytest', '--noconftest', '-q', *extra],
+            [sys.executable, '-m', 'pytest', '--noconftest', '-q', '--rootdir', str(directory), *extra],
             cwd=directory,
             env={
                 **os.environ,
@@ -431,6 +431,60 @@ def test_last_failed_none_does_not_select_tests_without_a_cache(tmp_path):
         tmp_path / 'none', '--lf', '--last-failed-no-failures=none', '--collect-only')
     assert none.returncode == 5, none.stdout + none.stderr
     assert 'test_sample.py::test_one' not in none.stdout
+
+
+def test_setup_start_without_end_is_incomplete_not_zero(tmp_path):
+    now = time.time()
+    base = now - 20
+    data, summary, github_output = run_script(
+        tmp_path,
+        suite_outcome='skipped',
+        rerun_outcome='skipped',
+        watchlist_outcome='skipped',
+        markers={'job-start': base},
+    )
+    timings = data['timings']
+    assert data['classification'] == 'skipped'
+    assert timings['setupSeconds'] is None
+    assert timings['suiteSeconds'] == 0.0
+    assert timings['collectSeconds'] == 0.0
+    assert timings['rerunSeconds'] == 0.0
+    assert timings['watchlistSeconds'] == 0.0
+    assert timings['reportingPrepareSeconds'] >= 0.0
+    assert timings['elapsedBeforeReportWriteSeconds'] >= 10.0
+    assert 'setup=incomplete' in summary
+    assert 'suite=0.00' in summary
+    assert github_output.strip() == 'classification=skipped'
+
+
+def test_started_phase_without_end_or_inverted_end_is_incomplete(tmp_path):
+    now = time.time()
+    base = now - 100
+    markers = {
+        'job-start': base,
+        'setup-end': base + 5,
+        'suite-start': base + 10,
+        'collect-start': base + 20,
+        'collect-end': base + 15,
+        'rerun-start': base + 30,
+        'watchlist-start': base + 40,
+    }
+    data, summary, _ = run_script(
+        tmp_path,
+        suite_outcome='failure',
+        rerun_outcome='success',
+        watchlist_outcome='timed_out',
+        markers=markers,
+    )
+    timings = data['timings']
+    assert timings['setupSeconds'] == pytest.approx(5.0)
+    assert timings['suiteSeconds'] is None
+    assert timings['collectSeconds'] is None
+    assert timings['rerunSeconds'] is None
+    assert timings['watchlistSeconds'] is None
+    assert 'setup=5.00' in summary
+    for label in ('suite', 'collect', 'rerun', 'watchlist'):
+        assert f'{label}=incomplete' in summary
 
 
 def test_phase_timings_use_explicit_end_markers_and_exclude_phase_gaps(tmp_path):
@@ -476,7 +530,7 @@ def test_watchlist_absent_and_timeout_report_terminal_values(tmp_path):
 
     now = time.time()
     base = now - 60
-    data, _, _ = run_script(
+    data, summary, _ = run_script(
         tmp_path / 'partial',
         watchlist_outcome='timed_out',
         watchlist_lines=('run1=pass', 'run2=fail'),
@@ -489,7 +543,8 @@ def test_watchlist_absent_and_timeout_report_terminal_values(tmp_path):
         },
     )
     assert data['watchlist'] == 'run1=pass run2=fail incomplete'
-    assert data['timings']['watchlistSeconds'] >= 0.0
+    assert data['timings']['watchlistSeconds'] is None
+    assert 'watchlist=incomplete' in summary
     assert math.isfinite(data['timings']['elapsedBeforeReportWriteSeconds'])
 
 

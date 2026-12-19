@@ -42,6 +42,14 @@ def elapsed_seconds(start, end):
     return round(end - start, 3)
 
 
+def phase_elapsed_seconds(start, end):
+    if start is None:
+        return 0.0
+    if end is None or end < start:
+        return None
+    return round(end - start, 3)
+
+
 def plan_phase(phase, elapsed_seconds, *, job_timeout_seconds=JOB_TIMEOUT_SECONDS,
                reserve_seconds=REPORT_RESERVE_SECONDS):
     remaining = (job_timeout_seconds - reserve_seconds - max(0.0, elapsed_seconds)
@@ -65,17 +73,18 @@ def load_timings(directory, report_started_at, report_finished_at):
     watchlist_start = read_marker(directory, "watchlist-start")
     watchlist_end = read_marker(directory, "watchlist-end")
     timings = {
-        "setupSeconds": elapsed_seconds(job_start, setup_end),
-        "suiteSeconds": elapsed_seconds(suite_start, suite_end),
-        "collectSeconds": elapsed_seconds(collect_start, collect_end),
-        "rerunSeconds": elapsed_seconds(rerun_start, rerun_end),
-        "watchlistSeconds": elapsed_seconds(watchlist_start, watchlist_end),
+        "setupSeconds": phase_elapsed_seconds(job_start, setup_end),
+        "suiteSeconds": phase_elapsed_seconds(suite_start, suite_end),
+        "collectSeconds": phase_elapsed_seconds(collect_start, collect_end),
+        "rerunSeconds": phase_elapsed_seconds(rerun_start, rerun_end),
+        "watchlistSeconds": phase_elapsed_seconds(watchlist_start, watchlist_end),
         "reportingPrepareSeconds": elapsed_seconds(reporting_start, report_finished_at),
     }
     if job_start is not None:
         timings["elapsedBeforeReportWriteSeconds"] = elapsed_seconds(job_start, report_finished_at)
     else:
-        timings["elapsedBeforeReportWriteSeconds"] = round(sum(timings.values()), 3)
+        timings["elapsedBeforeReportWriteSeconds"] = round(
+            sum(value for value in timings.values() if isinstance(value, (int, float))), 3)
     return timings
 
 
@@ -143,6 +152,12 @@ def build_report(*, sha, run_id, suite_outcome, rerun_outcome, watchlist, failed
     }
 
 
+def format_elapsed(value):
+    if value is None:
+        return "incomplete"
+    return f"{value:.2f}"
+
+
 def format_summary(report):
     timings = report["timings"]
     lines = [
@@ -153,13 +168,13 @@ def format_summary(report):
         f"- Watchlist (3 runs): {report['watchlist']}",
         (
             "- Phase timings before report write (seconds): "
-            f"setup={timings['setupSeconds']:.2f}, "
-            f"suite={timings['suiteSeconds']:.2f}, "
-            f"collect={timings['collectSeconds']:.2f}, "
-            f"rerun={timings['rerunSeconds']:.2f}, "
-            f"watchlist={timings['watchlistSeconds']:.2f}, "
-            f"reporting_prepare={timings['reportingPrepareSeconds']:.2f}, "
-            f"elapsed_before_write={timings['elapsedBeforeReportWriteSeconds']:.2f}"
+            f"setup={format_elapsed(timings['setupSeconds'])}, "
+            f"suite={format_elapsed(timings['suiteSeconds'])}, "
+            f"collect={format_elapsed(timings['collectSeconds'])}, "
+            f"rerun={format_elapsed(timings['rerunSeconds'])}, "
+            f"watchlist={format_elapsed(timings['watchlistSeconds'])}, "
+            f"reporting_prepare={format_elapsed(timings['reportingPrepareSeconds'])}, "
+            f"elapsed_before_write={format_elapsed(timings['elapsedBeforeReportWriteSeconds'])}"
         ),
     ]
     if report["failedTests"]:
