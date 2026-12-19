@@ -41,7 +41,6 @@ def blocking_version_jobs(snapshot, item):
 
 
 def same_rules(current, frozen):
-    """Compare limits as released; a voice connection id is identity, not a capability."""
     live, old = current.voiceLibrary, frozen.voiceLibrary
     if (live is None) != (old is None):
         return False

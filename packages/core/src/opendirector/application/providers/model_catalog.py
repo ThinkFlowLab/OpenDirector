@@ -94,7 +94,6 @@ class ModelCatalog:
         self.configs.delete(config_id)
 
     async def discover_many(self, kinds, url, api_key, *, connection_type='api', auth_mode=None, proxy_mode=None):
-        """Discover each modality independently; one failure does not abort the rest."""
         outcomes = await asyncio.gather(*(
             self._discover_one(kind['kind'], url, api_key, connection_type=connection_type,
                                protocol=kind.get('protocol'), auth_mode=auth_mode, proxy_mode=proxy_mode)

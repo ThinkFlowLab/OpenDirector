@@ -163,7 +163,6 @@ def test_explicit_connection_identity_separates_identical_services():
 
 
 def legacy_selection_id(value, provider='vllm_omni'):
-    """Rebuild the pre-KDF id for a keyless connection."""
     assert value.get('authMode', 'none') == 'none' or not value.get('apiKey')
     parsed = urlsplit(value['url'])
     host = parsed.hostname.lower()
