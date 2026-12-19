@@ -103,6 +103,7 @@ export type ConnectionPatch = Partial<
     | "nextLabsToken"
     | "proxyMode"
     | "capabilityAutoCheck"
+    | "connectionType"
   >
 >;
 
