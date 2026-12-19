@@ -43,6 +43,7 @@ test("the saved draft sends only the fields the draft endpoint takes", async (t)
   assert.deepEqual(Object.keys(body).sort(), [
     "assets",
     "builtinModelThinking",
+    "clientId",
     "conversationId",
     "draft",
     "draftContent",
@@ -54,6 +55,7 @@ test("the saved draft sends only the fields the draft endpoint takes", async (t)
     "thinking",
   ]);
   assert.equal(body.draft, "写一段开场");
+  assert.equal(body.clientId, draftOf(conversation({})).clientId);
 });
 
 test("draftOf strips revision, activeTurnId, and messages for strict draft endpoints", () => {
@@ -64,6 +66,7 @@ test("draftOf strips revision, activeTurnId, and messages for strict draft endpo
   assert.deepEqual(Object.keys(payload).sort(), [
     "assets",
     "builtinModelThinking",
+    "clientId",
     "conversationId",
     "draft",
     "draftContent",
@@ -74,6 +77,8 @@ test("draftOf strips revision, activeTurnId, and messages for strict draft endpo
     "skills",
     "thinking",
   ]);
+  assert.equal(typeof payload.clientId, "string");
+  assert.ok(payload.clientId);
 });
 
 test("queued saves skip a submitted snapshot and still save the next draft", async (t) => {

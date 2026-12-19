@@ -220,7 +220,7 @@ def test_editor_close_waits_for_inflight_draft_write_to_finish(project_env, monk
     replace = local_projects._replace_json
 
     def pause_replace(temporary, path):
-        if path.parent.name == 'conversations' and path.name != 'index.json':
+        if path.parent.parent.name == 'drafts':
             writing.set()
             assert finish_write.wait(10)
         replace(temporary, path)
