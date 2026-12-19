@@ -174,13 +174,6 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
     dialog.current?.querySelector<HTMLElement>(`[data-first-run-agent="${CSS.escape(first)}"]`)?.focus();
   }, [screen, addedModels]);
   useLayoutEffect(() => {
-    if (!focusAddedModel.current || screen !== "language") return;
-    focusAddedModel.current = false;
-    const [first] = addedModels;
-    if (!first) return;
-    dialog.current?.querySelector<HTMLElement>(`[data-first-run-agent="${CSS.escape(first)}"]`)?.focus();
-  }, [screen, addedModels]);
-  useLayoutEffect(() => {
     const pending = taskFocus.current;
     if (!pending || !isTaskStep) return;
     taskFocus.current = null;
