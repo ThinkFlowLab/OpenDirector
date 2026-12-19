@@ -1368,9 +1368,10 @@ class CreationGeneration(GenerationRuntime):
                     else:
                         valid = config.get('imageAdapter', {}).get('id') == job.adapterParameters.get('imageAdapterId')
                 if valid and job.inputSnapshot.spec.kind == 'audio' and job.inputSnapshot.spec.parameters.voiceSelection is not None:
-                    from opendirector.domain.voices import voice_library_capabilities
+                    from opendirector.domain.voices import connection_matches, voice_library_capabilities
                     capabilities = voice_library_capabilities(config)
-                    valid = capabilities is not None and capabilities['connectionId'] == job.inputSnapshot.spec.parameters.voiceSelection.connectionId
+                    valid = capabilities is not None and connection_matches(
+                        capabilities, job.inputSnapshot.spec.parameters.voiceSelection.connectionId, config)
             except ProjectError:
                 valid = False
             if not valid:
