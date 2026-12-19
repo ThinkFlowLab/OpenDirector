@@ -1,5 +1,6 @@
 import asyncio
 import threading
+import time
 from uuid import uuid4
 
 import pytest
@@ -613,10 +614,10 @@ def test_remote_video_long_polls_keep_cloud_concurrency_and_release_on_cancel(co
 
 def test_self_hosted_poll_and_download_share_original_total_deadline(context, monkeypatch):
     store, _, project, configs, _ = context
-    scaled_timeout, poll_delay = 1.0, .6
+    scaled_timeout, poll_delay = 2.0, 1.0
     monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout',
                         lambda task: scaled_timeout)
-    downloads = []
+    downloads, download_started = [], []
 
     class Provider:
         def validate(self, *args):
@@ -628,6 +629,7 @@ def test_self_hosted_poll_and_download_share_original_total_deadline(context, mo
             return 'mp4', await result_ready('mp4', 'https://download.test/result.mp4')
 
         async def resume_result(self, config, suffix, url):
+            download_started.append(asyncio.get_running_loop().time())
             downloads.append(url)
             await asyncio.sleep(60)
 
@@ -635,14 +637,14 @@ def test_self_hosted_poll_and_download_share_original_total_deadline(context, mo
         manager = CreationGeneration(store, configs, Provider())
         try:
             task, pinned, private = prepare(manager, context)
-            started = asyncio.get_running_loop().time()
-            await asyncio.wait_for(manager._run(task, pinned, private), 5)
-            elapsed = asyncio.get_running_loop().time() - started
+            await asyncio.wait_for(manager._run(task, pinned, private), 6)
+            finished = asyncio.get_running_loop().time()
             receipt = tasks(manager, project['id'])[0]
-            assert downloads == ['https://download.test/result.mp4']
+            assert downloads == ['https://download.test/result.mp4'] and download_started
             assert receipt['status'] == 'interrupted' and receipt['externalTaskId'] == 'self-hosted-remote'
             assert receipt['recovery'] == 'remote' and receipt['resumeAllowed'] is True
-            assert scaled_timeout * .8 < elapsed < scaled_timeout * 1.3
+            assert '等待超过允许时长' in receipt['errorDetails']['message']
+            assert finished - download_started[0] < scaled_timeout * .85
             assert not store.snapshot(project['id']).assets
         finally:
             await manager.close()
@@ -652,16 +654,17 @@ def test_self_hosted_poll_and_download_share_original_total_deadline(context, mo
 def test_remote_video_stalled_result_handoff_stays_bounded(context, monkeypatch):
     store, session, project, configs, _ = context
     remote = configs.save('video', HAPPYWAN_URL, 'happywan-prime', 'fixture-key', protocol='happywan_video')
-    scaled_timeout = .2
+    scaled_timeout = .5
     monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout',
                         lambda task: scaled_timeout)
     entered, release = threading.Event(), threading.Event()
-    stalled = []
+    entered_at, stalled = [], []
     original_locator = GenerationResults.locator
 
     def stalled_locator(self, suffix, url):
         if not stalled:
             stalled.append(True)
+            entered_at.append(time.monotonic())
             entered.set()
             release.wait(5)
             return None
@@ -690,17 +693,17 @@ def test_remote_video_stalled_result_handoff_stays_bounded(context, monkeypatch)
         try:
             task, pinned, private = prepared(manager, (store, project['id'], session), remote,
                 parameters={'videoMode': 'first_frame', 'durationSeconds': 2})
-            started = asyncio.get_running_loop().time()
-            await asyncio.wait_for(manager._run(task, pinned, private), 1)
-            elapsed = asyncio.get_running_loop().time() - started
+            await asyncio.wait_for(manager._run(task, pinned, private), 2)
+            finished = time.monotonic()
             receipt = tasks(manager, project['id'])[0]
-            assert entered.is_set()
+            assert entered.is_set() and entered_at
             assert receipt['status'] == 'interrupted' and receipt['externalTaskId'] == 'remote-handoff'
             assert receipt['recovery'] == 'remote' and receipt['resumeAllowed'] is True
+            assert receipt['errorDetails'] is not None and receipt['errorDetails']['stage'] == 'save'
             assert provider.submissions == 1
             snapshot = store.snapshot(project['id'])
             assert not snapshot.assets and not snapshot.results
-            assert scaled_timeout * .8 < elapsed < scaled_timeout * 3
+            assert finished - entered_at[0] < scaled_timeout * 2
         finally:
             release.set()
             await manager.close()

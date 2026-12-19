@@ -1,6 +1,8 @@
 """HappyWan native HTTP mapping and project persistence with a provider double."""
 import asyncio
 from io import BytesIO
+import threading
+import time
 import hashlib
 import json
 import socket
@@ -13,6 +15,7 @@ import pytest
 
 from generation_helpers import cancel, new_project, prepared, settled
 from opendirector.infrastructure.creation_projects import CreationProjects
+from opendirector.infrastructure.generation_results import GenerationResults
 from opendirector.domain.creation.assets import MediaMetadata
 from opendirector.domain.creation.generation import ResolvedReference, VideoGenerationSpec, validate_generation
 from opendirector.domain.creation.models import ModelConfigPublic
@@ -566,3 +569,49 @@ async def test_download_remains_timeout_bounded_after_unbounded_poll(tmp_path, c
     assert job.recovery == 'remote' and job.resumeAllowed is True
     assert '等待超过允许时长' in job.errorDetails.message
     assert not snapshot.assets and not snapshot.results
+
+
+@pytest.mark.anyio
+async def test_return_last_frame_stalled_handoff_stays_bounded(tmp_path, config, files, monkeypatch):
+    project = new_project(tmp_path)
+    projects, project_id, _ = project
+    configs = ModelConfigs(tmp_path)
+    model = configs.save('video', WORKSPACE, config['modelId'], KEY, protocol='happywan_video')
+    scaled_timeout = .5
+    monkeypatch.setattr('opendirector.application.creation.generation_runtime._execution_timeout',
+                        lambda task: scaled_timeout)
+    entered, release = threading.Event(), threading.Event()
+    entered_at, stalled = [], []
+    original_locators = GenerationResults.save_artifact_locators
+
+    def stalled_locators(self, records):
+        if not stalled:
+            stalled.append(True)
+            entered_at.append(time.monotonic())
+            entered.set()
+            release.wait(5)
+            return None
+        return original_locators(self, records)
+
+    monkeypatch.setattr(GenerationResults, 'save_artifact_locators', stalled_locators)
+    transport = FixtureTransport(files)
+    runner = CreationGeneration(projects, configs)
+    runner.provider = GenerationProviders(runner.store, httpx.MockTransport(transport),
+                                          poll_interval=0, retry_delays=())
+    task, directory, credentials = prepared(runner, project, model,
+        parameters={'videoMode': 'first_frame', 'durationSeconds': 2, 'returnLastFrame': True})
+    try:
+        await asyncio.wait_for(runner._run(task, directory, credentials), 2)
+        finished = time.monotonic()
+    finally:
+        release.set()
+        await runner.close()
+    snapshot = projects.snapshot(project_id)
+    job, = snapshot.jobs
+    assert entered.is_set() and entered_at
+    assert job.status == 'interrupted' and job.externalTaskId == TASK_ID
+    assert job.recovery == 'remote' and job.resumeAllowed is True
+    assert job.errorDetails is not None and '等待超过允许时长' in job.errorDetails.message
+    assert len(transport.submissions) == 1
+    assert not snapshot.assets and not snapshot.results
+    assert finished - entered_at[0] < scaled_timeout * 2
