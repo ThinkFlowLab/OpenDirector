@@ -136,8 +136,14 @@ class GenerationRuntime(ABC):
         if task.get('protocol') == 'openrouter':
             submission = cache.submission()
             if isinstance(submission, dict) and submission.get('external_id'):
-                return 'submit'
+                return 'remote'
         return 'review'
+
+    def _persisted_recovery(self, task, directory):
+        recovery = self.recovery(task, directory)
+        if recovery == 'remote' and not task.get('externalTaskId'):
+            return 'submit'
+        return recovery
 
 
     async def _produce(self, config, task, submitted, result_ready, cache):
@@ -372,7 +378,7 @@ class GenerationRuntime(ABC):
                 try:
                     if task['status'] != 'succeeded':
                         try:
-                            task['recovery'] = self.recovery(task, pinned)
+                            task['recovery'] = self._persisted_recovery(task, pinned)
                         except (ProjectError, OSError):
                             task['recovery'] = 'review'
                         task['resumeAllowed'] = task['recovery'] in {'submit', 'remote', 'download', 'local'}

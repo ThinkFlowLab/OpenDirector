@@ -525,9 +525,10 @@ class CreationGeneration(GenerationRuntime):
                         return
             if requested_mode == 'download' and mode == 'remote':
                 fallback = await self._openrouter_signed_download(task, latest, pinned, mode)
-                if fallback is not None:
-                    mode = 'download'
-                    config = {**fallback, 'proxyMode': latest.inputSnapshot.model.proxyMode}
+                if fallback is None:
+                    return
+                mode = 'download'
+                config = {**fallback, 'proxyMode': latest.inputSnapshot.model.proxyMode}
             if mode not in {'submit', 'remote', 'download', 'local'} or latest.cancelRequested and (latest.remoteCancellation == 'confirmed' or mode == 'submit'):
                 return
             if mode in {'submit', 'remote'} and config is None:
@@ -1457,7 +1458,7 @@ class CreationGeneration(GenerationRuntime):
             task = self.task(job)
             if stopped_before_dispatch:
                 task['errorDetails'] = None
-            task.update(status='cancelled', recovery=self.recovery(task, str(self.directory(project_id))), resumeAllowed=False)
+            task.update(status='cancelled', recovery=self._persisted_recovery(task, str(self.directory(project_id))), resumeAllowed=False)
             self.checkpoint(project_id, task, str(self.directory(project_id)))
         self.cancelled.discard(job_id)
 

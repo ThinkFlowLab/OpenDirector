@@ -898,15 +898,29 @@ async def test_signed_url_preferred_for_credential_free_recovery_and_crash_befor
         model,
         parameters=dict(resolution='720P', durationSeconds=5, aspectRatio='16:9', generateAudio=True),
     )
+    value.update(status='running', phase='submit', resumeAllowed=False)
+    runner.checkpoint(pid, value, pinned)
+    spec = projects.snapshot(pid).generationSpecs[-1]
+    assert send(
+        projects,
+        pid,
+        'generationSpec.setPrompt',
+        session=project[2],
+        versions=[ver('generation_spec', spec)],
+        specId=spec.id,
+        prompt='Edited prompt after submission',
+    ).status == 'applied'
     from opendirector.ports.gateway import gateway
+    gateway().write_json(runner._dispatch_path(pid, value['id'], 'dispatch-pending'), {'version': 1})
     cache = gateway().results(pinned, value['id'])
     cache.save_submission({'external_id': 'or-crash-1', 'polling_url': regional_poll})
-    assert runner.recovery(value, pinned) == 'submit'
+    assert runner.recovery(value, pinned) == 'remote'
 
+    restarted = CreationGeneration(projects, configs)
+    restarted.provider = GenerationProviders(restarted.store, httpx.MockTransport(handle), 0, ())
     try:
-        await runner.start()
-        await runner.recover(pid, value['id'])
-        await settled(runner)
+        await restarted.start()
+        await settled(restarted)
         snapshot = projects.snapshot(pid)
         assert snapshot.jobs[-1].status == 'succeeded'
         assert snapshot.jobs[-1].externalTaskId == 'or-crash-1'
@@ -914,7 +928,29 @@ async def test_signed_url_preferred_for_credential_free_recovery_and_crash_befor
         assert any(str(r.url) == regional_poll for r in calls)
         assert any(r.headers['host'] == 'cdn.test' for r in calls)
     finally:
-        await runner.close()
+        await restarted.close()
+
+    cancelled_project = new_project(tmp_path, 'Generation cancel test')
+    cancelled_projects, cancelled_pid, _ = cancelled_project
+    cancelled_runner = CreationGeneration(cancelled_projects, configs)
+    cancelled_value, cancelled_pinned, _ = prepared(
+        cancelled_runner,
+        cancelled_project,
+        model,
+        parameters=dict(resolution='720P', durationSeconds=5, aspectRatio='16:9', generateAudio=True),
+    )
+    cancelled_value.update(status='running', phase='submit', resumeAllowed=False)
+    cancelled_runner.checkpoint(cancelled_pid, cancelled_value, cancelled_pinned)
+    gateway().results(cancelled_pinned, cancelled_value['id']).save_submission(
+        {'external_id': 'or-crash-cancel', 'polling_url': regional_poll}
+    )
+    try:
+        await cancelled_runner.cancel(cancelled_pid, cancelled_value['id'], None)
+        cancelled_job = cancelled_projects.snapshot(cancelled_pid).jobs[-1]
+        assert cancelled_job.status == 'cancelled'
+        assert cancelled_job.recovery == 'submit'
+    finally:
+        await cancelled_runner.close()
 
     stripped = {**VIDEO_CONFIG, 'apiKey': '', 'authMode': 'none'}
     resumed = await OpenRouterGeneration(None, httpx.MockTransport(handle), 0, ()).resume_result(
