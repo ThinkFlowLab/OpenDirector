@@ -203,14 +203,28 @@ export function ModelServiceForm({
   const canSave = canFetch && selectedModels.length > 0 && selectedModels.length <= 200 &&
     !selectedTestFailed && !selectedModels.some((id) => modelErrors[id]) && !storageInvalid;
   const keepResumeReceipts = () =>
-    setConnectionResume((current) =>
-      current ? { receipts: current.receipts, pending: current.pending } : current,
-    );
+    setConnectionResume((current) => {
+      if (!current) return current;
+      const hasAttempt =
+        current.receipts.length > 0 || Object.keys(current.pending).length > 0;
+      return {
+        receipts: current.receipts,
+        pending: current.pending,
+        draft: hasAttempt && current.draft
+          ? {
+              url: current.draft.url,
+              apiKey: current.draft.apiKey,
+              authMode: current.draft.authMode,
+              connectionType: current.draft.connectionType,
+            }
+          : undefined,
+      };
+    });
   const update = (patch: ConnectionPatch) => {
     if (
       patch.url !== undefined ||
       patch.apiKey !== undefined ||
-      patch.nextLabsToken !== undefined ||
+      "nextLabsToken" in patch ||
       patch.authMode !== undefined ||
       patch.connectionType !== undefined
     ) setConnectionResume(undefined);
@@ -397,6 +411,15 @@ export function ModelServiceForm({
     };
   }
   if (!existing && multiModal && multi) {
+    const initialDraft = {
+      url: value.url,
+      apiKey: value.apiKey,
+      authMode: value.authMode,
+      connectionType: value.connectionType,
+      proxyMode: value.proxyMode,
+      capabilityAutoCheck:
+        value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
+    };
     const draft: Partial<Record<SettingsModelKind, ConnectionKindDraft>> = {
       [kind]: {
         enabled: true,
@@ -412,15 +435,7 @@ export function ModelServiceForm({
     return (
       <ModelConnectionForm
         catalog={catalog}
-        initial={connectionResume?.draft ?? {
-          url: value.url,
-          apiKey: value.apiKey,
-          authMode: value.authMode,
-          connectionType: value.connectionType,
-          proxyMode: value.proxyMode,
-          capabilityAutoCheck:
-            value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
-        }}
+        initial={{ ...initialDraft, ...(connectionResume?.draft ?? {}) }}
         initialKinds={connectionResume?.kinds ?? draft}
         initialState={connectionResume}
         onStateChange={(state) => {

@@ -248,7 +248,7 @@ export function ModelConnectionForm({
 }) {
   const t = useT();
   const fieldId = useId();
-  const startDraft = initialState?.draft ?? initial;
+  const startDraft = { ...initial, ...(initialState?.draft ?? {}) };
   const startUrl = startDraft?.url ?? "";
   const [url, setUrl] = useState(startUrl);
   const [apiKey, setApiKey] = useState(startDraft?.apiKey ?? "");
@@ -301,6 +301,10 @@ export function ModelConnectionForm({
   });
   const update = (kind: ConnectionKind, patch: Partial<KindState>) =>
     setKinds((current) => ({ ...current, [kind]: { ...current[kind], ...patch } }));
+  const clearAttempts = () => {
+    setReceipts([]);
+    setPending({});
+  };
   const resetDiscovery = () => {
     for (const kind of Object.keys(kinds) as ConnectionKind[])
       discoverySeq.current[kind] = (discoverySeq.current[kind] ?? 0) + 1;
@@ -548,6 +552,7 @@ export function ModelConnectionForm({
                 onChange={(event) => {
                   const next = event.target.value;
                   resetDiscovery();
+                  clearAttempts();
                   setUrl(next);
                   setKinds((current) => {
                     let changed = false;
@@ -571,6 +576,7 @@ export function ModelConnectionForm({
                 value={connectionType}
                 onChange={(event) => {
                   resetDiscovery();
+                  clearAttempts();
                   setConnectionType(event.currentTarget.value as "api" | "self_hosted");
                 }}
               >
@@ -606,6 +612,7 @@ export function ModelConnectionForm({
               <input type="checkbox" checked={authMode === "none"}
                 onChange={(event) => {
                   resetDiscovery();
+                  clearAttempts();
                   setAuthMode(event.currentTarget.checked ? "none" : "bearer");
                 }} />
               {t("models.service.noKey")}
@@ -618,6 +625,7 @@ export function ModelConnectionForm({
               placeholder={authMode === "none" ? t("models.service.noAuthPlaceholder") : t("models.service.apiKeyPlaceholder")}
               onChange={(event) => {
                 resetDiscovery();
+                clearAttempts();
                 setApiKey(event.target.value);
               }} />
             <button type="button" disabled={authMode === "none"}

@@ -589,6 +589,134 @@ try {
   assert.deepEqual([...new Set(parentRows.map((item) => item.kind))].sort(), ["agent", "video"]);
   createdIds.push(...parentRows.map((item) => item.id));
 
+  const modalIdentityUrl = `http://127.0.0.1:12345/modal-identity/${suffix}`;
+  const modalEditedUrl = `http://127.0.0.1:12346/modal-identity-edited/${suffix}`;
+  const modalIdentityBefore = new Set((await (await fetch(base + "/api/model-configs", { headers })).json())
+    .map((item) => item.id));
+  const modalIdentityForm = await openConnectionForm(modalIdentityUrl, { connectionType: "api" });
+  await modalIdentityForm.getByLabel("Service URL (Base URL)").fill(modalEditedUrl);
+  await modalIdentityForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await modalIdentityForm.getByRole("region", { name: "Video generation" })
+    .getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Zhipu BigModel video API (CogVideoX-3)" });
+  await modalIdentityForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await modalIdentityForm.getByRole("checkbox", { name: chatModels[0], exact: true }).waitFor();
+  await uncheckModels(modalIdentityForm, [chatModels[1]]);
+  await modalIdentityForm.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).waitFor();
+  await modalIdentityForm.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).check();
+  await modalIdentityForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await modalIdentityForm.getByText("Saved 1 modality", { exact: true }).waitFor();
+  await modalIdentityForm.getByText(
+    "Video generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  const modalSaved = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !modalIdentityBefore.has(item.id) && item.url === modalEditedUrl);
+  const modalProviderId = modalSaved.find((item) => item.kind === "agent")?.providerId;
+  assert.ok(modalProviderId, "the modal-edited address saved its own connection");
+  createdIds.push(...modalSaved.map((item) => item.id));
+  await modalIdentityForm.getByRole("button", { name: "Back to the service form", exact: true }).click();
+  const modalIdentityService = dialog.getByRole("form", { name: "Add service" });
+  await modalIdentityService.waitFor();
+  assert.equal(
+    await modalIdentityService.getByLabel("Service URL (Base URL)").inputValue(),
+    modalIdentityUrl,
+    "going back leaves the parent service address unchanged",
+  );
+  const modalAutoCheck = modalIdentityService.getByRole("checkbox", {
+    name: "Automatically check service capabilities",
+  });
+  const nextModalAutoCheck = !(await modalAutoCheck.isChecked());
+  if (nextModalAutoCheck) await modalAutoCheck.check();
+  else await modalAutoCheck.uncheck();
+  await modalIdentityService.getByRole("combobox", { name: "Network connection mode" })
+    .selectOption("system");
+  await modalIdentityService
+    .getByRole("button", { name: "Configure other modalities too", exact: true }).click();
+  const modalIdentityReopened = dialog.getByRole("form", { name: "Add a connection" });
+  await modalIdentityReopened.getByText("Saved 1 modality", { exact: true }).waitFor();
+  await modalIdentityReopened.getByText(
+    "Video generation was not saved: the configuration did not pass validation",
+    { exact: false },
+  ).waitFor();
+  assert.equal(
+    await modalIdentityReopened.getByLabel("Service URL (Base URL)").inputValue(),
+    modalEditedUrl,
+    "the partial receipt reopens with the address that saved it",
+  );
+  assert.equal(
+    await modalIdentityReopened.getByRole("combobox", { name: "Connection type" }).inputValue(),
+    "api",
+  );
+  assert.equal(
+    await modalIdentityReopened.getByRole("combobox", { name: "Network connection mode" }).inputValue(),
+    "system",
+    "a parent proxy edit still applies to the retained modal connection",
+  );
+  assert.equal(
+    await modalIdentityReopened.getByRole("checkbox", {
+      name: "Automatically check service capabilities",
+    }).isChecked(),
+    nextModalAutoCheck,
+    "a parent auto-check edit still applies to the retained modal connection",
+  );
+  await modalIdentityReopened.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await modalIdentityReopened.getByRole("region", { name: "Video generation" })
+    .getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Local H3 (ComfyUI)" });
+  await modalIdentityReopened.getByRole("checkbox", { name: retriedVideoModel, exact: true }).waitFor();
+  await modalIdentityReopened.getByRole("checkbox", { name: retriedVideoModel, exact: true }).check();
+  const modalRetryRequest = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/model-configs/connections"),
+  );
+  await modalIdentityReopened.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+  const modalRetryBody = (await modalRetryRequest).postDataJSON();
+  assert.equal(modalRetryBody.url, modalEditedUrl);
+  assert.equal(modalRetryBody.providerId, modalProviderId,
+    "retrying after a parent non-identity edit still joins the modal-edited connection");
+  assert.equal(modalRetryBody.proxyMode, "system");
+  assert.equal(modalRetryBody.capabilityAutoCheck, nextModalAutoCheck);
+  await modalIdentityReopened.waitFor({ state: "hidden" });
+  const modalRetryRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !modalIdentityBefore.has(item.id) && item.url === modalEditedUrl);
+  assert.deepEqual([...new Set(modalRetryRows.map((item) => item.kind))].sort(), ["agent", "video"]);
+  assert.ok(modalRetryRows.every((item) => item.providerId === modalProviderId));
+  const modalParentRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !modalIdentityBefore.has(item.id) && item.url === modalIdentityUrl);
+  assert.deepEqual(modalParentRows, [],
+    "the retry does not create a second connection at the parent service address");
+  createdIds.push(...modalRetryRows.map((item) => item.id));
+
+  const modalClearUrl = `http://127.0.0.1:12345/modal-clear/${suffix}`;
+  const modalClearEditedUrl = `http://127.0.0.1:12346/modal-clear-edited/${suffix}`;
+  const modalClearBefore = new Set((await (await fetch(base + "/api/model-configs", { headers })).json())
+    .map((item) => item.id));
+  const modalClearForm = await openConnectionForm(modalClearUrl, { connectionType: "api" });
+  await modalClearForm.getByRole("checkbox", { name: "Video generation", exact: true }).check();
+  await modalClearForm.getByRole("region", { name: "Video generation" })
+    .getByRole("combobox", { name: "Protocol" })
+    .selectOption({ label: "Zhipu BigModel video API (CogVideoX-3)" });
+  await modalClearForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await modalClearForm.getByRole("checkbox", { name: chatModels[0], exact: true }).waitFor();
+  await uncheckModels(modalClearForm, [chatModels[1]]);
+  await modalClearForm.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).waitFor();
+  await modalClearForm.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).check();
+  await modalClearForm.getByRole("button", { name: "Save connection", exact: true }).click();
+  await modalClearForm.getByText("Saved 1 modality", { exact: true }).waitFor();
+  const modalClearSaved = (await (await fetch(base + "/api/model-configs", { headers })).json())
+    .filter((item) => !modalClearBefore.has(item.id) && item.url === modalClearUrl);
+  createdIds.push(...modalClearSaved.map((item) => item.id));
+  await modalClearForm.getByLabel("Service URL (Base URL)").fill(modalClearEditedUrl);
+  await modalClearForm.getByText("Saved 1 modality", { exact: true }).waitFor({ state: "detached" });
+  assert.equal(await modalClearForm.getByRole("button", { name: "Retry failed modalities", exact: true }).count(), 0);
+  assert.equal(await modalClearForm.getByRole("button", { name: "Save connection", exact: true }).count(), 1);
+  await modalClearForm.getByRole("button", { name: "Back to the service form", exact: true }).click();
+  const modalClearService = dialog.getByRole("form", { name: "Add service" });
+  await modalClearService.waitFor();
+  await modalClearService.getByRole("button", { name: "Cancel", exact: true }).click();
+
   const resumeUrl = `http://127.0.0.1:12345/resume/${suffix}`;
   const editedResumeUrl = `http://127.0.0.1:12345/resume-edited/${suffix}`;
   const resumeForm = await openConnectionForm(resumeUrl, { connectionType: "api", key: "fixture-key" });
@@ -919,7 +1047,7 @@ try {
 } finally {
   await browser.close();
   for (const id of createdIds) await fetch(base + "/api/model-configs/" + id, { method: "DELETE", headers });
-  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, "https://api.minimax.cn/v2", optionUrl, `http://127.0.0.1:12345/parent-retry/${suffix}`];
+  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, "https://api.minimax.cn/v2", optionUrl, `http://127.0.0.1:12345/parent-retry/${suffix}`, `http://127.0.0.1:12345/modal-identity/${suffix}`, `http://127.0.0.1:12346/modal-identity-edited/${suffix}`, `http://127.0.0.1:12345/modal-clear/${suffix}`, `http://127.0.0.1:12346/modal-clear-edited/${suffix}`];
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const after = await (await fetch(base + "/api/model-configs", { headers })).json();
     const ours = after.filter((row) => urls.includes(row.url) && !beforeIds.has(row.id));
