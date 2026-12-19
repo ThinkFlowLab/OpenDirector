@@ -41,6 +41,11 @@ import {
   type ConnectionPatch,
 } from "./ConnectionFields";
 import { firstRunModelKind, type FirstRunCapability } from "./firstRunModels";
+import { PROTOCOL_OPTIONS } from "../canvas/modelProtocols";
+import {
+  ModelConnectionForm,
+  type ConnectionKindDraft,
+} from "../canvas/ModelConnectionForm";
 
 export type SettingsModelKind = Exclude<ModelKind, "vision">;
 
@@ -61,6 +66,7 @@ export function ModelServiceForm({
   onSaved,
   cancelButtonRef,
   onLockChange,
+  multiModal,
 }: {
   mode: "setup" | "manage";
   kind: SettingsModelKind;
@@ -71,6 +77,7 @@ export function ModelServiceForm({
   onSaved?: (models: ModelConfig[]) => void;
   cancelButtonRef?: Ref<HTMLButtonElement>;
   onLockChange?: (capability: FirstRunCapability, locked: boolean) => void;
+  multiModal?: boolean;
 }) {
   const t = useT();
   const connectionFieldId = useId();
@@ -132,6 +139,7 @@ export function ModelServiceForm({
   const [storageConfigured, setStorageConfigured] = useState(false);
   const [storageLoading, setStorageLoading] = useState(Boolean(connection?.id));
   const [storageOpen, setStorageOpen] = useState(false);
+  const [multi, setMulti] = useState(false);
   const locked = busy || discovering || testing;
   useLayoutEffect(() => {
     if (!capability) return;
@@ -367,6 +375,37 @@ export function ModelServiceForm({
       inputModalities: saved ? saved.inputModalities ?? ["text"] : ["text", "image"],
       ...modelOptions[id],
     };
+  }
+  if (!existing && multiModal && multi) {
+    const draft: Partial<Record<SettingsModelKind, ConnectionKindDraft>> = {
+      [kind]: {
+        enabled: true,
+        protocol: value.protocol ?? PROTOCOL_OPTIONS[kind][0][0],
+        models: modelIds.length ? modelIds : selectedModels,
+        selected: selectedModels,
+      },
+    };
+    return (
+      <ModelConnectionForm
+        catalog={catalog}
+        initial={{
+          url: value.url,
+          apiKey: value.apiKey,
+          authMode: value.authMode,
+          connectionType: value.connectionType,
+          proxyMode: value.proxyMode,
+          capabilityAutoCheck:
+            value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
+        }}
+        initialKinds={draft}
+        onClose={() => setMulti(false)}
+        onSaved={(receipt) => {
+          const saved = receipt.saved.filter((model) => model.kind === kind);
+          if (onSaved) onSaved(saved);
+          else onClose();
+        }}
+      />
+    );
   }
   return (
     <form
@@ -646,6 +685,22 @@ export function ModelServiceForm({
                   })
                 : t("models.service.selectAtLeastOne"))}
         </div>
+        {!existing && multiModal && (
+          <button
+            type="button"
+            className="cw-settings-button"
+            disabled={locked}
+            onClick={() => {
+              if (fetchPrerequisite) {
+                setError(t(fetchPrerequisite));
+                return;
+              }
+              setMulti(true);
+            }}
+          >
+            {t("models.connection.configureOthers")}
+          </button>
+        )}
         <button
           ref={cancelButtonRef}
           className="cw-settings-button"

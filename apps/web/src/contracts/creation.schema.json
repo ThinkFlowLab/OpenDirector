@@ -21188,6 +21188,19 @@
             "title": "Autorecordingid",
             "type": "boolean"
           },
+          "legacyConnectionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exact id released before the KDF change, for keyless connections only; older selections may carry it.",
+            "title": "Legacyconnectionid"
+          },
           "requiresTranscript": {
             "description": "Registered voice must have a reference transcript.",
             "title": "Requirestranscript",
@@ -45017,6 +45030,19 @@
             "description": "Allows an editable local recording ID when consent is omitted.",
             "title": "Autorecordingid",
             "type": "boolean"
+          },
+          "legacyConnectionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exact id released before the KDF change, for keyless connections only; older selections may carry it.",
+            "title": "Legacyconnectionid"
           },
           "requiresTranscript": {
             "description": "Registered voice must have a reference transcript.",

@@ -83,6 +83,7 @@ export function ModelSettings({
             kind={editing.kind}
             existing={editing.model}
             catalog={catalog}
+            multiModal
             onClose={() => setEditing(null)}
           />
         ) : (
