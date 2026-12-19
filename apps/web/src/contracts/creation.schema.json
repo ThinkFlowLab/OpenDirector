@@ -12222,6 +12222,12 @@
             "title": "Proxymode",
             "type": "string"
           },
+          "proxyModeExplicit": {
+            "default": false,
+            "description": "Whether system proxy routing was explicitly selected for a self-hosted service when the job was accepted.",
+            "title": "Proxymodeexplicit",
+            "type": "boolean"
+          },
           "inputModalities": {
             "anyOf": [
               {
@@ -35726,6 +35732,12 @@
             ],
             "title": "Proxymode",
             "type": "string"
+          },
+          "proxyModeExplicit": {
+            "default": false,
+            "description": "Whether system proxy routing was explicitly selected for a self-hosted service when the job was accepted.",
+            "title": "Proxymodeexplicit",
+            "type": "boolean"
           },
           "inputModalities": {
             "anyOf": [

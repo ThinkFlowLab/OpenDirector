@@ -165,7 +165,8 @@ class CreationGeneration(GenerationRuntime):
 
     def task(self, job):
         spec, model = job.inputSnapshot.spec, job.inputSnapshot.model
-        config = model.model_dump()
+        config = {**model.model_dump(), 'proxyMode': model.proxyMode,
+                  'proxyModeExplicit': model.proxyModeExplicit}
         # Project accepted jobs without revalidating the current speech catalog.
         profile = 'minimax-speech' if is_minimax_speech(config) else input_rules(config)['profile']
         assets = {a.id: a for a in self.projects.snapshot(job.projectId).assets}
@@ -522,7 +523,10 @@ class CreationGeneration(GenerationRuntime):
             if mode in {'submit', 'remote'} and config is None:
                 config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
             if config is None:
-                config = {**latest.inputSnapshot.model.model_dump(mode='json'), 'apiKey': '', 'authMode': 'none'}
+                model = latest.inputSnapshot.model
+                config = {**model.model_dump(mode='json'), 'proxyMode': model.proxyMode,
+                          'proxyModeExplicit': model.proxyModeExplicit,
+                          'apiKey': '', 'authMode': 'none'}
             token = _INPUTS.set(latest)
             await super()._run(task, pinned, config, mode)
         finally:
@@ -600,6 +604,7 @@ class CreationGeneration(GenerationRuntime):
                 modelConfigId=public.id,
                 **(self.local_engines.job_metadata(config) if self.local_engines else {}),
                 inputRules=public.inputRules,
+                proxyModeExplicit=config.get('proxyMode') == 'system' and config.get('proxyModeExplicit') is True,
                 **{k: getattr(public, k) for k in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')},
             ),
             references=resolved,
@@ -1370,13 +1375,19 @@ class CreationGeneration(GenerationRuntime):
             if not valid:
                 if mode == 'download':
                     # Keep the accepted adapter and download policy without current credentials.
-                    config = {**job.inputSnapshot.model.model_dump(mode='json'), 'apiKey': '', 'authMode': 'none'}
+                    model = job.inputSnapshot.model
+                    config = {**model.model_dump(mode='json'), 'proxyMode': model.proxyMode,
+                              'proxyModeExplicit': model.proxyModeExplicit,
+                              'apiKey': '', 'authMode': 'none'}
                 else:
                     task.update(status='interrupted', recovery='review', resumeAllowed=False)
                     await asyncio.to_thread(self.checkpoint, project_id, task, pinned)
                     return job
         if config is not None:
-            config = {**config, 'proxyMode': job.inputSnapshot.model.proxyMode}
+            model = job.inputSnapshot.model
+            config = {**config, 'connectionType': model.connectionType,
+                      'proxyMode': model.proxyMode,
+                      'proxyModeExplicit': model.proxyModeExplicit}
         launch_mode = mode
         if mode == 'submit':
             launch_mode = 'submit-explicit' if explicit else 'submit-queued' if queued_only else mode
