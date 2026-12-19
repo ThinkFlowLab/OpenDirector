@@ -58,7 +58,7 @@ try {
   await page.route("**/assistant/runtimes/codex/models", route => route.fulfill({ json: [] }));
   let verified = false;
   let catalogGate;
-  await page.route(/\/api\/harness-generation(?:\?runtime=codex|\/verify)$/, async route => {
+  await page.route(/\/api\/harness-generation(?:\?runtime=codex(?:&model_id=[^&]+)?|\/verify)$/, async route => {
     if (catalogGate) await catalogGate.promise;
     if (route.request().url().endsWith("/verify")) {
       assert.deepEqual(route.request().postDataJSON(), { runtime: "codex", kind: "image", force: false });
@@ -116,8 +116,17 @@ try {
   assert.ok(!await settings.isVisible(), "A verified Harness image source must open the first canvas");
   await page.getByTestId("canvas-region").waitFor();
 
+  await page.evaluate(({ project, conversation }) => {
+    localStorage.setItem(`opendirector.agent-selection:${project}:${conversation ?? "default"}`,
+      JSON.stringify({ runtime: "codex", runtimeModel: "saved-vision", harnessModels: { codex: "saved-vision" }, agent: null }));
+  }, { project: projectId, conversation: draft.conversationId });
   catalogGate = Promise.withResolvers();
+  const restoredModel = page.waitForRequest(request => {
+    const requested = new URL(request.url());
+    return requested.pathname === "/api/harness-generation" && requested.searchParams.get("model_id") === "saved-vision";
+  });
   await chooseCodex();
+  await restoredModel;
   await welcome.getByRole("button", { name: "Create on canvas", exact: true }).click();
   assert.ok(await welcome.getByRole("button", { name: "Enter canvas", exact: true }).isDisabled());
   await welcome.getByRole("checkbox", { name: "Generate an image" }).check();

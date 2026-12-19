@@ -901,8 +901,9 @@ async def test_pipeline_cache_respects_selected_harness_model(project, monkeypat
     sent = []
 
     async def environment(runtime, *, model_id=None):
-        assert runtime == 'codex' and model_id in {'first', 'second'}
-        return dict(harnessModelId=model_id, inputModalities=['text'], verificationFingerprint='a' * 64)
+        assert runtime == 'codex' and model_id in {'first', 'second', None}
+        return dict(harnessModelId=model_id or 'cli-default', inputModalities=['text'],
+                    verificationFingerprint='a' * 64)
 
     async def generate(config, prompt, *, before_dispatch, **kwargs):
         await before_dispatch()
@@ -912,13 +913,13 @@ async def test_pipeline_cache_respects_selected_harness_model(project, monkeypat
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation, 'generate', generate)
     try:
-        for model in ('first', 'second', 'second'):
+        for model in ('first', 'second', 'second', None, None):
             command = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
                 payload=dict(scope=dict(kind='selection', itemIds=[node.id]), harnessModelId=model)))
             receipt = await generation.execute(command, session=session, active_harness='codex')
             status = await _wait_pipeline(pipelines, pid, receipt.pipelineExecutionId)
             assert status['status'] == 'succeeded', (model, status['issue'], [step['issue'] for step in status['steps']], sent)
-        assert sent == ['first', 'second']
+        assert sent == ['first', 'second', 'cli-default']
         assert status['steps'][0]['status'] == 'cached'
     finally:
         await pipelines.close()

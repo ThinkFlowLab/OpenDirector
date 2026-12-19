@@ -286,7 +286,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
       };
       await saveChatDraft(projectId, draftOf(next));
       rememberAgentSelection(projectId, next);
-      catalog.reportAssistantRuntime(projectId, effective);
+      catalog.reportAssistantRuntime(projectId, effective, runtimeModel);
       if (runtime === "default") setLanguagePicked(true);
       setHarnessTarget(null);
       setAssistant(target?.label ?? label);

@@ -179,9 +179,8 @@ class PipelineExecutor:
     def _compile(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None,
                  active_harness=None, harness_model_id=None):
         snapshot = self.projects.snapshot(project_id)
-        harness_models = {UUID(harness_config_id(active_harness, kind)): harness_model_id
-                          for kind in HARNESS_CAPABILITIES.get(active_harness, ())
-                          if harness_model_id and harness_model_id != 'default'}
+        harness_models = {UUID(harness_config_id(active_harness, kind)): harness_model_id or 'default'
+                          for kind in HARNESS_CAPABILITIES.get(active_harness, ())}
         return snapshot, compile_pipeline(
             snapshot,
             scope,

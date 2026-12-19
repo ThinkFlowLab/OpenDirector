@@ -331,8 +331,10 @@ def _matching_cached_job(
     model = job.inputSnapshot.model
     if model.modelConfigId != spec.modelConfigId:
         return None
-    if harness_model_id and (not model.harnessModelExplicit or model.harnessModelId != harness_model_id):
-        return None
+    if harness_model_id is not None:
+        cached_selection = model.harnessModelId if model.harnessModelExplicit else 'default'
+        if cached_selection != harness_model_id:
+            return None
     if model_fingerprint is not None and _sha256_json(job.inputSnapshot.model.model_dump(mode='json')) == '':
         return None
 
