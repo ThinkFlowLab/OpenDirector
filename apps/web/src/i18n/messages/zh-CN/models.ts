@@ -219,6 +219,8 @@ export const models = {
     "三维人体模型为视频脱模重建人物的姿态和位置，不参与视频生成。",
   "models.service.scoreNote":
     "扒谱模型把参照音乐转成乐谱，供 YuE2 参照生成，本身不生成音频。",
+  "models.service.asrNote":
+    "语音识别模型用于音频转录工具，本身不生成音频。此接口类型需要实现 /audio/transcriptions 的 ASR 服务，而不是 http://127.0.0.1:8000 上的默认 vLLM-Omni 服务。",
   "models.service.videoAdapter": "视频适配方式",
   "models.service.adapterAuto": "自动识别已知模型；其他使用通用首帧接口",
   "models.service.adapterFastH3": "FastH3-Omni（8 步、多素材参考）",
@@ -235,6 +237,8 @@ export const models = {
   "models.service.saving": "保存中…",
   "models.service.cancel": "取消",
   "models.service.advancedConnection": "高级连接设置",
+  "models.service.stage": "接口类型",
+  "models.service.stageEndpoints": "接口路径：{paths}",
   "models.service.existingConnections": "已有相同地址的连接",
   "models.service.reuseConnection": "复用已保存连接 · {model}",
   "models.service.reuseHint": "不复用则保存为独立连接。",
@@ -273,6 +277,7 @@ export const models = {
   "models.protocolOption.volcengineAudio": "火山引擎语音 / Agent Plan",
   "models.protocolOption.music": "vLLM-Omni 音乐生成（MiniMax Music 3、YuE2）",
   "models.protocolOption.score": "vLLM-Omni 扒谱接口（SheetSage2）",
+  "models.protocolOption.asr": "vLLM-Omni 语音识别接口",
   "models.protocolOption.happywanVideo": "阿里云百炼视频接口",
   "models.service.bailianBaseUrl": "Base URL",
   "models.service.bailianGetConnection": "获取百炼 Base URL 和 API Key（{region}）",

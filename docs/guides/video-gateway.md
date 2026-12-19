@@ -66,7 +66,7 @@ An invalid file or a busy `listen.port` stops the start with a message that name
 
 ## Connect OpenDirector
 
-In **Settings → Model connections → Video → Add service**, select **vLLM-Omni video API**:
+In **Settings → Model connections → Video → Add service**, select **vLLM-Omni local service**. It fills `http://127.0.0.1:8000/v1` and sets authentication to none, so change the URL to the gateway and keep **Stage** set to the stage whose endpoint is `/videos`:
 
 - URL: the gateway, for example `http://127.0.0.1:8101/v1`
 - Model ID: a name from `models`
