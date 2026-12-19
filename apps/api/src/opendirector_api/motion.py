@@ -58,6 +58,7 @@ _CHINESE_MOTION_ERROR_BY_CODE: dict[str, str] = {
     "motion_inspect_failed": "动效帧检查失败，请稍后重试。",
     "motion_inspect_cancelled": "动效帧检查已取消。",
     "motion_inspect_timeout": "动效帧检查超时，请重试。",
+    "motion_inspect_busy": "动效帧检查未能在排队期限内拿到浏览器，请等导出结束后重试。",
     "motion_skill_not_found": "未找到请求的动效导演技能或参考文件。",
     "motion_skill_invalid": "动效导演技能读取参数无效。",
     "motion_edit_failed": "动效编辑未通过校验，请检查片段或脚本内容后重试。",
