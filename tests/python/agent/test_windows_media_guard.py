@@ -203,15 +203,15 @@ def test_shim_exe_is_skipped_and_real_exe_resolved(tmp_path):
     assert calls == [[str(real / 'ffmpeg.exe'), '-version']]
 
 
-@pytest.mark.parametrize('extension', ['.cmd', '.bat', '.com'])
-def test_non_exe_earlier_path_entry_is_resolved(tmp_path, extension):
+@pytest.mark.parametrize('extension', ['.cmd', '.bat'])
+def test_non_native_earlier_wrapper_is_not_executed(tmp_path, extension):
     shim = tmp_path / 'shim'
     state = tmp_path / 'state'
     earlier = tmp_path / 'earlier'
     later = tmp_path / 'later'
     fake_tool(shim / 'ffmpeg.exe')
-    fake_tool(later / 'ffmpeg.exe')
-    launcher = fake_tool(earlier / f'ffmpeg{extension}')
+    fake_tool(earlier / f'ffmpeg{extension}')
+    real = fake_tool(later / 'ffmpeg.exe')
     env = {
         'PATH': os.pathsep.join([str(shim), str(earlier), str(later)]),
         'PATHEXT': '.COM;.EXE;.BAT;.CMD',
@@ -223,33 +223,69 @@ def test_non_exe_earlier_path_entry_is_resolved(tmp_path, extension):
         'ffmpeg', ['-version'], env=env,
         runner=lambda command, **kwargs: calls.append(command) or 0)
     assert result == 0
-    assert calls == [[str(launcher), '-version']]
+    assert calls == [[str(real), '-version']]
 
 
-def test_pathext_order_within_one_directory(tmp_path):
+@pytest.mark.parametrize('extension', ['.cmd', '.bat'])
+def test_non_native_only_wrapper_is_not_executed(tmp_path, capsys, extension):
     real = tmp_path / 'real'
-    fake_tool(real / 'ffmpeg.exe')
-    fake_tool(real / 'ffmpeg.cmd')
+    fake_tool(real / f'ffmpeg{extension}')
     env = {
-        'PATH': os.pathsep.join([str(real)]),
-        'PATHEXT': '.CMD;.EXE',
+        'PATH': str(real),
+        'PATHEXT': '.COM;.EXE;.BAT;.CMD',
+        windows_media_guard.STATE_ENV: str(tmp_path / 'state'),
+    }
+    calls = []
+    result = windows_media_guard.run_tool(
+        'ffmpeg', ['-version'], env=env,
+        runner=lambda command, **kwargs: calls.append(command) or 0)
+    assert result == 9009
+    assert calls == []
+    assert '.exe or .com' in capsys.readouterr().err
+
+
+def test_native_com_earlier_path_entry_is_resolved(tmp_path):
+    earlier = tmp_path / 'earlier'
+    later = tmp_path / 'later'
+    launcher = fake_tool(earlier / 'ffmpeg.com')
+    fake_tool(later / 'ffmpeg.exe')
+    env = {
+        'PATH': os.pathsep.join([str(earlier), str(later)]),
+        'PATHEXT': '.COM;.EXE;.BAT;.CMD',
         windows_media_guard.STATE_ENV: str(tmp_path / 'state'),
     }
     calls = []
     windows_media_guard.run_tool(
         'ffmpeg', [], env=env,
         runner=lambda command, **kwargs: calls.append(command) or 0)
-    assert calls == [[str(real / 'ffmpeg.cmd')]]
+    assert calls == [[str(launcher)]]
+
+
+def test_native_pathext_order_is_preserved_within_one_directory(tmp_path):
+    real = tmp_path / 'real'
+    fake_tool(real / 'ffmpeg.exe')
+    fake_tool(real / 'ffmpeg.com')
+    fake_tool(real / 'ffmpeg.cmd')
+    env = {
+        'PATH': os.pathsep.join([str(real)]),
+        'PATHEXT': '.CMD;.EXE;.COM',
+        windows_media_guard.STATE_ENV: str(tmp_path / 'state'),
+    }
+    calls = []
+    windows_media_guard.run_tool(
+        'ffmpeg', [], env=env,
+        runner=lambda command, **kwargs: calls.append(command) or 0)
+    assert calls == [[str(real / 'ffmpeg.exe')]]
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='POSIX script fixture')
-def test_non_exe_earlier_path_launcher_runs_on_posix(tmp_path):
+def test_native_com_earlier_path_launcher_runs_on_posix(tmp_path):
     shim = tmp_path / 'shim'
     earlier = tmp_path / 'earlier'
     later = tmp_path / 'later'
     fake_tool(shim / 'ffmpeg.exe')
     fake_tool(later / 'ffmpeg.exe')
-    launcher = earlier / 'ffmpeg.cmd'
+    launcher = earlier / 'ffmpeg.com'
     launcher.parent.mkdir(parents=True, exist_ok=True)
     launcher.write_text(
         f'#!{sys.executable}\n'
@@ -400,7 +436,6 @@ def windows_python_exe(path, source):
     script.parent.mkdir(parents=True, exist_ok=True)
     script.write_text('#!python\n' + source, encoding='utf-8', newline='\n')
     maker = ScriptMaker(str(script.parent), str(script.parent))
-    maker.executable = sys.executable
     maker.clobber = True
     maker.force = True
     return Path(maker.make(script.name)[0])
@@ -434,7 +469,7 @@ def test_windows_generated_launcher_passes_arguments_stdio_exit_and_blocks(tmp_p
         'C:\\clips\\R&D\\100%\\input file "quoted".mp4',
         '场景𠮷.mp4',
     ]
-    command = ['ffmpeg.exe', *arguments]
+    command = [str(shim_dir / 'ffmpeg.exe'), *arguments]
     stdin = '猫 stdin\n'.encode('utf-8')
 
     first = subprocess.run(
@@ -480,7 +515,7 @@ def test_windows_generated_launcher_passes_arguments_stdio_exit_and_blocks(tmp_p
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Windows PowerShell launcher test')
-def test_windows_generated_launcher_preserves_powershell_arguments(tmp_path):
+def test_windows_powershell_uses_path_launcher_and_blocks_failed_tool(tmp_path):
     from opendirector.agent.windows_powershell import system_powershell
 
     work = tmp_path / 'work'
@@ -488,30 +523,65 @@ def test_windows_generated_launcher_preserves_powershell_arguments(tmp_path):
     real = tmp_path / 'real'
     real.mkdir()
     args_file = tmp_path / 'args.json'
+    count = tmp_path / 'count.txt'
     env = cli_transport.environment(work, 'socket')
     source = (
         'import json, os, sys\n'
+        'with open(os.environ["FAKE_COUNT"], "a", encoding="utf-8") as stream:\n'
+        '    stream.write("call\\n")\n'
         'with open(os.environ["FAKE_ARGS_FILE"], "w", encoding="utf-8") as stream:\n'
         '    json.dump(sys.argv[1:], stream, ensure_ascii=False)\n'
-        'sys.exit(0)\n'
+        'sys.stderr.buffer.write("媒体错误".encode("utf-8"))\n'
+        'sys.exit(int(os.environ.get("FAKE_EXIT", "0")))\n'
     )
     windows_python_exe(real / 'ffmpeg.exe', source)
     shim_dir = work / '.opendirector-bin'
     env['PATH'] = os.pathsep.join([str(shim_dir), str(real), env.get('PATH', '')])
     env['FAKE_ARGS_FILE'] = str(args_file)
+    env['FAKE_COUNT'] = str(count)
+    env['FAKE_EXIT'] = '0'
     wrapper = shim_dir / 'ffmpeg.exe'
     arguments = [
         '-filter_complex', '[0:a]pan=stereo|c0=c0|c1=c1',
         "C:\\clips\\R&D\\100%\\input file 'quoted'.mp4",
+        '场景𠮷.mp4',
     ]
 
     def quote(value):
         return "'" + value.replace("'", "''") + "'"
 
-    command = '& ' + quote(str(wrapper)) + ' ' + ' '.join(quote(value) for value in arguments)
-    result = subprocess.run(
-        [str(system_powershell()), '-NoProfile', '-NonInteractive', '-Command', command],
-        cwd=work, env=env, capture_output=True, timeout=30,
-    )
-    assert result.returncode == 0, result.stderr.decode(errors='replace')
+    def run(command):
+        script = (
+            f"$resolved = (Get-Command {command}).Source; "
+            f"if ($resolved -ne {quote(str(wrapper))}) {{ exit 91 }}; "
+            '& ' + command + ' ' + ' '.join(quote(value) for value in arguments)
+            + '; exit $LASTEXITCODE'
+        )
+        return subprocess.run(
+            [str(system_powershell()), '-NoProfile', '-NonInteractive', '-Command', script],
+            cwd=work, env=env, input=b'', capture_output=True, timeout=30,
+        )
+
+    first = run('ffmpeg')
+    assert first.returncode == 0, first.stderr.decode(errors='replace')
     assert json.loads(args_file.read_text(encoding='utf-8')) == arguments
+    assert len(count.read_text(encoding='utf-8').splitlines()) == 1
+
+    explicit = run('ffmpeg.exe')
+    assert explicit.returncode == 0, explicit.stderr.decode(errors='replace')
+    assert json.loads(args_file.read_text(encoding='utf-8')) == arguments
+    assert len(count.read_text(encoding='utf-8').splitlines()) == 2
+
+    env['FAKE_EXIT'] = '-1073741502'
+    failed = run('ffmpeg')
+    output = failed.stdout + failed.stderr
+    assert failed.returncode != 0
+    assert b'0xC0000142' in output
+    assert len(count.read_text(encoding='utf-8').splitlines()) == 3
+
+    env['FAKE_EXIT'] = '0'
+    blocked = run('ffmpeg')
+    output = blocked.stdout + blocked.stderr
+    assert blocked.returncode != 0
+    assert b'not launched again' in output
+    assert len(count.read_text(encoding='utf-8').splitlines()) == 3

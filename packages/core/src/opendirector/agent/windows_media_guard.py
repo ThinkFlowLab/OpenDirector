@@ -6,6 +6,7 @@ import sys
 
 TOOLS = ('ffmpeg', 'ffprobe')
 DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD'
+NATIVE_EXTENSIONS = frozenset(('.com', '.exe'))
 INITIALIZATION_FAILURES = frozenset((
     0xC0000142,
     0xC0000135,
@@ -75,9 +76,10 @@ def _path_key(value):
 def _pathextensions(pathext):
     if pathext is None:
         pathext = DEFAULT_PATHEXT
-    return tuple(dict.fromkeys(
-        ext.strip().lower() for ext in pathext.split(';') if ext.strip())) or (
-            '.com', '.exe', '.bat', '.cmd')
+    extensions = tuple(dict.fromkeys(
+        ext.strip().lower() for ext in pathext.split(';')
+        if ext.strip().lower() in NATIVE_EXTENSIONS))
+    return extensions or ('.com', '.exe')
 
 
 def find_executable(tool, path, shim_dir=None, pathext=None):
@@ -112,7 +114,7 @@ def run_tool(tool, arguments, env=None, state_dir=None, shim_dir=None, runner=su
         return failed
     executable = find_executable(tool, env.get('PATH', ''), shim_dir, env.get('PATHEXT'))
     if executable is None:
-        print(f'{tool} was not found on PATH.', file=sys.stderr, flush=True)
+        print(f'{tool} (.exe or .com) was not found on PATH.', file=sys.stderr, flush=True)
         return 9009
     try:
         code = runner([str(executable), *arguments], env=env)
