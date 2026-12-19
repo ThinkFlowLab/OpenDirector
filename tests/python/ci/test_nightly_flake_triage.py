@@ -90,6 +90,7 @@ def test_nightly_triage_budget_bounds_suite_and_always_publishes_report():
     job = load_jobs()['pytest-flake-triage']
     assert job['timeout-minutes'] >= 60
     names = [step.get('name') for step in job['steps']]
+    setup = named_step(job, 'Install locked dependencies')
     suite = named_step(job, 'Full Python suite')
     collect = named_step(job, 'Collect failed test ids')
     rerun = named_step(job, 'Rerun failed subset once')
@@ -113,7 +114,9 @@ def test_nightly_triage_budget_bounds_suite_and_always_publishes_report():
         assert '--github-output' in step['run']
     assert 'timeout ' in suite['run']
     assert 'steps.budget-suite.outputs.seconds' in suite['run']
+    assert 'setup-end' in setup['run']
     assert 'suite-start' in suite['run'] and 'suite-exit' in suite['run']
+    assert suite['run'].count('suite-end') >= 2
     assert "steps.budget-suite.outputs.enabled" in suite['run']
     assert "printf '124\\n'" in suite['run']
     assert 'timed_out=true' in suite['run']
@@ -125,13 +128,17 @@ def test_nightly_triage_budget_bounds_suite_and_always_publishes_report():
     assert "steps.suite.outputs.timed_out != 'true'" in collect['if']
     assert 'steps.budget-collect.outputs.seconds' in collect['run']
     assert '--lf --last-failed-no-failures=none' in collect['run']
+    assert 'collect-start' in collect['run'] and 'collect-end' in collect['run']
     assert 'steps.budget-rerun.outputs.enabled' in rerun['if']
     assert "steps.suite.outcome == 'failure'" in rerun['if']
     assert "steps.suite.outputs.timed_out != 'true'" in rerun['if']
     assert 'steps.budget-rerun.outputs.seconds' in rerun['run']
     assert '--lf --last-failed-no-failures=none' in rerun['run']
+    assert 'rerun-start' in rerun['run'] and 'rerun-end' in rerun['run']
+    assert 'set +e' in rerun['run'] and 'status=$?' in rerun['run'] and 'exit "$status"' in rerun['run']
     assert 'steps.budget-watchlist.outputs.enabled' in watchlist['if']
     assert 'steps.budget-watchlist.outputs.seconds' in watchlist['run']
+    assert 'watchlist-start' in watchlist['run'] and 'watchlist-end' in watchlist['run']
     assert classify['if'] == 'always()'
     assert markers['if'] == 'always()'
     assert 'report-end' in markers['run'] and 'upload-start' in markers['run']
@@ -248,9 +255,11 @@ def test_pass_path_report_keeps_existing_fields_and_records_phase_timings(tmp_pa
     base = now - 100
     markers = {
         'job-start': base,
+        'setup-end': base + 10,
         'suite-start': base + 10,
-        'watchlist-start': base + 50,
-        'watchlist-end': base + 55,
+        'suite-end': base + 50,
+        'watchlist-start': base + 55,
+        'watchlist-end': base + 60,
     }
     data, summary, github_output = run_script(
         tmp_path,
@@ -288,11 +297,15 @@ def test_failed_subset_rerun_pass_is_flaky_and_lists_failed_tests(tmp_path):
     base = now - 200
     markers = {
         'job-start': base,
+        'setup-end': base + 10,
         'suite-start': base + 10,
-        'collect-start': base + 60,
-        'rerun-start': base + 65,
-        'watchlist-start': base + 80,
-        'watchlist-end': base + 83,
+        'suite-end': base + 60,
+        'collect-start': base + 65,
+        'collect-end': base + 70,
+        'rerun-start': base + 75,
+        'rerun-end': base + 90,
+        'watchlist-start': base + 95,
+        'watchlist-end': base + 98,
     }
     data, summary, github_output = run_script(
         tmp_path,
@@ -338,9 +351,11 @@ def test_suite_timeout_writes_terminal_failure_without_collecting(tmp_path, exit
     base = now - 100
     markers = {
         'job-start': base,
+        'setup-end': base + 10,
         'suite-start': base + 10,
-        'watchlist-start': base + 50,
-        'watchlist-end': base + 55,
+        'suite-end': base + 50,
+        'watchlist-start': base + 55,
+        'watchlist-end': base + 60,
         'suite-exit': exit_code,
     }
     data, summary, github_output = run_script(
@@ -370,7 +385,9 @@ def test_budget_disabled_suite_records_setup_timing_and_terminal_failure(tmp_pat
         watchlist_outcome='skipped',
         markers={
             'job-start': base,
+            'setup-end': base + 3150,
             'suite-start': base + 3150,
+            'suite-end': base + 3150,
             'suite-exit': '124',
         },
     )
@@ -379,6 +396,7 @@ def test_budget_disabled_suite_records_setup_timing_and_terminal_failure(tmp_pat
     assert data['rerun'] == 'not-needed'
     assert data['watchlist'] == 'not-run'
     assert data['timings']['setupSeconds'] >= 3145.0
+    assert data['timings']['suiteSeconds'] == 0.0
     assert data['timings']['collectSeconds'] == 0.0
     assert data['timings']['rerunSeconds'] == 0.0
     assert data['timings']['watchlistSeconds'] == 0.0
@@ -415,6 +433,40 @@ def test_last_failed_none_does_not_select_tests_without_a_cache(tmp_path):
     assert 'test_sample.py::test_one' not in none.stdout
 
 
+def test_phase_timings_use_explicit_end_markers_and_exclude_phase_gaps(tmp_path):
+    now = time.time()
+    base = now - 300
+    markers = {
+        'job-start': base,
+        'setup-end': base + 10,
+        'suite-start': base + 25,
+        'suite-end': base + 85,
+        'collect-start': base + 100,
+        'collect-end': base + 105,
+        'rerun-start': base + 130,
+        'rerun-end': base + 150,
+        'watchlist-start': base + 175,
+        'watchlist-end': base + 180,
+    }
+    data, summary, _ = run_script(
+        tmp_path,
+        suite_outcome='failure',
+        rerun_outcome='success',
+        failed_tests=('tests/a.py::test_flaky',),
+        watchlist_lines=('run1=pass', 'run2=pass', 'run3=pass'),
+        markers=markers,
+    )
+    timings = data['timings']
+    assert timings['setupSeconds'] == pytest.approx(10.0)
+    assert timings['suiteSeconds'] == pytest.approx(60.0)
+    assert timings['collectSeconds'] == pytest.approx(5.0)
+    assert timings['rerunSeconds'] == pytest.approx(20.0)
+    assert timings['watchlistSeconds'] == pytest.approx(5.0)
+    assert timings['elapsedBeforeReportWriteSeconds'] >= 290.0
+    assert 'setup=10.00' in summary and 'suite=60.00' in summary
+    assert 'collect=5.00' in summary and 'rerun=20.00' in summary and 'watchlist=5.00' in summary
+
+
 def test_watchlist_absent_and_timeout_report_terminal_values(tmp_path):
     data, _, _ = run_script(
         tmp_path / 'absent',
@@ -430,7 +482,9 @@ def test_watchlist_absent_and_timeout_report_terminal_values(tmp_path):
         watchlist_lines=('run1=pass', 'run2=fail'),
         markers={
             'job-start': base,
+            'setup-end': base + 1,
             'suite-start': base + 1,
+            'suite-end': base + 5,
             'watchlist-start': base + 40,
         },
     )

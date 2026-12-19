@@ -36,14 +36,6 @@ def read_marker(directory, name):
     return read_epoch_file(Path(directory) / name)
 
 
-def first_marker(directory, names):
-    for name in names:
-        value = read_marker(directory, name)
-        if value is not None:
-            return value
-    return None
-
-
 def elapsed_seconds(start, end):
     if start is None or end is None or end < start:
         return 0.0
@@ -61,27 +53,19 @@ def plan_phase(phase, elapsed_seconds, *, job_timeout_seconds=JOB_TIMEOUT_SECOND
 
 def load_timings(directory, report_started_at, report_finished_at):
     report_marker = read_marker(directory, "report-start")
-    boundary = report_marker if report_marker is not None else report_started_at
+    reporting_start = report_marker if report_marker is not None else report_started_at
     job_start = read_marker(directory, "job-start")
+    setup_end = read_marker(directory, "setup-end")
     suite_start = read_marker(directory, "suite-start")
-    suite_end = first_marker(directory, ("collect-start", "watchlist-start", "report-start"))
-    if suite_start is not None and suite_end is None:
-        suite_end = boundary
+    suite_end = read_marker(directory, "suite-end")
     collect_start = read_marker(directory, "collect-start")
-    collect_end = first_marker(directory, ("rerun-start", "watchlist-start", "report-start"))
-    if collect_start is not None and collect_end is None:
-        collect_end = boundary
+    collect_end = read_marker(directory, "collect-end")
     rerun_start = read_marker(directory, "rerun-start")
-    rerun_end = first_marker(directory, ("watchlist-start", "report-start"))
-    if rerun_start is not None and rerun_end is None:
-        rerun_end = boundary
+    rerun_end = read_marker(directory, "rerun-end")
     watchlist_start = read_marker(directory, "watchlist-start")
     watchlist_end = read_marker(directory, "watchlist-end")
-    if watchlist_start is not None and watchlist_end is None:
-        watchlist_end = boundary
-    reporting_start = report_marker if report_marker is not None else report_started_at
     timings = {
-        "setupSeconds": elapsed_seconds(job_start, suite_start),
+        "setupSeconds": elapsed_seconds(job_start, setup_end),
         "suiteSeconds": elapsed_seconds(suite_start, suite_end),
         "collectSeconds": elapsed_seconds(collect_start, collect_end),
         "rerunSeconds": elapsed_seconds(rerun_start, rerun_end),

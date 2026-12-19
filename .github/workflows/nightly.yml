@@ -63,7 +63,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes ffmpeg
       - name: Install locked dependencies
-        run: python -m pip install -r requirements.txt
+        run: |
+          python -m pip install -r requirements.txt
+          date +%s.%N > "$RUNNER_TEMP/flake-triage/setup-end"
       - id: budget-suite
         name: Plan suite budget
         run: |
@@ -80,6 +82,7 @@ jobs:
           if [ "${{ steps.budget-suite.outputs.enabled }}" != "true" ]; then
             printf '124\n' > "$RUNNER_TEMP/flake-triage/suite-exit"
             echo "timed_out=true" >> "$GITHUB_OUTPUT"
+            date +%s.%N > "$RUNNER_TEMP/flake-triage/suite-end"
             exit 124
           fi
           set +e
@@ -92,6 +95,7 @@ jobs:
           else
             echo "timed_out=false" >> "$GITHUB_OUTPUT"
           fi
+          date +%s.%N > "$RUNNER_TEMP/flake-triage/suite-end"
           exit "$status"
       - id: budget-collect
         if: always()
@@ -107,6 +111,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/flake-triage"
           date +%s.%N > "$RUNNER_TEMP/flake-triage/collect-start"
           timeout --signal=TERM --kill-after=10s "${{ steps.budget-collect.outputs.seconds }}s" python -m pytest -m cpu --lf --last-failed-no-failures=none --collect-only -q 2>/dev/null | grep '::' > failed-tests.txt || true
+          date +%s.%N > "$RUNNER_TEMP/flake-triage/collect-end"
       - id: budget-rerun
         if: always()
         name: Plan rerun budget
@@ -122,7 +127,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/flake-triage"
           date +%s.%N > "$RUNNER_TEMP/flake-triage/rerun-start"
+          set +e
           timeout --signal=TERM --kill-after=10s "${{ steps.budget-rerun.outputs.seconds }}s" python -m pytest -m cpu --lf --last-failed-no-failures=none -q -ra
+          status=$?
+          set -e
+          date +%s.%N > "$RUNNER_TEMP/flake-triage/rerun-end"
+          exit "$status"
       - id: budget-watchlist
         if: always()
         name: Plan watchlist budget
