@@ -52,6 +52,11 @@ def image_pipeline(project, *, prompts=('first', 'second')):
     return runner, pipelines, calls, start, model
 
 
+def recover_job(pid, job):
+    return parse_command(dict(commandId=uuid4(), projectId=pid, type='job.recover',
+        expectedVersions=[ver('job', job)], payload=dict(jobId=job.id)))
+
+
 async def stage_pipeline(project, runner, pipelines, start, monkeypatch, *, linked):
     store, pid, session = project
     with monkeypatch.context() as setup:
@@ -110,6 +115,18 @@ async def test_api_restart_keeps_admitted_pipeline_requests_under_its_limit(proj
     async with api.router.lifespan_context(api):
         try:
             await asyncio.wait_for(entered[maximum - 1].wait(), 10)
+            assert len(requests) == maximum
+            queued = next(j for j in store.snapshot(pid).jobs if j.status == 'queued')
+            headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session,
+                       'Accept-Language': 'en-US' if linked else 'zh-CN'}
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://testserver') as client:
+                recovery = await client.post(f'/api/creation/projects/{pid}/commands', headers=headers,
+                    json=recover_job(pid, queued).model_dump(mode='json'))
+            assert recovery.status_code == 200, recovery.text
+            result = recovery.json()
+            assert result['status'] == 'rejected', result
+            assert result['issues'][0]['code'] == 'role_restricted'
+            assert ('pipeline' if linked else '流水线') in result['issues'][0]['message']
             assert len(requests) == maximum
             released[0].set()
             await asyncio.wait_for(entered[maximum].wait(), 10)
@@ -319,7 +336,11 @@ async def test_approval_while_paused_keeps_jobs_controllable_before_and_after_re
         assert not runner.jobs
         accepted = store.snapshot(pid)
         assert len(accepted.jobs) == 2 and all(job.status == 'queued' for job in accepted.jobs)
-        assert not calls
+        attempt = recover_job(pid, accepted.jobs[0])
+        rejected = await runner.execute(attempt, session=session, source='agent')
+        assert rejected.status == 'rejected' and rejected.issues[0].code == 'role_restricted'
+        assert not runner.jobs and not calls
+        assert store.snapshot(pid).spendCalls == accepted.spendCalls
         assert (await pipelines.status(pid, start.commandId))['status'] == 'paused'
         control = parse_command(dict(type='pipeline.' + action, projectId=pid, commandId=uuid4(),
             payload=dict(executionId=start.commandId)))
@@ -486,6 +507,38 @@ async def test_agent_pipeline_costs_keep_the_original_turn_after_approval_and_re
         assert review_status(final, uuid4())['turn']['callCount'] == 0
         await agent.execute(pid, turn, session, 'pipeline', 'execute_command', arguments, [], None)
         assert store.snapshot(pid).spendCalls == final.spendCalls and len(calls) == 2
+    finally:
+        await pipelines.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_pipeline_cannot_run_one_member_of_a_pending_canvas_batch(project):
+    store, pid, session = project
+    runner, pipelines, calls, start, _ = image_pipeline(project, prompts=('batch',))
+    try:
+        await runner.execute(policy(store, pid, threshold='1'), session=session)
+        snapshot = store.snapshot(pid)
+        spec = snapshot.generationSpecs[0]
+        item = next(i for i in snapshot.canvasItems if i.kind == 'image')
+        batch = parse_command(dict(type='generation.submit', projectId=pid, commandId=uuid4(),
+            expectedVersions=[ver('generation_spec', spec), ver('canvas_item', item)],
+            payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=item.id,
+                         batchId=uuid4(), batchCount=2)))
+        assert (await runner.execute(batch, session=session)).status == 'awaiting_confirmation'
+        pending = store.snapshot(pid).spendRequests[0]
+        assert pending.quote.total('USD') == Decimal('1.20')
+        await runner.execute(start, session=session)
+        state = await _wait_pipeline(pipelines, pid, start.commandId)
+        saved = store.snapshot(pid)
+        assert not calls and not saved.jobs and not saved.spendCalls
+        assert state['status'] == 'failed' and state['issue']['code'] == 'spend_quote_changed'
+        assert saved.spendRequests == (pending,)
+        await runner.execute(review(pid, pending, decision='cancel'), session=session)
+        retry = start.model_copy(update={'commandId': uuid4()})
+        await runner.execute(retry, session=session)
+        assert (await _wait_pipeline(pipelines, pid, retry.commandId))['status'] == 'succeeded'
+        assert len(calls) == 1 and review_status(store.snapshot(pid))['settled'] == Decimal('0.60')
     finally:
         await pipelines.close()
         await runner.close()

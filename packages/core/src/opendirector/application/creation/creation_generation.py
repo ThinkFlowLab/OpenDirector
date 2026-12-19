@@ -1163,9 +1163,13 @@ class CreationGeneration(GenerationRuntime):
         # Persist control intent/receipt before any remote action. Replays do not
         # reissue cancellation or start a new paid attempt.
         def control(before):
-            job = self.get_job(command.projectId, command.payload.jobId)
+            job = next((item for item in before.jobs if item.id == command.payload.jobId), None)
             if job is None:
                 raise ContractError('missing_object', '任务不存在。', command.payload.jobId)
+            if command.type == 'job.recover' and job.phase == 'queued' and job.recovery == 'submit':
+                pipelines = getattr(self, 'pipelines', None)
+                if pipelines is not None and pipelines.owns_job(job):
+                    raise ContractError('role_restricted', '该任务正在流水线中排队，不能单独恢复。请查看流水线状态。', job.id)
             if (command.type == 'job.cancel' and not job.cancelRequested and job.status != 'succeeded'
                     and (job.status != 'cancelled' or job.resumeAllowed or job.recovery == 'review')):
                 job = job.model_copy(update={'cancelRequested': True, 'revision': job.revision + 1})

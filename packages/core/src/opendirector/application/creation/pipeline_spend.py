@@ -45,7 +45,7 @@ def prepare(runtime, command, *, review=None, session=None, agent_origin=None):
         for member in members}
     def accept(before):
         validate_command(command, before)
-        if review is None and any(member.specId in creation_spend.pending_workflow_specs(before) for member in members):
+        if review is None and not creation_spend.pending_specs(before).isdisjoint(m.specId for m in members):
             raise ContractError('spend_quote_changed', 'Review the pending request for these workflow members first.')
         draft, estimate = creation_groups._price_members(runtime, before, command.commandId,
             members, command.payload.deferred, (), checks=checks, origin=agent_origin,

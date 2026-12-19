@@ -432,6 +432,7 @@ SPENDING_ENGLISH = {
     '当前没有步骤具备执行所需的全部上游结果。': 'No workflow step has all its upstream results.',
     '可执行的工作流步骤已变化，请重新查看。': 'The runnable workflow steps have changed. Review them again.',
     '流水线已结束。': 'The pipeline has ended.',
+    '该任务正在流水线中排队，不能单独恢复。请查看流水线状态。': 'This job is queued in a pipeline and cannot be resumed separately. Check the pipeline status.',
     '费用确认申请已不存在。': 'Spend request does not exist.',
     '流水线节点已没有可执行的生成配置。': 'The pipeline item no longer owns a generation specification.',
     '找不到选区预览。': 'Selection preview not found.',

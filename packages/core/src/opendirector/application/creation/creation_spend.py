@@ -114,6 +114,12 @@ def pending_workflow_specs(snapshot):
     return specs
 
 
+def pending_specs(snapshot):
+    specs = pending_workflow_specs(snapshot)
+    specs.update(r.specId for r in snapshot.spendRequests if r.status == 'pending' and r.specId is not None)
+    return specs
+
+
 def decide(before, command, quote, agent_origin, review=None):
     summary = spend_summary(before)
     reason = spend_decision(summary, quote)

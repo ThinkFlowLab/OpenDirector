@@ -101,8 +101,7 @@ def _prepare(runtime, command, plan, session, source, origin, review):
             validate_command(command, before)
         if review is None:
             spec_ids = {m.specId for m in plan.payload.members}
-            pending_specs = creation_spend.pending_workflow_specs(before)
-            pending_specs.update(r.specId for r in before.spendRequests if r.status == 'pending')
+            pending_specs = creation_spend.pending_specs(before)
             if command.type == 'generation.group':
                 pending_specs.update(j.inputSnapshot.spec.id for j in before.jobs if j.batchId and j.status in {'queued', 'running'})
             if spec_ids.intersection(pending_specs):
