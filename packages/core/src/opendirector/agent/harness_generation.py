@@ -284,7 +284,9 @@ async def codex_image(parts, model, *, before_dispatch=None):
             if rejections:
                 code = 'harness_authentication' if 'harness_authentication' in rejections.values() else 'harness_quota'
                 raise _generation_error(code, terminal=True) from error
-            if dispatched and not isinstance(error, TimeoutError):
+            if not dispatched:
+                raise _generation_error('harness_request_failed', terminal=True) from error
+            if not isinstance(error, TimeoutError):
                 raise _generation_error('harness_connection_lost') from error
             raise
         finally:

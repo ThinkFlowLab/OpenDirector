@@ -35,6 +35,8 @@ def send(**message):
 initialize = read()
 assert initialize['method'] == 'initialize'
 assert initialize['params']['capabilities'] == {'experimentalApi': True}
+if scenario == 'initialize-timeout':
+    time.sleep(30)
 send(id=initialize['id'], result={})
 assert read() == {'method': 'initialized'}
 start = read()
@@ -164,6 +166,7 @@ def image_bytes(format_='PNG', size=(4, 3)):
     ('disconnect', 'harness_connection_lost'),
     ('truncated', 'harness_connection_lost'),
     ('timeout', 'harness_timeout'),
+    ('initialize-timeout', 'harness_request_failed'),
 ])
 def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, failure):
     root = tmp_path.resolve() / 'generated_images'
@@ -200,7 +203,7 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
         result = {'result': b64encode(b'x' * 2049).decode()}
     elif result_source == 'slow-image':
         monkeypatch.setattr(harness, 'HARNESS_TURN_TIMEOUT_SECONDS', 0.1)
-    elif result_source in {'timeout', 'timeout-no-ack'}:
+    elif result_source in {'timeout', 'timeout-no-ack', 'initialize-timeout'}:
         monkeypatch.setattr(harness, 'IMAGE_TURN_TIMEOUT_SECONDS', 2)
     payload, script, trace = (tmp_path / name for name in ('result.json', 'app_server.py', 'approvals.txt'))
     payload.write_text(json.dumps(result), encoding='utf-8')
@@ -228,6 +231,8 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
         assert 'private account' not in str(issue.value)
         if failure in ('harness_connection_lost', 'harness_timeout'):
             assert issue.value.details.category == 'submission_unknown' and issue.value.details.providerStatus is None
+        if result_source == 'initialize-timeout':
+            assert issue.value.details.category == 'provider' and issue.value.details.providerStatus == 'failed'
         if failure in ('harness_authentication', 'harness_quota'):
             assert issue.value.details.category == ('quota' if failure == 'harness_quota' else 'authentication')
     else:
@@ -235,7 +240,7 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
         assert artifact.suffix == suffix and artifact.data == expected
         with Image.open(BytesIO(artifact.data)) as image:
             assert getattr(image, 'n_frames', 1) == frames and image.size == (4, 3)
-    if result_source in {'lost-input', 'model-replaced'} or result_source.endswith(('-before-ack', '-no-ack')):
+    if result_source in {'lost-input', 'model-replaced', 'initialize-timeout'} or result_source.endswith(('-before-ack', '-no-ack')):
         assert not trace.exists()
     else:
         assert trace.is_file()
@@ -282,6 +287,21 @@ def test_text_turn_uses_structured_cli_error_without_leaking_output(tmp_path, mo
         asyncio.run(harness.generate({**CONFIG, 'kind': 'agent', 'url': f'harness://{engine}'}, 'Short script'))
     assert issue.value.details.category == category
     assert 'private CLI output' not in str(issue.value)
+
+
+@pytest.mark.parametrize('runtime', ['codex', 'claude'])
+def test_text_cli_startup_timeout_precedes_submission(monkeypatch, runtime):
+    async def spawn(*args, **kwargs):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(harness.prompt_rewrite, 'cli_args', lambda _: ['fixture-cli'])
+    monkeypatch.setattr(harness.native, 'codex_isolation_flags', lambda _: ())
+    monkeypatch.setattr(harness.prompt_rewrite.asyncio, 'create_subprocess_exec', spawn)
+    monkeypatch.setattr(harness, 'HARNESS_TURN_TIMEOUT_SECONDS', 0.02)
+    with pytest.raises(GenerationError) as issue:
+        asyncio.run(harness.generate({**CONFIG, 'kind': 'agent', 'url': f'harness://{runtime}'}, 'Short script'))
+    assert issue.value.details.providerCode == 'harness_request_failed'
+    assert issue.value.details.providerStatus == 'failed'
 
 
 @pytest.mark.parametrize('runtime', ['codex', 'claude'])

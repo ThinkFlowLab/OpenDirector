@@ -194,6 +194,7 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None, o
             }} for part in parts]
             data = json.dumps({'type': 'user', 'message': {'role': 'user', 'content': content}}, ensure_ascii=False)
         process = None
+        dispatched = False
         try:
             async with asyncio.timeout(timeout):
                 try:
@@ -205,9 +206,14 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None, o
                         code='prompt_optimization_cli') from error
                 if before_dispatch is not None:
                     await before_dispatch()
+                dispatched = True
                 process.stdin.write((data + '\n').encode())
                 process.stdin.close()
                 records = await _read_turn(process, runtime, on_model)
+        except TimeoutError as error:
+            if dispatched:
+                raise
+            raise ProjectError('Harness 启动超时，尚未发送生成请求。', 502, code='harness_request_failed') from error
         finally:
             if process is not None:
                 await terminate(process, group=True)
