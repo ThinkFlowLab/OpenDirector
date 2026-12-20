@@ -450,6 +450,60 @@ async def legacy_fixture(request: Request):
     return dict(id=project_id, name=name, path=str(directory))
 
 
+@app.post('/api/creation-test-agent-storyboard')
+async def agent_storyboard(request: Request):
+    from uuid import uuid4
+    from opendirector.agent.tools import AgentTools
+    from opendirector.domain.projects import identifier
+    from opendirector.infrastructure.creation_projects import CreationProjects
+    value = await request.json()
+    project_id = identifier(value['projectId'])
+    tool = value['tool']
+    if tool not in ('execute_command', 'query'):
+        raise ProjectError('Unknown fixture tool.', 400)
+    tools = AgentTools(CreationProjects(store), None, None)
+    return await tools.execute(
+        project_id, uuid4(), request.headers['X-OpenDirector-Session'],
+        'storyboard-acceptance', tool, value['input'], [], None)
+
+
+@app.post('/api/creation-test-legacy-storyboard')
+async def legacy_storyboard(request: Request):
+    from uuid import uuid4
+    from opendirector.domain.creation.commands import parse_command
+    from opendirector.domain.creation.project import ProjectSnapshot
+    from opendirector.domain.projects import identifier
+    from opendirector.infrastructure.creation_projects import CreationProjects
+    value = await request.json()
+    project_id, document_id = identifier(value['projectId']), identifier(value['documentId'])
+    item_id = identifier(value['itemId'])
+    shots = [dict(id=shot['id'], cameraId=shot['cameraId'], start=shot['start'], duration=shot['duration'])
+             for shot in value['shots']]
+
+    def written_by_an_older_service(before):
+        data = before.model_dump(mode='json')
+        document = next(d for d in data['editorDocuments'] if d['id'] == document_id)
+        document['data']['shots'] = shots
+        document['revision'] += 1
+        return ProjectSnapshot.model_validate(data)
+
+    projects = CreationProjects(store)
+    snapshot = await asyncio.to_thread(projects.snapshot, project_id)
+    command = parse_command(dict(
+        commandId=uuid4(), projectId=project_id, type='canvas.update',
+        expectedVersions=[
+            dict(objectType='canvas_item', id=item_id,
+                 revision=next(item.revision for item in snapshot.canvasItems if str(item.id) == item_id)),
+            dict(objectType='editor_document', id=document_id,
+                 revision=next(document.revision for document in snapshot.editorDocuments
+                               if str(document.id) == document_id))],
+        payload=dict(itemId=item_id)))
+    receipt = await asyncio.to_thread(projects.commit, command, written_by_an_older_service, source='external')
+    if receipt.status != 'applied':
+        raise ProjectError('The fixture could not store the legacy Storyboard.', 409)
+    return dict(status=receipt.status)
+
+
 @app.post('/api/creation-test-gate')
 async def gate(request: Request):
     value = await request.json()

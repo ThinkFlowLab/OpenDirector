@@ -88,6 +88,15 @@ def executable(runtime: str) -> str | None:
 _CODEX_ISOLATION: dict[tuple[str, ...], tuple[str, ...]] = {}
 
 
+def _socket_parent(runtime: str) -> Path | None:
+    if os.name == 'nt':
+        return None
+    if runtime == 'deepseek' and sys.platform == 'linux':
+        runtime_dir = Path('/run/user') / str(os.getuid())
+        return runtime_dir if runtime_dir.is_dir() and os.access(runtime_dir, os.W_OK | os.X_OK) else Path.home()
+    return Path('/tmp')
+
+
 def codex_environment(base: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ if base is None else base)
     if sys.platform == 'win32':
@@ -419,7 +428,7 @@ class NativeRuntime:
         pending = set()
         token = secrets.token_urlsafe(32)
         process = pump = stderr_task = waiting_guard = None
-        with TemporaryDirectory(prefix='od-agent-', dir=None if os.name == 'nt' else '/tmp') as temporary:
+        with TemporaryDirectory(prefix='od-agent-', dir=_socket_parent(runtime)) as temporary:
             reuse_workspace = session_directory is not None and runtime in {'codex', 'claude', 'workbuddy', 'deepseek', 'pi', 'antigravity'}
             candidate_work = run.work_directory()
             if reuse_workspace:

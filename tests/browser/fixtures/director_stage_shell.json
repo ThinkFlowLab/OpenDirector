@@ -1,0 +1,256 @@
+{
+  "defaults": {
+    "style": {
+      "display": "block",
+      "position": "absolute",
+      "backgroundColor": "rgb(11, 11, 11)",
+      "color": "rgb(240, 240, 240)",
+      "fontFamily": "\"Nunito Sans\", \"Director Stage CJK\", ui-sans-serif, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+      "fontSize": "13px",
+      "fontWeight": "400",
+      "lineHeight": "normal",
+      "zoom": "1",
+      "gap": "normal",
+      "padding": "0px",
+      "borderWidth": "0px",
+      "overflowX": "hidden",
+      "overflowY": "hidden"
+    },
+    "attrs": {
+      "class": "cw-stage-console",
+      "role": "dialog",
+      "aria-orientation": null,
+      "aria-label": null,
+      "aria-valuemin": null,
+      "aria-valuemax": null,
+      "aria-valuenow": null,
+      "tabindex": "-1"
+    }
+  },
+  "elements": {
+    "shell": {
+      "box": {"x":0,"y":0,"width":1700,"height":1100},
+      "style": {},
+      "attrs": {},
+      "parent": "cw-domain-overlay"
+    },
+    "topbar": {
+      "box": {"x":0,"y":0,"width":1700,"height":38},
+      "style": {"display":"flex","backgroundColor":"rgb(26, 26, 26)","gap":"8px","padding":"0px 12px","borderWidth":"0px 0px 1px"},
+      "attrs": {"class":"cw-stage-topbar","role":null,"tabindex":null},
+      "parent": "cw-stage-panels"
+    },
+    "left": {
+      "box": {"x":0,"y":38,"width":184,"height":1062},
+      "style": {"backgroundColor":"rgb(26, 26, 26)","zoom":"0.94","padding":"0px 12px 16px","borderWidth":"0px 1.06383px 0px 0px","overflowX":"auto","overflowY":"auto"},
+      "attrs": {"class":"cw-stage-left","role":null,"tabindex":null},
+      "parent": "cw-stage-panels"
+    },
+    "right": {
+      "box": {"x":1547,"y":38,"width":153,"height":1062},
+      "style": {"display":"flex","backgroundColor":"rgb(26, 26, 26)","zoom":"0.88","borderWidth":"0px 0px 0px 1.13636px"},
+      "attrs": {"class":"cw-stage-right","role":null,"tabindex":null},
+      "parent": "cw-stage-panels"
+    },
+    "leftHandle": {
+      "box": {"x":178,"y":38,"width":12,"height":1062},
+      "style": {"backgroundColor":"rgba(0, 0, 0, 0)","overflowX":"visible","overflowY":"visible"},
+      "attrs": {"class":"cw-stage-layout-resizer is-left","role":"separator","aria-orientation":"vertical","aria-label":"Left Director Stage panel width","aria-valuemin":"170","aria-valuemax":"420","aria-valuenow":"184","tabindex":"0"},
+      "parent": "cw-stage-panels"
+    },
+    "rightHandle": {
+      "box": {"x":1541,"y":38,"width":12,"height":1062},
+      "style": {"backgroundColor":"rgba(0, 0, 0, 0)","overflowX":"visible","overflowY":"visible"},
+      "attrs": {"class":"cw-stage-layout-resizer is-right","role":"separator","aria-orientation":"vertical","aria-label":"Right Director Stage panel width","aria-valuemin":"146","aria-valuemax":"345","aria-valuenow":"153","tabindex":"0"},
+      "parent": "cw-stage-panels"
+    },
+    "gizmo": {
+      "box": {"x":196,"y":50,"width":34,"height":164},
+      "style": {"display":"flex","backgroundColor":"rgba(20, 20, 20, 0.91)","gap":"2px","padding":"4px","borderWidth":"1px","overflowX":"visible","overflowY":"visible"},
+      "attrs": {"class":"cw-stage-gizmo","role":"group","aria-label":"Preview transform handles","tabindex":null},
+      "parent": "cw-stage-console"
+    },
+    "viewInfo": {
+      "box": {"right":1535,"bottom":1088,"height":30},
+      "style": {"display":"flex","backgroundColor":"rgba(26, 26, 26, 0.8)","color":"rgb(185, 169, 201)","fontSize":"12px","gap":"8px","padding":"4px 8px","borderWidth":"1px","overflowX":"visible","overflowY":"visible"},
+      "attrs": {"class":"cw-stage-viewinfo","role":null,"tabindex":null},
+      "parent": "cw-stage-scene"
+    },
+    "timelineHandle": {
+      "box": {"x":0,"y":919,"width":1700,"height":12},
+      "style": {"backgroundColor":"rgba(0, 0, 0, 0)","overflowX":"visible","overflowY":"visible"},
+      "attrs": {"class":"cw-stage-timeline-resizer","role":"separator","aria-orientation":"horizontal","aria-label":"Director Stage timeline height","aria-valuemin":"140","aria-valuemax":"460","aria-valuenow":"176","tabindex":"0"},
+      "parent": "cw-stage-bottom"
+    },
+    "bottom": {
+      "box": {"x":0,"y":924,"width":1700,"height":176},
+      "style": {"display":"flex","backgroundColor":"rgb(21, 21, 21)","gap":"0px","borderWidth":"1px 0px 0px","overflowX":"auto","overflowY":"auto"},
+      "attrs": {"class":"cw-stage-bottom","role":null,"tabindex":null},
+      "parent": "cw-stage-panels"
+    },
+    "transport": {
+      "box": {"x":0,"y":925,"width":1700,"height":27},
+      "style": {"display":"flex","position":"static","backgroundColor":"rgb(26, 26, 26)","color":"rgb(169, 169, 169)","fontSize":"9.5px","gap":"4px","padding":"0px 8px","borderWidth":"0px 0px 1px","overflowX":"visible","overflowY":"visible"},
+      "attrs": {"class":"cw-stage-transport","role":null,"tabindex":null},
+      "parent": "cw-stage-timeline-shell"
+    }
+  },
+  "cases": {
+    "en-US-1700x1100-static": {
+      "shell": {},
+      "topbar": {},
+      "left": {},
+      "right": {},
+      "leftHandle": {},
+      "rightHandle": {},
+      "timelineHandle": null,
+      "bottom": null,
+      "gizmo": {},
+      "transport": null,
+      "viewInfo": {}
+    },
+    "en-US-1700x1100-dynamic": {
+      "shell": {},
+      "topbar": {},
+      "left": {"box":{"height":886}},
+      "right": {"box":{"height":886}},
+      "leftHandle": {"box":{"height":886}},
+      "rightHandle": {"box":{"height":886}},
+      "timelineHandle": {},
+      "bottom": {},
+      "gizmo": {},
+      "transport": {},
+      "viewInfo": {"box":{"bottom":912}}
+    },
+    "en-US-1700x1100-resized": {
+      "shell": {},
+      "topbar": {},
+      "left": {"box":{"width":224,"height":846}},
+      "right": {"box":{"x":1507,"width":193,"height":846}},
+      "leftHandle": {"box":{"x":218,"height":846},"attrs":{"aria-valuenow":"224"}},
+      "rightHandle": {"box":{"x":1501,"height":846},"attrs":{"aria-valuenow":"193"}},
+      "timelineHandle": {"box":{"y":879},"attrs":{"aria-valuenow":"216"}},
+      "bottom": {"box":{"y":884,"height":216}},
+      "gizmo": {"box":{"x":236}},
+      "transport": {"box":{"y":885}},
+      "viewInfo": {"box":{"right":1495,"bottom":872}}
+    },
+    "en-US-1920x1080-static": {
+      "shell": {"box":{"width":1920,"height":1080}},
+      "topbar": {"box":{"width":1920}},
+      "left": {"box":{"height":1042}},
+      "right": {"box":{"x":1767,"height":1042}},
+      "leftHandle": {"box":{"height":1042}},
+      "rightHandle": {"box":{"x":1761,"height":1042}},
+      "timelineHandle": null,
+      "bottom": null,
+      "gizmo": {},
+      "transport": null,
+      "viewInfo": {"box":{"right":1755,"bottom":1068}}
+    },
+    "en-US-1920x1080-dynamic": {
+      "shell": {"box":{"width":1920,"height":1080}},
+      "topbar": {"box":{"width":1920}},
+      "left": {"box":{"height":866}},
+      "right": {"box":{"x":1767,"height":866}},
+      "leftHandle": {"box":{"height":866}},
+      "rightHandle": {"box":{"x":1761,"height":866}},
+      "timelineHandle": {"box":{"y":899,"width":1920}},
+      "bottom": {"box":{"y":904,"width":1920}},
+      "gizmo": {},
+      "transport": {"box":{"y":905,"width":1920}},
+      "viewInfo": {"box":{"right":1755,"bottom":892}}
+    },
+    "en-US-1920x1080-resized": {
+      "shell": {"box":{"width":1920,"height":1080}},
+      "topbar": {"box":{"width":1920}},
+      "left": {"box":{"width":224,"height":826}},
+      "right": {"box":{"x":1727,"width":193,"height":826}},
+      "leftHandle": {"box":{"x":218,"height":826},"attrs":{"aria-valuenow":"224"}},
+      "rightHandle": {"box":{"x":1721,"height":826},"attrs":{"aria-valuenow":"193"}},
+      "timelineHandle": {"box":{"y":859,"width":1920},"attrs":{"aria-valuenow":"216"}},
+      "bottom": {"box":{"y":864,"width":1920,"height":216}},
+      "gizmo": {"box":{"x":236}},
+      "transport": {"box":{"y":865,"width":1920}},
+      "viewInfo": {"box":{"right":1715,"bottom":852}}
+    },
+    "zh-CN-1700x1100-static": {
+      "shell": {},
+      "topbar": {},
+      "left": {},
+      "right": {},
+      "leftHandle": {"attrs":{"aria-label":"导演台左侧面板宽度"}},
+      "rightHandle": {"attrs":{"aria-label":"导演台右侧面板宽度"}},
+      "timelineHandle": null,
+      "bottom": null,
+      "gizmo": {"attrs":{"aria-label":"预览变换操作轴"}},
+      "transport": null,
+      "viewInfo": {"box":{"height":32}}
+    },
+    "zh-CN-1700x1100-dynamic": {
+      "shell": {},
+      "topbar": {},
+      "left": {"box":{"height":886}},
+      "right": {"box":{"height":886}},
+      "leftHandle": {"box":{"height":886},"attrs":{"aria-label":"导演台左侧面板宽度"}},
+      "rightHandle": {"box":{"height":886},"attrs":{"aria-label":"导演台右侧面板宽度"}},
+      "timelineHandle": {"attrs":{"aria-label":"导演台时间轴高度"}},
+      "bottom": {},
+      "gizmo": {"attrs":{"aria-label":"预览变换操作轴"}},
+      "transport": {},
+      "viewInfo": {"box":{"bottom":912,"height":32}}
+    },
+    "zh-CN-1700x1100-resized": {
+      "shell": {},
+      "topbar": {},
+      "left": {"box":{"width":224,"height":846}},
+      "right": {"box":{"x":1507,"width":193,"height":846}},
+      "leftHandle": {"box":{"x":218,"height":846},"attrs":{"aria-label":"导演台左侧面板宽度","aria-valuenow":"224"}},
+      "rightHandle": {"box":{"x":1501,"height":846},"attrs":{"aria-label":"导演台右侧面板宽度","aria-valuenow":"193"}},
+      "timelineHandle": {"box":{"y":879},"attrs":{"aria-label":"导演台时间轴高度","aria-valuenow":"216"}},
+      "bottom": {"box":{"y":884,"height":216}},
+      "gizmo": {"box":{"x":236},"attrs":{"aria-label":"预览变换操作轴"}},
+      "transport": {"box":{"y":885}},
+      "viewInfo": {"box":{"right":1495,"bottom":872,"height":32}}
+    },
+    "zh-CN-1920x1080-static": {
+      "shell": {"box":{"width":1920,"height":1080}},
+      "topbar": {"box":{"width":1920}},
+      "left": {"box":{"height":1042}},
+      "right": {"box":{"x":1767,"height":1042}},
+      "leftHandle": {"box":{"height":1042},"attrs":{"aria-label":"导演台左侧面板宽度"}},
+      "rightHandle": {"box":{"x":1761,"height":1042},"attrs":{"aria-label":"导演台右侧面板宽度"}},
+      "timelineHandle": null,
+      "bottom": null,
+      "gizmo": {"attrs":{"aria-label":"预览变换操作轴"}},
+      "transport": null,
+      "viewInfo": {"box":{"right":1755,"bottom":1068,"height":32}}
+    },
+    "zh-CN-1920x1080-dynamic": {
+      "shell": {"box":{"width":1920,"height":1080}},
+      "topbar": {"box":{"width":1920}},
+      "left": {"box":{"height":866}},
+      "right": {"box":{"x":1767,"height":866}},
+      "leftHandle": {"box":{"height":866},"attrs":{"aria-label":"导演台左侧面板宽度"}},
+      "rightHandle": {"box":{"x":1761,"height":866},"attrs":{"aria-label":"导演台右侧面板宽度"}},
+      "timelineHandle": {"box":{"y":899,"width":1920},"attrs":{"aria-label":"导演台时间轴高度"}},
+      "bottom": {"box":{"y":904,"width":1920}},
+      "gizmo": {"attrs":{"aria-label":"预览变换操作轴"}},
+      "transport": {"box":{"y":905,"width":1920}},
+      "viewInfo": {"box":{"right":1755,"bottom":892,"height":32}}
+    },
+    "zh-CN-1920x1080-resized": {
+      "shell": {"box":{"width":1920,"height":1080}},
+      "topbar": {"box":{"width":1920}},
+      "left": {"box":{"width":224,"height":826}},
+      "right": {"box":{"x":1727,"width":193,"height":826}},
+      "leftHandle": {"box":{"x":218,"height":826},"attrs":{"aria-label":"导演台左侧面板宽度","aria-valuenow":"224"}},
+      "rightHandle": {"box":{"x":1721,"height":826},"attrs":{"aria-label":"导演台右侧面板宽度","aria-valuenow":"193"}},
+      "timelineHandle": {"box":{"y":859,"width":1920},"attrs":{"aria-label":"导演台时间轴高度","aria-valuenow":"216"}},
+      "bottom": {"box":{"y":864,"width":1920,"height":216}},
+      "gizmo": {"box":{"x":236},"attrs":{"aria-label":"预览变换操作轴"}},
+      "transport": {"box":{"y":865,"width":1920}},
+      "viewInfo": {"box":{"right":1715,"bottom":852,"height":32}}
+    }
+  }
+}

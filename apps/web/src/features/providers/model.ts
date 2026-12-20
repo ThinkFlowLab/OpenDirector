@@ -217,6 +217,13 @@ export interface ExternalData {
   current?: { versionId: string };
 }
 
+export interface StageStillItem {
+  id: string;
+  asset?: AssetRef;
+  src?: string;
+  capture?: string;
+}
+
 export interface AgentNodeSettings {
   modelConfigId?: string;
   thinking: "auto" | "low" | "medium" | "high";
@@ -260,6 +267,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
     inputFingerprint?: string;
     editorDocumentId?: string;
     editorRevision?: number;
+    stagePreview?: boolean;
   };
   settings?: GenerationSettings;
   agentSettings?: AgentNodeSettings;
@@ -273,6 +281,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
   layers?: LayerDocument;
   imageCrop?: import("../media-tools/imageCrop.ts").ImageCropState;
   localStage?: LocalStageDocument;
+  stills?: StageStillItem[];
   taskDraft?: CanvasToolTask;
   media?: { width?: number; height?: number; durationSeconds?: number };
 }

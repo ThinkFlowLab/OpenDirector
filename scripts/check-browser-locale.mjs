@@ -78,6 +78,13 @@ function newPageCalls(text) {
   }
 }
 
+function environmentLocale(text, name) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(
+    `\\b(?:const|let|var)\\s+${escaped}\\s*=\\s*process\\.env\\.DIRECTOR_STAGE_LOCALE\\s*\\?\\?\\s*["']([^"']+)["']`,
+  ).exec(text)?.[1];
+}
+
 async function listBrowserScripts(dir) {
   const results = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -111,7 +118,12 @@ for (const file of files) {
   const expected = assertsChinese ? "zh-CN" : "en-US";
   for (const call of calls) {
     checked += 1;
-    const found = /locale:\s*"([^"]+)"/.exec(call.args)?.[1];
+    const literal = /locale:\s*["']([^"']+)["']/.exec(call.args)?.[1];
+    const variable =
+      /locale:\s*([A-Za-z_$][\w$]*)/.exec(call.args)?.[1] ??
+      (/\blocale\s*[,}]/.test(call.args) ? "locale" : undefined);
+    const found =
+      literal ?? (variable ? environmentLocale(text, variable) : undefined);
     if (!found) {
       if (storesLocale) continue;
       problems.push(
