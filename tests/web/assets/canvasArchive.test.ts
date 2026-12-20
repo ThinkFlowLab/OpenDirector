@@ -850,7 +850,6 @@ test("Canvas Archive — readCanvasArchive / buildCanvasArchive", async () => {
 });
 
 test("Canvas Archive — generated text evidence", async () => {
-  // generated text nodes round-trip multiline bodies without treating generationEvidence.output as media
   {
     const body = "Fixture generated: 末班车刚刚离开。\n第二行\n\n第三行";
     const document = createDocument("生成文本");
@@ -892,7 +891,6 @@ test("Canvas Archive — generated text evidence", async () => {
     });
   }
 
-  // new archives keep edited text separate from original generation evidence
   {
     const originalText = "Original generated line";
     const originalUrl = "data:text/plain;base64,b3JpZ2luYWw=";
@@ -942,7 +940,6 @@ test("Canvas Archive — generated text evidence", async () => {
     assert.equal(second.data.generationEvidence?.output, originalUrl);
   }
 
-  // archive manifest marks literal text evidence for hidden text nodes
   {
     const document = createDocument("隐藏文本标记");
     document.hiddenNodes = [
@@ -965,7 +962,6 @@ test("Canvas Archive — generated text evidence", async () => {
     assert.equal(manifest.textEvidence, "literal");
   }
 
-  // marked archives keep text evidence equal to a real media archive path literal
   {
     const editedBody = "编辑后的正文";
     const assetPath = "assets/图片.png";
@@ -1027,7 +1023,6 @@ test("Canvas Archive — generated text evidence", async () => {
     assert.equal(reread.document.nodes[1]!.data.src, imageData);
   }
 
-  // text bodies that resemble archive asset paths stay literal
   {
     const body = "assets/台词.txt";
     const document = createDocument("正文形似路径");
@@ -1058,7 +1053,6 @@ test("Canvas Archive — generated text evidence", async () => {
     );
   }
 
-  // media-shaped generated text stays literal on export and import, including hidden text nodes
   {
     const visibleBody = "data:text/plain;base64,SGVsbG8=\n保留为正文";
     const hiddenBody = "opendirector-asset://project/asset\n不读取";
@@ -1107,7 +1101,6 @@ test("Canvas Archive — generated text evidence", async () => {
     );
   }
 
-  // generated and manual text bodies starting with blob: stay literal on export and import
   {
     const generatedBody = "blob:https://example.com/generated\n正文";
     const manualBody = "blob:http://127.0.0.1:8000/manual";
@@ -1141,7 +1134,6 @@ test("Canvas Archive — generated text evidence", async () => {
     assert.equal(restored.document.nodes[1]!.data.text, manualBody);
   }
 
-  // motion web literal blob text and code export with baseline semantics
   {
     const document = createDocument("motion literal blob");
     const motion = createNode("motion", { x: 0, y: 0 });
@@ -1173,7 +1165,6 @@ test("Canvas Archive — generated text evidence", async () => {
     assert.equal(web.script, motion.data.motion!.web!.script);
   }
 
-  // nested output fields on text nodes still reject real blob references
   {
     const document = createDocument("nested blob");
     document.nodes = [
@@ -1197,7 +1188,6 @@ test("Canvas Archive — generated text evidence", async () => {
     );
   }
 
-  // generated text and real image media round-trip together
   {
     const body = "末班车刚刚离开。\n下一站见。";
     const imageData = "data:image/png;base64,aGVsbG8=";
@@ -1244,7 +1234,6 @@ test("Canvas Archive — generated text evidence", async () => {
     assert.equal(restoredImage.data.generationEvidence?.output, imageData);
   }
 
-  // a generated text node does not mask a genuinely missing media file
   {
     const body = "生成正文\n第二行";
     const imageData = "data:image/png;base64,aGVsbG8=";
@@ -1295,7 +1284,6 @@ test("Canvas Archive — generated text evidence", async () => {
 });
 
 test("Canvas Archive — legacy text evidence migration", async () => {
-  // old archives with media-shaped generated text restore evidence to the text body
   {
     const body = "data:text/plain;base64,SGVsbG8=";
     const assetPath = "assets/台词.txt";
@@ -1365,7 +1353,6 @@ test("Canvas Archive — legacy text evidence migration", async () => {
     assert.deepEqual(contents.provenance.get(body), provenance);
   }
 
-  // old archives with empty text and media-shaped evidence round-trip through another export
   {
     const assetPath = "assets/earlier.txt";
     const bytes = new TextEncoder().encode("Hello");
@@ -1424,7 +1411,6 @@ test("Canvas Archive — legacy text evidence migration", async () => {
     assert.equal(nodeAgain.data.generationEvidence?.output, recoveredUrl);
   }
 
-  // legacy unmarked archives still migrate colliding text evidence paths
   {
     const editedBody = "编辑后的正文";
     const assetPath = "assets/图片.png";
@@ -1493,7 +1479,6 @@ test("Canvas Archive — legacy text evidence migration", async () => {
     assert.equal(restored.document.nodes[1]!.data.src, imageData);
   }
 
-  // old archives with edited text recover original generation evidence without overwriting text
   {
     const original = "Original generated";
     const originalUrl = `data:text/plain;base64,${Buffer.from(original).toString("base64")}`;
