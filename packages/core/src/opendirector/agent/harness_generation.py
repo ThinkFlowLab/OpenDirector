@@ -168,35 +168,55 @@ async def codex_image(parts, model, *, before_dispatch=None):
                 if 'method' in event and 'id' in event:
                     await send({'id': event['id'], 'error': {'code': -32601, 'message': 'Approval is disabled'}})
                 else:
-                    yield event
+                    yield event, len(line)
             raise EOFError
 
         responses = events()
         dispatched = False
         rejections = {}
+        early_events = []
+        early_bytes = 0
 
         async def request(id_, method, params):
+            nonlocal early_bytes
             await send({'id': id_, 'method': method, 'params': params})
-            async for event in responses:
+            async for event, size in responses:
                 notice = event.get('params')
                 if (method == 'turn/start' and isinstance(notice, dict)
                         and notice.get('threadId') == params['threadId']):
-                    failed = notice.get('turn')
-                    if event.get('method') == 'error' and notice.get('willRetry') is False:
-                        initial_id, error = notice.get('turnId'), notice.get('error')
-                    elif (event.get('method') == 'turn/completed' and isinstance(failed, dict)
-                          and failed.get('status') == 'failed'):
-                        initial_id, error = failed.get('id'), failed.get('error')
-                    else:
-                        continue
-                    if isinstance(initial_id, str) and initial_id.strip() and (code := native.codex_failure_code(error)):
-                        rejections[initial_id] = code
+                    kind = event.get('method')
+                    turn = notice.get('turn') if kind == 'turn/completed' else None
+                    initial_id = turn.get('id') if isinstance(turn, dict) else notice.get('turnId')
+                    if isinstance(initial_id, str) and initial_id.strip():
+                        if kind == 'error' and notice.get('willRetry') is False:
+                            error = notice.get('error')
+                        elif isinstance(turn, dict) and turn.get('status') == 'failed':
+                            error = turn.get('error')
+                        else:
+                            error = None
+                        if code := native.codex_failure_code(error):
+                            rejections[initial_id] = code
+                        item = notice.get('item')
+                        if (kind in {'turn/completed', 'error'} or
+                                kind == 'item/completed' and isinstance(item, dict) and item.get('type') == 'imageGeneration'):
+                            early_bytes += size
+                            if early_bytes > IMAGE_LIMIT * 2:
+                                raise ValueError
+                            early_events.append((initial_id, event))
                 if event.get('id') == id_:
                     if 'error' in event:
                         error = event['error']
                         code = native.codex_failure_code(error.get('data')) if isinstance(error, dict) else None
                         raise _generation_error(code or 'harness_request_failed', terminal=True)
                     return event['result']
+
+        async def turn_events(turn):
+            for early_turn, event in early_events:
+                if early_turn == turn:
+                    yield event
+            early_events.clear()
+            async for event, _ in responses:
+                yield event
 
         try:
             async with asyncio.timeout(IMAGE_TURN_TIMEOUT_SECONDS):
@@ -225,7 +245,7 @@ async def codex_image(parts, model, *, before_dispatch=None):
                     raise _generation_error(rejections[turn], terminal=True)
                 rejections.clear()
                 artifact = failure = None
-                async for event in responses:
+                async for event in turn_events(turn):
                     params = event.get('params') or {}
                     if not isinstance(params, dict) or params.get('threadId') != thread:
                         continue

@@ -69,6 +69,14 @@ if scenario.endswith(('-before-ack', '-no-ack')):
         time.sleep(30)
     if scenario.endswith('-no-ack'):
         sys.exit()
+if scenario.startswith('image-before-reply'):
+    item = {'type': 'imageGeneration', 'status': 'completed', **json.loads(Path(result_path).read_bytes())}
+    early_turn = 'other-turn' if scenario.endswith('other-turn') else 'fixture-turn'
+    send(method='item/completed', params={'threadId': 'fixture-thread', 'turnId': early_turn, 'item': item})
+    send(method='turn/completed', params={'threadId': 'fixture-thread', 'turn': {'id': early_turn, 'status': 'completed'}})
+    send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
+    Path(trace).write_text(str(reference))
+    sys.exit()
 send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
 if scenario.endswith('-before-ack'):
     sys.exit()
@@ -122,6 +130,8 @@ def image_bytes(format_='PNG', size=(4, 3)):
 
 @pytest.mark.parametrize(('result_source', 'failure'), [
     ('base64', None),
+    ('image-before-reply', None),
+    ('image-before-reply-other-turn', 'harness_connection_lost'),
     ('saved-jpeg', None),
     ('webp', None),
     ('animated', None),

@@ -1,6 +1,7 @@
 import { creationClient, currentAsset } from "./creationClient.ts";
 import type { Asset, ProjectSnapshot } from "../contracts/generated.ts";
 import type { GenerationJob } from "../features/canvas/generationHistory.ts";
+import { modelLabel } from "./rules.ts";
 import {
   GENERATION_LABELS,
   generationPhase,
@@ -86,6 +87,11 @@ export function creationJobs(
       createdAt: job.createdAt ? Date.parse(job.createdAt) : undefined,
       durationKey: `generate:${spec.kind}:${job.inputSnapshot.model.modelConfigId}`,
       outputKind: spec.kind,
+      generationSource: {
+        label: modelLabel(model),
+        executionModel: job.harnessExecutionModelId ?? undefined,
+        selectedModel: model.harnessModelExplicit ? model.harnessModelId ?? undefined : undefined,
+      },
       videoDuration: job.execution.kind === "video"
         ? {
             requestedSeconds: job.execution.durationSeconds ?? undefined,

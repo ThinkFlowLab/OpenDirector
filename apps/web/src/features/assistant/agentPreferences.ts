@@ -105,7 +105,6 @@ export function separateApiModelSelection(
   );
   if (!copiedModel && !copiedRuntimes.length) return value;
 
-  // Older onboarding could also store the API config ID in the Harness preference.
   const harnessModels = { ...value.harnessModels };
   for (const runtime of copiedRuntimes) delete harnessModels[runtime];
   return {
@@ -131,7 +130,6 @@ export function restoreAgentSelection(projectId: string, saved: Conversation, st
       value = {...saved, ...runtime, modelSelections: {...saved.modelSelections, agent}};
     }
   } catch {
-    // Fall back to the server draft when browser storage is unavailable.
   }
   return separateApiModelSelection(value);
 }

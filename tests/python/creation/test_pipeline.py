@@ -1014,8 +1014,19 @@ async def test_pending_generation_keeps_its_original_source(project, monkeypatch
             assert status['status'] == 'failed' and not sent
             retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
                                        payload=dict(executionId=start.commandId)))
-            await generation.execute(retry, session=session, active_harness='codex')
-            status = await _wait_pipeline(pipelines, pid, start.commandId)
+            if change == 'switch_source':
+                with pytest.raises(ProjectError) as error:
+                    await generation.execute(retry, session=session, active_harness='codex')
+                assert error.value.code == 'pipeline_source_changed'
+                assert await pipelines.status(pid, start.commandId) == status
+                assert provider.calls == ['first'] and not sent
+                fresh = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+                    payload=dict(scope=dict(kind='selection', itemIds=[second.id]))))
+                await generation.execute(fresh, session=session, active_harness='codex')
+                status = await _wait_pipeline(pipelines, pid, fresh.commandId)
+            else:
+                await generation.execute(retry, session=session, active_harness='codex')
+                status = await _wait_pipeline(pipelines, pid, start.commandId)
         assert status['status'] == 'succeeded'
         model = 'pinned' if change == 'selected_model' else 'same'
         assert sent == ([] if change == 'switch_source' else [(str(spec.modelConfigId), model)])

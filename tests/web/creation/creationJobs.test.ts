@@ -36,6 +36,29 @@ test("the history projection retains the execution revision used by confirmed re
   assert.equal(projected.status, "failed");
 });
 
+test("history distinguishes the recorded Harness execution model from its selection", () => {
+  const { snapshot, active } = fixture();
+  const job = {
+    ...active,
+    inputSnapshot: {
+      ...active.inputSnapshot,
+      model: {
+        ...active.inputSnapshot.model,
+        connectionType: "harness" as const,
+        modelId: "codex-agent",
+        harnessModelId: "selected-a",
+        harnessModelExplicit: true,
+      },
+    },
+  };
+  const rows = creationJobs({ ...snapshot, jobs: [job, { ...job, id: "finished", harnessExecutionModelId: "reported-b" }] });
+  assert.match(rows[0]!.generationSource!.label, /Codex/);
+  assert.equal(rows[0]!.generationSource!.executionModel, "reported-b");
+  assert.equal(rows[1]!.generationSource!.executionModel, undefined);
+  assert.equal(rows[1]!.generationSource!.selectedModel, "selected-a");
+  assert.equal(creationJobs(snapshot)[0]!.generationSource!.label, active.inputSnapshot.model.modelId);
+});
+
 test("a slow old preview cannot delay preparation or cancellation metadata", async () => {
   const { snapshot, active } = fixture();
   const asset = snapshot.assets.find(

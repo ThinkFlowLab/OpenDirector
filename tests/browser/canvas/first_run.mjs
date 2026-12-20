@@ -355,7 +355,6 @@ try {
   await page.locator(".react-flow__node").first().waitFor();
   assert.equal(await welcome.isVisible(), false);
 
-  // An older draft can retain the previously selected API model in the Codex preference.
   const existing = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
   const modelConfigs = await (await page.request.get(base + "/api/model-configs", { headers })).json();
   const priorLanguage = modelConfigs.find(item => item.modelId === "fixture-agent");

@@ -174,7 +174,6 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None, o
             if model:
                 args += ['--model', model]
             data = codex_input(args, work, parts)
-            # Codex can read --image paths on startup, before stdin receives the prompt.
             if before_dispatch is not None and any(part['type'] == 'image_url' for part in parts):
                 await before_dispatch()
             args += ['--', '-']
