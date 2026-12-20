@@ -6,22 +6,21 @@ const headers = { "X-OpenDirector-Request": "1", "Content-Type": "application/js
 const health = await fetch(base + "/api/creation-test-health", { headers });
 assert.ok(health.ok && (await health.json()).isolated, "Requires an isolated creation API");
 
-const projectId = crypto.randomUUID();
-const projectPath = `/api/creation/projects/${projectId}`;
-const create = await fetch(base + projectPath + "/commands", {
-  method: "POST",
-  headers,
-  body: JSON.stringify({
-    projectId,
-    commandId: crypto.randomUUID(),
-    type: "project.create",
-    payload: { name: `First-run harness ${projectId.slice(0, 8)}` },
-  }),
-});
-assert.ok(create.ok, await create.text());
+async function verifyCliHarness(browser, withSavedModel) {
+  const projectId = crypto.randomUUID();
+  const projectPath = `/api/creation/projects/${projectId}`;
+  const create = await fetch(base + projectPath + "/commands", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      projectId,
+      commandId: crypto.randomUUID(),
+      type: "project.create",
+      payload: { name: `First-run harness ${projectId.slice(0, 8)}` },
+    }),
+  });
+  assert.ok(create.ok, await create.text());
 
-const browser = await launchBrowser();
-try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.addInitScript(() => {
     if (localStorage.getItem("opendirector.locale.v1") === null)
@@ -50,7 +49,9 @@ try {
   await page.route(/\/api\/model-configs$/, async (route) => {
     const response = await route.fetch();
     const configs = await response.json();
-    await route.fulfill({ response, json: configs.filter((item) => item.kind !== "agent") });
+    const models = configs.filter((item) => item.kind !== "agent" || withSavedModel);
+    if (withSavedModel) assert.ok(models.some((item) => item.kind === "agent"), "Expected a saved language model in the fixture");
+    await route.fulfill({ response, json: models });
   });
 
   const url = `${base}/ai-tool/ai-canvas/${projectId}`;
@@ -61,10 +62,14 @@ try {
   await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
   const codexRow = welcome.getByRole("button", { name: /^Codex/ });
   await codexRow.waitFor();
+  await codexRow.getByText("Selectable · uses existing settings", { exact: true }).or(codexRow.getByText(/needs a language model/)).waitFor();
+  const claudeRow = welcome.getByRole("button", { name: /^Claude Code/ });
+  await claudeRow.getByText("Not signed in", { exact: true }).waitFor();
+  assert.equal(await claudeRow.isDisabled(), true);
   assert.doesNotMatch(
     (await codexRow.innerText()).replace(/\s+/g, " "),
     /needs a language model/,
-    "A ready CLI harness must not be marked as needing an in-app language model",
+    `A ready CLI harness must not require an in-app model (saved model: ${withSavedModel})`,
   );
   await codexRow.click();
   await welcome.getByRole("heading", { name: "Choose how to create", exact: true }).waitFor();
@@ -75,6 +80,14 @@ try {
   const draft = await assistant.json();
   assert.equal(draft.runtime, "codex");
   assert.equal(draft.modelSelections.agent, undefined);
+  assert.equal(draft.runtimeModel ?? null, null);
+  await page.close();
+}
+
+const browser = await launchBrowser();
+try {
+  await verifyCliHarness(browser, false);
+  await verifyCliHarness(browser, true);
 } finally {
   await browser.close();
 }

@@ -305,7 +305,7 @@
       "lanes": [
         "gate"
       ],
-      "note": "First launch: a ready CLI harness starts without an OpenDirector language model when no text model is configured."
+      "note": "First launch: a ready CLI harness uses its own model with or without a saved OpenDirector text model."
     },
     {
       "file": "node_media_upload.mjs",
