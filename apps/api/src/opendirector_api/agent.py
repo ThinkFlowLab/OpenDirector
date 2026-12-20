@@ -521,65 +521,66 @@ class Conversations:
                 store, cancel, deadline, lambda: self._project_guard(project_id, directory),
             ):
                 agent_memory.check_deadline(cancel, deadline)
-                with self.projects.local.transaction() as db:
-                    agent_memory.check_deadline(cancel, deadline)
-                    self.projects._recover()
-                    current, manifest = self.projects._find(db, project_id)
-                    if current != directory:
-                        return None
-                    index = self.index(directory, project_id)
-                    try:
-                        found = index.get(request.conversation_id)
-                    except ProjectError:
-                        return None
-                    conversation_id = UUID(str(found['conversationId']))
-                    messages = found.get('messages', [])
-                    message = next(
-                        (item for item in messages
-                         if item.get('role') == 'user' and item.get('id') == str(request.turn_id)),
-                        None,
-                    )
-                    reply_id = str(uuid5(request.turn_id, 'assistant'))
-                    reply = next(
-                        (item for item in messages
-                         if item.get('role') == 'assistant' and item.get('id') == reply_id),
-                        None,
-                    )
-                    if message is None:
-                        if not reply or reply.get('segmentKind') not in ('continuation', 'execution') or (
-                            reply.get('turnId') != str(request.turn_id)
-                        ):
+                with self.projects._conv_lock(project_id):
+                    with self.projects.local.transaction() as db:
+                        agent_memory.check_deadline(cancel, deadline)
+                        self.projects._recover()
+                        current, manifest = self.projects._find(db, project_id)
+                        if current != directory:
                             return None
-                        message = {}
-                    if reply is None:
-                        reply = {'status': 'missing'}
-                    snapshot = None
-                    if reply.get('status') == 'complete':
-                        snapshot = self.projects._current(db, project_id, directory, manifest).snapshot
-                    decisions = DecisionStore(self.projects).decisions_for_turn(
-                        project_id, request.turn_id, directory=directory,
-                    )
-                    published = reply.get('publishedAssets') or {}
-                    assets = published.get('assets') if isinstance(published, dict) else None
-                    agent_memory.check_deadline(cancel, deadline)
-                    return agent_memory.record_turn(
-                        store,
-                        project_id=project_id,
-                        conversation_id=conversation_id,
-                        turn_id=request.turn_id,
-                        message=message,
-                        reply=reply,
-                        preferences=request.preferences,
-                        published_assets=tuple(assets or ()),
-                        decisions=tuple(decisions),
-                        snapshot=snapshot,
-                        config_fingerprint=request.config_fingerprint,
-                        refs=request.references,
-                        mode=request.mode,
-                        injected_version=request.injected_version,
-                        cancel=cancel,
-                        deadline=deadline,
-                    )
+                        index = self.index(directory, project_id)
+                        try:
+                            found = index.get(request.conversation_id)
+                        except ProjectError:
+                            return None
+                        conversation_id = UUID(str(found['conversationId']))
+                        messages = found.get('messages', [])
+                        message = next(
+                            (item for item in messages
+                             if item.get('role') == 'user' and item.get('id') == str(request.turn_id)),
+                            None,
+                        )
+                        reply_id = str(uuid5(request.turn_id, 'assistant'))
+                        reply = next(
+                            (item for item in messages
+                             if item.get('role') == 'assistant' and item.get('id') == reply_id),
+                            None,
+                        )
+                        if message is None:
+                            if not reply or reply.get('segmentKind') not in ('continuation', 'execution') or (
+                                reply.get('turnId') != str(request.turn_id)
+                            ):
+                                return None
+                            message = {}
+                        if reply is None:
+                            reply = {'status': 'missing'}
+                        snapshot = None
+                        if reply.get('status') == 'complete':
+                            snapshot = self.projects._current(db, project_id, directory, manifest).snapshot
+                        decisions = DecisionStore(self.projects).decisions_for_turn(
+                            project_id, request.turn_id, directory=directory,
+                        )
+                        published = reply.get('publishedAssets') or {}
+                        assets = published.get('assets') if isinstance(published, dict) else None
+                agent_memory.check_deadline(cancel, deadline)
+                return agent_memory.record_turn(
+                    store,
+                    project_id=project_id,
+                    conversation_id=conversation_id,
+                    turn_id=request.turn_id,
+                    message=message,
+                    reply=reply,
+                    preferences=request.preferences,
+                    published_assets=tuple(assets or ()),
+                    decisions=tuple(decisions),
+                    snapshot=snapshot,
+                    config_fingerprint=request.config_fingerprint,
+                    refs=request.references,
+                    mode=request.mode,
+                    injected_version=request.injected_version,
+                    cancel=cancel,
+                    deadline=deadline,
+                )
         except ProjectError as error:
             logger.warning('agent.memory.project_unavailable project_id=%s turn_id=%s error=%s',
                            project_id, request.turn_id, error)

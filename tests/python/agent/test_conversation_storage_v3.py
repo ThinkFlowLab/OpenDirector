@@ -18,7 +18,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure import local_projects
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
-from opendirector_api.agent import Conversations, Draft
+from opendirector_api.agent import Conversations, Draft, MemoryRequest
 from opendirector_api.localization import localized_error_for_language
 from opendirector_api.main import create_app
 
@@ -1260,3 +1260,54 @@ def test_failed_finish_publication_settles_reply_on_next_read(project_env, monke
     settled = conversations.update(pid)
     reply = next(message for message in settled['messages'] if message['id'] == reply_id)
     assert reply['status'] == 'interrupted'
+
+
+def test_memory_extraction_waits_for_active_conversation_publication(project_env, monkeypatch):
+    projects, pid, session = project_env
+    conversations = Conversations(projects)
+    turn_id = str(uuid4())
+    started = conversations.update(pid, session, begin={'id': turn_id, 'role': 'user', 'text': 'hello'})
+    cid = started['conversationId']
+    reply_id = str(uuid5(UUID(turn_id), 'assistant'))
+    conversations.update(
+        pid, session,
+        finish={'id': reply_id, 'role': 'assistant', 'text': 'Done', 'status': 'complete'},
+        conversation_id=UUID(cid), finish_turn_id=UUID(turn_id),
+    )
+    directory = projects._published_manifest(pid)[0]
+    store = store_for(directory, pid)
+    second_turn = str(uuid4())
+    publishing, resume = threading.Event(), threading.Event()
+    real_replace = local_projects._replace_json
+
+    def pause_publish(temporary, path):
+        if path == store.state_file and not publishing.is_set():
+            publishing.set()
+            assert resume.wait(10)
+        real_replace(temporary, path)
+
+    monkeypatch.setattr(local_projects, '_replace_json', pause_publish)
+    request = MemoryRequest(
+        conversation_id=UUID(cid), turn_id=UUID(turn_id), preferences={},
+        config_fingerprint='sha256:' + '0' * 64, mode='shadow',
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writer = pool.submit(
+            conversations.update, pid, session,
+            begin={'id': second_turn, 'role': 'user', 'text': 'second'},
+        )
+        assert publishing.wait(5)
+        assert store.journal_file.is_file()
+        reader = pool.submit(conversations.record_memory, pid, request)
+        try:
+            with pytest.raises(TimeoutError):
+                reader.result(timeout=0.25)
+        finally:
+            resume.set()
+        assert any(message['id'] == second_turn for message in writer.result(timeout=5)['messages'])
+        assert reader.result(timeout=5) is not None
+    monkeypatch.setattr(local_projects, '_replace_json', real_replace)
+    reopened = store_for(directory, pid)
+    assert not reopened.journal_file.exists()
+    assert [message['id'] for message in reopened.get(cid)['messages'] if message['role'] == 'user'] == [
+        turn_id, second_turn]
