@@ -54,6 +54,10 @@ WINDOWS_RESERVED_NAMES = {'con', 'prn', 'aux', 'nul',
                           *(f'lpt{index}' for index in range(1, 10))}
 
 
+def superseded_turn_ids(messages):
+    return {str(message['revisionOf']) for message in messages if message.get('revisionOf')}
+
+
 def reused_ids(value):
     return [str(item) for item in (value.get('reusedCreateIds') or [])]
 
@@ -764,6 +768,11 @@ class ConversationIndex:
         value['_queueSeq'] = int(self._state.get('queues', {}).get(cid, 0))
         return value
 
+    def superseded_turns(self, cid: str) -> set[str]:
+        if cid not in self.data['items']:
+            return set()
+        return superseded_turn_ids(self.get(cid)['messages'])
+
     def listing(self, client_id=None):
         items = []
         for cid in self.data['items']:
@@ -1149,6 +1158,11 @@ class ConversationIndex:
                 if isinstance(message_id, str) and message_id:
                     if new_turns.get(message_id) != cid:
                         new_turns[message_id] = cid
+                        summaries_changed = True
+                if isinstance(message, dict) and message.get('segmentKind') in ('continuation', 'execution'):
+                    segment_turn = message.get('turnId')
+                    if isinstance(segment_turn, str) and segment_turn and new_turns.get(segment_turn) != cid:
+                        new_turns[segment_turn] = cid
                         summaries_changed = True
             queue_seq = value.get('_queueSeq')
             if isinstance(queue_seq, int) and not isinstance(queue_seq, bool):
