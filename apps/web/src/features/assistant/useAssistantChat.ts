@@ -45,6 +45,7 @@ import type { CanvasNode } from "../providers/model";
 import { pendingCanvasReferences } from "../canvas/pendingCanvasReferences.ts";
 import type { Translate } from "../../i18n/I18nProvider.tsx";
 import { turnRequest, type ChatEditing } from "./chatTurnRequest.ts";
+import { nextCompactingNow } from "./compactionState";
 
 export interface ProjectChatAsset extends ReferenceAsset {
   kind: string;
@@ -122,6 +123,7 @@ export function useAssistantChat(
   const [stopping, setStopping] = useState(false);
   const [adding, setAdding] = useState(false);
   const [thinkingNow, setThinkingNow] = useState(false);
+  const [compactingNow, setCompactingNow] = useState(false);
   const [threads, setThreads] = useState<ConversationSummary[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [threadsError, setThreadsError] = useState("");
@@ -272,6 +274,7 @@ export function useAssistantChat(
       setStarted(false);
       setStopping(false);
       setThinkingNow(false);
+      setCompactingNow(false);
       uploadController.current?.abort();
       listController.current?.abort();
     };
@@ -645,6 +648,7 @@ export function useAssistantChat(
     setStarted(false);
     setError("");
     setThinkingNow(false);
+    setCompactingNow(false);
     const abort = new AbortController();
     controller.current = abort;
     turnId.current = id;
@@ -661,9 +665,11 @@ export function useAssistantChat(
           const preserveDraft = replay || accepted;
           if (event.type === "start") {
             accepted = true;
+            setCompactingNow(false);
             clearConfirmedTurns(projectId, event.conversation);
           }
           if (!alive.current) return;
+          setCompactingNow((active) => nextCompactingNow(active, event));
           if (event.type === "start") {
             setStarted(true);
             // Accept the server's draft reset while keeping current picker selections.
@@ -704,8 +710,9 @@ export function useAssistantChat(
                   ]).values()) }
                 : message),
             }));
-          } else if (event.type === "thinking") setThinkingNow(true);
-          else if (event.type === "plan") {
+          } else if (event.type === "thinking") {
+            setThinkingNow(true);
+          } else if (event.type === "plan") {
             setValue((previous) => ({
               ...previous,
               messages: previous.messages.map((message) => message.id === assistantId
@@ -754,6 +761,7 @@ export function useAssistantChat(
         setStarted(false);
         setStopping(false);
         setThinkingNow(false);
+        setCompactingNow(false);
         onEnd.current();
         void refreshConversations();
       }
@@ -779,6 +787,7 @@ export function useAssistantChat(
     rememberChat(projectId, saved);
     setValue(saved);
     setThinkingNow(false);
+    setCompactingNow(false);
     void refreshConversations();
     return true;
   };
@@ -948,6 +957,7 @@ export function useAssistantChat(
     started,
     stopping,
     thinkingNow,
+    compactingNow,
     threads,
     threadsLoading,
     threadsError,
