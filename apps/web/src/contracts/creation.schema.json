@@ -5620,6 +5620,7 @@
               "missing_object",
               "reference_invalid",
               "result_not_adoptable",
+              "history_model_restore_required",
               "image_input_count",
               "image_quality_unsupported",
               "h3_timeline_guides_source_limit",
@@ -13912,6 +13913,19 @@
             ],
             "title": "Referencepolicy",
             "type": "string"
+          },
+          "restoreModel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Allow a historical version to replace the selected model. Set only when the user requests that model.",
+            "title": "Restoremodel"
           }
         },
         "required": [
@@ -17477,6 +17491,19 @@
             ],
             "title": "Referencepolicy",
             "type": "string"
+          },
+          "restoreModel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Restore the historical model. Omit when the assistant is asked to restore settings only.",
+            "title": "Restoremodel"
           }
         },
         "required": [
@@ -29271,6 +29298,7 @@
               "missing_object",
               "reference_invalid",
               "result_not_adoptable",
+              "history_model_restore_required",
               "image_input_count",
               "image_quality_unsupported",
               "h3_timeline_guides_source_limit",
@@ -37837,6 +37865,19 @@
             ],
             "title": "Referencepolicy",
             "type": "string"
+          },
+          "restoreModel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Allow a historical version to replace the selected model. Set only when the user requests that model.",
+            "title": "Restoremodel"
           }
         },
         "required": [
@@ -41495,6 +41536,19 @@
             ],
             "title": "Referencepolicy",
             "type": "string"
+          },
+          "restoreModel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Restore the historical model. Omit when the assistant is asked to restore settings only.",
+            "title": "Restoremodel"
           }
         },
         "required": [

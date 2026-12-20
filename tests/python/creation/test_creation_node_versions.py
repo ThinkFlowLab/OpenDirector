@@ -1,7 +1,7 @@
 """Full historical adoption restores one editable transaction, never execution facts."""
 import asyncio
 from copy import deepcopy
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -55,6 +55,32 @@ async def generated(project):
     state = store.snapshot(pid)
     assert state.jobs[-1].status == 'succeeded'
     return source, original, target, spec, ref_id, state.assets[-1], config
+
+
+@pytest.mark.anyio
+async def test_assistant_apply_version_requires_explicit_historical_model(project):
+    from opendirector.domain.creation.harness_sources import harness_config_id
+
+    store, pid, session = project
+    _, _, node, _, _, output, original = await generated(project)
+    snapshot = store.snapshot(pid)
+    spec = snapshot.generationSpecs[-1]
+    codex = UUID(harness_config_id('codex', 'agent'))
+    assert send(store, pid, 'generationSpec.update', session=session, versions=versions(snapshot),
+                spec=spec.model_copy(update={'modelConfigId': codex})).status == 'applied'
+    before = store.snapshot(pid)
+    payload = dict(itemId=node.id, asset=asset_ref(output))
+    history = CreationHistory(store)
+    for requested in (False, True):
+        command = parse_command(dict(commandId=uuid4(), projectId=pid, type='canvas.applyVersion',
+            expectedVersions=versions(before), payload={**payload, **({'restoreModel': True} if requested else {})}))
+        receipt = history.execute(command, session=session, source='agent')
+        if requested:
+            assert receipt.status == 'applied'
+            assert store.snapshot(pid).generationSpecs[-1].modelConfigId == UUID(original['id'])
+        else:
+            assert receipt.status == 'rejected' and receipt.issues[0].code == 'history_model_restore_required'
+            assert store.snapshot(pid) == before
 
 
 @pytest.mark.anyio

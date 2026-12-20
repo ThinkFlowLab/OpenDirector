@@ -1934,7 +1934,7 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
         operation = dict(type='generationSpec.update', payload=dict(spec=changed.model_dump(mode='json')))
         versions = [version('generation_spec', spec)]
         if edit == 'restore':
-            operation = dict(type='generationSpec.restore', payload=dict(specId=str(spec.id), commandId=str(saved.commandId)))
+            operation = dict(type='generationSpec.restore', payload=dict(specId=str(spec.id), commandId=str(saved.commandId), restoreModel=True))
         elif edit in {'undo', 'redo'}:
             command_id = reset.commandId if edit == 'undo' else saved.commandId
             operation = dict(type=f'history.{edit}', payload=dict(targetCommandId=str(command_id)))

@@ -383,12 +383,16 @@ class SpecRestore(Contract):
     commandId: UUID = Field(description='Historical command providing the settings to restore.')
     referencePolicy: Literal['follow_current', 'pinned'] = Field(default='follow_current', description='Policy for restoring associated reference bindings.')
 
+    restoreModel: bool | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Restore the historical model. Omit when the assistant is asked to restore settings only.')
 
 class NodeVersionApply(Contract):
     itemId: UUID = Field(description='Canvas item ID.')
     asset: AssetRef = Field(description='Immutable asset version.')
     referencePolicy: Literal['follow_current', 'pinned'] = Field(default='follow_current', description='Policy for restoring associated reference bindings.')
 
+    restoreModel: bool | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Allow a historical version to replace the selected model. Set only when the user requests that model.')
 
 class SpecPromptWrite(Contract):
     specId: UUID = Field(description='Generation configuration ID.')
@@ -687,7 +691,7 @@ def command_fingerprint(command: Command, *, order_rule: Literal['legacy', 'posi
 
 from opendirector.domain.timeline_errors import TimelineIssueCode
 
-IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'canvas_position_space_required', 'revision_conflict', 'version_required', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'result_not_adoptable', 'image_input_count', 'image_quality_unsupported',
+IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'canvas_position_space_required', 'revision_conflict', 'version_required', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'result_not_adoptable', 'history_model_restore_required', 'image_input_count', 'image_quality_unsupported',
                     'h3_timeline_guides_source_limit', 'keyframe_unsupported', 'keyframe_mode', 'keyframe_kind', 'keyframe_count', 'keyframe_needs_reference', 'keyframe_time', 'keyframe_image',
                     'bigmodel_video_model', 'bigmodel_video_output', 'bigmodel_video_image',
                     'bigmodel_video_frames', 'bigmodel_video_prompt', 'bigmodel_video_cancel',

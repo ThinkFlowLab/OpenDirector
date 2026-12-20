@@ -184,6 +184,8 @@ class CreationHistory:
     def execute(self, command, *, session=None, source='ui', image_models_for=None):
         if command.type == 'asset.delete':
             return self._delete(command, session=session, source=source)
+        preserve_model = command.type in {'generationSpec.restore', 'canvas.applyVersion'} and (
+            command.payload.restoreModel is False or (source == 'agent' and command.payload.restoreModel is None))
         def apply(before, records):
             if command.type == 'canvas.applyVersion':
                 from opendirector.application.creation.creation_node_versions import apply_node_version
@@ -192,7 +194,7 @@ class CreationHistory:
                 from opendirector.application.creation.creation_node_versions import export_node_version
                 return export_node_version(self, before, command, records)
             if command.type == 'generationSpec.restore':
-                return self._restore(before, command, records)
+                return self._restore(before, command, records, preserve_model=preserve_model)
             states = self._states(records)
             expected = 'applied' if command.type == 'history.undo' else 'undone'
             target_id = command.payload.targetCommandId
@@ -262,16 +264,23 @@ class CreationHistory:
             return self._revisions(before, data)
         def checked_apply(before, records):
             restored = apply(before, records)
-            previous = {spec.id: spec.modelConfigId for spec in before.generationSpecs if spec.kind == 'image'}
+            previous = {spec.id: spec.modelConfigId for spec in before.generationSpecs}
             for spec in restored.generationSpecs:
-                if spec.kind == 'image' and previous.get(spec.id) != spec.modelConfigId:
+                original_model = previous.get(spec.id)
+                if original_model == spec.modelConfigId:
+                    continue
+                if (command.type == 'canvas.applyVersion' and preserve_model and original_model
+                        and spec.kind in {'text', 'image'}):
+                    raise ContractError('history_model_restore_required',
+                                        '完整恢复该版本会更换模型。请确认使用历史模型，或仅采用结果。', spec.id)
+                if image_models_for and spec.kind == 'image':
                     validate_image_source(spec, image_models_for(spec.id))
             return restored
 
         uses_video_history = command.type == 'canvas.exportVersion' or (
             command.type == 'canvas.applyVersion' and command.payload.asset.kind == 'video')
         history = 'facts' if uses_video_history else True
-        return self.projects.commit(command, checked_apply if image_models_for else apply,
+        return self.projects.commit(command, checked_apply if image_models_for or preserve_model else apply,
                                     session=session, source=source, with_history=history)
 
     @staticmethod
@@ -340,7 +349,7 @@ class CreationHistory:
         validate_frame_reference_limit(result)
         return result
 
-    def _restore(self, before, command, records):
+    def _restore(self, before, command, records, *, preserve_model=False):
         record = next((r for r in records if r.command.commandId == command.payload.commandId), None)
         current = next((s for s in before.generationSpecs if s.id == command.payload.specId), None)
         historic = next((s for s in record.snapshot.generationSpecs if s.id == command.payload.specId), None) if record else None
@@ -352,7 +361,10 @@ class CreationHistory:
             if owner and owner.id == current.id:
                 CreationCanvas._editable(data, item.id)
         spec = next(s for s in data['generationSpecs'] if s['id'] == str(current.id))
-        spec.update(historic.model_dump(mode='json', exclude={'revision', 'purpose', 'currentResultId'}))
+        excluded = {'revision', 'purpose', 'currentResultId'}
+        if preserve_model and current.modelConfigId and current.kind in {'text', 'image'}:
+            excluded.add('modelConfigId')
+        spec.update(historic.model_dump(mode='json', exclude=excluded))
         old_refs = {r.id: r for r in before.references if r.targetSpecId == current.id}
         refs = []
         for ref in record.snapshot.references:
