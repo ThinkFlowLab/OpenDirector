@@ -15,7 +15,7 @@ import { TooltipButton } from "./TooltipButton";
 import { GridSplitOptions, SelectionToolbarMenu } from "./SelectionToolbarMenu";
 import type { CanvasNode } from "../providers/model";
 import type { GroupLayout } from "./operations";
-import type { CanvasToolId } from "../media-tools/toolCatalog";
+import { isStagePreviewOutput, STAGE_PREVIEW_EXCLUDED_VIDEO_TOOLS, type CanvasToolId } from "../media-tools/toolCatalog";
 import { useT } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/messages";
 import "./node-selection-toolbar.css";
@@ -201,15 +201,17 @@ export function NodeSelectionToolbar({
   const mediaKind = ["image", "video", "audio", "file"].includes(node.type);
   const hasNodeActions = !mediaKind || hasMedia;
   const video = node.type === "video" && hasMedia;
+  const stagePreview = video && isStagePreviewOutput(node);
   const maxWidth = style?.maxWidth;
   const compactVideo = video && typeof maxWidth === "number" && maxWidth < 460;
   const [layout, setLayout] = useState<{
     width: CSSProperties["maxWidth"];
     translate: typeof t;
     maskAction?: typeof maskAction;
+    stagePreview: boolean;
     visible: number;
   }>();
-  const measuring = video && (!layout || layout.maskAction !== maskAction || layout.width !== maxWidth || layout.translate !== t);
+  const measuring = video && (!layout || layout.stagePreview !== stagePreview || layout.maskAction !== maskAction || layout.width !== maxWidth || layout.translate !== t);
   useLayoutEffect(() => {
     const bar = toolbar.current;
     if (!measuring || !bar) return;
@@ -222,8 +224,8 @@ export function NodeSelectionToolbar({
       while (excess > 0 && menus.length)
         excess -= menus.pop()!.getBoundingClientRect().width + gap;
     }
-    setLayout({ width: maxWidth, translate: t, maskAction, visible: menus.length });
-  }, [measuring, maxWidth, t, maskAction]);
+    setLayout({ width: maxWidth, translate: t, maskAction, stagePreview, visible: menus.length });
+  }, [measuring, maxWidth, t, maskAction, stagePreview]);
   if (!hasNodeActions) return null;
 
   const editing: Action[] = [];
@@ -250,6 +252,10 @@ export function NodeSelectionToolbar({
     options: MenuOption[],
     glyph?: ToolGlyphName,
   ) => {
+    if (stagePreview) {
+      const excluded: ReadonlySet<string> = STAGE_PREVIEW_EXCLUDED_VIDEO_TOOLS;
+      options = options.filter((option) => !excluded.has(option.id));
+    }
     if (options.some((option) => !option.disabled))
       editing.push({ id, label, icon, glyph, options, disabled: locked });
   };

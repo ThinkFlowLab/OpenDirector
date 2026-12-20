@@ -52,6 +52,51 @@ const workflows = [
   { name: "mp4 export", script: "tests/browser/timeline/mp4_export.mjs" },
   { name: "editor save", script: "tests/browser/media-tools/editor_save.mjs" },
 
+  {
+    name: "director stage entry",
+    script: "tests/browser/media-tools/director_stage_entry.mjs",
+  },
+  {
+    name: "director stage entry (zh-CN)",
+    script: "tests/browser/media-tools/director_stage_entry.mjs",
+    env: { DIRECTOR_STAGE_LOCALE: "zh-CN" },
+  },
+  {
+    name: "director stage gizmo",
+    script: "tests/browser/media-tools/director_stage_gizmo.mjs",
+  },
+  {
+    name: "director stage gizmo (zh-CN)",
+    script: "tests/browser/media-tools/director_stage_gizmo.mjs",
+    env: { DIRECTOR_STAGE_LOCALE: "zh-CN" },
+  },
+  {
+    name: "director stage core",
+    script: "tests/browser/media-tools/director_stage_core.mjs",
+  },
+  { name: "director stage shell", script: "tests/browser/media-tools/director_stage_shell.mjs" },
+  {
+    name: "director stage pointer alignment",
+    script: "tests/browser/media-tools/director_stage_pointer_alignment.mjs",
+  },
+  {
+    name: "director stage storyboard",
+    script: "tests/browser/media-tools/director_stage_storyboard.mjs",
+  },
+  {
+    name: "director stage storyboard (zh-CN)",
+    script: "tests/browser/media-tools/director_stage_storyboard.mjs",
+    env: { DIRECTOR_STAGE_LOCALE: "zh-CN" },
+  },
+  {
+    name: "director stage camera preset",
+    script: "tests/browser/media-tools/director_stage_camera_preset.mjs",
+  },
+  {
+    name: "director stage camera preset (zh-CN)",
+    script: "tests/browser/media-tools/director_stage_camera_preset.mjs",
+    env: { DIRECTOR_STAGE_LOCALE: "zh-CN" },
+  },
   { name: "canvas crop", script: "tests/browser/media-tools/canvas_crop.mjs" },
   { name: "canvas text Markdown", script: "tests/browser/canvas/canvas_text_markdown.mjs" },
   {
@@ -136,7 +181,8 @@ const started = performance.now();
 for (const workflow of selected) {
   console.log(`\n=== ${workflow.name}: ${workflow.script} ===`);
   const begin = performance.now();
-  const log = values.logs && join(values.logs, `${basename(workflow.script, ".mjs")}.log`);
+  const locale = workflow.env?.DIRECTOR_STAGE_LOCALE;
+  const log = values.logs && join(values.logs, `${basename(workflow.script, ".mjs")}${locale ? "-" + locale : ""}.log`);
   const fd = log ? openSync(log, "w") : undefined;
   let result;
   try {
@@ -149,7 +195,7 @@ for (const workflow of selected) {
   }
   const seconds = ((performance.now() - begin) / 1000).toFixed(1);
   if (values.report) {
-    const entry = [basename(workflow.script), ...(workflow.args ?? [])].join(" ");
+    const entry = [basename(workflow.script), ...(workflow.args ?? []), ...(locale ? [locale] : [])].join(" ");
     appendFileSync(values.report, `${result.status === 0 ? "pass" : "fail"} ${entry}\n`);
   }
   if (result.status === 0) {

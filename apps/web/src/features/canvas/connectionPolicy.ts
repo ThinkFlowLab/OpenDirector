@@ -15,10 +15,12 @@ import { assemblyIssue, isAssemblyTarget } from "../media-tools/editorAssembly.t
 /** Product port capabilities; model-specific input limits remain separate. */
 export function nodePorts(kind: CanvasNodeKind) {
   return {
-    source: !["group", "stack", "timeline", "motion", "character_workshop"].includes(kind),
+    source: !["group", "stack", "timeline", "external", "motion", "character_workshop"].includes(kind),
     target: !["group", "stack", "tool", "external"].includes(kind),
   };
 }
+
+export const UNANCHORED_KINDS: readonly CanvasNodeKind[] = ["group", "external"];
 /** Source → downstream matrix shared by menus, gestures and commands. */
 export const downstreamKinds: Partial<
   Record<CanvasNodeKind, readonly CanvasNodeKind[]>
@@ -218,8 +220,7 @@ export function referenceIssue(
       return "target_type_unsupported";
     return null;
   }
-  if (!nodePorts(a.type).source || a.type === "external")
-    return "source_type_unsupported";
+  if (!nodePorts(a.type).source) return "source_type_unsupported";
   if (!nodePorts(b.type).target) return "target_type_unsupported";
   if (!referenceTypeAllowed(a, b.type)) return "source_type_unsupported";
   if (!canSourceReference(a)) return "source_empty";

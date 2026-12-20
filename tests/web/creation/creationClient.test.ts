@@ -14,7 +14,10 @@ import type {
 } from "../../../apps/web/src/contracts/generated.ts";
 import {
   CreationClient,
+  CreationEditSupersededError,
+  assertEditorReadback,
   CreationCommandError,
+  CreationDeliveryUnknownError,
   MEDIA_PRIORITY,
   assetReference,
   type CreationOperation,
@@ -474,6 +477,73 @@ test("an unresolved generation replays its original body after reload independen
     assert.equal(submitted.length, 3);
     assert.deepEqual(submitted[0], submitted[2]);
     assert.equal(submitted[2]!.payload.expectedSpecRevision, 1);
+    assert.equal(saved.size, 0);
+  } finally {
+    globalThis.fetch = fetch;
+    if (previousStorage)
+      Object.defineProperty(globalThis, "sessionStorage", previousStorage);
+    else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+});
+
+test("an unresolved camera movement survives reload with its original operation and clip identity", async () => {
+  const previousStorage = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "sessionStorage",
+  );
+  const saved = new Map<string, string>();
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+      removeItem: (key: string) => saved.delete(key),
+    },
+  });
+  const fetch = globalThis.fetch,
+    snapshot = empty(),
+    client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  const submitted: Record<string, any>[] = [];
+  globalThis.fetch = async (url, options) => {
+    const path = String(url);
+    if (path.endsWith("/commands")) {
+      const body = JSON.parse(options!.body as string);
+      submitted.push(body);
+      if (submitted.length === 1)
+        throw new TypeError("response and receipt not yet available");
+      return Response.json({
+        commandId: body.commandId,
+        projectId: body.projectId,
+        inputFingerprint: "a".repeat(64),
+        status: "applied",
+        changed: [],
+        jobIds: [],
+        issues: [],
+        eventCursor: 1,
+      });
+    }
+    if (path.includes("/receipts/"))
+      return Response.json({ detail: "not committed yet" }, { status: 404 });
+    return Response.json({ snapshot, edges: [] });
+  };
+  const documentId=crypto.randomUUID();
+  const payload={documentId,cameraId:"camera-1",clipId:"stable-move"};
+  const versions=[{objectType:"editor_document",id:documentId,revision:1}] as const;
+  try {
+    await assert.rejects(
+      client.command("director.cameraMove.convert", payload, versions),
+      error => error instanceof CreationDeliveryUnknownError &&
+        error.commandId === submitted[0]!.commandId &&
+        error.cause instanceof Error,
+    );
+    const reopened = new CreationClient(snapshot.project.id);
+    reopened.install(snapshot);
+    await reopened.command("director.cameraMove.convert", payload, [{...versions[0],revision:9}]);
+    assert.equal(submitted.length, 2);
+    assert.deepEqual(submitted[0], submitted[1]);
+    assert.equal(submitted[1]!.expectedVersions[0].revision, 1);
+    assert.equal(submitted[1]!.payload.clipId,"stable-move");
     assert.equal(saved.size, 0);
   } finally {
     globalThis.fetch = fetch;
@@ -1039,6 +1109,8 @@ test("reference replacement and hiding preserve the intended project relationshi
       hasAudio: null,
       sampleRate: null,
       channels: null,
+      selfContained: null,
+      animationNames: null,
       videoCodec: null,
       audioCodecs: null,
     },
@@ -2309,6 +2381,95 @@ test("cancelling a link import while its registration receipt is pending keeps t
   }
 });
 
+
+test("recoverable notifications ignore duplicates and old order, and reconnect gaps read the authoritative camera snapshot", async () => {
+  const previousFetch = globalThis.fetch;
+  const initial = empty(), client = new CreationClient(initial.project.id);
+  client.install(initial);
+  const snapshots = [3, 7].map(cursor => ({
+    ...initial, eventCursor: cursor,
+    editorDocuments: [{id:"stage",projectId:initial.project.id,revision:cursor,kind:"director",inputConnections:[],data:{cameras:[{id:"camera-1",moveClips:[{id:"same-clip",algorithmVersion:1,parameters:{distance:cursor}}]}]}}],
+  })) as unknown as ProjectSnapshot[];
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  let reads = 0;
+  globalThis.fetch = async url => {
+    if (String(url).includes('/subscribe?')) return new Response(new ReadableStream({start(controller){stream=controller;}}));
+    assert.ok(String(url).endsWith('/canvas'));
+    return Response.json({snapshot:snapshots[reads++],edges:[]});
+  };
+  const observed: number[]=[];
+  let finish!:()=>void;
+  const recovered=new Promise<void>(resolve=>{finish=resolve;});
+  client.listen(snapshot=>{observed.push(snapshot.eventCursor);if(snapshot.eventCursor===7)finish();});
+  try {
+    client.resumeDisplayReads();
+    stream.enqueue(new TextEncoder().encode([1,3,2,3].map(cursor=>JSON.stringify({projectId:initial.project.id,cursor})+'\n').join('')));
+    await new Promise<void>(resolve=>{
+      const stop=client.listen(snapshot=>{if(snapshot.eventCursor===3){stop();resolve();}});
+    });
+    stream.error(new TypeError('connection replaced; retained events unavailable'));
+    await recovered;
+    assert.deepEqual(observed,[3,7]);
+    assert.equal(reads,2);
+    assert.equal((client.snapshot.editorDocuments[0]!.data as any).cameras[0].moveClips[0].parameters.distance,7);
+  } finally {client.close();globalThis.fetch=previousFetch;}
+});
+
+test("a camera save follows a shared stale read with a refresh to its confirmed cursor", async () => {
+  const previousFetch=globalThis.fetch, initial=empty(),client=new CreationClient(initial.project.id);
+  client.install(initial);
+  let release!:(response:Response)=>void;
+  const stale=new Promise<Response>(resolve=>{release=resolve;});
+  let acknowledge!: () => void;
+  const acknowledged = new Promise<void>(resolve => { acknowledge = resolve; });
+  let reads=0;
+  globalThis.fetch=async(url,options)=>{
+    if(String(url).endsWith('/commands')){
+      const body=JSON.parse(options!.body as string);
+      acknowledge();
+      return Response.json({commandId:body.commandId,projectId:initial.project.id,status:'applied',inputFingerprint:'b'.repeat(64),changed:[],jobIds:[],issues:[],eventCursor:9});
+    }
+    if(++reads===1)return stale;
+    return Response.json({snapshot:{...initial,eventCursor:9},edges:[]});
+  };
+  try {
+    const pending=client.refresh();
+    const saving=client.command('director.cameraMove.delete',{documentId:crypto.randomUUID(),cameraId:'camera-1',clipId:'same-clip'});
+    await acknowledged;
+    release(Response.json({snapshot:{...initial,eventCursor:3},edges:[]}));
+    await pending;
+    const receipt = await saving;
+    assert.equal(reads, 2);
+    assert.equal(receipt.eventCursor,9);assert.equal(client.snapshot.eventCursor,9);
+  }finally{globalThis.fetch=previousFetch;}
+});
+
+
+test("changing an unresolved movement draft reconciles its original payload before the new draft can be submitted", async () => {
+  const previousFetch=globalThis.fetch, initial=empty(),client=new CreationClient(initial.project.id);
+  client.install(initial);
+  const sent:any[]=[];
+  globalThis.fetch=async(url,options)=>{
+    const path=String(url);
+    if(path.endsWith('/commands')){
+      const body=JSON.parse(options!.body as string);sent.push(body);
+      if(sent.length===1)throw new TypeError('reply lost');
+      return Response.json({commandId:body.commandId,projectId:initial.project.id,status:'applied',inputFingerprint:'c'.repeat(64),changed:[],jobIds:[],issues:[],eventCursor:2});
+    }
+    if(path.includes('/receipts/'))return Response.json({detail:'temporarily unavailable'},{status:404});
+    return Response.json({snapshot:{...initial,eventCursor:2},edges:[]});
+  };
+  const payload={documentId:crypto.randomUUID(),cameraId:'camera-1',clip:{id:'original-clip',name:'Push',presetId:'push-in',algorithmVersion:1,start:1,duration:2,startingPose:{position:{x:0,y:0,z:10},target:{x:0,y:0,z:0},fov:45},parameters:{distance:1}}} as const;
+  try{
+    await assert.rejects(client.command('director.cameraMove.put',payload),CreationDeliveryUnknownError);
+    let outcome:unknown;
+    try{outcome=await client.command('director.cameraMove.put',{...payload,clip:{...payload.clip,parameters:{distance:2}}});}catch(error){outcome=error;}
+    assert.deepEqual(sent[1],sent[0],'new parameters cannot replace unknown delivery identity or body');
+    assert.ok(outcome instanceof Error && outcome.name==='CreationPriorOperationResolvedError','caller must know the changed draft was not submitted');
+    assert.equal((outcome as any).receipt.commandId,sent[0].commandId);
+  }finally{globalThis.fetch=previousFetch;}
+});
+
 test("new grouped UI nodes declare parent coordinates without shifting their positions", async () => {
   const snapshot = empty();
   const client = new CommandCapture(snapshot.project.id);
@@ -2766,4 +2927,18 @@ test("same batch candidate slots keep independent replay identities without chan
   assert.equal(new Set(ids).size, 4);
   await assert.rejects(submit(2));
   assert.equal(ids[4], ids[2]);
+});
+
+test("stage readback rejects a concurrent edit before advancing the save basis", () => {
+  const stage = { id: "stage", revision: 2 };
+  const changed: ObjectVersion[] = [
+    { ...stage, objectType: "canvas_item", revision: 3 },
+    { ...stage, objectType: "editor_document", id: "other", revision: 3 },
+    { ...stage, objectType: "editor_document" },
+  ];
+  assertEditorReadback(stage, { changed }, 1);
+  assertEditorReadback(stage, { changed: [] }, 2);
+  const newer = { ...stage, revision: 3 };
+  for (const receipt of [{ changed }, { changed: [] }])
+    assert.throws(() => assertEditorReadback(newer, receipt, 1), CreationEditSupersededError);
 });

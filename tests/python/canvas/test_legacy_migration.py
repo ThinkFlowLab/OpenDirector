@@ -156,6 +156,26 @@ def test_reuses_identical_projects_renames_distinct_ids_and_preserves_diverged_i
     assert old.snapshot(duplicate_name).project.name == 'Shared name'
 
 
+def test_migration_rejects_replaced_source_even_with_identical_bytes(workspaces, monkeypatch):
+    source, target = workspaces
+    old = CreationProjects(LocalProjects(source))
+    key = new_project(old, 'Replaced')
+    migration = LegacyMigration(target, source)
+    copy = migration._copy
+
+    def replace_before_copy(path, stage, tree, stop):
+        manifest = path / 'project.json'
+        replacement = path / 'replacement.json'
+        shutil.copy2(manifest, replacement)
+        replacement.replace(manifest)
+        return copy(path, stage, tree, stop)
+
+    monkeypatch.setattr(migration, '_copy', replace_before_copy)
+    result = migration.run(stop=Event(), report=lambda _: None)
+    assert result['results'][0]['reason'] == 'source_changed'
+    assert not (target / 'projects' / str(key)).exists()
+
+
 def test_source_activity_blocks_start_and_bad_project_does_not_stop_others(workspaces):
     source, target = workspaces
     old = CreationProjects(LocalProjects(source))

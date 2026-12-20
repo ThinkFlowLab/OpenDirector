@@ -55,6 +55,10 @@ CONTRACT_MESSAGES = {
         '表格原件或读取结果超过 65,536 字节。请分成较小的文件后重试。',
         'The CSV file or its read result exceeds 64 KiB. Split it into smaller files and try again.',
     ),
+    'stage_model_too_large': (
+        '舞台模型文件不能超过 104,857,600 字节。',
+        'Stage model files must not exceed 100 MiB.',
+    ),
     'xlsx_invalid': (
         '无法读取此工作簿。请检查文件是否损坏，另存为未加密的工作簿副本后重试。',
         'Cannot read this workbook. Check for damage, save an unencrypted copy and try again.',
@@ -90,6 +94,16 @@ CONTRACT_MESSAGES = {
     'session_expired': (
         '工程已关闭或会话已过期，请重新打开工程后再试。',
         'The project was closed or the session expired. Reopen the project and try again.',
+    ),
+    'director_render_failed': (
+        '导演台渲染失败。请检查场景素材、前端构建，以及本机浏览器的三维渲染和视频编码支持。',
+        'Director render failed. Check stage assets, local Chrome WebGL and H.264 encoding support, and the web build.',
+    ),
+    'director_render_busy': ('此导演台视频正在渲染。', 'This Director video is already rendering.'),
+    'director_render_binding': ('导演台节点与文档不匹配。', 'The Director Stage item and document do not match.'),
+    'director_geometry_motion': (
+        '只有人物支持关节动作。请先移除几何体上的动作片段。',
+        'Only characters support joint motion. Remove motion clips from the shape first.',
     ),
     'motion_source_limit': (
         '动效 {section} 超过 {limit} 字符上限（当前 {size} 字符）。请缩短内容。',
@@ -252,6 +266,11 @@ def contract_error(code: str, **fields: str) -> PydanticCustomError:
 
 def contract_message(code: str | None, language: str | None, message: str,
                      fields: dict[str, str] | None = None) -> str | None:
+    if code == 'invalid_input':
+        for key in ('director_geometry_motion', 'director_render_binding'):
+            if message == contract_text(key):
+                code = key
+                break
     if code not in CONTRACT_MESSAGES:
         return None
     if fields is None:

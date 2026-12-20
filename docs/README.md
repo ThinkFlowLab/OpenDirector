@@ -32,6 +32,8 @@ This directory is the entry point for the repository's shared documentation. The
 | [Docker](guides/docker.md) ([中文](guides/docker.zh-CN.md)) | Local container startup, storage and recovery | Image or Compose changes |
 | [Python installation and packaging](development/packaging.md) | Installation, platform wheel builds, and isolated verification | Packaging, resource paths, or build process changes |
 | [Character Replacement Workshop](guides/character-workshop.md) ([中文](guides/character-workshop.zh-CN.md)) | Video import, scene detection, person anchors, reference generation, candidates and backend export | Workshop capabilities or recovery semantics change |
+| [Camera moves](guides/camera-moves.md) ([中文](guides/camera-moves.zh-CN.md)) | Existing-camera movement recipes, preview, channel ownership and Agent operations | Camera-move contracts, sampling or interactions change |
+| [Camera movement output acceptance](development/camera-moves-validation.md) | Frozen render provenance, decoded media accuracy and production interaction samples | Output or preview acceptance is repeated |
 | [Business CLI](guides/cli.md) | Querying, editing, and generating through a terminal or Agent Shell | Commands, authorization, or receipt semantics change |
 | [DeepSeek Harness plugin](../plugins/deepseek-harness/README.md) | Installing the DSH bundle and editing an OpenDirector project from DSH | Plugin setup, tools, or creation workflows change |
 | [Video model capabilities](guides/video-model-capabilities.md) ([中文](guides/video-model-capabilities.zh-CN.md)) | Declaring output specifications supported by a service | Configuration fields or capability integration changes |

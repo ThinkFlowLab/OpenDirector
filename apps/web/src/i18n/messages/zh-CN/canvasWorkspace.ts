@@ -392,9 +392,7 @@ export const canvasWorkspace = {
   "canvas.workspace.error.originalTaskMissing": "原任务不存在。",
   "canvas.workspace.error.configHistoryMissing": "未找到原任务的配置历史。",
 
-  "canvas.workspace.director.opening": "正在打开导演台",
-  "canvas.workspace.director.subtitle": "加载本地 3D 编辑器",
-  "canvas.workspace.director.loading": "正在加载…",
+  "canvas.workspace.director.loading": "正在加载导演台...",
 
   "canvas.workspace.preview.fileHint":
     "此文件可通过右上角下载按钮保存查看。",

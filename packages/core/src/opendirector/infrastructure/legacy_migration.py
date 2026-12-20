@@ -91,7 +91,7 @@ def _tree(root):
                 if stat.S_ISDIR(info.st_mode) and not getattr(path, 'is_junction', lambda: False)():
                     folders.append(path)
                 elif stat.S_ISREG(info.st_mode):
-                    files[relative] = _signature(info)
+                    files[relative] = _signature(_regular(path) if os.name == 'nt' else info)
                 elif stat.S_ISLNK(info.st_mode) and _execution_work_path(relative):
                     attributes = getattr(info, 'st_file_attributes', 0)
                     links[relative] = (os.readlink(path), bool(attributes & stat.FILE_ATTRIBUTE_DIRECTORY))

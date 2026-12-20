@@ -647,6 +647,28 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
     },
   ),
 ];
+export const STAGE_PREVIEW_EXCLUDED_VIDEO_TOOLS: ReadonlySet<CanvasToolId> =
+  new Set([
+    "video-partial-reshoot",
+    "video-upscale",
+    "video-edit",
+    "video-extend",
+    "video-depth-capture",
+    "extract-audio",
+    "audio-separation",
+    "video-frame-interpolation",
+    "video-subtitle-erasure",
+    "video-matting",
+  ]);
+export function isStagePreviewOutput(node: {
+  type: string;
+  data: { generationProvenance?: { stagePreview?: boolean } };
+}): boolean {
+  return (
+    node.type === "video" &&
+    node.data.generationProvenance?.stagePreview === true
+  );
+}
 export function toolFields(
   tool: CanvasToolDefinition,
   capability?: ToolCapability,
