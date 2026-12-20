@@ -59,6 +59,7 @@
       "tests/python/providers/test_fasth3_capability_acceptance.py",
       "tests/python/media_tools/test_hardware_decoding.py",
       "tests/python/media_tools/test_heif.py",
+      "tests/python/motion/test_motion_anime_timeline.py",
       "tests/python/motion/test_motion_document.py",
       "tests/python/motion/test_motion_generation.py",
       "tests/python/motion/test_motion_inspect_v2.py",

@@ -63,7 +63,7 @@ WEB_MOTION_CRAFT_CONTRACT = """WEB MOTION ENGINE SCHEMA:
 - Clips: `data-clip-id` (unique kebab-id), `data-track="text|motion|video"`, `data-name`, `data-start`, optional `data-end` (`> start`), `data-enter`/`-dur`, `data-exit`/`-dur`, `data-loop`. Give foreground visuals tight-bounded boxes (NEVER `[data-clip-id] { inset: 0 }` or bundling ground + visuals + copy into one full-stage clip); put headlines/captions in separate leaf `data-track="text" data-editable="text"` clips; keep full-bleed grounds/scrims `data-locked="true"` (never lock video/image clips).
 - Media: `<video data-media-index="i" muted playsinline preload="auto"></video>` or `<img data-media-index="i" alt="..." />` in a `data-track="video"` clip.
 - CSS vars: `--bg`, `--bg-2`, `--accent`, `--ink`, `--surface`, `--border` (`#RRGGBB`); UNITLESS `--t`, `--duration`, `--progress`, `--clip-t`, `--clip-p`, `--enter-p` (no `s`/`ms` in `calc()`).
-- Optional `script(ctx)`: `{ root, THREE, t, duration, progress, fps, frame, width, height, theme, clamp, lerp, ease, easeOut, easeOutBack, spring, interpolate, rng, clip(id), clipT(id), clipP(id), clipInfo(id), setCounter(...) }`. Never clobber `[data-clip-id]` root `style.translate/scale/rotate`.
+- Optional `script(ctx)`: `{ root, THREE, anime, timeline(id, fn, opts), t, duration, progress, fps, frame, width, height, theme, clamp, lerp, ease, easeOut, easeOutBack, spring, interpolate, rng, clip(id), clipT(id), clipP(id), clipInfo(id), setCounter(...) }`. Never clobber `[data-clip-id]` root `style.translate/scale/rotate`.
 """
 
 MOTION_DIRECTOR_TOOLS: list[dict[str, Any]] = [

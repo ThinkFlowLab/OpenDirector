@@ -716,6 +716,72 @@
     } catch {}
   }
 
+  const animeTimelineCache = new Map();
+
+  function getAnimeRuntime() {
+    const mod = typeof window !== "undefined" ? window.anime : undefined;
+    if (mod && mod.engine && mod.engine.useDefaultMainLoop !== false) {
+      try {
+        mod.engine.useDefaultMainLoop = false;
+      } catch {}
+    }
+    return mod;
+  }
+
+  function seekAnimeTimeline(id, buildFn, opts, currentGlobalT) {
+    const mod = getAnimeRuntime();
+    if (!mod || typeof mod.createTimeline !== "function") return null;
+    const key = String(id || "default");
+    const cfg = opts && typeof opts === "object" ? opts : {};
+    const cacheSig = cfg.key !== undefined ? String(cfg.key) : "";
+    let entry = animeTimelineCache.get(key);
+    if (!entry || entry.sig !== cacheSig) {
+      if (entry && entry.tl && typeof entry.tl.revert === "function") {
+        try {
+          entry.tl.revert();
+        } catch {}
+      }
+      const tlOpts = {
+        autoplay: false,
+        defaults: cfg.defaults && typeof cfg.defaults === "object" ? cfg.defaults : { ease: "outExpo" },
+      };
+      const tl = mod.createTimeline(tlOpts);
+      if (typeof buildFn === "function") {
+        buildFn(tl, mod);
+      }
+      if (typeof tl.pause === "function") tl.pause();
+      entry = { tl, sig: cacheSig };
+      animeTimelineCache.set(key, entry);
+    }
+    let targetSec = currentGlobalT;
+    if (cfg.timeSec !== undefined && Number.isFinite(Number(cfg.timeSec))) {
+      targetSec = Number(cfg.timeSec);
+    } else if (cfg.clipId) {
+      const rec = clipMap.get(String(cfg.clipId));
+      if (rec) targetSec = rec.lastState.sourceT;
+    }
+    const targetMs = Math.max(0, targetSec) * 1000;
+    if (typeof entry.tl.seek === "function") {
+      entry.tl.seek(targetMs);
+    }
+    return entry.tl;
+  }
+
+  function syncRegisteredAnimeInstances(t) {
+    if (typeof window === "undefined") return;
+    getAnimeRuntime();
+    const list = window.__odAnime;
+    if (!Array.isArray(list) || list.length === 0) return;
+    const targetMs = Math.max(0, t) * 1000;
+    for (const inst of list) {
+      if (!inst || typeof inst.seek !== "function") continue;
+      try {
+        if (typeof inst.pause === "function") inst.pause();
+        inst.seek(targetMs);
+      } catch {}
+    }
+  }
+
   function runUserScript(t) {
     if (!compiledScript) return;
     const progress = clamp(t / Math.max(0.001, curDuration), 0, 1);
@@ -723,6 +789,8 @@
     const ctx = {
       root: stage,
       THREE: typeof window !== "undefined" ? window.THREE : undefined,
+      anime: getAnimeRuntime(),
+      timeline: (id, buildFn, opts) => seekAnimeTimeline(id, buildFn, opts, t),
       t,
       time: t,
       duration: curDuration,
@@ -802,6 +870,7 @@
     }
     syncCssKeyframeAnimations(curTime);
     runUserScript(curTime);
+    syncRegisteredAnimeInstances(curTime);
   }
 
   async function waitVideoMetadata(v) {
