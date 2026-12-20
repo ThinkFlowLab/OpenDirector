@@ -695,6 +695,141 @@ async def test_assistant_pipeline_checks_restored_image_source(project):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('restore_model', [False, True])
+async def test_assistant_text_restore_preserves_source_unless_requested(project, monkeypatch, restore_model):
+    from opendirector.agent import harness_generation
+    from opendirector.agent.tools import AgentTools
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    store, pid, session = project
+    provider = StubProvider()
+    generation, pipelines, api = _make_runtime(project, provider)
+    configs = generation.configs
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+    harness = configs.harness_sources()[0]
+    node, spec = _make_text_node(project, api, 'Initial')
+    saved = send(store, pid, 'generationSpec.update', session=session,
+                 versions=[ver('generation_spec', spec)], spec=spec.model_copy(update={'prompt': 'Earlier wording'}))
+    prior, = store.snapshot(pid).generationSpecs
+    assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', prior)],
+                spec=prior.model_copy(update={'modelConfigId': UUID(harness['id']), 'prompt': 'New wording'})).status == 'applied'
+    current, = store.snapshot(pid).generationSpecs
+
+    async def environment(runtime, *, model_id=None):
+        return dict(harnessModelId='fixture-text', inputModalities=['text'], verificationFingerprint='a' * 64)
+
+    async def generate(config, prompt, **kwargs):
+        return GeneratedArtifact('md', b'The historical wording, generated with Codex.')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    tools = AgentTools(store, generation, configs)
+    try:
+        response = await tools.execute(pid, uuid4(), session, 'restore', 'execute_command', {
+            'type': 'generationSpec.restore', 'expectedVersions': [ver('generation_spec', current)],
+            'payload': {'specId': current.id, 'commandId': saved.commandId, **({'restoreModel': True} if restore_model else {})},
+        }, [], None, 'codex')
+        assert response['status'] == 'applied'
+        restored, = store.snapshot(pid).generationSpecs
+        chosen = api if restore_model else harness
+        assert restored.modelConfigId == UUID(chosen['id'])
+        assert restored.prompt == 'Earlier wording'
+
+        submit = await tools.execute(pid, uuid4(), session, 'submit', 'execute_command', {
+            'type': 'generation.submit', 'expectedVersions': [ver('generation_spec', restored), ver('canvas_item', node)],
+            'payload': {'specId': restored.id, 'originItemId': node.id, 'expectedSpecRevision': restored.revision},
+        }, [], None, 'codex')
+        assert submit['status'] == 'accepted'
+        job = await generation.wait_for_job(pid, UUID(submit['jobIds'][0]))
+        assert job.status == 'succeeded' and job.adopted
+        assert job.inputSnapshot.model.modelConfigId == UUID(chosen['id'])
+        assert provider.calls == (['Earlier wording'] if restore_model else [])
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('failure', ['save', 'unknown'])
+@pytest.mark.parametrize('runtime', ['api', 'codex'])
+async def test_pipeline_retry_respects_existing_job_recovery(project, monkeypatch, failure, runtime):
+    from opendirector.agent import harness_generation
+    from opendirector.domain.generation import GenerationError, GenerationFailure
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    class RetryProvider(StubProvider):
+        async def generate(self, config, task, submitted):
+            self.calls.append(task['prompt'])
+            if failure == 'unknown':
+                raise GenerationError(GenerationFailure(category='submission_unknown', stage='submit', message='Unknown',
+                    suggestion='Check the existing request'))
+            return 'md', b'Complete result'
+
+    store, pid, session = project
+    provider = RetryProvider()
+    generation, pipelines, config = _make_runtime(project, provider)
+    if runtime == 'codex':
+        configs = generation.configs
+        configs.save_harness_capabilities('codex', ['agent'])
+        _, revision = configs.harness_for_verification('codex', 'agent')
+        configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+        config = configs.harness_sources()[0]
+
+        async def environment(runtime, *, model_id=None):
+            return dict(harnessModelId=model_id or 'model-a', inputModalities=['text'], verificationFingerprint='a' * 64)
+
+        async def generate(config, prompt, **kwargs):
+            provider.calls.append(config['harnessModelId'])
+            if failure == 'unknown':
+                raise harness_generation._generation_error('harness_connection_lost')
+            return GeneratedArtifact('md', b'Complete result')
+
+        monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+        monkeypatch.setattr(harness_generation, 'generate', generate)
+    node, _ = _make_text_node(project, config, 'One provider request')
+    active = 'codex' if runtime == 'codex' else 'default'
+
+    def fail_registration(*args, **kwargs):
+        raise OSError('Local result registration interrupted')
+
+    try:
+        with monkeypatch.context() as pause:
+            if failure == 'save':
+                pause.setattr(generation, '_register_output', fail_registration)
+            start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+                payload={'scope': {'kind': 'selection', 'itemIds': [node.id]}}))
+            await generation.execute(start, session=session, active_harness=active)
+            previous = await _wait_pipeline(pipelines, pid, start.commandId)
+        assert previous['status'] == 'failed'
+        original, = store.snapshot(pid).jobs
+
+        retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
+                                   payload=dict(executionId=start.commandId, harnessModelId='model-b')))
+        if failure == 'unknown':
+            assert original.recovery == 'review' and not original.resumeAllowed
+            assert original.errorDetails.category == 'submission_unknown'
+            with pytest.raises(ProjectError) as error:
+                await generation.execute(retry, session=session, active_harness=active)
+            assert error.value.code == 'pipeline_submission_unknown'
+            assert await pipelines.status(pid, start.commandId) == previous
+            assert store.snapshot(pid).jobs == (original,)
+        else:
+            assert original.recovery == 'local' and original.resumeAllowed
+            receipt = await generation.execute(retry, session=session, active_harness=active)
+            assert receipt == await generation.execute(retry, session=session, active_harness=active)
+            recovered = await _wait_pipeline(pipelines, pid, start.commandId)
+            job, = store.snapshot(pid).jobs
+            assert recovered['status'] == 'succeeded' and recovered['steps'][0]['jobId'] == str(original.id)
+            assert job.id == original.id and job.adopted and job.inputSnapshot == original.inputSnapshot
+        assert len(provider.calls) == 1
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('change', ['none', 'selected_model', 'verify_again', 'switch_source'])
 async def test_pending_generation_keeps_its_original_source(project, monkeypatch, change):
     from opendirector.agent import harness_generation

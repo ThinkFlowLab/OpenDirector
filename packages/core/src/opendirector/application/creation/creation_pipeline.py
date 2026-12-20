@@ -357,13 +357,28 @@ class PipelineExecutor:
                             record['maxConcurrency'] = int(payload.maxConcurrency)
                         retry_steps = []
                         for step in record['steps']:
-                            if step['status'] in {'failed', 'skipped', 'cancelled'}:
-                                step['status'] = 'pending'
-                                step['attempt'] = int(step.get('attempt', 0)) + 1
-                                step['command'] = None
-                                step['jobId'] = None
-                                step['issue'] = None
-                                retry_steps.append(step)
+                            if step['status'] not in {'failed', 'skipped', 'cancelled'}:
+                                continue
+                            step['status'] = 'pending'
+                            step['issue'] = None
+                            job_id = step.get('jobId')
+                            job = self.generation.get_job(project_id, job_id) if job_id else None
+                            if job_id and job is None:
+                                raise ProjectError('找不到流水线步骤对应的生成任务。', 409, code='pipeline_job_missing')
+                            if job and (job.status in {'queued', 'running', 'succeeded'} or
+                                        (job.resumeAllowed and not job.cancelRequested
+                                         and job.recovery in {'local', 'download', 'remote'})):
+                                step['recoverOnly'] = True
+                                continue
+                            if (job and job.recovery != 'retry' and job.errorDetails
+                                    and job.errorDetails.category == 'submission_unknown'):
+                                raise ProjectError('原任务是否已提交尚不明确。请先核对原任务，再决定是否重新生成。',
+                                                   409, code='pipeline_submission_unknown')
+                            step.pop('recoverOnly', None)
+                            step['attempt'] = int(step.get('attempt', 0)) + 1
+                            step['command'] = None
+                            step['jobId'] = None
+                            retry_steps.append(step)
                         self._bind_sources(retry_steps, self.projects.snapshot(project_id), active_harness,
                                            image_models_for, payload.harnessModelId if payload else None)
                         record['status'] = 'queued'
@@ -487,10 +502,10 @@ class PipelineExecutor:
             worker.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
 
-    async def _wait_job(self, project_id: UUID, job_id: str):
+    async def _wait_job(self, project_id: UUID, job_id: str, *, recover_only=False):
         job = await asyncio.to_thread(self.generation.get_job, project_id, job_id)
         if job and (job.status in {'queued', 'running'} or job.status in {'interrupted', 'failed'} and job.resumeAllowed):
-            await self.generation.recover(str(project_id), str(job_id))
+            await self.generation.recover(str(project_id), str(job_id), explicit=recover_only, allow_submit=not recover_only)
         while True:
             job = await asyncio.to_thread(self.generation.get_job, project_id, job_id)
             if job is None:
@@ -622,7 +637,7 @@ class PipelineExecutor:
                 record['updatedAt'] = time_ns()
                 await self._persist(record)
 
-            job = await self._wait_job(project_id, step['jobId'])
+            job = await self._wait_job(project_id, step['jobId'], recover_only=step.get('recoverOnly', False))
             step['status'] = 'succeeded'
             step['assetId'] = str(job.asset.assetId) if job.asset else None
             step['issue'] = None
