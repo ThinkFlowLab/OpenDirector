@@ -330,6 +330,8 @@ async def generate(config, prompt, *, thinking='auto', max_tokens=8192, before_d
             raise _generation_error('harness_quota', terminal=True) from error
         if error.code == 'prompt_optimization_cli_model':
             raise _generation_error('harness_model_unavailable', terminal=True) from error
+        if error.code == 'harness_request_failed':
+            raise _generation_error(error.code, terminal=True) from error
         if error.code == 'harness_connection_lost':
             raise _generation_error(error.code) from error
         raise _generation_error('harness_generation_failed') from error

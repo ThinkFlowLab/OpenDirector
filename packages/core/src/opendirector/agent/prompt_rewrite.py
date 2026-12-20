@@ -224,8 +224,7 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None, o
 
 async def _read_turn(process, runtime, on_model):
     records = []
-    malformed = turn_open = terminal_received = False
-    terminal_events = {"turn.failed", "turn.completed"} if runtime == "codex" else {"result"}
+    malformed = turn_open = model_rejected = False
     while line := await process.stdout.readline():
         if not line.strip():
             continue
@@ -244,27 +243,23 @@ async def _read_turn(process, runtime, on_model):
             on_model(reported)
         if runtime == 'codex' and native.codex_terminal_failure(event) == 'harness_quota':
             raise ProjectError('模型账户余额或套餐额度不足。', 409, code='harness_quota')
+        if runtime == 'codex' and event_type in {'error', 'turn.failed'}:
+            error = event.get('error')
+            detail = error.get('message') if isinstance(error, dict) else error
+            if 'model is not supported when using Codex with a ChatGPT account' in str(event.get('message') or detail):
+                model_rejected = True
+        if native.cli_turn_failed(event):
+            if model_rejected:
+                break
+            raise ProjectError('Harness 未能完成此请求，请检查登录与工具设置。', 502, code='harness_request_failed')
         if event_type == 'turn.started' or (runtime == 'claude' and event_type == 'assistant'):
             turn_open = True
-        elif event_type in terminal_events:
-            terminal_received = True
-            turn_open = False
-            completed = event_type == 'turn.completed' or (
-                event_type == 'result' and event.get('subtype') == 'success' and not event.get('is_error')
-            )
-            if completed:
-                if malformed:
-                    raise ValueError
-                return records
-    await process.wait()
-    if process.returncode and runtime == 'codex' and any(
-            row.get('type') == 'error' and 'model is not supported when using Codex with a ChatGPT account'
-            in str(row.get('message')) for row in records):
+        completed = (event_type == 'turn.completed' if runtime == 'codex' else
+                     event_type == 'result' and event.get('subtype') == 'success' and not event.get('is_error'))
+        if completed:
+            if malformed:
+                raise ValueError
+            return records
+    if model_rejected:
         raise ProjectError('所选模型不支持当前 Codex 登录账户。', 409, code='prompt_optimization_cli_model')
-    if turn_open or not terminal_received:
-        raise ProjectError('生成请求的提交结果不明。', 502, code='harness_connection_lost')
-    if malformed and process.returncode == 0:
-        raise ValueError
-    if process.returncode != 0:
-        raise ProjectError('右侧 Agent 的 CLI 未完成提示词优化，请检查模型和登录。', 502, code='prompt_optimization_cli')
-    return records
+    raise ProjectError('生成请求的提交结果不明。', 502, code='harness_connection_lost')

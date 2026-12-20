@@ -344,13 +344,17 @@ def check_cli_login(runtime: str, raw: dict) -> None:
                            code='agent_cli_login')
 
 
+def cli_turn_failed(raw: dict) -> bool:
+    return raw.get('type') == 'turn.failed' or (raw.get('type') == 'result' and bool(raw.get('is_error')))
+
+
 def text_events(runtime: str, raw: dict) -> list[dict]:
     check_cli_login(runtime, raw)
     kind = raw.get('type')
     if runtime == 'codex' and kind == 'error':
         # Codex also emits this event while reconnecting. Wait for turn.failed or process exit.
         return []
-    if kind in {'error', 'turn.failed'} or kind == 'result' and raw.get('is_error'):
+    if kind == 'error' or cli_turn_failed(raw):
         raise ProjectError(f'{runtime} 运行失败，请检查登录、模型或原生轨迹。', 502)
     if runtime == 'opencode' and kind == 'text':
         part = raw.get('part')

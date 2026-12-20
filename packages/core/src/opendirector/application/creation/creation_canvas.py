@@ -16,6 +16,7 @@ from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.creation.base import CanvasItemVersion, ObjectVersion, Point
 from opendirector.domain.creation.commands import CanvasShow, EditorWrite, Query, SpecWrite
 from opendirector.domain.creation.generation import FollowingSource, ResolvedReference
+from opendirector.domain.creation.harness_sources import HARNESS_CONFIG_KINDS
 from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_origin, FollowingReferenceSource, PinnedReferenceSource, media_card_size, node_capabilities, TimelineCanvasItem, VideoCanvasItem
 from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
@@ -328,9 +329,10 @@ class CreationCanvas:
         return self.assets.reference_available(asset.projectId, asset.id)
 
     def execute(self, command, *, session=None, source='ui'):
-        return self.projects.commit(command, lambda before: self.apply(before, command), session=session, source=source)
+        return self.projects.commit(command, lambda before: self.apply(before, command, source=source),
+                                    session=session, source=source)
 
-    def apply(self, before, command):
+    def apply(self, before, command, *, source='ui'):
         data = before.model_dump(mode='json')
         operations = command.payload.operations if command.type == 'creation.batch' else [command]
         for operation in operations:
@@ -347,6 +349,14 @@ class CreationCanvas:
         previous_specs = {str(spec.id): spec.model_dump(mode='json') for spec in before.generationSpecs}
         for spec in data['generationSpecs']:
             previous = previous_specs.get(spec['id'])
+            if source == 'agent' and spec['kind'] == 'text' and previous and previous['modelConfigId']:
+                current_model, requested_model = previous['modelConfigId'], spec['modelConfigId']
+                if current_model != requested_model and 'agent' in (
+                    HARNESS_CONFIG_KINDS.get(current_model), HARNESS_CONFIG_KINDS.get(requested_model)
+                ):
+                    raise ContractError('harness_text_selection_changed',
+                        '文本来源与节点当前选择不一致。请沿用原来源，或在画布节点上手动选择新的文本来源后重试。',
+                        UUID(spec['id']))
             if spec['promptContent'] is not None and (previous is None or any(spec[key] != previous[key] for key in ('prompt', 'promptContent'))):
                 spec['prompt'] = prompt_projection(data, spec)
         # Bind after every mutation in this transaction so a later canvas.show

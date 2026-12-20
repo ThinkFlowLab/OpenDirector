@@ -752,6 +752,121 @@ async def test_assistant_text_restore_preserves_source_unless_requested(project,
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('entry', ['single', 'batch'])
+@pytest.mark.parametrize('source', ['api', 'codex'])
+async def test_assistant_text_edit_requires_user_selection_to_switch_source(project, entry, source):
+    from opendirector.agent.tools import AgentTools
+    from opendirector.domain.creation.harness_sources import harness_config
+
+    store, pid, session = project
+    generation, pipelines, api = _make_runtime(project, StubProvider())
+    codex = harness_config('codex', 'agent')
+    original, replacement = (api, codex) if source == 'api' else (codex, api)
+    _, spec = _make_text_node(project, original, 'Original prompt')
+    tools = AgentTools(store, generation, generation.configs)
+    versions = [ver('generation_spec', spec)]
+    updated = spec.model_copy(update={'prompt': 'Reworded prompt', 'modelConfigId': UUID(replacement['id'])})
+    edit = dict(type='generationSpec.update', payload=dict(spec=updated))
+    command = edit if entry == 'single' else dict(type='creation.batch', payload=dict(operations=[edit]))
+    try:
+        receipt = await tools.execute(pid, uuid4(), session, 'edit', 'execute_command',
+                                      {**command, 'expectedVersions': versions}, [], None, 'codex')
+        assert receipt['status'] == 'rejected'
+        assert receipt['issues'][0]['code'] == 'harness_text_selection_changed'
+        assert store.snapshot(pid).generationSpecs == (spec,)
+        assert not store.snapshot(pid).jobs
+
+        same_model = updated.model_copy(update={'modelConfigId': spec.modelConfigId})
+        kept = await tools.execute(pid, uuid4(), session, 'edit', 'execute_command', {
+            'type': 'generationSpec.update', 'expectedVersions': versions, 'payload': {'spec': same_model},
+        }, [], None, 'codex')
+        assert kept['status'] == 'applied'
+        saved, = store.snapshot(pid).generationSpecs
+        assert (saved.prompt, saved.modelConfigId) == ('Reworded prompt', spec.modelConfigId)
+
+        switched = send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', saved)],
+                        spec=saved.model_copy(update={'modelConfigId': UUID(replacement['id'])}))
+        assert switched.status == 'applied'
+        assert store.snapshot(pid).generationSpecs[0].modelConfigId == UUID(replacement['id'])
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('runtime', ['codex', 'claude'])
+async def test_pipeline_can_retry_after_terminal_harness_failure(project, monkeypatch, tmp_path, runtime):
+    import json
+    import sys
+
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    generation, pipelines, _ = _make_runtime(project, StubProvider())
+    configs = generation.configs
+    configs.save_harness_capabilities(runtime, ['agent'])
+    _, revision = configs.harness_for_verification(runtime, 'agent')
+    configs.mark_harness_verified(runtime, 'agent', revision, 'a' * 64)
+    source, = configs.harness_sources()
+    node, _ = _make_text_node(project, source, 'Write the last line')
+
+    async def environment(runtime, *, model_id=None):
+        return dict(harnessModelId=model_id or 'model-a', inputModalities=['text'], verificationFingerprint='a' * 64)
+
+    failure = ({'type': 'turn.failed', 'error': {'message': 'Request rejected'}}
+               if runtime == 'codex' else {'type': 'result', 'subtype': 'error_during_execution', 'is_error': True})
+    text = 'The station lights went out.'
+    success = ([{'type': 'item.completed', 'item': {'type': 'agent_message', 'text': text}}, {'type': 'turn.completed'}]
+               if runtime == 'codex' else [{'type': 'result', 'subtype': 'success', 'result': text}])
+    trace = tmp_path / 'submissions'
+    cli = tmp_path / 'cli.py'
+    cli.write_text(f"""import sys
+import time
+from pathlib import Path
+
+if '--help' in sys.argv:
+    sys.exit(0)
+assert 'Write the last line' in sys.stdin.read()
+model = sys.argv[sys.argv.index('--model') + 1]
+with Path({str(trace)!r}).open('a') as stream:
+    stream.write(model + '\\n')
+if model == 'model-a':
+    print({json.dumps(failure)!r}, flush=True)
+    time.sleep(10)
+else:
+    for line in {[json.dumps(event) for event in success]!r}:
+        print(line, flush=True)
+""")
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'HARNESS_TURN_TIMEOUT_SECONDS', 2)
+    monkeypatch.setattr(harness_generation.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(cli)])
+    start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+        payload=dict(scope=dict(kind='selection', itemIds=[node.id]), harnessModelId='model-a')))
+    try:
+        await generation.execute(start, session=session, active_harness=runtime)
+        previous = await _wait_pipeline(pipelines, pid, start.commandId)
+        assert previous['status'] == 'failed'
+        original, = store.snapshot(pid).jobs
+        assert original.errorDetails.category == 'provider'
+        assert original.errorDetails.providerCode == 'harness_request_failed'
+        assert original.errorDetails.providerStatus == 'failed'
+        assert trace.read_text().splitlines() == ['model-a']
+
+        retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
+                                   payload=dict(executionId=start.commandId, harnessModelId='model-b')))
+        await generation.execute(retry, session=session, active_harness=runtime)
+        finished = await _wait_pipeline(pipelines, pid, start.commandId)
+        first, second = store.snapshot(pid).jobs
+        assert first == original and second.id != original.id
+        assert finished['status'] == 'succeeded' and finished['steps'][0]['jobId'] == str(second.id)
+        assert second.adopted
+        assert trace.read_text().splitlines() == ['model-a', 'model-b']
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('failure', ['save', 'unknown'])
 @pytest.mark.parametrize('runtime', ['api', 'codex', 'claude'])
 async def test_pipeline_retry_respects_existing_job_recovery(project, monkeypatch, tmp_path, failure, runtime):
