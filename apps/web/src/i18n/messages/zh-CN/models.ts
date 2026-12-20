@@ -257,6 +257,7 @@ export const models = {
     "服务需在 /models 中返回该模型的 videoCapabilities 扩展；仅返回模型名称时，请手动配置。",
   "models.service.tooManyModels": "每个服务最多启用 200 个模型",
   "models.service.willEnable": "将启用 {count} 个模型",
+  "models.service.willEnableCurrent": "将启用 {count} 个模型，保存后使用 {model} 继续",
   "models.service.selectAtLeastOne": "请选择至少一个模型",
   "models.service.saving": "保存中…",
   "models.service.cancel": "取消",
