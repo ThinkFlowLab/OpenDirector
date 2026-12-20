@@ -291,4 +291,3 @@ class ImagineArtGeneration(VolcengineGeneration):
     async def cancel(self, config, external_id, *, recovery_cache=None):
         raise ProjectError('ImagineArt 接口不支持取消已提交的生成，任务可能继续运行并计费。', 422,
                            code='imagineart_cancel')
-
