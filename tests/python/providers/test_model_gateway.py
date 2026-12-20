@@ -1,6 +1,8 @@
 """Exercise HTTP framing and interrupted model transport with real loopback clients."""
 import asyncio
+import base64
 from contextlib import asynccontextmanager
+import hashlib
 import json
 
 import httpx
@@ -11,6 +13,10 @@ from opendirector.domain.projects import ProjectError
 
 
 pytestmark = pytest.mark.cpu
+COMPACTION_SYSTEM_PROMPT = (
+    'You are a context summarization assistant. Your task is to read a conversation '
+    'between a user and an AI assistant, then produce a structured summary following the exact format specified.'
+)
 
 
 class Stream(httpx.AsyncByteStream):
@@ -31,8 +37,8 @@ class Stream(httpx.AsyncByteStream):
 
 
 @asynccontextmanager
-async def gateway_server(tmp_path, handler, *, broken_cleanup=False):
-    trace = tmp_path / 'model.jsonl'
+async def gateway_server(tmp_path, handler, *, broken_cleanup=False, traced=True):
+    trace = tmp_path / 'model.jsonl' if traced else None
     gateway = ModelGateway(
         {'modelId': 'fixture', 'url': 'http://provider.invalid', 'authMode': 'none'},
         'auto', 'local-token', 'project', 'turn', httpx.MockTransport(handler), trace_path=trace,
@@ -87,6 +93,148 @@ def test_forwarding_is_incremental_and_terminates_after_upstream(tmp_path):
         assert end['event'] == 'model.completed'
         assert end['forwardedBytes'] == len(b'firstlast') + len('中文'.encode())
     asyncio.run(run())
+
+
+def _summary(raw: bytes, mime: str = 'image/png') -> str:
+    return f'[omitted inline media: mime={mime} bytes={len(raw)} sha256={hashlib.sha256(raw).hexdigest()}]'
+
+
+def test_trace_safe_payload_keeps_surrounding_text_and_never_raises():
+    from opendirector.agent.model_gateway import trace_safe_payload
+
+    raw = b'frame' * 100
+    uri = 'data:image/jpeg;base64,' + base64.b64encode(raw).decode()
+    payload = {'messages': [
+        {'role': 'user', 'content': 'Attached media from tool result:\n' + uri + '\nNow compare with frame f17.'},
+        {'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': uri}}]},
+        {'role': 'tool', 'content': 'two ' + uri + ' and ' + uri + '.'},
+        {'role': 'user', 'content': 'data:image/png;base64'},
+        {'role': 'user', 'content': 'truncated data:image/png;base64,AAAAA tail'},
+        {'role': 'user', 'content': 'data:;base64,AAAA'},
+    ], 'n': 3, 'flag': None}
+    original = json.dumps(payload)
+    traced = trace_safe_payload(payload)['messages']
+    assert json.dumps(payload) == original
+    assert traced[0]['content'] == 'Attached media from tool result:\n' + _summary(raw, 'image/jpeg') \
+        + '\nNow compare with frame f17.'
+    assert traced[1]['content'][0]['image_url']['url'] == _summary(raw, 'image/jpeg')
+    assert traced[2]['content'] == 'two ' + _summary(raw, 'image/jpeg') + ' and ' + _summary(raw, 'image/jpeg') + '.'
+    assert traced[3]['content'] == 'data:image/png;base64'
+    assert traced[4]['content'] == 'truncated ' + _summary(b'AAAAA') + ' tail'
+    assert traced[5]['content'] == _summary(bytes(3), 'application/octet-stream')
+
+
+@pytest.mark.parametrize('marker', [
+    'DATA:IMAGE/PNG;BASE64,',
+    'Data:image/png;Base64,',
+    'data:IMAGE/PNG;Base64,',
+    'DATA:image/png;base64,',
+])
+def test_trace_safe_payload_matches_data_uri_markers_regardless_of_case(marker):
+    from opendirector.agent.model_gateway import trace_safe_payload
+
+    raw = b'\x89PNG' + b'y' * 300
+    uri = marker + base64.b64encode(raw).decode()
+    expected = _summary(raw, marker[len('data:'):marker.index(';')])
+    assert trace_safe_payload('tool result: ' + uri + ' done') == 'tool result: ' + expected + ' done'
+    assert trace_safe_payload({'image_url': {'url': uri}}) == {'image_url': {'url': expected}}
+    assert trace_safe_payload([uri + '\nnext line', 'plain text']) == [expected + '\nnext line', 'plain text']
+
+
+@pytest.mark.parametrize('neighbour', ['\u017f', '\u0131', '\u212a'])
+def test_case_insensitive_match_stays_ascii_and_keeps_adjacent_unicode_text(neighbour):
+    from opendirector.agent.model_gateway import trace_safe_payload
+
+    raw = b'\x89PNG' + b'u' * 30
+    encoded = base64.b64encode(raw).decode().rstrip('=')
+    assert trace_safe_payload('DATA:IMAGE/PNG;BASE64,' + encoded + neighbour + ' tail') \
+        == _summary(raw, 'IMAGE/PNG') + neighbour + ' tail'
+    assert trace_safe_payload('data:image/p' + neighbour + 'g;base64,' + encoded) \
+        == 'data:image/p' + neighbour + 'g;base64,' + encoded
+
+
+def test_trace_summarises_inline_media_but_forwards_it_unchanged(tmp_path):
+    image = base64.b64encode(b'PNG-frame' * 1000).decode()
+    uri = f'data:image/png;base64,{image}'
+    malformed = 'data:image/png;base64,AAAAA'
+    sent = {}
+
+    def handler(upstream):
+        sent.update(json.loads(upstream.content))
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=b'ok')
+
+    async def run():
+        async with gateway_server(tmp_path, handler) as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with client.stream('POST', url, headers={'Authorization': 'Bearer local-token'}, json={
+                    'messages': [
+                        {'role': 'user', 'content': [
+                            {'type': 'text', 'text': f'see {uri[:20]}'},
+                            {'type': 'image_url', 'image_url': {'url': uri}},
+                        ]},
+                        {'role': 'user', 'content': f'Attached media from tool result:\n{uri}\nthen text'},
+                        {'role': 'user', 'content': malformed},
+                    ],
+                }) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == b'ok'
+    asyncio.run(run())
+    assert sent['messages'][0]['content'][1]['image_url']['url'] == uri
+    assert sent['messages'][1]['content'].endswith('\nthen text') and uri in sent['messages'][1]['content']
+    assert sent['messages'][2]['content'] == malformed
+    raw = (tmp_path / 'model.jsonl').read_text()
+    assert image not in raw
+    traced = next(r for r in records(tmp_path) if r['event'] == 'model.request')['payload']['messages']
+    expected = _summary(b'PNG-frame' * 1000)
+    assert traced[0]['content'][1]['image_url']['url'] == expected
+    assert traced[0]['content'][0]['text'] == f'see {uri[:20]}'
+    assert traced[1]['content'] == f'Attached media from tool result:\n{expected}\nthen text'
+    assert traced[2]['content'] == _summary(b'AAAAA')
+    assert (tmp_path / 'model.jsonl').stat().st_size < 8000
+
+
+def test_disabled_trace_never_summarises_the_request(tmp_path, monkeypatch):
+    import opendirector.agent.model_gateway as module
+
+    def called(_):
+        raise AssertionError('request summarised although tracing is disabled')
+
+    monkeypatch.setattr(module, 'trace_safe_payload', called)
+    uri = 'data:image/png;base64,' + base64.b64encode(b'x' * 500).decode()
+
+    async def run():
+        async with gateway_server(tmp_path, lambda _: httpx.Response(
+                200, headers={'content-type': 'text/event-stream'}, content=b'ok'), traced=False) as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with client.stream('POST', url, headers={'Authorization': 'Bearer local-token'},
+                                         json={'messages': [{'role': 'user', 'content': uri}]}) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == b'ok'
+    asyncio.run(run())
+    assert not (tmp_path / 'model.jsonl').exists()
+
+
+def test_trace_failure_never_fails_the_live_request(tmp_path, monkeypatch):
+    import opendirector.agent.model_gateway as module
+
+    def broken(_):
+        raise RuntimeError('summariser bug')
+
+    monkeypatch.setattr(module, 'trace_safe_payload', broken)
+    secret = 'data:image/png;base64,' + base64.b64encode(b'x' * 500).decode()
+
+    async def run():
+        async with gateway_server(tmp_path, lambda _: httpx.Response(
+                200, headers={'content-type': 'text/event-stream'}, content=b'ok')) as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with client.stream('POST', url, headers={'Authorization': 'Bearer local-token'},
+                                         json={'messages': [{'role': 'user', 'content': secret}]}) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == b'ok'
+    asyncio.run(run())
+    request_record = next(r for r in records(tmp_path) if r['event'] == 'model.request')
+    assert request_record['payload'] == {'omitted': 'request body could not be summarised for the trace'}
+    assert secret not in (tmp_path / 'model.jsonl').read_text()
 
 
 @pytest.mark.parametrize('failure', [httpx.ReadTimeout('private'), httpx.RemoteProtocolError('private')])
@@ -395,3 +543,161 @@ def test_split_sse_chunks_and_cache_read_write_token_dialects(tmp_path):
         assert summary['cacheWritePromptTokens'] == 120
         assert summary['cacheHitRate'] == 0.75
     asyncio.run(run())
+
+def test_compaction_summary_requests_disable_turn_reasoning(tmp_path):
+    seen = []
+
+    def capture_handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            headers={'content-type': 'text/event-stream'},
+            stream=Stream([b'data: [DONE]\n\n']),
+        )
+
+    summary = [
+        {'role': 'system', 'content': COMPACTION_SYSTEM_PROMPT},
+        {'role': 'user', 'content': [{'type': 'text', 'text': '<conversation>old work</conversation>'}]},
+    ]
+    ordinary = [
+        {'role': 'system', 'content': 'OpenDirector agent instructions.'},
+        {'role': 'user', 'content': f'Quote this instruction: {COMPACTION_SYSTEM_PROMPT} Output only the summary.'},
+        {'role': 'assistant', 'content': 'Noted the context summarization assistant wording.'},
+    ]
+
+    async def run():
+        async with gateway_server(tmp_path, capture_handler) as (gateway, url):
+            configs = [
+                {'modelId': 'glm-4.5', 'url': 'https://open.bigmodel.cn/api/paas/v4', 'authMode': 'none'},
+                {'modelId': 'deepseek-chat', 'url': 'https://api.deepseek.com/v1', 'authMode': 'none'},
+            ]
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                for cfg in configs:
+                    gateway.config, gateway.thinking = cfg, 'high'
+                    for messages in (ordinary, summary):
+                        async with client.stream(
+                            'POST',
+                            url,
+                            headers={'Authorization': 'Bearer local-token'},
+                            json={'messages': messages},
+                        ) as response:
+                            assert response.status_code == 200
+                            await response.aread()
+
+    asyncio.run(run())
+    assert len(seen) == 4
+    glm_ordinary, glm_summary, deepseek_ordinary, deepseek_summary = seen
+    assert glm_ordinary['reasoning_effort'] == 'max'
+    assert 'reasoning_effort' not in glm_summary
+    assert deepseek_ordinary['thinking'] == {'type': 'enabled'}
+    assert deepseek_ordinary['reasoning_effort'] == 'max'
+    assert deepseek_summary['thinking'] == {'type': 'disabled'}
+    assert 'reasoning_effort' not in deepseek_summary
+    assert glm_ordinary['max_tokens'] > 4096
+    assert deepseek_ordinary['max_tokens'] > 4096
+    assert glm_summary['max_tokens'] == 4096
+    assert deepseek_summary['max_tokens'] == 4096
+
+
+def test_compaction_summary_requests_cap_output_tokens(tmp_path):
+    from opendirector.agent.model_gateway import COMPACTION_MAX_TOKENS
+    from opendirector.integrations.chat_completions import gateway_max_tokens
+
+    summary = [
+        {'role': 'system', 'content': COMPACTION_SYSTEM_PROMPT},
+        {'role': 'user', 'content': [{'type': 'text', 'text': '<conversation>old work</conversation>'}]},
+    ]
+    ordinary = [
+        {'role': 'user', 'content': f'Please explain: {COMPACTION_SYSTEM_PROMPT} Output only the summary.'},
+    ]
+    seen = []
+
+    def capture_handler(req: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(req.content))
+        return httpx.Response(
+            200,
+            headers={'content-type': 'text/event-stream'},
+            stream=Stream([b'data: [DONE]\n\n']),
+        )
+
+    configs = [
+        ({'modelId': 'glm-4.5', 'url': 'https://open.bigmodel.cn/api/paas/v4', 'authMode': 'none'}, 'max_tokens'),
+        ({'modelId': 'gpt-5', 'url': 'https://api.openai.com/v1', 'authMode': 'none'}, 'max_completion_tokens'),
+    ]
+    requests = [
+        (summary, {}),
+        (summary, {'max_tokens': 2048}),
+        (summary, {'max_completion_tokens': 1024}),
+        (ordinary, {'max_tokens': 2048}),
+    ]
+
+    async def run():
+        async with gateway_server(tmp_path, capture_handler) as (gateway, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                for cfg, _ in configs:
+                    gateway.config = cfg
+                    gateway.thinking = 'high'
+                    for messages, incoming in requests:
+                        async with client.stream(
+                            'POST',
+                            url,
+                            headers={'Authorization': 'Bearer local-token'},
+                            json={'messages': messages, **incoming},
+                        ) as response:
+                            assert response.status_code == 200
+                            await response.aread()
+
+    asyncio.run(run())
+    assert len(seen) == len(configs) * len(requests)
+    for index, (cfg, field) in enumerate(configs):
+        outputs = seen[index * len(requests):(index + 1) * len(requests)]
+        assert [payload[field] for payload in outputs[:3]] == [COMPACTION_MAX_TOKENS, 2048, 1024]
+        assert outputs[3][field] == gateway_max_tokens(cfg, 'high') > COMPACTION_MAX_TOKENS
+
+
+def test_compaction_detection_requires_summarization_system_message():
+    from opendirector.agent.model_gateway import is_compaction_request
+
+    summary = [
+        {'role': 'system', 'content': COMPACTION_SYSTEM_PROMPT},
+        {'role': 'user', 'content': [{'type': 'text', 'text': '<conversation>old work</conversation>'}]},
+    ]
+    assert is_compaction_request(summary)
+    assert is_compaction_request([
+        {'role': 'developer', 'content': [{'type': 'text', 'text': f'  {COMPACTION_SYSTEM_PROMPT}'}]},
+        {'role': 'user', 'content': 'summarize'},
+    ])
+    assert not is_compaction_request([
+        {'role': 'system', 'content': 'OpenDirector agent instructions.'},
+        {'role': 'user', 'content': COMPACTION_SYSTEM_PROMPT},
+        {'role': 'assistant', 'content': f'Quoted: {COMPACTION_SYSTEM_PROMPT}'},
+        {'role': 'tool', 'content': COMPACTION_SYSTEM_PROMPT},
+    ])
+    assert not is_compaction_request([
+        {'role': 'system', 'content': f'Follow these notes: {COMPACTION_SYSTEM_PROMPT}'},
+    ])
+    assert not is_compaction_request(None)
+
+
+def test_mixed_case_data_uri_is_summarised_in_the_trace_but_sent_unchanged(tmp_path):
+    raw = b'\x89PNG' + b'z' * 3000
+    uri = 'DATA:IMAGE/PNG;BASE64,' + base64.b64encode(raw).decode()
+    text = 'Attached media from tool result:\n' + uri
+    sent = []
+
+    def handler(upstream):
+        sent.append(json.loads(upstream.content))
+        return httpx.Response(200, headers={'content-type': 'text/event-stream'}, content=b'ok')
+
+    async def run():
+        async with gateway_server(tmp_path, handler) as (_, url):
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with client.stream('POST', url, headers={'Authorization': 'Bearer local-token'},
+                                         json={'messages': [{'role': 'user', 'content': text}]}) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == b'ok'
+    asyncio.run(run())
+    assert [item['messages'][0]['content'] for item in sent] == [text]
+    traced = next(r for r in records(tmp_path) if r['event'] == 'model.request')['payload']['messages']
+    assert traced[0]['content'] == 'Attached media from tool result:\n' + _summary(raw, 'IMAGE/PNG')
+    assert base64.b64encode(raw).decode() not in (tmp_path / 'model.jsonl').read_text()

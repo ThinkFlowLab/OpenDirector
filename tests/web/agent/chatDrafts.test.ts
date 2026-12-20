@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Conversation } from "../../../apps/web/src/backend/chat.ts";
-import { draftOf, flushChatDraft, markDraftSubmitted, rememberChat } from "../../../apps/web/src/backend/chatDrafts.ts";
+import { draftOf, flushChatDraft, markDraftSubmitted, rememberChat, settleChatDraft } from "../../../apps/web/src/backend/chatDrafts.ts";
 
 import { applyCustomAnswerText, clearQuestionDraft, readQuestionDraft, writeQuestionDraft } from "../../../apps/web/src/features/assistant/questionAnswerDrafts.ts";
 
@@ -216,4 +216,34 @@ test("question drafts and conversation switches preserve ordinary chat draft fie
   assert.deepEqual(bodies, [projected, draftOf(second), projected]);
   assert.equal(readQuestionDraft("draft-switch", "conversation-1", "request-1").duration.customText, "12 seconds");
   clearQuestionDraft("draft-switch", "conversation-1", "request-1");
+});
+
+test("settleChatDraft ignores transcript-only streaming updates", async (t) => {
+  const drafts: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    drafts.push(JSON.parse(String(init?.body)).draft);
+    rememberChat("stream-settle", conversation({
+      draft: "same",
+      messages: [{ id: "m2", role: "assistant", text: "more", status: "streaming" }],
+    }));
+    return Response.json({});
+  });
+  rememberChat("stream-settle", conversation({
+    draft: "same",
+    messages: [{ id: "m1", role: "assistant", text: "partial", status: "streaming" }],
+  }));
+  await settleChatDraft("stream-settle");
+  assert.deepEqual(drafts, ["same"]);
+});
+
+test("settleChatDraft flushes a draft changed while a save is pending", async (t) => {
+  const drafts: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    drafts.push(JSON.parse(String(init?.body)).draft);
+    if (drafts.length === 1) rememberChat("changing-settle", conversation({ draft: "new" }));
+    return Response.json({});
+  });
+  rememberChat("changing-settle", conversation({ draft: "old" }));
+  await settleChatDraft("changing-settle");
+  assert.deepEqual(drafts, ["old", "new"]);
 });
