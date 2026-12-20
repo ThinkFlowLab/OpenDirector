@@ -9,6 +9,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from filelock import FileLock
 
 from opendirector.domain.projects import ProjectError, identifier
+from opendirector.domain.providers import bailian
 from opendirector.domain.providers.happywan import validate_connection as validate_happywan_connection
 from opendirector.domain.creation.models import STORAGE_KEYS, storage_ready
 from opendirector.domain.input_rules import input_rules, model_input_rules
@@ -215,6 +216,8 @@ class ModelConfigs:
         connection = connection_fields(kind, connection_type, protocol, auth_mode, proxy_mode)
         if connection['protocol'] == 'happywan_video':
             validate_happywan_connection({**fields, **connection})
+        if connection['protocol'] in {'bailian_image', 'bailian_audio'}:
+            bailian.validate_connection(kind, {**fields, **connection})
         with self.lock:
             models = self._read()
             existing = next((item for item in models if item["id"] == config_id), None)
@@ -340,6 +343,9 @@ class ModelConfigs:
         if connection['protocol'] == 'happywan_video':
             for field in fields:
                 validate_happywan_connection({**field, **connection})
+        if connection['protocol'] in {'bailian_image', 'bailian_audio'}:
+            for field in fields:
+                bailian.validate_connection(kind, {**field, **connection})
         if len({item['modelId'] for item in fields}) != len(fields):
             raise ProjectError('模型列表不能重复。')
         with self.lock:

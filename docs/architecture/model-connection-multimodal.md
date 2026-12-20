@@ -4,7 +4,7 @@
 
 同一 API Key 往往同时提供语言、图片、视频、语音模型，但当前配置流程是「按模态建服务」：语言、图片、视频、音频各填一次地址与密钥、各自发现模型、各自保存。本文设计「连接（connection）」为第一次类对象：一次填写地址与凭据，按模态分别确定协议、发现并分组模型，一次保存为多个 `model-configs`；同一地址的模态共享一个 `providerId`，已知供应商要求不同地址的模态自动另存为独立连接。本文描述设计，并在「Delivered scope」中记录当前已交付的范围。
 
-Status: implemented for the settings entry point; the first-run wizard and the business CLI still use the per-kind form (see “Delivered scope”).
+Status: implemented for the settings entry point and the first-run wizard's model step; the business CLI still uses the per-kind form (see “Delivered scope”).
 
 ## Delivered scope
 
@@ -15,28 +15,40 @@ Implemented in this repository:
   and `ModelConfigs.save_connection` (`packages/core/src/opendirector/infrastructure/model_configs.py`).
 - Per-kind saving now replaces only rows of that kind, so a connection can grow kind by kind without
   dropping its peers (`save_many` filters `previous` by kind).
-- `src/canvas/ModelConnectionForm.tsx`, opened from Settings' per-kind `Add service` form through
-  `Configure other modalities too`; there is no separate multi-modal entry, and the first-run
-  wizard keeps its single-kind form without that step. Each modality's protocol and address are
+- `src/canvas/ModelConnectionForm.tsx`, opened from Settings' per-kind `Add service` form and the
+  first-run wizard's model step (`multiModal`). Each modality's protocol and address are
   preselected by exact match against configurations already saved at the entered address, else by
   the matching provider preset for that address or its host; a modality with a single protocol
-  shows it as text instead of a one-item choice.
+  shows it as text instead of a one-item choice. For Alibaba Cloud Model Studio (Bailian), the
+  unified `bailian-beijing` preset spans agent, image, video and audio, using the native
+  `bailian_image` and `bailian_audio` protocols alongside `openai` and `happywan_video`. Its
+  form offers `Configure all modalities with one API key`, carrying the workspace or canonical
+  address and key into one save across all four kinds.
+- The Model Studio preset and its unified all-modality form select one random default model per
+  modality (`randomModelChoice()`). Multi-modal connection discovery also selects one random
+  returned model on a modality's first discovery, while later discoveries keep explicitly selected
+  ids and drop auto-selected ids that are no longer returned; models explicitly selected before
+  opening the form are preserved.
 - Enabling a modality or switching its protocol fetches that modality's models without pressing
   `Fetch models`. A quiet failure leaves the manual button as the recovery path.
-- Discovery and saving group modalities by their resolved address. The default selection is exactly
-  the models the latest successful discovery returned, whether or not the provider preset also
-  declares them. Models declared by the matching provider preset but not returned by that discovery
-  are still listed for convenience, marked `Unverified`, and never checked for the user. Saving a
-  pass that resolves to several addresses creates one connection (`providerId`) per address, sends
-  the entered key to each, and reports the merged receipt; retrying a failed modality reuses the
-  connection of its own address.
+- Discovery and saving group modalities by their resolved address. A successful first discovery
+  selects one random model from the ids the provider returned; models declared by the matching
+  provider preset but not returned by that discovery are still listed for convenience, marked
+  `Unverified`, and are not auto-selected. Later discoveries keep explicit selections while they
+  are returned or declared by the preset, and drop auto-selected ids the new result no longer
+  returns. Saving a pass that resolves to several addresses creates one connection (`providerId`)
+  per address, sends the entered key to each, and reports the merged receipt; retrying a failed
+  modality reuses the connection of its own address.
 - Reusing a saved connection from the settings list keeps the single-kind form and hides `Configure other modalities too`, so it does not create a second connection for the same address.
-- Tests: `tests/test_model_catalog.py` (discovery isolation), `tests/test_model_configs.py`
-  (one providerId across kinds, partial failure, retry reusing the connection, rejected input) and the
-  browser workflow `tests/browser/model_connection.mjs`.
+- Tests: `tests/python/providers/test_model_catalog.py` (discovery isolation), `tests/python/providers/test_model_configs.py`
+  (one providerId across kinds, partial failure, retry reusing the connection, rejected input),
+  `tests/python/providers/test_bailian.py` (native Bailian image/audio protocols and unified preset),
+  `tests/web/providers/providerPresets.test.ts` (preset protocols and default model selection), and the
+  browser workflows `tests/browser/model_connection.mjs` and
+  `tests/browser/providers/model_select_all.mjs`.
 
-Not delivered yet: first-run wizard entry, CLI/agent tool parity, and adding a missing kind to an
-existing connection through the multi-modal step.
+Not delivered yet: CLI/agent tool parity and adding a missing kind to an existing connection through
+the multi-modal step.
 
 ## Problem
 
@@ -120,11 +132,10 @@ Replay: the request carries no operation id. Replaying a save without `providerI
 
 ## UI flow
 
-1. Settings' per-kind `Add service` form remains the only entry. It covers address, provider, key
-   and the current modality's models, as before. The first-run wizard keeps the single-kind form
-   and does not offer the multi-modal step; after fetching models it offers a per-selected-row
-   `Current` / `当前` choice, saves the chosen model as the connected default, and continues
-   directly to harness setup.
+1. Settings' per-kind `Add service` form remains the entry, and the first-run wizard's model step
+   uses the same form and also offers the multi-modal step. After fetching models it offers a
+   per-selected-row `Current` / `当前` choice; saving the chosen model continues directly to
+   harness setup.
 2. `Configure other modalities too` carries the address, key, connection type and the current
    modality's protocol and model selection into the multi-modal step. Nothing has to be re-entered.
 3. Each enabled kind in that step shows a protocol. It is preselected from an exact match with
@@ -138,12 +149,12 @@ Replay: the request carries no operation id. Replaying a save without `providerI
 4. Enabling a kind, switching its protocol, or pressing `Fetch models` discovers models. The first
    two happen quietly in the background; `Fetch models` fetches all enabled kinds and reports
    failures in place. Each section shows its own models, selection count and error. A successful
-   discovery selects exactly the ids it returned, so the default reflects what the account can
-   actually list. Models declared by the matching provider preset but absent from that result are
-   merged into the list marked `Unverified` and stay unchecked; the user may select them
-   deliberately. Later discoveries keep explicitly selected ids and retain an auto-selected
-   id only when the new result still returns it; a dropped auto-selected preset stays listed,
-   unchecked, and marked `Unverified`.
+   first discovery selects one random id from the models it returned, so the default reflects what
+   the account can actually list. Models declared by the matching provider preset but absent from
+   that result are merged into the list marked `Unverified` and stay unchecked; the user may
+   select them deliberately. Later discoveries keep explicitly selected ids and retain an
+   auto-selected id only when the new result still returns it; a dropped auto-selected preset
+   stays listed, unchecked, and marked `Unverified`.
 5. Selecting models across sections enables one `Save connection` action; the footer reports
    `Will enable N models` (pluralized) for the current selection. Saving groups the selection by
    resolved address.

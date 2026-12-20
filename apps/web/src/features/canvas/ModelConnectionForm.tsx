@@ -12,7 +12,13 @@ import { useT } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/types";
 import { CanvasIcon } from "./CanvasIcon";
 import { PROTOCOL_OPTIONS, protocolLabel } from "./modelProtocols";
-import { PROVIDER_PRESETS, protocolServiceUrl, servicePreset } from "../providers/providerPresets";
+import {
+  PROVIDER_PRESETS,
+  presetProtocol,
+  protocolServiceUrl,
+  randomModelChoice,
+  servicePreset,
+} from "../providers/providerPresets";
 
 type Protocol = NonNullable<ModelConfig["protocol"]>;
 type KindState = {
@@ -78,6 +84,13 @@ const REJECT_REASONS: Record<string, MessageKey> = {
   higgsfield_parameters: "models.connection.rejectReason.invalidInput",
   higgsfield_output: "models.connection.rejectReason.invalidInput",
   minimax_speech_model: "models.connection.rejectReason.invalidInput",
+  bailian_connection: "models.connection.rejectReason.bailianConnection",
+  bailian_model: "models.connection.rejectReason.bailianModel",
+  bailian_image_prompt: "models.connection.rejectReason.bailianImagePrompt",
+  bailian_image_reference: "models.connection.rejectReason.bailianImageReference",
+  bailian_speech_text: "models.connection.rejectReason.bailianSpeechText",
+  bailian_speech_voice: "models.connection.rejectReason.bailianSpeechVoice",
+  bailian_speech_reference: "models.connection.rejectReason.bailianSpeechReference",
   model_storage_invalid: "models.connection.rejectReason.invalidInput",
   model_storage_incomplete: "models.connection.rejectReason.invalidInput",
   not_found: "models.connection.rejectReason.notFound",
@@ -134,7 +147,7 @@ function presetModels(kind: ConnectionKind, state: KindState): readonly string[]
     PROVIDER_PRESETS.find(
       (preset) =>
         preset.kinds.includes(kind) &&
-        preset.protocol === state.protocol &&
+        presetProtocol(preset, kind) === state.protocol &&
         preset.url.replace(/\/+$/, "") === normalized,
     )?.modelsByKind?.[kind] ?? []
   );
@@ -390,8 +403,11 @@ export function ModelConnectionForm({
           const keptAuto = result.error
             ? []
             : state.autoSelected.filter((id) => discovered.includes(id));
-          const initialAuto =
-            !result.error && !state.selectionInitialized ? discovered : [];
+          const initialAuto = (() => {
+            if (result.error || state.selectionInitialized) return [];
+            const picked = randomModelChoice(discovered);
+            return picked ? [picked] : [];
+          })();
           const autoSelected = [...new Set([...keptAuto, ...initialAuto])];
           const selected = [...new Set([...explicit, ...autoSelected])];
           next[result.kind] = {
@@ -405,7 +421,7 @@ export function ModelConnectionForm({
             selectionInitialized: result.error
               ? state.selectionInitialized
               : state.selectionInitialized || discovered.length > 0,
-          };
+                };
         }
         return next;
       });

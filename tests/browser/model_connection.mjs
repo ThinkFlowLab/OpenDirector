@@ -115,6 +115,12 @@ try {
       "going back keeps the address entered for the service");
     await service.getByRole("button", { name: "Cancel", exact: true }).click();
   }
+  const credentialForm = await openConnectionForm(connectionUrl, { key: "fixture-secret", multi: false });
+  assert.equal(await credentialForm.getByLabel("API Key", { exact: true }).inputValue(), "fixture-secret");
+  await credentialForm.getByLabel("Service URL (Base URL)").fill(`${connectionUrl}/moved`);
+  assert.equal(await credentialForm.getByLabel("API Key", { exact: true }).inputValue(), "",
+    "editing a non-Model-Studio service URL clears the API key");
+  await credentialForm.getByRole("button", { name: "Cancel", exact: true }).click();
   const form = await openConnectionForm(connectionUrl);
   assert.equal(
     await form.getByRole("region", { name: "Chat agent" })
@@ -132,6 +138,7 @@ try {
     "OpenAI-compatible API (including gpt-image and vLLM-Omni Z-Image-Turbo)",
     "OpenRouter image API",
     "Volcengine Ark / Agent Plan",
+    "Alibaba Cloud Model Studio image generation API",
     "vLLM-Omni segmentation API (SAM 3)",
     "Local image (ComfyUI)",
   ]);
@@ -144,6 +151,7 @@ try {
   assert.deepEqual(await protocolLabels("Audio generation"), [
     "OpenAI-compatible speech synthesis (including vLLM-Omni TTS)",
     "Volcengine Speech / Agent Plan",
+    "Alibaba Cloud Model Studio speech synthesis API",
     "vLLM-Omni music generation (MiniMax Music 3, YuE2)",
     "vLLM-Omni transcription API (SheetSage2)",
     "vLLM-Omni speech recognition API",
@@ -159,6 +167,23 @@ try {
     "enabling a modality or switching its protocol fetches models without pressing Fetch");
   assert.equal(await form.getByRole("checkbox", { name: imageModel, exact: true }).count(), 1);
   assert.equal(await form.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).count(), 1);
+  const autoChat = [];
+  for (const name of chatModels) {
+    if (await form.getByRole("checkbox", { name, exact: true }).isChecked()) autoChat.push(name);
+  }
+  assert.equal(autoChat.length, 1, "discovery selects one random chat model");
+  await form.getByRole("checkbox", { name: autoChat[0], exact: true }).uncheck();
+  const refetched = page.waitForResponse((response) =>
+    response.url().endsWith("/api/model-configs/discover-many")
+    && response.request().method() === "POST");
+  await form.getByRole("button", { name: "Fetch models", exact: true }).click();
+  await refetched;
+  await page.waitForFunction(() => [...document.querySelectorAll("button")]
+    .some((button) => button.textContent?.trim() === "Fetch models" && !button.disabled));
+  for (const name of chatModels) {
+    assert.equal(await form.getByRole("checkbox", { name, exact: true }).isChecked(), false,
+      "an explicit deselection survives fetching models again");
+  }
 
   await form.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
   await form.getByRole("checkbox", { name: chatModels[1], exact: true }).check();
@@ -642,6 +667,7 @@ try {
     .selectOption({ label: "Zhipu BigModel video API (CogVideoX-3)" });
   await modalIdentityForm.getByRole("button", { name: "Fetch models", exact: true }).click();
   await modalIdentityForm.getByRole("checkbox", { name: chatModels[0], exact: true }).waitFor();
+  await modalIdentityForm.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
   await uncheckModels(modalIdentityForm, [chatModels[1]]);
   await modalIdentityForm.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).waitFor();
   await modalIdentityForm.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).check();
@@ -741,6 +767,7 @@ try {
     .selectOption({ label: "Zhipu BigModel video API (CogVideoX-3)" });
   await modalClearForm.getByRole("button", { name: "Fetch models", exact: true }).click();
   await modalClearForm.getByRole("checkbox", { name: chatModels[0], exact: true }).waitFor();
+  await modalClearForm.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
   await uncheckModels(modalClearForm, [chatModels[1]]);
   await modalClearForm.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).waitFor();
   await modalClearForm.getByRole("checkbox", { name: rejectedVideoModel, exact: true }).check();
@@ -781,6 +808,7 @@ try {
   });
   await editedService.getByRole("button", { name: "Fetch models", exact: true }).click();
   await editedService.getByRole("checkbox", { name: chatModels[0], exact: true }).waitFor();
+  await editedService.getByRole("checkbox", { name: chatModels[0], exact: true }).check();
   await uncheckModels(editedService, [chatModels[1]]);
   await page.unroute(editedDiscover);
   await editedService
@@ -908,15 +936,21 @@ try {
       `${name} is marked as not returned by this discovery`,
     );
   }
-  for (const id of [...chatModels, imageModel, rejectedSpeechModel]) {
-    const discovered = presetMergeForm.getByRole("checkbox", { name: id, exact: true });
-    assert.ok(await discovered.count(), `${id} from discovery stays listed`);
-    assert.ok(await discovered.isChecked(), `${id} returned by this discovery is selected by default`);
-    assert.doesNotMatch(
-      await presetMergeForm.locator(`.cw-connection-model-row[data-model-id="${id}"]`).innerText(),
-      /Unverified/,
-      `${id} returned by this discovery is not marked unverified`,
-    );
+  for (const ids of [chatModels, [imageModel], [rejectedSpeechModel]]) {
+    const selected = [];
+    for (const id of ids) {
+      const discovered = presetMergeForm.getByRole("checkbox", { name: id, exact: true });
+      assert.ok(await discovered.count(), `${id} from discovery stays listed`);
+      if (await discovered.isChecked()) selected.push(id);
+      assert.doesNotMatch(
+        await presetMergeForm.locator(`.cw-connection-model-row[data-model-id="${id}"]`).innerText(),
+        /Unverified/,
+        `${id} returned by this discovery is not marked unverified`,
+      );
+    }
+    assert.equal(selected.length, 1,
+      `each modality selects one random discovered model by default: ${selected.join(", ")}`);
+    assert.ok(ids.includes(selected[0]));
   }
   await backToServiceList(minimaxUrl);
 
@@ -1339,6 +1373,8 @@ try {
     }),
   });
   assert.ok(wizardCreate.ok, await wizardCreate.text());
+  const wizardBefore = new Set((await (await fetch(base + "/api/model-configs", { headers })).json())
+    .map((item) => item.id));
   const firstRun = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 1000 } });
   try {
     const wizard = firstRun.locator("dialog");
@@ -1347,11 +1383,118 @@ try {
     await wizard.getByRole("button", { name: "Set up a language model", exact: true }).click();
     await wizard.getByRole("button", { name: "Add a language model", exact: true }).click();
     await wizard.getByRole("button", { name: "Save and continue", exact: true }).waitFor();
-    assert.equal(
-      await wizard.getByRole("button", { name: "Configure other modalities too", exact: true }).count(),
-      0,
-      "the first-run wizard keeps its single-kind form",
+    await wizard.getByRole("combobox", { name: "Provider", exact: true }).click();
+    await wizard.getByRole("option", { name: "Alibaba Cloud Model Studio (Beijing)", exact: true }).click();
+    await wizard.getByLabel("API Key", { exact: true }).fill("fixture-bailian");
+    await wizard.getByRole("button", { name: "Configure all modalities with one API key", exact: true }).click();
+    const bailianMulti = wizard.getByRole("form", { name: "Add a connection" });
+    await bailianMulti.waitFor();
+    const bailianKinds = {
+      agent: ["qwen-max", "qwen-plus"],
+      image: ["qwen-image-3.0"],
+      video: ["happywan"],
+      audio: ["qwen3-tts-flash"],
+    };
+    await firstRun.route("**/api/model-configs/discover-many", async (route) => {
+      const { kinds: requested } = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          results: requested.map(({ kind, protocol }) => ({
+            kind, protocol, error: null, models: bailianKinds[kind] ?? [],
+          })),
+        },
+      });
+    });
+    let rejectBailianImage = true;
+    await firstRun.route("**/api/model-configs/connections", async (route) => {
+      const request = route.request();
+      if (request.method() !== "POST" || !rejectBailianImage) {
+        await route.continue();
+        return;
+      }
+      const body = request.postDataJSON();
+      if (!body.entries?.some((entry) => entry.kind === "image")) {
+        await route.continue();
+        return;
+      }
+      rejectBailianImage = false;
+      const postData = {
+        ...body,
+        entries: body.entries.map((entry) =>
+          entry.kind === "image" ? { ...entry, modelIds: ["qwen-max"] } : entry),
+      };
+      const response = await route.fetch({ postData: JSON.stringify(postData) });
+      await route.fulfill({ response });
+    });
+    const kinds = [
+      ["Chat agent", "openai", ["qwen3.8-max"]],
+      ["Image generation", "bailian_image", ["qwen-image-3.0-pro", "qwen-image-3.0", "qwen-image-2.1-pro", "qwen-image-2.1-turbo"]],
+      ["Video generation", "happywan_video", ["happywan", "happywan-prime"]],
+      ["Audio generation", "bailian_audio", ["qwen3-tts-flash"]],
+    ];
+    for (const [label, protocol, models] of kinds) {
+      const region = bailianMulti.getByRole("region", { name: label });
+      assert.equal(await region.getByRole("checkbox", { name: label, exact: true }).isChecked(), true,
+        `${label} is enabled by the unified Bailian setup`);
+      if (protocol !== "openai")
+        assert.equal(
+          await region.getByRole("combobox", { name: "Protocol" }).inputValue(),
+          protocol,
+          `${label} keeps its Bailian protocol`,
+        );
+      const selected = [];
+      for (const model of models) {
+        const box = region.getByRole("checkbox", { name: model, exact: true });
+        assert.ok(await box.isVisible(), `${model} is offered by the Bailian preset`);
+        if (await box.isChecked()) selected.push(model);
+      }
+      assert.equal(selected.length, 1, `${label} selects one random preset model by default`);
+    }
+    const agentRegion = bailianMulti.getByRole("region", { name: "Chat agent" });
+    assert.equal(await agentRegion.getByRole("checkbox", { name: "qwen3.8-max", exact: true }).isChecked(), true,
+      "the first-form selection is carried into the multi-modal form");
+    const bailianFetch = firstRun.waitForResponse((response) =>
+      response.url().endsWith("/api/model-configs/discover-many")
+      && response.request().method() === "POST");
+    await bailianMulti.getByRole("button", { name: "Fetch models", exact: true }).click();
+    await bailianFetch;
+    await agentRegion.getByRole("checkbox", { name: "qwen-max", exact: true }).waitFor();
+    assert.equal(await agentRegion.getByRole("checkbox", { name: "qwen3.8-max", exact: true }).isChecked(), true,
+      "a carried explicit selection survives multi-modal discovery");
+    assert.equal(await agentRegion.getByRole("checkbox", { name: "qwen-max", exact: true }).isChecked(), false);
+    await bailianMulti.getByRole("checkbox", { name: "Automatically check service capabilities" }).uncheck();
+    const firstBailianSave = firstRun.waitForResponse((response) =>
+      response.url().endsWith("/api/model-configs/connections")
+      && response.request().method() === "POST");
+    await bailianMulti.getByRole("button", { name: "Save connection", exact: true }).click();
+    const firstBailianResponse = await firstBailianSave;
+    assert.ok(firstBailianResponse.ok(), await firstBailianResponse.text());
+    assert.deepEqual((await firstBailianResponse.json()).rejected.map((item) => item.code), ["bailian_model"]);
+    await bailianMulti.getByText("Saved 3 modalities", { exact: true }).waitFor();
+    await bailianMulti.getByText(
+      "Image generation was not saved: the Model Studio model does not support this modality. Fix it and retry just that modality.",
+      { exact: true },
+    ).waitFor();
+    const bailianRetry = firstRun.waitForRequest((request) =>
+      request.method() === "POST" && request.url().endsWith("/api/model-configs/connections"));
+    await bailianMulti.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+    const bailianRetryBody = (await bailianRetry).postDataJSON();
+    assert.deepEqual(bailianRetryBody.entries.map((entry) => entry.kind), ["image"],
+      "retrying saves only the rejected Bailian modality");
+    await bailianMulti.waitFor({ state: "hidden" });
+    const bailianModels = kinds.flatMap(([, , models]) => models);
+    const wizardRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+      .filter((item) => !wizardBefore.has(item.id) && bailianModels.includes(item.modelId));
+    assert.deepEqual(wizardRows.map((item) => item.kind).sort(),
+      ["agent", "audio", "image", "video"],
+      "the first-run wizard configures all four modalities with one Bailian API key");
+    assert.equal(new Set(wizardRows.map((item) => item.providerId)).size, 1,
+      "one saved modality group shares one provider connection");
+    assert.deepEqual(
+      Object.fromEntries(wizardRows.map((item) => [item.kind, item.protocol])),
+      { agent: "openai", image: "bailian_image", video: "happywan_video", audio: "bailian_audio" },
     );
+    createdIds.push(...wizardRows.map((item) => item.id));
   } finally {
     await firstRun.close();
   }
