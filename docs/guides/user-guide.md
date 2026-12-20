@@ -320,6 +320,39 @@ Editable JSON describes the timeline within the same project and does not embed 
 
 Keep the page and editor open while rendering. Closing the editor or canceling stops the current render. MP4 rendering requires the browser; the assistant cannot render a final video after the browser is closed.
 
+### Direct the stage: the Director View, cameras and presets
+
+**Import stage JSON** accepts V2 files. If the file version is unsupported, the current stage stays unchanged. **Export stage JSON** writes a V2 file.
+
+The main viewport of the Director Stage is your own view of the stage as the director. Dragging the view changes only the angle you look from: it changes no camera and adds nothing to undo. **Reset view** returns to where the stage opened.
+
+Choose **Cameras → Camera from current view** to capture the director's position, look-at point and vertical field of view as a new camera. This works on an empty stage. The new camera uses the stage aspect ratio. Use **Viewfinder** to check the framing for stills and MP4 output.
+
+To build a custom path, switch to **Dynamic**, select the camera, and expand **Record camera path** in its properties. Move the playhead and adjust the director view. Choose **Position** to move around a fixed target, **Viewpoint** to pan from a fixed position, or **Position and target** to key both. Recording and drawing start at the chosen time. Neither adds a key at zero unless you start there. Repeat at other times. Each button leaves the other tracks as they are, including existing animation. Edit the resulting points and timing curves on the timeline. Convert any preset that controls the same channel at that time to keyframes first.
+
+Open **Record camera path → Draw path** to edit the top view. Set the time range first. Click to add points, draw continuously or drag a point. Switch between position and target to draw both paths independently. **Apply path** affects only edited tracks in the selected interval. Dragging existing points preserves their timing. Adding or removing points spaces the remaining points evenly in time. Use the timeline to adjust timing and the inspector to adjust height.
+
+Select an object in the scene tree to **Hide**, **Show** or **Lock** it, or adjust **Opacity**. Hidden objects remain in the project. You can undo an unsaved lock with **Unlock**. For a saved lock, **Unlock and apply edits** saves the draft and closes the editor. Reopen the stage before making changes to the unlocked object.
+
+In **Objects** or **Characters**, import an OBJ or FBX mesh as a static model. Apply edits to store the converted GLB in your project. Package textures with the FBX or use self-contained GLTF. OBJ sidecar materials and FBX animation clips are not imported. OBJ coordinates are in metres. FBX scale follows the file units.
+
+If an earlier project contains motion clips attached to a shape, select it and choose **Remove unsupported motion clips** before applying edits. The original data is retained until you save. If a visible model or background image is unavailable, you can still save the draft. Wait for the asset to load or restore it before taking a still or exporting video.
+
+Every camera is a rig in the scene with two ends: its body and its viewpoint. Click either end to select it, in the viewport or in the object tree, and drag it with the move tool. Dragging the viewpoint changes where that camera looks. A selected camera can be moved, but not rotated or scaled.
+
+To add a camera, click a preset on the **Cameras** tab, then click a character or an object in the viewport. The new camera is placed beside it with the preset's framing, is selected, and the preview shows it. Press `Esc` to cancel. Clicking empty space places nothing. The presets are unavailable until the stage has a character or an object.
+
+To see what a camera sees, use the drop-down on the camera-preview frame: it chooses one camera. Drag the frame by its handle and collapse it with its switch. The viewfinder shows the same choice full size. Selecting a camera in the object tree does not change what the camera preview shows.
+
+The camera-preview frame takes the shape of the camera's own aspect ratio.
+
+
+### Animate frame roll
+
+In **Cameras**, choose the destination camera and **Roll**. Review composition, enter an angle from −180° to 180°, then set timing and preview before applying. Positive roll matches the static camera tilt: with a horizontal view, 30° dynamic roll plus 15° static roll produces 45° inclination. Roll starts from the camera's sampled roll and adds the angle at a constant rate; the camera keeps that angle after the interval. Every camera has a **Roll** field in the inspector, so a bank can also be keyed directly without a movement.
+
+Only the roll channel belongs to a roll movement. Position, target and lens remain editable and animated independently; an old recipe composition never replaces those later edits unless you explicitly edit its starting composition. A movement must open on the roll the camera already has, and a zero-length or vertical sightline rejects. Preview, camera helpers, playback and browser MP4 rendering share the sampled roll. Applied moves can be reopened, changed and undone. The assistant uses the same preset catalog and `director.cameraMove.put` command with a signed `angle`.
+
 ## Save, back up, and download
 
 - Use a node's download control to save its asset.
@@ -347,3 +380,5 @@ Saving projects locally does not imply offline inference. Generation prompts and
 ### Output a timeline from the canvas
 
 Select an unlocked timeline node and use **Output video** in its toolbar. **⌘Enter** on macOS or **Ctrl+Enter** on Windows/Linux performs the same action when focus is outside a text field or dialog. The saved timeline supplies the output size, frame rate, clips and audio. A pending video node appears below the timeline immediately, with rendering progress and a cancel control. Successful publication replaces that preview with the playable MP4 under the same node identity, connected to its timeline by an output-source line. Repeated output adds a version to that video node; use its version picker to preview or restore earlier outputs. The editable timeline remains available. Failed output can be retried from the pending node. Keep the page open while rendering. Cancel stops rendering; retrying a failed publication reuses the rendered video and operation identity.
+
+The preset camera movement guide opens in the current director view, preserving scene framing and display resolution. View adjustments inside the guide do not edit saved cameras; cancelling returns to the original view.

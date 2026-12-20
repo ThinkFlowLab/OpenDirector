@@ -106,7 +106,9 @@ test('Packaged migration detects the legacy catalog and publishes only after con
   delete env.OPENDIRECTOR_DESKTOP_DATA;
   let host;
   try {
+    const projectId = randomUUID();
     const legacy = spawnSync(python, ['-I', '-B', '-c', [
+      'import sys',
       'from uuid import uuid4',
       'from opendirector.domain.creation.commands import parse_command',
       'from opendirector.infrastructure.creation_projects import CreationProjects',
@@ -115,19 +117,20 @@ test('Packaged migration detects the legacy catalog and publishes only after con
       'from opendirector.wiring import configure_runtime',
       'configure_runtime()',
       'old = CreationProjects(LocalProjects(legacy_workspace()))',
-      "command = parse_command(dict(type='project.create', projectId=uuid4(), commandId=uuid4(), payload={'name': 'Upgrade fixture'}))",
+      "command = parse_command(dict(type='project.create', projectId=sys.argv[1], commandId=uuid4(), payload={'name': 'Upgrade fixture'}))",
       "assert old.execute(command).status == 'applied'",
-      'print(old.root / "Upgrade fixture" / "project.json")',
-    ].join('\n')], { env, encoding: 'utf8' });
+      'print(old.root)',
+    ].join('\n'), projectId], { env, encoding: 'utf8' });
     assert.equal(legacy.status, 0, legacy.stderr);
-    const original = await readFile(legacy.stdout.trim());
+    const source = join(legacy.stdout.trim(), projectId, 'project.json');
+    const original = await readFile(source);
     host = new Host({ python, directory, env, log, port: 0, onExit: () => {} });
     const ready = await host.ready;
     assert.equal(ready.workspace, join(home, '.opendirector'));
     const preview = await host.migration();
     assert.equal(preview.total, 1, JSON.stringify(preview));
     assert.equal(preview.blocker, null, JSON.stringify(preview));
-    const destination = join(ready.workspace, 'projects', 'Upgrade fixture', 'project.json');
+    const destination = join(ready.workspace, 'projects', projectId, 'project.json');
     await assert.rejects(readFile(destination), { code: 'ENOENT' });
 
     assert.equal((await host.migration('/start', {})).phase, 'running');
@@ -140,7 +143,7 @@ test('Packaged migration detects the legacy catalog and publishes only after con
     assert.equal(result.phase, 'finished', JSON.stringify(result));
     assert.equal(result.results[0].status, 'copied', JSON.stringify(result));
     assert.deepEqual(await readFile(destination), original);
-    assert.deepEqual(await readFile(legacy.stdout.trim()), original);
+    assert.deepEqual(await readFile(source), original);
     assert.equal((await host.migration()).total, 0);
   } finally {
     await host?.stop();

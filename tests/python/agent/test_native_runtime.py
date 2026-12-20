@@ -452,11 +452,10 @@ def test_opencode_resume_rejects_unexpected_or_changing_session_ids(tmp_path, mo
 
 
 def isolated_worker_launch(
-    tmp_path: Path, node_id: str, extra_env: dict[str, str] | None = None
+    state: Path, node_id: str, extra_env: dict[str, str] | None = None
 ) -> tuple[list[str], dict[str, str]]:
     env = {**os.environ, **(extra_env or {}), 'OPENDIRECTOR_REAL_CLI_WORKER': '1'}
     args = [sys.executable, '-m', 'pytest', node_id, '-s', '-q']
-    state = tmp_path / 'worker-state'
     paths = {
         'TMPDIR': 'tmp',
         'TMP': 'tmp',
@@ -480,14 +479,14 @@ def isolated_worker_launch(
 
 
 @pytest.fixture
-def real_opencode_worker(tmp_path, monkeypatch, request):
+def real_opencode_worker(tmp_path, tmp_path_factory, monkeypatch, request):
     """Bound real CLI cases in isolated workers and clean up owned processes."""
     if os.environ.get('OPENDIRECTOR_REAL_CLI') != '1':
         pytest.skip('Set OPENDIRECTOR_REAL_CLI=1 to run the bundled CLI integration')
     assert native.executable('default') is not None, 'Bundled OpenCode is not installed'
     timeout = 105 if 'windows_unicode_pipeline' in request.node.name else 60
     if os.environ.get('OPENDIRECTOR_REAL_CLI_WORKER') != '1':
-        args, env = isolated_worker_launch(tmp_path, request.node.nodeid)
+        args, env = isolated_worker_launch(tmp_path_factory.mktemp('cli'), request.node.nodeid)
         result = subprocess.run(args, env=env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=timeout + 30)
         assert result.returncode == 0, result.stdout
@@ -903,7 +902,7 @@ def test_real_opencode_watchdog_cleans_up_stalled_cli(tmp_path):
         pytest.skip('Bundled OpenCode is not installed')
     marker = tmp_path / 'pid'
     case = f'{__file__}::test_real_opencode_native_skill_and_gateway_write[False-default]'
-    args, env = isolated_worker_launch(tmp_path, case, {'OPENDIRECTOR_TEST_CLI_STALL': str(marker)})
+    args, env = isolated_worker_launch(tmp_path / 'worker-state', case, {'OPENDIRECTOR_TEST_CLI_STALL': str(marker)})
     result = subprocess.run(args, env=env,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=25)
     assert result.returncode != 0

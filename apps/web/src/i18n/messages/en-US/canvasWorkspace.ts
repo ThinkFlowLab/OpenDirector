@@ -433,9 +433,7 @@ export const canvasWorkspace = {
   "canvas.workspace.error.configHistoryMissing":
     "No configuration history was found for the original task.",
 
-  "canvas.workspace.director.opening": "Opening Director Stage",
-  "canvas.workspace.director.subtitle": "Loading the local 3D editor",
-  "canvas.workspace.director.loading": "Loading…",
+  "canvas.workspace.director.loading": "Loading Director Stage...",
 
   "canvas.workspace.preview.fileHint":
     "This file can be viewed after downloading it with the button in the top right.",

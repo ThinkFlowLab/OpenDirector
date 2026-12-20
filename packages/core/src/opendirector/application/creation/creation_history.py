@@ -6,6 +6,7 @@ from pydantic import Field
 
 from opendirector.application.creation.creation_canvas import CreationCanvas, current_asset, resolve_reference, visible_item_ids, validate_frame_reference_limit
 from opendirector.domain.creation.base import Contract, digest
+from opendirector.domain.creation.commands import DIRECTOR_WRITE_COMMANDS
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.projects import ProjectError
@@ -16,7 +17,7 @@ EDITABLE = {'canvasItems', 'generationSpecs', 'references', 'editorDocuments'}
 ABSENT = object()
 UNDOABLE = {'canvas.createGeneration', 'timeline.create', 'creation.batch', 'canvas.show', 'canvas.hide', 'canvas.move', 'canvas.update', 'canvas.layoutRuns', 'canvas.layoutPipelines', 'canvas.configure',
     'canvas.materialize', 'canvas.applyEdit', 'timeline.publishRender', 'canvas.publishMedia', 'canvas.applyVersion', 'canvas.exportVersion', 'canvas.attachEditor', 'canvas.detachEditor', 'generationSpec.update', 'generationSpec.restore',
-    'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'result.select', 'editor.save', 'generationSpec.setPrompt'}
+    'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'result.select', 'editor.save', *DIRECTOR_WRITE_COMMANDS, 'generationSpec.setPrompt'}
 
 
 class Preview(Contract):
@@ -280,6 +281,11 @@ class CreationHistory:
             owner = binding.get('objectRef') if binding['role'] == 'editor' else None
             if (owner and owner['id'] in changed) or any(editor['id'] in changed for editor in item.get('editors', [])):
                 CreationCanvas._editable(current, item['id'])
+        previous_docs = {str(doc.id): doc.model_dump(mode='json') for doc in before.editorDocuments}
+        for document in data['editorDocuments']:
+            old = previous_docs.get(document['id'])
+            if old and old.get('kind') == 'director' and old != document:
+                CreationCanvas._validate_director_locks(old, document)
 
     def version_counts(self, project_id):
         snapshot, facts, _ = self.projects.snapshot_with_history_facts(project_id)

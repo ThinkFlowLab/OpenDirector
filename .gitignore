@@ -2,6 +2,8 @@ node_modules
 dist/
 .DS_Store
 
+/artifacts/
+
 # Locally installed toolchain (Node.js, Python, ffmpeg) - installed by
 # scripts/setup-windows.ps1, never committed.
 .toolchain/

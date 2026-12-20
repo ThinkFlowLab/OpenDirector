@@ -105,7 +105,8 @@ export async function smokeWindow({ window, host, getLocale }) {
   }
   const searchButton = await waitFor(() => window.webContents.executeJavaScript(`(() => {
     const button = document.querySelector('.od-sidebar-search-toggle');
-    if (!button) return null;
+    const sidebar = button?.closest('.od-project-sidebar');
+    if (!sidebar || sidebar.getAnimations().some(animation => animation.playState === 'running')) return null;
     const { x, y, width, height } = button.getBoundingClientRect();
     const point = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
     return button.contains(document.elementFromPoint(point.x, point.y)) ? point : null;
@@ -472,11 +473,14 @@ async function smokeLargeVideo(window, host, projectId, fixture, firstLaunch) {
 
 async function completeWelcome(window) {
   const { webContents } = window;
+  const locale = await webContents.executeJavaScript('document.documentElement.lang');
+  const continueLabel = { 'en-US': 'Continue', 'zh-CN': '继续' }[locale];
+  if (!continueLabel) throw new Error('Unsupported Welcome locale: ' + locale);
   for (const [selector, label, error] of [
     ['.cw-welcome-intro .cw-welcome-primary', null, 'Welcome did not offer Get started'],
     ['.cw-welcome-connection-options > button:first-child', null, 'Welcome did not offer a language model'],
     ['.cw-welcome-options > button', 'desktop-smoke-agent', 'Saved language model was not available in Welcome'],
-    ['.cw-welcome-actions > .cw-welcome-primary', 'Continue', 'Welcome did not offer Continue after connecting the built-in agent'],
+    ['.cw-welcome-actions > .cw-welcome-primary', continueLabel, 'Welcome did not offer Continue after connecting the built-in agent'],
     ['.cw-welcome-mode-canvas', null, 'Welcome did not offer Canvas mode after connecting the built-in agent'],
   ]) {
     await waitFor(() => webContents.executeJavaScript(`(() => {
@@ -637,9 +641,13 @@ async function smokeTraceWindows(window, projectId) {
       await evaluate(`window.open('/?${query}', '_blank', 'noopener,noreferrer'); undefined`);
       const child = await waitFor(() => BrowserWindow.getAllWindows().find(item =>
         item.getParentWindow() === window && item.webContents.getURL().includes(turn)), 'Desktop trace did not open in its own window');
+      if (live) {
+        child.show();
+        await waitFor(() => child.webContents.executeJavaScript('!document.hidden'), 'Live trace stayed hidden');
+      }
       const contains = text => child.webContents.executeJavaScript(
         `document.querySelector('.cw-trace-page')?.innerText.includes(${JSON.stringify(text)})`);
-      await waitFor(() => contains(first), 'Trace window did not read the stored trace');
+      await waitFor(() => contains(first), live ? 'Live trace did not load' : 'Historical trace did not load');
       appendFileSync(file, event('Trace file updated'));
       if (live) await waitFor(() => contains('Trace file updated'), 'Live trace did not refresh');
       else if (await contains('Trace file updated')) throw new Error('Historical trace unexpectedly refreshed');
