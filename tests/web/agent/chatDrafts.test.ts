@@ -193,6 +193,31 @@ for (const [status, code] of [[409, "revision_conflict"], [409, "operation_rejec
   });
 }
 
+test("question drafts and conversation switches preserve ordinary chat draft fields", async (t) => {
+  const bodies: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return new Response("{}", { headers: { "Content-Type": "application/json" } });
+  });
+  const first = conversation({ draft: "Ordinary chat", draftContent: [{ type: "text", text: "Ordinary chat" }] });
+  const second = conversation({ conversationId: "conversation-2", draft: "Another conversation" });
+  const projected = draftOf(first);
+  rememberChat("draft-switch", first);
+  const firstSave = flushChatDraft("draft-switch");
+  writeQuestionDraft("draft-switch", "conversation-1", "request-1", {
+    duration: applyCustomAnswerText(undefined, "12 seconds"),
+    aspect: applyCustomAnswerText(undefined, "Portrait"),
+  });
+  rememberChat("draft-switch", second);
+  const secondSave = flushChatDraft("draft-switch");
+  rememberChat("draft-switch", first);
+  await Promise.all([firstSave, secondSave, flushChatDraft("draft-switch")]);
+  assert.deepEqual(draftOf(first), projected);
+  assert.deepEqual(bodies, [projected, draftOf(second), projected]);
+  assert.equal(readQuestionDraft("draft-switch", "conversation-1", "request-1").duration.customText, "12 seconds");
+  clearQuestionDraft("draft-switch", "conversation-1", "request-1");
+});
+
 test("settleChatDraft ignores transcript-only streaming updates", async (t) => {
   const drafts: string[] = [];
   t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
@@ -221,29 +246,4 @@ test("settleChatDraft flushes a draft changed while a save is pending", async (t
   rememberChat("changing-settle", conversation({ draft: "old" }));
   await settleChatDraft("changing-settle");
   assert.deepEqual(drafts, ["old", "new"]);
-});
-
-test("question drafts and conversation switches preserve ordinary chat draft fields", async (t) => {
-  const bodies: unknown[] = [];
-  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
-    bodies.push(JSON.parse(String(init?.body)));
-    return new Response("{}", { headers: { "Content-Type": "application/json" } });
-  });
-  const first = conversation({ draft: "Ordinary chat", draftContent: [{ type: "text", text: "Ordinary chat" }] });
-  const second = conversation({ conversationId: "conversation-2", draft: "Another conversation" });
-  const projected = draftOf(first);
-  rememberChat("draft-switch", first);
-  const firstSave = flushChatDraft("draft-switch");
-  writeQuestionDraft("draft-switch", "conversation-1", "request-1", {
-    duration: applyCustomAnswerText(undefined, "12 seconds"),
-    aspect: applyCustomAnswerText(undefined, "Portrait"),
-  });
-  rememberChat("draft-switch", second);
-  const secondSave = flushChatDraft("draft-switch");
-  rememberChat("draft-switch", first);
-  await Promise.all([firstSave, secondSave, flushChatDraft("draft-switch")]);
-  assert.deepEqual(draftOf(first), projected);
-  assert.deepEqual(bodies, [projected, draftOf(second), projected]);
-  assert.equal(readQuestionDraft("draft-switch", "conversation-1", "request-1").duration.customText, "12 seconds");
-  clearQuestionDraft("draft-switch", "conversation-1", "request-1");
 });
