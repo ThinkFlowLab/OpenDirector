@@ -192,6 +192,11 @@ const labels = {
     running: "A turn is still running. Wait for it to finish before downloading original traces.",
     runningError: /Turn 2 is still running/, partial: /The archive was saved without 1 source\(s\) that did not fit the remaining archive budget.*turn 1 model \(65 MiB\)/, read403: /turn 2, source codex \(HTTP 403\)/,
     empty: "This conversation has no executed turns.", title: "Conversation trace" },
+  "ar-EG": { exportButton: "تنزيل التتبّع الأصلي (.zip)",
+    failed: "تعذّر تنزيل التتبّعات الأصلية. لم يُحفظ أي أرشيف جزئي.",
+    running: "ما يزال هناك دور قيد التشغيل. انتظر اكتماله قبل تنزيل التتبّعات الأصلية.",
+    runningError: /الدور.*2.*ما يزال قيد التشغيل/, partial: /حُفظ الأرشيف دون.*1.*من المصادر التي لم تتسع لها ميزانية الأرشيف المتبقية.*الدور.*1.*model.*65 MiB/, read403: /الدور.*2.*المصدر.*codex.*HTTP.*403/,
+    empty: "لا تحتوي هذه المحادثة على أدوار منفَّذة.", title: "تتبّع المحادثة" },
 };
 
 const browser = await launchBrowser();
@@ -278,7 +283,7 @@ try {
     assert.deepEqual(writes, [], "export must not write or call providers");
   }
 
-  for (const locale of ["zh-CN", "en-US"]) {
+  for (const locale of ["zh-CN", "en-US", "ar-EG"]) {
     const text = labels[locale];
     const { context, page, seen } = await openContext(locale);
     try {
@@ -356,7 +361,7 @@ try {
       }
     });
   }
-  for (const locale of ["zh-CN", "en-US"]) {
+  for (const locale of ["zh-CN", "en-US", "ar-EG"]) {
     const text = labels[locale];
     const { context, page, seen } = await openContext(locale);
     try {
@@ -375,7 +380,7 @@ try {
       state.streaming = false;
       await page.goto(tracePage(`conversation=${conversationId}&turn=${turns[0].id}`));
       await button.waitFor();
-      await page.waitForFunction(() => !document.body.textContent.includes("still running") && !document.body.textContent.includes("仍在执行"));
+      await page.waitForFunction(() => !document.body.textContent.includes("still running") && !document.body.textContent.includes("仍在执行") && !document.body.textContent.includes("ما يزال هناك دور قيد التشغيل"));
       assert.equal(await button.isEnabled(), true);
       state.streaming = true;
       const before = seen.requests.length;
@@ -447,7 +452,7 @@ try {
   // An empty conversation (a new one behind the executed one) disables export.
   const emptyId = crypto.randomUUID();
   await api(`${assistant}/conversations`, { id: emptyId });
-  for (const locale of ["zh-CN", "en-US"]) {
+  for (const locale of ["zh-CN", "en-US", "ar-EG"]) {
     const text = labels[locale];
     const { context, page, seen } = await openContext(locale);
     try {

@@ -45,6 +45,9 @@ export const trace = {
   "trace.export.failed":
     "تعذّر تنزيل التتبّعات الأصلية. لم يُحفظ أي أرشيف جزئي.",
   "trace.export.cancel": "إلغاء",
+  "trace.export.partial":
+    "حُفظ الأرشيف دون {count} من المصادر التي لم تتسع لها ميزانية الأرشيف المتبقية (حد {limit} MiB يشمل بيانات ZIP الإضافية): {sources}. يسجّل manifest.json كل مصدر مستبعَد؛ والحجم المعروض مع ≥ حد أدنى فقط.",
+  "trace.export.partialItem": "الدور {turn} {source} ({size})",
   "trace.export.blockedRunning":
     "ما يزال هناك دور قيد التشغيل. انتظر اكتماله قبل تنزيل التتبّعات الأصلية.",
   "trace.export.error.running":

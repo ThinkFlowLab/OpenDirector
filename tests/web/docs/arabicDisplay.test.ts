@@ -177,6 +177,31 @@ test("Arabic display tables do not leak Chinese", () => {
       translate("ar-EG", "generation.picker.currentAria", { id: "model-a" }),
       "استخدام \u2068model-a\u2069 كنموذج حالي",
     );
+    assert.equal(
+      translate("ar-EG", "trace.export.partialItem", {
+        turn: 3,
+        source: "model.jsonl",
+        size: "≥ 12 MiB",
+      }),
+      "الدور \u20683\u2069 \u2068model.jsonl\u2069 (\u2068≥ 12 MiB\u2069)",
+    );
+    assert.equal(
+      translate("ar-EG", "trace.export.partial", {
+        count: 2,
+        limit: 64,
+        sources: "الدور \u20683\u2069 \u2068model.jsonl\u2069 (\u2068≥ 12 MiB\u2069)",
+      }),
+      "حُفظ الأرشيف دون \u20682\u2069 من المصادر التي لم تتسع لها ميزانية الأرشيف المتبقية (حد \u206864\u2069 MiB يشمل بيانات ZIP الإضافية): \u2068الدور \u20683\u2069 \u2068model.jsonl\u2069 (\u2068≥ 12 MiB\u2069)\u2069. يسجّل manifest.json كل مصدر مستبعَد؛ والحجم المعروض مع ≥ حد أدنى فقط.",
+    );
+    assert.equal(
+      translate("ar-EG", "trace.export.partial", {
+        count: 2,
+        limit: 64,
+        sources:
+          "الدور \u20683\u2069 \u2068model.jsonl\u2069 (\u2068≥ 12 MiB\u2069); الدور \u20685\u2069 \u2068codex\u2069 (\u2068≥ 20 MiB\u2069)",
+      }),
+      "حُفظ الأرشيف دون \u20682\u2069 من المصادر التي لم تتسع لها ميزانية الأرشيف المتبقية (حد \u206864\u2069 MiB يشمل بيانات ZIP الإضافية): \u2068الدور \u20683\u2069 \u2068model.jsonl\u2069 (\u2068≥ 12 MiB\u2069); الدور \u20685\u2069 \u2068codex\u2069 (\u2068≥ 20 MiB\u2069)\u2069. يسجّل manifest.json كل مصدر مستبعَد؛ والحجم المعروض مع ≥ حد أدنى فقط.",
+    );
     assertArabic(translate("ar-EG", "models.service.klingPreviewReferences"));
     assert.equal(
       translate("ar-EG", "models.connection.title"),
