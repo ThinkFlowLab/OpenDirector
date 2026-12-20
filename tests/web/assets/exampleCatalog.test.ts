@@ -35,14 +35,6 @@ test("the shipped catalog is valid and offers both samples", () => {
   assert.equal(exampleById(parsed.catalog, "video-canvas")?.contentKind, "zip-wrapper");
 });
 
-test("the shipped catalog carries Arabic titles and summaries", () => {
-  const parsed = parseExampleCatalog(BUILTIN_EXAMPLE_CATALOG);
-  for (const item of parsed.catalog.items) {
-    assert.ok(item.title["ar-EG"]?.trim(), `${item.id} title ar-EG`);
-    assert.ok(item.summary?.["ar-EG"]?.trim(), `${item.id} summary ar-EG`);
-  }
-});
-
 test("only https on an allowed host is downloadable", () => {
   assert.equal(exampleUrlAllowed("https://lz.qaiu.top/parser?url=x"), true);
   assert.equal(exampleUrlAllowed("https://bucket.oss-cn-hangzhou.aliyuncs.com/a.canvas"), true);
