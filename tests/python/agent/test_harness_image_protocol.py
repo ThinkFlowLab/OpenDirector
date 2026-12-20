@@ -296,6 +296,26 @@ sys.exit({exit_code})
     assert issue.value.details.providerCode == 'harness_connection_lost'
 
 
+@pytest.mark.parametrize('runtime', ['codex', 'claude'])
+def test_completed_text_is_kept_when_the_cli_exits_with_an_error(tmp_path, monkeypatch, runtime):
+    script = tmp_path / 'completed_cli.py'
+    text = 'The final train leaves at midnight.'
+    records = ([{'type': 'item.completed', 'item': {'type': 'agent_message', 'text': text}}, {'type': 'turn.completed'}]
+               if runtime == 'codex' else [{'type': 'result', 'subtype': 'success', 'result': text}])
+    script.write_text(f"""import sys
+
+if '--help' in sys.argv:
+    sys.exit(0)
+sys.stdin.read()
+for line in {[json.dumps(record) for record in records]!r}:
+    print(line, flush=True)
+sys.exit(1)
+""")
+    monkeypatch.setattr(harness.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(script)])
+    artifact = asyncio.run(harness.generate({**CONFIG, 'kind': 'agent', 'url': f'harness://{runtime}'}, 'Short script'))
+    assert artifact.data == text.encode()
+
+
 def test_terminal_login_is_not_lost_during_cli_cleanup(tmp_path, monkeypatch):
     script = tmp_path / 'login.py'
     script.write_text("""import sys

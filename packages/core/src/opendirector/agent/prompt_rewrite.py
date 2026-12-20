@@ -238,16 +238,24 @@ async def _read_turn(process, runtime, on_model):
         if not isinstance(event, dict):
             continue
         records.append(event)
-        if event.get('type') == 'turn.started' or (runtime == 'claude' and event.get('type') == 'assistant'):
-            turn_open = True
-        elif event.get('type') in terminal_events:
-            terminal_received = True
-            turn_open = False
+        event_type = event.get('type')
         native.check_cli_login(runtime, event)
         if on_model and (reported := native.reported_model(runtime, event)):
             on_model(reported)
         if runtime == 'codex' and native.codex_terminal_failure(event) == 'harness_quota':
             raise ProjectError('模型账户余额或套餐额度不足。', 409, code='harness_quota')
+        if event_type == 'turn.started' or (runtime == 'claude' and event_type == 'assistant'):
+            turn_open = True
+        elif event_type in terminal_events:
+            terminal_received = True
+            turn_open = False
+            completed = event_type == 'turn.completed' or (
+                event_type == 'result' and event.get('subtype') == 'success' and not event.get('is_error')
+            )
+            if completed:
+                if malformed:
+                    raise ValueError
+                return records
     await process.wait()
     if process.returncode and runtime == 'codex' and any(
             row.get('type') == 'error' and 'model is not supported when using Codex with a ChatGPT account'
