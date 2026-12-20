@@ -177,15 +177,20 @@ class CreationGeneration(GenerationRuntime):
         return {config['id']: self._job_fingerprint(config)
                 for config in self.configs.verified_harness_configs(active_harness)}
 
-    def _check_harness_cancellation(self, task):
+    def _pipeline_cancelled(self, project_id, batch_id):
+        pipelines = getattr(self, 'pipelines', None)
+        return bool(batch_id and pipelines and pipelines.cancellation_requested(project_id, batch_id))
+
+    def _check_job_before_dispatch(self, task):
         job = self.get_job(task['projectId'], task['id'])
-        if job is None or job.cancelRequested or job.status == 'cancelled':
-            raise SubmissionCancelled(task['phase'])
+        if (job is None or job.cancelRequested or job.status == 'cancelled'
+                or self._pipeline_cancelled(job.projectId, job.batchId)):
+            raise SubmissionCancelled('queued')
 
     async def _check_harness_dispatch(self, task, model):
         def dispatch_config():
             with self.projects._publication_lock(task['projectId']):
-                self._check_harness_cancellation(task)
+                self._check_job_before_dispatch(task)
                 return self.configs.resolve(str(model.modelConfigId), model.kind)
 
         expected = model.harnessVerificationFingerprint
@@ -204,7 +209,7 @@ class CreationGeneration(GenerationRuntime):
             if self._job_fingerprint(current) != expected:
                 raise ProjectError(_HARNESS_REVERIFY, 409)
         except ProjectError as error:
-            await retry_storage_lock(self._check_harness_cancellation, task)
+            await retry_storage_lock(self._check_job_before_dispatch, task)
             if error.code == 'harness_model_unavailable':
                 raise GenerationError(GenerationFailure(category='provider', stage='submit',
                     providerCode=error.code, providerStatus='failed', message=str(error),
@@ -214,6 +219,8 @@ class CreationGeneration(GenerationRuntime):
 
     async def _produce(self, config, task, submitted, result_ready, cache):
         if task['protocol'] != HARNESS_PROTOCOL:
+            if not task.get('externalTaskId'):
+                await retry_storage_lock(self._check_job_before_dispatch, task)
             return await super()._produce(config, task, submitted, result_ready, cache)
         assets = [{'id': ident} for ident in task['referenceIds']]
         prompt = await asyncio.to_thread(reference_content, self.store, task['projectId'],
@@ -1061,6 +1068,8 @@ class CreationGeneration(GenerationRuntime):
             except (ValueError, ProjectError) as error:
                 voice_failure = error
         def accept(before):
+            if pipeline_source is not None and self._pipeline_cancelled(command.projectId, command.payload.batchId):
+                raise ContractError('role_restricted', '流水线已取消。', command.payload.specId)
             data = before.model_dump(mode='json')
             spec_data = CreationCanvas._get(data, 'generation_spec', command.payload.specId)
             count = command.payload.batchCount or 1
@@ -1412,7 +1421,8 @@ class CreationGeneration(GenerationRuntime):
         def apply(current, asset):
             current_job = next(j for j in current.jobs if j.id == job.id)
             current_spec = next(s for s in current.generationSpecs if s.id == spec.id)
-            eligible = not current_job.cancelRequested
+            eligible = not current_job.cancelRequested and not self._pipeline_cancelled(
+                current_job.projectId, current_job.batchId)
             same_selection = current_spec.currentResultId == current_job.adoptionResultId
             try:
                 projected_spec, references = current_generation_inputs(current, current_spec, current_job.inputSnapshot.model.inputRules)

@@ -392,6 +392,70 @@ async def test_pipeline_cancel_marks_pending_steps_cancelled(project):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('after_admission', [False, True])
+async def test_pipeline_stop_before_step_dispatch_prevents_submission(project, monkeypatch, after_admission):
+    from threading import Event
+
+    store, pid, session = project
+    provider = StubProvider()
+    generation, pipelines, config = _make_runtime(project, provider)
+    node, _ = _make_text_node(project, config, 'Never send this after Stop')
+    pause_entered, release_admission = Event(), Event()
+    release_dispatch, release_step_receipt = asyncio.Event(), asyncio.Event()
+    prepare, produce, persist = generation.prepare, generation._produce, pipelines._persist
+
+    def prepare_step(*args, **kwargs):
+        pause_entered.set()
+        assert release_admission.wait(5)
+        return prepare(*args, **kwargs)
+
+    async def produce_step(*args, **kwargs):
+        pause_entered.set()
+        await release_dispatch.wait()
+        return await produce(*args, **kwargs)
+
+    async def persist_step(record):
+        if any(step['status'] == 'running' and step.get('jobId') for step in record['steps']):
+            await release_step_receipt.wait()
+        await persist(record)
+
+    if after_admission:
+        monkeypatch.setattr(generation, '_produce', produce_step)
+        monkeypatch.setattr(pipelines, '_persist', persist_step)
+    else:
+        monkeypatch.setattr(generation, 'prepare', prepare_step)
+    start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+        payload=dict(scope=dict(kind='selection', itemIds=[node.id]))))
+    stop = parse_command(dict(type='pipeline.cancel', projectId=pid, commandId=uuid4(),
+                              payload=dict(executionId=start.commandId)))
+    try:
+        await generation.execute(start, session=session)
+        assert await asyncio.to_thread(pause_entered.wait, 5)
+        assert not (await pipelines.status(pid, start.commandId))['steps'][0]['jobId']
+        assert (await generation.execute(stop, session=session)).status == 'applied'
+        release_admission.set()
+        release_dispatch.set()
+        if after_admission:
+            async with asyncio.timeout(5):
+                while store.snapshot(pid).jobs[0].status in {'queued', 'running'}:
+                    await asyncio.sleep(0.005)
+            job, = store.snapshot(pid).jobs
+            assert job.status == 'cancelled' and not job.submission_unconfirmed
+        release_step_receipt.set()
+        state = await _wait_pipeline(pipelines, pid, start.commandId, targets=('cancelled',))
+        assert state['steps'][0]['status'] == 'cancelled'
+        assert not store.snapshot(pid).results and not provider.calls
+        if not after_admission:
+            assert not store.snapshot(pid).jobs
+    finally:
+        release_admission.set()
+        release_dispatch.set()
+        release_step_receipt.set()
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
 async def test_pipeline_restart_does_not_resubmit_an_interrupted_submission(project):
     store, pid, session = project
     gate = asyncio.Event()

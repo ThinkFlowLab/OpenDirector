@@ -673,6 +673,10 @@ class PipelineExecutor:
             record['pauseRequested'] = bool(disk.get('pauseRequested'))
             record['cancelRequested'] = bool(disk.get('cancelRequested'))
 
+    def cancellation_requested(self, project_id: UUID, execution_id: UUID) -> bool:
+        path = self._path(project_id, execution_id)
+        return path.is_file() and bool(self._read(path).get('cancelRequested'))
+
     async def _run(self, project_id_str: str, execution_id_str: str):
         lock = FileLock(self._path(project_id_str, execution_id_str, 'lock'), timeout=0)
         try:
@@ -734,6 +738,7 @@ class PipelineExecutor:
                     try:
                         await task
                     except ProjectError as error:
+                        await asyncio.to_thread(self._reload_flags, record)
                         if error.code == 'pipeline_job_cancelled' or record.get('cancelRequested'):
                             step['status'] = 'cancelled'
                         else:
