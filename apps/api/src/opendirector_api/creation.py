@@ -28,6 +28,7 @@ from opendirector.application.timeline.creation_timeline_packages import Creatio
 from opendirector.application.media_tools.creation_video_compatibility import CreationVideoCompatibility, VideoConversionTask
 from opendirector.domain.creation.timeline_packages import TimelinePackageImportRequest, TimelinePackageImportReceipt
 from opendirector.domain.creation.assets import ASSET_REVISION_HEADER, Asset, UploadInfo
+from opendirector.domain.creation.character_workshop import WorkshopRequest
 from opendirector.domain.creation.base import MediaKind
 from opendirector.domain.creation.commands import Command, CommandReceipt, Query as CreationQuery
 from opendirector.domain.creation.project import ProjectSnapshot, ViewState
@@ -89,7 +90,7 @@ async def preview_until_disconnect(request: Request, operation):
 
 
 def creation_routes(projects: CreationProjects, generation=None, prompt_optimization=None,
-                    event_hub: ProjectEventHub | None = None):
+                    event_hub: ProjectEventHub | None = None, workshop=None):
     router = APIRouter(prefix='/api/creation', tags=['Unified creation projects'])
     hub = event_hub or ProjectEventHub()
     reference_checks = asyncio.Semaphore(2)
@@ -137,6 +138,37 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
             return await preview_until_disconnect(request, prompt_optimization.rewrite(
                 project_id, item_id, value.prompt, value.inlineReferences,
                 value.preferredModelId, value.assistantModel))
+
+    @router.get('/workshops/activity')
+    async def workshop_activity():
+        return {'active': bool(workshop and workshop.has_active_work())}
+
+    @router.get('/projects/{project_id}/workshops/{editor_id}')
+    async def get_workshop(project_id: UUID, editor_id: UUID):
+        def read():
+            return Response(workshop.get(project_id, editor_id).model_dump_json(), media_type='application/json')
+        return await run_in_threadpool(read)
+
+    @router.get('/projects/{project_id}/workshops/{editor_id}/keyframe-reuse')
+    def workshop_keyframe_reuse(project_id: UUID, editor_id: UUID, segment_id: list[UUID] = Query()):
+        return workshop.keyframe_reuse_options(project_id, editor_id, set(segment_id))
+
+    @router.get('/projects/{project_id}/workshops/{editor_id}/segments/{segment_id}/ark-reference')
+    async def workshop_ark_reference(project_id: UUID, editor_id: UUID, segment_id: UUID):
+        content = await run_in_threadpool(workshop.ark_source_clip, project_id, editor_id, segment_id)
+        return Response(content, media_type='video/mp4', headers={
+            'Content-Disposition': 'attachment; filename="seedance-reference.mp4"',
+            'Cache-Control': 'no-store',
+        })
+
+    @router.post('/projects/{project_id}/workshops/{editor_id}')
+    async def workshop_action(project_id: UUID, editor_id: UUID, value: WorkshopRequest, x_opendirector_session: UUID = Header()):
+        try:
+            return await workshop.action(project_id, editor_id, value.model_dump(mode='json', exclude_unset=True),
+                                         str(x_opendirector_session) if x_opendirector_session else None,
+                                         include_download=True)
+        except (ValueError, KeyError, StopIteration, TypeError):
+            raise ProjectError('工坊参数无效，请刷新后重试。', 422, code='invalid_input') from None
 
     @router.get('/projects')
     def list_projects(navigation: bool = False):
@@ -260,6 +292,18 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         if project_id:
             hub.publish_edit_session(project_id)
         return {'ok': True}
+
+    @router.post('/projects/{project_id}/jobs/{job_id}/confirm-finalization', response_model=CommandReceipt)
+    async def confirm_finalization(project_id: UUID, job_id: UUID, value: Command, request: Request,
+                                   x_opendirector_session: UUID = Header()):
+        if value.projectId != project_id or value.type != 'generation.submit' or value.payload.confirmedUnknownJobId != job_id:
+            raise ProjectError('确认的转正任务与请求不匹配。', 409, code='submission_unknown')
+        if generation is None:
+            raise ProjectError('任务服务不可用。', 503)
+        receipt = await generation.execute(value, session=str(x_opendirector_session), consent_job_id=job_id)
+        if receipt.status == 'accepted':
+            hub.publish_commit(project_id)
+        return localized_receipt(request, receipt)
 
     @router.post('/projects/{project_id}/commands', response_model=CommandReceipt)
     async def execute(project_id: UUID, value: Command, request: Request, x_opendirector_session: UUID | None = Header(default=None),
@@ -573,13 +617,13 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
     @router.put('/projects/{project_id}/uploads/{handle_id}', response_model=UploadInfo)
     async def upload(project_id: UUID, handle_id: UUID, request: Request,
                      x_opendirector_session: UUID = Header(), x_asset_name: str = Header(max_length=4096),
-                     x_asset_kind: MediaKind | None = Header(default=None)):
+                     x_asset_kind: MediaKind | None = Header(default=None), x_chat_document: bool = Header(default=False)):
         writer = await run_in_threadpool(assets.uploads.begin, project_id, handle_id, str(x_opendirector_session),
                                         unquote(x_asset_name), expected_kind=x_asset_kind)
         try:
             async for chunk in request.stream():
                 await run_in_threadpool(writer.write, chunk)
-            return await run_in_threadpool(writer.finish)
+            return await run_in_threadpool(writer.finish, chat_document=x_chat_document)
         finally:
             # Also runs on ClientDisconnect and cancelled request bodies.
             writer.abort()
@@ -614,6 +658,10 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
     @router.get('/projects/{project_id}/assets/{asset_id}', response_model=Asset)
     def describe_asset(project_id: UUID, asset_id: UUID):
         return assets.get(project_id, asset_id)
+
+    @router.get('/projects/{project_id}/assets/{asset_id}/text')
+    def read_asset_text(project_id: UUID, asset_id: UUID):
+        return assets.read_text(project_id, asset_id)
 
     @router.get('/projects/{project_id}/assets/{asset_id}/thumbnail')
     def thumbnail(project_id: UUID, asset_id: UUID):

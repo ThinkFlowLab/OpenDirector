@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PROVIDER_PRESETS, matchingConnections, providerLabel, providerOptions, providerPresetFor } from "../../../apps/web/src/features/providers/providerPresets.ts";
-import { bailianWorkspace, bailianWorkspaceUrl } from "../../../apps/web/src/features/canvas/bailianWorkspace.ts";
-import type { ModelConfig } from "../../../apps/web/src/backend/rules.ts";
+import { PROVIDER_PRESETS, discoveredModelSelection, matchingConnections, protocolServiceUrl, providerLabel, providerOptions, providerPresetFor, servicePreset } from "../../../apps/web/src/features/providers/providerPresets.ts";
+import { PROTOCOL_OPTIONS, protocolLabel } from "../../../apps/web/src/features/canvas/modelProtocols.ts";
+import { klingResolution, type ModelConfig } from "../../../apps/web/src/backend/rules.ts";
+import { bailianWorkspace } from "../../../apps/web/src/features/canvas/bailianWorkspace.ts";
 import { modelDescription } from "../../../apps/web/src/features/providers/modelDescriptions.ts";
 import { getActiveLocale, setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
 
@@ -138,16 +139,35 @@ test("Beijing Model Studio offers Qwen chat in both languages", () => {
   }
 });
 
-test("Model Studio requires a workspace ID and restores the region from saved connections", () => {
-  const workspace = bailianWorkspace("https://ws-example.ap-southeast-1.maas.aliyuncs.com/api/v1");
-  assert.deepEqual(workspace, { id: "ws-example", region: "ap-southeast-1" });
-  assert.equal(bailianWorkspaceUrl(workspace), "https://ws-example.ap-southeast-1.maas.aliyuncs.com/api/v1");
-  const placeholder = bailianWorkspace("https://workspace-id.eu-central-1.maas.aliyuncs.com/api/v1");
-  assert.deepEqual(placeholder, { id: "", region: "eu-central-1" });
-  assert.equal(bailianWorkspaceUrl(placeholder), "");
-  assert.equal(bailianWorkspaceUrl({ id: "llm-example.com", region: "cn-beijing" }), "");
-  assert.equal(bailianWorkspaceUrl({ id: "llm-example", region: "cn-beijing" }),
-    "https://llm-example.cn-beijing.maas.aliyuncs.com/api/v1");
+test("Model Studio converts console Base URLs to the native HappyWan endpoint", () => {
+  for (const path of ["", "/", "/compatible-mode/v1", "/apps/anthropic", "/api/v1"]) {
+    assert.deepEqual(bailianWorkspace(`https://llm-example.cn-beijing.maas.aliyuncs.com${path}`), {
+      id: "llm-example",
+      region: "cn-beijing",
+      url: "https://llm-example.cn-beijing.maas.aliyuncs.com/api/v1",
+    });
+  }
+  const workspace = {
+    id: "ws-example",
+    region: "ap-southeast-1",
+    url: "https://ws-example.ap-southeast-1.maas.aliyuncs.com/api/v1",
+  };
+  assert.deepEqual(bailianWorkspace("  HTTPS://WS-Example.AP-SOUTHEAST-1.maas.aliyuncs.com:443/compatible-mode/v1/  "), workspace);
+  assert.deepEqual(bailianWorkspace(workspace.url), workspace);
+});
+
+test("Model Studio rejects untrusted or unsupported workspace URLs", () => {
+  const host = "ws-example.cn-beijing.maas.aliyuncs.com";
+  for (const input of [
+    "", "ws-example", `http://${host}`, `https://${host}:8443`,
+    `https://${host}.example.org`, `https://user:pass@${host}`,
+    "https://llm-example.unknown.maas.aliyuncs.com",
+    "https://workspace-id.cn-beijing.maas.aliyuncs.com",
+    `https://${host}/api/v1?token=x`, `https://${host}/api/v1#fragment`,
+    `https://${host}/other/../api/v1`, `https://${host}/v1`,
+  ]) {
+    assert.equal(bailianWorkspace(input), null, input);
+  }
 });
 
 test("Alibaba Cloud Model Studio separates the provider from the HappyWan models", () => {
@@ -285,7 +305,7 @@ test("Kling is an optional official video service with a stable connection regio
   const preset = PROVIDER_PRESETS.find((item) => item.id === "kling-video");
   assert.ok(preset);
   assert.deepEqual(preset.kinds, ["video"]);
-  assert.deepEqual(preset.modelsByKind, { video: ["kling-4.0", "kling-4.0-flash"] });
+  assert.deepEqual(preset.modelsByKind, { video: ["kling-4.0", "kling-4.0-flash", "kling-4.5-preview"] });
   assert.equal(preset.protocol, "kling_video");
   assert.equal(preset.url, "https://api-beijing.klingai.com");
   assert.equal(preset.authMode, "bearer");
@@ -434,6 +454,25 @@ test("saved MOSS image and audio connections share one provider brand", () => {
 });
 
 
+test("HappyWan descriptions distinguish Standard from Prime in both languages", () => {
+  const previous = getActiveLocale();
+  const describe = (modelId: string) => modelDescription({ protocol: "happywan_video", modelId });
+  try {
+    for (const locale of ["zh-CN", "en-US"] as const) {
+      setActiveLocale(locale);
+      const standard = describe("happywan")!;
+      const prime = describe("happywan-prime")!;
+      assert.match(standard, locale === "zh-CN" ? /标准版.*1080P.*2–45 秒/ : /Standard.*1080p.*2–45 s/);
+      assert.doesNotMatch(standard, /4K|HDR/);
+      assert.match(prime, locale === "zh-CN" ? /优速版.*4K.*HDR.*2–45 秒/ : /Prime.*4K.*HDR.*2–45 s/);
+    }
+    assert.equal(describe("happywan-unknown"), undefined);
+    assert.equal(modelDescription({ protocol: "runninghub", modelId: "happywan-prime" }), undefined);
+  } finally {
+    setActiveLocale(previous);
+  }
+});
+
 test("Kling Flash descriptions distinguish first-frame capabilities in both languages", () => {
   const previous = getActiveLocale();
   try {
@@ -507,4 +546,154 @@ test("RunningHub has an independent video preset in both locales", () => {
       assert.match(description!, locale === "en-US" ? /480p drafts/ : /480p 样片/);
     }
   } finally { setActiveLocale(previous); }
+});
+
+test("Kling Auto follows the provider default, eligible tiers and explicit overrides", () => {
+  const caps = {
+    defaultResolution: "480P", defaultDuration: 4, dimensionStep: 2 as const,
+    outputs: [{ resolution: "480P", durations: [4] }, { resolution: "1080P", durations: [4, 6] }],
+  };
+  const both = ["auto", "480P", "1080P"];
+  assert.equal(klingResolution("auto", "higgsfield_open", caps, both), "480P");
+  assert.equal(klingResolution("1080P", "higgsfield_open", caps, both), "1080P");
+  assert.equal(klingResolution("auto", "runninghub", caps, both), "1080P");
+  assert.equal(klingResolution("auto", "kling_video", caps, ["auto", "1080P"]), "1080P");
+  assert.equal(klingResolution("auto", "higgsfield_open", caps, ["auto", "1080P"]), "1080P");
+  const automatic = { ...caps, defaultResolution: "auto" };
+  assert.equal(klingResolution("auto", "higgsfield_open", automatic, both), "1080P");
+  assert.equal(klingResolution("auto", "higgsfield_open", { ...automatic, outputs: caps.outputs.slice(0, 1) }, ["auto", "480P"]), "480P");
+});
+
+test("a known provider host matches a modality at its own address", () => {
+  assert.deepEqual(servicePreset([], "video", "https://api.minimax.cn/v1"),
+    { protocol: "minimax_video_v2", url: "https://api.minimax.cn/v2" });
+  assert.deepEqual(servicePreset([], "image", "https://api.minimax.cn/v1/"),
+    { protocol: "openai", url: "https://api.minimax.cn/v1/" });
+  assert.deepEqual(servicePreset([], "video", "https://open.bigmodel.cn/api/paas/v4/"),
+    { protocol: "bigmodel_video", url: "https://open.bigmodel.cn/api/paas/v4/" });
+  assert.equal(servicePreset([], "video", "http://127.0.0.1:8188"), undefined);
+});
+
+test("ambiguous hosts and saved connections keep their actual address", () => {
+  assert.equal(servicePreset([], "video", "https://api.openai-next.com/custom"), undefined);
+  const saved: ModelConfig = { id: "saved", kind: "video", modelId: "MiniMax-H3", protocol: "minimax_video_v2",
+    url: "https://api.minimax.cn/v1", connectionType: "api", authMode: "bearer",
+    inputRules: { profile: "minimax-h3-official", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] } };
+  assert.deepEqual(servicePreset([saved], "video", "https://api.minimax.cn/v1/"),
+    { protocol: "minimax_video_v2", url: "https://api.minimax.cn/v1/" });
+  assert.equal(protocolServiceUrl("video", "minimax_video_v2", "https://api.minimax.cn/v1"),
+    "https://api.minimax.cn/v2");
+  assert.equal(protocolServiceUrl("video", "kling_video", "http://127.0.0.1:8188"), undefined);
+  assert.equal(protocolServiceUrl("image", "openai", "http://127.0.0.1:8188/v1"), undefined);
+  assert.equal(protocolServiceUrl("video", "vllm_omni", "http://127.0.0.1:8188/v1"), undefined);
+});
+
+test("OpenRouter exposes image, video, and chat presets with Muse 2 defaults in both locales", () => {
+  const media = PROVIDER_PRESETS.find((item) => item.id === "openrouter")!;
+  const agent = PROVIDER_PRESETS.find((item) => item.id === "openrouter-agent")!;
+  assert.ok(media && agent);
+  assert.deepEqual(media.kinds, ["image", "video"]);
+  assert.equal(media.protocol, "openrouter");
+  assert.equal(media.url, "https://openrouter.ai/api/v1");
+  assert.equal(media.authMode, "bearer");
+  assert.deepEqual(media.modelsByKind, {
+    image: ["meta/muse-image-2"],
+    video: ["meta/muse-video-2"],
+  });
+  assert.deepEqual(agent.kinds, ["agent"]);
+  assert.equal(agent.protocol, "openai");
+  assert.equal(agent.url, "https://openrouter.ai/api/v1");
+  const previous = getActiveLocale();
+  try {
+    for (const locale of ["en-US", "zh-CN"] as const) {
+      setActiveLocale(locale);
+      assert.equal(providerOptions("image").find((item) => item.id === "openrouter")?.name, "OpenRouter");
+      assert.equal(providerOptions("video").find((item) => item.id === "openrouter")?.name, "OpenRouter");
+      assert.equal(providerOptions("agent").find((item) => item.id === "openrouter-agent")?.name, "OpenRouter");
+      assert.match(
+        modelDescription({ protocol: "openrouter", modelId: "meta/muse-image-2" })!,
+        locale === "en-US" ? /Muse Image 2/ : /Muse Image 2/,
+      );
+      assert.match(
+        modelDescription({ protocol: "openrouter", modelId: "meta/muse-video-2" })!,
+        locale === "en-US" ? /720p, 4–30 s/ : /720p，4–30 秒/,
+      );
+    }
+  } finally {
+    setActiveLocale(previous);
+  }
+  const savedVideo: ModelConfig = {
+    ...media,
+    id: "saved-or-video",
+    kind: "video",
+    modelId: "meta/muse-video-2",
+    url: "https://us.openrouter.ai/api/v1/",
+    inputRules: {
+      profile: "openrouter-video",
+      allowedKinds: ["text", "image", "video", "audio"],
+      maxImages: 20,
+      maxVideos: 5,
+      maxAudios: 5,
+      videoModes: ["first_frame", "reference"],
+      frameRoles: [],
+    },
+  };
+  assert.equal(providerPresetFor(savedVideo), "openrouter");
+  const savedAgent: ModelConfig = {
+    ...agent,
+    id: "saved-or-agent",
+    kind: "agent",
+    modelId: "openai/gpt-5",
+    url: "https://eu.openrouter.ai/api/v1",
+    inputRules: {
+      profile: "compatible",
+      allowedKinds: ["text", "image"],
+      maxImages: 8,
+      maxVideos: 0,
+      maxAudios: 0,
+      videoModes: [],
+    },
+  };
+  assert.equal(providerPresetFor(savedAgent), "openrouter-agent");
+});
+
+test("model discovery replaces stale bundled selections except matching OpenRouter presets", () => {
+  assert.deepEqual(
+    discoveredModelSelection("openai", ["glm-5.3", "glm-5.2"], ["glm-4.5", "glm-5"]),
+    ["glm-4.5", "glm-5"],
+  );
+  assert.deepEqual(
+    discoveredModelSelection(
+      "openrouter",
+      ["meta/muse-video-2"],
+      ["meta/muse-video-2", "google/veo-3.1"],
+    ),
+    ["meta/muse-video-2"],
+  );
+  assert.deepEqual(
+    discoveredModelSelection(
+      "openrouter",
+      ["meta/muse-video-2"],
+      ["google/veo-3.1", "alibaba/wan-2.6"],
+    ),
+    ["google/veo-3.1", "alibaba/wan-2.6"],
+  );
+});
+
+test("OpenRouter is registered in multi-modal protocol options and matches regional URLs", () => {
+  assert.ok(PROTOCOL_OPTIONS.image.some(([protocol]) => protocol === "openrouter"));
+  assert.ok(PROTOCOL_OPTIONS.video.some(([protocol]) => protocol === "openrouter"));
+  assert.equal(protocolLabel("image", "openrouter"), "models.protocolOption.openrouterImage");
+  assert.equal(protocolLabel("video", "openrouter"), "models.protocolOption.openrouterVideo");
+  for (const url of [
+    "https://openrouter.ai/api/v1",
+    "https://us.openrouter.ai/api/v1",
+    "https://eu.openrouter.ai/api/v1/",
+  ]) {
+    assert.deepEqual(servicePreset([], "agent", url), { protocol: "openai", url });
+    assert.deepEqual(servicePreset([], "image", url), { protocol: "openrouter", url });
+    assert.deepEqual(servicePreset([], "video", url), { protocol: "openrouter", url });
+    assert.equal(protocolServiceUrl("image", "openrouter", url), url === "https://openrouter.ai/api/v1" ? "https://openrouter.ai/api/v1" : url);
+    assert.equal(protocolServiceUrl("video", "openrouter", url), url === "https://openrouter.ai/api/v1" ? "https://openrouter.ai/api/v1" : url);
+  }
 });

@@ -14,9 +14,24 @@ The desktop DMG is for Apple silicon Macs. Download it from [OpenDirector's offi
 
 If **Open Anyway** is missing, try opening OpenDirector from **Applications** once and return to **Privacy & Security**. If your organization manages the Mac, contact your administrator.
 
-If Finder can't open the DMG, download it again and compare its SHA-256 with the `.sha256` file next to that exact installer on GitHub Releases. Run `shasum -a 256` followed by the path to the downloaded DMG to print its checksum. If the DMG still won't open, report the exact message and the macOS version.
+### The DMG won’t open or “OpenDirector is damaged and can’t be opened”
 
-If macOS says the **app** is damaged, reports malware, or says the app will damage your computer, stop and report the alert.
+**Stop and contact your administrator or the maintainers if macOS says the app will damage your computer, detects malware, or your Mac is managed.** A damaged app alert can also mean the files were modified. Do not remove quarantine based on that alert alone.
+
+1. Download a fresh DMG and its matching `.dmg.sha256` file from the official release above. In Terminal, type `shasum -a 256` followed by a space, drag the DMG into Terminal and press Return. Compare the first 64 characters with the hash in the checksum file. Stop and report a missing checksum, a mismatch or a DMG that Finder cannot open.
+2. Replace the copy in **Applications** with OpenDirector from the verified DMG. Run the following command in Terminal to check the app signature, then try opening the app again only if the check succeeds. This build uses an ad hoc signature, so this check cannot establish developer identity.
+
+   ```sh
+   codesign --verify --deep --strict /Applications/OpenDirector.app
+   ```
+
+3. Stop if signature verification fails. If verification succeeds but the damaged app alert persists with no other warning, you can remove the quarantine flag from this app. Do this only if you trust the source and accept the risk of skipping the download quarantine check. This cannot repair corrupted files.
+
+   ```sh
+   xattr -d com.apple.quarantine /Applications/OpenDirector.app
+   ```
+
+4. Reopen OpenDirector from **Applications**. If the command fails or the app still won’t open, do not retry with `sudo`. Report the exact message, macOS version and installer filename to the maintainers.
 
 ## Install the Desktop terminal command
 
@@ -171,3 +186,7 @@ Source and wheel installs use `~/.opendirector/` by default. Set `OPENDIRECTOR_R
 Frame extraction decodes video in software by default. For source and wheel installs on Apple Silicon Macs, you can try hardware decoding by starting `opendirector serve` with `OPENDIRECTOR_HWACCEL=auto`; unset it or set `off` to return to software. This currently applies to sources with a single H.264 video stream in limited-range 8-bit 4:2:0 (`yuv420p`) without rotation or other stream side data, when the FFmpeg on `PATH` lists `videotoolbox` in `ffmpeg -hwaccels`; other platforms, formats and builds keep software decoding. In the verified samples (B-frames, variable frame rate) with FFmpeg 6.1 and 9.1, extracted frames matched the software result pixel for pixel; rotated sources stay on software decoding. If VideoToolbox is unavailable, FFmpeg's own fallback keeps the operation working; if the hardware run reports errors or its decoded format changes mid-stream, a single software retry within the same time limit replaces its output. The server log records the FFmpeg path and version, the requested decoder and the backend actually confirmed (`videotoolbox`, `software` or `unknown`) with any fallback reason.
 
 After updating source, run `python -m pip install -e .` again before starting. Python source edits take effect directly. For web edits, use `opendirector dev` or reinstall to rebuild the application served by `serve`. See the [validation guide](../development/validation.md) for development checks.
+
+### Large generated videos
+
+Set **Settings → General → Generated video save limit** for original vLLM-Omni and FastH3-Omni MP4 results. The default is 256 MiB and the maximum is 1 GiB. If a saved result is too large, open the limit setting from generation history, change it, and resume the original task without regenerating. Other providers and media keep their existing limits. Allow roughly three times the result size in free space for caching, staging, and final publication. Self-hosted administrators can set `OPENDIRECTOR_GENERATED_VIDEO_MAX_MIB` (an integer from 1 to 1024) on the Host as a fallback when no user preference is saved.

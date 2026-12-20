@@ -108,7 +108,7 @@ def aspect_ratio_choices(spec):
     if kind == 'image':
         return ['auto', *_unique(ratio for ratio in spec.get('imageOutputRatios') or [] if ratio != 'auto')]
     if kind == 'video' and published is not None:
-        if video_mode in {'control', 'edit', 'extend'} or (video_mode == 'first-last' and spec.get('protocol') not in {'higgsfield_open', 'happywan_video', 'runninghub', 'comfyui'}):
+        if video_mode in {'control', 'edit', 'extend'} or (video_mode == 'first-last' and spec.get('modelId') != 'kling-4.5-preview' and spec.get('protocol') not in {'openrouter', 'higgsfield_open', 'happywan_video', 'runninghub', 'comfyui'}):
             return ['auto']
         return ['auto', *list(published)]
     framed = spec.get('protocol') == 'volcengine' or bool(spec.get('dimensioned'))
@@ -130,7 +130,7 @@ def resolution_choices(spec):
     if kind == 'image':
         aspect = spec.get('aspectRatio')
         sizes = [item['size'] for item in spec.get('imageOutputs') or []
-                 if not aspect or aspect == 'auto' or item['aspectRatio'] == aspect]
+                 if (not aspect or aspect == 'auto' or item['aspectRatio'] == aspect) and item['size'] != 'auto']
         return ['auto', *_unique(sizes)]
     if kind != 'video' or video_mode == 'continuation':
         return ['auto']
@@ -188,7 +188,7 @@ def reference_byte_limit(spec):
 def prompt_optional_with_media(spec):
     """These profiles can generate with media alone."""
     profile = spec.get('profile')
-    return bool(spec.get('hasMedia')) and (profile in {'higgsfield-magi-2', 'runninghub'}
+    return bool(spec.get('hasMedia')) and (profile in {'higgsfield-magi-2', 'higgsfield-kling-4.5-preview', 'runninghub'}
         or profile == 'happywan' and spec.get('mode') not in {'edit', 'extend'})
 
 
@@ -202,6 +202,9 @@ DERIVATIONS = {
 }
 
 _CASES = (
+    ('openrouter-video-ratios', 'aspectRatioChoices', {
+        'kind': 'video', 'videoMode': 'first-last', 'publishedRatios': ['16:9', '9:16', '1:1'],
+        'protocol': 'openrouter', 'dimensioned': False, 'imageOutputRatios': []}),
     ('magi2-image-ratios', 'aspectRatioChoices', {
         'kind': 'video', 'videoMode': 'first-last', 'publishedRatios': ['16:9', '9:16'],
         'protocol': 'higgsfield_open', 'dimensioned': False, 'imageOutputRatios': []}),
@@ -256,6 +259,13 @@ _CASES = (
         'imageOutputs': [
             {'aspectRatio': '1:1', 'size': '1024x1024'},
             {'aspectRatio': '3:2', 'size': '1536x1024'}],
+        'hasImageReference': False, 'outputResolutions': None, 'referenceImageResolutions': None,
+        'durationSeconds': None, 'capabilityOutputs': None}),
+    ('image-auto-size-only-dedupes-auto', 'resolutionChoices', {
+        'kind': 'image', 'videoMode': None, 'aspectRatio': '16:9',
+        'imageOutputs': [
+            {'aspectRatio': '1:1', 'size': 'auto'},
+            {'aspectRatio': '16:9', 'size': 'auto'}],
         'hasImageReference': False, 'outputResolutions': None, 'referenceImageResolutions': None,
         'durationSeconds': None, 'capabilityOutputs': None}),
     ('continuation-resolution-is-auto', 'resolutionChoices', {
@@ -357,6 +367,7 @@ function unique(values: readonly string[]): string[] {
 export function aspectRatioChoices(input: {
   readonly kind: string;
   readonly videoMode?: string | null;
+  readonly modelId?: string;
   readonly publishedRatios: readonly string[] | null;
   readonly protocol?: string | null;
   readonly dimensioned: boolean;
@@ -369,7 +380,7 @@ export function aspectRatioChoices(input: {
     ];
   }
   if (input.kind === "video" && input.publishedRatios != null) {
-    if (input.videoMode === "control" || input.videoMode === "edit" || input.videoMode === "extend" || (input.videoMode === "first-last" && input.protocol !== "higgsfield_open" && input.protocol !== "happywan_video" && input.protocol !== "runninghub" && input.protocol !== "comfyui")) return ["auto"];
+    if (input.videoMode === "control" || input.videoMode === "edit" || input.videoMode === "extend" || (input.videoMode === "first-last" && input.modelId !== "kling-4.5-preview" && input.protocol !== "openrouter" && input.protocol !== "higgsfield_open" && input.protocol !== "happywan_video" && input.protocol !== "runninghub" && input.protocol !== "comfyui")) return ["auto"];
     return ["auto", ...input.publishedRatios];
   }
   const framed = input.protocol === "volcengine" || input.dimensioned;
@@ -412,9 +423,10 @@ export function resolutionChoices(input: {
     const sizes = input.imageOutputs
       .filter(
         (item) =>
-          !input.aspectRatio ||
-          input.aspectRatio === "auto" ||
-          item.aspectRatio === input.aspectRatio,
+          (!input.aspectRatio ||
+            input.aspectRatio === "auto" ||
+            item.aspectRatio === input.aspectRatio) &&
+          item.size !== "auto",
       )
       .map((item) => item.size);
     return ["auto", ...unique(sizes)];
@@ -488,7 +500,7 @@ export function promptOptionalWithMedia(input: {
   readonly mode?: string;
   readonly hasMedia: boolean;
 }): boolean {
-  return input.hasMedia && (input.profile === "higgsfield-magi-2" || input.profile === "runninghub" ||
+  return input.hasMedia && (input.profile === "higgsfield-magi-2" || input.profile === "higgsfield-kling-4.5-preview" || input.profile === "runninghub" ||
     (input.profile === "happywan" && input.mode !== "edit" && input.mode !== "extend"));
 }
 

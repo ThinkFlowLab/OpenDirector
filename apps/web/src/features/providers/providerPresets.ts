@@ -88,7 +88,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: "higgsfield_open",
     connectionType: "api",
     authMode: "bearer",
-    modelsByKind: { video: ["sand/magi-2"] },
+    modelsByKind: { video: ["sand/magi-2", "kling-video/v4.5-preview"] },
   },
   {
     id: "bigmodel-video",
@@ -107,6 +107,32 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     logoOrganization: "openai",
     kinds: ["agent", "image", "audio"],
     url: "https://api.openai.com/v1",
+    protocol: "openai",
+    connectionType: "api",
+    authMode: "bearer",
+  },
+  {
+    id: "openrouter",
+    logoOrganization: "OpenRouter",
+    name: "OpenRouter",
+    kinds: ["image", "video"],
+    url: "https://openrouter.ai/api/v1",
+    workspaceUrlPattern: /^https:\/\/(?:us|eu)\.openrouter\.ai\/api\/v1$/,
+    protocol: "openrouter",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: {
+      image: ["meta/muse-image-2"],
+      video: ["meta/muse-video-2"],
+    },
+  },
+  {
+    id: "openrouter-agent",
+    logoOrganization: "OpenRouter",
+    name: "OpenRouter",
+    kinds: ["agent"],
+    url: "https://openrouter.ai/api/v1",
+    workspaceUrlPattern: /^https:\/\/(?:us|eu)\.openrouter\.ai\/api\/v1$/,
     protocol: "openai",
     connectionType: "api",
     authMode: "bearer",
@@ -211,7 +237,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: "kling_video",
     connectionType: "api",
     authMode: "bearer",
-    modelsByKind: { video: ["kling-4.0", "kling-4.0-flash"] },
+    modelsByKind: { video: ["kling-4.0", "kling-4.0-flash", "kling-4.5-preview"] },
   },
   {
     id: "deepseek",
@@ -495,6 +521,89 @@ export function reusableServices(
   });
 }
 
+function normalizedUrl(url: string): string {
+  return url.replace(/\/+$/, "");
+}
+
+function urlHost(url: string): string | undefined {
+  try {
+    return new URL(normalizedUrl(url)).host.toLowerCase() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface ServiceMatch {
+  protocol: ModelConfig["protocol"];
+  url: string;
+}
+
+export function servicePreset(
+  models: ModelConfig[],
+  kind: ModelKind,
+  url: string,
+): ServiceMatch | undefined {
+  const normalized = normalizedUrl(url);
+  if (!normalized) return undefined;
+  const saved = models.find(
+    (model) =>
+      model.kind === kind &&
+      model.protocol &&
+      normalizedUrl(model.url) === normalized,
+  );
+  if (saved?.protocol) return { protocol: saved.protocol, url };
+  const exact = PROVIDER_PRESETS.find(
+    (preset) =>
+      preset.kinds.includes(kind) &&
+      (normalizedUrl(preset.url) === normalized ||
+        preset.workspaceUrlPattern?.test(normalized)),
+  );
+  if (exact) return { protocol: exact.protocol, url };
+  const host = urlHost(normalized);
+  if (!host) return undefined;
+  const siblings = PROVIDER_PRESETS.filter(
+    (preset) =>
+      preset.kinds.includes(kind) &&
+      preset.url &&
+      urlHost(preset.url) === host,
+  );
+  if (new Set(siblings.map((preset) => preset.protocol)).size !== 1) {
+    return undefined;
+  }
+  return {
+    protocol: siblings[0].protocol,
+    url: siblings.length === 1 ? siblings[0].url : url,
+  };
+}
+
+export function protocolServiceUrl(
+  kind: ModelKind,
+  protocol: ModelConfig["protocol"],
+  url: string,
+): string | undefined {
+  const normalized = normalizedUrl(url);
+  if (
+    normalized &&
+    PROVIDER_PRESETS.some(
+      (preset) =>
+        preset.kinds.includes(kind) &&
+        preset.protocol === protocol &&
+        preset.workspaceUrlPattern?.test(normalized),
+    )
+  ) {
+    return url;
+  }
+  const host = urlHost(url);
+  if (!host) return undefined;
+  return PROVIDER_PRESETS.find(
+    (preset) =>
+      preset.kinds.includes(kind) &&
+      preset.protocol === protocol &&
+      preset.url &&
+      urlHost(preset.url) === host,
+  )?.url;
+}
+
 export function matchingConnections(
   models: ModelConfig[],
   kind: ModelKind,
@@ -503,4 +612,16 @@ export function matchingConnections(
   const address = value.url.replace(/\/+$/, "");
   return reusableServices(models, [{ kind, protocol: value.protocol }])
     .filter((model) => model.url.replace(/\/+$/, "") === address);
+}
+
+export function discoveredModelSelection(
+  protocol: ModelConfigInput["protocol"],
+  selectedModels: readonly string[],
+  discovered: readonly string[],
+): string[] {
+  if (protocol === "openrouter") {
+    const matched = selectedModels.filter((id) => discovered.includes(id));
+    if (matched.length > 0) return matched;
+  }
+  return [...discovered];
 }

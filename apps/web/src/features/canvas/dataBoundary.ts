@@ -47,6 +47,7 @@ const SETTINGS_KEYS = [
   "audioEnabled",
   "videoMode",
   "videoAutoDuration",
+  "dynamicRange",
   "videoOutputFormat",
   "returnLastFrame",
   "firstFrameNodeId",
@@ -128,6 +129,7 @@ export function isGenerationSettings(
       value.videoMode === "edit" ||
       value.videoMode === "extend") &&
     (value.videoAutoDuration === undefined || typeof value.videoAutoDuration === "boolean") &&
+    (value.dynamicRange === undefined || value.dynamicRange === "sdr" || value.dynamicRange === "hdr") &&
     (value.videoOutputFormat === undefined || value.videoOutputFormat === "mp4" || value.videoOutputFormat === "mov") &&
     (value.returnLastFrame === undefined || typeof value.returnLastFrame === "boolean") &&
     (value.firstFrameNodeId === undefined ||
@@ -738,6 +740,19 @@ export function parseNodeData(
   )
     return { ok: false, error: tNow("errors.data.node") };
   const result: CanvasNodeData = {
+    ...(kind === "character_workshop"
+      ? {
+          workshop: structuredClone(
+            value.workshop,
+          ) as CanvasNodeData["workshop"],
+          workshopSource: structuredClone(
+            value.workshopSource,
+          ) as CanvasResource,
+          workshopImages: structuredClone(
+            value.workshopImages,
+          ) as CanvasResource[],
+        }
+      : {}),
     kind,
     title: value.title,
     prompt: value.prompt,
@@ -1276,6 +1291,9 @@ export function sameNodeData(a: CanvasNodeData, b: CanvasNodeData): boolean {
           a.externalType === b.externalType &&
           a.current?.versionId === b.current?.versionId,
       ) &&
+      JSON.stringify(a.workshop) === JSON.stringify(b.workshop) &&
+      sameOptional(a.workshopSource, b.workshopSource, sameResource) &&
+      sameArray(a.workshopImages ?? [], b.workshopImages ?? [], sameResource) &&
       sameLayerDocument(a.layers, b.layers) &&
       JSON.stringify(a.imageCrop) === JSON.stringify(b.imageCrop) &&
       sameLocalStage(a.localStage, b.localStage) &&

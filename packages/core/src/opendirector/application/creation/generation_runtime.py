@@ -4,21 +4,37 @@ from abc import ABC, abstractmethod
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 from opendirector.ports.execution import provider_slot
 from opendirector.integrations.downloads import PendingDownload, DownloadPool, download_target
 
 import anyio
+from filelock import Timeout as StorageLockTimeout
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.generation import GenerationError, GenerationFailure
+from opendirector.domain.generation import GeneratedVideoTooLarge, GenerationError, GenerationFailure
 from opendirector.ports.gateway import gateway
 from opendirector.integrations.http_settings import MODEL_JOB_CONTEXT
 from opendirector.integrations.generation_errors import transport_failure
 from opendirector.integrations.providers import GeneratedArtifact, GenerationProviders
 
+async def retry_storage_lock(operation, *args, **kwargs):
+    """Retry local reads and replay-safe writes after catalog lock contention."""
+    for attempt in range(3):
+        try:
+            return await asyncio.to_thread(operation, *args, **kwargs)
+        except StorageLockTimeout:
+            if attempt == 2:
+                raise
+            await asyncio.sleep(.25 * (attempt + 1))
+
 def _self_hosted_video(task):
     profile = (task.get('referenceInputs') or {}).get('profile', '')
     return task['kind'] == 'video' and (task.get('protocol') in {'vllm_omni', 'comfyui'}
                                         or profile.startswith('vllm-omni-h3') or profile == 'comfyui-h3')
+
+
+def _remote_video(task):
+    return task['kind'] == 'video' and not _self_hosted_video(task)
 
 
 def _execution_timeout(task):
@@ -44,7 +60,7 @@ class GenerationJob:
 class GenerationRuntime(ABC):
     def __init__(self):
         self.jobs: dict[str, GenerationJob] = {}
-        self.accepting: dict[tuple[str, str], asyncio.Task] = {}
+        self.accepting: dict[tuple[str, str], tuple[str, asyncio.Task]] = {}
         self.cancelled = set()
         self.committing = set()
         self.downloads = DownloadPool()
@@ -112,8 +128,8 @@ class GenerationRuntime(ABC):
             return 'remote'
         if metadata and metadata.get('url'):
             return 'download'
-        if task.get('phase') == 'queued':
-            return 'submit'  # Proven durable checkpoint before any provider call.
+        if task.get('phase') == 'queued' or (details.get('stage') == 'submit' and details.get('providerCode') == 'submission_not_sent'):
+            return 'submit'
         if (details.get('stage') == 'submit' and details.get('httpStatus') in {400, 401, 402, 403, 404, 413, 422, 429}
                 and details.get('category') not in {'submission_unknown', 'local', 'protocol'}):
             return 'retry'  # An explicit continuation may create a new attempt.
@@ -121,14 +137,24 @@ class GenerationRuntime(ABC):
             submission = cache.submission()
             if submission:
                 return 'remote' if submission.get('remote') else 'submit'
+        if task.get('protocol') == 'openrouter':
+            submission = cache.submission()
+            if isinstance(submission, dict) and submission.get('external_id'):
+                return 'remote'
         return 'review'
+
+    def _persisted_recovery(self, task, directory):
+        recovery = self.recovery(task, directory)
+        if recovery == 'remote' and not task.get('externalTaskId'):
+            return 'submit'
+        return recovery
 
 
     async def _produce(self, config, task, submitted, result_ready, cache):
         if hasattr(self.provider, 'generate_all'):
             return tuple(await self.provider.generate_all(config, task, submitted,
                 result_ready=result_ready, recovery_cache=cache))
-        if task.get('protocol') in {'higgsfield_open', 'opendev_magi'}:
+        if task.get('protocol') in {'higgsfield_open', 'opendev_magi', 'openrouter'}:
             suffix, data = await self.provider.generate(config, task, submitted,
                 result_ready=result_ready, recovery_cache=cache)
         elif hasattr(self.provider, 'resume_result'):
@@ -141,6 +167,8 @@ class GenerationRuntime(ABC):
         sink = (partial(cache.stream, pending.suffix, artifact=artifact)
                 if pending.suffix in {'mp4', 'mov', 'webm'} or artifact else None)
         with download_target(self.downloads, sink):
+            if not artifact and hasattr(self.provider, 'resume_cached_result'):
+                return await self.provider.resume_cached_result(config, pending.suffix, pending.url, cache)
             return await self.provider.resume_result(config, pending.suffix, pending.url)
 
     async def _resume_artifacts(self, config, task, cache, primary):
@@ -168,12 +196,12 @@ class GenerationRuntime(ABC):
 
     async def _run(self, task, pinned, config, mode='submit'):
         stage = 'save'
-        cache = gateway().results(pinned, task['id'])
+        cache = gateway().results(pinned, task['id'], video_limit_mib=self.settings.generated_video_limit_mib)
         trace_token = MODEL_JOB_CONTEXT.set((str(task['projectId']), str(task['id'])))
         async def save():
             async def write_checkpoint():
                 try:
-                    await asyncio.to_thread(self.checkpoint, task['projectId'], dict(task), pinned)
+                    await retry_storage_lock(self.checkpoint, task['projectId'], dict(task), pinned)
                 except ProjectError as error:
                     if error.code != 'revision_conflict':
                         raise
@@ -196,8 +224,11 @@ class GenerationRuntime(ABC):
             if conflict is not None:
                 raise conflict
 
+        timer = None
+        unbounded_poll = False
+
         async def submitted(external_id, *, request_id=None):
-            nonlocal stage
+            nonlocal stage, unbounded_poll
             task["externalTaskId"] = external_id
             if request_id is not None:
                 task["providerRequestId"] = request_id
@@ -205,10 +236,18 @@ class GenerationRuntime(ABC):
             stage = 'save'
             await save()
             stage = 'submit'
+            if timer is not None and _remote_video(task):
+                timer.reschedule(None)
+                unbounded_poll = True
 
         async def result_ready(suffix, url):
-            nonlocal stage
+            nonlocal stage, unbounded_poll
+            if timer is not None and unbounded_poll:
+                timer.reschedule(asyncio.get_running_loop().time() + _execution_timeout(task))
+                unbounded_poll = False
             stage = 'save'
+            if task.get('klingDraftOutput'):
+                await save()
             await asyncio.to_thread(cache.locator, suffix, url)
             stage = 'download'
             if task['kind'] == 'video':
@@ -230,12 +269,16 @@ class GenerationRuntime(ABC):
                     slot = (scheduler.gpu_slot(task['baseURL']) if _self_hosted_video(task)
                             else provider_slot(scheduler, config or task))
                     await slots.enter_async_context(slot)
-                async with asyncio.timeout(_execution_timeout(task)):
+                async with asyncio.timeout(_execution_timeout(task)) as timer:
+                    if (_remote_video(task)
+                            and (mode == 'remote' or mode == 'submit' and task.get('externalTaskId'))):
+                        timer.reschedule(None)
+                        unbounded_poll = True
                     if task.get('phase') in {'download', 'save'}:
                         task['phase'] = 'poll' if task.get('externalTaskId') else 'submit'
                     task.update(status="running", resumeAllowed=False, error=None, errorDetails=None)
                     await save()
-                    asset = await asyncio.to_thread(self._result_asset, task, pinned)
+                    asset = await retry_storage_lock(self._result_asset, task, pinned)
                     cached = await asyncio.to_thread(cache.data, load=task['kind'] != 'video') if asset is None else None
                     extras = ()
                     if asset is None and cached is None:
@@ -250,7 +293,8 @@ class GenerationRuntime(ABC):
                             await save()
                             inputs = task if prepared_score is None else dict(task, preparedScore=prepared_score)
                             produced = await self._produce(config, inputs, submitted, result_ready, cache)
-                            if task.get('runningHubSucceededAt'):
+                            if task.get('runningHubSucceededAt') or (task.get('klingDraftOutput')
+                                    and not isinstance(produced[0].data, PendingDownload)):
                                 await save()
                             suffix, data = produced[0].suffix, produced[0].data
                             extras = produced[1:]
@@ -259,6 +303,8 @@ class GenerationRuntime(ABC):
                     await slots.aclose()
                     if asset is None and (isinstance(data, PendingDownload) or cached):
                         stage = 'download'
+                        if unbounded_poll:
+                            timer.reschedule(asyncio.get_running_loop().time() + _execution_timeout(task))
                         async with scheduler.download_slot():
                             if isinstance(data, PendingDownload):
                                 self._phase(task, 'download')
@@ -279,9 +325,13 @@ class GenerationRuntime(ABC):
                         self._phase(task, 'save')
                         await self._save_artifacts(cache, extras)
                         if cached is None and data is not None:
-                            await asyncio.to_thread(cache.save, suffix, data)
+                            if isinstance(data, Path):
+                                if data != cache.directory / 'output':
+                                    raise ProjectError('生成结果未写入任务缓存。', 409)
+                            else:
+                                await asyncio.to_thread(cache.save, suffix, data)
                     try:
-                        asset = await asyncio.to_thread(self._commit_output, task, pinned, suffix if asset is None else None, data if asset is None else None)
+                        asset = await retry_storage_lock(self._commit_output, task, pinned, suffix if asset is None else None, data if asset is None else None)
                     except BaseException:
                         if task.get('phase') == 'adopt':
                             stage = 'adopt'
@@ -320,6 +370,10 @@ class GenerationRuntime(ABC):
                 details = failure.details
                 if details.stage == 'check':
                     task['technicalCheck'] = {'status': 'failed', 'facts': {}, 'message': details.message, 'humanReviewRequired': True}
+            elif isinstance(failure, GeneratedVideoTooLarge):
+                details = GenerationFailure(category='local', stage=stage, httpStatus=413, message=task['error'],
+                    videoSaveLimit=failure.video_save_limit,
+                    suggestion='请在通用设置里调高上限，再恢复原任务。 / Raise the limit in General settings and resume the original job.')
             elif isinstance(failure, TimeoutError) and stage not in {'save', 'adopt'}:
                 details = transport_failure('poll' if task.get('externalTaskId') else stage, timeout=True).details
                 if task.get('externalTaskId'):
@@ -343,7 +397,7 @@ class GenerationRuntime(ABC):
                 try:
                     if task['status'] != 'succeeded':
                         try:
-                            task['recovery'] = self.recovery(task, pinned)
+                            task['recovery'] = self._persisted_recovery(task, pinned)
                         except (ProjectError, OSError):
                             task['recovery'] = 'review'
                         task['resumeAllowed'] = task['recovery'] in {'submit', 'remote', 'download', 'local'}

@@ -6,20 +6,24 @@ a restart. Provider doubles only; nothing leaves the process.
 """
 import asyncio
 import json
+import threading
 from uuid import UUID, uuid4, uuid5
 
 from fastapi.testclient import TestClient
 import pytest
 
+from opendirector.agent.decisions import DecisionStore, PlanConfirmInput, UpdatePlanInput, step_operation_id
 from opendirector.agent.tools import AgentTools
 from opendirector.application.creation.creation_generation import CreationGeneration
 from opendirector.domain.creation.base import agent_command_id
-from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.generation import Job
+from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector_api import agent as agent_api
 from opendirector_api.agent import Conversations
 from opendirector_api.main import create_app
 from test_creation_canvas_service import media, project, send, ver  # noqa: F401  (project is a fixture)
@@ -36,6 +40,7 @@ def anyio_backend():
 class Provider:
     def __init__(self, mode='ok'):
         self.mode, self.calls, self.started = mode, [], asyncio.Event()
+        self.release = asyncio.Event()
 
     def validate(self, kind, config):
         pass
@@ -44,9 +49,14 @@ class Provider:
         self.calls.append(task['id'])
         self.started.set()
         if self.mode == 'hang':
-            await asyncio.Event().wait()
+            await self.release.wait()
         if self.mode == 'fail':
             raise ProjectError('provider exploded', 400)
+        if self.mode == 'submit-not-sent':
+            raise GenerationError(GenerationFailure(
+                category='temporary', stage='submit', providerCode='submission_not_sent',
+                message='rate limited', suggestion='retry later',
+            ))
         return 'md', b'generated'
 
 
@@ -75,6 +85,21 @@ async def submit(tools, project, config, turn, call, before=None):
     return await tools.execute(pid, turn, session, call, 'execute_command', arguments, [], None)
 
 
+def stable_submission(project, config, prompt='cross-turn generation'):
+    store, pid, session = project
+    item, spec = media(project, 'text')
+    changed = spec.model_copy(update={'prompt': prompt, 'modelConfigId': UUID(config['id'])})
+    assert send(store, pid, 'generationSpec.update', session=session,
+                versions=[ver('generation_spec', spec)], spec=changed).status == 'applied'
+    snapshot = store.snapshot(pid)
+    spec = next(s for s in snapshot.generationSpecs if s.id == spec.id)
+    item = next(i for i in snapshot.canvasItems if i.id == item.id)
+    return dict(type='generation.submit',
+                payload=dict(specId=str(spec.id), expectedSpecRevision=spec.revision, originItemId=str(item.id)),
+                expectedVersions=json.loads(json.dumps([
+                    ver('generation_spec', spec), ver('canvas_item', item)], default=str)))
+
+
 def lineage_client(store):
     # The real application, so ProjectError and the other handlers apply. No `with`: lifespan (job recovery) never starts.
     return TestClient(create_app(store.local), headers={'X-OpenDirector-Request': '1'})
@@ -99,6 +124,122 @@ async def settled(runner):
 
 
 @pytest.mark.anyio
+async def test_plan_recovery_follows_accepted_job_until_it_succeeds(project, agent_plan):
+    store, pid, session = project
+    provider = Provider('hang')
+    runner, tools, config = stack(project, provider)
+    decisions = tools.decisions
+    plan = agent_plan(decisions, 'Generate a result')
+    task_id = UUID(plan['taskId'])
+    turn = UUID(decisions.claim_plan_execution(pid, session, task_id, PlanConfirmInput(planRevision=1))['continuationId'])
+    decisions.mark_model_dispatched(pid, task_id, turn)
+    call = f"cli:{step_operation_id(plan, plan['plan']['steps'][0])}"
+    try:
+        receipt = await submit(tools, project, config, turn, call)
+        assert receipt['status'] == 'accepted'
+        await asyncio.wait_for(provider.started.wait(), 5)
+        waiting = decisions.finalize_segment(pid, turn, reply_text='Submitted.', segment_status='complete')
+        assert waiting['stage'] == 'waiting_jobs'
+        assert waiting['plan']['steps'][0]['status'] == 'in_progress'
+        provider.release.set()
+        await settled(runner)
+        restored = CreationProjects(LocalProjects(store.local.repository))
+        done = DecisionStore(restored).public_state(pid, plan['conversationId'])['tasks'][0]
+        assert done['stage'] == 'completed' and done['plan']['steps'][0]['status'] == 'completed'
+        assert len(provider.calls) == 1 and restored.snapshot(pid).jobs[0].asset is not None
+    finally:
+        provider.release.set()
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(('ending', 'outcome', 'expected'), [
+    ('active', 'ok', 'completed'), ('finish_first', 'ok', 'completed'), ('complete', 'fail', 'failed'),
+    ('complete', 'interrupted', 'pending'), ('stopped', 'ok', 'completed'),
+])
+async def test_auto_job_progress_is_independent_of_turn_lifetime(project, ending, outcome, expected):
+    store, pid, session = project
+    provider = Provider('hang')
+    runner, tools, config = stack(project, provider)
+    turn, conversation = uuid4(), uuid5(pid, 'assistant')
+    decisions = tools.decisions
+    decisions.begin_task(pid, conversation, turn, mode='auto', runtime='codex', referenced_asset_ids=[])
+    plan = decisions.save_plan(pid, turn, UpdatePlanInput(summary='Generate', steps=['Generate text', 'Other']))['task']
+    call = f"cli:{step_operation_id(plan, plan['plan']['steps'][0])}"
+    try:
+        receipt = await submit(tools, project, config, turn, call)
+        assert receipt['status'] == 'accepted'
+        await asyncio.wait_for(provider.started.wait(), 5)
+        if ending in {'complete', 'stopped'}:
+            decisions.finalize_segment(pid, turn, reply_text='', segment_status=ending)
+        if outcome == 'interrupted':
+            await runner.close()
+        else:
+            provider.mode = outcome
+            provider.release.set()
+            await settled(runner)
+        if ending == 'finish_first':
+            finished = decisions.finalize_segment(pid, turn, reply_text='', segment_status='complete')
+            assert finished['plan']['steps'][0]['status'] == 'completed'
+        restored = CreationProjects(LocalProjects(store.local.repository))
+        reopened = DecisionStore(restored)
+        active = turn if ending == 'active' else None
+        current = reopened.public_state(pid, conversation, active)['tasks'][0]
+        assert [step['status'] for step in current['plan']['steps']] == [expected, 'pending']
+        assert current['stage'] == {'active': 'running', 'stopped': 'interrupted'}.get(ending, 'completed')
+        if active:
+            decisions.require_write_authorization(pid, turn)
+            current = decisions.finalize_segment(pid, turn, reply_text='', segment_status='complete')
+            assert current['stage'] == 'completed'
+        with pytest.raises(ProjectError):
+            decisions.require_write_authorization(pid, turn)
+        assert reopened.public_state(pid, conversation)['tasks'] == [current]
+        assert len(provider.calls) == len(restored.snapshot(pid).jobs) == 1
+    finally:
+        provider.release.set()
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('kind', ['generation.submit', 'asset.writeText'])
+async def test_auto_recovers_committed_write_on_first_read_after_lost_receipt(project, monkeypatch, kind):
+    store, pid, session = project
+    provider = Provider()
+    runner, tools, config = stack(project, provider)
+    turn, conversation = uuid4(), uuid5(pid, 'assistant')
+    decisions = tools.decisions
+    decisions.begin_task(pid, conversation, turn, mode='auto', runtime='codex', referenced_asset_ids=[])
+    plan = decisions.save_plan(pid, turn, UpdatePlanInput(summary='Write', steps=['Write text']))['task']
+    call = f"cli:{step_operation_id(plan, plan['plan']['steps'][0])}"
+
+    def lose_receipt(*args):
+        raise OSError('lost receipt')
+
+    try:
+        monkeypatch.setattr(decisions, 'record_accepted_receipt', lose_receipt)
+        with pytest.raises(OSError, match='lost receipt'):
+            if kind == 'generation.submit':
+                await submit(tools, project, config, turn, call)
+            else:
+                await tools.execute(pid, turn, session, call, 'execute_command', {
+                    'type': kind, 'payload': {'name': 'notes.md', 'text': 'Recovered'},
+                }, [], None, 'codex')
+        await settled(runner)
+        decisions.finalize_segment(pid, turn, reply_text='', segment_status='stopped')
+        restored = CreationProjects(LocalProjects(store.local.repository))
+        reopened = DecisionStore(restored)
+        current = reopened.public_state(pid, conversation)['tasks'][0]
+        assert current['stage'] == 'interrupted' and not current['pendingWrites']
+        assert current['plan']['steps'][0]['status'] == 'completed'
+        receipt, = current['acceptedReceipts']
+        assert receipt['receipt'] == restored.receipt(pid, UUID(call.removeprefix('cli:'))).model_dump(mode='json')
+        assert reopened.public_state(pid, conversation)['tasks'] == [current]
+        assert len(provider.calls) == len(restored.snapshot(pid).jobs) == (1 if kind == 'generation.submit' else 0)
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
 async def test_agent_job_origin_matches_the_committed_receipt(project):
     store, pid, session = project
     provider = Provider()
@@ -108,7 +249,7 @@ async def test_agent_job_origin_matches_the_committed_receipt(project):
     await settled(runner)
     await runner.close()
     assert receipt['status'] == 'accepted'
-    command_id = agent_command_id(turn, call)
+    command_id = UUID(call.removeprefix('cli:'))
     assert UUID(receipt['commandId']) == command_id
     job = store.snapshot(pid).jobs[0]
     # Job -> Turn: stored on the job itself.
@@ -117,6 +258,210 @@ async def test_agent_job_origin_matches_the_committed_receipt(project):
     assert receipt['jobIds'] == [str(job.id)] == [str(j) for j in store.receipt(pid, command_id).jobIds]
     assert job.id == uuid5(command_id, 'job')
     assert job.status == 'succeeded'
+
+
+@pytest.mark.anyio
+async def test_cli_generation_submit_replays_across_turns_without_another_job_or_provider_call(project):
+    store, pid, session = project
+    provider = Provider()
+    runner, tools, config = stack(project, provider)
+    arguments = stable_submission(project, config)
+    operation_id = uuid4()
+    call = f'cli:{operation_id}'
+    first = await tools.execute(pid, uuid4(), session, call, 'execute_command', arguments, [], None)
+    await settled(runner)
+    assert first['status'] == 'accepted' and first['commandId'] == str(operation_id)
+    replay = await tools.execute(pid, uuid4(), session, call, 'execute_command', arguments, [], None)
+    await settled(runner)
+    await runner.close()
+    assert replay == first
+    assert len(store.snapshot(pid).jobs) == 1
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(('mode', 'recovery', 'resume_allowed'), [
+    ('fail', 'review', False),
+    ('submit-not-sent', 'submit', True),
+])
+async def test_cli_generation_submit_replay_leaves_failed_jobs_unchanged(
+    project, mode, recovery, resume_allowed,
+):
+    store, pid, session = project
+    provider = Provider(mode)
+    runner, tools, config = stack(project, provider)
+    arguments = stable_submission(project, config)
+    operation_id = uuid4()
+    call = f'cli:{operation_id}'
+    first = await tools.execute(pid, uuid4(), session, call, 'execute_command', arguments, [], None)
+    await settled(runner)
+    [job] = store.snapshot(pid).jobs
+    assert (job.status, job.recovery, job.resumeAllowed) == ('failed', recovery, resume_allowed)
+    assert len(provider.calls) == 1
+    before_job = job.model_dump(mode='json')
+    before_files = commit_files(store)
+
+    replay = await tools.execute(pid, uuid4(), session, call, 'execute_command', arguments, [], None)
+    await settled(runner)
+    await runner.close()
+    assert replay == first
+    [after] = store.snapshot(pid).jobs
+    assert after.model_dump(mode='json') == before_job
+    assert len(provider.calls) == 1
+    assert commit_files(store) == before_files
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(('mode', 'recovery', 'resume_allowed'), [
+    ('fail', 'review', False),
+    ('submit-not-sent', 'submit', True),
+])
+async def test_concurrent_cli_generation_submit_keeps_one_failed_job(
+    project, mode, recovery, resume_allowed,
+):
+    store, pid, session = project
+    provider = Provider(mode)
+    runner, tools, config = stack(project, provider)
+    arguments = stable_submission(project, config)
+    operation_id = uuid4()
+    call = f'cli:{operation_id}'
+    commands = [parse_command({**arguments, 'projectId': pid, 'commandId': str(operation_id)}) for _ in range(2)]
+    first, second = await asyncio.gather(*(
+        runner.execute(command, session=session, source='agent', agent_origin=(uuid4(), call))
+        for command in commands
+    ))
+    await settled(runner)
+    assert first == second
+    [job] = store.snapshot(pid).jobs
+    assert (job.status, job.recovery, job.resumeAllowed) == ('failed', recovery, resume_allowed)
+    assert len(provider.calls) == 1
+    before_job = job.model_dump(mode='json')
+    before_files = commit_files(store)
+    replay = await runner.execute(commands[0], session=session, source='agent', agent_origin=(uuid4(), call))
+    await settled(runner)
+    await runner.close()
+    assert replay == first
+    [after] = store.snapshot(pid).jobs
+    assert after.model_dump(mode='json') == before_job
+    assert len(provider.calls) == 1
+    assert commit_files(store) == before_files
+
+
+@pytest.mark.anyio
+async def test_concurrent_cli_generation_submit_different_input_conflicts(project):
+    store, pid, session = project
+    validated, release = threading.Event(), threading.Event()
+
+    class BlockingProvider(Provider):
+        def validate(self, kind, config):
+            validated.set()
+            if not release.wait(5):
+                raise TimeoutError('validation release timed out')
+
+    provider = BlockingProvider()
+    runner, tools, config = stack(project, provider)
+    arguments = stable_submission(project, config, prompt='concurrent conflict')
+    operation_id = uuid4()
+    call = f'cli:{operation_id}'
+    first_arguments = {**arguments, 'payload': {**arguments['payload'], 'adoptionPolicy': 'if_current'}}
+    second_arguments = {**arguments, 'payload': {**arguments['payload'], 'adoptionPolicy': 'candidate_only'}}
+    first_command = parse_command({**first_arguments, 'projectId': pid, 'commandId': str(operation_id)})
+    second_command = parse_command({**second_arguments, 'projectId': pid, 'commandId': str(operation_id)})
+    first_task = asyncio.create_task(
+        runner.execute(first_command, session=session, source='agent', agent_origin=(uuid4(), call)))
+    try:
+        assert await asyncio.to_thread(validated.wait, 5)
+        with pytest.raises(ProjectError) as conflict:
+            await runner.execute(second_command, session=session, source='agent', agent_origin=(uuid4(), call))
+        assert (conflict.value.status, conflict.value.code) == (409, 'command_conflict')
+    finally:
+        release.set()
+    first = await first_task
+    await settled(runner)
+    await runner.close()
+    assert first.status == 'accepted' and first.commandId == operation_id
+    [job] = store.snapshot(pid).jobs
+    assert job.adoptionPolicy == 'if_current'
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.anyio
+async def test_concurrent_cli_generation_submit_replay_returns_the_same_receipt(project):
+    store, pid, session = project
+    provider = Provider()
+    runner, tools, config = stack(project, provider)
+    arguments = stable_submission(project, config, prompt='concurrent success')
+    operation_id = uuid4()
+    call = f'cli:{operation_id}'
+    commands = [parse_command({**arguments, 'projectId': pid, 'commandId': str(operation_id)}) for _ in range(2)]
+    first, second = await asyncio.gather(*(
+        runner.execute(command, session=session, source='agent', agent_origin=(uuid4(), call))
+        for command in commands
+    ))
+    await settled(runner)
+    replay_first, replay_second = await asyncio.gather(*(
+        runner.execute(command, session=session, source='agent', agent_origin=(uuid4(), call))
+        for command in commands
+    ))
+    await settled(runner)
+    await runner.close()
+    assert first == second == replay_first == replay_second
+    assert first.status == 'accepted' and len(store.snapshot(pid).jobs) == 1
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.anyio
+async def test_prepare_then_execute_starts_a_queued_job_once(project):
+    store, pid, session = project
+    provider = Provider()
+    runner, tools, config = stack(project, provider)
+    arguments = stable_submission(project, config, prompt='prepared job')
+    operation_id = uuid4()
+    call = f'cli:{operation_id}'
+    command = parse_command({**arguments, 'projectId': pid, 'commandId': str(operation_id)})
+    prepared = runner.prepare(command, session=session, source='agent', agent_origin=(uuid4(), call))
+    assert prepared.status == 'accepted'
+    [queued] = store.snapshot(pid).jobs
+    assert queued.status == 'queued'
+    assert not provider.calls
+    replayed = await runner.execute(command, session=session, source='agent', agent_origin=(uuid4(), call))
+    await settled(runner)
+    await runner.close()
+    assert replayed == prepared
+    [job] = store.snapshot(pid).jobs
+    assert job.status == 'succeeded'
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.anyio
+async def test_upgraded_legacy_cli_job_reports_its_turn_scoped_command_id(project):
+    store, pid, session = project
+    runner, tools, config = stack(project, Provider())
+    arguments = stable_submission(project, config, prompt='legacy job')
+    turn, operation_id = uuid4(), uuid4()
+    call = f'cli:{operation_id}'
+    legacy_command_id = agent_command_id(turn, call)
+    command = parse_command({**arguments, 'projectId': pid, 'commandId': str(legacy_command_id)})
+    receipt = await runner.execute(command, session=session, source='agent', agent_origin=(turn, call))
+    await settled(runner)
+    await runner.close()
+    assert receipt.status == 'accepted' and receipt.commandId == legacy_command_id
+    client = lineage_client(store)
+    [row] = turn_jobs(client, pid, turn)
+    assert (row['commandId'], row['callId'], row['jobId']) == (
+        str(legacy_command_id), call, str(receipt.jobIds[0]),
+    )
+    assert store.receipt(pid, legacy_command_id).jobIds == receipt.jobIds
+    with pytest.raises(ProjectError) as missing:
+        store.receipt(pid, operation_id)
+    assert missing.value.code == 'missing_receipt'
+    messages = [
+        {'id': str(turn), 'role': 'user', 'text': 'legacy'},
+        {'id': str(uuid5(turn, 'assistant')), 'role': 'assistant', 'status': 'stopped',
+         'tools': [{'id': call, 'name': 'opendirector generation submit', 'status': 'complete'}]},
+    ]
+    [inherited] = agent_api.inherited_jobs(messages, str(turn), store.snapshot(pid).jobs)
+    assert inherited['commandId'] == str(legacy_command_id)
 
 
 @pytest.mark.anyio

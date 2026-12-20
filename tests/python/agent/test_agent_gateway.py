@@ -1,5 +1,6 @@
 import asyncio
 import os
+import threading
 from uuid import uuid4
 
 import pytest
@@ -9,6 +10,7 @@ from capabilities import requires_posix
 
 from opendirector.agent.context import RunContext
 from opendirector.agent.gateway import ToolGateway, ToolResult, _AsyncRWLock
+from opendirector.agent.canvas_links import canvas_link_guide
 from opendirector.agent.tools import AgentTools
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.projects import ProjectError
@@ -41,6 +43,21 @@ def test_tool_event_preserves_nested_import_receipt_issue():
     assert result.event('timeline.import_package')['code'] == 'timeline_font_coverage'
     result.value['receipt']['issues'].append({'code': 'timeline_asset_missing', 'message': 'Missing asset'})
     assert 'code' not in result.event('timeline.import_package')
+
+
+def cross_turn_gateway_workspace(tmp_path, name):
+    projects = CreationProjects(LocalProjects(tmp_path))
+    project_id = uuid4()
+    session = str(uuid4())
+    projects.execute(parse_command(dict(type='project.create', projectId=project_id,
+        commandId=uuid4(), payload={'name': name})), source='ui')
+    projects.open(project_id, session)
+    business = AgentTools(projects, None, ModelConfigs(tmp_path))
+    def make_gateway(turn_id):
+        run = RunContext(runtime='codex', project_id=project_id, turn_id=turn_id, session=session,
+            directory=tmp_path, config=None, messages=[], selected_skills=[])
+        return ToolGateway(business, run)
+    return projects, project_id, session, make_gateway
 
 
 @pytest.fixture
@@ -201,6 +218,100 @@ async def test_cli_call_id_conflict_guides_receipt_lookup_without_duplicate_writ
     missing = await gateway.call('lookup-missing', 'query', {'type': 'receipt.get', 'objectId': str(uuid4())})
     assert missing.error and missing.value['code'] == 'missing_receipt'
     assert len(projects.snapshot(project_id).assets) == 1
+    await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_cli_operation_id_replays_assets_and_canvas_items_across_turns(tmp_path):
+    projects, project_id, _, make_gateway = cross_turn_gateway_workspace(tmp_path, 'Cross-turn replay')
+    first_turn, second_turn, third_turn = make_gateway(uuid4()), make_gateway(uuid4()), make_gateway(uuid4())
+    operation_id = uuid4()
+    call_id = f'cli:{operation_id}'
+    arguments = {'type': 'asset.writeText', 'payload': {'name': 'stable.md', 'text': 'same input'}}
+
+    applied = await first_turn.call(call_id, 'execute_command', arguments)
+    assert applied.error is None and applied.value['status'] == 'applied'
+    assert applied.value['commandId'] == str(operation_id)
+
+    replay = await second_turn.call(call_id, 'execute_command', arguments)
+    assert replay.error is None and replay.value == applied.value
+
+    by_operation = await second_turn.call('lookup-operation', 'query',
+        {'type': 'receipt.get', 'objectId': str(operation_id)})
+    assert by_operation.error is None and by_operation.value == applied.value
+
+    changed = {'type': 'asset.writeText', 'payload': {'name': 'changed.md', 'text': 'different input'}}
+    conflict = await third_turn.call(call_id, 'execute_command', changed)
+    assert conflict.error and conflict.value['code'] == 'command_conflict'
+    assert conflict.value['receiptCommand'] == f'opendirector receipt show {operation_id}'
+    assert f'opendirector receipt show {operation_id}' in conflict.value['guidance']
+    snapshot = projects.snapshot(project_id)
+    assert len(snapshot.assets) == 1
+    asset = snapshot.assets[0]
+
+    item_id = uuid4()
+    shown_call = f'cli:{uuid4()}'
+    show_arguments = {'type': 'canvas.show', 'payload': {'item': {
+        'id': str(item_id), 'projectId': str(project_id), 'kind': 'text', 'title': 'Stable note',
+        'binding': {'role': 'material', 'objectRef': {
+            'assetId': str(asset.id), 'revision': asset.revision, 'fingerprint': asset.fingerprint, 'kind': 'text'}},
+    }}}
+    shown = await first_turn.call(shown_call, 'execute_command', show_arguments)
+    assert shown.error is None and shown.value['status'] == 'applied'
+    shown_replay = await second_turn.call(shown_call, 'execute_command', show_arguments)
+    assert shown_replay.error is None and shown_replay.value == shown.value
+    assert [item.id for item in projects.snapshot(project_id).canvasItems] == [item_id]
+    await first_turn.close()
+    await second_turn.close()
+    await third_turn.close()
+
+
+@pytest.mark.anyio
+async def test_non_cli_and_malformed_cli_call_ids_keep_turn_scoped_command_ids(tmp_path):
+    from opendirector.domain.creation.base import agent_command_id
+
+    projects, project_id, _, make_gateway = cross_turn_gateway_workspace(tmp_path, 'Turn-scoped calls')
+    turn, other_turn = uuid4(), uuid4()
+    first, second = make_gateway(turn), make_gateway(other_turn)
+
+    native = await first.call('native-call-1', 'execute_command',
+        {'type': 'asset.writeText', 'payload': {'name': 'native.md', 'text': 'one'}})
+    assert native.error is None
+    assert native.value['commandId'] == str(agent_command_id(turn, 'native-call-1'))
+
+    malformed_call = f'cli:not-a-uuid-{uuid4()}'
+    malformed = await first.call(malformed_call, 'execute_command',
+        {'type': 'asset.writeText', 'payload': {'name': 'malformed.md', 'text': 'two'}})
+    assert malformed.error is None
+    assert malformed.value['commandId'] == str(agent_command_id(turn, malformed_call))
+
+    other_native = await second.call('native-call-1', 'execute_command',
+        {'type': 'asset.writeText', 'payload': {'name': 'native-other.md', 'text': 'one'}})
+    assert other_native.error is None
+    assert other_native.value['commandId'] == str(agent_command_id(other_turn, 'native-call-1'))
+    assert other_native.value['commandId'] != native.value['commandId']
+    assert len(projects.snapshot(project_id).assets) == 3
+    await first.close()
+    await second.close()
+
+
+@pytest.mark.anyio
+async def test_receipt_get_keeps_legacy_turn_scoped_cli_candidate(tmp_path):
+    from opendirector.domain.creation.base import agent_command_id
+
+    projects, project_id, session, make_gateway = cross_turn_gateway_workspace(tmp_path, 'Legacy CLI receipt')
+    turn, operation_id = uuid4(), uuid4()
+    legacy_command_id = agent_command_id(turn, f'cli:{operation_id}')
+    legacy = projects.execute(parse_command({
+        'type': 'asset.writeText', 'commandId': legacy_command_id, 'projectId': project_id,
+        'payload': {'name': 'legacy.md', 'text': 'old receipt'},
+    }), session=session, source='agent')
+    gateway = make_gateway(turn)
+    looked_up = await gateway.call('lookup-legacy', 'query',
+        {'type': 'receipt.get', 'objectId': str(operation_id)})
+    assert looked_up.error is None
+    assert looked_up.value['commandId'] == str(legacy_command_id)
+    assert looked_up.value == legacy.model_dump(mode='json')
     await gateway.close()
 
 
@@ -543,6 +654,15 @@ async def test_voice_create_keeps_missing_host_directory_failure_bound(gateway, 
     await gateway.close()
 
 
+@pytest.fixture
+def voice_project(gateway):
+    run = gateway.run
+    projects = gateway.business.projects
+    projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
+        commandId=uuid4(), payload={'name': 'Voice tools'})))
+    projects.open(run.project_id, run.session)
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(('tool', 'invalid', 'corrected', 'code'), [
     pytest.param('voice_list', {'pageSize': 0}, {'pageSize': 1}, 'invalid_input', id='page-size'),
@@ -568,7 +688,7 @@ async def test_voice_create_keeps_missing_host_directory_failure_bound(gateway, 
     pytest.param('voice_create', {'path': 'too-long.wav'}, {'refText': 'hello'}, 'voice_duration', id='duration'),
     pytest.param('voice_create', {'path': 'oversized.wav'}, {'refText': 'hello'}, 'voice_size', id='byte-limit'),
 ])
-async def test_voice_library_argument_retry_precedes_provider(gateway, tmp_path, tool, invalid, corrected, code):
+async def test_voice_library_argument_retry_precedes_provider(gateway, voice_project, tmp_path, tool, invalid, corrected, code):
     import httpx
     from test_voice_library import config, library, wav
 
@@ -696,11 +816,15 @@ async def test_voice_create_service_file_error_keeps_call_id_bound(gateway, tmp_
 
 
 @pytest.mark.anyio
-async def test_voice_provider_failure_keeps_call_id_bound(gateway):
+async def test_voice_provider_failure_keeps_call_id_bound(gateway, voice_project):
     from unittest.mock import Mock
 
+    def fail_after_submit(*args, before_submit):
+        before_submit()
+        raise ValueError('no provider confirmation')
+
     registry = Mock()
-    registry.delete.side_effect = ValueError('no provider confirmation')
+    registry.delete.side_effect = fail_after_submit
     gateway.business.voices = registry
     valid = {'modelConfigId': str(uuid4()), 'voiceId': 'voice', 'connectionId': 'scope'}
     failed = await gateway.call('voice', 'voice_delete', valid)
@@ -708,12 +832,13 @@ async def test_voice_provider_failure_keeps_call_id_bound(gateway):
     assert (await gateway.call('voice', 'voice_delete', valid)).value == failed.value
     conflict = await gateway.call('voice', 'voice_delete', {**valid, 'voiceId': 'other'})
     assert conflict.value['code'] == 'command_conflict'
-    registry.delete.assert_called_once_with(valid['modelConfigId'], 'voice', 'scope')
+    registry.delete.assert_called_once()
+    assert registry.delete.call_args.args == (valid['modelConfigId'], 'voice', 'scope')
     await gateway.close()
 
 
 @pytest.mark.anyio
-async def test_voice_delete_retries_invalid_identity_before_provider_lookup(gateway):
+async def test_voice_delete_retries_invalid_identity_before_provider_lookup(gateway, voice_project):
     import httpx
     from test_voice_library import config, library
 
@@ -973,6 +1098,18 @@ async def test_batch_hide_is_atomic_and_replayable(gateway):
     assert (await gateway.call('hide', 'execute_command', arguments)).value == hidden.value
     snapshot = (await gateway.call('hidden', 'read_project', {})).value['project']
     assert all(not item['visible'] and item['revision'] == 2 for item in snapshot['canvasItems'])
+
+
+@pytest.mark.anyio
+async def test_read_project_receipt_exposes_canvas_link_guide(gateway):
+    projects, run = gateway.business.projects, gateway.run
+    project_id = str(run.project_id)
+    projects.execute(parse_command(dict(type='project.create', projectId=project_id,
+        commandId=uuid4(), payload={'name': 'Canvas link receipt'})))
+    projects.open(run.project_id, run.session)
+    result = await gateway.call('guide', 'read_project', {})
+    assert not result.error, result
+    assert result.value['canvasLinks'] == canvas_link_guide()
 
 
 @pytest.mark.anyio
@@ -1632,7 +1769,7 @@ async def test_invalid_query_allows_corrected_input_with_same_call_id(gateway, a
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('validation_error', [False, True])
-async def test_post_dispatch_failure_keeps_call_id_bound(gateway, monkeypatch, validation_error):
+async def test_post_dispatch_failure_recovers_receipt_and_keeps_call_id_bound(gateway, monkeypatch, validation_error):
     from pydantic import TypeAdapter
     from opendirector.domain.creation.commands import parse_command
 
@@ -1656,7 +1793,8 @@ async def test_post_dispatch_failure_keeps_call_id_bound(gateway, monkeypatch, v
         'id': spec_id, 'projectId': str(run.project_id), 'kind': 'image', 'purpose': 'generation',
     }}}
     failed = await gateway.call('bound', 'execute_command', arguments)
-    assert failed.error and not failed.release_id
+    assert failed.error is None and failed.value['status'] == 'applied'
+    assert not failed.release_id
     assert [str(spec.id) for spec in projects.snapshot(run.project_id).generationSpecs] == [spec_id]
     assert (await gateway.call('bound', 'execute_command', arguments)).value == failed.value
     changed = {'type': 'generationSpec.create', 'payload': {'spec': {
@@ -1688,6 +1826,10 @@ async def test_post_dispatch_failure_keeps_call_id_bound(gateway, monkeypatch, v
 async def test_task_tool_input_failure_releases_id_before_service_dispatch(gateway, name, parameters, tool):
     from types import SimpleNamespace
 
+    run, projects = gateway.run, gateway.business.projects
+    projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
+        commandId=uuid4(), payload={'name': 'Media task tool'})))
+    projects.open(run.project_id, run.session)
     calls = []
 
     async def submit(project_id, request, session):
@@ -1740,6 +1882,11 @@ async def test_audio_transcribe_retries_invalid_model_by_omitting_it(gateway):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
+    run, projects = gateway.run, gateway.business.projects
+    projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
+        commandId=uuid4(), payload={'name': 'Media task tool'})))
+    projects.open(run.project_id, run.session)
+
     args = {'taskId': str(uuid4()), 'sourceAssetId': str(uuid4())}
     submit = AsyncMock(return_value={'id': args['taskId'], 'tool': 'audio-transcribe', 'status': 'queued'})
     gateway.business.generation = SimpleNamespace(tool_tasks=SimpleNamespace(submit=submit))
@@ -1764,6 +1911,10 @@ async def test_task_service_failure_keeps_id_bound(gateway, failure_kind):
     from types import SimpleNamespace
     from pydantic import TypeAdapter
 
+    run, projects = gateway.run, gateway.business.projects
+    projects.execute(parse_command(dict(type='project.create', projectId=run.project_id,
+        commandId=uuid4(), payload={'name': 'Media task tool'})))
+    projects.open(run.project_id, run.session)
     calls = []
 
     async def submit(project_id, request, session):
@@ -2528,3 +2679,36 @@ async def test_tool_keys_overlap_but_global_write_waits_for_both(gateway, monkey
     await asyncio.gather(first, second, duplicate, barrier)
     assert [entered.get_nowait(), entered.get_nowait()] == ['c', 'd']
     await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_independent_canvas_writes_overlap_at_project_dispatch(gateway, monkeypatch):
+    projects, run = gateway.business.projects, gateway.run
+    pid = str(run.project_id)
+    projects.execute(parse_command({
+        'type': 'project.create', 'projectId': pid, 'commandId': uuid4(), 'payload': {'name': 'Parallel writes'},
+    }))
+    projects.open(run.project_id, run.session)
+    entered, release = threading.Event(), threading.Event()
+    execute = projects.execute
+
+    def pause_first(command, **kwargs):
+        if command.payload.item.title == 'First':
+            entered.set()
+            assert release.wait(10)
+        return execute(command, **kwargs)
+
+    def show(title):
+        item = {'id': str(uuid4()), 'projectId': pid, 'kind': 'text', 'title': title, 'binding': {'role': 'empty'}}
+        return gateway.call(title, 'execute_command', {'type': 'canvas.show', 'payload': {'item': item}})
+
+    monkeypatch.setattr(projects, 'execute', pause_first)
+    first = asyncio.create_task(show('First'))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        second = await asyncio.wait_for(show('Second'), 5)
+        assert second.value['status'] == 'applied'
+    finally:
+        release.set()
+        await gateway.close()
+    assert (await first).value['status'] == 'applied'

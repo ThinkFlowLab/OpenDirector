@@ -107,7 +107,12 @@ export function CanvasVideoPreview({
   const [requested, setRequested] = useState(false);
   const [manualPlay, setManualPlay] = useState(false);
   const [hoverReady, setHoverReady] = useState(false);
-  const resolved = useAssetMedia(props.src, !posterFirst || requested);
+  const resolved = useAssetMedia(
+    props.src, !posterFirst || requested, posterFirst ? "playback" : "original",
+  );
+  const [streamResult, setStreamResult] = useState<{ src: string; failed: boolean }>();
+  const streamFailed = !!resolved.streaming && streamResult?.src === resolved.src && !!streamResult?.failed;
+  const pendingStream = !!resolved.streaming && streamResult?.src !== resolved.src;
   const poster = useAssetMedia(posterFirst ? props.src : undefined, undefined, "canvas-thumbnail");
   const subtitle = useAssetText(subtitleSrc);
   const cues = useMemo(
@@ -201,30 +206,44 @@ export function CanvasVideoPreview({
         document.fullscreenElement === frame.current ||
           document.fullscreenElement === element.current,
       );
+    const media = element.current;
     document.addEventListener("fullscreenchange", sync);
     return () => {
       document.removeEventListener("fullscreenchange", sync);
-      element.current?.pause();
+      media?.pause();
+      if (media?.getAttribute("src")?.startsWith("opendirector://app/_video/")) {
+        media.removeAttribute("src");
+        media.load();
+      }
     };
   }, []);
+
+  const retryOriginal = () => {
+    if (streamFailed && requestedSeek.current === undefined && currentTime > 0)
+      requestedSeek.current = currentTime;
+    setStreamResult(undefined);
+    setPlaybackError(false);
+    resolved.retry(streamFailed);
+  };
 
   const togglePlay = () => {
     const media = element.current;
     if (!media || playback.blocked) return;
-    if (!media.paused || (manualPlay && !resolved.src && resolved.state !== "failed")) {
+    if ((!media.paused && !streamFailed) ||
+        (manualPlay && (pendingStream || (!resolved.src && resolved.state !== "failed")))) {
       playIntent.current = false;
       setManualPlay(false);
       setUserPaused(true);
       media.pause();
       return;
     }
-    if (resolved.state === "failed") resolved.retry();
+    if (resolved.state === "failed" || streamFailed) retryOriginal();
     playback.claim(media);
     setRequested(true);
     setUserPaused(false);
     setManualPlay(true);
     playIntent.current = true;
-    if (resolved.src) startPlayback(media);
+    if (resolved.src && !streamFailed) startPlayback(media);
   };
 
   const seek = (time: number) => {
@@ -285,8 +304,8 @@ export function CanvasVideoPreview({
 
   const caption = captionsEnabled ? cueAt(cues, currentTime) : undefined;
 
-  const loadingOriginal = posterFirst && requested && resolved.state === "loading";
-  const failedOriginal = requested && resolved.state === "failed";
+  const loadingOriginal = posterFirst && requested && (resolved.state === "loading" || pendingStream);
+  const failedOriginal = requested && (resolved.state === "failed" || streamFailed);
   const failedPoster = posterFirst && poster.state === "failed" && !requested;
 
   return (
@@ -371,8 +390,18 @@ export function CanvasVideoPreview({
           setCurrentTime(event.currentTarget.currentTime);
           props.onSeeked?.(event);
         }}
+        onLoadedData={(event) => {
+          if (resolved.streaming && resolved.src === event.currentTarget.currentSrc && resolved.src) {
+            setStreamResult({ src: resolved.src, failed: false });
+          }
+          props.onLoadedData?.(event);
+        }}
         onError={(event) => {
-          setPlaybackError(true);
+          if (resolved.streaming && resolved.src === event.currentTarget.currentSrc && resolved.src) {
+            setStreamResult({ src: resolved.src, failed: true });
+            setPlaying(false);
+            if (event.currentTarget.error?.code === MediaError.MEDIA_ERR_DECODE) setPlaybackError(true);
+          } else setPlaybackError(true);
           props.onError?.(event);
         }}
       />
@@ -387,7 +416,7 @@ export function CanvasVideoPreview({
               className="cw-placeholder-upload nodrag nopan"
               onClick={(event) => {
                 event.stopPropagation();
-                if (failedOriginal) resolved.retry();
+                if (failedOriginal) retryOriginal();
                 else poster.retry();
               }}
             >

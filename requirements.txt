@@ -51,7 +51,9 @@ import-linter==2.16
 iniconfig==2.3.1
     # via pytest
 markdown-it-py==4.2.0
-    # via rich
+    # via
+    #   opendirector (pyproject.toml)
+    #   rich
 mdurl==0.1.2
     # via markdown-it-py
 numpy==2.5.5
@@ -115,6 +117,8 @@ typing-inspection==0.4.4
     #   pydantic
 uv==0.11.16
 uvicorn==0.54.0
+    # via opendirector (pyproject.toml)
+webrtcvad-wheels==2.0.14.post1
     # via opendirector (pyproject.toml)
 yt-dlp==2026.11.23
     # via opendirector (pyproject.toml)

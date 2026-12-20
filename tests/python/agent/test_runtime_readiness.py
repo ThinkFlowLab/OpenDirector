@@ -18,6 +18,9 @@ pytestmark = pytest.mark.cpu
     ('claude', '{"loggedIn":true}', 0, 'ready'),
     ('claude', '{"loggedIn":false}', 1, 'needs_login'),
     ('claude', 'invalid output', 0, 'unknown'),
+    ('workbuddy', 'Authentication required. Please use /login command to sign in to your account', 0, 'needs_login'),
+    ('workbuddy', 'Logged in as user@example.com', 0, 'ready'),
+    ('workbuddy', '', 1, 'unknown'),
 ])
 @requires_posix()
 def test_login_readiness(tmp_path, monkeypatch, engine, output, exit_code, expected):
@@ -33,6 +36,28 @@ def test_missing_install(monkeypatch):
     assert asyncio.run(runtime.runtime_readiness('codex')) == 'not_installed'
 
 
+@pytest.mark.parametrize('engine', ['default', 'opencode'])
+def test_missing_git_is_not_reported_ready(engine, monkeypatch):
+    class Process:
+        returncode = 0
+
+        async def communicate(self):
+            return b'1.19.5\n', b''
+
+        async def wait(self):
+            return 0
+
+    async def spawn(*args, **kwargs):
+        if args[0] == 'git':
+            raise FileNotFoundError('git')
+        return Process()
+
+    monkeypatch.setattr(runtime.native, 'bundled_engine', lambda: 'opencode')
+    monkeypatch.setattr(runtime.native, 'executable', lambda _: '/bin/opencode')
+    monkeypatch.setattr(runtime.native.asyncio, 'create_subprocess_exec', spawn)
+    assert asyncio.run(runtime.runtime_readiness(engine)) == 'unknown'
+
+
 def test_catalog_probes_cli_and_bundled_separately(monkeypatch):
     calls = []
 
@@ -42,8 +67,8 @@ def test_catalog_probes_cli_and_bundled_separately(monkeypatch):
 
     monkeypatch.setattr(runtime, 'runtime_readiness', probe)
     result = asyncio.run(runtime.configured_runtimes())
-    assert calls == ['default', 'opencode', 'jiuwenswarm', 'deepseek', 'codex', 'claude', 'pi', 'antigravity']
-    assert [item['status'] for item in result] == ['ready', 'ready', 'ready', 'ready', 'ready', 'needs_login', 'ready', 'ready']
+    assert calls == ['default', 'opencode', 'jiuwenswarm', 'deepseek', 'codex', 'claude', 'pi', 'antigravity', 'workbuddy']
+    assert [item['status'] for item in result] == ['ready', 'ready', 'ready', 'ready', 'ready', 'needs_login', 'ready', 'ready', 'ready']
 
 
 def test_opencode_binary_sources(monkeypatch, tmp_path):

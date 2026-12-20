@@ -49,10 +49,11 @@ async def empty_skills(*args):
 def assistant(tmp_path, monkeypatch):
     """A project whose first turn blocks until the test lets it finish."""
     contexts = []
-    gate = {'started': threading.Event(), 'release': threading.Event()}
+    gate = {'started': threading.Event(), 'release': threading.Event(), 'earlier': []}
 
     async def stream(self, run):
         contexts.append(run.messages)
+        gate['earlier'].append(run.earlier_references)
         gate['started'].set()
         yield {'type': 'delta', 'text': '收到：' + run.messages[-1]['content']}
         await asyncio.to_thread(gate['release'].wait, 10)
@@ -217,6 +218,36 @@ def test_stop_cancels_the_chain_and_leaves_queued_messages_cancelled(assistant):
     assert [item['status'] for item in client.get(path).json()['messages']] == [
         'complete', 'stopped', 'cancelled']
     assert len(contexts) == 1
+
+
+def test_cancelled_requests_and_references_stay_in_history_only(assistant):
+    client, path, contexts, gate = assistant
+    base = path.removesuffix('/assistant')
+    asset = client.post(base + '/commands', json={
+        'projectId': base.rsplit('/', 1)[1], 'commandId': str(uuid4()), 'type': 'asset.writeText',
+        'payload': {'name': 'unused.md', 'text': 'draft'}}).json()['changed'][0]['id']
+    first = str(uuid4())
+    with ThreadPoolExecutor() as pool:
+        pending = pool.submit(client.post, path + '/turns', json={'id': first, 'text': 'opening'})
+        assert gate['started'].wait(5)
+        for text in ('discard one', 'discard two'):
+            queued = client.post(path + '/messages', json={'id': str(uuid4()), 'text': text, 'assets': [asset]})
+            assert queued.status_code == 202
+        assert client.post(path + f'/turns/{first}/stop').is_success
+        gate['release'].set()
+        pending.result(timeout=5)
+
+    for text, assets in (('continue', []), ('discard one', [asset]), ('next', [])):
+        result = client.post(path + '/turns', json={'id': str(uuid4()), 'text': text, 'assets': assets})
+        assert frames(result)[-1]['error'] is None
+    saved = client.get(path).json()['messages']
+    assert [row['text'] for row in saved if row['status'] == 'cancelled'] == ['discard one', 'discard two']
+    assert saved[2]['turnReferences'][0]['asset']['assetId'] == asset
+    assert [row['content'] for row in contexts[1] if row['role'] == 'user'] == ['opening', 'continue']
+    assert [row['content'].splitlines()[0] for row in contexts[2] if row['role'] == 'user'] == [
+        'opening', 'continue', 'discard one']
+    assert gate['earlier'][:3] == [(), (), ()]
+    assert [str(ref.id) for ref in gate['earlier'][3]] == [saved[-4]['turnReferences'][0]['id']]
 
 
 def test_supplementary_message_that_cannot_run_is_rejected_before_it_is_queued(assistant, monkeypatch):

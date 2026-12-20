@@ -14,7 +14,8 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExt
 import type { NodeConflictResolution } from "../../../backend/canvasRebase.ts";
 import { checkConflictChoices, getPendingRebase, setPendingRebase, subscribePendingRebase } from "./canvasConflictStore.ts";
 import { NodeConflictOverlay } from "./NodeConflictOverlay.tsx";
-import type { AssistantModelSelection } from "../../../backend/chat.ts";
+import { resolveCanvasLink as resolveChatCanvasLink, type AssistantModelSelection } from "../../../backend/chat.ts";
+import { settleChatDraft } from "../../../backend/chatDrafts.ts";
 import { createNode, type CanvasNode } from "../../providers/model.ts";
 import { NodeVersionHistory } from "../NodeVersionHistory";
 import { videoDraftSize } from "../videoDraftSize";
@@ -22,7 +23,7 @@ import { videoDraftSize } from "../videoDraftSize";
 import openDirectorLogoAnimation from "../../../assets/open_director_logo_anim.gif";
 import { request as apiRequest, errorMessage, json as apiJson } from "../../../backend/api.ts";
 import { projectAssetMetadata } from "../../../backend/creationProjection.ts";
-import { creationClient, objectVersion } from "../../../backend/creationClient.ts";
+import { creationClient, objectVersion, visibleItems } from "../../../backend/creationClient.ts";
 import { showExistingItem } from "../canvasAssetPlacement.ts";
 
 import { previewImageSelection } from "../../../backend/imageSelections";
@@ -33,7 +34,7 @@ import { TimelinePackageImport, exportTimelinePackage as exportNativeTimelinePac
 import { readLocalResource } from "../../timeline/timelineExport.ts";
 import { timelinePublication } from "../../../backend/timelinePublication";
 import { acknowledgeToolPlacement, cancelToolTask } from "../../../backend/tools.ts";
-import { createWorkspaceProject, listWorkspaceProjects, openWorkspaceProject, saveWorkspaceDocument, workspaceProjection } from "../../../backend/workspace";
+import { createWorkspaceProject, listWorkspaceProjects, openWorkspaceProject, saveWorkspaceDocument, workspaceProjection, workspaceProjectPath } from "../../../backend/workspace";
 import { studyImage } from "../../library/assets";
 import { ExampleCanvasDialog } from "./example/ExampleCanvasDialog.tsx";
 import {
@@ -45,6 +46,7 @@ import {
 import { useExampleImport } from "./example/useExampleImport.ts";
 
 import { AssistantPanel } from "../../assistant/AssistantPanel";
+import { canvasNodeState, liveFocusInstallAllowed, sameCanvasDocument, type CanvasNodeState } from "../../assistant/assistantCanvasLink";
 import { AssetMediaActive } from "../../library/useAssetMedia.tsx";
 import { CanvasActionsContext } from "../CanvasActionsContext";
 import { CanvasConnectionLine, CanvasConnectionPreview, CanvasInteractionOverlay } from "../CanvasConnections";
@@ -85,6 +87,7 @@ import { LocalMediaEditor } from "../../media-tools/LocalMediaEditor";
 import { canAddReference, MAX_ZOOM, MIN_ZOOM } from "../../providers/model";
 import { gridSplitImage } from "../nodeActionWorkflow";
 import { NodeComposer } from "../NodeComposer";
+import type { PromptOptimizationResult } from "../promptOptimization.ts";
 import { incomingReferenceNodes } from "../generationReferenceContent.ts";
 import { pinnedPrecheckNodes, presetReferenceSources } from "../workspaceInteraction.ts";
 
@@ -119,6 +122,7 @@ import { subjectImportSelection, subjectTargetIdentity } from "../../library/sub
 
 import { TextNodeComposer } from "../TextNodeComposer";
 import "../themes.css";
+import { CharacterWorkshopEditor } from "../CharacterWorkshopEditor";
 import { TimelineEditor } from "../../timeline/TimelineEditor";
 import { TimelineOutputShortcut, useTimelineOutput } from "../../timeline/TimelineOutput";
 import { CANVAS_TOOLS, createCanvasToolTask, initialToolParameters, transcriptionSelection } from "../../media-tools/toolCatalog";
@@ -167,6 +171,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     canvasVisible,
     workspaceMode,
     changeWorkspaceMode,
+    assistantModels,
     assistantOpen,
     assistantSelectionRequest,
     backendCatalog,
@@ -234,6 +239,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     hasToolbar,
     help,
     historyRef,
+    importAbort,
     historyReplaying,
     importActionResultFiles,
     importActionResults,
@@ -357,6 +363,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     subjectImport,
     subjectLibraryBusy,
     switchDocument,
+    setSwitching,
     switching,
     switchPending,
     syncServiceResults,
@@ -376,6 +383,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     zoomMenu,
   } = rt;
 
+  const [focusVideoLimit, setFocusVideoLimit] = useState(false);
   const canvasEntry = useRef<((ready: boolean) => void) | null>(null);
   const historyLabel = (action: "undo" | "redo", source?: string) =>
     source === "external" || source === "agent"
@@ -424,6 +432,27 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     },
     [pendingRebase, doc.id, historyRef, saveQueue, setHistory, t],
   );
+  const currentDraft = useMemo(() => composerNode?.type === "video"
+    ? jobs.find((job) => job.nodeId === composerNode.id && job.deliveredAssetId && job.serviceTask?.draftState)
+    : undefined, [jobs, composerNode?.id, composerNode?.type]);
+  const retryDialog = useRef<HTMLDialogElement>(null);
+  const [retry, setRetry] = useState<{ id: string; unknown: string } | null>(null);
+  async function finalizeDraft(id: string, confirmed?: string) {
+    try {
+      if (readOnly || !(await persist(historyRef.current.present))) return;
+      const unknown = jobs.find((job) => job.taskId === id)?.serviceTask?.unknownFinalJobId;
+      if (confirmed && unknown !== confirmed) return;
+      if (unknown && !confirmed) {
+        setRetry({ id, unknown });
+        retryDialog.current?.showModal();
+        return;
+      }
+      const receipt = await creationClient(doc.id).finalizeDraft(id, unknown);
+      if (receipt.status === "accepted") notify(t("canvas.workspace.toast.generationSubmitted"));
+    } catch (error) {
+      notify(errorMessage(error));
+    }
+  }
   const origins = useMemo(() => videoOrigins(jobs), [jobs]);
   const videoContext = useMemo(() => videoSelection(
     single ? [single] : selectedNodes, doc.nodes, origins,
@@ -486,7 +515,228 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     openModelSettings("image");
     return new Promise(resolve => { canvasEntry.current = resolve; });
   }
-  const viewChatResult = useChatResultLocation(rt, requestCanvasEntry);
+  const { viewChatResult, locateCanvasItem } = useChatResultLocation(rt, requestCanvasEntry);
+
+  const waitForCanvasFrame = () =>
+    new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+
+  const showCanvasSurface = async () => {
+    if (workspaceMode !== "canvas") {
+      if (!(await requestCanvasEntry())) return false;
+      if (assistantLayout.mobile) setAssistantOpen(false);
+      else setAssistantOpen(true);
+      changeWorkspaceMode("canvas");
+      await waitForCanvasFrame();
+    } else if (assistantLayout.mobile && assistantOpen) {
+      setAssistantOpen(false);
+      await waitForCanvasFrame();
+    }
+    return true;
+  };
+
+  const focusCanvasItem = async (id: string) => {
+    if (!(await showCanvasSurface())) return false;
+    const current = historyRef.current.present;
+    const node = current.nodes.find((candidate) => candidate.id === id);
+    if (!node) return false;
+    selectAndFocus(node);
+    return true;
+  };
+
+  const focusLiveCanvasNode = async (
+    id: string,
+    isCurrent: () => boolean = () => true,
+  ): Promise<CanvasNodeState> => {
+    const client = creationClient(doc.id);
+    await client.refresh();
+    if (!isCurrent()) return "visible";
+    let snapshot = client.snapshot;
+    let item = snapshot.canvasItems.find((candidate) => candidate.id === id);
+    if (!item) return "missing";
+    if (!visibleItems(snapshot).has(item.id)) return "hidden";
+    if (!(await showCanvasSurface()))
+      throw new Error(t("assistant.reply.canvasLink.unavailable"));
+    if (!isCurrent()) return "visible";
+    await client.refresh();
+    if (!isCurrent()) return "visible";
+    snapshot = client.snapshot;
+    item = snapshot.canvasItems.find((candidate) => candidate.id === id);
+    if (!item) return "missing";
+    if (!visibleItems(snapshot).has(item.id)) return "hidden";
+    const projection = workspaceProjection(doc.id);
+    let next = await projection.read(snapshot);
+    if (!isCurrent()) return "visible";
+    let current = historyRef.current.present;
+    const clean =
+      current.id === doc.id &&
+      client.snapshot === snapshot &&
+      sameCanvasDocument(current, projection.baseline);
+    if (!clean) {
+      const pending = current;
+      invalidateScheduledAutosave();
+      if (!(await persist(pending)))
+        throw new Error(t("assistant.reply.canvasLink.unavailable"));
+      if (!isCurrent() || historyRef.current.present !== pending) return "visible";
+      await client.refresh();
+      if (!isCurrent()) return "visible";
+      snapshot = client.snapshot;
+      item = snapshot.canvasItems.find((candidate) => candidate.id === id);
+      if (!item) return "missing";
+      if (!visibleItems(snapshot).has(item.id)) return "hidden";
+      next = await projection.read(snapshot);
+      if (!isCurrent()) return "visible";
+      current = historyRef.current.present;
+      if (
+        !liveFocusInstallAllowed(
+          doc.id,
+          pending,
+          current,
+          client.snapshot,
+          snapshot,
+        )
+      )
+        return "visible";
+    }
+    projection.baseline = next;
+    projection.basis = snapshot;
+    setHistory((history) => ({ ...history, present: next }));
+    requestAnimationFrame(() => {
+      if (!isCurrent()) return;
+      const node = historyRef.current.present.nodes.find(
+        (candidate) => candidate.id === id,
+      );
+      if (node) rt.selectAndFocus(node);
+    });
+    return "visible";
+  };
+
+  const revealCanvasItem = (id: string) => {
+    if (readOnly) {
+      notify(t("canvas.workspace.preview.mode"));
+      return;
+    }
+    void (async () => {
+      invalidateScheduledAutosave();
+      if (!(await persist(historyRef.current.present))) return;
+      const client = creationClient(doc.id);
+      await client.refresh();
+      if (!client.snapshot.canvasItems.some((candidate) => candidate.id === id)) {
+        notify(t("assistant.reply.canvasLink.missing"));
+        return;
+      }
+      if (!(await showCanvasSurface())) return;
+      await client.refresh();
+      const item = client.snapshot.canvasItems.find(
+        (candidate) => candidate.id === id,
+      );
+      if (!item) {
+        notify(t("assistant.reply.canvasLink.missing"));
+        return;
+      }
+      if (!visibleItems(client.snapshot).has(item.id)) {
+        await showExistingItem(client, item);
+        invalidateScheduledAutosave();
+        await client.refresh();
+      }
+      const projection = workspaceProjection(doc.id),
+        snapshot = client.snapshot,
+        next = await projection.read(snapshot);
+      const current = historyRef.current.present;
+      if (
+        current.id !== doc.id ||
+        client.snapshot.eventCursor !== snapshot.eventCursor ||
+        !sameCanvasDocument(current, projection.baseline)
+      )
+        return;
+      projection.baseline = next;
+      projection.basis = snapshot;
+      setHistory((history) => ({ ...history, present: next }));
+      requestAnimationFrame(() => {
+        const node = historyRef.current.present.nodes.find(
+          (candidate) => candidate.id === id,
+        );
+        if (node) rt.selectAndFocus(node);
+      });
+    })().catch((error) => notify(errorMessage(error)));
+  };
+
+  const openCanvasLinkProject = (projectId: string, nodeId?: string) => {
+    const path = workspaceProjectPath(projectId);
+    const target = nodeId
+      ? `${path}?focus=${encodeURIComponent(nodeId)}`
+      : path;
+    if (!window.opendirectorDesktop) {
+      window.open(target, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (switchPending.current) return;
+    switchPending.current = true;
+    setSwitching(true);
+    const source = creationClient(doc.id);
+    source.pauseDisplayReads();
+    importAbort.current?.abort();
+    importAbort.current = null;
+    let leaving = false;
+    void (async () => {
+      try {
+        if (!readOnly) {
+          for (;;) {
+            invalidateScheduledAutosave();
+            if (!(await persistCurrentDocument(
+              () => historyRef.current.present,
+              persist,
+            ))) {
+              notify(t("canvas.workspace.error.switchSaveFailed"));
+              return;
+            }
+            const snapshot = historyRef.current.present;
+            await settleChatDraft(doc.id);
+            if (historyRef.current.present === snapshot) break;
+          }
+        }
+        window.location.assign(target);
+        leaving = true;
+      } catch (error) {
+        notify(errorMessage(error));
+      } finally {
+        if (!leaving) {
+          source.resumeDisplayReads();
+          switchPending.current = false;
+          setSwitching(false);
+        }
+      }
+    })();
+  };
+
+  const routedFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || routedFocus.current === doc.id) return;
+    routedFocus.current = doc.id;
+    const target = new URLSearchParams(window.location.search).get("focus");
+    if (!target) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("focus");
+    window.history.replaceState(window.history.state, "", url);
+    const current = historyRef.current.present;
+    const state = canvasNodeState(current.nodes, current.hiddenNodes, target);
+    if (state === "visible") {
+      void focusCanvasItem(target).catch((error) =>
+        notify(errorMessage(error)),
+      );
+    } else if (state === "hidden") {
+      if (readOnly) notify(t("canvas.workspace.preview.mode"));
+      else notify(t("assistant.reply.canvasLink.hiddenHint"), {
+        action: {
+          label: t("assistant.reply.canvasLink.reveal"),
+          onClick: () => revealCanvasItem(target),
+        },
+      });
+    } else {
+      notify(t("assistant.reply.canvasLink.missing"));
+    }
+  }, [doc.id, ready]);
 
   const [exampleEntries, setExampleEntries] = useState<ExampleEntry[] | null>(null);
   const [welcomeExampleId, setWelcomeExampleId] = useState<string | null>(null);
@@ -603,42 +853,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       ? () => void controlPipeline(selectedGroupPipeline.executionId, "resume")
       : () => runWorkflow(single.id, "reuse")
     : undefined;
-
-  // Canvas locking is no longer offered. Locks saved while it was available are
-  // released the first time this browser opens the project, parents first (a
-  // locked group blocks its children). Later locks from the Agent or the API
-  // are kept and can be released from the context menu. Run locks participate
-  // in persisted layout and are kept from the first open.
-  const unlockedOnOpen = useRef<string | null>(null);
-  useEffect(() => {
-    // The startup placeholder and empty projects have nothing to release.
-    if (unlockedOnOpen.current === doc.id || !doc.nodes.length) return;
-    unlockedOnOpen.current = doc.id;
-    const key = `opendirector.legacyLocksReleased:${doc.id}`;
-    try {
-      if (localStorage.getItem(key)) return;
-      localStorage.setItem(key, "1");
-    } catch {
-      return; // Without storage the open-time release could repeat; keep locks.
-    }
-    const managedIds = new Set<string>();
-    const locked = orderNodesForCanvas(doc.nodes).filter((node) => {
-      if (node.autoLayout || (node.parentId && managedIds.has(node.parentId))) {
-        managedIds.add(node.id);
-        return false;
-      }
-      return node.locked;
-    });
-    if (!locked.length) return;
-    command({
-      type: "batch",
-      commands: locked.map((node) => ({
-        type: "update-node",
-        id: node.id,
-        patch: { locked: false },
-      })),
-    });
-  }, [doc.id, doc.nodes]);
 
   const desktop = !!window.opendirectorDesktop;
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(() => {
@@ -2298,6 +2512,9 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                     },
                   })
                 }
+                currentDraft={currentDraft}
+                onFinalizeDraft={backendCatalog.connected && !readOnly ? finalizeDraft : undefined}
+                onDraftHistory={() => setPanel("history")}
                 onRun={() => prepareGeneration(composerNode.id)}
                 onCancel={() => {
                   cancelServiceRuns(composerNode.id);
@@ -2335,7 +2552,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                   if (!(await persist(current, false)))
                     throw new Error(t("generation.optimize.saveFailed"));
                   signal.throwIfAborted();
-                  return apiRequest<{ prompt: string; audioOmitted: boolean }>(
+                  return apiRequest<PromptOptimizationResult>(
                     `/creation/projects/${current.id}/items/${composerNode.id}/optimize-prompt`,
                     {
                       ...apiJson("POST", {
@@ -2429,8 +2646,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 })),
               )}
               <hr />
-              {/* Locking is not offered, but a node locked by the Agent, the API or an
-                  undo of the open-time unlock must still be recoverable. */}
               {selected.some((id) => lockedIds.has(id)) &&
                 menuButton(t("canvas.workspace.menu.unlock"), "unlock", () => {
                   const byId = new Map(doc.nodes.map((node) => [node.id, node]));
@@ -2463,7 +2678,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 single.data.src &&
                 menuButton(t("canvas.workspace.menu.editImage"), "crop", () => openEditor(single))}
               {single &&
-                ["timeline", "stack", "tool", "external", "motion"].includes(
+                ["timeline", "stack", "tool", "external", "motion", "character_workshop"].includes(
                   single.type,
                 ) &&
                 menuButton(t("canvas.workspace.menu.openEditor"), single.type, () => openEditor(single))}
@@ -2734,16 +2949,18 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                   ? () => void syncServiceResults()
                   : undefined
               }
+              onVideoLimitSettings={backendCatalog.connected ? () => {
+                setFocusVideoLimit(true);
+                setSettingsCategory("general");
+                setSettingsOpen(true);
+              } : undefined}
               onTaskAction={
                 backendCatalog.connected
                   ? async (job, action) => {
                       if (!job.taskId) return;
                       try {
                         if (action === "finalize") {
-                          if (readOnly || !(await persist(historyRef.current.present))) return;
-                          const receipt = await creationClient(doc.id).finalizeDraft(job.taskId);
-                          if (receipt.status === "accepted") notify(t("canvas.workspace.toast.generationSubmitted"));
-                          return;
+                          return finalizeDraft(job.taskId);
                         }
                         if (job.tool) {
                           if (action === "cancel")
@@ -2762,49 +2979,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                     }
                   : undefined
               }
-              onLocate={(id) => {
-                void (async () => {
-                  if (!(await persist(historyRef.current.present))) return;
-                  const client = creationClient(doc.id);
-                  await client.refresh();
-                  const item = client.snapshot.canvasItems.find(
-                    (item) => item.id === id,
-                  );
-                  if (!item) {
-                    notify(t("canvas.workspace.toast.configNotVisible"));
-                    return;
-                  }
-                  await showExistingItem(client, item);
-                  const projection = workspaceProjection(doc.id),
-                    snapshot = client.snapshot,
-                    next = await projection.read(snapshot);
-                  const current = historyRef.current.present;
-                  if (
-                    current.id !== doc.id ||
-                    client.snapshot.eventCursor !== snapshot.eventCursor ||
-                    JSON.stringify([current.nodes, current.edges]) !==
-                      JSON.stringify([
-                        projection.baseline.nodes,
-                        projection.baseline.edges,
-                      ])
-                  )
-                    return;
-                  projection.baseline = next;
-                  projection.basis = snapshot;
-                  setHistory((history) => ({ ...history, present: next }));
-                  setSelected([id]);
-                  requestAnimationFrame(
-                    () =>
-                      void flow.fitView({
-                        nodes: [{ id }],
-                        padding: 0.7,
-                        maxZoom: 1,
-                        duration: 200,
-                      }),
-                  );
-                })().catch((error) => notify(errorMessage(error)));
-                return;
-              }}
+              onLocate={(id) => revealCanvasItem(id)}
               onRestore={(entries, requests = false) => {
                 if (readOnly) return;
                 void (async () => {
@@ -2957,7 +3132,49 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           onTurnEnd={() => void syncServiceResults()}
           onPreviewResult={setPreview}
           onViewResultOnCanvas={viewChatResult}
+          onLocateCanvasItem={locateCanvasItem}
           onEditResult={rt.openProjectEditor}
+          onFocusCanvasNode={(id): CanvasNodeState => {
+            const current = historyRef.current.present;
+            const state = canvasNodeState(
+              current.nodes,
+              current.hiddenNodes,
+              id,
+            );
+            if (state === "visible")
+              void focusCanvasItem(id).catch((error) =>
+                notify(errorMessage(error)),
+              );
+            return state;
+          }}
+          onFocusLiveCanvasNode={(id, isCurrent) =>
+            focusLiveCanvasNode(id, isCurrent)
+          }
+          onRevealCanvasNode={(id) => revealCanvasItem(id)}
+          onMaterializeCanvasAsset={(assetId) => {
+            if (readOnly) {
+              notify(t("canvas.workspace.preview.mode"));
+              return;
+            }
+            void (async () => {
+              const client = creationClient(doc.id);
+              await client.refresh();
+              const asset = client.snapshot.assets.find(
+                (candidate) => candidate.id === assetId,
+              );
+              if (!asset) {
+                notify(t("canvasNodes.assets.versionChanged"));
+                return;
+              }
+              await viewChatResult(asset);
+            })().catch((error) => notify(errorMessage(error)));
+          }}
+          onOpenProject={(projectId, nodeId) =>
+            openCanvasLinkProject(projectId, nodeId)
+          }
+          onResolveCanvasLink={(link) =>
+            resolveChatCanvasLink(doc.id, link)
+          }
           onModelSelections={setAssistantModels}
           onAgentModel={onAgentModel}
           onPrepareReferences={() => persist(historyRef.current.present)}
@@ -3030,9 +3247,39 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           onEndEdit={end}
         />
       )}
+      <dialog ref={retryDialog} className="cw-project-dialog" aria-labelledby="draft-retry-title"
+        onClose={() => setRetry(null)}>
+        <h2 id="draft-retry-title">{t("generation.history.finalizeDraft")}</h2>
+        <p>{t("generation.klingDraft.confirm")}</p>
+        <div className="cw-project-dialog-actions">
+          <button type="button" onClick={() => retryDialog.current?.close()}>{t("common.cancel")}</button>
+          <button type="button" className="cw-danger-button" disabled={!retry || readOnly} onClick={() => {
+            retryDialog.current?.close();
+            if (retry) void finalizeDraft(retry.id, retry.unknown);
+          }}>{t("generation.klingDraft.retryPaid")}</button>
+        </div>
+      </dialog>
       {preview && (
         <WorkspacePreview key={preview.id} preview={preview}
           onDownloadNode={downloadNode} onClose={() => setPreview(null)} />
+      )}
+      {editing && editorMode === "default" && editing.type === "character_workshop" && (
+        <EditorModeSwitchContext.Provider value={null}>
+          <CharacterWorkshopEditor
+            key={editing.id}
+            projectId={doc.id}
+            nodeId={editing.id}
+            canvasSources={liveCanvas.sources}
+            models={backendCatalog.models}
+            modelsLoading={backendCatalog.loading}
+            preferredModels={assistantModels}
+            getAssistantModel={() => {
+              const active = assistantModel.current;
+              return active?.projectId === doc.id ? active.selection : null;
+            }}
+            onClose={closeEditor}
+          />
+        </EditorModeSwitchContext.Provider>
       )}
       {timelineOpen && (
         <TimelineEditor
@@ -3460,6 +3707,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           theme={theme}
           initialCategory={settingsCategory}
           initialModelKind={settingsModelKind}
+          focusVideoLimit={focusVideoLimit}
           canvasEntry={canvasEntry.current ? {
             ready: canvasModelReady(),
             onContinue: () => {
@@ -3470,6 +3718,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             },
           } : undefined}
           onClose={() => {
+            setFocusVideoLimit(false);
             resolveCanvasEntry(false);
             setSettingsModelKind(null);
             setSettingsOpen(false);

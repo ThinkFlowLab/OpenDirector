@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Conversation } from "../../../apps/web/src/backend/chat.ts";
-import { draftOf, flushChatDraft, rememberChat } from "../../../apps/web/src/backend/chatDrafts.ts";
+import { draftOf, flushChatDraft, markDraftSubmitted, rememberChat, settleChatDraft } from "../../../apps/web/src/backend/chatDrafts.ts";
 
 const conversation = (extra: Record<string, unknown>): Conversation =>
   ({
@@ -76,6 +76,43 @@ test("draftOf strips revision, activeTurnId, and messages for strict draft endpo
   ]);
 });
 
+test("queued saves skip a submitted snapshot and still save the next draft", async (t) => {
+  const drafts: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    drafts.push(JSON.parse(String(init?.body)).draft);
+    return drafts.length === 1
+      ? Response.json({ detail: "Rejected" }, { status: 422 })
+      : Response.json({});
+  });
+  const value = conversation({ draft: "initial" });
+  rememberChat("retry", value);
+  await assert.rejects(flushChatDraft("retry", { forSend: true }));
+  await flushChatDraft("retry");
+  await Promise.all([flushChatDraft("retry", { forSend: true }), flushChatDraft("retry")]);
+  rememberChat("retry", value);
+  await flushChatDraft("retry");
+  rememberChat("retry", { ...value, draft: "new" });
+  await flushChatDraft("retry");
+  assert.deepEqual(drafts, ["initial", "initial", "initial", "new"]);
+});
+
+test("a save finishing during retry cannot reopen the submitted snapshot", async (t) => {
+  const value = conversation({});
+  const drafts: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    drafts.push(JSON.parse(String(init?.body)).draft);
+    markDraftSubmitted("late", value);
+    return Response.json({});
+  });
+  rememberChat("late", value);
+  await flushChatDraft("late");
+  await flushChatDraft("late");
+  rememberChat("late", { ...value, draft: "new" });
+  markDraftSubmitted("late", value);
+  await flushChatDraft("late");
+  assert.deepEqual(drafts, [value.draft, "new"]);
+});
+
 test("a busy draft is retried with the same serialized input", async (t) => {
   const bodies: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
@@ -147,3 +184,33 @@ for (const [status, code] of [[409, "revision_conflict"], [409, "operation_rejec
     assert.equal(requests, 1);
   });
 }
+
+test("settleChatDraft ignores transcript-only streaming updates", async (t) => {
+  const drafts: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    drafts.push(JSON.parse(String(init?.body)).draft);
+    rememberChat("stream-settle", conversation({
+      draft: "same",
+      messages: [{ id: "m2", role: "assistant", text: "more", status: "streaming" }],
+    }));
+    return Response.json({});
+  });
+  rememberChat("stream-settle", conversation({
+    draft: "same",
+    messages: [{ id: "m1", role: "assistant", text: "partial", status: "streaming" }],
+  }));
+  await settleChatDraft("stream-settle");
+  assert.deepEqual(drafts, ["same"]);
+});
+
+test("settleChatDraft flushes a draft changed while a save is pending", async (t) => {
+  const drafts: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    drafts.push(JSON.parse(String(init?.body)).draft);
+    if (drafts.length === 1) rememberChat("changing-settle", conversation({ draft: "new" }));
+    return Response.json({});
+  });
+  rememberChat("changing-settle", conversation({ draft: "old" }));
+  await settleChatDraft("changing-settle");
+  assert.deepEqual(drafts, ["old", "new"]);
+});

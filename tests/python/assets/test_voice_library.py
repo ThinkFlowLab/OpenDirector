@@ -1,7 +1,9 @@
 """Voice provider contracts, verified upload media and connection identity."""
+import hashlib
 import io
 import json
 import wave
+from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID, uuid4
 
 import httpx
@@ -9,6 +11,7 @@ import pytest
 
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
+from test_creation_canvas_service import project  # noqa: F401 (pytest fixture)
 
 
 pytestmark = pytest.mark.cpu
@@ -159,6 +162,50 @@ def test_explicit_connection_identity_separates_identical_services():
     assert left == right
 
 
+def legacy_selection_id(value, provider='vllm_omni'):
+    assert value.get('authMode', 'none') == 'none' or not value.get('apiKey')
+    parsed = urlsplit(value['url'])
+    host = parsed.hostname.lower()
+    if ':' in host: host = '[' + host + ']'
+    port = parsed.port
+    if port and (parsed.scheme, port) not in {('https', 443), ('http', 80)}: host += ':' + str(port)
+    endpoint = urlunsplit((parsed.scheme.lower(), host, parsed.path.rstrip('/'), '', ''))
+    identity = [provider, value.get('providerId') or value['id'], endpoint, value.get('authMode', 'none'),
+                'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855']
+    return hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
+
+
+def test_legacy_selection_ids_load_only_when_the_connection_is_verifiable():
+    value = config('IndexTeam/IndexTTS-2')
+    value.update(id='legacy-keyless', authMode='none', apiKey='')
+    scope = input_rules(value)['voiceLibrary']['connectionId']
+    legacy = legacy_selection_id(value)
+    assert legacy != scope
+    handler = lambda request: httpx.Response(200, json={
+        'voices': ['default', 'narrator'],
+        'uploaded_voices': [{'id': 'narrator', 'embedding_source': 'audio'}]})  # noqa: E731
+    service = library(value, handler)
+    assert [voice['voiceId'] for voice in
+            service.list(value['id'], connection_id=legacy)['voices']] == ['default', 'narrator']
+    service.validate_selection(value, 'narrator', {'connectionId': legacy, 'voiceId': 'narrator'})
+    service.validate_selection(value, 'narrator', {'connectionId': scope, 'voiceId': 'narrator'})
+    with pytest.raises(ProjectError) as error:
+        service.validate_selection(value, 'narrator', {'connectionId': 'stale', 'voiceId': 'narrator'})
+    assert error.value.code == 'voice_connection_changed'
+
+    moved = config('IndexTeam/IndexTTS-2')
+    moved.update(id='legacy-keyless', authMode='none', apiKey='', url='http://other.test/v1')
+    with pytest.raises(ProjectError) as error:
+        library(moved, handler).list(moved['id'], connection_id=legacy)
+    assert error.value.code == 'voice_connection_changed'
+
+    keyed = config('IndexTeam/IndexTTS-2')
+    keyed['id'] = 'legacy-keyless'
+    with pytest.raises(ProjectError) as error:
+        library(keyed, handler).list(keyed['id'], connection_id='a' * 64)
+    assert error.value.code == 'voice_connection_changed'
+
+
 def test_provider_error_redacts_credentials_but_keeps_diagnosis():
     value = config()
     service = library(value, lambda request: httpx.Response(400, json={'error': {'message': 'bad ref_text private-key'}}))
@@ -275,19 +322,26 @@ def test_upload_rejects_real_duration_and_actual_container_mismatch():
 
 
 @pytest.fixture
-def voice_api(tmp_path, monkeypatch):
-    from fastapi.testclient import TestClient
+def drama_voice(tmp_path, monkeypatch):
     from opendirector.application.library.voice_library import VoiceLibrary
-    from opendirector.infrastructure.local_projects import LocalProjects
     from opendirector.infrastructure.model_configs import ModelConfigs
-    from opendirector_api.main import create_app
-    configs = ModelConfigs(tmp_path)
-    public = configs.save('audio', 'http://voice.test/v1', 'Drama3', '', connection_type='self_hosted', protocol='openai', auth_mode='none')
+
     original = VoiceLibrary.__init__
     def handle(request):
         if request.method == 'GET': return httpx.Response(200, json={'voices': ['default'], 'uploaded_voices': []})
         return httpx.Response(200, json={'success': True, 'voice': {'id': 'alice', 'name': 'Alice', 'ref_text': 'hello'}})
     monkeypatch.setattr(VoiceLibrary, '__init__', lambda self, configs, transport=None: original(self, configs, httpx.MockTransport(handle)))
+    configs = ModelConfigs(tmp_path)
+    public = configs.save('audio', 'http://voice.test/v1', 'Drama3', '', connection_type='self_hosted', protocol='openai', auth_mode='none')
+    return configs, public
+
+
+@pytest.fixture
+def voice_api(tmp_path, drama_voice):
+    from fastapi.testclient import TestClient
+    from opendirector.infrastructure.local_projects import LocalProjects
+    from opendirector_api.main import create_app
+    _, public = drama_voice
     with TestClient(create_app(LocalProjects(tmp_path)), headers={'X-OpenDirector-Request': '1'}) as client:
         yield client, public
 
@@ -391,26 +445,19 @@ def test_moss_create_does_not_require_vllm_consent():
     assert service.create(value['id'], wav(), filename='sample.wav', name='Alice')['voiceId'] == 'cloud-id'
 
 
-def test_agent_voice_operations_share_service_and_confine_recording_path(tmp_path):
+def test_agent_voice_operations_share_service_and_confine_recording_path(project, tmp_path, drama_voice):
     import asyncio
     from opendirector.agent.tools import AgentTools
-    from opendirector.infrastructure.creation_projects import CreationProjects
-    from opendirector.infrastructure.local_projects import LocalProjects
-    from opendirector.infrastructure.model_configs import ModelConfigs
-    configs = ModelConfigs(tmp_path)
-    public = configs.save('audio', 'http://voice.test/v1', 'Drama3', '', connection_type='self_hosted', protocol='openai', auth_mode='none')
-    service = library(configs.resolve(public['id'], 'audio'), lambda request: httpx.Response(200, json=
-        {'voices': ['default'], 'uploaded_voices': []} if request.method == 'GET' else
-        {'success': True, 'voice': {'id': 'alice', 'name': 'Alice', 'ref_text': 'hello'}}))
-    business = AgentTools(CreationProjects(LocalProjects(tmp_path)), None, configs)
-    business.voices = service
-    project_id, turn_id = uuid4(), uuid4()
+    projects, project_id, session = project
+    configs, public = drama_voice
+    business = AgentTools(projects, None, configs)
+    turn_id = uuid4()
     work = tmp_path / 'work'; work.mkdir()
     audio = work / 'sample.wav'; audio.write_bytes(wav())
     async def execute(name, arguments):
-        return await business.execute(project_id, turn_id, 'session', name, name, arguments, [], None, execution_directory=work)
+        return await business.execute(project_id, turn_id, session, name, name, arguments, [], None, execution_directory=work)
     listed = asyncio.run(execute('voice_list', {'modelConfigId': public['id']}))
-    assert listed == service.list(public['id'])
+    assert listed == business.voices.list(public['id'])
     arguments = dict(modelConfigId=public['id'], connectionId=listed['connectionId'], path=str(audio), name='Alice', consent='consent-fixture-01', refText='hello')
     created = asyncio.run(execute('voice_create', arguments))
     assert created['voiceId'] == 'alice' and created['refText'] == 'hello'

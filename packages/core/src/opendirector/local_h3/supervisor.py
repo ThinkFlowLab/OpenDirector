@@ -72,7 +72,7 @@ def _command_output(args: list[str], timeout: float = 15.0, env: dict | None = N
     """Read diagnostic command output as bytes; console codepages vary."""
     try:
         process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                   env=env)
+                                   stdin=subprocess.DEVNULL, env=env)
     except OSError:
         return ''
     try:
@@ -316,7 +316,7 @@ class Supervisor:
             environment['CUDA_VISIBLE_DEVICES'] = cuda_uuid
         log = self.log_path.open('ab')
         self._process = subprocess.Popen(args, cwd=str(self.layout.source), env=environment,
-                                         stdout=log, stderr=subprocess.STDOUT,
+                                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                          creationflags=getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
         self._job = _guard_child(self._process)
         self._watch_exit(self._process)

@@ -14,9 +14,24 @@
 
 如果看不到「仍要打开」，请先从「应用程序」尝试打开 OpenDirector 一次，再回到「隐私与安全性」。如果 Mac 由单位管理，请联系管理员。
 
-如果访达无法打开 DMG，请重新下载，并用 GitHub Releases 上对应安装包旁的 `.sha256` 文件核对校验值。在终端输入 `shasum -a 256` 和下载的 DMG 路径，即可查看校验值。如果 DMG 仍打不开，请反馈原始提示和 macOS 版本。
+### DMG 打不开或提示“OpenDirector 已损坏，无法打开”
 
-如果 macOS 提示 **App** 已损坏、识别到恶意软件，或提示 App 会损坏电脑，请停止并反馈原始提示。
+**如果提示“会损坏你的电脑”、检测到恶意软件，或 Mac 由单位管理，请停止操作并联系管理员或项目维护者。** “已损坏”也可能表示文件被修改。不要仅凭这条提示解除隔离。
+
+1. 从上面的官方 Release 重新下载 DMG 和同名的 `.dmg.sha256` 文件。在终端输入 `shasum -a 256`，留一个空格，把 DMG 拖进终端并按回车。将输出的前 64 位与校验文件中的哈希值逐位比较。如果没有校验文件、结果不一致或访达打不开 DMG，请停止安装并反馈。
+2. 从已核对的 DMG 重新复制 OpenDirector 到「应用程序」，替换旧副本。在终端运行以下命令检查 App 签名，检查通过后再尝试打开。当前版本使用临时签名（ad hoc），签名检查不能证明开发者身份。
+
+   ```sh
+   codesign --verify --deep --strict /Applications/OpenDirector.app
+   ```
+
+3. 如果签名检查报错，请停止。仅当检查通过、仍只提示“已损坏”，且你信任该来源并接受跳过下载隔离检查的风险时，才可手动移除此 App 的隔离标记。此操作无法修复损坏的文件。
+
+   ```sh
+   xattr -d com.apple.quarantine /Applications/OpenDirector.app
+   ```
+
+4. 从「应用程序」重新打开 OpenDirector。如果命令报错或仍打不开，请勿加上 `sudo` 重试。请向维护者提供原始提示、macOS 版本和安装包文件名。
 
 ## 安装桌面端终端命令
 
@@ -170,3 +185,7 @@ Windows 示例使用 Python 3.12；如果安装了其他受支持版本，请将
 抽帧默认使用软件解码。通过源码或 wheel 安装时，在 Apple Silicon Mac 上可以用 `OPENDIRECTOR_HWACCEL=auto` 启动 `opendirector serve` 来试用硬件解码；不设置或设为 `off` 即恢复软件解码。目前仅适用于只含一条视频流、格式为有限范围 8-bit 4:2:0（`yuv420p`）H.264、且不带旋转等流附加数据的素材，且要求 `PATH` 中的 FFmpeg 在 `ffmpeg -hwaccels` 里列出 `videotoolbox`；其他平台、格式和构建仍走软件解码。在已验证的样片（B 帧、变帧率）中，FFmpeg 6.1 和 9.1 抽出的帧都与软件结果逐像素一致；带旋转的素材仍走软件解码。VideoToolbox 不可用时，由 FFmpeg 自身回退，操作照常完成；硬解报错或解码格式在中途变化时，在原时限内用软件重试一次并替换其结果。服务日志会记录 FFmpeg 路径和版本、请求的解码器、实际确认的后端（`videotoolbox`、`software` 或 `unknown`）以及回退原因。
 
 更新源码后重新运行 `python -m pip install -e .`，再启动服务。修改 Python 源码即时生效；修改前端时使用 `opendirector dev`，或重新安装以构建供 `serve` 使用的产物。开发检查见[验证指南](../development/validation.md)。
+
+### 保存大尺寸生成视频
+
+在 **设置 → 通用 → 生成视频保存上限** 调整 vLLM-Omni 和 FastH3-Omni 的 MP4 成片上限。默认 256 MiB，最高 1 GiB。超限后可从生成历史打开限额设置，修改后恢复原任务，不必重新生成。其他供应商和媒体的限制不变。下载缓存、入库暂存和最终文件可能短暂并存，建议预留约三倍文件大小。自托管管理员可在 Host 上设置 `OPENDIRECTOR_GENERATED_VIDEO_MAX_MIB`（1–1024 的整数），作为未保存用户偏好时的默认值。
