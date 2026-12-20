@@ -375,8 +375,7 @@ class PipelineExecutor:
                                          and job.recovery in {'local', 'download', 'remote'})):
                                 step['recoverOnly'] = True
                                 continue
-                            if (job and job.recovery != 'retry' and job.errorDetails
-                                    and job.errorDetails.category == 'submission_unknown'):
+                            if job and job.submission_unconfirmed:
                                 raise ProjectError('原任务是否已提交尚不明确。请先核对原任务，再决定是否重新生成。',
                                                    409, code='pipeline_submission_unknown')
                             step.pop('recoverOnly', None)
@@ -432,17 +431,28 @@ class PipelineExecutor:
             record = await asyncio.to_thread(self._read, path)
             for step in record['steps']:
                 if step['status'] == 'running' and step.get('jobId'):
-                    cancel_cmd = parse_command({
-                        'type': 'job.cancel',
-                        'projectId': str(project_id),
-                        'commandId': str(uuid5(UUID(str(operation_id)), f"cancel:{step['jobId']}")),
-                        'payload': {'jobId': step['jobId']},
-                    })
-                    try:
-                        await self.generation.execute(cancel_cmd, source='background')
-                    except ProjectError:
-                        pass
+                    await self._cancel_step_job(project_id, payload.executionId, step['jobId'])
         return result
+
+    async def _cancel_step_job(self, project_id, execution_id, job_id):
+        for _ in range(6):
+            job = await asyncio.to_thread(self.generation.get_job, project_id, job_id)
+            if job is None or job.cancelRequested or job.status not in {'queued', 'running', 'interrupted'}:
+                return
+            command = parse_command({
+                'type': 'job.cancel',
+                'projectId': str(project_id),
+                'commandId': str(uuid5(execution_id, f'cancel:{job_id}:{job.revision}')),
+                'expectedVersions': [_version('job', job)],
+                'payload': {'jobId': str(job_id)},
+            })
+            receipt = await self.generation.execute(command, source='background')
+            if receipt.status != 'rejected':
+                return
+            issue = receipt.issues[0]
+            if issue.code != 'revision_conflict':
+                raise ProjectError(issue.message, 409, code=issue.code)
+        raise ProjectError(issue.message, 409, code=issue.code)
 
     async def retry(self, project_id, payload, session, *, operation_id, input_fingerprint,
                     active_harness=None, image_models_for=None):
@@ -642,6 +652,10 @@ class PipelineExecutor:
                 record['updatedAt'] = time_ns()
                 await self._persist(record)
 
+            await asyncio.to_thread(self._reload_flags, record)
+            if record.get('cancelRequested'):
+                await self._cancel_step_job(project_id, execution_id, step['jobId'])
+                raise ProjectError('任务已取消。', 409, code='pipeline_job_cancelled')
             job = await self._wait_job(project_id, step['jobId'], recover_only=step.get('recoverOnly', False))
             step['status'] = 'succeeded'
             step['assetId'] = str(job.asset.assetId) if job.asset else None

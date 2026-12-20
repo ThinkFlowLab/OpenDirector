@@ -342,7 +342,7 @@ async def test_pipeline_pause_resume_and_idempotent_replay(project):
 async def test_pipeline_cancel_marks_pending_steps_cancelled(project):
     store, pid, session = project
     gate = asyncio.Event()
-    provider = StubProvider(gate=gate)
+    provider = StubProvider(gate=gate, barrier_prompts=['cancel-a'])
     generation, pipelines, config = _make_runtime(project, provider)
     await generation.start()
     await pipelines.start()
@@ -359,6 +359,10 @@ async def test_pipeline_cancel_marks_pending_steps_cancelled(project):
             'payload': {'scope': {'kind': 'from_node', 'itemId': str(node_a.id)}},
         })
         await generation.execute(start_cmd, session=session)
+        await asyncio.wait_for(provider.barrier_ready.wait(), 5)
+        async with asyncio.timeout(5):
+            while not (await pipelines.status(pid, cmd_id))['steps'][0]['jobId']:
+                await asyncio.sleep(0.005)
         cancel_cmd = parse_command({
             'type': 'pipeline.cancel',
             'projectId': str(pid),
@@ -366,13 +370,17 @@ async def test_pipeline_cancel_marks_pending_steps_cancelled(project):
             'payload': {'executionId': str(cmd_id)},
         })
         await generation.execute(cancel_cmd, session=session)
-        gate.set()
         cancelled = await _wait_pipeline(pipelines, pid, cmd_id, targets=('cancelled',))
         assert cancelled['status'] == 'cancelled'
         statuses = {step['itemId']: step['status'] for step in cancelled['steps']}
+        assert statuses[str(node_a.id)] == 'cancelled'
         assert statuses[str(node_b.id)] == 'cancelled'
         assert 'cancel-b' not in provider.calls
+        job, = store.snapshot(pid).jobs
+        assert job.status == 'cancelled' and job.cancelRequested
+        assert not store.snapshot(pid).results
     finally:
+        gate.set()
         await pipelines.close()
         await generation.close()
 
@@ -939,6 +947,16 @@ sys.exit(1)
         if failure == 'unknown':
             assert original.recovery == 'review' and not original.resumeAllowed
             assert original.errorDetails.category == 'submission_unknown'
+            snapshot = store.snapshot(pid)
+            spec, = snapshot.generationSpecs
+            item = next(item for item in snapshot.canvasItems if item.id == node.id)
+            for extra in ({}, {'previousJobId': original.id}):
+                submit = parse_command(dict(type='generation.submit', projectId=pid, commandId=uuid4(),
+                    expectedVersions=[ver('canvas_item', item), ver('generation_spec', spec)],
+                    payload=dict(specId=spec.id, originItemId=item.id, expectedSpecRevision=spec.revision, **extra)))
+                blocked = await generation.execute(submit, session=session, active_harness=active)
+                assert blocked.status == 'rejected' and blocked.issues[0].code == 'generation_submission_unknown'
+                assert blocked.issues[0].objectId == original.id
             with pytest.raises(ProjectError) as error:
                 await generation.execute(retry, session=session, active_harness=active)
             assert error.value.code == 'pipeline_submission_unknown'

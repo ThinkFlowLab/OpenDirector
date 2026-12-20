@@ -502,6 +502,10 @@ class Job(ProjectEntity):
     agentRunId: UUID | None = Field(default=None, exclude_if=lambda value: value is None, description='Agent turn that submitted this job; omitted for jobs not submitted by an Agent.')
     agentCallId: str | None = Field(default=None, min_length=1, max_length=512, exclude_if=lambda value: value is None, description='Tool call within that turn that submitted this job; CLI operation IDs set the command ID directly, other calls derive it from both.')
 
+    @property
+    def submission_unconfirmed(self) -> bool:
+        return bool(self.errorDetails and self.errorDetails.category == 'submission_unknown' and self.recovery != 'retry')
+
     @model_validator(mode='after')
     def execution_identity(self):
         if self.harnessExecutionModelId is not None and self.inputSnapshot.model.protocol != HARNESS_PROTOCOL:
