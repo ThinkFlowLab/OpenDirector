@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {rememberAgentSelection, restoreAgentSelection, builtinThinking, mediaPreference, preferredMediaModel, rememberMediaSelection} from "../../../apps/web/src/features/assistant/agentPreferences.ts";
+import {rememberedHarnessModel, rememberAgentSelection, restoreAgentSelection, builtinThinking, mediaPreference, preferredMediaModel, rememberMediaSelection} from "../../../apps/web/src/features/assistant/agentPreferences.ts";
 import type {Conversation} from "../../../apps/web/src/backend/chat.ts";
 
 function storage() {
@@ -43,6 +43,25 @@ test("conversation-specific choices and default service model are preserved", ()
   assert.equal(restored.runtime, "default");
   assert.equal(restored.modelSelections.agent, "minimax");
   assert.equal(restoreAgentSelection("project", draft("two"), local).runtimeModel, "gpt-model");
+});
+
+test("restoring older drafts clears API config IDs copied to CLI preferences", () => {
+  const apiId = "f9fe61de-58e2-472e-a969-3f618eabca93";
+  const legacy: Conversation = { ...draft(), runtime: "codex", runtimeModel: apiId,
+    modelSelections: { agent: apiId }, harnessModels: { codex: apiId, claude: "last-sonnet" } };
+  const local = storage();
+  rememberAgentSelection("old", legacy, local);
+
+  for (const restored of [restoreAgentSelection("old", legacy, storage()), restoreAgentSelection("new", draft(), local)]) {
+    assert.equal(restored.modelSelections.agent, apiId);
+    assert.equal(restored.runtimeModel, null);
+    assert.equal(rememberedHarnessModel(restored, "codex"), null);
+    assert.equal(rememberedHarnessModel(restored, "claude"), "last-sonnet");
+  }
+
+  const chosen = restoreAgentSelection("old", { ...legacy, runtimeModel: "explicit-codex" }, storage());
+  assert.equal(rememberedHarnessModel(chosen, "codex"), "explicit-codex");
+  assert.equal(rememberedHarnessModel({ ...chosen, harnessModels: { codex: null } }, "codex"), null);
 });
 
 test("invalid or unavailable preference storage leaves the server conversation intact", () => {

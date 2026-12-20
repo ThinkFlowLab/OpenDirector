@@ -97,11 +97,6 @@ try {
     await codexButton.waitFor();
     assert.equal(await welcome.getByRole("button", { name: /^Claude Code/ }).isDisabled(), true);
     await codexButton.click();
-    const languageStep = welcome.getByRole("searchbox", { name: "Search language models" });
-    await welcome.getByRole("heading", { name: "Choose how to create" }).or(languageStep).waitFor();
-    if (await languageStep.isVisible()) {
-      await welcome.getByRole("button", { name: new RegExp(`^${languageModel}`) }).click();
-    }
     await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
   };
   await page.goto(`${url}?setup=models`);
@@ -358,21 +353,30 @@ try {
   await page.locator(".react-flow__node").first().waitFor();
   assert.equal(await welcome.isVisible(), false);
 
+  // Reopen an older draft where onboarding copied the API config ID into the Codex preference.
+  const existing = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
+  await page.evaluate(({ projectId, conversationId, apiModel }) => {
+    localStorage.setItem(`opendirector.agent-selection:${projectId}:${conversationId ?? "default"}`,
+      JSON.stringify({ runtime: "codex", runtimeModel: apiModel, harnessModels: { codex: apiModel }, agent: apiModel }));
+  }, { projectId, conversationId: existing.conversationId, apiModel: savedLanguage.id });
+  const queriedHarnessModels = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/harness-generation") queriedHarnessModels.push(url.searchParams.get("model_id"));
+  });
   await page.goto(url + "?setup=welcome&from=onboarding");
   await getStarted.click();
   await assistantTitle.waitFor();
-  await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
-  await welcome.getByRole("button", { name: /^Codex/ }).click();
-  const harnessLanguage = welcome.getByRole("searchbox", { name: "Search language models" });
-  await harnessLanguage.waitFor();
-  await welcome.getByRole("button", { name: new RegExp(`^${languageModel}`) }).click();
-  await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
+  await chooseHarness();
+  assert.equal(await welcome.getByRole("searchbox", { name: "Search language models" }).count(), 0);
   const harnessAssistant = await page.request.get(base + projectPath + "/assistant", { headers });
   assert.ok(harnessAssistant.ok(), await harnessAssistant.text());
-  assert.equal((await harnessAssistant.json()).runtime, "codex");
-  assert.equal((await harnessAssistant.json()).modelSelections.agent, savedLanguage.id);
-  await welcome.getByRole("button", { name: "Back", exact: true }).click();
-  await harnessLanguage.waitFor();
+  const harnessDraft = await harnessAssistant.json();
+  assert.equal(harnessDraft.runtime, "codex");
+  assert.equal(harnessDraft.modelSelections.agent, savedLanguage.id);
+  assert.equal(harnessDraft.runtimeModel, null);
+  assert.equal(harnessDraft.harnessModels.codex, null);
+  assert.ok(!queriedHarnessModels.includes(savedLanguage.id));
   await welcome.getByRole("button", { name: "Back", exact: true }).click();
   await welcome.getByRole("heading", { name: "Choose an existing harness" }).waitFor();
   await welcome.getByRole("button", { name: "Back", exact: true }).click();

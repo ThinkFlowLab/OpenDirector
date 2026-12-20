@@ -12,7 +12,7 @@ import type { MessageKey } from "../../i18n/types";
 import staticLogo from "../../assets/open_director_logo.png";
 import welcomeCanvasZh from "../../assets/welcome/canvas-zh-CN.webp";
 import welcomeCanvasEn from "../../assets/welcome/canvas-en-US.webp";
-import { rememberAgentSelection, restoreAgentSelection } from "../assistant/agentPreferences";
+import { rememberedHarnessModel, rememberAgentSelection, restoreAgentSelection } from "../assistant/agentPreferences";
 import { CanvasIcon } from "./CanvasIcon";
 import { HarnessLogo } from "../assistant/HarnessLogo";
 import { firstRunCapabilities, firstRunModelIssue, firstRunModelKind, hasFirstCanvasModel, type FirstRunCapability, type FirstRunMedia, type FirstRunSelection } from "../providers/firstRunModels";
@@ -102,8 +102,6 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
   const [editing, setEditing] = useState<ModelEditor | null>(null);
   const [modelQuery, setModelQuery] = useState("");
   const [trail, setTrail] = useState<Screen[]>([]);
-  const [harnessTarget, setHarnessTarget] = useState<RuntimeInfo | null>(null);
-  const [languagePicked, setLanguagePicked] = useState(false);
   const [lockedEditor, setLockedEditor] = useState<FirstRunCapability | null>(null);
   const [assistant, setAssistant] = useState<string | null>(null);
   const [tasks, setTasks] = useState<Partial<Record<FirstRunMedia, SelectedTask>>>({});
@@ -239,7 +237,6 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
     if (savingNow.current || taskRunning.current || lockedEditor) return;
     const previous = trail[trail.length - 1];
     if (!previous) return;
-    if (screen === "harness") setHarnessTarget(null);
     setDirection("back");
     setAssistantError("");
     setTaskError("");
@@ -247,20 +244,13 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
     setScreen(previous);
   }
 
-  function chooseHarness(item: RuntimeInfo) {
-    setHarnessTarget(item);
-    navigate("language");
-  }
-
   async function connect(label: string, runtime: RuntimeInfo["id"], agent?: ModelConfig) {
     if (savingNow.current || !catalog.connected || (agent && firstRunModelIssue(agent, "text_response"))) return;
     savingNow.current = true;
     setSaving(true);
     setAssistantError("");
-    const target = runtime === "default" ? harnessTarget : null;
-    const effective = target?.id ?? runtime;
     try {
-      const status = await chatRuntimeStatus(projectId, effective);
+      const status = await chatRuntimeStatus(projectId, runtime);
       if (status.status !== "ready" || !status.available || (status.modelSource === "settings" && !agent)) {
         setAssistantError(t("firstRun.assistantUnavailable"));
         return;
@@ -271,26 +261,22 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
         return;
       }
       const selected = restoreAgentSelection(projectId, stored);
-      const runtimeModel = effective !== "default" && status.modelSource === "cli"
-        ? selected.harnessModels?.[effective] ?? (selected.runtime === effective ? selected.runtimeModel : null) ?? null
-        : null;
+      const runtimeModel = runtime === "default" ? null : rememberedHarnessModel(selected, runtime);
       const next: Conversation = {
         ...stored,
-        runtime: effective,
+        runtime,
         runtimeModel,
         harnessModels: {
           ...selected.harnessModels,
-          ...(effective === "default" ? {} : { [effective]: agent?.id ?? runtimeModel }),
+          ...(runtime === "default" ? {} : { [runtime]: runtimeModel }),
         },
         modelSelections: { ...stored.modelSelections, agent: agent?.id ?? stored.modelSelections.agent },
       };
       await saveChatDraft(projectId, draftOf(next));
       rememberAgentSelection(projectId, next);
-      catalog.reportAssistantRuntime(projectId, effective, runtimeModel);
-      if (runtime === "default") setLanguagePicked(true);
-      setHarnessTarget(null);
-      setAssistant(target?.label ?? label);
-      navigate(runtime === "default" && !target ? "harness" : "mode");
+      catalog.reportAssistantRuntime(projectId, runtime, runtimeModel);
+      setAssistant(label);
+      navigate(runtime === "default" ? "harness" : "mode");
     } catch (error) {
       setAssistantError(errorMessage(error));
     } finally {
@@ -521,9 +507,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
             ) : screen === "language" || screen === "harness" ? (
               <>
                 <p className="cw-welcome-description">
-                  {screen === "language" && harnessTarget
-                    ? t("firstRun.languageForHarness", { harness: harnessTarget.label })
-                    : t(screen === "language" ? "firstRun.languageListHint" : "firstRun.harnessHint")}
+                  {t(screen === "language" ? "firstRun.languageListHint" : "firstRun.harnessHint")}
                 </p>
                 {screen === "language" && (
                   <input type="search" className="cw-welcome-model-search"
@@ -538,13 +522,11 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
                     </button>
                   )) : runtimes.map((item) => {
                     if (item.id === "default") return null;
-                    const agent = item.modelSource === "settings" ? agents[0] : undefined;
-                    const needsModel = item.status === "ready" && agents.length > 0 && !languagePicked;
                     return <button key={item.id} className="cw-welcome-option"
                       disabled={saving || !canUseCatalog || !item.available || item.status !== "ready"}
-                      onClick={() => needsModel ? chooseHarness(item) : void connect(item.label, item.id, agent)}>
+                      onClick={() => void connect(item.label, item.id)}>
                       <HarnessLogo harness={item.id} />
-                      <span><strong>{item.label}</strong><small key={item.status} className="cw-welcome-runtime-status">{t(needsModel ? "firstRun.harnessNeedsModel" : runtimeStatusKeys[item.status])}</small></span>
+                      <span><strong>{item.label}</strong><small key={item.status} className="cw-welcome-runtime-status">{t(runtimeStatusKeys[item.status])}</small></span>
                     </button>;
                   })}
                 </div>

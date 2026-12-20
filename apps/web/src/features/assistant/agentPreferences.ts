@@ -1,6 +1,7 @@
-import type { AssistantModelSelection, Conversation } from "../../backend/chat.ts";
+import type { AgentRuntime, AssistantModelSelection, Conversation } from "../../backend/chat.ts";
 import type { GenerationKind } from "../providers/modelResolution.ts";
 
+type Harness = Exclude<AgentRuntime, "default">;
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 type Selection = Pick<Conversation, "runtime" | "runtimeModel" | "harnessModels" | "builtinModelThinking"> & { agent: string | null };
 const prefix = "opendirector.agent-selection";
@@ -84,7 +85,34 @@ export function rememberAgentSelection(projectId: string, value: Conversation, s
   }
 }
 
+export function rememberedHarnessModel(value: Conversation, runtime: Harness) {
+  if (value.harnessModels && runtime in value.harnessModels) return value.harnessModels[runtime] ?? null;
+  return value.runtime === runtime ? value.runtimeModel ?? null : null;
+}
+
+function separateApiModelSelection(value: Conversation): Conversation {
+  const apiConfigId = value.modelSelections.agent;
+  if (!apiConfigId) return value;
+  const copiedModel = value.runtimeModel === apiConfigId;
+  const copiedRuntimes = Object.keys(value.harnessModels ?? {}).filter(
+    (runtime) => value.harnessModels?.[runtime as Harness] === apiConfigId,
+  ) as Harness[];
+  if (!copiedModel && !copiedRuntimes.length) return value;
+
+  // Older onboarding could also store the API config ID in the Harness preference.
+  const harnessModels = { ...value.harnessModels };
+  for (const runtime of copiedRuntimes) delete harnessModels[runtime];
+  return {
+    ...value,
+    harnessModels,
+    runtimeModel: copiedModel
+      ? (value.runtime && value.runtime !== "default" ? harnessModels[value.runtime] ?? null : null)
+      : value.runtimeModel,
+  };
+}
+
 export function restoreAgentSelection(projectId: string, saved: Conversation, storage?: Storage): Conversation {
+  let value = saved;
   try {
     const target = storage ?? window.localStorage;
     let selected = parse(target.getItem(scope(projectId, saved.conversationId)));
@@ -92,12 +120,14 @@ export function restoreAgentSelection(projectId: string, saved: Conversation, st
         !saved.modelSelections.agent && !Object.keys(saved.harnessModels ?? {}).length) {
       selected = parse(target.getItem(prefix));
     }
-    if (!selected) return saved;
-    const {agent, ...runtime} = selected;
-    return {...saved, ...runtime, modelSelections: {...saved.modelSelections, agent}};
+    if (selected) {
+      const {agent, ...runtime} = selected;
+      value = {...saved, ...runtime, modelSelections: {...saved.modelSelections, agent}};
+    }
   } catch {
-    return saved;
+    // Fall back to the server draft when browser storage is unavailable.
   }
+  return separateApiModelSelection(value);
 }
 
 /** Bundled models use per-config effort; external harnesses keep their existing setting. */
