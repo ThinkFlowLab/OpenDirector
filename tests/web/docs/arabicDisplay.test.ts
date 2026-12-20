@@ -78,6 +78,41 @@ test("Arabic plurals use zero one two few many and other forms", () => {
     "تم التعرف على \u20685\u2069 عناصر. عدّلها بالتحديد السريع أو الفرشاة أو الممحاة.",
   );
   assert.equal(
+    translate("ar-EG", "models.service.willEnableCurrent", {
+      count: 1,
+      model: "model-a",
+    }),
+    "سيتم تفعيل \u20681\u2069 نموذج؛ المتابعة باستخدام \u2068model-a\u2069",
+  );
+  assert.equal(
+    translate("ar-EG", "models.service.willEnableCurrent", {
+      count: 2,
+      model: "model-b",
+    }),
+    "سيتم تفعيل نموذجين؛ المتابعة باستخدام \u2068model-b\u2069",
+  );
+  assert.equal(
+    translate("ar-EG", "models.service.willEnableCurrent", {
+      count: 5,
+      model: "model-c",
+    }),
+    "سيتم تفعيل \u20685\u2069 نماذج؛ المتابعة باستخدام \u2068model-c\u2069",
+  );
+  assert.equal(
+    translate("ar-EG", "models.service.willEnableCurrent", {
+      count: 11,
+      model: "model-d",
+    }),
+    "سيتم تفعيل \u206811\u2069 نموذجًا؛ المتابعة باستخدام \u2068model-d\u2069",
+  );
+  assert.equal(
+    translate("ar-EG", "models.service.willEnableCurrent", {
+      count: 100,
+      model: "model-e",
+    }),
+    "سيتم تفعيل \u2068100\u2069 نموذج؛ المتابعة باستخدام \u2068model-e\u2069",
+  );
+  assert.equal(
     translate("en-US", "errors.mask.recognized", { count: 2 }),
     "Recognized 2 objects. Adjust them with quick select, the brush, or the eraser.",
   );
@@ -137,6 +172,11 @@ test("Arabic display tables do not leak Chinese", () => {
     assertArabic(translate("ar-EG", "generation.klingDraft.confirm"));
     assertArabic(translate("ar-EG", "generation.klingPreview.frameRatio"));
     assertArabic(translate("ar-EG", "generation.optimize.doneVideoOmitted"));
+    assert.equal(translate("ar-EG", "generation.picker.current"), "الحالي");
+    assert.equal(
+      translate("ar-EG", "generation.picker.currentAria", { id: "model-a" }),
+      "استخدام \u2068model-a\u2069 كنموذج حالي",
+    );
     assertArabic(translate("ar-EG", "models.service.klingPreviewReferences"));
     assert.equal(
       translate("ar-EG", "models.connection.title"),

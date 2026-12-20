@@ -295,6 +295,10 @@ export const models = {
     one: "سيتم تفعيل {count} نموذج",
     other: "سيتم تفعيل {count} نموذج", two: "سيتم تفعيل نموذجين", few: "سيتم تفعيل {count} نماذج", zero: "لن يتم تفعيل أي نموذج", many: "سيتم تفعيل {count} نموذجًا"
   },
+  "models.service.willEnableCurrent": {
+    one: "سيتم تفعيل {count} نموذج؛ المتابعة باستخدام {model}",
+    other: "سيتم تفعيل {count} نموذج؛ المتابعة باستخدام {model}", two: "سيتم تفعيل نموذجين؛ المتابعة باستخدام {model}", few: "سيتم تفعيل {count} نماذج؛ المتابعة باستخدام {model}", zero: "لن يتم تفعيل أي نموذج؛ المتابعة باستخدام {model}", many: "سيتم تفعيل {count} نموذجًا؛ المتابعة باستخدام {model}"
+  },
   "models.service.selectAtLeastOne": "حدّد نموذجًا واحدًا على الأقل",
   "models.service.saving": "جارٍ الحفظ…",
   "models.service.cancel": "إلغاء",

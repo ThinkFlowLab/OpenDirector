@@ -378,6 +378,8 @@ export const generation = {
     other: "تحديد كل النماذج ({count})", two: "تحديد كل النماذج ({count})", few: "تحديد كل النماذج ({count})", zero: "تحديد كل النماذج ({count})", many: "تحديد كل النماذج ({count})"
   },
   "generation.picker.deselectAll": "إلغاء تحديد الكل",
+  "generation.picker.current": "الحالي",
+  "generation.picker.currentAria": "استخدام {id} كنموذج حالي",
   "generation.picker.showDetails": "عرض إمكانيات الخدمة لـ {id}",
   "generation.picker.hideDetails": "إخفاء إمكانيات الخدمة لـ {id}",
   "generation.picker.fetching": "جارٍ جلب قائمة النماذج",
