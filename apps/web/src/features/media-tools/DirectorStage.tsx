@@ -1,450 +1,1449 @@
-import { useEditorCommit, type EditorApplyResult } from "./useEditorCommit";
-import { useEffect, useRef, useState } from "react";
+import { cycleTabFocus, EDITOR_FOCUS_SELECTOR } from "../canvas/cycleTabFocus.ts";
+import { createStageDraftController, type StageDraftEffects } from "./stageDraftController.ts";
+
+import { STAGE_CAMERA_PRESET_IDS, cameraPresetPose } from "./stageCameraPresets.ts";
+
+import { StagePanelHeading, StagePanelSearch } from "./DirectorStageChrome";
+import { useEditorCommit } from "./useEditorCommit";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
+import {
+  TransformControls,
+} from "three/addons/controls/TransformControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { CanvasNode } from "../providers/model";
+import type {
+  Asset,
+  AssetRef,
+
+} from "../../contracts/generated.ts";
 import { ControlSlider } from "../canvas/ControlSlider";
+import {
+  InspectorColorProperty,
+  InspectorCompoundProperty,
+  InspectorPropertyList,
+  InspectorPropertyRow,
+  InspectorSection,
+  InspectorToggleProperty,
+} from "../canvas/inspector/InspectorPrimitives";
 import {
   createLocalStage,
   parseLocalStageValue,
+  parseImportedStageValue,
+  normalizeLegacyDefaultPersonName,
+  probeStageAsset,
   sampleStage,
+  sampleStageCamera,
   editStageObjectAt,
+  editStageObjectPlacement,
   editStageCameraAt,
-  captureStageFrame,
-  stageFrameTimes,
-  removeStageFrame,
+  stageWithCamera,
+  captureStagePreviewFrame,
   stageOutputSize,
+  unregisteredStageAssets,
+  sameLocalStage,
   defaultStageCamera,
+  storedStagePreviewSource,
+  resolveStagePreviewSource,
+  sampleStagePreview,
+  sampleStageEditingViewport,
+  stagePreviewFrameTime,
+  stagePreviewCameraId,
+
   STAGE_RATIOS,
-} from "./stageDocument";
+  STAGE_ASSET_MAX_BYTES,
+} from "./stageConsoleDocument";
 import type {
   LocalStageDocument,
   StageCamera,
+
+  StageCameraEndpointKind,
   StageSample,
-  StageSampleObject,
   StageMotionClip,
-  StageShot,
   StageObject,
   StageTransform,
+  StageAssetRole,
+  StagePreviewSource,
   Vector3Value,
-} from "./stageDocument";
+} from "./stageConsoleDocument";
 import {
-  commitStageHistory,
-  createStageHistory,
-  navigateStageHistory,
-  type StageHistory,
-} from "./stageHistory";
-import { EditorModal } from "./EditorModal";
+  createDirectorStageViewState,
+  directorStageViewReducer,
+} from "./directorStageViewState";
+import { LAYOUT_KEYS, constrainLayoutResize, layoutCssVariables, layoutResizeRange } from "./directorStageLayout.ts";
+import {
+  groundObject,
+  groundedPositionY,
+  STAGE_GROUND_LEVEL,
+} from "./stageGrounding.ts";
+import { defaultStageObjectColor, stageObjectDefaults } from "./stageObjectDefaults.ts";
+import { stageErrorMessage } from "./stageErrorMessage.ts";
+import { StageLayoutResizer } from "./StageLayoutResizer.tsx";
+import { StageDragNumber } from "./StageDragNumber.tsx";
+import type {
+  DirectorStageLeftTab,
+  DirectorStageCameraPreset,
+  DirectorStageResizeTarget,
+  DirectorStageViewFlag,
+  DirectorStageTreeGroup,
+  DirectorStageGizmo,
+  DirectorStagePreviewMode,
+} from "./directorStageViewState";
+import {
+  createStageHistory, navigateStageHistory,
+} from "./stageConsoleHistory";
 import "./director-stage.css";
-import { STAGE_MOTIONS, sampleJointPose } from "./stageMotion";
-import { encodeMp4 } from "../timeline/mp4Export";
+import {
+  STAGE_MOTIONS,
+} from "./stageMotion";
+import {
+  applyStageBackground, buildObject, cloneImportedAsset, createImportedRuntime, encodeStageVideo,
+} from "./stageVideo.ts";
+import {
+  projectStageEnvironment,
+  STAGE_GROUND_NAME,
+  STAGE_GRID_NAME,
+  STAGE_ENVIRONMENT_PRESETS,
+} from "./stageEnvironment.ts";
+import {
+  updateStageInfiniteGrid,
+  updateStageInfiniteGridObjects,
+} from "./stageInfiniteGrid.ts";
 import { downloadFile, downloadFilename } from "../library/assets";
+import {
+  assetReference,
+
+  resolveMediaSource,
+} from "../../backend/creationClient.ts";
+import { useAssetMedia } from "../library/useAssetMedia.tsx";
 import { withMediaDuration } from "./editorMedia";
 import { mediaBlobDataUrl } from "./localMediaRuntime";
 import type { LinkedMediaResult } from "../canvas/linkedResults";
 import { useI18n } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
+import {
+  groupStageTimelineTracks,
+  projectStageTimeline,
+  stageTimelineIntervals,
+  stageTimelineRuler,
+  stageTimeToFrame,
+  snapStageTimelineTime,
+  stageTimelineTimeAtX,
+  stageTimelineKeyframeTarget,
+  addStageTimelineKeyframeAt,
+
+  editStageObjectClipAt,
+  editStageObjectMotionAt,
+  removeStageTimelineKeyframe,
+  type StageTimelineChannel,
+  type StageTimelineTrack,
+
+} from "./stageTimeline.ts";
+import {
+  stageExportPlan,
+
+
+  type StageCutEdit,
+
+} from "./stageStoryboard.ts";
+import { StagePreviewSourceSelect } from "./StagePreviewSourceSelect.tsx";
+import {
+
+  poseStagePreviewCamera,
+} from "./stagePreviewCamera.ts";
+
+import {
+  applyStageEnvironment,
+  applyTransform,
+  aspectOf,
+  displayObjects,
+  disposeObject,
+  isolateStageMaterials,
+  missingStageModel,
+  previewAspectOf,
+  setStageGroundReveal,
+  STAGE_UNDERGROUND_GROUND_OPACITY,
+  syncStageCameraRigs,
+  syncStageMotionGuides,
+  tintStageSelection,
+  readTransform,
+  stageObjectGroup,
+  type ImportedRuntime,
+  type LoadedStageAsset,
+  type StageRuntime,
+} from "./stageThreeScene.ts";
+import { mountStageViewportRuntime } from "./stageViewportRuntime.ts";
+import type { StageViewportLiveInputs } from "./stageViewportRuntimeTypes.ts";
+
+import { parseLocalStageValue as projectStage, type LocalStageDocument as ProjectStage } from "./stageDocument.ts";
 
 export interface DirectorStageProps {
+  projectId: string;
+
   node: CanvasNode;
-  onApply: (
-    stage: LocalStageDocument,
-    screenshot?: string,
-  ) => EditorApplyResult;
+  onApply: (stage: ProjectStage, screenshot?: string) => Promise<true>;
+
   onClose: () => void;
   onRender: (result: LinkedMediaResult) => boolean | Promise<boolean>;
-  onPrepareRender?: (
-    stage: LocalStageDocument,
+  onPrepareRender: (
+    stage: ProjectStage,
+
   ) => Promise<(result: LinkedMediaResult) => Promise<boolean>>;
+
+  isRegisteredAsset: (asset: AssetRef) => boolean;
+  backgroundAssets: readonly Asset[];
+  resolveAssetUrl: (asset: AssetRef) => Promise<string>;
+  onImportBackground: (file: File) => Promise<AssetRef>;
 }
-interface StageRuntime {
-  renderer: THREE.WebGLRenderer;
-  scene: THREE.Scene;
-  camera: THREE.PerspectiveCamera;
-  controls: OrbitControls;
-  root: THREE.Group;
-  grid: THREE.GridHelper;
+
+const STAGE_TIMELINE_RULER_HEIGHT = 27;
+const STAGE_TIMELINE_GROUP_ROW_HEIGHT = 22;
+const STAGE_TIMELINE_TRACK_ROW_HEIGHT = 20;
+const STAGE_TIMELINE_SURFACE_PADDING = 0;
+
+const THUMBNAIL_RENDER_SIZE = { width: 256, height: 192 } as const;
+const THUMBNAIL_CROP_SIZE = { width: 192, height: 112 } as const;
+const THUMBNAIL_ZERO_TRANSFORM: StageTransform = {
+  position: { x: 0, y: 0, z: 0 },
+  rotation: { x: 0, y: 0, z: 0 },
+  scale: { x: 1, y: 1, z: 1 },
+};
+
+function cropStageThumbnail(renderer: THREE.WebGLRenderer): string {
+  const source = renderer.domElement;
+  const canvas = document.createElement("canvas");
+  canvas.width = THUMBNAIL_CROP_SIZE.width;
+  canvas.height = THUMBNAIL_CROP_SIZE.height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Stage thumbnail canvas is unavailable");
+  const cropX = Math.max(
+    0,
+    Math.floor((source.width - THUMBNAIL_CROP_SIZE.width) / 2),
+  );
+  const cropY = Math.max(
+    0,
+    Math.floor((source.height - THUMBNAIL_CROP_SIZE.height) / 2),
+  );
+  context.drawImage(
+    source,
+    cropX,
+    cropY,
+    THUMBNAIL_CROP_SIZE.width,
+    THUMBNAIL_CROP_SIZE.height,
+    0,
+    0,
+    THUMBNAIL_CROP_SIZE.width,
+    THUMBNAIL_CROP_SIZE.height,
+  );
+  return canvas.toDataURL("image/png");
 }
-const vector = (value: THREE.Vector3): Vector3Value => ({
-  x: value.x,
-  y: value.y,
-  z: value.z,
-});
+
+function renderStageObjectModelThumbnail(
+  model: THREE.Group,
+  modelSharesAssetResources: boolean,
+  frontPortrait = false,
+): string | null {
+  let renderer: THREE.WebGLRenderer | null = null;
+  let ground: THREE.Mesh | null = null;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(1);
+    const frameSize = frontPortrait ? THUMBNAIL_CROP_SIZE : THUMBNAIL_RENDER_SIZE;
+    renderer.setSize(frameSize.width, frameSize.height, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color("#171717");
+    scene.add(new THREE.HemisphereLight("#d9e5ff", "#222222", 1.6));
+    const keyLight = new THREE.DirectionalLight("#ffffff", 3.2);
+    keyLight.position.set(3, 5, 4);
+    keyLight.castShadow = true;
+    scene.add(keyLight);
+    const fillLight = new THREE.DirectionalLight("#7190c8", 1.1);
+    fillLight.position.set(-3, 2, -2);
+    scene.add(fillLight);
+
+    ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(8, 8),
+      new THREE.MeshStandardMaterial({ color: "#242424", roughness: 0.92 }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    scene.add(model);
+    scene.updateMatrixWorld(true);
+
+    const bounds = new THREE.Box3().setFromObject(model);
+    if (frontPortrait) {
+      model.position.y -= bounds.min.y;
+      bounds.translate(new THREE.Vector3(0, -bounds.min.y, 0));
+    }
+    const center = bounds.getCenter(new THREE.Vector3());
+    const size = bounds.getSize(new THREE.Vector3());
+    const extent = Math.max(size.x, size.y, size.z, 0.5);
+    const camera = new THREE.PerspectiveCamera(
+      32,
+      frameSize.width / frameSize.height,
+      0.01,
+      100,
+    );
+    const verticalHalfAngle = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    if (frontPortrait) {
+      const fit = Math.max(size.y, size.x / camera.aspect);
+      const distance = size.z / 2 + (fit * 1.2) / (2 * verticalHalfAngle);
+      camera.position.set(center.x, center.y, center.z + distance);
+    } else {
+      const distance = extent / (2 * verticalHalfAngle);
+      camera.position.set(
+        center.x + distance * 0.85,
+        center.y + extent * 0.25,
+        center.z + distance * 1.15,
+      );
+    }
+    camera.lookAt(center);
+    camera.updateProjectionMatrix();
+    renderer.render(scene, camera);
+    return frontPortrait
+      ? renderer.domElement.toDataURL("image/png")
+      : cropStageThumbnail(renderer);
+  } catch {
+    return null;
+  } finally {
+    if (ground) {
+      ground.geometry.dispose();
+      if (ground.material instanceof THREE.Material) ground.material.dispose();
+    }
+    if (!modelSharesAssetResources) disposeObject(model);
+    renderer?.forceContextLoss();
+    renderer?.dispose();
+  }
+}
+
+function renderStageObjectThumbnailNow(
+  value: StageObject,
+  loaded?: LoadedStageAsset,
+): string | null {
+  const normalized: StageObject = {
+    ...value,
+    ...THUMBNAIL_ZERO_TRANSFORM,
+  };
+  if (loaded) {
+    normalized.source = value.source;
+    return renderStageObjectModelThumbnail(
+      cloneImportedAsset(normalized, loaded),
+      true,
+    );
+  }
+  return renderStageObjectModelThumbnail(
+    buildObject(normalized),
+    false,
+    value.kind === "person",
+  );
+}
+
+function StageObjectPreview({
+  object,
+  portrait,
+}: {
+  portrait?: string;
+  object: Pick<
+    StageObject,
+    "kind" | "color" | "thumbnailCapture" | "thumbnailSource"
+  >;
+}) {
+  const thumbnail = portrait ?? object.thumbnailCapture ?? object.thumbnailSource;
+  const media = useAssetMedia(thumbnail);
+  const ready = Boolean(thumbnail && media.state === "ready" && media.src);
+  return (
+    <span
+      className="cw-stage-object-preview"
+      data-stage-object-kind={object.kind}
+      data-thumbnail-state={ready ? "ready" : "empty"}
+      aria-hidden="true"
+    >
+      {ready ? (
+        <img src={media.src} alt="" />
+      ) : (
+        <span className="cw-stage-object-preview-empty" />
+      )}
+    </span>
+  );
+}
+
+function materializeStageThumbnails(
+  stage: LocalStageDocument,
+): LocalStageDocument {
+  let changed = false;
+  const objects = stage.objects.map((object) => {
+    if (
+      object.locked ||
+      object.thumbnailAsset ||
+      object.thumbnailCapture ||
+      object.thumbnailSource ||
+      object.kind === "gltf"
+    )
+      return object;
+    const thumbnailCapture = renderStageObjectThumbnailNow(object);
+    if (!thumbnailCapture) return object;
+    changed = true;
+    return { ...object, thumbnailCapture };
+  });
+  return changed ? { ...stage, objects } : stage;
+}
+
+type CameraPresetId = DirectorStageCameraPreset;
 const axes = ["x", "y", "z"] as const;
 const titles: Record<StageObject["kind"], MessageKey> = {
   person: "editors.stage.ui.objectPerson",
   box: "editors.stage.ui.objectBox",
   sphere: "editors.stage.ui.objectSphere",
+  gltf: "editors.stage.ui.objectGltf",
 };
-function applyTransform(object: THREE.Object3D, value: StageTransform) {
-  object.position.set(value.position.x, value.position.y, value.position.z);
-  object.rotation.set(value.rotation.x, value.rotation.y, value.rotation.z);
-  object.scale.set(value.scale.x, value.scale.y, value.scale.z);
-}
-function buildObject(value: StageObject): THREE.Group {
-  const group = new THREE.Group();
-  group.userData.objectId = value.id;
-  const material = new THREE.MeshStandardMaterial({
-    color: value.color,
-    roughness: 0.58,
-    metalness: 0.08,
-  });
-  const add = (
-    geometry: THREE.BufferGeometry,
-    x: number,
-    y: number,
-    z: number,
-  ) => {
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(x, y, z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
+const BUILTIN_CHARACTER_KINDS = ["person"] as const;
+const BUILTIN_OBJECT_KINDS = ["box", "sphere"] as const;
+
+function createStageObjectTemplate(
+  kind: StageObject["kind"],
+  name: string,
+  id: string,
+): StageObject {
+  return {
+    id,
+    kind,
+    name,
+    color: defaultStageObjectColor(kind),
+    position: { x: 0, y: 0, z: 0 },
+    ...stageObjectDefaults(),
   };
-  if (value.kind === "box") add(new THREE.BoxGeometry(1, 1, 1), 0, 0.5, 0);
-  else if (value.kind === "sphere")
-    add(new THREE.SphereGeometry(0.6, 32, 24), 0, 0.6, 0);
-  else {
-    const bone = (
-      parent: THREE.Object3D,
-      name: string,
-      x: number,
-      y: number,
-      z = 0,
-    ) => {
-      const joint = new THREE.Bone();
-      joint.name = name;
-      joint.position.set(x, y, z);
-      parent.add(joint);
-      return joint;
-    };
-    const mesh = (
-      parent: THREE.Object3D,
-      geometry: THREE.BufferGeometry,
-      y: number,
-    ) => {
-      const part = new THREE.Mesh(geometry, material);
-      part.position.y = y;
-      part.castShadow = true;
-      part.receiveShadow = true;
-      parent.add(part);
-    };
-    const hips = bone(group, "hips", 0, 0.9);
-    mesh(hips, new THREE.CylinderGeometry(0.23, 0.19, 0.55, 16), 0.28);
-    mesh(hips, new THREE.SphereGeometry(0.22, 24, 16), 0.8);
-    for (const [side, sign] of [
-      ["left", -1],
-      ["right", 1],
-    ] as const) {
-      const hip = bone(hips, `${side}Hip`, sign * 0.13, 0);
-      mesh(hip, new THREE.CapsuleGeometry(0.085, 0.25, 6, 12), -0.21);
-      const knee = bone(hip, `${side}Knee`, 0, -0.42);
-      mesh(knee, new THREE.CapsuleGeometry(0.075, 0.28, 6, 12), -0.22);
-      const shoulder = bone(hips, `${side}Shoulder`, sign * 0.3, 0.5);
-      mesh(shoulder, new THREE.CapsuleGeometry(0.065, 0.2, 6, 12), -0.16);
-      const elbow = bone(shoulder, `${side}Elbow`, 0, -0.32);
-      mesh(elbow, new THREE.CapsuleGeometry(0.055, 0.2, 6, 12), -0.15);
-    }
-  }
-  applyTransform(group, value);
-  return group;
 }
-function poseJoints(group: THREE.Object3D, value: StageSampleObject) {
-  if (value.kind !== "person") return;
-  const pose = sampleJointPose(value.motion, value.motionTime);
-  const hips = group.getObjectByName("hips");
-  if (hips) hips.position.y = 0.9 + pose.hipsY;
-  for (const side of ["left", "right"] as const) {
-    const hip = group.getObjectByName(`${side}Hip`),
-      knee = group.getObjectByName(`${side}Knee`);
-    const shoulder = group.getObjectByName(`${side}Shoulder`),
-      elbow = group.getObjectByName(`${side}Elbow`);
-    if (hip) hip.rotation.x = pose[`${side}Hip`];
-    if (knee) knee.rotation.x = pose[`${side}Knee`];
-    if (shoulder)
-      shoulder.rotation.set(
-        pose[`${side}ShoulderX`],
-        0,
-        side === "right" ? pose.rightShoulderZ : 0,
-      );
-    if (elbow) elbow.rotation.x = pose[`${side}Elbow`];
+
+function groundedPlacementY(
+  value: StageObject,
+  desiredY: number,
+  sourceGroup?: THREE.Object3D,
+): number {
+  if (value.kind === "gltf" && !sourceGroup) return desiredY;
+  const probe = sourceGroup
+    ? sourceGroup.clone(true)
+    : buildObject({
+        ...value,
+        position: { ...value.position, y: desiredY },
+        rotation: { x: 0, y: 0, z: 0 },
+        scale: { x: 1, y: 1, z: 1 },
+      });
+  if (sourceGroup) {
+    probe.position.set(0, 0, 0);
+    probe.rotation.set(0, 0, 0);
+    probe.scale.set(1, 1, 1);
   }
+  const nextY = groundedPositionY(probe, desiredY, STAGE_GROUND_LEVEL);
+  if (!sourceGroup) disposeObject(probe);
+  return nextY;
 }
-function disposeObject(object: THREE.Object3D) {
-  const materials = new Set<THREE.Material>();
-  object.traverse((child) => {
-    if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {
-      child.geometry.dispose();
-      (Array.isArray(child.material)
-        ? child.material
-        : [child.material]
-      ).forEach((material) => materials.add(material));
-    }
+
+async function loadStageAsset(source: string): Promise<LoadedStageAsset> {
+  const resolved = await resolveMediaSource(source);
+  if (!resolved) throw new Error("Stage asset source is missing.");
+  const loaded = await new GLTFLoader().loadAsync(resolved);
+  return { scene: loaded.scene, animations: loaded.animations };
+}
+
+function hideDirectorOnlyLayers(runtime: StageRuntime): () => void {
+  const layers = [
+    runtime.cameraHelpers,
+    runtime.helpers,
+    runtime.grid,
+    runtime.translate.getHelper(),
+    runtime.rotate.getHelper(),
+    runtime.scale.getHelper(),
+  ];
+  const visibility = layers.map((layer) => [layer, layer.visible] as const);
+  layers.forEach((layer) => {
+    layer.visible = false;
   });
-  materials.forEach((material) => material.dispose());
+  return () => {
+    visibility.forEach(([layer, visible]) => {
+      layer.visible = visible;
+    });
+  };
 }
-function setCamera(runtime: StageRuntime, value: StageCamera) {
-  runtime.camera.position.set(
-    value.position.x,
-    value.position.y,
-    value.position.z,
-  );
-  runtime.camera.fov = value.fov;
-  runtime.camera.updateProjectionMatrix();
-  runtime.controls.target.set(value.target.x, value.target.y, value.target.z);
-  runtime.controls.update();
-}
-function displayPose(runtime: StageRuntime, pose: StageSample) {
-  setCamera(runtime, pose.camera);
-  for (const child of runtime.root.children) {
-    const data = pose.objects.find(
-      (item) => item.id === child.userData.objectId,
-    );
-    if (data) {
-      applyTransform(child, data);
-      poseJoints(child, data);
-    }
-  }
-}
+
 const focalLength = (fov: number) =>
-  35 / (16 / 9) / (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2));
+  12 / Math.tan(THREE.MathUtils.degToRad(fov) / 2);
 const fovFromFocal = (focal: number) =>
-  THREE.MathUtils.radToDeg(2 * Math.atan(35 / (16 / 9) / (2 * focal)));
+  THREE.MathUtils.radToDeg(2 * Math.atan(12 / focal));
+const stageNumberStep = 0.01;
+const stagePositionMin = -20;
+const stagePositionMax = 20;
+const stageRotationMin = -180;
+const stageRotationMax = 180;
+const stageScaleMin = 0.01;
+const stageScaleMax = 4;
+const stageFovMin = 10;
+const stageFovMax = 120;
+const stageFocalMin = focalLength(stageFovMax);
+const stageFocalMax = focalLength(stageFovMin);
+const stageMotionSpeedMin = 0.1;
+const stageMotionSpeedMax = 4;
+const formatStageNumber = (value: number) => {
+  const rounded = Number(value.toFixed(2));
+  return Object.is(rounded, -0) ? "0" : String(rounded);
+};
+
+function StageAssetTabIcon({ tab }: { tab: DirectorStageLeftTab }) {
+  return (
+    <CanvasIcon name={{
+      characters: "subject",
+      objects: "product",
+      cameras: "camera",
+      background: "image",
+    }[tab]} />
+  );
+}
+
+type StageBackgroundFilter = "all" | "panoramic" | "flat";
+
+function StageBackgroundImageIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <rect x="2.5" y="3" width="15" height="14" rx="2" />
+      <circle cx="7" cy="7.5" r="1.25" />
+      <path d="m4.5 15 4-4 2.5 2.25 1.75-1.75 2.75 2.75" />
+    </svg>
+  );
+}
+
+function StageBackgroundPreview({
+  asset,
+  resolveAssetUrl,
+}: {
+  asset: Asset;
+  resolveAssetUrl: (asset: AssetRef) => Promise<string>;
+}) {
+  const [source, setSource] = useState("");
+  const { id, revision, fingerprint, kind } = asset;
+  useEffect(() => {
+    let active = true;
+    setSource("");
+    void resolveAssetUrl({ assetId: id, revision, fingerprint, kind })
+        .then((url) => {
+          if (active) setSource(url);
+        })
+        .catch(() => {
+          if (active) setSource("");
+        });
+    return () => {
+      active = false;
+    };
+  }, [id, revision, fingerprint, kind, resolveAssetUrl]);
+  return (
+    <span className="cw-stage-background-card-preview">
+      {source ? (
+        <img src={source} alt="" />
+      ) : (
+        <span className="cw-stage-background-card-placeholder">
+          <StageBackgroundImageIcon />
+        </span>
+      )}
+    </span>
+  );
+}
+
+type StageEdit = (operation: (current: LocalStageDocument) => LocalStageDocument) => void;
+type StageEnvironmentSelectValue = (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"] | "custom";
+
+function currentEnvironmentPreset(stage: LocalStageDocument): StageEnvironmentSelectValue {
+  const preset = STAGE_ENVIRONMENT_PRESETS.find((candidate) =>
+    stage.background === candidate.background &&
+    stage.environment.groundColor === candidate.groundColor &&
+    stage.environment.groundVisible === candidate.groundVisible &&
+    stage.environment.exposure === candidate.exposure &&
+    stage.lights.every((light) => {
+      const expected = candidate.lights[light.id];
+      return light.color === expected.color &&
+        light.intensity === expected.intensity &&
+        light.castShadow === expected.castShadow &&
+        light.position.x === expected.position.x &&
+        light.position.y === expected.position.y &&
+        light.position.z === expected.position.z;
+    }),
+  );
+  return preset?.preset ?? "custom";
+}
+
+function StageEnvironmentControls({
+  stage,
+  backgroundAssets,
+  includeBackgroundAsset = false,
+  onApplyPreset,
+  onEdit,
+  onPreview,
+  onValueDragStart,
+  onValueDragCancel,
+}: {
+  stage: LocalStageDocument;
+  backgroundAssets: readonly Asset[];
+  includeBackgroundAsset?: boolean;
+  onApplyPreset: (preset: (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"]) => void;
+  onEdit: StageEdit;
+  onPreview?: StageEdit;
+  onValueDragStart?: () => void;
+  onValueDragCancel?: () => void;
+}) {
+  const { t } = useI18n();
+  const activePreset = currentEnvironmentPreset(stage);
+  const editEnvironment = (patch: Partial<LocalStageDocument["environment"]>) =>
+    onEdit((current) => ({
+      ...current,
+      environment: { ...current.environment, ...patch },
+    }));
+  const previewEnvironment = (patch: Partial<LocalStageDocument["environment"]>) =>
+    (onPreview ?? onEdit)((current) => ({
+      ...current,
+      environment: { ...current.environment, ...patch },
+    }));
+  return (
+    <>
+      <InspectorPropertyList>
+      <InspectorPropertyRow label={t("editors.stage.ui.environmentPreset")}>
+        <select aria-label={t("editors.stage.ui.environmentPreset")} value={activePreset}
+          onChange={(event) => {
+            const preset = STAGE_ENVIRONMENT_PRESETS.find((candidate) => candidate.preset === event.target.value);
+            if (preset) onApplyPreset(preset.preset);
+          }}>
+          <option value="custom" disabled>{t("editors.stage.ui.environmentPreset.custom")}</option>
+          {STAGE_ENVIRONMENT_PRESETS.map((preset) => (
+            <option key={preset.preset} value={preset.preset}>
+              {t(`editors.stage.ui.environmentPreset.${preset.preset}` as never)}
+            </option>
+          ))}
+        </select>
+      </InspectorPropertyRow>
+      <InspectorColorProperty label={t("editors.stage.ui.background")}
+        value={stage.background}
+        onChange={(background) => onEdit((current) => ({ ...current, background }))} />
+      {includeBackgroundAsset && (
+        <InspectorPropertyRow label={t("editors.stage.ui.backgroundAsset")}>
+          <select aria-label={t("editors.stage.ui.backgroundAsset")}
+            value={stage.environment.backgroundAsset?.assetId ?? ""}
+            onChange={(event) => {
+              const selected = backgroundAssets.find((asset) => asset.id === event.target.value);
+              editEnvironment({ backgroundAsset: selected ? assetReference(selected) : null });
+            }}>
+            <option value="">{t("editors.stage.ui.backgroundAssetFallback")}</option>
+            {backgroundAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+          </select>
+        </InspectorPropertyRow>
+      )}
+      <InspectorColorProperty label={t("editors.stage.ui.groundColor")}
+        value={stage.environment.groundColor}
+        onChange={(groundColor) => editEnvironment({ groundColor })} />
+      <InspectorToggleProperty label={t("editors.stage.ui.groundVisible")}
+        checked={stage.environment.groundVisible}
+        onChange={(groundVisible) => editEnvironment({ groundVisible })} />
+      <StageDragNumber
+        label={t("editors.stage.ui.exposure")}
+        ariaLabel={t("editors.stage.ui.exposure")}
+        value={stage.environment.exposure}
+        min={0}
+        max={4}
+        step={stageNumberStep}
+        formatValue={formatStageNumber}
+        onDragStart={onValueDragStart}
+        onDragCancel={onValueDragCancel}
+        onPreview={(exposure) => previewEnvironment({ exposure })}
+        onCommit={(exposure) => editEnvironment({ exposure })}
+      />
+      </InspectorPropertyList>
+      {stage.lights.map((light) => {
+        const roleLabel = t(`editors.stage.ui.light.${light.id}` as never);
+        const updateLight = (patch: Partial<typeof light>, preview = false) =>
+          (preview ? onPreview ?? onEdit : onEdit)((current) => ({
+            ...current,
+            lights: current.lights.map((candidate) =>
+              candidate.id === light.id ? { ...candidate, ...patch } : candidate,
+            ),
+          }));
+        const updateLightPosition = (
+          axis: keyof Vector3Value,
+          value: number,
+          preview = false,
+        ) => updateLight({ position: { ...light.position, [axis]: value } }, preview);
+        return (
+          <InspectorSection key={light.id} title={roleLabel} defaultExpanded={false}>
+            <InspectorPropertyList>
+            <InspectorColorProperty label={t("editors.stage.ui.lightColor", { role: roleLabel })}
+              value={light.color} onChange={(color) => updateLight({ color })} />
+            <StageDragNumber
+              label={t("editors.stage.ui.lightIntensity", { role: roleLabel })}
+              ariaLabel={t("editors.stage.ui.lightIntensity", { role: roleLabel })}
+              value={light.intensity}
+              min={0}
+              max={10}
+              step={0.1}
+              formatValue={formatStageNumber}
+              onDragStart={onValueDragStart}
+              onDragCancel={onValueDragCancel}
+              onPreview={(intensity) => updateLight({ intensity }, true)}
+              onCommit={(intensity) => updateLight({ intensity })}
+            />
+            <InspectorCompoundProperty label={t("editors.stage.ui.lightPosition", { role: roleLabel })}>
+            <div className="cw-stage-vector">
+              {(["x", "y", "z"] as const).map((axis) => (
+                <StageDragNumber
+                  key={axis}
+                  label={axis.toUpperCase()}
+                  ariaLabel={t("editors.stage.ui.lightPositionAxis", {
+                    role: roleLabel,
+                    axis: axis.toUpperCase(),
+                  })}
+                  value={light.position[axis]}
+                  min={stagePositionMin}
+                  max={stagePositionMax}
+                  step={stageNumberStep}
+                  formatValue={formatStageNumber}
+                  unit={t("editors.stage.ui.unit.metres")}
+                  valueAlign="start"
+                  onDragStart={onValueDragStart}
+                  onDragCancel={onValueDragCancel}
+                  onPreview={(value) => updateLightPosition(axis, value, true)}
+                  onCommit={(value) => updateLightPosition(axis, value)}
+                />
+              ))}
+            </div>
+            </InspectorCompoundProperty>
+            <InspectorToggleProperty label={t("editors.stage.ui.lightCastShadow", { role: roleLabel })}
+              checked={light.castShadow} disabled={light.id === "hemisphere"}
+              onChange={(castShadow) => updateLight({ castShadow })} />
+            </InspectorPropertyList>
+          </InspectorSection>
+        );
+      })}
+      <InspectorPropertyList>
+        <InspectorToggleProperty label={t("editors.stage.ui.grid")}
+          checked={stage.grid}
+          onChange={(grid) => onEdit((current) => ({ ...current, grid }))} />
+      </InspectorPropertyList>
+    </>
+  );
+}
 
 function VectorFields({
   label,
   value,
   onChange,
+  onPreviewChange,
+  onDragStart,
+  onDragCancel,
   rotation = false,
   min,
+  unit,
 }: {
   label: string;
   value: Vector3Value;
   onChange: (value: Vector3Value) => void;
+  onPreviewChange?: (value: Vector3Value) => void;
+  onDragStart?: () => void;
+  onDragCancel?: () => void;
   rotation?: boolean;
   min?: number;
+  unit?: string;
 }) {
-  const { t } = useI18n();
+  const rangeMin = rotation ? stageRotationMin : min ?? stagePositionMin;
+  const rangeMax = rotation
+    ? stageRotationMax
+    : min !== undefined
+      ? stageScaleMax
+      : stagePositionMax;
+  const display = (axis: keyof Vector3Value) =>
+    Number(
+      (rotation ? THREE.MathUtils.radToDeg(value[axis]) : value[axis]).toFixed(2),
+    );
   return (
-    <fieldset className="cw-stage-vector">
-      <legend>
-        {label}
-        {rotation ? t("editors.stage.ui.degreesSuffix") : ""}
-      </legend>
-      {axes.map((axis) => (
-        <label key={axis}>
-          {axis.toUpperCase()}
-          <input
-            aria-label={`${label} ${axis.toUpperCase()}`}
-            type="number"
-            step={rotation ? 5 : 0.1}
-            min={min}
-            value={Number(
-              (rotation
-                ? THREE.MathUtils.radToDeg(value[axis])
-                : value[axis]
-              ).toFixed(3),
-            )}
-            onChange={(event) => {
-              const raw = Number(event.target.value);
-              if (Number.isFinite(raw) && (min === undefined || raw >= min))
-                onChange({
-                  ...value,
-                  [axis]: rotation ? THREE.MathUtils.degToRad(raw) : raw,
-                });
-            }}
-          />
-        </label>
-      ))}
-    </fieldset>
+    <InspectorSection title={label}>
+      <div className="cw-stage-vector">
+        {axes.map((axis) => {
+          const update = (raw: number, preview: boolean) => {
+            const next = {
+              ...value,
+              [axis]: rotation ? THREE.MathUtils.degToRad(raw) : raw,
+            };
+            if (preview) (onPreviewChange ?? onChange)(next);
+            else onChange(next);
+          };
+          return (
+            <StageDragNumber
+              key={axis}
+              label={axis.toUpperCase()}
+              value={display(axis)}
+              ariaLabel={label + " " + axis.toUpperCase()}
+              step={stageNumberStep}
+              formatValue={formatStageNumber}
+              min={rangeMin}
+              max={rangeMax}
+              unit={unit}
+              valueAlign="start"
+              onDragStart={onDragStart}
+              onDragCancel={onDragCancel}
+              onPreview={(next) => update(next, true)}
+              onCommit={(next) => update(next, false)}
+            />
+          );
+        })}
+      </div>
+    </InspectorSection>
   );
 }
 
 export function DirectorStage({
   node,
-  onApply,
+  projectId,
+  onApply: deliverApply,
   onClose,
   onRender,
-  onPrepareRender,
+  onPrepareRender: deliverPrepareRender,
+
+  isRegisteredAsset,
+  backgroundAssets,
+  resolveAssetUrl,
+  onImportBackground,
 }: DirectorStageProps) {
   const { t } = useI18n();
+
+  const onApply = (value: LocalStageDocument, poster?: string) => deliverApply(projectStage(value, t), poster);
+
+  const onPrepareRender = (value: LocalStageDocument) => deliverPrepareRender(projectStage(value, t));
+
   const [historyState, setHistoryState] = useState(() =>
     createStageHistory(
-      node.data.localStage
-        ? parseLocalStageValue(node.data.localStage, t)
-        : createLocalStage(t),
+      materializeStageThumbnails(
+        normalizeLegacyDefaultPersonName(
+          node.data.localStage
+            ? parseLocalStageValue({ ...node.data.localStage, fps: 30 }, t)
+            : createLocalStage(t),
+          t("editors.stage.defaultPersonName"),
+        ),
+      ),
     ),
   );
   const commit = useEditorCommit(onClose);
   const stage = historyState.present;
-  const history = useRef(historyState);
-  const [selected, setSelected] = useState<string | null>(
-      () => stage.objects[0]?.id ?? null,
+  interface DirectorStageLiveInputs extends StageViewportLiveInputs {
+    selectedCameraId: string | null;
+    dirty: boolean;
+    navigate: (direction: "undo" | "redo") => void;
+  }
+  const liveInputs = useRef<DirectorStageLiveInputs | null>(null);
+  const readLive = (): DirectorStageLiveInputs => liveInputs.current!;
+
+  const [draft] = useState(() =>
+    createStageDraftController(historyState),
+  );
+
+  const [viewState, setView] = useReducer(
+    directorStageViewReducer,
+    createDirectorStageViewState(
+      stage.objects[0]?.id ?? null,
+      storedStagePreviewSource(stage),
     ),
-    [error, setError] = useState(""),
+  );
+  const {
+    selection, cameraEndpoint, cameraPreview, previewMode, viewFlags,
+    viewMenuOpen: viewMenu, interactionMode, activeGizmo, layout: stageLayout,
+    assetRole, leftTab, treeGroups, helpOpen, exportDialog,
+  } = viewState;
+  const { source: exportSource, clarity: exportClarity, fps: exportFps } = exportDialog;
+  const exportOpen = exportDialog.kind === "open" && exportSource.kind === "camera";
+  const selected = selection?.kind === "object" ? selection.objectId : null;
+  const selectedCameraId = selection?.kind === "camera" ? selection.cameraId : null;
+  const viewfinder = interactionMode.kind === "viewfinder";
+  const pendingPlacement = interactionMode.kind === "placement" ? interactionMode : null;
+  const pendingKind = pendingPlacement?.objectKind ?? null;
+  const pendingPlacementSourceId = pendingPlacement?.sourceObjectId ?? null;
+  const pendingCameraPreset = interactionMode.kind === "cameraPreset" ? interactionMode.preset : null;
+  const hasSubjects = stage.objects.length > 0;
+  const setSelected = (objectId: string | null) =>
+    setView({ type: "selectObject", objectId });
+  const setSelectedCamera = (cameraId: string | null) =>
+    setView({ type: "selectCamera", cameraId });
+  const setPendingKind = (
+      objectKind: StageObject["kind"] | null,
+      sourceObjectId: string | null = null,
+    ) =>
+    setView(
+      objectKind
+        ? { type: "armPlacement", objectKind, sourceObjectId }
+        : { type: "cancelPlacement" },
+    );
+  const setPendingCameraPreset = (preset: CameraPresetId | null) =>
+    setView(
+      preset
+        ? { type: "armCameraPreset", preset }
+        : { type: "cancelCameraPreset" },
+    );
+  const setViewMenu = (open: boolean) => setView({ type: "setViewMenu", open });
+  const setLeftTab = (tab: DirectorStageLeftTab) =>
+    setView({ type: "setLeftTab", tab });
+  const setAssetRole = (role: StageAssetRole) =>
+    setView({ type: "setAssetRole", role });
+
+  const setExportSource = (source: StagePreviewSource) =>
+    setView({ type: "setExportSource", source });
+  const setExportClarity = (clarity: number) =>
+    setView({ type: "setExportClarity", clarity });
+  const setExportFps = (fps: number) => setView({ type: "setExportFps", fps });
+
+  const setHelpOpen = (open: boolean) => setView({ type: "setHelp", open });
+  const setPreviewSourceView = (source: StagePreviewSource) =>
+    setView({ type: "setPreviewSource", source });
+  const setLayoutSizeView = (target: DirectorStageResizeTarget, value: number) =>
+    setView({ type: "setLayoutSize", target, value });
+  const setGizmo = (gizmo: DirectorStageGizmo) => setView({ type: "setGizmo", gizmo });
+  const setPreviewMode = (mode: DirectorStagePreviewMode) => setView({ type: "setPreviewMode", mode });
+  const toggleViewMenu = () => setView({ type: "toggleViewMenu" });
+  const setViewFlag = (flag: DirectorStageViewFlag, enabled: boolean) =>
+    setView({ type: "setViewFlag", flag, enabled });
+  const toggleViewFlag = (flag: DirectorStageViewFlag) => setView({ type: "toggleViewFlag", flag });
+  const toggleTreeGroup = (group: DirectorStageTreeGroup) => setView({ type: "toggleTreeGroup", group });
+  const toggleCameraPreview = () => setView({ type: "toggleCameraPreview" });
+  const toggleViewfinder = () => setView({ type: "toggleViewfinder" });
+  const toggleHelp = () => setView({ type: "toggleHelp" });
+
+  const openExportDialog = (source: StagePreviewSource, clarity: number, fps: number) =>
+    setView({ type: "openExport", source, clarity, fps });
+  const closeExport = () => setView({ type: "closeExport" });
+  const selectCameraEndpoint = (
+    cameraId: string,
+    endpoint: StageCameraEndpointKind,
+  ) => setView({ type: "selectCameraEndpoint", cameraId, endpoint });
+
+  const [error, setError] = useState(""),
     [playing, setPlaying] = useState(false),
     [time, setTime] = useState(0),
     [ready, setReady] = useState(false);
   const [inserted, setInserted] = useState(false);
+  const [selectedTimelinePoint, setSelectedTimelinePoint] = useState<{
+    trackId: string;
+    pointId: string;
+  } | null>(null);
+
+  const [expandedTimelineGroups, setExpandedTimelineGroups] = useState<
+    Record<string, boolean>
+  >({});
+
+  const [confirmingClose, setConfirmingClose] = useState(false);
+  const consoleRef = useRef<HTMLDivElement>(null);
+  const pipFrameRef = useRef<HTMLDivElement>(null);
+  const pipDrag = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const consoleId = useId();
+  const nestedDialogRef = useRef<HTMLDivElement>(null);
+  const nestedDialog = helpOpen
+    ? "help"
+    : exportOpen
+      ? "export"
+      : confirmingClose
+        ? "confirm"
+        : null;
+  useEffect(() => {
+    if (!nestedDialog) return;
+    const previous =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const frame = requestAnimationFrame(() => {
+      const root = nestedDialogRef.current;
+      const first = root?.querySelector<HTMLElement>(
+        EDITOR_FOCUS_SELECTOR,
+      );
+      (first ?? root)?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (previous?.isConnected) previous.focus();
+    };
+  }, [nestedDialog]);
+  const dialogProps = (dismiss: () => void) => ({
+    ref: nestedDialogRef,
+    role: "dialog",
+    "aria-modal": true,
+    tabIndex: -1,
+    onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        dismiss();
+      } else if (event.key === "Tab") {
+        cycleTabFocus(event, nestedDialogRef.current);
+      }
+    },
+  });
+  useEffect(() => {
+    const previous =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    consoleRef.current?.focus();
+    return () => {
+      document.body.style.overflow = overflow;
+      if (previous?.isConnected) previous.focus();
+    };
+  }, []);
   const [renderProgress, setRenderProgress] = useState<number | null>(null);
+  const [assetQuery, setAssetQuery] = useState("");
+  const [backgroundFilter, setBackgroundFilter] =
+    useState<StageBackgroundFilter>("all");
+  const [backgroundImporting, setBackgroundImporting] = useState(false);
+  const [backgroundNotice, setBackgroundNotice] = useState("");
+  const [treeQuery, setTreeQuery] = useState("");
+
+  const actionBarRef = useRef<HTMLDivElement | null>(null);
+  const viewSettingsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const viewMenuRef = useRef<HTMLDivElement | null>(null);
+  const pendingCameraPresetRef = useRef<CameraPresetId | null>(null);
+  pendingCameraPresetRef.current = pendingCameraPreset;
+
+  const helpSeen = useRef(
+    (() => {
+      try {
+        return localStorage.getItem("opendirector.stageHelp.v1") === "seen";
+      } catch {
+        return false;
+      }
+    })(),
+  );
+  const liveFov = useRef<number | null>(null);
+  const liveFovRef = liveFov;
+  const [assetRetry, setAssetRetry] = useState(0);
+  const [assetNotice, setAssetNotice] = useState("");
+  const [durationInput, setDurationInput] = useState<string | null>(null);
+  const [durationNotice, setDurationNotice] = useState("");
+
+  const committedBaseline = useRef(historyState.present);
+  const [renderedAt, setRenderedAt] = useState<{
+    width: number;
+    height: number;
+    fps: number;
+  } | null>(null);
   const renderPublisher = useRef<
     ((result: LinkedMediaResult) => boolean | Promise<boolean>) | null
   >(null);
   const [rendered, setRendered] = useState<Blob | null>(null);
   const exporting = useRef<AbortController | null>(null);
+  const viewHudRef = useRef<{
+    mode: HTMLElement;
+    reset: HTMLElement;
+  } | null>(null);
   const mount = useRef<HTMLDivElement>(null),
     runtime = useRef<StageRuntime | null>(null),
-    stageRef = useRef(stage),
-    timeRef = useRef(time),
-    playingRef = useRef(playing),
     importInput = useRef<HTMLInputElement>(null),
+    assetInput = useRef<HTMLInputElement>(null),
+    backgroundInput = useRef<HTMLInputElement>(null),
+    ownedAssetUrls = useRef(new Set<string>()),
     active = useRef(true);
-  stageRef.current = stage;
-  timeRef.current = time;
-  playingRef.current = playing;
-  const sampled = sampleStage(stage, time);
-  const object = sampled.objects.find((item) => item.id === selected);
-  const cameraValue = sampled.camera;
-  const outputSize = stageOutputSize(stage.aspectRatio);
-  const frameTimes = stageFrameTimes(stage);
-  const installHistory = (next: StageHistory) => {
-    if (next === history.current) return;
-    history.current = next;
-    stageRef.current = next.present;
-    setHistoryState(next);
-    setTime((current) => Math.min(current, next.present.duration));
-    setPlaying(false);
-    setRendered(null);
-    setInserted(false);
-    setError("");
+  const layoutDrag = useRef<{
+    target: DirectorStageResizeTarget;
+    pointerId: number;
+  } | null>(null);
+  const timelineRulerDrag = useRef<number | null>(null);
+  const resizeRange = (target: DirectorStageResizeTarget) =>
+    layoutResizeRange(stageLayout, target, consoleRef.current?.clientWidth);
+  const setLayoutSize = (target: DirectorStageResizeTarget, value: number) => {
+    setLayoutSizeView(target, constrainLayoutResize(stageLayout, target, value, consoleRef.current?.clientWidth));
   };
-  const edit = (
-    operation: (value: LocalStageDocument) => LocalStageDocument,
+  const beginLayoutResize = (
+    target: DirectorStageResizeTarget,
+    event: React.PointerEvent<HTMLDivElement>,
   ) => {
+    layoutDrag.current = { target, pointerId: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const updateLayoutResize = (
+    target: DirectorStageResizeTarget,
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    const drag = layoutDrag.current;
+    if (!drag || drag.target !== target || drag.pointerId !== event.pointerId)
+      return;
+    const bounds = consoleRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    const value =
+      target === "left"
+        ? event.clientX - bounds.left - 14
+        : target === "right"
+          ? bounds.right - event.clientX - 14
+          : bounds.bottom - event.clientY;
+    setLayoutSize(target, value);
+  };
+  const endLayoutResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (layoutDrag.current?.pointerId !== event.pointerId) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    layoutDrag.current = null;
+  };
+  const nudgeLayoutResize = (
+    target: DirectorStageResizeTarget,
+    event: React.KeyboardEvent<HTMLDivElement>,
+  ) => {
+    const [grow, shrink] = target === "timeline" ? ["ArrowUp", "ArrowDown"]
+      : target === "left" ? ["ArrowRight", "ArrowLeft"] : ["ArrowLeft", "ArrowRight"];
+    const direction = event.key === grow ? 1 : event.key === shrink ? -1 : 0;
+    if (!direction) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const current = stageLayout[LAYOUT_KEYS[target]];
+    setLayoutSize(target, current + direction * (event.shiftKey ? 32 : 8));
+  };
+  const layoutResizer = (target: DirectorStageResizeTarget, label: MessageKey) => (
+    <StageLayoutResizer
+      target={target}
+      label={t(label)}
+      range={resizeRange(target)}
+      onBegin={beginLayoutResize}
+      onMove={updateLayoutResize}
+      onEnd={endLayoutResize}
+      onNudge={nudgeLayoutResize}
+    />
+  );
+  draft.renderStage(stage);
+  const previewStage = stage;
+
+  const previewSource = viewState.previewSource;
+  draft.renderPreviewSource(previewSource);
+  const choosePreviewSource = (source: StagePreviewSource) => {
+    draft.choosePreviewSource(source, draftEffects);
+  };
+  const resolvedPreviewSource = useMemo(
+    () => resolveStagePreviewSource(stage, previewSource),
+    [stage, previewSource],
+  );
+  const previewAspectRatio = previewAspectOf(stage, resolvedPreviewSource);
+  const editingSampleNow = (): StageSample =>
+    sampleStageEditingViewport(readLive().previewStage, draft.previewSource, readLive().time);
+  const sampled = useMemo(
+    () => sampleStageEditingViewport(previewStage, previewSource, time),
+    [previewStage, previewSource, time],
+  );
+
+  const timeline = useMemo(() => projectStageTimeline(stage), [stage]);
+  const timelineGroups = useMemo(() => groupStageTimelineTracks(timeline).filter((group) => group.kind !== "shots"), [timeline]);
+  const previewSourceSelect = (
+    <StagePreviewSourceSelect
+      value={resolvedPreviewSource}
+      cameras={stage.cameras}
+      onSelect={choosePreviewSource}
+    />
+  );
+
+  const timelineDuration = Math.max(timeline.duration, Number.EPSILON);
+  const timelineRuler = useMemo(
+    () => stageTimelineRuler(timelineDuration),
+    [timelineDuration],
+  );
+  const timelineTime = time;
+  const timelineProgress = timelineTime / timelineDuration;
+  const timelineTrackSurfaceHeight = useMemo(
+    () =>
+      timelineGroups.reduce(
+        (height, group) =>
+          height +
+          STAGE_TIMELINE_GROUP_ROW_HEIGHT +
+          ((expandedTimelineGroups[group.id] ?? true)
+            ? (group.kind === "camera" ? STAGE_TIMELINE_TRACK_ROW_HEIGHT : 0) + group.tracks.length * STAGE_TIMELINE_TRACK_ROW_HEIGHT
+            : 0),
+        STAGE_TIMELINE_RULER_HEIGHT + STAGE_TIMELINE_SURFACE_PADDING,
+      ),
+    [expandedTimelineGroups, timelineGroups],
+  );
+  const stageEnvironment = useMemo(
+    () => projectStageEnvironment(stage),
+    [stage.background, stage.environment, stage.lights],
+  );
+
+  const object = sampled.objects.find((item) => item.id === selected);
+  const selectedCamera = selectedCameraId
+    ? stage.cameras.find((camera) => camera.id === selectedCameraId)
+    : undefined;
+  const cameraValue = selectedCamera
+    ? sampleStageCamera(stage, selectedCamera.id, time, t)
+    : undefined;
+  const outputSize = stageOutputSize(stage.aspectRatio);
+  const exportSize = stageOutputSize(stage.aspectRatio, exportClarity);
+  const setPlayhead = (value: number) => {
+
+    setPlaying(false);
+    setTime(snapStageTimelineTime(draft.stage, value));
+  };
+  const setPlayheadFromTimelineX = (clientX: number, scale: HTMLElement): void => {
+    setPlayhead(stageTimelineTimeAtX(clientX, scale.getBoundingClientRect(), timeline.duration));
+  };
+  const timelineChannelLabel = (channel: StageTimelineChannel): string => {
+    const keys: Record<StageTimelineChannel, MessageKey> = {
+      position: "editors.stage.ui.trackPosition",
+      rotation: "editors.stage.ui.trackRotation",
+      scale: "editors.stage.ui.trackScale",
+      motion: "editors.stage.ui.trackMotion",
+      target: "editors.stage.ui.trackTarget",
+      roll: "editors.stage.ui.trackRoll",
+      focalLength: "editors.stage.ui.trackFocalLength",
+    };
+    return t(keys[channel]);
+  };
+  const isTimelineGroupExpanded = (groupId: string): boolean =>
+    expandedTimelineGroups[groupId] ?? true;
+  const toggleTimelineGroup = (groupId: string): void => {
+    setExpandedTimelineGroups((current) => ({
+      ...current,
+      [groupId]: !(current[groupId] ?? true),
+    }));
+  };
+  const addTimelineKeyframe = (track: StageTimelineTrack): void => {
+    const target = stageTimelineKeyframeTarget(track);
+    if (!target) return;
+    edit((current) => addStageTimelineKeyframeAt(current, target, readLive().time));
+  };
+  const removeTimelineKeyframe = (
+    track: StageTimelineTrack,
+    pointId: string,
+  ): void => {
+    const target = stageTimelineKeyframeTarget(track);
+    if (!target) return;
+    edit((current) => removeStageTimelineKeyframe(current, { ...target, pointId }));
+    setSelectedTimelinePoint(null);
+  };
+
+  const draftEffects: StageDraftEffects = {
+    durationChanged: () => setDurationNotice(""),
+    previewSourceChanged: setPreviewSourceView,
+    present: (change) => {
+      if (change.kind === "preview")
+        setHistoryState((current) => ({ ...current, present: change.present, future: [] }));
+      else
+        setHistoryState(change.history);
+      if (change.kind !== "preview")
+        setTime((current) => Math.min(current, change.history.present.duration));
+      setPlaying(false);
+      setRendered(null);
+      setInserted(false);
+      setError("");
+      setAssetNotice("");
+      if (change.kind === "install") {
+        const selectedCamera = readLive().selectedCameraId;
+        if (selectedCamera && !change.history.present.cameras.some((camera) => camera.id === selectedCamera))
+          setSelectedCamera(change.history.present.cameras[0]?.id ?? null);
+      }
+    },
+  };
+
+  const guardEdit = (apply: StageEdit): StageEdit => (operation) => {
     try {
-      installHistory(
-        commitStageHistory(history.current, operation(stageRef.current)),
-      );
+      apply(operation);
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : t("editors.stage.ui.editFailed"),
-      );
+      setError(stageErrorMessage(reason, () => t("editors.stage.ui.editFailed")));
     }
   };
-  const navigate = (direction: "undo" | "redo") => {
-    if (renderProgress !== null) return;
-    installHistory(navigateStageHistory(history.current, direction));
-  };
-  const editObject = (patch: Partial<StageObject>) => {
-    if (selected)
-      edit((current) =>
-        editStageObjectAt(current, selected, timeRef.current, patch),
-      );
-  };
-  const editCamera = (patch: Partial<StageCamera>) =>
-    edit((current) =>
-      editStageCameraAt(
-        current,
-        sampleStage(current, timeRef.current).cameraId,
-        timeRef.current,
-        patch,
-      ),
-    );
-  const updateClip = (id: string, patch: Partial<StageMotionClip>) => {
-    if (object)
-      editObject({
-        motionClips: object.motionClips.map((clip) =>
-          clip.id === id ? { ...clip, ...patch } : clip,
-        ),
-      });
-  };
-  const addMotionClip = () => {
-    if (!object) return;
-    const start = timeRef.current;
-    const next =
-      object.motionClips.find((clip) => clip.start > start)?.start ??
-      stage.duration;
-    editObject({
-      motionClips: [
-        ...object.motionClips,
-        {
-          id: crypto.randomUUID(),
-          start,
-          duration: Math.min(2, next - start),
-          motion: { preset: "walk", speed: 1, amount: 1 },
-        },
-      ],
-    });
-  };
-  const updateShot = (id: string, patch: Partial<StageShot>) =>
+  const edit = guardEdit((operation) => draft.edit(operation, draftEffects));
+  const beginValueDrag = () => draft.beginValueDrag();
+  const previewValueEdit = guardEdit((operation) =>
+    draft.previewValueEdit(operation, draftEffects),
+  );
+  const commitValueEdit = guardEdit((operation) =>
+    draft.commitValueEdit(operation, draftEffects),
+  );
+  const cancelValueDrag = () => draft.cancelValueDrag(draftEffects);
+
+  const applyEnvironmentPreset = (presetId: (typeof STAGE_ENVIRONMENT_PRESETS)[number]["preset"]) => {
+    const preset = STAGE_ENVIRONMENT_PRESETS.find((candidate) => candidate.preset === presetId);
+    if (!preset) return;
     edit((current) => ({
       ...current,
-      shots: current.shots.map((shot) =>
-        shot.id === id ? { ...shot, ...patch } : shot,
-      ),
+      background: preset.background,
+      environment: {
+        ...current.environment,
+        preset: preset.preset,
+        groundColor: preset.groundColor,
+        groundVisible: preset.groundVisible,
+        exposure: preset.exposure,
+        backgroundAsset: current.environment.backgroundAsset,
+      },
+      lights: current.lights.map((light) => ({ ...light, ...preset.lights[light.id] })),
     }));
-  const addShot = () =>
-    edit((current) => {
-      const start = timeRef.current;
-      const next =
-        current.shots.find((shot) => shot.start > start)?.start ??
-        current.duration;
-      return {
-        ...current,
-        cameraSource: "storyboard",
-        shots: [
-          ...current.shots,
-          {
-            id: crypto.randomUUID(),
-            cameraId: current.activeCameraId,
-            start,
-            duration: Math.min(2, next - start),
-          },
-        ],
-      };
+  };
+
+  const navigate = (direction: "undo" | "redo") => {
+
+    if (renderProgress !== null) return;
+    if (
+      runtime.current?.translate.dragging ||
+      runtime.current?.rotate.dragging ||
+      runtime.current?.scale.dragging
+    )
+      return;
+    const next = navigateStageHistory(draft.history, direction);
+
+    draft.installHistory(next, direction, draftEffects);
+  };
+  const objectEdit = (apply: StageEdit) => (patch: Partial<StageObject>) => {
+    if (!selected) return;
+    apply((current) => editStageObjectAt(current, selected, readLive().time, patch));
+  };
+  const editObject = objectEdit(edit);
+  const previewObject = objectEdit(previewValueEdit);
+  const cameraEdit = (apply: StageEdit) => (patch: Partial<StageCamera>) => {
+    if (!selectedCameraId) return;
+    apply((current) =>
+      editStageCameraAt(current, selectedCameraId, readLive().time, patch),
+    );
+  };
+  const editCamera = cameraEdit(edit);
+  const previewCamera = cameraEdit(previewValueEdit);
+  const commitCamera = cameraEdit(commitValueEdit);
+  const clipEdit = (
+    current: LocalStageDocument,
+    objectId: string,
+    clipId: string,
+    patch: Partial<StageMotionClip>,
+  ) => {
+    const next = editStageObjectClipAt(current, objectId, clipId, {
+      start: patch.start,
+      duration: patch.duration,
     });
-  const addCamera = () =>
-    edit((current) => {
-      const id = crypto.randomUUID();
-      return {
-        ...current,
-        activeCameraId: id,
-        cameraSource: "camera",
-        cameras: [
-          ...current.cameras,
-          {
-            id,
-            name: t("editors.stage.ui.cameraName", {
-              number: current.cameras.length + 1,
-            }),
-            pose: sampleStage(current, timeRef.current).camera,
-            keyframes: [],
-          },
-        ],
-      };
+    const motion = patch.motion;
+    if (motion === undefined) return next;
+    const clips = next.objects.find((item) => item.id === objectId)?.motionClips;
+    if (!clips) return next;
+    return editStageObjectAt(next, objectId, readLive().time, {
+      motionClips: clips.map((clip) =>
+        clip.id === clipId ? { ...clip, motion } : clip,
+      ),
     });
-  const removeCamera = () =>
-    edit((current) => {
-      if (current.cameras.length === 1)
-        throw new Error(t("editors.stage.ui.keepCamera"));
-      const id = current.activeCameraId;
-      if (current.shots.some((shot) => shot.cameraId === id))
-        throw new Error(t("editors.stage.ui.cameraInUse"));
-      const cameras = current.cameras.filter((camera) => camera.id !== id);
-      return { ...current, cameras, activeCameraId: cameras[0]!.id };
-    });
-  const gestureEdit = useRef(edit);
-  gestureEdit.current = edit;
-  const shortcut = useRef(navigate);
-  shortcut.current = navigate;
+  };
+  const updateClip = (id: string, patch: Partial<StageMotionClip>, apply: StageEdit = edit) => {
+    if (object) apply((current) => clipEdit(current, object.id, id, patch));
+  };
+  const motionFields = (clip: StageMotionClip, index: number) => {
+    const following = object?.motionClips[index + 1];
+    const maxStart = Math.max(0, (following?.start ?? stage.duration) - clip.duration);
+    const maxDuration = following
+      ? following.start - clip.start
+      : Math.max(1 / stage.fps, stage.duration - clip.start);
+    const field = (
+      label: MessageKey,
+      aria: MessageKey,
+      value: number,
+      min: number,
+      max: number,
+      patch: (next: number) => Partial<StageMotionClip>,
+    ) => (
+      <StageDragNumber
+        label={t(label)}
+        ariaLabel={t(aria, { number: index + 1 })}
+        value={value}
+        min={min}
+        max={max}
+        step={stageNumberStep}
+        formatValue={formatStageNumber}
+        onDragStart={beginValueDrag}
+        onDragCancel={cancelValueDrag}
+        onPreview={(next) => updateClip(clip.id, patch(next), previewValueEdit)}
+        onCommit={(next) => updateClip(clip.id, patch(next), commitValueEdit)}
+      />
+    );
+    return (
+      <>
+        {field("editors.stage.ui.startSeconds", "editors.stage.ui.motionStartAria",
+          clip.start, 0, maxStart, (start) => ({ start }))}
+        {field("editors.stage.ui.durationSeconds", "editors.stage.ui.motionDurationAria",
+          clip.duration, 0.1, maxDuration, (duration) => ({ duration }))}
+        {field("editors.stage.ui.speed", "editors.stage.ui.motionSpeedAria",
+          clip.motion.speed, stageMotionSpeedMin, stageMotionSpeedMax,
+          (speed) => ({ motion: { ...clip.motion, speed } }))}
+        {field("editors.stage.ui.amplitude", "editors.stage.ui.motionAmplitudeAria",
+          clip.motion.amount, 0, 1, (amount) => ({ motion: { ...clip.motion, amount } }))}
+      </>
+    );
+  };
+  const directorView = (viewport: StageRuntime): StageCamera => ({
+    position: { x: viewport.camera.position.x, y: viewport.camera.position.y, z: viewport.camera.position.z },
+    target: { x: viewport.controls.target.x, y: viewport.controls.target.y, z: viewport.controls.target.z },
+    fov: viewport.camera.fov,
+  });
+  const addCamera = (pose: StageCamera) => {
+    const id = crypto.randomUUID();
+    edit((current) =>
+      stageWithCamera(current, {
+        id,
+        name: t("editors.stage.ui.cameraName", {
+          number: current.cameras.length + 1,
+        }),
+        pose,
+        aspectRatio: current.aspectRatio,
+        keyframes: [],
+      }),
+    );
+    setSelectedCamera(id);
+    choosePreviewSource({ kind: "camera", cameraId: id });
+  };
+  const removeCamera = () => {
+    const current = draft.stage;
+    if (current.cameras.length <= 1) return;
+    const cameraId = selectedCameraId ?? current.activeCameraId;
+    void commitStoryboardEdit({ type: "deleteCamera", cameraId });
+  };
+
+  const selectedPose = () => {
+    const group = stageObjectGroup(runtime.current?.root, readLive().selectedId);
+    return group && readTransform(group);
+  };
+  const poseSelected = (pose: StageTransform) => {
+    const current = runtime.current;
+    const selectedObjectId = readLive().selectedId;
+    const item = draft.stage.objects.find(
+      (entry) => entry.id === selectedObjectId,
+    );
+    const group = stageObjectGroup(current?.root, selectedObjectId);
+    if (!current || !item || item.locked || !group) return;
+    applyTransform(group, pose);
+    readLive().commands.edit((doc) =>
+      item.keyframes.length
+        ? editStageObjectAt(doc, item.id, readLive().time, pose)
+        : editStageObjectPlacement(doc, item.id, pose),
+    );
+  };
+  const dropSelectedToGround = () => {
+    const group = stageObjectGroup(runtime.current?.root, readLive().selectedId);
+    if (!group) return;
+    groundObject(group, STAGE_GROUND_LEVEL);
+    const pose = selectedPose();
+    if (pose) poseSelected(pose);
+  };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target;
       if (
         !(target instanceof HTMLElement) ||
-        !target.closest(".cw-stage-dialog") ||
+        !target.closest(".cw-stage-console") ||
         target.matches(
           "input:not([type=range]),textarea,select,[contenteditable=true]",
         )
@@ -453,231 +1452,324 @@ export function DirectorStage({
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
         event.stopPropagation();
-        shortcut.current(event.shiftKey ? "redo" : "undo");
+        readLive().navigate(event.shiftKey ? "redo" : "undo");
+        return;
       }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const arrows = event.key.startsWith("Arrow");
+      if (
+        arrows &&
+        ((target instanceof HTMLInputElement && target.type === "range") ||
+          target.closest('.cw-stage-pip-drag, [role="separator"]'))
+      )
+        return;
+      if (event.key === "1") {
+        setGizmo("translate");
+        return;
+      }
+      if (event.key === "2") {
+        setGizmo("rotate");
+        return;
+      }
+      if (event.key === "3") {
+        setGizmo("scale");
+        return;
+      }
+      if (event.key.toLowerCase() === "g") {
+        dropSelectedToGround();
+        return;
+      }
+      if (!arrows) return;
+      event.preventDefault();
+      const pose = selectedPose();
+      if (!pose) return;
+      const step = event.shiftKey ? 0.5 : 0.1;
+      const delta = {
+        ArrowLeft: { x: -step, z: 0 },
+        ArrowRight: { x: step, z: 0 },
+        ArrowUp: { x: 0, z: -step },
+        ArrowDown: { x: 0, z: step },
+      }[event.key as "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown"];
+      if (!delta) return;
+      poseSelected({
+        ...pose,
+        position: {
+          x: pose.position.x + delta.x,
+          y: pose.position.y,
+          z: pose.position.z + delta.z,
+        },
+      });
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   useEffect(() => {
-    active.current = true;
-    const container = mount.current;
-    if (!container) return;
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        preserveDrawingBuffer: true,
-      });
-    } catch (reason) {
-      setError(
-        t("editors.stage.ui.webglInit", {
-          reason:
-            reason instanceof Error ? reason.message : String(reason),
-        }),
-      );
-      return;
-    }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    container.append(renderer.domElement);
-    const scene = new THREE.Scene(),
-      camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.05, 1000),
-      controls = new OrbitControls(camera, renderer.domElement),
-      root = new THREE.Group();
-    controls.enableDamping = false;
-    controls.minDistance = 0.2;
-    controls.maxDistance = 200;
-    root.name = "stage-objects";
-    scene.add(root);
-    const grid = new THREE.GridHelper(30, 30, 0x535b76, 0x2b344b);
-    scene.add(grid);
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(200, 200),
-      new THREE.MeshStandardMaterial({ color: 0x202737, roughness: 1 }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.01;
-    ground.receiveShadow = true;
-    scene.add(ground);
-    scene.add(new THREE.HemisphereLight(0xe2e7ff, 0x3c3354, 2.6));
-    const light = new THREE.DirectionalLight(0xffffff, 3.5);
-    light.position.set(5, 10, 6);
-    light.castShadow = true;
-    light.shadow.mapSize.set(2048, 2048);
-    scene.add(light);
-    const fill = new THREE.DirectionalLight(0x8d88ff, 1.8);
-    fill.position.set(-6, 5, -5);
-    scene.add(fill);
-    const current = { renderer, scene, camera, controls, root, grid };
-    runtime.current = current;
-    setCamera(current, sampleStage(stageRef.current, timeRef.current).camera);
-    const resize = () => {
-      const width = container.clientWidth;
-      if (!width) return;
-      const size = stageOutputSize(stageRef.current.aspectRatio);
-      renderer.setSize(width, (width * size.height) / size.width, false);
-      camera.aspect = size.width / size.height;
-      camera.updateProjectionMatrix();
-    };
-    const observer = new ResizeObserver(resize);
-    observer.observe(container);
-    resize();
-    let gestureCameraId: string | null = null;
-    const orbitStart = () => {
-      setPlaying(false);
-      playingRef.current = false;
-      gestureCameraId = sampleStage(stageRef.current, timeRef.current).cameraId;
-    };
-    const orbitEnd = () => {
-      if (!gestureCameraId) return;
-      const id = gestureCameraId;
-      gestureCameraId = null;
-      const pose = {
-        position: vector(camera.position),
-        target: vector(controls.target),
-        fov: camera.fov,
-      };
-      gestureEdit.current((current) =>
-        editStageCameraAt(current, id, timeRef.current, pose),
-      );
-    };
-    controls.addEventListener("start", orbitStart);
-    controls.addEventListener("end", orbitEnd);
-    const raycaster = new THREE.Raycaster(),
-      pointer = new THREE.Vector2();
-    let start: { x: number; y: number; pointerId: number } | null = null;
-    const pointerDown = (event: PointerEvent) => {
-      start =
-        event.isPrimary && event.button === 0
-          ? { x: event.clientX, y: event.clientY, pointerId: event.pointerId }
-          : null;
-    };
-    const pointerUp = (event: PointerEvent) => {
-      const down = start;
-      start = null;
-      if (
-        !down ||
-        down.pointerId !== event.pointerId ||
-        Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4
-      )
-        return;
-      const rect = renderer.domElement.getBoundingClientRect();
-      pointer.set(
-        ((event.clientX - rect.left) / rect.width) * 2 - 1,
-        (-(event.clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      raycaster.setFromCamera(pointer, camera);
-      let found: THREE.Object3D | undefined = raycaster.intersectObjects(
-        root.children,
-        true,
-      )[0]?.object;
-      while (found && !found.userData.objectId)
-        found = found.parent ?? undefined;
-      if (found) setSelected(found.userData.objectId as string);
-    };
-    const pointerCancel = () => {
-      start = null;
-    };
-    renderer.domElement.addEventListener("pointercancel", pointerCancel);
-    window.addEventListener("blur", pointerCancel);
-    renderer.domElement.addEventListener("pointerdown", pointerDown);
-    renderer.domElement.addEventListener("pointerup", pointerUp);
-    const contextLost = (event: Event) => {
-      event.preventDefault();
-      setPlaying(false);
-      setError(t("editors.stage.ui.webglLost"));
-    };
-    renderer.domElement.addEventListener("webglcontextlost", contextLost);
-    let frame = 0;
-    const render = () => {
-      renderer.render(scene, camera);
-      frame = requestAnimationFrame(render);
-    };
-    render();
-    setReady(true);
-    return () => {
-      active.current = false;
-      exporting.current?.abort();
-      setReady(false);
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      controls.removeEventListener("start", orbitStart);
-      controls.removeEventListener("end", orbitEnd);
-      controls.dispose();
-      renderer.domElement.removeEventListener("pointercancel", pointerCancel);
-      window.removeEventListener("blur", pointerCancel);
-      renderer.domElement.removeEventListener("pointerdown", pointerDown);
-      renderer.domElement.removeEventListener("pointerup", pointerUp);
-      renderer.domElement.removeEventListener("webglcontextlost", contextLost);
-      disposeObject(scene);
-      light.shadow.dispose();
-      renderer.dispose();
-      renderer.domElement.remove();
-      runtime.current = null;
-    };
-  }, []);
+    const hud = viewHudRef.current;
+    if (!hud) return;
+    hud.mode.textContent = t("editors.stage.ui.directorView");
+    hud.reset.textContent = t("editors.stage.ui.resetView");
+  }, [t, ready]);
+  useEffect(() => {
+    if (!hasSubjects && viewState.interactionMode.kind === "cameraPreset")
+      setPendingCameraPreset(null);
+  }, [hasSubjects, viewState.interactionMode]);
+
+  useEffect(
+    () => mountStageViewportRuntime({
+      surfaces: { mount, pipFrameRef, actionBarRef },
+      bindings: {
+        active,
+        runtime,
+        exporting,
+        ownedAssetUrls,
+        pendingCameraPresetRef,
+        liveFovRef,
+        viewHudRef,
+      },
+      readLive,
+      draft,
+      effects: {
+        t,
+        setError,
+        setPlaying,
+        setReady,
+        setSelected,
+        selectCameraEndpoint,
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     const current = runtime.current;
     if (!current) return;
+    const objects = new Map(stage.objects.map((item) => [item.id, item]));
     for (const child of [...current.root.children]) {
-      current.root.remove(child);
-      disposeObject(child);
+      const item = objects.get(child.userData.objectId as string);
+      const sourceChanged =
+        item?.kind === "gltf" &&
+        child.userData.assetSource !== item.source;
+      if (!item || child.userData.objectKind !== item.kind || sourceChanged) {
+        current.root.remove(child);
+        if (child.userData.objectKind !== "gltf" || child.userData.placeholder)
+          disposeObject(child);
+        current.imported.get(child.userData.objectId as string)?.materials?.forEach((m) => m.dispose());
+        current.imported.delete(child.userData.objectId as string);
+      }
     }
-    stage.objects.forEach((item) => current.root.add(buildObject(item)));
+    for (const item of stage.objects) {
+      const existing = stageObjectGroup(current.root, item.id);
+      if (!existing) current.root.add(buildObject(item));
+      else if (item.kind !== "gltf")
+        existing.traverse((child) => {
+          if (child instanceof THREE.Mesh && !child.userData.stageFixedColor) {
+            const materials = Array.isArray(child.material)
+              ? child.material
+              : [child.material];
+            materials.forEach((material) => {
+              if (material instanceof THREE.MeshStandardMaterial)
+                material.color.set(item.color);
+            });
+          }
+        });
+    }
   }, [stage.objects, ready]);
   useEffect(() => {
-    const current = runtime.current;
-    if (!current) return;
-    current.scene.background = new THREE.Color(stage.background);
-    current.grid.visible = stage.grid;
-  }, [stage.background, stage.grid, ready]);
-  useEffect(() => {
-    const current = runtime.current;
-    if (!current) return;
-    current.root.traverse((child) => {
-      if (child instanceof THREE.Mesh) {
-        const material = child.material as THREE.MeshStandardMaterial;
-        let owner: THREE.Object3D | null = child;
-        while (owner && !owner.userData.objectId) owner = owner.parent;
-        material.emissive.set(
-          owner?.userData.objectId === selected ? "#1e1536" : "#000000",
-        );
-      }
-    });
-  }, [selected, stage.objects, ready]);
-  useEffect(() => {
-    if (!runtime.current) return;
-    runtime.current.controls.enabled = renderProgress === null;
-  }, [renderProgress, ready]);
-  useEffect(() => {
-    if (!runtime.current) return;
-    const size = stageOutputSize(stage.aspectRatio);
-    runtime.current.camera.aspect = size.width / size.height;
-    const width = mount.current?.clientWidth ?? size.width;
-    runtime.current.renderer.setSize(
-      width,
-      (width * size.height) / size.width,
-      false,
-    );
-    displayPose(runtime.current, sampleStage(stage, time));
+    if (runtime.current && ready) syncStageCameraRigs(runtime.current, stage, time);
   }, [stage, time, ready]);
   useEffect(() => {
-    if (!playing) return;
-    const initial = timeRef.current,
+    const current = runtime.current;
+    if (!current || !ready) return;
+    let cancelled = false;
+    const load = async () => {
+      for (const item of stage.objects) {
+        if (item.kind !== "gltf") continue;
+        if (!item.source) {
+          if (item.asset) setError(t("editors.stage.ui.assetUnavailable"));
+          continue;
+        }
+        const existing = stageObjectGroup(current.root, item.id);
+        if (
+          existing?.userData.assetSource === item.source &&
+          current.imported.has(item.id)
+        )
+          continue;
+        try {
+          const cacheKey = item.asset?.assetId ?? item.source;
+          let pending = current.assetCache.get(cacheKey);
+          if (!pending) {
+            pending = loadStageAsset(item.source);
+            current.assetCache.set(cacheKey, pending);
+            pending.catch(() => {
+              if (current.assetCache.get(cacheKey) === pending)
+                current.assetCache.delete(cacheKey);
+            });
+          }
+          const loaded = await pending;
+          if (cancelled || !active.current) return;
+          const previous = stageObjectGroup(current.root, item.id);
+          if (previous) {
+            current.root.remove(previous);
+            if (
+              previous === current.translate.object ||
+              previous === current.rotate.object
+            ) {
+              current.translate.detach();
+              current.rotate.detach();
+            }
+            if (previous.userData.placeholder) disposeObject(previous);
+          }
+          const group = cloneImportedAsset(item, loaded);
+          current.root.add(group);
+          current.imported.set(
+            item.id,
+            { ...createImportedRuntime(group, loaded.animations), materials: isolateStageMaterials(group) },
+          );
+          const needsThumbnail = !item.locked && !item.thumbnailAsset && !item.thumbnailCapture && !item.thumbnailSource;
+          const thumbnailCapture = needsThumbnail
+            ? renderStageObjectThumbnailNow(item, loaded)
+            : null;
+          if (thumbnailCapture) {
+            edit((currentStage) => {
+              const currentObject = currentStage.objects.find(
+                (object) => object.id === item.id,
+              );
+              if (
+                !currentObject ||
+                currentObject.locked ||
+                currentObject.source !== item.source ||
+                currentObject.thumbnailAsset ||
+                currentObject.thumbnailCapture ||
+                currentObject.thumbnailSource
+              )
+                return currentStage;
+              return {
+                ...currentStage,
+                objects: currentStage.objects.map((object) =>
+                  object.id === item.id
+                    ? { ...object, thumbnailCapture }
+                    : object,
+                ),
+              };
+            });
+          }
+          if (item.role === "character" && !loaded.animations.length)
+            setAssetNotice(t("editors.stage.ui.assetNotice"));
+          if (needsThumbnail && !thumbnailCapture)
+            setAssetNotice(
+              t("editors.stage.ui.thumbnailFailed", { name: item.name }),
+            );
+          displayObjects(current, editingSampleNow());
+        } catch {
+          if (cancelled || !active.current) return;
+          setError(
+            t("editors.stage.ui.assetLoadFailed", { name: item.name }),
+          );
+        }
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [stage.objects, ready, t, assetRetry]);
+  useEffect(() => {
+    const current = runtime.current;
+    if (!current) return;
+    applyStageEnvironment(
+      current.scene,
+      stageEnvironment,
+      stageEnvironment.ground.visible && readLive().flags.ground,
+      current.renderer,
+    );
+    current.grid.visible = stage.grid;
+  }, [stage, stageEnvironment, ready]);
+  useEffect(() => {
+    const current = runtime.current;
+    if (!current) return;
+    let cancelled = false;
+    const isCurrent = () =>
+      !cancelled && runtime.current === current && readLive().environment === stageEnvironment;
+    void applyStageBackground(current.scene, stageEnvironment, resolveAssetUrl, isCurrent).then((available) => {
+      if (!isCurrent()) return;
+      if (stageEnvironment.backgroundAsset && !available)
+        setAssetNotice(t("editors.stage.ui.backgroundAssetUnavailable"));
+    });
+    return () => { cancelled = true; };
+  }, [stageEnvironment, ready, resolveAssetUrl, t, assetRetry]);
+  useEffect(() => {
+    if (runtime.current) syncStageMotionGuides(runtime.current, stage);
+  }, [stage, ready]);
+  useEffect(() => {
+    const current = runtime.current;
+    if (!current) return;
+    tintStageSelection(current.root, selected);
+  }, [selected, stage.objects, ready]);
+  useEffect(() => {
+    const current = runtime.current;
+    if (!current) return;
+    for (const [id, { camera, viewpoint }] of current.cameraRigs) {
+      camera.select(id === selectedCameraId && cameraEndpoint === "camera");
+      viewpoint.select(id === selectedCameraId && cameraEndpoint === "viewpoint");
+    }
+  }, [selectedCameraId, cameraEndpoint, stage.cameras, ready]);
+  useEffect(() => {
+    if (!runtime.current) return;
+    runtime.current.controls.enabled =
+      renderProgress === null && !viewfinder;
+  }, [renderProgress, ready, viewfinder]);
+  useEffect(() => {
+    const current = runtime.current;
+    if (!current || !ready) return;
+    const item = stage.objects.find((entry) => entry.id === selected);
+    const group = stageObjectGroup(current.root, selected);
+    const endpointGroup = selectedCameraId
+      ? current.cameraRigs.get(selectedCameraId)?.[cameraEndpoint].group
+      : undefined;
+    const attach = (
+      gizmo: TransformControls,
+      visible: boolean,
+      target: THREE.Object3D | undefined,
+    ) => {
+      const allowed = selectedCameraId
+        ? gizmo === current.translate
+        : !!item && item.visible && !item.locked;
+      if (allowed && target && !viewfinder && renderProgress === null && visible) {
+        const helper = gizmo.getHelper();
+        if (!helper.parent) current.scene.add(helper);
+        gizmo.attach(target);
+      } else gizmo.detach();
+    };
+    attach(current.translate, activeGizmo === "translate", endpointGroup ?? group);
+    attach(current.rotate, activeGizmo === "rotate", group);
+    attach(current.scale, activeGizmo === "scale", group);
+  }, [
+    selected,
+    selectedCameraId,
+    cameraEndpoint,
+    stage.objects,
+    ready,
+    renderProgress,
+    viewfinder,
+    activeGizmo,
+  ]);
+  useEffect(() => {
+    if (!runtime.current) return;
+    displayObjects(runtime.current, sampled);
+  }, [sampled, ready]);
+  useEffect(() => {
+    if (!playing || previewMode !== "dynamic") return;
+    const initial = readLive().time,
       start = performance.now();
     let frame = 0;
     const tick = (now: number) => {
       const next = Math.min(
-        stageRef.current.duration,
+        draft.stage.duration,
         initial + (now - start) / 1000,
       );
       setTime(next);
-      if (next >= stageRef.current.duration) {
+      if (next >= draft.stage.duration) {
         setPlaying(false);
         return;
       }
@@ -685,36 +1777,241 @@ export function DirectorStage({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing]);
+  }, [playing, previewMode]);
 
-  const addObject = (kind: StageObject["kind"]) => {
-    const id = crypto.randomUUID();
-    edit((current) => ({
-      ...current,
-      objects: [
-        ...current.objects,
-        {
-          id,
-          kind,
-          name: `${t(titles[kind])} ${current.objects.length + 1}`,
-          color:
-            kind === "person"
-              ? "#a09af9"
-              : kind === "box"
-                ? "#80c9c0"
-                : "#e6aa6b",
-          position: { x: current.objects.length * 1.3, y: 0, z: 0 },
-          rotation: { x: 0, y: 0, z: 0 },
-          scale: { x: 1, y: 1, z: 1 },
-          keyframes: [],
-          motionClips: [],
-        },
-      ],
-    }));
+  const isCharacter = (item: StageObject) =>
+    item.kind === "person" || (item.kind === "gltf" && item.role === "character");
+  const isProp = (item: StageObject) => !isCharacter(item);
+  const builtinKinds =
+    leftTab === "characters"
+      ? BUILTIN_CHARACTER_KINDS
+      : BUILTIN_OBJECT_KINDS;
+  const builtinPlacementTemplates = useMemo(() => {
+    const templates = new Map<StageObject["kind"], StageObject>();
+    for (const kind of builtinKinds) {
+      const template = createStageObjectTemplate(
+        kind,
+        t(titles[kind]),
+        `placement:${kind}`,
+      );
+      const thumbnailCapture = renderStageObjectThumbnailNow(template);
+      templates.set(
+        kind,
+        thumbnailCapture ? { ...template, thumbnailCapture } : template,
+      );
+    }
+    return templates;
+  }, [builtinKinds, t]);
+  const existingBuiltinCards = new Map<StageObject["kind"], StageObject>();
+  for (const item of stage.objects) {
+    if (!existingBuiltinCards.has(item.kind) && item.kind !== "gltf")
+      existingBuiltinCards.set(item.kind, item);
+  }
+  const placementCards = [
+    ...builtinKinds.map(
+      (kind) => existingBuiltinCards.get(kind) ?? builtinPlacementTemplates.get(kind)!,
+    ),
+    ...stage.objects.filter(
+      (item) =>
+        item.kind === "gltf" &&
+        (leftTab === "characters" ? isCharacter(item) : isProp(item)),
+    ),
+  ];
+  const visibleBackgroundAssets = useMemo(() => {
+    const query = assetQuery.trim().toLocaleLowerCase();
+    return backgroundAssets.filter((asset) => {
+      const width = asset.metadata.width;
+      const height = asset.metadata.height;
+      const panoramic =
+        typeof width === "number" &&
+        typeof height === "number" &&
+        height > 0 &&
+        width / height >= 1.8;
+      return (
+        (!query || asset.name.toLocaleLowerCase().includes(query)) &&
+        (backgroundFilter === "all" ||
+          (backgroundFilter === "panoramic" ? panoramic : !panoramic))
+      );
+    });
+  }, [assetQuery, backgroundAssets, backgroundFilter]);
+  const focusObject = (id: string) => {
     setSelected(id);
+    const current = runtime.current;
+    const pose = sampleStage(draft.stage, readLive().time).objects.find(
+      (item) => item.id === id,
+    );
+    if (!current || !pose) return;
+    const target = new THREE.Vector3(
+      pose.position.x,
+      pose.position.y + 0.9,
+      pose.position.z,
+    );
+    const offset = current.camera.position
+      .clone()
+      .sub(current.controls.target)
+      .normalize()
+      .multiplyScalar(5.5);
+    current.controls.target.copy(target);
+    current.camera.position.copy(target).add(offset);
+    current.controls.update();
+  };
+  const addObject = (
+    kind: StageObject["kind"],
+    at?: { x: number; z: number },
+    template?: StageObject,
+  ) => {
+    const id = crypto.randomUUID();
+    const source = template?.kind === kind ? template : undefined;
+    const templateName =
+      source?.name.replace(/\s+\d+$/, "") ?? t(titles[kind]);
+    const thumbnailObject: StageObject = {
+      ...createStageObjectTemplate(kind, templateName, id),
+      ...(source
+        ? {
+            color: source.color,
+            rotation: { ...source.rotation },
+            scale: { ...source.scale },
+            opacity: source.opacity,
+            ...(source.asset ? { asset: { ...source.asset } } : {}),
+            ...(source.source ? { source: source.source } : {}),
+            ...(source.thumbnailAsset
+              ? { thumbnailAsset: { ...source.thumbnailAsset } }
+              : {}),
+            ...(source.thumbnailCapture
+              ? { thumbnailCapture: source.thumbnailCapture }
+              : {}),
+            ...(source.thumbnailSource
+              ? { thumbnailSource: source.thumbnailSource }
+              : {}),
+            ...(source.role ? { role: source.role } : {}),
+            ...(source.format ? { format: source.format } : {}),
+            ...(source.animationNames
+              ? { animationNames: [...source.animationNames] }
+              : {}),
+            ...(source.hasAnimation !== undefined
+              ? { hasAnimation: source.hasAnimation }
+              : {}),
+          }
+        : {}),
+    };
+    const thumbnailCapture =
+      thumbnailObject.thumbnailCapture ??
+      (thumbnailObject.thumbnailSource
+        ? undefined
+        : renderStageObjectThumbnailNow(thumbnailObject));
+    const sourceGroup =
+      source?.kind === "gltf"
+        ? stageObjectGroup(runtime.current?.root, source.id)
+        : undefined;
+    const placementY = groundedPlacementY(thumbnailObject, 0, sourceGroup);
+    let placedName = thumbnailObject.name;
+    edit((current) => {
+      placedName = `${templateName} ${current.objects.length + 1}`;
+      return {
+        ...current,
+        objects: [
+          ...current.objects,
+          {
+            ...thumbnailObject,
+            name: placedName,
+            position: at
+              ? { x: at.x, y: placementY, z: at.z }
+              : { x: current.objects.length * 1.3, y: placementY, z: 0 },
+            ...stageObjectDefaults(),
+            ...(thumbnailCapture ? { thumbnailCapture } : {}),
+          },
+        ],
+      };
+    });
+    if (
+      !thumbnailCapture &&
+      !thumbnailObject.thumbnailCapture &&
+      !thumbnailObject.thumbnailSource &&
+      !thumbnailObject.thumbnailAsset
+    )
+      setAssetNotice(
+        t("editors.stage.ui.thumbnailFailed", { name: placedName }),
+      );
+    setSelected(id);
+  }
+  const place = (x: number, z: number) => {
+    const placement = readLive().pendingPlacement;
+    if (!placement) return;
+    const source = placement.sourceObjectId
+      ? draft.stage.objects.find(
+          (item) => item.id === placement.sourceObjectId,
+        )
+      : undefined;
+    setPendingKind(null);
+    addObject(placement.objectKind, { x, z }, source);
+    if (!helpSeen.current) {
+      helpSeen.current = true;
+      try {
+        localStorage.setItem("opendirector.stageHelp.v1", "seen");
+      } catch {
+      }
+      setHelpOpen(true);
+    }
+  };
+  const poseCommitCameraId = (doc: LocalStageDocument) =>
+    stagePreviewCameraId(
+      doc,
+      draft.previewSource,
+      readLive().time,
+    ) ?? doc.activeCameraId;
+  const subjectHeight = (objectId: string) => {
+    const group = stageObjectGroup(runtime.current?.root, objectId);
+    if (!group) return undefined;
+    const bounds = new THREE.Box3().setFromObject(group);
+    return bounds.isEmpty() ? undefined : bounds.max.y - bounds.min.y;
+  };
+  const addCameraForPreset = (
+    preset: CameraPresetId,
+    objectId: string,
+  ) => {
+    const subject = sampleStage(draft.stage, readLive().time).objects.find(
+      (entry) => entry.id === objectId,
+    );
+    if (!subject) return;
+    addCamera(cameraPresetPose(preset, subject, subjectHeight(objectId)));
+    setPendingCameraPreset(null);
+  };
+
+  const armCameraPreset = (preset: CameraPresetId) =>
+    setPendingCameraPreset(preset);
+  const commitLiveFov = () => {
+    const fov = liveFov.current;
+    liveFov.current = null;
+    if (fov === null) return;
+    readLive().commands.edit((doc) =>
+      editStageCameraAt(doc, poseCommitCameraId(doc), readLive().time, { fov }),
+    );
+  };
+  const duplicateObject = () => {
+    if (!selected) return;
+    const source = draft.stage.objects.find(
+      (item) => item.id === selected,
+    );
+    if (!source) return;
+    const copy: StageObject = {
+      ...source,
+      id: crypto.randomUUID(),
+      name: t("editors.stage.ui.duplicateSuffix", { name: source.name }),
+      position: { ...source.position, x: source.position.x + 1.3 },
+      keyframes: [],
+    };
+    edit((current) => ({ ...current, objects: [...current.objects, copy] }));
+    setSelected(copy.id);
   };
   const removeObject = () => {
     if (!selected) return;
+    const source = draft.stage.objects.find(
+      (item) => item.id === selected,
+    );
+    if (source?.locked) {
+      setError(t("editors.stage.ui.objectLocked"));
+      return;
+    }
     edit((current) => ({
       ...current,
       objects: current.objects.filter((item) => item.id !== selected),
@@ -722,13 +2019,107 @@ export function DirectorStage({
     setSelected(null);
   };
   const captureKeyframe = () =>
-    edit((current) => captureStageFrame(current, timeRef.current));
-  const screenshot = () => {
+    edit((current) =>
+      captureStagePreviewFrame(current, draft.previewSource, readLive().time),
+    );
+  const outputAssetError = (value: LocalStageDocument, current: StageRuntime) => {
+    const missing = missingStageModel(value, current);
+    if (missing) return t("editors.stage.ui.outputModelMissing", { name: missing.name });
+    const asset = value.environment.backgroundAsset;
+    const background = current.scene.background;
+    if (asset && (!(background instanceof THREE.Texture) ||
+        background.userData.stageBackgroundAssetId !== asset.assetId))
+      return t("editors.stage.ui.outputBackgroundMissing");
+    return null;
+  };
+  const captureOutputStill = () => {
     const current = runtime.current;
     if (!current) throw new Error(t("editors.stage.ui.rendererNotReady"));
-    displayPose(current, sampleStage(stageRef.current, timeRef.current));
-    current.renderer.render(current.scene, current.camera);
-    return current.renderer.domElement.toDataURL("image/png");
+    const issue = outputAssetError(draft.stage, current);
+    if (issue) {
+      setAssetRetry((attempt) => attempt + 1);
+      throw new Error(issue);
+    }
+    const size = stageOutputSize(draft.stage.aspectRatio);
+    const dom = current.renderer.domElement;
+    const previous = current.renderer.getSize(new THREE.Vector2());
+    const ratio = current.renderer.getPixelRatio();
+    const environment = projectStageEnvironment(
+      parseLocalStageValue(draft.stage, t),
+    );
+    const previousGroundVisible = current.scene.getObjectByName(STAGE_GROUND_NAME)?.visible;
+    const ground = current.scene.getObjectByName(STAGE_GROUND_NAME);
+    const previousGroundReveal =
+      ground instanceof THREE.Mesh &&
+      ground.material instanceof THREE.MeshStandardMaterial &&
+      ground.material.transparent &&
+      ground.material.opacity === STAGE_UNDERGROUND_GROUND_OPACITY;
+    const previousBackground = current.scene.background;
+    const source = draft.previewSource;
+    const frame = sampleStagePreview(draft.stage, source, readLive().time, t);
+    const shape = aspectOf(size);
+    const stillCamera = new THREE.PerspectiveCamera(frame.camera.fov, shape, 0.05, 1000);
+    poseStagePreviewCamera(stillCamera, frame.camera, shape);
+    current.renderer.setPixelRatio(1);
+    current.renderer.setSize(size.width, size.height, false);
+    const restoreDirectorLayers = hideDirectorOnlyLayers(current);
+    try {
+      if (ground instanceof THREE.Mesh) setStageGroundReveal(ground, false);
+      applyStageEnvironment(current.scene, environment, undefined, current.renderer);
+      if (
+        environment.backgroundAsset &&
+        previousBackground instanceof THREE.Texture &&
+        previousBackground.userData.stageBackgroundAssetId === environment.backgroundAsset.assetId
+      )
+        current.scene.background = previousBackground;
+      displayObjects(current, frame);
+      current.renderer.render(current.scene, stillCamera);
+      return dom.toDataURL("image/png");
+    } finally {
+      current.renderer.setPixelRatio(ratio);
+      current.renderer.setSize(previous.x, previous.y, false);
+      const restoredEnvironment = readLive().environment;
+      applyStageEnvironment(
+        current.scene,
+        restoredEnvironment,
+        restoredEnvironment.ground.visible && readLive().flags.ground,
+        current.renderer,
+      );
+      const stillBackgroundIsCurrent = () =>
+        active.current && runtime.current === current && readLive().environment === restoredEnvironment;
+      void applyStageBackground(
+        current.scene,
+        restoredEnvironment,
+        resolveAssetUrl,
+        stillBackgroundIsCurrent,
+      );
+      const restoredGround = current.scene.getObjectByName(STAGE_GROUND_NAME);
+      if (restoredGround instanceof THREE.Mesh) {
+        if (previousGroundVisible !== undefined)
+          restoredGround.visible = previousGroundVisible;
+        setStageGroundReveal(restoredGround, previousGroundReveal);
+      }
+      restoreDirectorLayers();
+      displayObjects(current, readLive().editingSample);
+      updateStageInfiniteGridObjects(current.grid, current.root);
+      updateStageInfiniteGrid(current.grid, current.camera);
+      current.renderer.render(current.scene, current.camera);
+    }
+  };
+
+  const openExport = () => {
+    const resolved = resolvedPreviewSource;
+    openExportDialog(
+      { kind: "camera", cameraId: resolved.kind === "camera" ? resolved.cameraId : draft.stage.activeCameraId },
+      exportClarity,
+      stage.fps,
+    );
+  };
+  const formatClock = (seconds: number) => {
+    const tenths = Math.max(0, Math.round(seconds * 10));
+    const minutes = Math.floor(tenths / 600);
+    const rest = tenths - minutes * 600;
+    return `${String(minutes).padStart(2, "0")}:${String(Math.floor(rest / 10)).padStart(2, "0")}.${rest % 10}`;
   };
   const download = (content: string, name: string, mime: string) => {
     downloadFile(
@@ -738,132 +2129,285 @@ export function DirectorStage({
       name,
     );
   };
-  const snapshot = () => {
-    try {
-      download(
-        screenshot(),
-        `${node.data.title || "director-stage"}.png`,
-        "image/png",
-      );
-    } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : t("editors.stage.ui.screenshotFailed"),
-      );
-    }
-  };
   const importStage = async (file: File) => {
+
+    const starting = draft.stage;
     try {
-      const next = parseLocalStageValue(JSON.parse(await file.text()), t);
+      const contents = await file.text();
+      if (draft.stage !== starting) return;
+      const next = parseImportedStageValue(JSON.parse(contents), t, projectId);
+      const foreign = unregisteredStageAssets(next, isRegisteredAsset);
+      if (foreign.length)
+        throw new Error(
+          t("editors.stage.ui.importForeignAssets", {
+            names: foreign.map((object) => object.name).join(", "),
+          }),
+        );
       if (active.current) {
         edit(() => next);
         setTime(0);
         setSelected(next.objects[0]?.id ?? null);
+        choosePreviewSource(storedStagePreviewSource(next));
       }
     } catch (reason) {
       if (active.current)
         setError(
-          reason instanceof Error
-            ? reason.message
-            : t("editors.stage.ui.importFailed"),
+          stageErrorMessage(reason, () => t("editors.stage.ui.importFailed")),
         );
     }
   };
+  const importAsset = async (file: File) => {
+    const lowerName = file.name.toLowerCase();
+    let source: string | undefined;
+    try {
+      const staticModel = lowerName.endsWith(".obj") || lowerName.endsWith(".fbx");
+      if (!staticModel && !lowerName.endsWith(".glb") && !lowerName.endsWith(".gltf"))
+        throw new Error(t("editors.stage.ui.assetUnsupported"));
+      if (file.size > STAGE_ASSET_MAX_BYTES)
+        throw new Error(
+          t("editors.stage.ui.assetTooLarge", {
+            name: file.name,
+            size: STAGE_ASSET_MAX_BYTES / 1024 / 1024,
+          }),
+        );
+      let bytes = await file.arrayBuffer();
+      if (staticModel) {
+        try {
+          const { staticModelGlb } = await import("./stageStaticModel.ts");
+          bytes = await staticModelGlb(bytes, lowerName.endsWith(".fbx"));
+        } catch {
+          throw new Error(t("editors.stage.ui.assetLoadFailed", { name: file.name }));
+        }
+        if (bytes.byteLength > STAGE_ASSET_MAX_BYTES)
+          throw new Error(t("editors.stage.ui.assetTooLarge", { name: file.name, size: STAGE_ASSET_MAX_BYTES / 1024 / 1024 }));
+      }
+      const probed = probeStageAsset(bytes);
+      if (probed === "corrupt")
+        throw new Error(t("editors.stage.ui.assetCorrupt", { name: file.name }));
+      if (!probed)
+        throw new Error(
+          t("editors.stage.ui.assetLoadFailed", { name: file.name }),
+        );
+      if (probed.external)
+        throw new Error(t("editors.stage.ui.assetUnsupported"));
+      const url = URL.createObjectURL(staticModel ? new Blob([bytes], {type:"model/gltf-binary"}) : file);
+      source = url;
+      ownedAssetUrls.current.add(url);
+      let loaded: LoadedStageAsset;
+      try {
+        const current = runtime.current;
+        const pending = loadStageAsset(url);
+        if (current) {
+          current.assetCache.set(url, pending);
+          pending.catch(() => {
+            if (current.assetCache.get(url) === pending)
+              current.assetCache.delete(url);
+          });
+        }
+        loaded = await pending;
+      } catch (reason) {
+        console.debug("stage asset import failed", reason);
+        throw new Error(
+          t("editors.stage.ui.assetLoadFailed", { name: file.name }),
+        );
+      }
+      const id = crypto.randomUUID();
+      const name = file.name.replace(/\.(?:glb|gltf|obj|fbx)$/i, "") || file.name;
+      const importedGroundY = groundedPositionY(
+        loaded.scene,
+        0,
+        STAGE_GROUND_LEVEL,
+      );
+      const importedObject: StageObject = {
+        id,
+        kind: "gltf",
+        name,
+        color: defaultStageObjectColor("gltf"),
+        role: assetRole,
+        format: probed.format,
+        source,
+        animationNames: loaded.animations.map(
+          (clip, index) => clip.name.trim() || `animation_${index}`,
+        ),
+        hasAnimation: loaded.animations.length > 0,
+        position: { x: 0, y: importedGroundY, z: 0 },
+        ...stageObjectDefaults(),
+      };
+      const thumbnailCapture = renderStageObjectThumbnailNow(
+        importedObject,
+        loaded,
+      );
+      edit((current) => ({
+        ...current,
+        objects: [
+          ...current.objects,
+          {
+            ...importedObject,
+            position: {
+              x: current.objects.length * 1.3,
+              y: importedGroundY,
+              z: 0,
+            },
+            ...stageObjectDefaults(),
+            ...(thumbnailCapture ? { thumbnailCapture } : {}),
+          },
+        ],
+      }));
+      setSelected(id);
+      setAssetNotice(
+        thumbnailCapture
+          ? loaded.animations.length
+            ? t("editors.stage.ui.assetImported", {
+                name,
+                animationCount: loaded.animations.length,
+              })
+            : t("editors.stage.ui.assetImportedStatic", { name })
+          : t("editors.stage.ui.thumbnailFailed", { name }),
+      );
+    } catch (reason) {
+      if (source) {
+        URL.revokeObjectURL(source);
+        ownedAssetUrls.current.delete(source);
+      }
+      setError(
+        stageErrorMessage(reason, () => t("editors.stage.ui.assetLoadFailed", { name: file.name })),
+      );
+    }
+  };
 
-  const renderVideo = async () => {
+  const importBackground = async (file: File) => {
+    if (backgroundImporting) return;
+    setBackgroundImporting(true);
+    setBackgroundNotice(t("editors.stage.ui.backgroundImporting"));
+    try {
+      const asset = await onImportBackground(file);
+      if (!active.current) return;
+      edit((current) => ({
+        ...current,
+        environment: { ...current.environment, backgroundAsset: asset },
+      }));
+      setBackgroundNotice(
+        t("editors.stage.ui.backgroundImported", { name: file.name }),
+      );
+    } catch (reason) {
+      if (!active.current) return;
+      setBackgroundNotice(
+        stageErrorMessage(reason, () => t("editors.stage.ui.backgroundImportFailed", { name: file.name })),
+      );
+    } finally {
+      if (active.current) setBackgroundImporting(false);
+    }
+  };
+
+  const renderVideo = async (
+    source: StagePreviewSource,
+    clarity: number,
+    fps: number,
+  ) => {
     if (!runtime.current) return;
+    const previewRuntime = runtime.current;
     const controller = new AbortController();
     exporting.current?.abort();
     exporting.current = controller;
-    const snapshot = parseLocalStageValue(stageRef.current, t);
+    const basis = draft.stage;
+    const exportStage = parseLocalStageValue(basis, t);
+    const size = stageOutputSize(exportStage.aspectRatio, clarity);
     setPlaying(false);
     setError("");
     setRendered(null);
     setInserted(false);
     setRenderProgress(0);
-    const scene = runtime.current.scene.clone(true);
-    const root = scene.getObjectByName("stage-objects")!;
-    const materials = new Map<THREE.Material, THREE.Material>();
-    scene.traverse((child) => {
-      if (!(child instanceof THREE.Mesh)) return;
-      const clone = (source: THREE.Material) => {
-        let material = materials.get(source);
-        if (!material) {
-          material = source.clone();
-          if (material instanceof THREE.MeshStandardMaterial)
-            material.emissive.set("#000000");
-          materials.set(source, material);
-        }
-        return material;
-      };
-      child.material = Array.isArray(child.material)
-        ? child.material.map(clone)
-        : clone(child.material);
-    });
+    let scene: THREE.Scene | undefined;
+    const materials = new Set<THREE.Material>();
     let renderer: THREE.WebGLRenderer | undefined;
+    const helpers = [
+      previewRuntime.translate,
+      previewRuntime.rotate,
+      previewRuntime.scale,
+    ].map((gizmo) => ({
+      helper: gizmo.getHelper(),
+      inScene: gizmo.getHelper().parent === previewRuntime.scene,
+    }));
+    for (const { helper } of helpers) previewRuntime.scene.remove(helper);
     try {
-      renderPublisher.current = onPrepareRender
-        ? await onPrepareRender(snapshot)
-        : onRender;
+      const issue = outputAssetError(exportStage, previewRuntime);
+      if (issue) {
+        setAssetRetry((attempt) => attempt + 1);
+        throw new Error(issue);
+      }
+      const plan = stageExportPlan(exportStage, source, t);
+      renderPublisher.current = await onPrepareRender({
+        ...exportStage, cameraSource: source.kind,
+        activeCameraId: source.kind === "camera" ? source.cameraId : exportStage.activeCameraId,
+      });
+
+      committedBaseline.current = exportStage;
       controller.signal.throwIfAborted();
+      const currentIssue = outputAssetError(exportStage, previewRuntime);
+      if (currentIssue) throw new Error(currentIssue);
+      scene = previewRuntime.scene.clone(true);
+      applyStageEnvironment(scene, projectStageEnvironment(exportStage));
+      scene.getObjectByName("stage-helpers")?.removeFromParent();
+      scene.getObjectByName("stage-camera-helpers")?.removeFromParent();
+      scene.getObjectByName(STAGE_GRID_NAME)?.removeFromParent();
+      const root = scene.getObjectByName("stage-objects")!;
+      const renderImported = new Map<string, ImportedRuntime>();
+      for (const [id, binding] of previewRuntime.imported) {
+        const item = exportStage.objects.find((object) => object.id === id);
+        const cloned = stageObjectGroup(root, id);
+        const cached = previewRuntime.assetCache.get(
+          item?.asset?.assetId ?? item?.source ?? "",
+        );
+        if (!item || !item.visible || item.opacity === 0) continue;
+        const source = (cached ? await cached : undefined)?.scene;
+        if (!cloned || !source) throw new Error(t("editors.stage.ui.outputModelMissing", { name: item.name }));
+        const replacement = cloneImportedAsset(item, {
+          scene: source,
+          animations: binding.clips,
+        });
+        root.remove(cloned);
+        root.add(replacement);
+        renderImported.set(id, createImportedRuntime(replacement, binding.clips));
+      }
+      root.removeFromParent();
+      for (const group of [scene, ...root.children]) {
+        for (const material of isolateStageMaterials(group)) {
+          if (material instanceof THREE.MeshStandardMaterial) material.emissive.set("#000000");
+          materials.add(material);
+        }
+      }
+      scene.add(root);
       renderer = new THREE.WebGLRenderer({ antialias: true });
-      const size = stageOutputSize(snapshot.aspectRatio);
       renderer.setSize(size.width, size.height);
       renderer.outputColorSpace = THREE.SRGBColorSpace;
+      applyStageEnvironment(scene, projectStageEnvironment(exportStage), undefined, renderer);
+      if (exportStage.environment.backgroundAsset) {
+        scene.background = previewRuntime.scene.background;
+      }
       renderer.shadowMap.enabled = true;
-      const camera = new THREE.PerspectiveCamera(
-        45,
-        size.width / size.height,
-        0.05,
-        1000,
-      );
-      const blob = await encodeMp4({
-        canvas: renderer.domElement,
-        duration: snapshot.duration,
-        fps: 30,
-        signal: controller.signal,
-        progress: setRenderProgress,
-        draw: (at) => {
-          const pose = sampleStage(snapshot, at);
-          camera.position.set(
-            pose.camera.position.x,
-            pose.camera.position.y,
-            pose.camera.position.z,
-          );
-          camera.fov = pose.camera.fov;
-          camera.updateProjectionMatrix();
-          camera.lookAt(
-            pose.camera.target.x,
-            pose.camera.target.y,
-            pose.camera.target.z,
-          );
-          for (const child of root.children) {
-            const object = pose.objects.find(
-              (item) => item.id === child.userData.objectId,
-            );
-            if (object) {
-              applyTransform(child, object);
-              poseJoints(child, object);
-            }
-          }
-          renderer!.render(scene, camera);
-        },
+      const blob = await encodeStageVideo({
+        renderer, scene, root, renderImported, size, plan, source, fps,
+        signal: controller.signal, progress: setRenderProgress,
       });
-      if (active.current && !controller.signal.aborted) setRendered(blob);
+      if (active.current && !controller.signal.aborted && draft.stage === basis) {
+        setRendered(blob);
+        setRenderedAt({ width: size.width, height: size.height, fps });
+      }
     } catch (reason) {
       if (active.current && !controller.signal.aborted)
         setError(
-          reason instanceof Error
-            ? reason.message
-            : t("editors.stage.ui.exportFailed"),
+          stageErrorMessage(reason, () => t("editors.stage.ui.exportFailed")),
         );
     } finally {
+      for (const { helper, inScene } of helpers)
+        if (inScene && previewRuntime === runtime.current)
+          previewRuntime.scene.add(helper);
       // Geometry stays shared with the preview; cloned materials, renderer and shadows are export-owned.
-      scene.traverse((child) => {
+      scene?.traverse((child) => {
         if (child instanceof THREE.DirectionalLight) child.shadow.dispose();
       });
       materials.forEach((material) => material.dispose());
+      renderer?.forceContextLoss();
       renderer?.dispose();
       if (active.current && exporting.current === controller)
         setRenderProgress(null);
@@ -900,93 +2444,639 @@ export function DirectorStage({
     } catch (reason) {
       if (active.current && !controller.signal.aborted)
         setError(
-          reason instanceof Error
-            ? reason.message
-            : t("editors.stage.ui.addCanvasFailed"),
+          stageErrorMessage(reason, () => t("editors.stage.ui.addCanvasFailed")),
         );
     } finally {
       if (active.current) setRenderProgress(null);
     }
   };
+  const applyEdits = () =>
+    onApply(
+      parseLocalStageValue(draft.stage, t),
+      runtime.current && !outputAssetError(draft.stage, runtime.current) ? captureOutputStill() : undefined,
+    );
+  const dirty = !sameLocalStage(committedBaseline.current, stage);
+
+  const commitStoryboardEdit = (operation: StageCutEdit) => {
+    if (operation.type === "setDuration") {
+      edit((current) => ({ ...current, duration: operation.duration }));
+    } else if (operation.type === "deleteCamera") {
+      edit((current) => {
+        const cameras = current.cameras.filter((camera) => camera.id !== operation.cameraId);
+        return {
+          ...current,
+          cameras,
+          activeCameraId: current.activeCameraId === operation.cameraId ? cameras[0]!.id : current.activeCameraId,
+        };
+      });
+    }
+  };
+
+  const downloadDraft = () => {
+                const unsaved = draft.stage.objects.filter(
+                  (object) => object.kind === "gltf" && !object.asset,
+                );
+                if (unsaved.length) {
+                  setError(
+                    t("editors.stage.ui.exportUnsavedImports", {
+                      names: unsaved.map((object) => object.name).join(", "),
+                    }),
+                  );
+                  return;
+                }
+                download(
+                  JSON.stringify(
+                    {
+                      ...draft.stage,
+                      objects: draft.stage.objects.map(
+                        ({ source: _source, thumbnailSource: _thumbnail, ...object }) => object,
+                      ),
+                    },
+                    null,
+                    2,
+                  ),
+                  `${node.data.title || "director-stage"}.stage.json`,
+                  "application/json",
+                );
+  };
+  const requestClose = () => {
+
+    if (dirty && !commit.saving) setConfirmingClose(true);
+    else commit.close();
+  };
+  const valueDrag = { onDragStart: beginValueDrag, onDragCancel: cancelValueDrag };
+  const cameraNumber = (
+    label: string, value: number, min: number, max: number, unit: string,
+    patch: (input: number) => Partial<StageCamera>,
+  ) => (
+    <StageDragNumber
+      label={label} ariaLabel={label} value={value} min={min} max={max}
+      step={stageNumberStep} formatValue={formatStageNumber} unit={unit}
+      {...valueDrag}
+      onPreview={(input) => previewCamera(patch(input))}
+      onCommit={(input) => commitCamera(patch(input))}
+    />
+  );
+  const treeNeedle = treeQuery.trim().toLocaleLowerCase();
+  const filePicker = (
+    ref: typeof importInput, accept: string, label: MessageKey, load: (file: File) => Promise<void>,
+  ) => (
+    <input
+      className="cw-domain-file-input"
+      ref={ref}
+      type="file"
+      accept={accept}
+      aria-label={t(label)}
+      onChange={(event) => {
+        const file = event.target.files?.[0];
+        if (file) void load(file);
+        event.target.value = "";
+      }}
+    />
+  );
+  const matchesTreeQuery = (name: string) =>
+    !treeNeedle || name.toLocaleLowerCase().includes(treeNeedle);
+  const treeHeading = (group: DirectorStageTreeGroup, count: number) => (
+    <button className="cw-stage-tree-head" aria-expanded={treeGroups[group]}
+      onClick={() => toggleTreeGroup(group)}>
+      <span className="cw-stage-tree-chevron" data-expanded={treeGroups[group]} aria-hidden="true" />
+      <CanvasIcon name={group === "cameras" ? "camera" : group === "characters" ? "subject" : "rail-stage"} size={16} />
+      {t(group === "cameras" ? "editors.stage.ui.tabCameras"
+        : group === "characters" ? "editors.stage.ui.tabCharacters" : "editors.stage.ui.tabObjects")}
+      {` (${count})`}
+    </button>
+  );
+  const sceneTree = (
+    <section className="cw-stage-right-tree-panel cw-stage-right-tree">
+      <StagePanelHeading icon={<CanvasIcon name="layers" />}>
+        {t("editors.stage.ui.objectTreeTitle")}
+      </StagePanelHeading>
+      <StagePanelSearch
+        className="cw-stage-tree-search"
+        label={t("editors.stage.ui.objectSearchAria")}
+        placeholder={t("editors.stage.ui.objectSearchPlaceholder")}
+        value={treeQuery}
+        onChange={setTreeQuery}
+      />
+      <div className="cw-stage-tree-scroll">
+        <div className="cw-stage-tree" role="tree">
+          {([
+            ["characters", stage.objects.filter(isCharacter)],
+            ["objects", stage.objects.filter(isProp)],
+          ] as const).map(([group, items]) => (
+            <div key={group} role="group">
+              {treeHeading(group, items.length)}
+              {treeGroups[group] &&
+                items
+                  .filter((item) => matchesTreeQuery(item.name))
+                  .map((item) => (
+                    <div className="cw-stage-tree-row" key={item.id} role="treeitem">
+                      <button
+                        aria-selected={selected === item.id}
+                        onClick={() => setSelected(item.id)}
+                      >
+                        <CanvasIcon name={isCharacter(item) ? "subject" : "rail-stage"} size={15} style={{ color: item.color }} />
+                        {item.name}
+                      </button>
+                      <button
+                        className="cw-stage-row-action"
+                        aria-label={t("editors.stage.ui.focusObject", {
+                          name: item.name,
+                        })}
+                        title={t("editors.stage.ui.focusObject", {
+                          name: item.name,
+                        })}
+                        onClick={() => focusObject(item.id)}
+                      >
+                        <CanvasIcon name="preview" size={15} />
+                      </button>
+                    </div>
+                  ))}
+            </div>
+          ))}
+          <div role="group">
+            {treeHeading("cameras", stage.cameras.length)}
+            {treeGroups.cameras &&
+              stage.cameras
+                .filter((rig) => matchesTreeQuery(rig.name))
+                .map((rig) => (
+                  <div key={rig.id} role="group">
+                    {(["camera", "viewpoint"] as const).map((endpoint) => {
+                      const body = endpoint === "camera";
+                      return (
+                        <div key={endpoint} role="treeitem" className={body
+                          ? "cw-stage-tree-row cw-stage-camera-tree-row"
+                          : "cw-stage-tree-row cw-stage-tree-row-child cw-stage-camera-tree-row-child"}>
+                          <button
+                            aria-selected={selectedCameraId === rig.id && cameraEndpoint === endpoint}
+                            onClick={() => selectCameraEndpoint(rig.id, endpoint)}
+                          >
+                            <span className="cw-stage-tree-icon" aria-hidden="true">
+                              <CanvasIcon name={body ? "camera" : "cursor"} size={15} />
+                            </span>
+                            {body ? rig.name : t("editors.stage.ui.viewpoint")}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+  liveInputs.current = {
+
+    selectedCameraId,
+    selectedId: selected,
+    pendingPlacement,
+    flags: viewFlags,
+    translate: t,
+    renderProgress,
+    cameraPreview,
+    viewfinder,
+    time,
+    previewStage,
+    editingSample: sampled,
+    environment: stageEnvironment,
+    commands: { edit, place, placeCamera: addCameraForPreset },
+    navigate,
+    dirty,
+  };
   return (
-    <EditorModal
-      title={t("editors.stage.ui.title", { title: node.data.title })}
-      subtitle={t("editors.stage.ui.subtitle")}
-      className="cw-stage-dialog"
-      onClose={commit.close}
-      onApply={() =>
-        commit.apply(() =>
-          onApply(
-            parseLocalStageValue(stageRef.current, t),
-            runtime.current ? screenshot() : undefined,
-          ),
-        )
-      }
-      disabled={node.locked || renderProgress !== null || commit.saving}
-      error={commit.error || error}
-      actions={
-        <>
+    <div
+      className="cw-domain-overlay"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) requestClose();
+      }}
+    >
+      <div
+        ref={consoleRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={consoleId}
+        tabIndex={-1}
+        className={`cw-stage-console${viewfinder ? " is-viewfinder" : ""}`}
+        data-preview-mode={previewMode}
+        style={
+          {
+            "--stage-aspect": String(outputSize.width / outputSize.height),
+            ...layoutCssVariables(stageLayout),
+          } as React.CSSProperties
+        }
+        onPointerDown={(event) => {
+          if (!viewMenu) return;
+          const target = event.target;
+          if (!(target instanceof Node)) return;
+          if (
+            viewMenuRef.current?.contains(target) ||
+            viewSettingsButtonRef.current?.contains(target)
+          )
+            return;
+          setViewMenu(false);
+        }}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Escape") {
+            event.preventDefault();
+            if (readLive().pendingPlacement) setPendingKind(null);
+            else if (pendingCameraPresetRef.current)
+              setPendingCameraPreset(null);
+            else requestClose();
+          }
+          if (event.key === "Tab") {
+            cycleTabFocus(event, consoleRef.current, renderProgress === null ? undefined : ".cw-render-status button");
+          }
+        }}
+      >
+      <div
+        inert={renderProgress !== null}
+        className="cw-stage-scene"
+        ref={mount}
+        role="img"
+        aria-label={t("editors.stage.ui.stageAria")}
+      />
+      <div
+        inert={renderProgress !== null}
+        className="cw-stage-gizmo"
+        role="group"
+        aria-label={t("editors.stage.ui.gizmoModeAria")}
+      >
+        <button
+          type="button"
+          data-icon="↖"
+          data-tool="select"
+          title={t("editors.stage.ui.gizmoSelect")}
+          aria-pressed={activeGizmo === "select"}
+          onClick={() => setGizmo("select")}
+        >
+          <CanvasIcon name="cursor" />
+          <span className="cw-stage-visually-hidden">{t("editors.stage.ui.gizmoSelect")}</span>
+        </button>
+        {(["translate", "rotate", "scale"] as const).map((axis) => {
+          const label = t(axis === "translate" ? "editors.stage.ui.gizmoMove"
+            : axis === "rotate" ? "editors.stage.ui.gizmoRotate" : "editors.stage.ui.gizmoScale");
+          return (
+            <button
+              key={axis}
+              data-icon={axis === "translate" ? "↔" : axis === "rotate" ? "⟳" : "↗"}
+              data-tool={axis}
+              title={label}
+              aria-pressed={activeGizmo === axis}
+              onClick={() => setGizmo(axis)}
+            >
+              <CanvasIcon name={axis === "translate" ? "swapHorizontal" : axis === "rotate" ? "rotate" : "expand"} />
+              <span className="cw-stage-visually-hidden">{label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          data-icon="⇩"
+          data-tool="drop-ground"
+          title={t("editors.stage.ui.gizmoDropGround")}
+          aria-label={t("editors.stage.ui.gizmoDropGround")}
+          disabled={!selected || !object || object.locked}
+          onClick={dropSelectedToGround}
+        >
+          <CanvasIcon name="arrowDown" />
+          <span className="cw-stage-visually-hidden">{t("editors.stage.ui.gizmoDropGround")}</span>
+        </button>
+        <div className="cw-stage-view-settings-anchor">
           <button
-            disabled={!history.current.past.length || renderProgress !== null}
-            onClick={() => navigate("undo")}
+            ref={viewSettingsButtonRef}
+            type="button"
+            data-icon="◉"
+            title={t("editors.stage.ui.viewSettings")}
+            aria-label={t("editors.stage.ui.viewSettingsRail")}
+            aria-expanded={viewMenu}
+            onClick={() => toggleViewMenu()}
           >
-            {t("editors.stage.ui.undo")}
+            <CanvasIcon name="grid" />
+            <span className="cw-stage-visually-hidden">{t("editors.stage.ui.viewSettings")}</span>
+          </button>
+          {viewMenu && (
+            <div
+              ref={viewMenuRef}
+              className="cw-stage-viewmenu"
+              role="dialog"
+              aria-label={t("editors.stage.ui.viewSettings")}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  event.preventDefault();
+                  setViewMenu(false);
+                }
+              }}
+            >
+              {(
+                [
+                  ["ground", "viewGround"],
+                  ["grid", "viewGrid"],
+                  ["motionPaths", "viewMotionPaths"],
+                  ["objectNames", "viewObjectNames"],
+                  ["heightGuides", "viewHeightGuides"],
+                  ["aspectMask", "aspectMask"],
+                  ["viewIndicator", "viewIndicator"],
+                ] as const
+              ).map(([flag, label]) => (
+                <label key={flag}>
+                  <input
+                    type="checkbox"
+                    checked={viewFlags[flag]}
+                    onChange={(event) =>
+                      setViewFlag(flag, event.target.checked)
+                    }
+                  />
+                  {t(`editors.stage.ui.${label}` as never)}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+        {object?.keyframes.length ? (
+          <span className="cw-domain-note">
+            {t("editors.stage.ui.gizmoAnimatedHint")}
+          </span>
+        ) : null}
+      </div>
+      {viewfinder && (
+        <div inert={renderProgress !== null} className="cw-stage-fovbar">
+          <label>
+            {t("editors.stage.ui.viewfinderFov")}
+            <input
+              type="range"
+              min={20}
+              max={110}
+              step={1}
+              defaultValue={sampleStageCamera(
+                stage,
+                sampled.cameraId,
+                stagePreviewFrameTime(stage, previewSource, time),
+                t,
+              ).fov}
+              onInput={(event) => {
+                liveFov.current = Number(
+                  (event.target as HTMLInputElement).value,
+                );
+              }}
+              onPointerUp={commitLiveFov}
+              onKeyUp={commitLiveFov}
+            />
+          </label>
+        </div>
+      )}
+      {viewFlags.aspectMask && (
+        <div className="cw-stage-mask" aria-hidden="true" />
+      )}
+      {selected && (
+        <div inert={renderProgress !== null} className="cw-stage-actionbar" ref={actionBarRef}>
+          <button
+            onClick={duplicateObject}
+          >
+            {t("editors.stage.ui.duplicateObject")}
           </button>
           <button
-            disabled={!history.current.future.length || renderProgress !== null}
-            onClick={() => navigate("redo")}
+            disabled={stage.objects.find((item) => item.id === selected)?.locked}
+            onClick={removeObject}
           >
-            {t("editors.stage.ui.redo")}
+            {t("editors.stage.ui.deleteObject")}
           </button>
+        </div>
+      )}
+      {pendingKind && (
+        <div className="cw-stage-placehint" role="status">
+          {t("editors.stage.ui.placeHint", {
+            name: t(titles[pendingKind]),
+          })}
+        </div>
+      )}
+      <div
+        ref={pipFrameRef}
+        inert={renderProgress !== null}
+        className={`cw-stage-pipframe${cameraPreview ? "" : " is-collapsed"}`}
+        style={
+          { "--stage-pip-aspect": String(previewAspectRatio) } as React.CSSProperties
+        }
+      >
+        <div className="cw-stage-pip-controls">
           <button
+            type="button"
+            className="cw-stage-pip-drag"
+            aria-label={t("editors.stage.ui.moveCameraPreview")}
+            title={t("editors.stage.ui.moveCameraPreview")}
             disabled={renderProgress !== null}
-            onClick={() => importInput.current?.click()}
+            onPointerDown={(event) => {
+              const frame = pipFrameRef.current;
+              if (!frame || event.button !== 0 || pipDrag.current) return;
+              event.preventDefault();
+              event.currentTarget.setPointerCapture(event.pointerId);
+              pipDrag.current = {
+                pointerId: event.pointerId,
+                x: event.clientX - frame.offsetLeft,
+                y: event.clientY - frame.offsetTop,
+              };
+            }}
+            onPointerMove={(event) => {
+              const drag = pipDrag.current;
+              const frame = pipFrameRef.current;
+              if (!frame || drag?.pointerId !== event.pointerId) return;
+              frame.style.setProperty("--stage-pip-x", `${event.clientX - drag.x}px`);
+              frame.style.setProperty("--stage-pip-y", `${event.clientY - drag.y}px`);
+            }}
+            onLostPointerCapture={(event) => {
+              if (pipDrag.current?.pointerId === event.pointerId) pipDrag.current = null;
+            }}
+            onKeyDown={(event) => {
+              const frame = pipFrameRef.current;
+              if (!frame) return;
+              const x = event.key === "ArrowLeft" ? -8 : event.key === "ArrowRight" ? 8 : 0;
+              const y = event.key === "ArrowUp" ? -8 : event.key === "ArrowDown" ? 8 : 0;
+              if (!x && !y) return;
+              event.preventDefault();
+              event.stopPropagation();
+              frame.style.setProperty("--stage-pip-x", `${frame.offsetLeft + x}px`);
+              frame.style.setProperty("--stage-pip-y", `${frame.offsetTop + y}px`);
+            }}
           >
-            {t("editors.stage.ui.importJson")}
+            <span aria-hidden="true" />
           </button>
+          {!cameraPreview && (
+            <span className="cw-stage-pip-label">{t("editors.stage.ui.cameraPreview")}</span>
+          )}
+          {cameraPreview && previewSourceSelect}
           <button
-            onClick={() =>
-              download(
-                JSON.stringify(stageRef.current, null, 2),
-                `${node.data.title || "director-stage"}.stage.json`,
-                "application/json",
-              )
-            }
+            type="button"
+            className="cw-stage-pip-toggle"
+            aria-label={t("editors.stage.ui.cameraPreview")}
+            aria-expanded={cameraPreview}
+            title={t(cameraPreview
+              ? "editors.stage.ui.collapseCameraPreview"
+              : "editors.stage.ui.expandCameraPreview")}
+            disabled={renderProgress !== null}
+            onClick={() => toggleCameraPreview()}
           >
-            {t("editors.stage.ui.exportJson")}
+            <span aria-hidden="true" />
           </button>
-          <button disabled={!ready} onClick={snapshot}>
-            {t("editors.stage.ui.screenshot")}
+        </div>
+      </div>
+      {renderProgress !== null && (
+        <div className="cw-render-status" role="status">
+          <progress value={renderProgress} max={1} />
+          <span>
+            {t("editors.stage.ui.renderProgress", {
+              percent: Math.round(renderProgress * 100),
+            })}
+          </span>
+          <button autoFocus onClick={() => exporting.current?.abort()}>
+            {t("editors.stage.ui.cancelRender")}
           </button>
+        </div>
+      )}
+      <fieldset className="cw-stage-panels" disabled={renderProgress !== null} inert={renderProgress !== null}>
+        <header className="cw-stage-topbar">
+          <div className="cw-stage-identity">
+            <h2 id={consoleId}>
+              {t("editors.stage.ui.brand")}
+            </h2>
+          </div>
+          <div className="cw-stage-toolbar">
+            <button
+              data-icon="?"
+              title={t("editors.stage.ui.shortcuts")}
+              aria-label={t("editors.stage.ui.shortcuts")}
+              onClick={() => toggleHelp()}
+            >
+              <CanvasIcon name="help" />
+              <span className="cw-stage-visually-hidden">{t("editors.stage.ui.shortcuts")}</span>
+            </button>
+            {(["undo", "redo"] as const).map((action) => {
+              const undo = action === "undo";
+              const label = t(undo ? "editors.stage.ui.undo" : "editors.stage.ui.redo");
+              const entries = undo ? draft.history.past : draft.history.future;
+              return (
+                <button key={action} data-icon={undo ? "↶" : "↷"} title={label} aria-label={label}
+                  disabled={!entries.length || renderProgress !== null}
+                  onClick={() => navigate(action)}
+                >
+                  <CanvasIcon name={action} />
+                  <span className="cw-stage-visually-hidden">{label}</span>
+                </button>
+              );
+            })}
+            <button
+              data-icon="⇩"
+              title={t("editors.stage.ui.importJson")}
+              aria-label={t("editors.stage.ui.importJson")}
+              disabled={renderProgress !== null}
+              onClick={() => importInput.current?.click()}
+            >
+              <CanvasIcon name="download" />
+              <span className="cw-stage-visually-hidden">{t("editors.stage.ui.importJson")}</span>
+            </button>
+            <button
+              data-icon="⇧"
+              title={t("editors.stage.ui.exportJson")}
+              aria-label={t("editors.stage.ui.exportJson")}
+              disabled={renderProgress !== null}
+              onClick={downloadDraft}
+            >
+              <CanvasIcon name="upload" />
+              <span className="cw-stage-visually-hidden">{t("editors.stage.ui.exportJson")}</span>
+            </button>
+            <span
+              className={`cw-stage-chip${dirty ? " is-unsaved" : ""}`}
+              aria-live="polite"
+            >
+              {t(dirty ? "editors.stage.ui.unsavedChip" : "editors.stage.ui.savedChip")}
+            </span>
+          </div>
+          <div
+            className="cw-stage-preview-mode"
+            role="group"
+            aria-label={t("editors.stage.ui.previewMode")}
+          >
+            {(["static", "dynamic"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={previewMode === mode}
+                onClick={() => {
+                  setPreviewMode(mode);
+                  setPlaying(false);
+                }}
+              >
+                {t(mode === "static" ? "editors.stage.ui.previewModeStatic" : "editors.stage.ui.previewModeDynamic")}
+              </button>
+            ))}
+          </div>
           <button
+            className="cw-stage-render-action"
+            title={t("editors.stage.ui.renderMp4")}
+            aria-label={t("editors.stage.ui.renderMp4")}
             disabled={!ready || renderProgress !== null}
-            onClick={() => void renderVideo()}
+            onClick={openExport}
           >
             {t("editors.stage.ui.renderMp4")}
           </button>
-        </>
-      }
-    >
-      <div>
-        {renderProgress !== null && (
-          <div className="cw-render-status" role="status">
-            <progress value={renderProgress} max={1} />
-            <span>
-              {t("editors.stage.ui.renderProgress", {
-                percent: Math.round(renderProgress * 100),
-              })}
-            </span>
-            <button onClick={() => exporting.current?.abort()}>
-              {t("editors.stage.ui.cancelRender")}
+          <button
+            data-icon="⌗"
+            title={t("editors.stage.ui.viewfinder")}
+            aria-label={t("editors.stage.ui.viewfinder")}
+            aria-pressed={viewfinder}
+            onClick={() => {
+              if (!viewfinder) liveFov.current = null;
+              toggleViewfinder();
+            }}
+          >
+            <CanvasIcon name="expand" />
+            <span className="cw-stage-visually-hidden">{t("editors.stage.ui.viewfinder")}</span>
+          </button>
+          <button
+            data-icon="▣"
+            title={t("editors.stage.ui.aspectMask")}
+            aria-label={t("editors.stage.ui.aspectMask")}
+            aria-pressed={viewFlags.aspectMask}
+            onClick={() =>
+              toggleViewFlag("aspectMask")
+            }
+          >
+            <CanvasIcon name="crop" />
+            <span className="cw-stage-visually-hidden">{t("editors.stage.ui.aspectMask")}</span>
+          </button>
+          <div className="cw-stage-topactions">
+            <button onClick={requestClose}>
+              {t("common.cancel")}
             </button>
+            <button
+              className="cw-domain-primary"
+              disabled={node.locked || renderProgress !== null || commit.saving}
+              onClick={() => commit.apply(applyEdits)}
+            >
+              {t("editors.modal.apply")}
+            </button>
+            <button
+              onClick={requestClose}
+              aria-label={t("editors.modal.closeAria")}
+            >
+              ×
+            </button>
+          </div>
+        </header>
+        {(commit.error || error) && (
+          <div className="cw-stage-error" role="alert">
+            <p>{commit.error || error}</p>
+
           </div>
         )}
         {rendered && (
           <div className="cw-render-status" role="status">
             <span>
               {t("editors.stage.ui.renderDone", {
-                width: outputSize.width,
-                height: outputSize.height,
+                width: renderedAt?.width ?? outputSize.width,
+                height: renderedAt?.height ?? outputSize.height,
+                fps: renderedAt?.fps ?? 30,
               })}
             </span>
             <button
@@ -1013,453 +3103,450 @@ export function DirectorStage({
             </button>
           </div>
         )}
-        <fieldset className="cw-editor-work" disabled={renderProgress !== null}>
-          <div className="cw-stage-layout">
-            <aside className="cw-stage-objects">
-              <h3>{t("editors.stage.ui.sceneObjects")}</h3>
-              <div className="cw-stage-add">
-                {(["person", "box", "sphere"] as const).map((kind) => (
-                  <button key={kind} onClick={() => addObject(kind)}>
-                    + {titles[kind]}
-                  </button>
-                ))}
-              </div>
-              <div className="cw-stage-object-list">
-                {stage.objects.map((item) => (
-                  <button
-                    key={item.id}
-                    aria-pressed={selected === item.id}
-                    onClick={() => setSelected(item.id)}
-                  >
-                    <span style={{ background: item.color }} />
-                    {item.name}
-                  </button>
-                ))}
-              </div>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.background")}
-                <input
-                  type="color"
-                  value={stage.background}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      background: event.target.value,
-                    }))
-                  }
-                />
-              </label>
-              <label className="cw-domain-checkbox">
-                <input
-                  type="checkbox"
-                  checked={stage.grid}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      grid: event.target.checked,
-                    }))
-                  }
-                />
-                {t("editors.stage.ui.grid")}
-              </label>
-              <p className="cw-domain-note">
-                {t("editors.stage.ui.orbitHint")}
-                <br />
-                {t("editors.stage.ui.selectHint")}
-              </p>
-            </aside>
-            <section className="cw-stage-center">
-              <div
-                className="cw-stage-viewport"
-                style={{
-                  aspectRatio: `${outputSize.width} / ${outputSize.height}`,
-                  width: `min(100%, calc(min(55vh, 480px) * ${outputSize.width / outputSize.height}))`,
-                }}
-                ref={mount}
-                role="img"
-                aria-label={t("editors.stage.ui.stageAria")}
-              />
-              <div className="cw-stage-transport">
+        <aside className="cw-stage-left">
+          <StagePanelHeading icon={<CanvasIcon name="rail-stage" />}>
+            {t("editors.stage.ui.assetLibrary")}
+          </StagePanelHeading>
+          <div className="cw-stage-tabs" role="tablist">
+            {(["characters", "objects", "cameras", "background"] as const).map(
+              (tab) => {
+                const label = t(
+                  `editors.stage.ui.tab${tab[0]!.toUpperCase()}${tab.slice(1)}` as never,
+                );
+                return (
                 <button
-                  disabled={!ready}
+                  key={tab}
+                  role="tab"
+                  aria-label={label}
+                  title={label}
+                  aria-selected={leftTab === tab}
                   onClick={() => {
-                    if (time >= stage.duration) setTime(0);
-                    setPlaying((current) => !current);
+                    setLeftTab(tab);
+                    if (tab === "background") setSelected(null);
                   }}
                 >
-                  {playing
-                    ? t("editors.stage.ui.pause")
-                    : t("editors.stage.ui.playAction")}
+                  <span className="cw-stage-tab-icon" aria-hidden="true">
+                    <StageAssetTabIcon tab={tab} />
+                  </span>
+                  <span className="cw-stage-visually-hidden">{label}</span>
                 </button>
-                <output>
-                  {t("editors.stage.ui.time", {
-                    time: time.toFixed(2),
-                    duration: stage.duration.toFixed(2),
-                  })}
-                </output>
-                <label>
-                  {t("editors.stage.ui.totalDuration")}
-                  <input
-                    aria-label={t("editors.stage.ui.stageDurationAria")}
-                    type="number"
-                    min={0.1}
-                    step={0.5}
-                    value={stage.duration}
-                    onChange={(event) =>
-                      edit((current) => ({
-                        ...current,
-                        duration: Number(event.target.value),
-                      }))
-                    }
-                  />
-                </label>
-                <button onClick={captureKeyframe} disabled={!ready}>
-                  {t("editors.stage.ui.recordKeyframe")}
-                </button>
-              </div>
-              <ControlSlider
-                aria-label={t("editors.stage.ui.playheadAria")}
-                min={0}
-                max={stage.duration}
-                step={0.01}
-                value={Math.min(time, stage.duration)}
-                onChange={(event) => {
-                  setPlaying(false);
-                  setTime(Number(event.target.value));
+                );
+              },
+            )}
+          </div>
+          <StagePanelSearch
+            className="cw-stage-asset-search"
+            type="search"
+            label={t("editors.stage.ui.assetSearchAria")}
+            placeholder={t("editors.stage.ui.assetSearchPlaceholder")}
+            value={assetQuery}
+            onChange={setAssetQuery}
+          />
+          {(leftTab === "characters" || leftTab === "objects") && (
+            <>
+              <button
+                className="cw-stage-import-button"
+                onClick={() => {
+                  setAssetRole(leftTab === "characters" ? "character" : "scene");
+                  assetInput.current?.click();
                 }}
-              />
-              <div className="cw-stage-keyframes">
-                {frameTimes.map((frame) => (
-                  <div key={frame}>
-                    <button
-                      onClick={() => {
-                        setPlaying(false);
-                        setTime(frame);
-                      }}
-                    >
-                      {frame.toFixed(2)}s
-                    </button>
-                    <button
-                      aria-label={t("editors.stage.ui.deleteKeyframe", {
-                        frame,
-                      })}
-                      onClick={() =>
-                        edit((current) => removeStageFrame(current, frame))
-                      }
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-                {!frameTimes.length && (
-                  <p>
-                    {t("editors.stage.ui.keyframeHint")}
-                  </p>
-                )}
-              </div>
-              <section className="cw-stage-storyboard">
-                <h3>{t("editors.stage.ui.storyboard")}</h3>
-                <button onClick={addShot}>
-                  {t("editors.stage.ui.addShot")}
-                </button>
-                <p className="cw-domain-note">
-                  {t("editors.stage.ui.shotHint")}
+              >
+                + {t("editors.stage.ui.importAsset")}
+              </button>
+              {assetNotice && (
+                <p className="cw-domain-note" role="status">
+                  {assetNotice}
                 </p>
-                {stage.shots.map((shot, index) => (
-                  <div className="cw-stage-shot" key={shot.id}>
-                    <label>
-                      {t("editors.stage.ui.shot", { number: index + 1 })}
-                      <select
-                        aria-label={t("editors.stage.ui.shotCameraAria", {
-                          number: index + 1,
-                        })}
-                        value={shot.cameraId}
-                        onChange={(event) =>
-                          updateShot(shot.id, { cameraId: event.target.value })
+              )}
+              <div className="cw-stage-object-grid">
+                {placementCards
+                  .filter((item) =>
+                    item.name.toLocaleLowerCase().includes(
+                      assetQuery.trim().toLocaleLowerCase(),
+                    ),
+                  )
+                  .map((item) => {
+                    const sourceObjectId = stage.objects.some(
+                      (candidate) => candidate.id === item.id,
+                    )
+                      ? item.id
+                      : null;
+                    const armed =
+                      pendingKind === item.kind &&
+                      pendingPlacementSourceId === sourceObjectId;
+                    return (
+                      <button
+                        key={`${item.id}:placement`}
+                        data-stage-placement-kind={item.kind}
+                        aria-pressed={armed}
+                        onClick={() =>
+                          setPendingKind(
+                            armed ? null : item.kind,
+                            armed ? null : sourceObjectId,
+                          )
                         }
                       >
-                        {stage.cameras.map((camera) => (
-                          <option key={camera.id} value={camera.id}>
-                            {camera.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      {t("editors.stage.ui.startSeconds")}
-                      <input
-                        aria-label={t("editors.stage.ui.shotStartAria", {
-                          number: index + 1,
-                        })}
-                        type="number"
-                        min={0}
-                        step={0.1}
-                        value={shot.start}
-                        onChange={(event) =>
-                          updateShot(shot.id, {
-                            start: Number(event.target.value),
-                          })
-                        }
-                      />
-                    </label>
-                    <label>
-                      {t("editors.stage.ui.durationSeconds")}
-                      <input
-                        aria-label={t("editors.stage.ui.shotDurationAria", {
-                          number: index + 1,
-                        })}
-                        type="number"
-                        min={0.1}
-                        step={0.1}
-                        value={shot.duration}
-                        onChange={(event) =>
-                          updateShot(shot.id, {
-                            duration: Number(event.target.value),
-                          })
-                        }
-                      />
-                    </label>
+                        <StageObjectPreview
+                          object={item}
+                          portrait={item.kind === "person"
+                            ? builtinPlacementTemplates.get("person")?.thumbnailCapture
+                            : undefined}
+                        />
+                        <span className="cw-stage-object-card-name">
+                          <span
+                            className="cw-stage-object-color"
+                            style={{ background: item.color }}
+                          />
+                          {item.name}
+                        </span>
+                      </button>
+                    );
+                  })}
+              </div>
+              <p className="cw-domain-note" role="status">
+                {t("editors.stage.ui.assetPlacementHint")}
+              </p>
+            </>
+          )}
+          {leftTab === "cameras" && (
+            <>
+              <h4>{t("cameraMove.placement")}</h4>
+              <button type="button" className="cw-stage-from-view"
+                disabled={!ready || viewfinder || renderProgress !== null}
+                onClick={() => {
+                  if (!runtime.current) return;
+                  setPendingCameraPreset(null);
+                  addCamera(directorView(runtime.current));
+                }}>
+                {t("editors.stage.ui.cameraFromView")}
+              </button>
+              {!hasSubjects && (
+                <p className="cw-domain-note" role="status">
+                  {t("editors.stage.ui.cameraPresetNeedsSubject")}
+                </p>
+              )}
+              <div className="cw-stage-preset-grid" data-stage-preset="camera">
+                {STAGE_CAMERA_PRESET_IDS.map(
+                  (preset) => (
                     <button
-                      onClick={() => {
-                        setPlaying(false);
-                        setTime(shot.start);
-                        edit((current) => ({
-                          ...current,
-                          cameraSource: "storyboard",
-                        }));
-                      }}
+                      key={preset}
+                      aria-pressed={pendingCameraPreset === preset}
+                      disabled={!hasSubjects}
+                      onClick={() => armCameraPreset(preset)}
                     >
-                      {t("editors.stage.ui.locate")}
+                      {t(`editors.stage.ui.preset.${preset}` as never)}
                     </button>
-                    <button
-                      onClick={() =>
-                        edit((current) => ({
+                  ),
+                )}
+              </div>
+
+              <p className="cw-domain-note" role="status">
+                {pendingCameraPreset
+                  ? t("editors.stage.ui.cameraPresetPlacementHint")
+                  : t("editors.stage.ui.cameraHint")}
+              </p>
+            </>
+          )}
+          {leftTab === "background" && (
+            <div className="cw-stage-background-library">
+              <div
+                className="cw-stage-background-filters"
+                role="group"
+                aria-label={t("editors.stage.ui.backgroundFilters")}
+              >
+                {(["all", "panoramic", "flat"] as const).map((filter) => (
+                  <button
+                    key={filter}
+                    type="button"
+                    aria-pressed={backgroundFilter === filter}
+                    onClick={() => setBackgroundFilter(filter)}
+                  >
+                    {t(`editors.stage.ui.backgroundFilter.${filter}` as never)}
+                  </button>
+                ))}
+              </div>
+              <section className="cw-stage-background-section">
+                <h4>{t("editors.stage.ui.backgroundMine")}</h4>
+                <button
+                  type="button"
+                  className="cw-stage-background-add"
+                  disabled={backgroundImporting}
+                  onClick={() => backgroundInput.current?.click()}
+                >
+                  <span aria-hidden="true">＋</span>
+                  {backgroundImporting
+                    ? t("editors.stage.ui.backgroundImporting")
+                    : t("editors.stage.ui.backgroundAdd")}
+                </button>
+                {backgroundNotice && (
+                  <p className="cw-stage-background-notice" role="status">
+                    {backgroundNotice}
+                  </p>
+                )}
+              </section>
+              <section className="cw-stage-background-section is-canvas-images">
+                <h4>{t("editors.stage.ui.backgroundCanvasImages")}</h4>
+                {visibleBackgroundAssets.length ? (
+                  <div className="cw-stage-background-grid">
+                    {visibleBackgroundAssets.map((asset) => (
+                      <button
+                        key={asset.id}
+                        type="button"
+                        className="cw-stage-background-card"
+                        aria-pressed={
+                          stage.environment.backgroundAsset?.assetId === asset.id
+                        }
+                        onClick={() =>
+                          edit((current) => ({
+                            ...current,
+                            environment: {
+                              ...current.environment,
+                              backgroundAsset: assetReference(asset),
+                            },
+                          }))
+                        }
+                      >
+                        <StageBackgroundPreview
+                          asset={asset}
+                          resolveAssetUrl={resolveAssetUrl}
+                        />
+                        <span>{asset.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="cw-stage-background-empty">
+                    <span className="cw-stage-background-empty-icon">
+                      <StageBackgroundImageIcon />
+                    </span>
+                    <p>
+                      {backgroundAssets.length
+                        ? t("editors.stage.ui.backgroundNoMatches")
+                        : t("editors.stage.ui.backgroundEmpty")}
+                    </p>
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+        </aside>
+        {layoutResizer("left", "editors.stage.ui.leftPanelWidthAria")}
+        <aside className="cw-stage-right">
+              {sceneTree}
+              <section className="cw-stage-inspector">
+                <StagePanelHeading icon={<CanvasIcon name="settings" />}>
+                  {t("editors.stage.ui.properties")}
+                </StagePanelHeading>
+                <div className="cw-stage-inspector-scroll">
+              {object && (
+                <section className="cw-stage-inspector-section">
+                  <InspectorSection title={t("editors.stage.ui.transform")}>
+                  {object.kind !== "person" && object.kind !== "gltf" && object.motionClips.length > 0 && (
+                    <div role="alert">
+                      <p>{t("editors.stage.error.jointMotionPerson")}</p>
+                      <button type="button" disabled={object.locked} onClick={() => editObject({ motionClips: [] })}>
+                        {t("editors.stage.ui.removeUnsupportedClips")}
+                      </button>
+                    </div>
+                  )}
+                  <div className="cw-stage-object-state">
+                    <button type="button" disabled={object.locked}
+                      aria-pressed={object.visible} onClick={() => editObject({ visible: !object.visible })}>
+                      {t(object.visible ? "editors.stage.ui.hideObject" : "editors.stage.ui.showObject")}
+                    </button>
+                    <button type="button" disabled={commit.saving || !!node.locked || renderProgress !== null}
+                      onClick={() => {
+                        const persisted = committedBaseline.current.objects.find((item) => item.id === object.id);
+                        const toggle = (current: LocalStageDocument) => ({
                           ...current,
-                          shots: current.shots.filter(
-                            (item) => item.id !== shot.id,
-                          ),
-                        }))
-                      }
-                    >
-                      {t("editors.stage.ui.deleteShot", {
-                        number: index + 1,
-                      })}
+                          objects: current.objects.map((item) =>
+                            item.id === object.id ? { ...item, locked: !item.locked } : item),
+                        });
+                        if (persisted?.locked && object.locked)
+                          void commit.apply(() => onApply(toggle(draft.stage)));
+                        else edit(toggle);
+                      }}>
+                      {t(!object.locked ? "editors.stage.ui.lockObject"
+                        : committedBaseline.current.objects.some((item) => item.id === object.id && item.locked)
+                          ? "editors.stage.ui.unlockApply" : "editors.stage.ui.unlockObject")}
                     </button>
                   </div>
-                ))}
-              </section>
-            </section>
-            <aside className="cw-stage-inspector">
-              <h3>
-                {object
-                  ? t("editors.stage.ui.transform")
-                  : t("editors.stage.ui.camera")}
-              </h3>
-              {object && (
-                <>
-                  <label className="cw-domain-field">
-                    {t("editors.stage.ui.name")}
-                    <input
-                      value={object.name}
-                      onChange={(event) =>
-                        editObject({ name: event.target.value })
-                      }
+                  {!object.locked && (
+                    <StageDragNumber
+                      label={t("editors.stage.ui.opacity")}
+                      ariaLabel={t("editors.stage.ui.opacity")}
+                      value={object.opacity * 100} min={0} max={100} step={1} unit="%"
+                      onDragStart={beginValueDrag} onDragCancel={cancelValueDrag}
+                      onPreview={(value) => previewObject({ opacity: value / 100 })}
+                      onCommit={(value) => commitValueEdit((current) =>
+                        editStageObjectAt(current, object.id, readLive().time, { opacity: value / 100 }))}
                     />
-                  </label>
-                  <label className="cw-domain-field">
-                    {t("editors.stage.ui.material")}
-                    <input
-                      type="color"
-                      value={object.color}
-                      onChange={(event) =>
-                        editObject({ color: event.target.value })
-                      }
-                    />
-                  </label>
-                  {object.kind === "person" && (
-                    <section className="cw-stage-clips">
-                      <h3>{t("editors.stage.ui.motionClips")}</h3>
-                      <button onClick={addMotionClip}>
-                        {t("editors.stage.ui.addMotion")}
-                      </button>
-                      <p className="cw-domain-note">
-                        {t("editors.stage.ui.motionHint")}
-                      </p>
-                      {object.motionClips.map((clip, index) => (
-                        <div className="cw-stage-clip" key={clip.id}>
-                          <label>
-                            {t("editors.stage.ui.motion", {
+                  )}
+                  <InspectorPropertyList>
+                    <InspectorPropertyRow label={t("editors.stage.ui.name")}>
+                      <input
+                        value={object.name}
+                        onChange={(event) =>
+                          editObject({ name: event.target.value })
+                        }
+                      />
+                    </InspectorPropertyRow>
+                    {object.kind !== "gltf" && (
+                      <InspectorColorProperty label={t("editors.stage.ui.material")}
+                        value={object.color}
+                        onChange={(color) => editObject({ color })} />
+                    )}
+                  </InspectorPropertyList>
+                  {object.kind === "gltf" && (
+                    <p className="cw-domain-note" role="status">
+                      {object.role === "character"
+                        ? t("editors.stage.ui.assetCharacter")
+                        : t("editors.stage.ui.assetScene")}
+                      {" · "}
+                      {object.hasAnimation
+                        ? t("editors.stage.ui.assetImported", {
+                            name: object.name,
+                            animationCount: object.animationNames?.length ?? 0,
+                          })
+                        : t("editors.stage.ui.assetImportedStatic", {
+                            name: object.name,
+                          })}
+                    </p>
+                  )}
+                  {(object.kind === "person" ||
+                    (object.kind === "gltf" &&
+                      object.role === "character" &&
+                      object.hasAnimation)) && (
+                    <InspectorSection
+                      title={t("editors.stage.ui.motionClips")}
+                    >
+                      <div className="cw-stage-clips">
+                        <button
+                          disabled={object.locked}
+                          onClick={() => {
+                            if (!object) return;
+                            edit((current) =>
+                              editStageObjectMotionAt(
+                                current,
+                                object.id,
+                                readLive().time,
+                                { preset: "walk", speed: 1, amount: 1 },
+                              ),
+                            );
+                          }}
+                        >
+                          {t("editors.stage.ui.addMotion")}
+                        </button>
+                        <p className="cw-domain-note">
+                          {t("editors.stage.ui.motionHint")}
+                        </p>
+                        {object.motionClips.map((clip, index) => (
+                          <InspectorSection
+                            key={clip.id}
+                            title={t("editors.stage.ui.motion", {
                               number: index + 1,
                             })}
-                            <select
-                              aria-label={t("editors.stage.ui.motionAria", {
-                                number: index + 1,
-                              })}
-                              value={clip.motion.preset}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  motion: {
-                                    ...clip.motion,
-                                    preset: event.target
-                                      .value as keyof typeof STAGE_MOTIONS,
-                                  },
-                                })
-                              }
-                            >
-                              {Object.entries(STAGE_MOTIONS).map(
-                                ([id, label]) => (
-                                  <option key={id} value={id}>
-                                    {t(label)}
-                                  </option>
-                                ),
-                              )}
-                            </select>
-                          </label>
-                          <label>
-                            {t("editors.stage.ui.startSeconds")}
-                            <input
-                              aria-label={t(
-                                "editors.stage.ui.motionStartAria",
-                                { number: index + 1 },
-                              )}
-                              type="number"
-                              min={0}
-                              step={0.1}
-                              value={clip.start}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  start: Number(event.target.value),
-                                })
-                              }
-                            />
-                          </label>
-                          <label>
-                            {t("editors.stage.ui.durationSeconds")}
-                            <input
-                              aria-label={t(
-                                "editors.stage.ui.motionDurationAria",
-                                { number: index + 1 },
-                              )}
-                              type="number"
-                              min={0.1}
-                              step={0.1}
-                              value={clip.duration}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  duration: Number(event.target.value),
-                                })
-                              }
-                            />
-                          </label>
-                          <label>
-                            {t("editors.stage.ui.speed")}
-                            <input
-                              aria-label={t(
-                                "editors.stage.ui.motionSpeedAria",
-                                { number: index + 1 },
-                              )}
-                              type="number"
-                              min={0.1}
-                              step={0.1}
-                              value={clip.motion.speed}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  motion: {
-                                    ...clip.motion,
-                                    speed: Number(event.target.value),
-                                  },
-                                })
-                              }
-                            />
-                          </label>
-                          <label>
-                            {t("editors.stage.ui.amplitude")}
-                            <input
-                              aria-label={t(
-                                "editors.stage.ui.motionAmplitudeAria",
-                                { number: index + 1 },
-                              )}
-                              type="range"
-                              min={0}
-                              max={1}
-                              step={0.05}
-                              value={clip.motion.amount}
-                              onChange={(event) =>
-                                updateClip(clip.id, {
-                                  motion: {
-                                    ...clip.motion,
-                                    amount: Number(event.target.value),
-                                  },
-                                })
-                              }
-                            />
-                          </label>
-                          <button
-                            onClick={() => {
-                              setPlaying(false);
-                              setTime(clip.start);
-                            }}
                           >
-                             {t("editors.stage.ui.locate")}
-                          </button>
-                          <button
-                            onClick={() =>
-                              editObject({
-                                motionClips: object.motionClips.filter(
-                                  (item) => item.id !== clip.id,
-                                ),
-                              })
-                            }
-                          >
-                            {t("editors.stage.ui.deleteMotion", {
-                        number: index + 1,
-                      })}
-                          </button>
-                        </div>
-                      ))}
-                    </section>
+                            <div className="cw-stage-clip">
+                              <label>
+                                {t("editors.stage.ui.motion", {
+                                  number: index + 1,
+                                })}
+                                <select
+                                  aria-label={t(
+                                    "editors.stage.ui.motionAria",
+                                    { number: index + 1 },
+                                  )}
+                                  value={clip.motion.preset}
+                                  onChange={(event) =>
+                                    updateClip(clip.id, {
+                                      motion: {
+                                        ...clip.motion,
+                                        preset: event.target
+                                          .value as keyof typeof STAGE_MOTIONS,
+                                      },
+                                    })
+                                  }
+                                >
+                                  {Object.entries(STAGE_MOTIONS).map(
+                                    ([id, label]) => (
+                                      <option key={id} value={id}>
+                                        {t(label)}
+                                      </option>
+                                    ),
+                                  )}
+                                </select>
+                              </label>
+                              {motionFields(clip, index)}
+                              <button
+                                onClick={() => {
+                                  setPlaying(false);
+                                  setTime(clip.start);
+                                }}
+                              >
+                                {t("editors.stage.ui.locate")}
+                              </button>
+                              <button
+                                onClick={() =>
+                                  editObject({
+                                    motionClips: object.motionClips.filter(
+                                      (item) => item.id !== clip.id,
+                                    ),
+                                  })
+                                }
+                              >
+                                {t("editors.stage.ui.deleteMotion", {
+                                  number: index + 1,
+                                })}
+                              </button>
+                            </div>
+                          </InspectorSection>
+                        ))}
+                      </div>
+                    </InspectorSection>
                   )}
-                  <VectorFields
-                    label={t("editors.stage.ui.position")}
-                    value={object.position}
-                    onChange={(position) => editObject({ position })}
-                  />
-                  <VectorFields
-                    label={t("editors.stage.ui.rotation")}
-                    value={object.rotation}
-                    rotation
-                    onChange={(rotation) => editObject({ rotation })}
-                  />
-                  <VectorFields
-                    label={t("editors.stage.ui.scale")}
-                    value={object.scale}
-                    min={0.01}
-                    onChange={(scale) => editObject({ scale })}
-                  />
-                  <button onClick={removeObject}>
+                  {(["position", "rotation", "scale"] as const).map((field) => (
+                    <VectorFields
+                      key={field}
+                      label={t(`editors.stage.ui.${field}`)}
+                      value={object[field]}
+                      rotation={field === "rotation"}
+                      min={field === "scale" ? stageScaleMin : undefined}
+                      unit={field === "scale" ? undefined : t(field === "rotation"
+                        ? "editors.stage.ui.unit.degrees" : "editors.stage.ui.unit.metres")}
+                      onChange={(value) => editObject({ [field]: value })}
+                      onPreviewChange={(value) => previewObject({ [field]: value })}
+                      {...valueDrag}
+                    />
+                  ))}
+                  <button
+                    onClick={removeObject}
+                  >
                     {t("editors.stage.ui.deleteObject")}
                   </button>
-                </>
+                  </InspectorSection>
+                </section>
               )}
-              <h3>
-                {t("editors.stage.ui.cameraLabel")}{" "}
-                {
-                  stage.cameras.find((camera) => camera.id === sampled.cameraId)
-                    ?.name
+              <section className="cw-stage-inspector-section">
+              <InspectorPropertyList>
+              <InspectorPropertyRow label={t("editors.stage.ui.source")}>
+                {previewSourceSelect}
+              </InspectorPropertyRow>
+              </InspectorPropertyList>
+              </section>
+              {selectedCamera && cameraValue && (
+              <section className="cw-stage-inspector-section">
+              <InspectorSection
+                title={
+                  t("editors.stage.ui.cameraLabel") + " " + selectedCamera.name
                 }
-              </h3>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.editCamera")}
+              >
+              <InspectorPropertyList>
+              <InspectorPropertyRow label={t("editors.stage.ui.editCamera")}>
                 <select
                   aria-label={t("editors.stage.ui.editCamera")}
-                  value={sampled.cameraId}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      activeCameraId: event.target.value,
-                      cameraSource: "camera",
-                    }))
-                  }
+                  value={selectedCamera.id}
+                  onChange={(event) => setSelectedCamera(event.target.value)}
                 >
                   {stage.cameras.map((camera) => (
                     <option value={camera.id} key={camera.id}>
@@ -1467,44 +3554,39 @@ export function DirectorStage({
                     </option>
                   ))}
                 </select>
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.cameraNameAria")}
+              </InspectorPropertyRow>
+              <InspectorPropertyRow label={t("editors.stage.ui.cameraNameAria")}>
                 <input
                   aria-label={t("editors.stage.ui.cameraNameAria")}
-                  value={
-                    stage.cameras.find(
-                      (camera) => camera.id === sampled.cameraId,
-                    )?.name ?? ""
-                  }
+                  value={selectedCamera.name}
                   onChange={(event) =>
                     edit((current) => ({
                       ...current,
                       cameras: current.cameras.map((camera) =>
-                        camera.id === sampled.cameraId
+                        camera.id === selectedCamera.id
                           ? { ...camera, name: event.target.value }
                           : camera,
                       ),
                     }))
                   }
                 />
-              </label>
+              </InspectorPropertyRow>
+              </InspectorPropertyList>
               <div className="cw-stage-camera-actions">
-                <button onClick={addCamera}>
-                  {t("editors.stage.ui.copyCamera")}
-                </button>
                 <button
                   disabled={
-                    stage.cameras.length === 1 ||
-                    stage.cameraSource === "storyboard"
+                    stage.cameras.length <= 1 ||
+                    commit.saving ||
+                    renderProgress !== null
                   }
+                  title={stage.cameras.length === 1 ? t("editors.stage.ui.keepCamera") : undefined}
                   onClick={removeCamera}
                 >
                   {t("editors.stage.ui.deleteCamera")}
                 </button>
               </div>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.outputAspect")}
+              <InspectorPropertyList>
+              <InspectorPropertyRow label={t("editors.stage.ui.outputAspect")}>
                 <select
                   aria-label={t("editors.stage.ui.outputAspectAria")}
                   value={stage.aspectRatio}
@@ -1522,94 +3604,621 @@ export function DirectorStage({
                     </option>
                   ))}
                 </select>
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.source")}
-                <select
-                  aria-label={t("editors.stage.ui.sourceAria")}
-                  value={stage.cameraSource}
-                  onChange={(event) =>
-                    edit((current) => ({
-                      ...current,
-                      cameraSource: event.target
-                        .value as LocalStageDocument["cameraSource"],
-                    }))
-                  }
-                >
-                  <option value="camera">
-                    {t("editors.stage.ui.currentCamera")}
-                  </option>
-                  <option value="storyboard">
-                    {t("editors.stage.ui.storyboardCut")}
-                  </option>
-                </select>
-              </label>
-              <VectorFields
-                label={t("editors.stage.ui.cameraShort")}
-                value={cameraValue.position}
-                onChange={(position) => editCamera({ position })}
-              />
-              <VectorFields
-                label={t("editors.stage.ui.target")}
-                value={cameraValue.target}
-                onChange={(target) => editCamera({ target })}
-              />
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.focal")}
-                <input
-                  type="number"
-                  min={1}
-                  step={1}
-                  value={Number(focalLength(cameraValue.fov).toFixed(1))}
-                  onChange={(event) => {
-                    const focal = Number(event.target.value);
-                    if (focal > 0) editCamera({ fov: fovFromFocal(focal) });
-                  }}
+              </InspectorPropertyRow>
+              </InspectorPropertyList>
+
+              {(["position", "target"] as const).map((field) => (
+                <VectorFields
+                  key={field}
+                  label={t(field === "position" ? "editors.stage.ui.cameraShort" : "editors.stage.ui.target")}
+                  value={cameraValue[field]}
+                  unit={t("editors.stage.ui.unit.metres")}
+                  onChange={(value) => editCamera({ [field]: value })}
+                  onPreviewChange={(value) => previewCamera({ [field]: value })}
+                  {...valueDrag}
                 />
-              </label>
-              <label className="cw-domain-field">
-                {t("editors.stage.ui.verticalFov", {
-                   value: cameraValue.fov.toFixed(1),
-                 })}
-                <input
-                  type="range"
-                  min={10}
-                  max={120}
-                  step={0.1}
-                  value={cameraValue.fov}
-                  onChange={(event) =>
-                    editCamera({ fov: Number(event.target.value) })
-                  }
-                />
-              </label>
-              <button
-                onClick={() => {
-                  setSelected(null);
+              ))}
+              <InspectorSection title={t("editors.stage.ui.focal")}>
+                {cameraNumber(
+                  t("editors.stage.ui.focalLabel"), Number(focalLength(cameraValue.fov).toFixed(2)),
+                  stageFocalMin, stageFocalMax, t("editors.stage.ui.unit.millimetres"),
+                  (focal) => ({ fov: fovFromFocal(focal) }),
+                )}
+              </InspectorSection>
+              <InspectorSection
+                title={t("editors.stage.ui.verticalFov", {
+                  value: formatStageNumber(cameraValue.fov),
+                })}
+              >
+                {cameraNumber(
+                  t("editors.stage.ui.verticalFovLabel"), cameraValue.fov,
+                  stageFovMin, stageFovMax, t("editors.stage.ui.unit.degrees"),
+                  (fov) => ({ fov }),
+                )}
+              </InspectorSection>
+
+              <button onClick={() => {
                   editCamera(defaultStageCamera());
                 }}
               >
                 {t("editors.stage.ui.resetCamera")}
               </button>
-            </aside>
+              </InspectorSection>
+              </section>
+              )}
+              {!object && !selectedCamera && (
+                <section
+                  className="cw-stage-inspector-section"
+                  data-testid="director-stage-environment-inspector"
+                >
+                  <StageEnvironmentControls
+                    stage={stage}
+                    backgroundAssets={backgroundAssets}
+                    includeBackgroundAsset
+                    onApplyPreset={applyEnvironmentPreset}
+                    onEdit={commitValueEdit}
+                    onPreview={previewValueEdit}
+                    onValueDragStart={beginValueDrag}
+                    onValueDragCancel={cancelValueDrag}
+                  />
+                </section>
+              )}
+            </div>
+          </section>
+        </aside>
+        {layoutResizer("right", "editors.stage.ui.rightPanelWidthAria")}
+        {previewMode === "dynamic" && (
+          <footer className="cw-stage-bottom">
+          {layoutResizer("timeline", "editors.stage.ui.timelineHeightAria")}
+          <div className="cw-stage-timeline-shell">
+          <div className="cw-stage-transport">
+            <strong className="cw-stage-timeline-title">
+              <span aria-hidden="true">▦</span>
+              {t("editors.stage.ui.timelineTitle")}
+            </strong>
+            {<button
+              className="cw-stage-transport-play"
+              disabled={!ready}
+              aria-label={playing ? t("editors.stage.ui.pause") : t("editors.stage.ui.playAction")}
+              title={playing ? t("editors.stage.ui.pause") : t("editors.stage.ui.playAction")}
+              onClick={() => {
+                setPreviewMode("dynamic");
+                if (time >= stage.duration) setTime(0);
+                setPlaying((current) => !current);
+              }}
+            >
+              <span aria-hidden="true">{playing ? "Ⅱ" : "▶"}</span>
+            </button>}
+            <output>
+              {t("editors.stage.ui.time", {
+                time: timelineTime.toFixed(2),
+                duration: stage.duration.toFixed(2),
+              })}
+            </output>
+            <span className="cw-stage-transport-spacer" />
+            <span className="cw-stage-transport-meta">
+              {t("timeline.player.fps")} <b>{stage.fps}</b>
+              <span className="cw-stage-unit">{t("editors.stage.ui.unit.fps")}</span>
+            </span>
+            <label className="cw-stage-duration-control">
+              {t("editors.stage.ui.totalDuration")}
+              <input
+                aria-label={t("editors.stage.ui.stageDurationAria")}
+                type="number"
+                min={0.001}
+                step="any"
+                disabled={commit.saving}
+                value={durationInput ?? stage.duration}
+                onChange={(event) => setDurationInput(event.target.value)}
+                onBlur={(event) => {
+                  const duration = event.currentTarget.valueAsNumber;
+                  setDurationInput(null);
+                  if (Number.isFinite(duration) && duration > 0 && duration !== draft.stage.duration) {
+                    void commitStoryboardEdit({ type: "setDuration", duration });
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.currentTarget.blur();
+                }}
+              />
+              <span className="cw-stage-unit">{t("editors.stage.ui.unit.seconds")}</span>
+            </label>
+            {durationNotice && <output role="status">{durationNotice}</output>}
+            <button
+              className="cw-stage-record-keyframe"
+              onClick={captureKeyframe}
+              disabled={!ready}
+              aria-label={t("editors.stage.ui.recordKeyframe")}
+              title={t("editors.stage.ui.recordKeyframe")}
+            >
+              <span aria-hidden="true">◆</span>
+            </button>
           </div>
-          <p className="cw-domain-note">
-            {t("editors.stage.ui.footerHint")}
-          </p>
-          <input
-            className="cw-domain-file-input"
-            ref={importInput}
-            type="file"
-            accept="application/json,.json"
-            aria-label={t("editors.stage.ui.importAria")}
+          {<ControlSlider
+            className="cw-stage-playhead-slider"
+            aria-label={t("editors.stage.ui.playheadAria")}
+            min={0}
+            max={stage.duration}
+            step={1 / stage.fps}
+            value={Math.min(time, stage.duration)}
             onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void importStage(file);
-              event.target.value = "";
+              setPlayhead(Number(event.target.value));
             }}
-          />
+          />}
+          <section
+            className="cw-stage-track-surface"
+            aria-label={t("editors.stage.ui.timelineAria")}
+            data-testid="director-stage-timeline"
+            style={{
+              flexBasis: timelineTrackSurfaceHeight,
+              height: timelineTrackSurfaceHeight,
+            }}
+            onClick={(event) => {
+              if (event.target !== event.currentTarget) return;
+              setPlayheadFromTimelineX(event.clientX, event.currentTarget);
+            }}
+          >
+            <div className="cw-stage-track-ruler">
+              <span className="cw-stage-track-ruler-caption">
+                {t("editors.stage.ui.timelineCurrentTime")}
+              </span>
+              <div className="cw-stage-track-ruler-scale">
+                {timelineRuler.ticks.map((tick, index) => {
+                  const isStart = index === 0;
+                  const isEnd = index === timelineRuler.ticks.length - 1;
+                  const precision =
+                    timelineRuler.majorStep < 1 || tick.time % 1 !== 0 ? 1 : 0;
+                  return (
+                    <span
+                      className={`cw-stage-track-ruler-tick is-${tick.kind}${
+                        isStart ? " is-start" : ""
+                      }${isEnd ? " is-end" : ""}`}
+                      data-tick-kind={tick.kind}
+                      key={`${tick.kind}:${tick.time}`}
+                      style={{ left: `${(tick.time / timelineDuration) * 100}%` }}
+                    >
+                      {tick.kind === "major" && (
+                        <span className="cw-stage-track-ruler-label">
+                          {t("editors.stage.ui.timelineTime", {
+                            time: tick.time.toFixed(precision),
+                          })}
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
+                <span
+                  className="cw-stage-track-ruler-hit"
+                  data-testid="director-stage-ruler-playhead"
+                  title={t("editors.stage.ui.timelinePlayheadAria", {
+                    time: timelineTime.toFixed(2),
+                  })}
+                  style={{ left: `${timelineProgress * 100}%` }}
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    timelineRulerDrag.current = event.pointerId;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    if (event.currentTarget.parentElement)
+                      setPlayheadFromTimelineX(
+                        event.clientX,
+                        event.currentTarget.parentElement,
+                      );
+                  }}
+                  onPointerMove={(event) => {
+                    if (
+                      timelineRulerDrag.current !== event.pointerId ||
+                      !event.currentTarget.parentElement
+                    ) return;
+                    setPlayheadFromTimelineX(
+                      event.clientX,
+                      event.currentTarget.parentElement,
+                    );
+                  }}
+                  onPointerUp={(event) => {
+                    if (timelineRulerDrag.current === event.pointerId)
+                      timelineRulerDrag.current = null;
+                    event.currentTarget.releasePointerCapture(event.pointerId);
+                  }}
+                  onPointerCancel={(event) => {
+                    if (timelineRulerDrag.current === event.pointerId)
+                      timelineRulerDrag.current = null;
+                  }}
+                />
+              </div>
+            </div>
+            <div className="cw-stage-track-grid" aria-hidden="true">
+              {timelineRuler.ticks.map((tick) => (
+                <span
+                  className={`cw-stage-track-grid-line is-${tick.kind}`}
+                  data-grid-kind={tick.kind}
+                  key={`grid:${tick.kind}:${tick.time}`}
+                  style={{ left: `${(tick.time / timelineDuration) * 100}%` }}
+                />
+              ))}
+            </div>
+
+            {timelineGroups.map((group) => {
+              const expanded = isTimelineGroupExpanded(group.id);
+              const groupLabel = group.label.name;
+              return (
+                <Fragment key={group.id}>
+                <div
+                  className="cw-stage-track-group-row"
+                  data-track-group-kind={group.kind}
+                  data-source-id={group.sourceId}
+                >
+                  <button
+                    className="cw-stage-track-group-toggle"
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-label={t(
+                      expanded
+                        ? "editors.stage.ui.timelineCollapseGroup"
+                        : "editors.stage.ui.timelineExpandGroup",
+                      { label: groupLabel },
+                    )}
+                    onClick={() => toggleTimelineGroup(group.id)}
+                  >
+                    <span
+                      className="cw-stage-track-group-chevron"
+                      data-expanded={expanded}
+                      aria-hidden="true"
+                    />
+                    <span
+                      className={`cw-stage-track-group-icon is-${group.kind}`}
+                      aria-hidden="true"
+                    >
+                      {group.kind === "camera" ? "◉" : group.kind === "object" ? "●" : "▤"}
+                    </span>
+                    <span className="cw-stage-track-group-label">{groupLabel}</span>
+                  </button>
+                  <div className="cw-stage-track-group-lane" aria-hidden="true" />
+                </div>
+                {expanded && group.kind === "camera" && (
+                  <div
+                    className="cw-stage-track-row"
+                    data-track-kind="camera-moves"
+                    data-source-id={group.sourceId}
+                  >
+                    <div className="cw-stage-track-label">
+                      {t("cameraMove.title")}
+                    </div>
+                    <div className="cw-stage-track-lane" />
+
+                  </div>
+                )}
+                {expanded && group.tracks.map((track) => {
+                  if (track.label.kind !== "source") return null;
+                  const channelLabel = timelineChannelLabel(track.label.channel);
+                  const trackLabel = `${track.label.name} · ${channelLabel}`;
+                  const intervals = stageTimelineIntervals(track);
+                  const hasKeyframeAtPlayhead = track.points.some(
+                    (point) =>
+                      point.kind === "keyframe" && point.time <= stage.duration &&
+                      stageTimeToFrame(stage, point.time) ===
+                        stageTimeToFrame(stage, time),
+                  );
+                  return (
+                    <div
+                      className="cw-stage-track-row"
+                      data-track-kind={track.kind}
+                      {...(track.sourceId ? { "data-source-id": track.sourceId } : {})}
+                      key={track.id}
+                    >
+                      <div
+                        className="cw-stage-track-label"
+                        title={trackLabel}
+                      >
+                        <span className="cw-stage-track-label-text">
+                          {channelLabel}
+                        </span>
+                        {track.kind !== "shots" && track.channel !== "motion" && (
+                          <button
+                            className="cw-stage-track-add"
+                            type="button"
+                            aria-pressed={hasKeyframeAtPlayhead}
+                            aria-label={t("editors.stage.ui.addTrackKeyframe", {
+                              label: trackLabel,
+                              time: time.toFixed(2),
+                            })}
+                            title={t("editors.stage.ui.addTrackKeyframe", {
+                              label: trackLabel,
+                              time: time.toFixed(2),
+                            })}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              addTimelineKeyframe(track);
+                            }}
+                          >
+                            <span
+                              className={`cw-stage-track-add-glyph${
+                                hasKeyframeAtPlayhead ? " is-set" : ""
+                              }`}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        )}
+                      </div>
+                      <div
+                        className="cw-stage-track-lane"
+                        role="presentation"
+                        onClick={(event) => {
+                          setPlayheadFromTimelineX(event.clientX, event.currentTarget);
+                        }}
+                      >
+                        {track.kind !== "shots" &&
+                          intervals.filter((interval) => interval.start.time < stage.duration).map((interval) => (
+                            <span
+                              className="cw-stage-track-interval"
+                              data-testid="director-stage-track-interval"
+
+                              key={interval.id}
+
+                              style={{
+                                left: `${(interval.start.time / timelineDuration) * 100}%`,
+                                width: `${((Math.min(interval.end.time, stage.duration) - interval.start.time) / timelineDuration) * 100}%`,
+                              }}
+                              title={t("editors.stage.ui.timelineIntervalAria", {
+                                label: trackLabel,
+                                start: interval.start.time.toFixed(2),
+                                end: interval.end.time.toFixed(2),
+                              })}
+                              aria-label={t("editors.stage.ui.timelineIntervalAria", {
+                                label: trackLabel,
+                                start: interval.start.time.toFixed(2),
+                                end: interval.end.time.toFixed(2),
+                              })}
+                            />
+
+                          ))}
+                        {track.kind !== "shots" &&
+                          track.points.filter((point) => point.time <= stage.duration).map((point) => (
+                            <Fragment key={point.id}>
+                            <button
+                              className={`cw-stage-track-point is-${point.kind}`}
+                              type="button"
+                              style={{ left: `${(point.time / timelineDuration) * 100}%` }}
+                              title={t("editors.stage.ui.timelinePointAria", {
+                                label: trackLabel,
+                                time: point.time.toFixed(2),
+                              })}
+                              aria-label={t("editors.stage.ui.timelinePointAria", {
+                                label: trackLabel,
+                                time: point.time.toFixed(2),
+                              })}
+                              aria-pressed={selectedTimelinePoint?.trackId === track.id && selectedTimelinePoint?.pointId === point.id}
+                              onClick={(event) => {
+                                event.stopPropagation();
+
+                                setSelectedTimelinePoint({ trackId: track.id, pointId: point.id });
+                                setPlayhead(point.time);
+                              }}
+                            />
+                            {selectedTimelinePoint?.trackId === track.id && selectedTimelinePoint?.pointId === point.id && (
+                              <button
+                                className="cw-stage-track-point-delete"
+                                type="button"
+                                style={{ left: `calc(${(point.time / timelineDuration) * 100}% + 9px)` }}
+                                aria-label={t("editors.stage.ui.deleteTrackKeyframe", {
+                                  label: trackLabel,
+                                  time: point.time.toFixed(2),
+                                })}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  removeTimelineKeyframe(track, point.id);
+                                }}
+                              >
+                                ×
+                              </button>
+                            )}
+                            </Fragment>
+                          ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </Fragment>
+              );
+            })}
+            <span className="cw-stage-track-playhead-lane" aria-hidden="true">
+              <span
+                className="cw-stage-track-playhead"
+                style={{ left: `${timelineProgress * 100}%` }}
+              />
+            </span>
+          </section>
+
+          </div>
+          </footer>
+        )}
+          {filePicker(importInput, "application/json,.json", "editors.stage.ui.importAria", importStage)}
+          {filePicker(assetInput, ".glb,.gltf,.obj,.fbx,model/gltf-binary,model/gltf+json", "editors.stage.ui.importAsset", importAsset)}
+          {filePicker(backgroundInput, "image/*,.heic,.heif", "editors.stage.ui.backgroundAdd", importBackground)}
         </fieldset>
+        {helpOpen && (
+          <div
+            {...dialogProps(() => setHelpOpen(false))}
+            className="cw-stage-lightbox"
+            aria-label={t("editors.stage.ui.helpTitle")}
+          >
+            <section className="cw-stage-help">
+              <header className="cw-stage-export-head">
+                <h4>{t("editors.stage.ui.helpTitle")}</h4>
+                <button
+                  type="button"
+                  autoFocus
+                  aria-label={t("editors.stage.ui.closeHelp")}
+                  onClick={() => setHelpOpen(false)}
+                >
+                  ×
+                </button>
+              </header>
+              <h5>{t("editors.stage.ui.helpViewNav")}</h5>
+              <ul>
+                <li>{t("editors.stage.ui.helpOrbit")}</li>
+                <li>{t("editors.stage.ui.helpPan")}</li>
+                <li>{t("editors.stage.ui.helpZoom")}</li>
+                <li>{t("editors.stage.ui.helpMove")}</li>
+              </ul>
+              <h5>{t("editors.stage.ui.helpEditor")}</h5>
+              <ul>
+                <li>{t("editors.stage.ui.helpEscape")}</li>
+                <li>{t("editors.stage.ui.helpTab")}</li>
+              </ul>
+            </section>
+          </div>
+        )}
+        {exportOpen && (
+          <div
+            {...dialogProps(closeExport)}
+            className="cw-stage-lightbox"
+            aria-label={t("editors.stage.ui.exportVideo")}
+          >
+            <form
+              className="cw-stage-export"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const fpsField = event.currentTarget.elements.namedItem("stage-fps");
+                const selectedFps =
+                  fpsField instanceof HTMLSelectElement
+                    ? Number(fpsField.value)
+                    : exportFps;
+                closeExport();
+                void renderVideo(exportSource, exportClarity, selectedFps);
+              }}
+            >
+              <header className="cw-stage-export-head">
+                <h4>{t("editors.stage.ui.exportVideo")}</h4>
+                <button
+                  type="button"
+                  aria-label={t("editors.stage.ui.exportCancel")}
+                  onClick={() => closeExport()}
+                >
+                  ×
+                </button>
+              </header>
+              <p className="cw-domain-note">
+                {t("editors.stage.ui.exportSubtitle")}
+              </p>
+              <label className="cw-stage-export-field">
+                {t("editors.stage.ui.exportSourceLabel")}
+                <select
+                  autoFocus
+                  value={`camera:${exportSource.cameraId}`}
+                  onChange={({ target }) => setExportSource({ kind: "camera", cameraId: target.value.slice("camera:".length) })}
+                >
+                  {stage.cameras.map((camera) => (
+                    <option key={camera.id} value={`camera:${camera.id}`}>
+                      {camera.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="cw-stage-export-grid">
+                <span>
+                  {t("editors.stage.ui.exportAspectLabel")}:{" "}
+                  {stage.aspectRatio} · {exportSize.width} × {exportSize.height}
+                </span>
+                <span>
+                  {t("editors.stage.ui.exportDurationLabel")}:{" "}
+                  {formatClock(
+                    stage.duration,
+                  )}
+                </span>
+              </div>
+              <label className="cw-stage-export-field">
+                {t("editors.stage.ui.exportClarityLabel")}
+                <select
+                  value={exportClarity}
+                  onChange={(event) =>
+                    setExportClarity(Number(event.target.value))
+                  }
+                >
+                  <option value={1280}>
+                    {t("editors.stage.ui.exportClarityStandard")}
+                  </option>
+                  <option value={1920}>
+                    {t("editors.stage.ui.exportClarityHigh")}
+                  </option>
+                </select>
+              </label>
+              <label className="cw-stage-export-field">
+                {t("editors.stage.ui.exportFpsLabel")}
+                <select
+                  name="stage-fps"
+                  value={exportFps}
+                  onChange={(event) =>
+                    setExportFps(Number(event.target.value))
+                  }
+                >
+                  {[24, 25, 30, 50, 60].map((fps) => (
+                    <option
+                      key={fps}
+                      value={fps}
+                    >
+                      {t("editors.stage.ui.exportFpsOption", { fps })}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="cw-domain-note">
+                {t("editors.stage.ui.exportNoteCamera", {
+                  name: stage.cameras.find((camera) => camera.id === exportSource.cameraId)?.name ?? "",
+                })}
+                <br />
+                {t("editors.stage.ui.exportNoteClean")}
+              </p>
+              <footer className="cw-stage-export-actions">
+                <button
+                  type="button"
+                  onClick={() => closeExport()}
+                >
+                  {t("editors.stage.ui.exportCancel")}
+                </button>
+                <button
+                  type="submit"
+                  className="cw-stage-drawer-primary"
+                >
+                  {t("editors.stage.ui.exportConfirm")}
+                </button>
+              </footer>
+            </form>
+          </div>
+        )}
+
+        {confirmingClose && (
+          <div
+            {...dialogProps(() => setConfirmingClose(false))}
+            className="cw-stage-confirm"
+          >
+            <div>
+              <h3>{t("editors.stage.ui.unsavedTitle")}</h3>
+              <button
+                onClick={() => setConfirmingClose(false)}
+              >
+                {t("editors.stage.ui.keepEditing")}
+              </button>
+              <button
+                onClick={commit.close}
+              >
+                {t("editors.stage.ui.discardClose")}
+              </button>
+              <button
+                className="cw-domain-primary"
+                disabled={commit.saving}
+                onClick={() => {
+                  setConfirmingClose(false);
+                  commit.apply(applyEdits);
+                }}
+              >
+                {t("editors.stage.ui.saveClose")}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
-    </EditorModal>
+    </div>
   );
 }
 export default DirectorStage;

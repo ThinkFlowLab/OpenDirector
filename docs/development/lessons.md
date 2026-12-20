@@ -71,6 +71,7 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Check:** Run the same installer workflow for PRs that change packaged inputs and for the tagged release. Complete the actual Welcome steps and verify the imported media after reopening. Keep the GitHub Release in draft until both platform installers and checksums are attached.
 - **Window teardown follow-up:** In `c4453a8`, activating a destroyed main window reproduces `Object has been destroyed` at the macOS activation callback while Host shutdown is pending. Optional chaining does not check a native object's lifetime. Share live-window checks between activation and second-instance handling, clear the closed reference, cancel its project subscription, and exercise both events before and after destruction in the [packaged desktop smoke](../../apps/desktop/scripts/smoke.mjs). / **窗口退出补充：** 主窗口销毁后、Host 仍在退出时，再次激活会访问已销毁的原生对象。激活与重复启动应共用窗口有效性检查；窗口关闭后清空引用并取消工程订阅，通过真实安装包验证正常唤起和销毁后再次激活。
 - **Smoke receipts / 启动回执** — [PR #906 macOS job](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/49379882339/job/151976147654) exited with code zero on launch three without a receipt. A local stream test reproduced the loss when shutdown output was still queued. Wait for the receipt write callback before exiting and verify a separate receipt on each launch. / 第三次启动进程以零退出码结束，但没有留下回执。本地复现时，关闭日志仍在排队，进程提前退出导致回执丢失。应在回执写入回调后退出，并逐次核对每次启动的独立回执。
+- On `ce7bfc8cc`, the Windows smoke run looked for an English Continue button on the Chinese Welcome screen. Check the label in the active locale. On reopen, wait for the sidebar slide to finish before measuring a click target. A hit test can succeed while the button is still moving.
 
 ## Model capabilities and requests can diverge
 
@@ -338,6 +339,7 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Trigger:** Adding an external harness whose CLI runs shell commands in its own sandbox.
 - **Lesson:** Antigravity CLI turns its terminal sandbox on by default in auto mode. With only permission rules passed, every `opendirector` command that reached the app failed with `Operation not permitted`: the macOS sandbox blocked the local socket outside the execution directory, and executables under `~/Documents`. `opendirector --help` still worked and the reply was a well-formed refusal, so a mocked CLI test and a successful turn status both passed while no project change was possible.
 - **Check:** Accept a harness only after a real turn changes the project through `opendirector` and the result is read back. Pin the harness's sandbox and approval mode per run instead of inheriting the user's global settings, and let only `opendirector` leave the sandbox rather than every command.
+- On `ce7bfc8cc`, Linux dsh mounted a private `/tmp`. Its shell could neither reach the host socket there nor test a host write boundary there. Keep the socket in a private directory visible from the sandbox and verify that the shell can read the original canary before checking write denial on both first run and resume.
 
 ## Rejected commands are parsed again when a project loads
 
@@ -385,6 +387,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - A project can be published before the external migration receipt is written. Kill the process on both sides of the atomic directory rename, edit the published project, and then retry. Recovery must recognize the published project without treating the newer edit as a reason to replace it.
 - [PR #750](https://github.com/ThinkFlowLab/OpenDirector/pull/750#pullrequestreview-6235189454) found that published project receipts hid a failed settings copy after restart. Base detection on both project and settings receipts. Retry with a fresh Host, including a workspace that has settings and no projects.
 - Pass `uri=True` when opening the legacy SQLite catalog through a read-only URI. Homebrew Python and the packaged runtime can have different SQLite URI defaults. Use the installed Python Host to verify the preflight as well as running source tests.
+- On `ce7bfc8cc`, Windows directory scans returned zero device and file IDs. Comparing these to a full file stat after copying rejected unchanged projects. Use the same identity fields for both checks. Test an unchanged project by UUID and a source file replaced with an identical copy during migration.
+
 ## Retained contract defaults can change command fingerprints
 
 - **Trigger:** Adding optional fields to an editing document or execution snapshot that also appears inside persisted command payloads.

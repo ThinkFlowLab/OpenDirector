@@ -1,4 +1,5 @@
 """Typed retained editors. AssetRef replaces transient src/data/blob URLs."""
+import re
 from math import ceil, floor, isfinite
 from typing import Annotated, Literal
 from uuid import UUID
@@ -379,11 +380,54 @@ class MotionClip(Contract):
 
 class StageObject(StageTransform):
     id: Identifier = Field(description='Stable object ID.')
-    kind: Literal['person', 'box', 'sphere'] = Field(description='Business object or media type.')
+    kind: Literal['person', 'box', 'sphere', 'gltf'] = Field(description='Business object or media type.')
     name: str = Field(max_length=255, description='User-visible name.')
     color: Color = Field(description='Serialized display color.')
+    visible: StrictBool = Field(default=True, description='Whether this object is displayed.')
+    locked: StrictBool = Field(default=False, description='Whether edits to this object are blocked.')
+    opacity: Unit = Field(default=1, description='Layer opacity from zero to one.')
     keyframes: tuple[TransformFrame, ...] = Field(default=(), description='Ordered animation keyframes.')
     motionClips: tuple[MotionClip, ...] = Field(default=(), description='Ordered procedural motion intervals.')
+    asset: AssetRef | None = Field(default=None, description='Registered GLB or self-contained GLTF asset for an imported stage object.')
+    thumbnailAsset: AssetRef | None = Field(default=None, description='Registered image asset used by the stage object card thumbnail.')
+    role: Literal['character', 'scene'] | None = Field(default=None, description='Imported stage object role.')
+    format: Literal['glb', 'gltf'] | None = Field(default=None, description='Imported stage asset container format.')
+    animationNames: tuple[str, ...] = Field(default=(), description='Animation clip names discovered in the imported asset.')
+    hasAnimation: bool = Field(default=False, description='Whether the imported asset contains animation clips.')
+
+    @model_validator(mode='after')
+    def imported_asset(self):
+        imported_fields = (self.asset, self.role, self.format)
+        if self.animationNames and any(not name.strip() for name in self.animationNames):
+            raise ValueError('Imported animation names cannot be blank. 导入的动画名称不能为空。')
+        if self.kind == 'gltf':
+            if self.asset is None or self.role is None or self.format is None:
+                raise ValueError(
+                    'Imported stage objects require a registered asset, role and format. '
+                    '导入的舞台对象需要已注册的素材、角色和格式。'
+                )
+            if self.asset.kind != 'file':
+                raise ValueError('Imported stage assets must be file assets. 导入的舞台素材必须是文件素材。')
+            if self.role == 'scene' and self.motionClips:
+                raise ValueError('Scene assets cannot have character motion clips. 场景素材不能携带角色动作片段。')
+            if not self.hasAnimation and self.motionClips:
+                raise ValueError(
+                    'Imported characters without animation cannot have motion clips. '
+                    '没有动画数据的导入人物不能携带动作片段。'
+                )
+            if self.hasAnimation != bool(self.animationNames):
+                raise ValueError(
+                    'Imported animation metadata must match animation names. '
+                    '导入的动画信息必须与动画名称一致。'
+                )
+        elif any(value is not None for value in imported_fields) or self.animationNames or self.hasAnimation:
+            raise ValueError(
+                'Procedural stage objects cannot carry imported asset metadata. '
+                '非导入的舞台对象不能携带导入素材信息。'
+            )
+        if self.thumbnailAsset is not None and self.thumbnailAsset.kind != 'image':
+            raise ValueError('Stage thumbnails must be image assets. 舞台缩略图必须是图片素材。')
+        return self
 
 
 class StageCamera(Contract):
@@ -418,6 +462,87 @@ class StageShot(Contract):
     duration: Positive = Field(description='Interval duration in seconds.')
 
 
+class StageEnvironment(Contract):
+    """The named environment used by the retained Director scene."""
+    preset: Literal['studio', 'warm-sunset', 'moonlit'] = Field(default='studio', description='Environment preset reference. 环境预设引用。')
+    groundColor: Color = Field(default='#181818', description='Ground plane color. 地面颜色。')
+    groundVisible: StrictBool = Field(default=True, description='Whether the ground plane is visible. 是否显示地面。')
+    exposure: Annotated[float, Field(strict=True, ge=0, le=4)] = Field(default=1.0, description='Scene exposure from zero to four. 场景曝光范围为 0 到 4。')
+    backgroundAsset: AssetRef | None = Field(default=None, description='Optional registered image asset used as the stage background. 可选的已登记图片背景素材。')
+
+    @model_validator(mode='after')
+    def background_asset(self):
+        if self.backgroundAsset and self.backgroundAsset.kind != 'image':
+            raise ValueError('Stage background assets must be image assets. 舞台背景素材必须是图片素材。')
+        return self
+
+    @field_validator('preset', mode='before')
+    @classmethod
+    def environment_preset(cls, value):
+        if value not in {'studio', 'warm-sunset', 'moonlit'}:
+            raise ValueError('Environment preset must be studio, warm-sunset or moonlit. 环境预设必须是 studio、warm-sunset 或 moonlit。')
+        return value
+
+    @field_validator('exposure', mode='before')
+    @classmethod
+    def environment_exposure(cls, value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or not 0 <= value <= 4:
+            raise ValueError('Environment exposure must be between 0 and 4. 场景曝光必须在 0 到 4 之间。')
+        return value
+
+
+class StageLight(Contract):
+    id: Literal['hemisphere', 'key', 'fill'] = Field(description='Stable light role. 稳定灯光角色。')
+    color: Color = Field(description='Light color in #RRGGBB format. 灯光颜色。')
+    intensity: Annotated[float, Field(strict=True, ge=0, le=10)] = Field(description='Light intensity from zero to ten. 灯光强度范围为 0 到 10。')
+    position: Vector3 = Field(description='Light position in stage coordinates. 灯光在舞台坐标中的位置。')
+    castShadow: StrictBool = Field(default=False, description='Whether the light casts shadows. 是否投射阴影。')
+
+    @field_validator('id', mode='before')
+    @classmethod
+    def light_id(cls, value):
+        if value not in {'hemisphere', 'key', 'fill'}:
+            raise ValueError('Light role must be hemisphere, key or fill. 灯光角色必须是 hemisphere、key 或 fill。')
+        return value
+
+    @field_validator('color', mode='before')
+    @classmethod
+    def light_color(cls, value):
+        if not isinstance(value, str) or re.fullmatch(r'#[0-9a-fA-F]{6}', value) is None:
+            raise ValueError('Light color must use #RRGGBB. 灯光颜色必须使用 #RRGGBB 格式。')
+        return value
+
+    @field_validator('intensity', mode='before')
+    @classmethod
+    def light_intensity(cls, value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) or not 0 <= value <= 10:
+            raise ValueError('Light intensity must be between 0 and 10. 灯光强度必须在 0 到 10 之间。')
+        return value
+
+    @field_validator('position', mode='before')
+    @classmethod
+    def light_position(cls, value):
+        if isinstance(value, Vector3):
+            return value
+        if not isinstance(value, dict) or any(not isinstance(value.get(axis), (int, float)) or isinstance(value.get(axis), bool) or not isfinite(value[axis]) for axis in ('x', 'y', 'z')):
+            raise ValueError('Light position must contain finite x, y and z values. 灯光位置必须包含有限的 x、y、z 数值。')
+        return value
+
+    @model_validator(mode='after')
+    def role_constraints(self):
+        if self.id == 'hemisphere' and self.castShadow:
+            raise ValueError('Hemisphere lights cannot cast shadows. 半球光不能投射阴影。')
+        return self
+
+
+def default_stage_lights() -> tuple[StageLight, ...]:
+    return (
+        StageLight(id='hemisphere', color='#ffffff', intensity=2.4, position=Vector3(x=0, y=1, z=0)),
+        StageLight(id='key', color='#ffffff', intensity=3.5, position=Vector3(x=5, y=10, z=6), castShadow=True),
+        StageLight(id='fill', color='#ffffff', intensity=1.6, position=Vector3(x=-6, y=5, z=-5)),
+    )
+
+
 def check_frames(frames, duration):
     unique([frame.id for frame in frames], 'keyframe IDs')
     unique([frame.time for frame in frames], 'keyframe times')
@@ -444,12 +569,17 @@ class DirectorData(Contract):
     cameraSource: Literal['camera', 'storyboard'] = Field(default='camera', description='Camera selection strategy.')
     shots: tuple[StageShot, ...] = Field(default=(), description='Ordered camera shot intervals.')
     objects: tuple[StageObject, ...] = Field(default=(), description='Editable stage objects.')
+    environment: StageEnvironment = Field(default_factory=StageEnvironment, description='Authoritative environment reference and ground configuration. 权威环境引用和地面配置。')
+    lights: tuple[StageLight, ...] = Field(default_factory=default_stage_lights, min_length=3, max_length=3, description='The three retained stage lights. 舞台保留的三盏灯光。')
 
     @model_validator(mode='after')
     def stage_relations(self):
         camera_ids = [camera.id for camera in self.cameras]
         unique(camera_ids, 'camera IDs')
         unique([obj.id for obj in self.objects], 'stage object IDs')
+        light_ids = [light.id for light in self.lights]
+        if set(light_ids) != {'hemisphere', 'key', 'fill'}:
+            raise ValueError('Stage lights must contain exactly one hemisphere, key and fill light. 舞台灯光必须各包含一盏半球光、主光和辅光。')
         if self.activeCameraId not in camera_ids or any(shot.cameraId not in camera_ids for shot in self.shots):
             raise ValueError('Stage references an unknown camera')
         check_intervals(self.shots, self.duration)

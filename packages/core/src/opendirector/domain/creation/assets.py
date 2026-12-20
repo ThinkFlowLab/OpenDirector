@@ -1,12 +1,12 @@
 """Stable file identities and frozen content references, without browser URLs."""
-from typing import ClassVar, Literal
+from typing import Literal
 from uuid import UUID
 
-from pydantic import Field, model_serializer, model_validator
+from pydantic import Field, model_validator
 
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import VIDEO_PROMPT_MAX_LENGTH
-from .base import Contract, Fingerprint, MediaKind, NonNegative, Positive, PositiveInt, ProjectEntity, Revision
+from .base import Contract, Fingerprint, MediaKind, NonNegative, Positive, PositiveInt, PresenceAwareContract, ProjectEntity, Revision
 from .models import ModelSnapshot
 
 
@@ -43,8 +43,8 @@ class AssetDownloadReceipt(AssetDownloadFile):
     size: int = Field(ge=0, strict=True, description='Verified size in bytes.')
 
 
-class MediaMetadata(Contract):
-    _codec_fields: ClassVar[frozenset[str]] = frozenset({'videoCodec', 'audioCodecs'})
+class MediaMetadata(PresenceAwareContract):
+    _preserve_fields = frozenset({'videoCodec', 'audioCodecs', 'selfContained', 'animationNames'})
 
     mimeType: str = Field(min_length=1, max_length=255, description='Verified media MIME type.')
     size: int = Field(ge=0, strict=True, description='Content size in bytes.')
@@ -55,24 +55,10 @@ class MediaMetadata(Contract):
     hasAudio: bool | None = Field(default=None, description='Whether the media contains an audio stream.')
     sampleRate: PositiveInt | None = Field(default=None, description='Audio samples per second.')
     channels: PositiveInt | None = Field(default=None, description='Audio channel count.')
+    selfContained: bool | None = Field(default=None, description='Whether a model container embeds all its buffers and images.')
+    animationNames: tuple[str, ...] | None = Field(default=None, description='Animation clip names declared by a parsed model container, in document order.')
     videoCodec: str | None = Field(default=None, min_length=1, max_length=64, description='Primary video stream codec name.')
     audioCodecs: tuple[str, ...] | None = Field(default=None, description='Audio stream codec names in stream order.')
-
-    @classmethod
-    def __get_pydantic_json_schema__(cls, core_schema, handler):
-        schema = super().__get_pydantic_json_schema__(core_schema, handler)
-        if handler.mode == 'serialization':
-            schema['required'] = [name for name in schema.get('required', ()) if name not in cls._codec_fields]
-        return schema
-
-    @model_serializer(mode='wrap')
-    def preserve_codec_field_presence(self, serialize):
-        # Frozen job and command fingerprints include this metadata. Older
-        # records omit these keys, while newer records may store explicit nulls.
-        data = serialize(self)
-        for name in self._codec_fields - self.model_fields_set:
-            data.pop(name, None)
-        return data
 
     @model_validator(mode='after')
     def dimensions(self):

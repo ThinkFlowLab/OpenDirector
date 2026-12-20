@@ -353,6 +353,8 @@ class CreationCanvas:
         previous_docs = {str(doc.id): doc.model_dump(mode='json') for doc in before.editorDocuments}
         for document in data['editorDocuments']:
             prior = previous_docs.get(str(document['id']))
+            if len(operations) > 1 and prior and document['kind'] == 'director':
+                self._validate_director_locks(prior, document)
             bind_unique_timeline_sources(
                 data, document,
                 new_slot_ids=_timeline_clip_ids(document) - _timeline_clip_ids(prior or {}),
@@ -480,6 +482,21 @@ class CreationCanvas:
         if obj is None:
             raise ContractError('missing_object', '业务对象不存在。', object_id)
         return obj
+
+    @staticmethod
+    def _validate_director_locks(old, new):
+        previous = {str(item['id']): item for item in old['data'].get('objects', [])}
+        following = {str(item['id']): item for item in new['data'].get('objects', [])}
+        for object_id, item in previous.items():
+            if not item.get('locked'):
+                continue
+            next_item = following.get(object_id)
+            if next_item is None:
+                raise ContractError('role_restricted', 'Locked stage objects cannot be removed. 已锁定的舞台对象不能删除。')
+            unlocked_only = dict(next_item)
+            unlocked_only['locked'] = True
+            if unlocked_only != item:
+                raise ContractError('role_restricted', 'Locked stage objects cannot be modified; unlock in a separate command first. 已锁定的舞台对象不能修改，请先单独解锁。')
 
     @classmethod
     def _editable(cls, data, item_id, *, unlocking=False):
@@ -700,6 +717,8 @@ class CreationCanvas:
             immutable = ('kind', 'purpose', 'currentResultId') if key == 'spec' else ('kind',)
             if any(obj[field] != old[field] for field in (*immutable, 'projectId')):
                 raise ContractError('role_restricted', '配置编辑不能修改对象角色或结果选择。', UUID(obj['id']))
+            if kind == 'editor.save' and obj['kind'] == 'director':
+                self._validate_director_locks(old, obj)
             self.require_editable_owner(data, obj['id'])
             old.update(obj)
         elif kind in {'canvas.layoutRuns', 'canvas.layoutPipelines'}:

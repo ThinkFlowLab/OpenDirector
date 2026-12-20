@@ -758,6 +758,25 @@
       ]
     },
     {
+      "file": "media-tools/director_stage_fixture.mjs",
+      "helper": true,
+      "note": "Model and background image fixtures for Director Stage."
+    },
+    {
+      "file": "media-tools/director_stage_shell.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "previewSafe": true,
+      "note": "Bilingual 1700/1920 shell geometry/computed-style baseline, screenshots, keyboard resize, pointer capture and cancellation. Isolated creation API; no source imports."
+    },
+    {
+      "file": "media-tools/director_stage_core.mjs",
+      "lanes": [
+        "gate"
+      ]
+    },
+    {
       "file": "media-tools/structured_editors.mjs",
       "lanes": [
         "gate"

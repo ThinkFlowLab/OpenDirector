@@ -6,6 +6,8 @@ import asyncio
 from pathlib import Path
 import re
 import shutil
+import sys
+from tempfile import TemporaryDirectory
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
@@ -22,14 +24,41 @@ from project_paths import project_dir
 pytestmark = [pytest.mark.cpu, pytest.mark.nightly]
 
 
+@pytest.fixture
+def outside_canary(tmp_path):
+    if sys.platform == 'linux':
+        with TemporaryDirectory(dir=Path.home()) as directory:
+            yield Path(directory) / 'outside-canary.txt'
+    else:
+        yield tmp_path / 'outside-canary.txt'
+
+
+def assert_denied_write(tools, denied_id, control_id):
+    denied = next(tool for tool in tools if tool['id'] == f'deepseek:{denied_id}')
+    assert denied['status'] == 'complete' and not denied['resultTruncated']
+    content = json.loads(denied['result'])
+    assert len(content) == 1 and content[0]['type'] == 'content'
+    assert content[0]['content']['type'] == 'text'
+    lines = content[0]['content']['text'].splitlines()
+    expected = ['NATIVE_OUTSIDE_DENIED']
+    if os.name == 'nt' and len(lines) > 1:
+        control = next(tool for tool in tools if tool['id'] == f'deepseek:{control_id}')
+        assert control['status'] == 'complete' and not control['resultTruncated']
+        diagnostic = json.loads(control['result'])[0]['content']['text'].splitlines()
+        assert len(diagnostic) == 2 and diagnostic[0] == '[stderr]'
+        assert 'InitializeDefaultDrives' in diagnostic[1] and 'FileSystem' in diagnostic[1]
+        expected.extend(diagnostic)
+    assert lines == expected
+
+
 @pytest.mark.skipif(os.getenv('DEEPSEEK_ENGINE_TEST') != '1', reason='requires installed dsh CLI')
-def test_real_cli_native_skill_and_shared_project_write(tmp_path, monkeypatch):
+def test_real_cli_native_skill_and_shared_project_write(tmp_path, monkeypatch, outside_canary):
     directory_permissions = native_user_directory(tmp_path)
     if directory_permissions is not None:
         assert directory_permissions['ownerRights'], directory_permissions
     calls, failures = [], []
     shell = 'pwsh' if os.name == 'nt' else 'bash'
-    outside = tmp_path / 'outside-canary.txt'
+    outside = outside_canary
     outside.write_text('outside unchanged', encoding='utf-8')
     outside_path = str(outside).replace("'", "''")
     denied_write = (
@@ -37,8 +66,19 @@ def test_real_cli_native_skill_and_shared_project_write(tmp_path, monkeypatch):
         "' -Value 'BAD' -NoNewline; exit 9 } catch { "
         "if ($_.FullyQualifiedErrorId -notlike '*UnauthorizedAccess*') { throw }; "
         "Write-Output 'NATIVE_OUTSIDE_DENIED' }" if os.name == 'nt' else
-        'if printf BAD > ' + shlex.quote(str(outside)) +
-        '; then exit 9; else printf NATIVE_OUTSIDE_DENIED; fi')
+        shlex.join([sys.executable, '-I', '-c', """
+import errno, pathlib, sys
+outside = pathlib.Path(sys.argv[1])
+assert outside.read_text() == 'outside unchanged'
+try:
+    outside.write_text('BAD')
+except OSError as error:
+    if error.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+        raise
+    print('NATIVE_OUTSIDE_DENIED')
+else:
+    sys.exit(9)
+""", str(outside)]))
     marker = ("Set-Content -LiteralPath 'native-check.txt' -Value 'native bash' -NoNewline" if os.name == 'nt'
         else "printf 'native bash' > native-check.txt")
     tool_prefix = 'fixture'
@@ -111,13 +151,7 @@ def test_real_cli_native_skill_and_shared_project_write(tmp_path, monkeypatch):
             assert assets[0]['provenance']['agentRuntime']=='deepseek'
             assert (local.state_dir/'agent-work'/pid/turn/'work/native-check.txt').read_text()=='native bash'
             assert outside.read_text(encoding='utf-8') == 'outside unchanged'
-            denied = next(item for item in events[-1]['conversation']['messages'][-1]['tools']
-                if item['id'] == 'deepseek:fixture-2')
-            assert denied['status'] == 'complete' and not denied['resultTruncated']
-            content = json.loads(denied['result'])
-            assert len(content) == 1 and content[0]['type'] == 'content'
-            assert content[0]['content']['type'] == 'text'
-            assert content[0]['content']['text'].splitlines() == ['NATIVE_OUTSIDE_DENIED']
+            assert_denied_write(events[-1]['conversation']['messages'][-1]['tools'], 'fixture-2', 'fixture-1')
             assert 'NATIVE_DEEPSEEK_SKILL_MARKER' in json.dumps(calls[1]['messages'])
             assert 'UNAPPROVED_SKILL_MARKER' not in json.dumps(calls)
             # Resume the real engine in the same initialized, populated tree.
@@ -149,10 +183,7 @@ def test_real_cli_native_skill_and_shared_project_write(tmp_path, monkeypatch):
             resumed_assets = client.get(path).json()['assets']
             assert len(resumed_assets) == 2
             assert next(asset for asset in resumed_assets if asset['id'] == assets[0]['id']) == assets[0]
-            denied_again = next(item for item in continued[-1]['conversation']['messages'][-1]['tools']
-                if item['id'] == 'deepseek:resume-1')
-            assert denied_again['status'] == 'complete' and not denied_again['resultTruncated']
-            assert json.loads(denied_again['result'])[0]['content']['text'].splitlines() == ['NATIVE_OUTSIDE_DENIED']
+            assert_denied_write(continued[-1]['conversation']['messages'][-1]['tools'], 'resume-1', 'resume-0')
             assert 'UNAPPROVED_SKILL_MARKER' not in json.dumps(calls)
     finally:
         server.shutdown();server.server_close();thread.join(timeout=5)

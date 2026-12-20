@@ -39,6 +39,10 @@ CONTRACT_MESSAGES = {
         '分镜节点超过单次批量操作上限，请按场次拆分。',
         'Too many nodes for one batch. Split the storyboard by scene.',
     ),
+    'stage_model_too_large': (
+        '舞台模型文件不能超过 104,857,600 字节。',
+        'Stage model files must not exceed 100 MiB.',
+    ),
     'csv_encoding': (
         '文件编码不受支持。请另存为 UTF-8 编码的逗号分隔文件后重试。',
         'Cannot decode this CSV. Save it as UTF-8 and try again.',

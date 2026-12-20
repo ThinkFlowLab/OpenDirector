@@ -3749,38 +3749,6 @@
       "CanvasPublishMedia": {
         "additionalProperties": false,
         "properties": {
-          "itemId": {
-            "description": "Canvas item ID.",
-            "format": "uuid",
-            "title": "Itemid",
-            "type": "string"
-          },
-          "source": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/AssetRef"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Input source or recorded provenance."
-          },
-          "sourceEditorId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Source editable document ID.",
-            "title": "Sourceeditorid"
-          },
           "document": {
             "description": "Editable document owned by this operation.",
             "discriminator": {
@@ -3832,6 +3800,38 @@
             ],
             "title": "Document"
           },
+          "itemId": {
+            "description": "Canvas item ID.",
+            "format": "uuid",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AssetRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Input source or recorded provenance."
+          },
+          "sourceEditorId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Source editable document ID.",
+            "title": "Sourceeditorid"
+          },
           "outputs": {
             "description": "Ordered published media outputs.",
             "items": {
@@ -3844,8 +3844,8 @@
           }
         },
         "required": [
-          "itemId",
           "document",
+          "itemId",
           "outputs"
         ],
         "title": "CanvasPublishMedia",
@@ -6620,6 +6620,20 @@
               "$ref": "#/$defs/StageObject"
             },
             "title": "Objects",
+            "type": "array"
+          },
+          "environment": {
+            "$ref": "#/$defs/StageEnvironment",
+            "description": "Authoritative environment reference and ground configuration. 权威环境引用和地面配置。"
+          },
+          "lights": {
+            "description": "The three retained stage lights. 舞台保留的三盏灯光。",
+            "items": {
+              "$ref": "#/$defs/StageLight"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "title": "Lights",
             "type": "array"
           }
         },
@@ -11617,6 +11631,35 @@
             "description": "Audio channel count.",
             "title": "Channels"
           },
+          "selfContained": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether a model container embeds all its buffers and images.",
+            "title": "Selfcontained"
+          },
+          "animationNames": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Animation clip names declared by a parsed model container, in document order.",
+            "title": "Animationnames"
+          },
           "videoCodec": {
             "anyOf": [
               {
@@ -15145,6 +15188,12 @@
         "title": "Point",
         "type": "object"
       },
+      "PresenceAwareContract": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "PresenceAwareContract",
+        "type": "object"
+      },
       "Project": {
         "additionalProperties": false,
         "properties": {
@@ -17785,6 +17834,104 @@
         "title": "StageCamera",
         "type": "object"
       },
+      "StageEnvironment": {
+        "additionalProperties": false,
+        "description": "The named environment used by the retained Director scene.",
+        "properties": {
+          "preset": {
+            "default": "studio",
+            "description": "Environment preset reference. 环境预设引用。",
+            "enum": [
+              "studio",
+              "warm-sunset",
+              "moonlit"
+            ],
+            "title": "Preset",
+            "type": "string"
+          },
+          "groundColor": {
+            "default": "#181818",
+            "description": "Ground plane color. 地面颜色。",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Groundcolor",
+            "type": "string"
+          },
+          "groundVisible": {
+            "default": true,
+            "description": "Whether the ground plane is visible. 是否显示地面。",
+            "title": "Groundvisible",
+            "type": "boolean"
+          },
+          "exposure": {
+            "default": 1.0,
+            "description": "Scene exposure from zero to four. 场景曝光范围为 0 到 4。",
+            "maximum": 4,
+            "minimum": 0,
+            "title": "Exposure",
+            "type": "number"
+          },
+          "backgroundAsset": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AssetRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional registered image asset used as the stage background. 可选的已登记图片背景素材。"
+          }
+        },
+        "title": "StageEnvironment",
+        "type": "object"
+      },
+      "StageLight": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable light role. 稳定灯光角色。",
+            "enum": [
+              "hemisphere",
+              "key",
+              "fill"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "color": {
+            "description": "Light color in #RRGGBB format. 灯光颜色。",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Color",
+            "type": "string"
+          },
+          "intensity": {
+            "description": "Light intensity from zero to ten. 灯光强度范围为 0 到 10。",
+            "maximum": 10,
+            "minimum": 0,
+            "title": "Intensity",
+            "type": "number"
+          },
+          "position": {
+            "$ref": "#/$defs/Vector3",
+            "description": "Light position in stage coordinates. 灯光在舞台坐标中的位置。"
+          },
+          "castShadow": {
+            "default": false,
+            "description": "Whether the light casts shadows. 是否投射阴影。",
+            "title": "Castshadow",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "color",
+          "intensity",
+          "position"
+        ],
+        "title": "StageLight",
+        "type": "object"
+      },
       "StageMotion": {
         "additionalProperties": false,
         "properties": {
@@ -17849,7 +17996,8 @@
             "enum": [
               "person",
               "box",
-              "sphere"
+              "sphere",
+              "gltf"
             ],
             "title": "Kind",
             "type": "string"
@@ -17865,6 +18013,26 @@
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
+          },
+          "visible": {
+            "default": true,
+            "description": "Whether this object is displayed.",
+            "title": "Visible",
+            "type": "boolean"
+          },
+          "locked": {
+            "default": false,
+            "description": "Whether edits to this object are blocked.",
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "opacity": {
+            "default": 1,
+            "description": "Layer opacity from zero to one.",
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Opacity",
+            "type": "number"
           },
           "keyframes": {
             "default": [],
@@ -17883,6 +18051,79 @@
             },
             "title": "Motionclips",
             "type": "array"
+          },
+          "asset": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AssetRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Registered GLB or self-contained GLTF asset for an imported stage object."
+          },
+          "thumbnailAsset": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AssetRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Registered image asset used by the stage object card thumbnail."
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "character",
+                  "scene"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Imported stage object role.",
+            "title": "Role"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "glb",
+                  "gltf"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Imported stage asset container format.",
+            "title": "Format"
+          },
+          "animationNames": {
+            "default": [],
+            "description": "Animation clip names discovered in the imported asset.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Animationnames",
+            "type": "array"
+          },
+          "hasAnimation": {
+            "default": false,
+            "description": "Whether the imported asset contains animation clips.",
+            "title": "Hasanimation",
+            "type": "boolean"
           }
         },
         "required": [
@@ -27201,38 +27442,6 @@
       "CanvasPublishMedia": {
         "additionalProperties": false,
         "properties": {
-          "itemId": {
-            "description": "Canvas item ID.",
-            "format": "uuid",
-            "title": "Itemid",
-            "type": "string"
-          },
-          "source": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/AssetRef"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Input source or recorded provenance."
-          },
-          "sourceEditorId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Source editable document ID.",
-            "title": "Sourceeditorid"
-          },
           "document": {
             "description": "Editable document owned by this operation.",
             "discriminator": {
@@ -27284,6 +27493,38 @@
             ],
             "title": "Document"
           },
+          "itemId": {
+            "description": "Canvas item ID.",
+            "format": "uuid",
+            "title": "Itemid",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AssetRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Input source or recorded provenance."
+          },
+          "sourceEditorId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Source editable document ID.",
+            "title": "Sourceeditorid"
+          },
           "outputs": {
             "description": "Ordered published media outputs.",
             "items": {
@@ -27296,10 +27537,10 @@
           }
         },
         "required": [
+          "document",
           "itemId",
           "source",
           "sourceEditorId",
-          "document",
           "outputs"
         ],
         "title": "CanvasPublishMedia",
@@ -30158,6 +30399,20 @@
             },
             "title": "Objects",
             "type": "array"
+          },
+          "environment": {
+            "$ref": "#/$defs/StageEnvironment",
+            "description": "Authoritative environment reference and ground configuration. 权威环境引用和地面配置。"
+          },
+          "lights": {
+            "description": "The three retained stage lights. 舞台保留的三盏灯光。",
+            "items": {
+              "$ref": "#/$defs/StageLight"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "title": "Lights",
+            "type": "array"
           }
         },
         "required": [
@@ -30169,7 +30424,9 @@
           "activeCameraId",
           "cameraSource",
           "shots",
-          "objects"
+          "objects",
+          "environment",
+          "lights"
         ],
         "title": "DirectorData",
         "type": "object"
@@ -35356,6 +35613,35 @@
             "description": "Audio channel count.",
             "title": "Channels"
           },
+          "selfContained": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether a model container embeds all its buffers and images.",
+            "title": "Selfcontained"
+          },
+          "animationNames": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Animation clip names declared by a parsed model container, in document order.",
+            "title": "Animationnames"
+          },
           "videoCodec": {
             "anyOf": [
               {
@@ -38983,6 +39269,13 @@
         "title": "Point",
         "type": "object"
       },
+      "PresenceAwareContract": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "title": "PresenceAwareContract",
+        "type": "object"
+      },
       "Project": {
         "additionalProperties": false,
         "properties": {
@@ -41699,6 +41992,112 @@
         "title": "StageCamera",
         "type": "object"
       },
+      "StageEnvironment": {
+        "additionalProperties": false,
+        "description": "The named environment used by the retained Director scene.",
+        "properties": {
+          "preset": {
+            "default": "studio",
+            "description": "Environment preset reference. 环境预设引用。",
+            "enum": [
+              "studio",
+              "warm-sunset",
+              "moonlit"
+            ],
+            "title": "Preset",
+            "type": "string"
+          },
+          "groundColor": {
+            "default": "#181818",
+            "description": "Ground plane color. 地面颜色。",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Groundcolor",
+            "type": "string"
+          },
+          "groundVisible": {
+            "default": true,
+            "description": "Whether the ground plane is visible. 是否显示地面。",
+            "title": "Groundvisible",
+            "type": "boolean"
+          },
+          "exposure": {
+            "default": 1.0,
+            "description": "Scene exposure from zero to four. 场景曝光范围为 0 到 4。",
+            "maximum": 4,
+            "minimum": 0,
+            "title": "Exposure",
+            "type": "number"
+          },
+          "backgroundAsset": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AssetRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional registered image asset used as the stage background. 可选的已登记图片背景素材。"
+          }
+        },
+        "required": [
+          "preset",
+          "groundColor",
+          "groundVisible",
+          "exposure",
+          "backgroundAsset"
+        ],
+        "title": "StageEnvironment",
+        "type": "object"
+      },
+      "StageLight": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable light role. 稳定灯光角色。",
+            "enum": [
+              "hemisphere",
+              "key",
+              "fill"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "color": {
+            "description": "Light color in #RRGGBB format. 灯光颜色。",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "title": "Color",
+            "type": "string"
+          },
+          "intensity": {
+            "description": "Light intensity from zero to ten. 灯光强度范围为 0 到 10。",
+            "maximum": 10,
+            "minimum": 0,
+            "title": "Intensity",
+            "type": "number"
+          },
+          "position": {
+            "$ref": "#/$defs/Vector3",
+            "description": "Light position in stage coordinates. 灯光在舞台坐标中的位置。"
+          },
+          "castShadow": {
+            "default": false,
+            "description": "Whether the light casts shadows. 是否投射阴影。",
+            "title": "Castshadow",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "color",
+          "intensity",
+          "position",
+          "castShadow"
+        ],
+        "title": "StageLight",
+        "type": "object"
+      },
       "StageMotion": {
         "additionalProperties": false,
         "properties": {
@@ -41763,7 +42162,8 @@
             "enum": [
               "person",
               "box",
-              "sphere"
+              "sphere",
+              "gltf"
             ],
             "title": "Kind",
             "type": "string"
@@ -41779,6 +42179,26 @@
             "pattern": "^#[0-9a-fA-F]{6}$",
             "title": "Color",
             "type": "string"
+          },
+          "visible": {
+            "default": true,
+            "description": "Whether this object is displayed.",
+            "title": "Visible",
+            "type": "boolean"
+          },
+          "locked": {
+            "default": false,
+            "description": "Whether edits to this object are blocked.",
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "opacity": {
+            "default": 1,
+            "description": "Layer opacity from zero to one.",
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Opacity",
+            "type": "number"
           },
           "keyframes": {
             "default": [],
@@ -41797,6 +42217,79 @@
             },
             "title": "Motionclips",
             "type": "array"
+          },
+          "asset": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AssetRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Registered GLB or self-contained GLTF asset for an imported stage object."
+          },
+          "thumbnailAsset": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AssetRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Registered image asset used by the stage object card thumbnail."
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "character",
+                  "scene"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Imported stage object role.",
+            "title": "Role"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "glb",
+                  "gltf"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Imported stage asset container format.",
+            "title": "Format"
+          },
+          "animationNames": {
+            "default": [],
+            "description": "Animation clip names discovered in the imported asset.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Animationnames",
+            "type": "array"
+          },
+          "hasAnimation": {
+            "default": false,
+            "description": "Whether the imported asset contains animation clips.",
+            "title": "Hasanimation",
+            "type": "boolean"
           }
         },
         "required": [
@@ -41807,8 +42300,17 @@
           "kind",
           "name",
           "color",
+          "visible",
+          "locked",
+          "opacity",
           "keyframes",
-          "motionClips"
+          "motionClips",
+          "asset",
+          "thumbnailAsset",
+          "role",
+          "format",
+          "animationNames",
+          "hasAnimation"
         ],
         "title": "StageObject",
         "type": "object"

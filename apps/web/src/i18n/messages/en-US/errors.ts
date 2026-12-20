@@ -1088,4 +1088,7 @@ export const errors = {
   "errors.capability.label.videoTask": "Video task mode",
   "errors.capability.label.aspectRatio": "Aspect ratio",
   "errors.rules.happywanSource": "Video editing and extension require one source video.",
+  "errors.backend.directorAssetMissing":
+    "The director stage contains an imported asset without a registered project asset.",
+  "errors.backend.directorStageTitle": "Director stage",
 } as const;
