@@ -4,6 +4,7 @@ import { detectLocale, LOCALE_KEY, isLocale } from "../../../apps/web/src/i18n/l
 import { translate } from "../../../apps/web/src/i18n/messages.ts";
 import { zhCN } from "../../../apps/web/src/i18n/messages/zh-CN/index.ts";
 import { enUS } from "../../../apps/web/src/i18n/messages/en-US/index.ts";
+import { arEG } from "../../../apps/web/src/i18n/messages/ar-EG/index.ts";
 
 // Locale
 function withBrowser(languages: string[], saved?: string) {
@@ -67,6 +68,32 @@ test("Locale — withBrowser / detectLocale", () => {
       restore();
     }
   }
+  {
+    let restore = withBrowser(["ar"]);
+    try {
+      assert.equal(detectLocale(), "ar-EG");
+    } finally {
+      restore();
+    }
+    restore = withBrowser(["ar-EG"]);
+    try {
+      assert.equal(detectLocale(), "ar-EG");
+    } finally {
+      restore();
+    }
+    restore = withBrowser(["ar-EG", "en-US"]);
+    try {
+      assert.equal(detectLocale(), "ar-EG");
+    } finally {
+      restore();
+    }
+    restore = withBrowser(["arn-CL"]);
+    try {
+      assert.equal(detectLocale(), "en-US");
+    } finally {
+      restore();
+    }
+  }
   // an invalid saved value falls back to browser detection
   {
     const restore = withBrowser(["zh-Hant"], "fr-FR");
@@ -79,15 +106,15 @@ test("Locale — withBrowser / detectLocale", () => {
 });
 
 // I18n
-test("I18n — both catalogs expose exactly the same keys", () => {
-  // both catalogs expose exactly the same keys
+test("I18n — all catalogs expose exactly the same keys", () => {
   {
     assert.deepEqual(Object.keys(enUS).sort(), Object.keys(zhCN).sort());
+    assert.deepEqual(Object.keys(arEG).sort(), Object.keys(zhCN).sort());
   }
-  // translates stable keys in both locales
   {
     assert.equal(translate("zh-CN", "timeline.track.video"), "画面轨");
     assert.equal(translate("en-US", "timeline.track.video"), "Video track");
+    assert.equal(translate("ar-EG", "timeline.track.video"), "مسار الفيديو");
   }
   // interpolates named parameters
   {
@@ -115,6 +142,7 @@ test("I18n — both catalogs expose exactly the same keys", () => {
   {
     assert.equal(isLocale("zh-CN"), true);
     assert.equal(isLocale("en-US"), true);
+    assert.equal(isLocale("ar-EG"), true);
     assert.equal(isLocale("en"), false);
     assert.equal(isLocale(null), false);
   }

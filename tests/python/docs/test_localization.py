@@ -485,6 +485,63 @@ def test_arabic_error_catalog_covers_every_english_code():
     assert missing == [], f"codes without Arabic text: {missing}"
 
 
+def test_new_decision_and_busy_codes_are_arabic_and_decision_records_follow_language():
+    from opendirector_api.localization import (
+        ARABIC_BY_CODE,
+        DECISION_ERRORS,
+        ENGLISH_BY_CODE,
+        localized_decision_record,
+    )
+    expected = {
+        'plan_execution_already_claimed': 'قُبل تنفيذ الخطة بالفعل. تحقق من مقطع التنفيذ الأصلي.',
+        'plan_execution_start_failed': 'تعذّر على المساعد بدء تنفيذ الخطة. حاول مجددًا بتأكيد الخطة من جديد.',
+        'task_model_unavailable': 'تعذّر تحديد إعداد نموذج الوكيل الأصلي.',
+        'project_assistant_busy': 'يوجد رد آخر قيد التشغيل في هذا المشروع. انتظر حتى ينتهي ثم تابع.',
+    }
+    for code, arabic in expected.items():
+        assert ARABIC_BY_CODE[code] == arabic
+    for code in DECISION_ERRORS:
+        record = {'errorCode': code, 'error': '原始错误'}
+        assert localized_decision_record(record, 'ar-EG')['error'] == ARABIC_BY_CODE[code]
+        assert localized_decision_record(record, 'en-US')['error'] == ENGLISH_BY_CODE[code]
+        assert localized_decision_record(record, 'zh-CN')['error'] == DECISION_ERRORS[code]
+    unknown = {'errorCode': 'not_a_decision_code', 'error': '原始错误'}
+    assert localized_decision_record(unknown, 'ar-EG') == unknown
+
+
+def test_seedance_error_codes_are_arabic():
+    from opendirector_api.localization import ARABIC_BY_CODE, ENGLISH_BY_CODE
+    expected = {
+        'seedance_frames': 'استخدم وضع الإطارات بإطار أول واحد وإطار أخير اختياري.',
+        'seedance_count': 'تسمح المراجع المحلية ومراجع Ark معاً بما يصل إلى 30 صورة و10 فيديوهات و10 مقاطع صوتية.',
+        'seedance_model': 'تتطلب هذه الخيارات Seedance 2.6 من Volcano Ark.',
+        'seedance_ratio': 'اختر نسبة أبعاد يدعمها Seedance 2.6.',
+        'seedance_reference': 'بدّل إلى وضع المراجع وأضف وسائط مرجعية.',
+        'seedance_video': 'التحرير يحتاج إلى فيديو من 4 إلى 30 ثانية. التمديد يحتاج إلى فيديو من 2 إلى 30 ثانية.',
+        'seedance_dimensions': 'تحقق من أبعاد المراجع وعدد البكسلات ومعدل الإطارات مقابل حدود Seedance 2.6.',
+    }
+    for code, arabic in expected.items():
+        assert code in ENGLISH_BY_CODE
+        assert ARABIC_BY_CODE[code] == arabic
+
+
+def test_skill_error_codes_are_arabic():
+    from opendirector_api.localization import ARABIC_BY_CODE
+    from opendirector.agent.skill_resources import SKILL_ARABIC, SKILL_ENGLISH
+    expected = {
+        'skill_server_outdated': 'حدّث خادم OpenDirector لقراءة محتوى المهارة.',
+        'skill_not_found': 'لا توجد مهارة بهذا الاسم.',
+        'skill_ambiguous': 'توجد مهارات متعددة بهذا الاسم. حلّ التعارض قبل المتابعة.',
+        'skill_resource_unavailable': 'مورد المهارة المطلوب غير متاح أو ليس نصاً بترميز UTF-8.',
+        'skill_resource_too_large': 'تتجاوز المهارة حد حجم الموارد أو عدد الملفات.',
+        'skill_script_forbidden': 'يمكن تشغيل مساعدات Python المدمجة المثبتة تحت scripts/ فقط.',
+        'skill_version_mismatch': 'المهارة المحددة لا تطابق الإصدار المدمج المثبت.',
+    }
+    assert set(SKILL_ARABIC) == set(SKILL_ENGLISH) == set(expected)
+    for code, arabic in expected.items():
+        assert ARABIC_BY_CODE[code] == arabic
+
+
 def test_context_budget_message_is_arabic():
     from opendirector_api.localization import ARABIC_BY_CODE
     message = ARABIC_BY_CODE['context_budget_exceeded']

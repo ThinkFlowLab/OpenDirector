@@ -3,6 +3,7 @@ import { projectLinks } from '../projects.js'
 import { randomUUID } from 'node:crypto'
 import { readFile, mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import vm from 'node:vm'
 import { join } from 'node:path'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -679,6 +680,77 @@ test('Windows requires registered running ownership for the restart action', asy
     false,
   )
   assert.equal(await canUpgradeWindows(undefined, async () => assert.fail()), false)
+})
+
+test('registers Arabic strings with the same keys as Chinese and English', async () => {
+  const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+  let registration
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load: (module) => {
+          registration = module
+        },
+      },
+    },
+  }
+  vm.runInNewContext(source, sandbox)
+  const client = registration.factory((name) => {
+    assert.equal(name, 'react')
+    return { createElement: () => ({}) }
+  })
+  let locales
+  client.apply({
+    effect: (register) => register(),
+    slots: {
+      inject: (name, register) => register(),
+      register: () => {},
+    },
+    locale: {
+      register: (namespace, values) => {
+        assert.equal(namespace, 'dsh-opendirector')
+        locales = values
+      },
+      bind: () => (key) => key,
+    },
+  })
+  assert.deepEqual(Object.keys(locales.ar).sort(), Object.keys(locales.en).sort())
+  assert.deepEqual(Object.keys(locales.ar).sort(), Object.keys(locales.zh).sort())
+  assert.equal(locales.ar.lang, 'ar-EG')
+  assert.match(locales.ar.recent, /[؀-ۿ]/)
+  assert.match(locales.ar.connect, /[؀-ۿ]/)
+  assert.equal(locales.ar.searchProjects, 'بحث في المشاريع')
+  assert.equal(locales.ar.results, 'نتائج البحث')
+  assert.equal(locales.ar.noResults, 'لا توجد مشاريع مطابقة')
+  assert.equal(locales.ar.clearSearch, 'مسح البحث')
+  assert.equal(locales.ar.missingUv, 'تعذّر تشغيل uv. ثبّت uv وأعد تشغيل DSH ثم حاول مرة أخرى.')
+  assert.equal(locales.ar.missingFfmpeg, 'تعذّر تشغيل ffmpeg. أضف FFmpeg إلى PATH وأعد تشغيل DSH.')
+  assert.equal(locales.ar.missingFfprobe, 'تعذّر تشغيل ffprobe. أضف ffprobe إلى PATH وأعد تشغيل DSH.')
+  assert.equal(locales.ar.creatingRuntime, 'جارٍ إنشاء بيئة Python 3.12…')
+  assert.equal(locales.ar.checkingRuntime, 'جارٍ فحص الخدمة المحلية…')
+  assert.equal(
+    locales.ar.runtimeFailed,
+    'تعذّر إنشاء بيئة Python 3.12. تحقق من اتصال تنزيل Python وأذونات الكتابة في الدليل.',
+  )
+  assert.equal(
+    locales.ar.downloadFailed,
+    'فشل تثبيت OpenDirector من PyPI. تحقق من الشبكة وإعدادات الوكيل ومساحة القرص ثم حاول مرة أخرى.',
+  )
+  assert.equal(locales.ar.runtimeInvalid, 'فشل أمر OpenDirector بعد التثبيت. أعد تثبيت الخدمة المحلية.')
+  assert.equal(
+    locales.ar.serviceExited,
+    'خرجت الخدمة المحلية أثناء بدء التشغيل. تحقق من أذونات مساحة العمل وتوفر المنفذ ثم حاول مرة أخرى.',
+  )
+  assert.equal(
+    locales.ar.startTimeout,
+    'الخدمة المحلية ليست جاهزة بعد. حدّث بعد لحظة للتحقق من حالتها.',
+  )
+  assert.match(source, /\.odc \.odc-power\{direction:ltr;/)
+  const metadata = JSON.parse(
+    await readFile(new URL('../locale/ar.json', import.meta.url), 'utf8'),
+  )
+  assert.equal(metadata.meta.title, 'OpenDirector')
+  assert.match(metadata.meta.description, /[؀-ۿ]/)
 })
 
 test('unhealthy local services remain stoppable only with verified ownership', async () => {

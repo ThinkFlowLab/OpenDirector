@@ -9,6 +9,7 @@ import re
 from fastapi import Request
 from opendirector.domain.providers.capability_messages import arabic_capability_message
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ARABIC
+from opendirector.agent.skill_resources import SKILL_ARABIC
 
 
 from opendirector.domain.timeline_errors import timeline_error_message
@@ -529,6 +530,7 @@ ARABIC_BY_CODE = {
     'video_compression_preset': 'اختر إعداداً مسبقاً صالحاً للضغط.',
     'video_compression_source': 'حدد فيديو واحداً للضغط.',
     **ASSET_DOWNLOAD_ARABIC,
+    **SKILL_ARABIC,
     'keyframe_unsupported': 'لا يدعم هذا النموذج أو الوضع الإطارات المفتاحية. امسح أوقات الإطارات المفتاحية أو اختر نموذجاً آخر.',
     'keyframe_mode': 'تعمل الإطارات المفتاحية في وضع المرجع الشامل فقط، وليس مع الإطارين الأول والأخير أو الاستمرارية أو التحكم في البنية.',
     'keyframe_kind': 'يجب أن يكون الإطار المفتاحي صورة.',
@@ -637,6 +639,13 @@ ARABIC_BY_CODE = {
     'kling_output': 'اختر دقة إخراج ومدة بعدد صحيح من الثواني يدعمهما نموذج Kling المحدد.',
     'happywan_connection': 'أدخل عنوان أساس Model Studio صالحًا واستخدم مفتاح API من مساحة العمل نفسها.',
     'happywan_model': 'اختر HappyWan Standard أو HappyWan Prime.',
+    'seedance_frames': 'استخدم وضع الإطارات بإطار أول واحد وإطار أخير اختياري.',
+    'seedance_count': 'تسمح المراجع المحلية ومراجع Ark معاً بما يصل إلى 30 صورة و10 فيديوهات و10 مقاطع صوتية.',
+    'seedance_model': 'تتطلب هذه الخيارات Seedance 2.6 من Volcano Ark.',
+    'seedance_ratio': 'اختر نسبة أبعاد يدعمها Seedance 2.6.',
+    'seedance_reference': 'بدّل إلى وضع المراجع وأضف وسائط مرجعية.',
+    'seedance_video': 'التحرير يحتاج إلى فيديو من 4 إلى 30 ثانية. التمديد يحتاج إلى فيديو من 2 إلى 30 ثانية.',
+    'seedance_dimensions': 'تحقق من أبعاد المراجع وعدد البكسلات ومعدل الإطارات مقابل حدود Seedance 2.6.',
     'happywan_options': 'المدة أو نسبة العرض إلى الارتفاع أو خيارات الإخراج المحددة غير متاحة لهذا النموذج والوضع.',
     'happywan_source': 'يتطلب تحرير الفيديو وتمديده فيديو مصدر واحداً.',
     'happywan_duration': 'يجب أن يكون كل مقطع فيديو أو صوت مرجعي في HappyWan من 2–45 ثانية. يقتصر كل نوع وسائط على 45 ثانية إجمالاً.',
@@ -776,6 +785,8 @@ ARABIC_BY_CODE = {
     'plan_step_kind_mismatch': 'يمكن لخطوات الفحص فقط تسجيل نتيجة فحص.',
     'continuation_status_unknown': 'تحقق من حالة العملية السابقة قبل تشغيل خطة معدّلة.',
     'continuation_resume_failed': 'تعذّر على المساعد بدء الاستئناف. حاول مجددًا باستخدام الإجابة المحفوظة.',
+    'plan_execution_already_claimed': 'قُبل تنفيذ الخطة بالفعل. تحقق من مقطع التنفيذ الأصلي.',
+    'plan_execution_start_failed': 'تعذّر على المساعد بدء تنفيذ الخطة. حاول مجددًا بتأكيد الخطة من جديد.',
     'continuation_plan_missing': 'لم يحفظ المساعد خطة محدّثة. حاول مجددًا باستخدام الإجابة المحفوظة.',
     'preview_expired': 'انتهت صلاحية المعاينة. ولّدها مجددًا.',
     'reference_invalid': 'لم يعد مرجع ما صالحًا. حدّده مجددًا وأعد المحاولة.',
@@ -796,6 +807,8 @@ ARABIC_BY_CODE = {
     'local_only': 'يمكن لهذا الحاسوب فقط الوصول إلى خدمة المشروع.',
     'cross_origin': 'الوصول إلى الملفات من موقع آخر غير مسموح به.',
     'invalid_local_request': 'هذا ليس طلب تطبيق محلي صالحًا.',
+    'task_model_unavailable': 'تعذّر تحديد إعداد نموذج الوكيل الأصلي.',
+    'project_assistant_busy': 'يوجد رد آخر قيد التشغيل في هذا المشروع. انتظر حتى ينتهي ثم تابع.',
     'ark_video_reference_asset_required': 'يتطلب Seedance معرّف أصل Ark مسجلًا لفيديو المرجع. هيّئ أصل Ark لهذا المقطع أولًا.',
     'fasth3_duration': 'اختر مدة من 4 إلى 30 ثانية يدعمها نموذج FastH3.',
     'h3_duration': 'اختر مدة فيديو H3 من 4 إلى 15 ثانية.',
@@ -1147,7 +1160,13 @@ def localized_decision_record(record: dict, language: str | None) -> dict:
     code = record.get("errorCode")
     if code not in DECISION_ERRORS:
         return record
-    return {**record, "error": ENGLISH_BY_CODE[code] if wants_english_language(language) else DECISION_ERRORS[code]}
+    if wants_arabic_language(language):
+        error = ARABIC_BY_CODE[code]
+    elif wants_english_language(language):
+        error = ENGLISH_BY_CODE[code]
+    else:
+        error = DECISION_ERRORS[code]
+    return {**record, "error": error}
 
 
 def localized_receipt(request: Request, receipt: CommandReceipt) -> CommandReceipt:

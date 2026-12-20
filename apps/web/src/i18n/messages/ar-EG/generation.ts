@@ -1,4 +1,23 @@
 export const generation = {
+  "generation.seedance.videoRequired": "التحرير يحتاج إلى فيديو من 4 إلى 30 ثانية. التمديد يحتاج إلى فيديو من 2 إلى 30 ثانية.",
+  "generation.seedance.referenceRequired": "أضف وسائط مرجعية أو اختر «تلقائي».",
+  "generation.seedance.priority": "أولوية قائمة الانتظار",
+  "generation.seedance.library": "أصول مكتبة Ark",
+  "generation.seedance.first_frame": "الإطار الأول",
+  "generation.seedance.last_frame": "الإطار الأخير",
+  "generation.seedance.reference_image": "صورة",
+  "generation.seedance.reference_audio": "صوت",
+  "generation.seedance.reference_video": "فيديو",
+  "generation.seedance.add": "إضافة",
+  "generation.seedance.remove": "إزالة",
+  "generation.seedance.invalid": "أدخل معرّف asset:// من مكتبة Ark.",
+  "generation.seedance.task": "المهمة المرجعية",
+  "generation.seedance.auto": "تلقائي",
+  "generation.seedance.reference": "التوليد من المراجع",
+  "generation.seedance.edit": "تحرير الفيديو",
+  "generation.seedance.extend": "تمديد الفيديو",
+  "generation.seedance.webSearch": "السماح بالبحث على الويب",
+  "generation.seedance.expires": "انتهاء المهمة (بالثواني)",
   "generation.magiLinks.imageLimit":
     "استخدم 10 صور مرجعية كحد أقصى، بحساب الصور المحلية والروابط معًا.",
   "generation.duration.fractionalHint":
