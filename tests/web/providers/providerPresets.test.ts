@@ -593,7 +593,7 @@ test("ImagineArt offers image and video models through one connection", () => {
       maxVideos: 0, maxAudios: 0, videoModes: [] } });
   const image = saved("image", "imagineart-2.0");
   const video = saved("video", "seedance-2.5");
-  const draft = { ...video, apiKey: "" };
+  const draft = { ...video, apiKey: "", protocol: "imagineart" as const, authMode: "bearer" as const };
   assert.deepEqual(
     matchingConnections([image], "video", draft).map((item) => item.id),
     ["saved-image"]);
@@ -601,7 +601,7 @@ test("ImagineArt offers image and video models through one connection", () => {
     matchingConnections([image, video], "video", draft).map((item) => item.id),
     ["saved-video"]);
   assert.deepEqual(
-    matchingConnections([video], "image", { ...image, apiKey: "" })
+    matchingConnections([video], "image", { ...image, apiKey: "", protocol: "imagineart", authMode: "bearer" })
       .map((item) => item.id),
     ["saved-video"]);
   const custom = PROVIDER_PRESETS.find((item) => item.id === "custom")!;
@@ -610,7 +610,7 @@ test("ImagineArt offers image and video models through one connection", () => {
     inputRules: { profile: "", allowedKinds: [], maxImages: 0,
       maxVideos: 0, maxAudios: 0, videoModes: [] } };
   assert.deepEqual(
-    matchingConnections([agent], "image", { ...agent, kind: "image", apiKey: "" }),
+    matchingConnections([agent], "image", { ...agent, kind: "image", apiKey: "", protocol: "openai", authMode: "bearer" }),
     []);
 });
 
