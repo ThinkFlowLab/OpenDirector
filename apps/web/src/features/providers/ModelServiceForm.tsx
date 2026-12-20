@@ -76,7 +76,7 @@ export function ModelServiceForm({
   catalog: BackendModels;
   capability?: FirstRunCapability;
   onClose: () => void;
-  onSaved?: (models: ModelConfig[]) => void;
+  onSaved?: (models: ModelConfig[], primary?: ModelConfig) => void;
   cancelButtonRef?: Ref<HTMLButtonElement>;
   onLockChange?: (capability: FirstRunCapability, locked: boolean) => void;
   multiModal?: boolean;
@@ -114,6 +114,7 @@ export function ModelServiceForm({
     inputModalities:
       kind === "agent" ? (existing ? existing.inputModalities ?? ["text"] : ["text", "image"]) : undefined,
   }, connection);
+  const [primaryModelId, setPrimaryModelId] = useState("");
   const [selectedModels, setSelectedModels] = useState<string[]>(() =>
     existing
       ? catalog.models
@@ -172,6 +173,10 @@ export function ModelServiceForm({
     };
   }, [connectionId]);
   const continuesSetup = capability === "text_response" && Boolean(onSaved);
+  const choosePrimary = continuesSetup && kind === "agent";
+  const currentPrimary = selectedModels.includes(primaryModelId)
+    ? primaryModelId
+    : selectedModels[0] ?? "";
   const selectedTestFailed = continuesSetup && selectedModels.some((id) => results[id]?.status === "failed");
   const segmentation = value.protocol === "vllm_omni_segmentation";
   const depth = value.protocol === "vllm_omni_depth";
@@ -211,17 +216,19 @@ export function ModelServiceForm({
       if (!current) return current;
       const hasAttempt =
         current.receipts.length > 0 || Object.keys(current.pending).length > 0;
+      const draft = hasAttempt && current.draft
+        ? {
+            url: current.draft.url,
+            apiKey: current.draft.apiKey,
+            authMode: current.draft.authMode,
+            connectionType: current.draft.connectionType,
+          }
+        : undefined;
       return {
         receipts: current.receipts,
         pending: current.pending,
-        draft: hasAttempt && current.draft
-          ? {
-              url: current.draft.url,
-              apiKey: current.draft.apiKey,
-              authMode: current.draft.authMode,
-              connectionType: current.draft.connectionType,
-            }
-          : undefined,
+        draft,
+        kinds: draft ? current.kinds : undefined,
       };
     });
   const update = (patch: ConnectionPatch) => {
@@ -324,7 +331,10 @@ export function ModelServiceForm({
         storageNeeded && storageEntered ? storage : null,
         appendOnly,
       );
-      if (onSaved) onSaved(saved);
+      const primary = choosePrimary
+        ? saved.find((model) => model.modelId === currentPrimary) ?? saved[0]
+        : undefined;
+      if (onSaved) onSaved(saved, primary);
       else onClose();
     } catch (failure) {
       setError(errorMessage(failure));
@@ -682,6 +692,8 @@ export function ModelServiceForm({
           }}
           onTest={kind === "agent" ? (id) => void test(id) : undefined}
           results={results}
+          primary={choosePrimary ? currentPrimary : undefined}
+          onPrimaryChange={choosePrimary ? setPrimaryModelId : undefined}
           compact
           renderRowTest={(id) => (
             <ModelRowDetails
@@ -737,9 +749,12 @@ export function ModelServiceForm({
             (selectedModels.length > 200
               ? t("models.service.tooManyModels")
               : selectedModels.length
-                ? t("models.service.willEnable", {
-                    count: selectedModels.length,
-                  })
+                ? t(
+                    choosePrimary
+                      ? "models.service.willEnableCurrent"
+                      : "models.service.willEnable",
+                    { count: selectedModels.length, model: currentPrimary },
+                  )
                 : t("models.service.selectAtLeastOne"))}
         </div>
         {!existing && multiModal && !connection && (

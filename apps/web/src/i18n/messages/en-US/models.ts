@@ -281,6 +281,10 @@ export const models = {
     one: "Will enable {count} model",
     other: "Will enable {count} models",
   },
+  "models.service.willEnableCurrent": {
+    one: "Will enable {count} model; continue with {model}",
+    other: "Will enable {count} models; continue with {model}",
+  },
   "models.service.selectAtLeastOne": "Select at least one model",
   "models.service.saving": "Saving…",
   "models.service.cancel": "Cancel",
