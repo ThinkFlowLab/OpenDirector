@@ -58,14 +58,32 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: requirements.txt
-      - name: Install media tools
+      - id: install-media
+        name: Install media tools
+        timeout-minutes: 8
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes ffmpeg
-      - name: Install locked dependencies
+          mkdir -p "$RUNNER_TEMP/flake-triage"
+          set +e
+          timeout --signal=TERM --kill-after=20s 450s bash -c 'sudo apt-get update && sudo apt-get install --yes ffmpeg'
+          status=$?
+          set -e
+          printf '%s\n' "$status" > "$RUNNER_TEMP/flake-triage/setup-exit"
+          if [ "$status" -ne 0 ]; then
+            date +%s.%N > "$RUNNER_TEMP/flake-triage/setup-end"
+            exit "$status"
+          fi
+      - id: install-dependencies
+        name: Install locked dependencies
+        timeout-minutes: 15
         run: |
-          python -m pip install -r requirements.txt
+          mkdir -p "$RUNNER_TEMP/flake-triage"
+          set +e
+          timeout --signal=TERM --kill-after=20s 870s python -m pip install -r requirements.txt
+          status=$?
+          set -e
+          printf '%s\n' "$status" > "$RUNNER_TEMP/flake-triage/setup-exit"
           date +%s.%N > "$RUNNER_TEMP/flake-triage/setup-end"
+          exit "$status"
       - id: budget-suite
         name: Plan suite budget
         run: |
@@ -141,7 +159,7 @@ jobs:
             --job-start "$RUNNER_TEMP/flake-triage/job-start" \
             --github-output "$GITHUB_OUTPUT"
       - id: watchlist
-        if: always() && steps.budget-watchlist.outputs.enabled == 'true'
+        if: always() && steps.install-media.outcome == 'success' && steps.install-dependencies.outcome == 'success' && steps.budget-watchlist.outputs.enabled == 'true'
         name: Probe flaky watchlist
         timeout-minutes: 5
         run: |
@@ -181,6 +199,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/flake-triage"
           date +%s.%N > "$RUNNER_TEMP/flake-triage/report-start"
           python scripts/nightly/flake_triage.py \
+            --setup-media-outcome "${{ steps.install-media.outcome }}" \
+            --setup-dependencies-outcome "${{ steps.install-dependencies.outcome }}" \
             --suite-outcome "${{ steps.suite.outcome }}" \
             --rerun-outcome "${{ steps.rerun.outcome }}" \
             --watchlist-outcome "${{ steps.watchlist.outcome }}" \

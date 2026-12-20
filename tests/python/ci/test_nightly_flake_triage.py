@@ -3,6 +3,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -44,7 +45,7 @@ def write_markers(directory, values):
 
 def run_script(tmp_path, *, suite_outcome='success', rerun_outcome='skipped',
                watchlist_outcome='success', failed_tests=(), watchlist_lines=(),
-               markers=None):
+               markers=None, setup_media_outcome=None, setup_dependencies_outcome=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     timings_dir = tmp_path / 'timing'
     timings_dir.mkdir(exist_ok=True)
@@ -59,22 +60,27 @@ def run_script(tmp_path, *, suite_outcome='success', rerun_outcome='skipped',
     output = tmp_path / 'flake-report.json'
     summary = tmp_path / 'summary.md'
     github_output = tmp_path / 'github-output.txt'
+    command = [
+        sys.executable,
+        str(SCRIPT),
+        '--suite-outcome', suite_outcome,
+        '--rerun-outcome', rerun_outcome,
+        '--watchlist-outcome', watchlist_outcome,
+        '--failed-tests', str(failed_file),
+        '--watchlist-results', str(watchlist_file),
+        '--timings-dir', str(timings_dir),
+        '--sha', 'a' * 40,
+        '--run-id', '123',
+        '--output', str(output),
+        '--summary', str(summary),
+        '--github-output', str(github_output),
+    ]
+    if setup_media_outcome is not None:
+        command.extend(['--setup-media-outcome', setup_media_outcome])
+    if setup_dependencies_outcome is not None:
+        command.extend(['--setup-dependencies-outcome', setup_dependencies_outcome])
     result = subprocess.run(
-        [
-            sys.executable,
-            str(SCRIPT),
-            '--suite-outcome', suite_outcome,
-            '--rerun-outcome', rerun_outcome,
-            '--watchlist-outcome', watchlist_outcome,
-            '--failed-tests', str(failed_file),
-            '--watchlist-results', str(watchlist_file),
-            '--timings-dir', str(timings_dir),
-            '--sha', 'a' * 40,
-            '--run-id', '123',
-            '--output', str(output),
-            '--summary', str(summary),
-            '--github-output', str(github_output),
-        ],
+        command,
         cwd=ROOT,
         env={**os.environ, 'PYTHONIOENCODING': 'utf-8'},
         capture_output=True,
@@ -157,6 +163,34 @@ def test_nightly_triage_budget_bounds_suite_and_always_publishes_report():
     assert '--timings-dir' in classify['run']
     assert '--output flake-report.json' in classify['run']
     assert 'report-start' in classify['run']
+
+
+def test_preparation_steps_have_bounded_timeouts_and_record_setup_outcome():
+    triage = load_triage()
+    job = load_jobs()['pytest-flake-triage']
+    media = named_step(job, 'Install media tools')
+    dependencies = named_step(job, 'Install locked dependencies')
+    classify = named_step(job, 'Classify outcome and write flake report')
+    watchlist = named_step(job, 'Probe flaky watchlist')
+    assert media['id'] == 'install-media'
+    assert dependencies['id'] == 'install-dependencies'
+    for step in (media, dependencies):
+        assert 0 < step['timeout-minutes'] < job['timeout-minutes']
+        assert 'setup-exit' in step['run']
+        assert 'setup-end' in step['run']
+        match = re.search(r'timeout --signal=TERM --kill-after=(\d+)s (\d+)s', step['run'])
+        assert match is not None
+        kill_after, inner_seconds = map(int, match.groups())
+        outer_seconds = step['timeout-minutes'] * 60
+        assert inner_seconds + kill_after < outer_seconds
+    total_setup_seconds = (media['timeout-minutes'] + dependencies['timeout-minutes']) * 60
+    assert total_setup_seconds + triage.REPORT_RESERVE_SECONDS < triage.JOB_TIMEOUT_SECONDS
+    assert (total_setup_seconds + triage.REPORT_RESERVE_SECONDS
+            + triage.PHASE_MINIMUMS['suite'] <= triage.JOB_TIMEOUT_SECONDS)
+    assert '--setup-media-outcome' in classify['run']
+    assert '--setup-dependencies-outcome' in classify['run']
+    assert "steps.install-media.outcome == 'success'" in watchlist['if']
+    assert "steps.install-dependencies.outcome == 'success'" in watchlist['if']
 
 
 def test_budget_planner_reserves_report_headroom_for_slow_setup_and_failure_path():
@@ -248,6 +282,152 @@ def test_budget_cli_reads_job_start_marker_and_writes_outputs(tmp_path):
 def test_classification_distinguishes_pass_flaky_failure_and_timeout(
         suite_outcome, rerun_outcome, classification, rerun):
     assert load_triage().classify(suite_outcome, rerun_outcome) == (classification, rerun)
+
+
+def test_setup_outcome_detection_prefers_timeout_marker_and_step_outcomes(tmp_path):
+    triage = load_triage()
+    for code in ('124', '137'):
+        directory = tmp_path / code
+        write_markers(directory, {'setup-exit': code})
+        assert triage.load_setup_outcome(directory) == 'timed_out'
+    failed = tmp_path / 'failed'
+    write_markers(failed, {'setup-exit': '1'})
+    assert triage.load_setup_outcome(failed) == 'failure'
+    ok = tmp_path / 'ok'
+    write_markers(ok, {'setup-exit': '0'})
+    assert triage.load_setup_outcome(ok) == 'success'
+    missing = tmp_path / 'missing'
+    missing.mkdir()
+    assert triage.load_setup_outcome(missing) == 'unknown'
+    assert triage.load_setup_outcome(missing, 'failure', 'skipped') == 'failure'
+    assert triage.load_setup_outcome(missing, 'success', 'success') == 'success'
+    assert triage.load_setup_outcome(missing, 'skipped', 'skipped') == 'skipped'
+    assert triage.load_setup_outcome(ok, 'success', 'failure') == 'failure'
+
+
+@pytest.mark.parametrize('setup_outcome', ['failure', 'timed_out', 'cancelled'])
+def test_setup_terminal_outcome_classifies_failure_even_when_suite_skipped(setup_outcome):
+    triage = load_triage()
+    assert triage.classify('skipped', 'skipped', setup_outcome) == ('fail', 'not-needed')
+    assert triage.classify('success', 'skipped', setup_outcome) == ('fail', 'not-needed')
+
+
+@pytest.mark.parametrize('exit_code', ['124', '137'])
+def test_setup_timeout_is_terminal_failure_with_setup_outcome(tmp_path, exit_code):
+    now = time.time()
+    base = now - 500
+    data, summary, github_output = run_script(
+        tmp_path,
+        setup_media_outcome='failure',
+        setup_dependencies_outcome='skipped',
+        suite_outcome='skipped',
+        rerun_outcome='skipped',
+        watchlist_outcome='skipped',
+        markers={
+            'job-start': base,
+            'setup-end': base + 450,
+            'setup-exit': exit_code,
+        },
+    )
+    assert data['classification'] == 'fail'
+    assert data['setupOutcome'] == 'timed_out'
+    assert data['suiteOutcome'] == 'skipped'
+    assert data['rerun'] == 'not-needed'
+    assert data['watchlist'] == 'not-run'
+    assert data['timings']['setupSeconds'] == pytest.approx(450.0)
+    assert data['timings']['suiteSeconds'] == 0.0
+    assert 'Classification: **fail**' in summary
+    assert 'Setup outcome: **timed_out**' in summary
+    assert 'Suite outcome: **skipped**' in summary
+    assert github_output.strip() == 'classification=fail'
+
+
+def test_setup_failure_without_timeout_marker_is_terminal_failure(tmp_path):
+    data, summary, github_output = run_script(
+        tmp_path,
+        setup_media_outcome='failure',
+        setup_dependencies_outcome='skipped',
+        suite_outcome='skipped',
+        rerun_outcome='skipped',
+        watchlist_outcome='skipped',
+    )
+    assert data['classification'] == 'fail'
+    assert data['setupOutcome'] == 'failure'
+    assert 'Setup outcome: **failure**' in summary
+    assert github_output.strip() == 'classification=fail'
+
+
+def test_short_install_deadline_still_produces_uploadable_flake_report(tmp_path):
+    job = load_jobs()['pytest-flake-triage']
+    upload = named_step(job, 'Upload flake report')
+    assert upload['if'] == 'always()'
+    assert upload['with'] == {'name': 'flake-report', 'path': 'flake-report.json'}
+
+    timing = tmp_path / 'timing'
+    timing.mkdir()
+    (timing / 'job-start').write_text(f'{time.time() - 5}\n', encoding='utf-8')
+    timeout_script = (
+        'set +e\n'
+        "timeout --signal=TERM --kill-after=1s 0.2s sh -c 'sleep 5'\n"
+        'status=$?\n'
+        'set -e\n'
+        'printf \'%s\\n\' "$status" > "$1/setup-exit"\n'
+        'date +%s.%N > "$1/setup-end"\n'
+    )
+    timed = subprocess.run(
+        ['bash', '-c', timeout_script, 'bash', str(timing)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        timeout=10,
+    )
+    assert timed.returncode == 0, timed.stdout + timed.stderr
+    assert (timing / 'setup-exit').read_text(encoding='utf-8').strip() == '124'
+
+    output = tmp_path / 'flake-report.json'
+    summary = tmp_path / 'summary.md'
+    github_output = tmp_path / 'github-output.txt'
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            '--setup-media-outcome', 'failure',
+            '--setup-dependencies-outcome', 'skipped',
+            '--suite-outcome', 'skipped',
+            '--rerun-outcome', 'skipped',
+            '--watchlist-outcome', 'skipped',
+            '--timings-dir', str(timing),
+            '--sha', 'a' * 40,
+            '--run-id', '123',
+            '--output', str(output),
+            '--summary', str(summary),
+            '--github-output', str(github_output),
+        ],
+        cwd=ROOT,
+        env={**os.environ, 'PYTHONIOENCODING': 'utf-8'},
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert output.is_file()
+    report = json.loads(output.read_text(encoding='utf-8'))
+    assert report['classification'] == 'fail'
+    assert report['setupOutcome'] == 'timed_out'
+    assert report['suiteOutcome'] == 'skipped'
+    assert report['rerun'] == 'not-needed'
+    assert report['timings']['setupSeconds'] >= 5.0
+    assert report['timings']['suiteSeconds'] == 0.0
+    assert 'Classification: **fail**' in summary.read_text(encoding='utf-8')
+    assert 'Setup outcome: **timed_out**' in summary.read_text(encoding='utf-8')
+    assert github_output.read_text(encoding='utf-8').strip() == 'classification=fail'
+
+    artifact = tmp_path / 'flake-report-artifact' / Path(upload['with']['path']).name
+    artifact.parent.mkdir()
+    artifact.write_bytes(output.read_bytes())
+    assert json.loads(artifact.read_text(encoding='utf-8'))['setupOutcome'] == 'timed_out'
 
 
 def test_pass_path_report_keeps_existing_fields_and_records_phase_timings(tmp_path):

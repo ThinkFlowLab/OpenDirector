@@ -50,6 +50,32 @@ def phase_elapsed_seconds(start, end):
     return round(end - start, 3)
 
 
+def load_setup_outcome(directory, media_outcome="", dependencies_outcome=""):
+    status_text = read_text(Path(directory) / "setup-exit").strip() if directory is not None else ""
+    status = None
+    if status_text:
+        try:
+            status = int(status_text.split()[0])
+        except ValueError:
+            status = None
+    outcomes = {media_outcome, dependencies_outcome}
+    if status in {124, 137}:
+        return "timed_out"
+    if status not in {None, 0}:
+        return "failure"
+    if "cancelled" in outcomes:
+        return "cancelled"
+    if "failure" in outcomes:
+        return "failure"
+    if status == 0:
+        return "success"
+    if outcomes in ({"success"}, {"success", ""}):
+        return "success"
+    if "skipped" in outcomes:
+        return "skipped"
+    return "unknown"
+
+
 def plan_phase(phase, elapsed_seconds, *, job_timeout_seconds=JOB_TIMEOUT_SECONDS,
                reserve_seconds=REPORT_RESERVE_SECONDS):
     remaining = (job_timeout_seconds - reserve_seconds - max(0.0, elapsed_seconds)
@@ -100,7 +126,9 @@ def finalize_timings(directory, now):
     }
 
 
-def classify(suite_outcome, rerun_outcome):
+def classify(suite_outcome, rerun_outcome, setup_outcome="unknown"):
+    if setup_outcome in {"failure", "timed_out", "cancelled"}:
+        return "fail", "not-needed"
     if suite_outcome == "success":
         return "pass", "not-needed"
     if suite_outcome == "failure":
@@ -138,8 +166,9 @@ def format_watchlist(path, outcome):
     return "unknown"
 
 
-def build_report(*, sha, run_id, suite_outcome, rerun_outcome, watchlist, failed_tests, timings):
-    classification, rerun = classify(suite_outcome, rerun_outcome)
+def build_report(*, sha, run_id, suite_outcome, rerun_outcome, watchlist, failed_tests, timings,
+                 setup_outcome="unknown"):
+    classification, rerun = classify(suite_outcome, rerun_outcome, setup_outcome)
     return {
         "sha": sha,
         "runId": run_id,
@@ -147,6 +176,7 @@ def build_report(*, sha, run_id, suite_outcome, rerun_outcome, watchlist, failed
         "rerun": rerun,
         "watchlist": watchlist,
         "failedTests": list(failed_tests),
+        "setupOutcome": setup_outcome,
         "suiteOutcome": suite_outcome,
         "timings": timings,
     }
@@ -164,6 +194,8 @@ def format_summary(report):
         "## Python flake triage",
         "",
         f"- Classification: **{report['classification']}**",
+        f"- Setup outcome: **{report['setupOutcome']}**",
+        f"- Suite outcome: **{report['suiteOutcome']}**",
         f"- Rerun of failed subset: {report['rerun']}",
         f"- Watchlist (3 runs): {report['watchlist']}",
         (
@@ -194,6 +226,8 @@ def format_final_summary(timings):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
+    parser.add_argument("--setup-media-outcome", default="")
+    parser.add_argument("--setup-dependencies-outcome", default="")
     parser.add_argument("--suite-outcome", default="")
     parser.add_argument("--rerun-outcome", default="")
     parser.add_argument("--watchlist-outcome", default="")
@@ -240,6 +274,11 @@ def main(argv=None):
     failed_tests = read_failed_tests(args.failed_tests)
     watchlist = format_watchlist(args.watchlist_results, args.watchlist_outcome)
     timings = load_timings(args.timings_dir, report_started_at, time.time())
+    setup_outcome = load_setup_outcome(
+        args.timings_dir,
+        args.setup_media_outcome,
+        args.setup_dependencies_outcome,
+    )
     report = build_report(
         sha=args.sha,
         run_id=run_id,
@@ -248,6 +287,7 @@ def main(argv=None):
         watchlist=watchlist,
         failed_tests=failed_tests,
         timings=timings,
+        setup_outcome=setup_outcome,
     )
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if args.summary is not None:
