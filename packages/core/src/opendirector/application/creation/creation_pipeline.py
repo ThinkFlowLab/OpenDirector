@@ -541,6 +541,9 @@ class PipelineExecutor:
                         details = latest.errorDetails
                         code = details.providerCode if (details.providerCode or '').startswith('harness_') else details.category
                         raise ProjectError(details.message, 409, code=code)
+                    if latest.submission_unconfirmed:
+                        raise ProjectError('原任务是否已提交尚不明确。请先核对原任务，再决定是否重新生成。',
+                                           409, code='pipeline_submission_unknown')
                 raise ProjectError('生成任务异常中止。', 409, code='pipeline_job_failed')
             await worker.finished.wait()
 
@@ -676,6 +679,7 @@ class PipelineExecutor:
             lock.acquire()
         except Timeout:
             return
+        in_flight: dict[str, asyncio.Task] = {}
         try:
             record = await asyncio.to_thread(self._read, self._path(project_id_str, execution_id_str))
             if record['status'] not in ACTIVE_EXECUTION_STATUSES:
@@ -687,7 +691,6 @@ class PipelineExecutor:
 
             steps_by_id = {step['itemId']: step for step in record['steps']}
             semaphore = asyncio.Semaphore(max(1, int(record.get('maxConcurrency', 4))))
-            in_flight: dict[str, asyncio.Task] = {}
             failed_any = False
 
             while True:
@@ -759,4 +762,9 @@ class PipelineExecutor:
                         record['updatedAt'] = time_ns()
                         await self._persist(record)
         finally:
-            lock.release()
+            try:
+                for task in in_flight.values():
+                    task.cancel()
+                await asyncio.gather(*in_flight.values(), return_exceptions=True)
+            finally:
+                lock.release()

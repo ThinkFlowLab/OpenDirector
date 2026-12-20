@@ -379,8 +379,56 @@ async def test_pipeline_cancel_marks_pending_steps_cancelled(project):
         job, = store.snapshot(pid).jobs
         assert job.status == 'cancelled' and job.cancelRequested
         assert not store.snapshot(pid).results
+        retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
+                                   payload=dict(executionId=cmd_id)))
+        with pytest.raises(ProjectError) as error:
+            await generation.execute(retry, session=session)
+        assert error.value.code == 'pipeline_submission_unknown'
+        assert store.snapshot(pid).jobs == (job,)
     finally:
         gate.set()
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+async def test_pipeline_restart_does_not_resubmit_an_interrupted_submission(project):
+    store, pid, session = project
+    gate = asyncio.Event()
+    provider = StubProvider(gate=gate, barrier_prompts=['One sent prompt'])
+    generation, pipelines, config = _make_runtime(project, provider)
+    node, _ = _make_text_node(project, config, 'One sent prompt')
+    start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+        payload=dict(scope=dict(kind='selection', itemIds=[node.id]))))
+    try:
+        await generation.execute(start, session=session)
+        await asyncio.wait_for(provider.barrier_ready.wait(), 5)
+        async with asyncio.timeout(5):
+            while not (await pipelines.status(pid, start.commandId))['steps'][0]['jobId']:
+                await asyncio.sleep(0.005)
+    finally:
+        await pipelines.close()
+        await generation.close()
+        gate.set()
+
+    generation, pipelines, _ = _make_runtime(project, provider)
+    try:
+        await generation.start()
+        await pipelines.start()
+        previous = await _wait_pipeline(pipelines, pid, start.commandId)
+        original, = store.snapshot(pid).jobs
+        assert original.status == 'interrupted' and original.phase == 'submit'
+        assert original.recovery == 'review' and original.errorDetails is None
+
+        retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
+                                   payload=dict(executionId=start.commandId)))
+        with pytest.raises(ProjectError) as error:
+            await generation.execute(retry, session=session)
+        assert error.value.code == 'pipeline_submission_unknown'
+        assert await pipelines.status(pid, start.commandId) == previous
+        assert store.snapshot(pid).jobs == (original,)
+        assert provider.calls == ['One sent prompt']
+    finally:
         await pipelines.close()
         await generation.close()
 

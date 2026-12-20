@@ -504,7 +504,10 @@ class Job(ProjectEntity):
 
     @property
     def submission_unconfirmed(self) -> bool:
-        return bool(self.errorDetails and self.errorDetails.category == 'submission_unknown' and self.recovery != 'retry')
+        if self.errorDetails is not None:
+            return self.errorDetails.category == 'submission_unknown' and self.recovery != 'retry'
+        return (self.recovery == 'review' and self.phase == 'submit' and not self.externalTaskId
+                and self.status in {'interrupted', 'cancelled'})
 
     @model_validator(mode='after')
     def execution_identity(self):
