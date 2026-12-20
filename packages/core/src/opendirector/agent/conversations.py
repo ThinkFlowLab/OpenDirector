@@ -48,6 +48,10 @@ STORAGE_KEYS = {'conversationId', 'messages', 'version', 'archivedConversations'
                 'queueSeq', 'clientId'}
 DEFAULT_CLIENT = 'default'
 CLIENT_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+HASHED_CLIENT_PATTERN = re.compile(r'^h-[0-9a-f]{32}$')
+WINDOWS_RESERVED_NAMES = {'con', 'prn', 'aux', 'nul',
+                          *(f'com{index}' for index in range(1, 10)),
+                          *(f'lpt{index}' for index in range(1, 10))}
 
 
 def reused_ids(value):
@@ -90,7 +94,10 @@ def _has_draft(fields):
 
 def _client_key(client_id):
     value = str(client_id or '').strip() or DEFAULT_CLIENT
-    if CLIENT_PATTERN.fullmatch(value):
+    if (CLIENT_PATTERN.fullmatch(value) and value == value.lower()
+            and not value.endswith('.')
+            and not HASHED_CLIENT_PATTERN.fullmatch(value)
+            and value.split('.', 1)[0] not in WINDOWS_RESERVED_NAMES):
         return value
     return 'h-' + hashlib.sha256(value.encode('utf-8')).hexdigest()[:32]
 
@@ -158,9 +165,24 @@ def _validate_conversation(value):
     return value
 
 
+def _index_messages(messages):
+    positions = {}
+    for index, message in enumerate(messages):
+        message_id = message.get('id')
+        if isinstance(message_id, str):
+            positions.setdefault(message_id, index)
+    return positions
+
+
+def _streaming_ids(messages):
+    return [str(message.get('id')) for message in messages
+            if message.get('role') == 'assistant' and message.get('status') == 'streaming']
+
+
 def _fold_blocks(blocks):
     messages = []
     summaries = []
+    positions = {}
     for block in blocks:
         if not isinstance(block, dict):
             raise _corrupt()
@@ -169,7 +191,11 @@ def _fold_blocks(blocks):
             items = block.get('messages')
             if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
                 raise _corrupt()
-            messages.extend(items)
+            for item in items:
+                message_id = item.get('id')
+                if isinstance(message_id, str):
+                    positions.setdefault(message_id, len(messages))
+                messages.append(item)
         elif kind == 'patch':
             updates = block.get('updates') or []
             inserts = block.get('inserts') or []
@@ -179,12 +205,16 @@ def _fold_blocks(blocks):
                 if not isinstance(change, dict) or not isinstance(change.get('message'), dict):
                     raise _corrupt()
                 message_id = change.get('id')
-                for index, current in enumerate(messages):
-                    if current.get('id') == message_id:
-                        messages[index] = change['message']
-                        break
-                else:
+                index = positions.get(message_id) if isinstance(message_id, str) else None
+                if index is None:
                     raise _corrupt()
+                messages[index] = change['message']
+                new_id = change['message'].get('id')
+                if new_id != message_id:
+                    if positions.get(message_id) == index:
+                        del positions[message_id]
+                    if isinstance(new_id, str):
+                        positions.setdefault(new_id, index)
             for insertion in inserts:
                 if not isinstance(insertion, dict) or not isinstance(insertion.get('message'), dict):
                     raise _corrupt()
@@ -192,13 +222,12 @@ def _fold_blocks(blocks):
                 after = insertion.get('after')
                 if after is None:
                     messages.append(message)
-                    continue
-                for index, current in enumerate(messages):
-                    if current.get('id') == after:
-                        messages.insert(index + 1, message)
-                        break
                 else:
-                    raise _corrupt()
+                    target = positions.get(after) if isinstance(after, str) else None
+                    if target is None:
+                        raise _corrupt()
+                    messages.insert(target + 1, message)
+                    positions = _index_messages(messages)
         elif kind == 'summary':
             summaries.append(block.get('summary'))
         else:
@@ -366,7 +395,7 @@ class ConversationIndex:
     @staticmethod
     def _empty_meta():
         return {'title': None, 'revision': 0, 'reusedCreateIds': [], 'derivedTitle': None,
-                'fields': {}, 'messageCount': 0}
+                'fields': {}, 'messageCount': 0, 'streaming': []}
 
     def _stored_item(self, cid):
         meta = self._meta.get(cid) or self._empty_meta()
@@ -449,6 +478,7 @@ class ConversationIndex:
         if not isinstance(queues, dict):
             raise _corrupt()
         order = {}
+        stored_items = {}
         clean_meta = {}
         for cid in items:
             try:
@@ -470,12 +500,17 @@ class ConversationIndex:
             fields = entry.get('fields') or {}
             if not isinstance(fields, dict):
                 raise _corrupt()
+            streaming = entry.get('streaming', stored.get('streaming', None))
+            if streaming is not None and (not isinstance(streaming, list)
+                                          or not all(isinstance(item, str) for item in streaming)):
+                raise _corrupt()
             clean = {'title': entry.get('title') if isinstance(entry.get('title'), str) else None,
                      'revision': entry.get('revision', stored.get('revision', 0)) or 0,
                      'reusedCreateIds': [str(item) for item in (entry.get('reusedCreateIds') or [])],
                      'derivedTitle': entry.get('derivedTitle'),
                      'fields': fields,
-                     'messageCount': entry.get('messageCount', stored.get('messageCount', 0)) or 0}
+                     'messageCount': entry.get('messageCount', stored.get('messageCount', 0)) or 0,
+                     'streaming': list(streaming) if streaming is not None else None}
             if not isinstance(clean['revision'], int) or isinstance(clean['revision'], bool):
                 clean['revision'] = 0
             if not isinstance(clean['messageCount'], int) or isinstance(clean['messageCount'], bool):
@@ -483,6 +518,13 @@ class ConversationIndex:
             if clean['derivedTitle'] is None and stored.get('title') and not stored.get('titleCustom'):
                 clean['derivedTitle'] = stored.get('title')
             clean_meta[cid] = clean
+            stored_items[cid] = {
+                'id': cid,
+                'title': clean['title'] or clean['derivedTitle'],
+                'titleCustom': bool(clean['title']),
+                'messageCount': clean['messageCount'],
+                'hasDraft': bool(stored.get('hasDraft')),
+            }
             order[cid] = None
         active = state.get('activeId')
         if not isinstance(active, str) or active not in order:
@@ -494,18 +536,11 @@ class ConversationIndex:
                 raise _corrupt()
             clean_queues[str(key)] = value
         self._state = {'activeTurn': active_turn, 'queues': clean_queues}
-        self.data = {'version': 3, 'activeId': active, 'items': order,
+        self.data = {'version': 3, 'activeId': active, 'items': stored_items,
                      'aliases': {str(k): str(v) for k, v in aliases.items()},
                      'turnId': {str(k): str(v) for k, v in turns.items()},
                      'deletingIds': [str(item) for item in deleting]}
         self._initialized = True
-        for cid in list(order):
-            messages, summaries_blocks = self._read_stream_file(self._stream_path(cid))
-            self._disk_messages[cid] = messages
-            self._summary_blocks[cid] = summaries_blocks
-            self._meta[cid]['messageCount'] = len(messages)
-        for cid in order:
-            self.data['items'][cid] = self._stored_item(cid)
 
     def _migrate_v1(self):
         try:
@@ -625,7 +660,7 @@ class ConversationIndex:
                           and not key.startswith('_')}
                 meta[cid] = {'title': custom, 'revision': revision, 'reusedCreateIds': reused,
                              'derivedTitle': _first_user_title(messages), 'fields': fields,
-                             'messageCount': len(messages)}
+                             'messageCount': len(messages), 'streaming': _streaming_ids(messages)}
                 for alias in reused:
                     normalized_aliases[alias] = cid
                 for message in messages:
@@ -878,14 +913,18 @@ class ConversationIndex:
     @staticmethod
     def _undo_archive(plan, strict=False):
         target_dir = plan['target_dir']
+        backup_for = {target: backup for target, backup in plan['backups']}
         try:
             for target in plan['created']:
                 target.unlink(missing_ok=True)
             for source, target in reversed(plan['moves']):
+                backup = backup_for.get(target)
                 if target.exists():
-                    source.parent.mkdir(parents=True, exist_ok=True)
                     if source.exists():
+                        if backup is None or not backup.exists():
+                            continue
                         raise OSError('archive restore conflict')
+                    source.parent.mkdir(parents=True, exist_ok=True)
                     os.replace(target, source)
                 elif not source.exists():
                     raise FileNotFoundError(str(source))
@@ -1091,7 +1130,8 @@ class ConversationIndex:
                       and not key.startswith('_')}
             meta = {'title': custom, 'revision': revision, 'reusedCreateIds': reused,
                     'derivedTitle': _first_user_title(new_messages), 'fields': fields,
-                    'messageCount': len(new_messages)}
+                    'messageCount': len(new_messages),
+                    'streaming': _streaming_ids(new_messages)}
             if not existed or cid not in order:
                 order.append(cid)
                 meta_changed = True
@@ -1164,9 +1204,13 @@ class ConversationIndex:
                 state_changed = True
         else:
             source_cid = new_active
-            active_turn = _active_turn_from_messages(
-                new_messages if source_cid == cid and new_messages is not None
-                else self._disk_messages.get(source_cid, []))
+            if source_cid == cid and new_messages is not None:
+                source_messages = new_messages
+            elif source_cid in self.data['items']:
+                source_messages = self._messages(source_cid)
+            else:
+                source_messages = []
+            active_turn = _active_turn_from_messages(source_messages)
             if self._state.get('activeTurn') != active_turn:
                 state_changed = True
         if new_deleting != self.data['deletingIds'] or new_queues != self._state.get('queues', {}):
@@ -1183,7 +1227,8 @@ class ConversationIndex:
                                   'messageCount': meta.get('messageCount', 0),
                                   'hasDraft': _has_draft(draft)}
             else:
-                new_items[key] = self._stored_item(key)
+                stored_item = self.data['items'].get(key)
+                new_items[key] = dict(stored_item) if stored_item else self._stored_item(key)
         summaries = {'version': 3, 'items': new_items, 'meta': new_meta,
                      'aliases': new_aliases, 'turnId': new_turns}
         state = {'version': 3, 'activeId': new_active, 'activeTurn': active_turn,
@@ -1262,10 +1307,7 @@ class ConversationIndex:
                             touched.add(target.parent)
                     touched.add(self.root)
                     for directory in touched:
-                        try:
-                            sync_directory(directory)
-                        except OSError:
-                            continue
+                        sync_directory(directory)
                     if journal_needed:
                         self.journal_file.unlink(missing_ok=True)
                         committed = True
@@ -1321,6 +1363,9 @@ class ConversationIndex:
         if cid not in self.data['items'] or cid in self.data['deletingIds']:
             raise ProjectError('对话不存在。', 404)
         keep = {str(item) for item in keep_reply_ids}
+        streaming = (self._meta.get(cid) or {}).get('streaming')
+        if streaming is not None:
+            return any(str(reply_id) not in keep for reply_id in streaming)
         return any(message.get('role') == 'assistant' and message.get('status') == 'streaming'
                    and str(message.get('id')) not in keep for message in self._messages(cid))
 

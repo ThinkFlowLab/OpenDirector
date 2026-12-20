@@ -1002,3 +1002,261 @@ def test_invalid_legacy_draft_field_types_report_migration_failed(tmp_path):
         disk_store.ConversationIndex(tmp_path, uuid4(), defaults)
     assert error.value.code == 'conversation_migration_failed'
     assert legacy.read_bytes() == before
+
+
+def test_crash_before_delete_archive_apply_keeps_preexisting_target(tmp_path):
+    pid = uuid4()
+    defaults = Draft().model_dump(mode='json', exclude={'clientId'})
+    store = disk_store.ConversationIndex(tmp_path, pid, defaults)
+    first = store.active
+    store.save({**store.get(first), 'messages': [user_message('stay')]})
+    second = str(uuid4())
+    second_store = disk_store.ConversationIndex(tmp_path, pid, defaults, client_id='client-a')
+    second_store.save({'conversationId': second, 'messages': [user_message('remove')],
+                       'draft': 'keep'}, activate=True)
+    archive = store._archive_dir(second)
+    archive.mkdir(parents=True)
+    old_stream = archive / 'stream.jsonl'
+    old_stream.write_bytes(b'old archive stream\n')
+    old_drafts = archive / 'drafts'
+    old_drafts.mkdir()
+    old_draft = old_drafts / 'client-a.json'
+    old_draft.write_bytes(b'old archive draft')
+    second_stream = store._stream_path(second)
+    second_draft = store._draft_path(second, 'client-a')
+    stream_before = second_stream.read_bytes()
+    draft_before = second_draft.read_bytes()
+    action = f"store.save(remove={second!r})\n"
+    _run_crash_save(tmp_path, pid, action, 'publication.json', kill_after=True)
+    assert store.journal_file.is_file()
+    assert second_stream.read_bytes() == stream_before
+    assert second_draft.read_bytes() == draft_before
+    assert old_stream.read_bytes() == b'old archive stream\n'
+    assert old_draft.read_bytes() == b'old archive draft'
+    reopened = disk_store.ConversationIndex(tmp_path, pid, defaults, client_id='client-a')
+    assert not store.journal_file.exists()
+    assert reopened.get(second)['messages'][0]['text'] == 'remove'
+    assert reopened.get(second)['draft'] == 'keep'
+    assert old_stream.read_bytes() == b'old archive stream\n'
+    assert old_draft.read_bytes() == b'old archive draft'
+    reopened.save(remove=second)
+    assert not second_stream.exists()
+    assert (archive / 'stream.jsonl').read_bytes() == stream_before
+    assert (archive / 'drafts' / 'client-a.json').read_bytes() == draft_before
+    final = disk_store.ConversationIndex(tmp_path, pid, defaults)
+    assert second not in {item['id'] for item in final.listing()['items']}
+
+
+def test_recovery_retry_is_idempotent_with_leftover_journal(tmp_path):
+    pid = uuid4()
+    defaults = Draft().model_dump(mode='json', exclude={'clientId'})
+    store = disk_store.ConversationIndex(tmp_path, pid, defaults)
+    first = store.active
+    store.save({**store.get(first), 'messages': [user_message('stay')]})
+    second = str(uuid4())
+    second_store = disk_store.ConversationIndex(tmp_path, pid, defaults, client_id='client-a')
+    second_store.save({'conversationId': second, 'messages': [user_message('remove')],
+                       'draft': 'keep'}, activate=True)
+    archive = store._archive_dir(second)
+    archive.mkdir(parents=True)
+    old_stream = archive / 'stream.jsonl'
+    old_stream.write_bytes(b'old archive stream\n')
+    action = f"store.save(remove={second!r})\n"
+    _run_crash_save(tmp_path, pid, action, 'state.json')
+    journal_bytes = store.journal_file.read_bytes()
+    first_recovery = disk_store.ConversationIndex(tmp_path, pid, defaults, client_id='client-a')
+    assert not store.journal_file.exists()
+    assert first_recovery.get(second)['draft'] == 'keep'
+    assert old_stream.read_bytes() == b'old archive stream\n'
+    store.journal_file.write_bytes(journal_bytes)
+    second_recovery = disk_store.ConversationIndex(tmp_path, pid, defaults, client_id='client-a')
+    assert not store.journal_file.exists()
+    assert second_recovery.get(second)['messages'][0]['text'] == 'remove'
+    assert second_recovery.get(second)['draft'] == 'keep'
+    assert old_stream.read_bytes() == b'old archive stream\n'
+
+
+def test_directory_sync_error_propagates_and_rolls_back(tmp_path, monkeypatch):
+    pid = uuid4()
+    defaults = Draft().model_dump(mode='json', exclude={'clientId'})
+    store = disk_store.ConversationIndex(tmp_path, pid, defaults)
+    cid = store.active
+    first = user_message('first')
+    store.save({**store.get(cid), 'messages': [first]})
+    stream = store._stream_path(cid)
+    stream_before = stream.read_bytes()
+    summaries_before = store.summaries_file.read_bytes()
+    state_before = store.state_file.read_bytes()
+    real_sync = disk_store.sync_directory
+    failed = {'done': False}
+
+    def fail_streams_sync(path):
+        if not failed['done'] and path == store.streams_dir:
+            failed['done'] = True
+            assert store.journal_file.is_file()
+            raise OSError('directory sync failed')
+        real_sync(path)
+
+    monkeypatch.setattr(disk_store, 'sync_directory', fail_streams_sync)
+    with pytest.raises(OSError, match='directory sync failed'):
+        store.save({**store.get(cid), 'messages': [first, user_message('second')]})
+    assert failed['done']
+    assert not store.journal_file.exists()
+    assert stream.read_bytes() == stream_before
+    assert store.summaries_file.read_bytes() == summaries_before
+    assert store.state_file.read_bytes() == state_before
+    monkeypatch.setattr(disk_store, 'sync_directory', real_sync)
+    reopened = disk_store.ConversationIndex(tmp_path, pid, defaults)
+    assert reopened.get(cid)['messages'] == [first]
+
+
+def test_client_partition_keys_avoid_case_collisions_and_reserved_names(tmp_path):
+    assert disk_store._client_key('client-a') == 'client-a'
+    assert disk_store._client_key('default') == 'default'
+    assert disk_store._client_key('Client-A') != disk_store._client_key('client-a')
+    assert disk_store._client_key('Client-A') != 'Client-A'
+    for value in ('CON', 'con', 'nul', 'COM1', 'lpt9', 'com1.txt', 'trailing.'):
+        key = disk_store._client_key(value)
+        assert key.startswith('h-') and len(key) == 34
+    hashed = disk_store._client_key('Secret')
+    assert disk_store._client_key(hashed) != hashed
+
+    pid = uuid4()
+    store = disk_store.ConversationIndex(tmp_path, pid)
+    cid = store.active
+    upper = disk_store.ConversationIndex(tmp_path, pid, client_id='Client-A')
+    lower = disk_store.ConversationIndex(tmp_path, pid, client_id='client-a')
+    upper.save({**upper.get(cid), 'draft': 'upper'})
+    lower.save({**lower.get(cid), 'draft': 'lower'})
+    reserved = disk_store.ConversationIndex(tmp_path, pid, client_id='CON')
+    reserved.save({**reserved.get(cid), 'draft': 'reserved'})
+    assert disk_store.ConversationIndex(tmp_path, pid, client_id='Client-A').get(cid)['draft'] == 'upper'
+    assert disk_store.ConversationIndex(tmp_path, pid, client_id='client-a').get(cid)['draft'] == 'lower'
+    assert disk_store.ConversationIndex(tmp_path, pid, client_id='CON').get(cid)['draft'] == 'reserved'
+    assert disk_store.ConversationIndex(tmp_path, pid, client_id='con').get(cid)['draft'] == ''
+    names = sorted(path.name for path in store._draft_dir(cid).iterdir())
+    assert len(names) == 3 and len({name.casefold() for name in names}) == 3
+    assert 'client-a.json' in names and 'Client-A.json' not in names
+
+
+def test_store_load_and_settlement_checks_do_not_read_streams(tmp_path, monkeypatch):
+    pid = uuid4()
+    store = disk_store.ConversationIndex(tmp_path, pid)
+    cid = store.active
+    store.save({**store.get(cid), 'messages': [user_message('one')]})
+    other = str(uuid4())
+    streaming_store = disk_store.ConversationIndex(tmp_path, pid, client_id='client-a')
+    user = user_message('two')
+    streaming_store.save({'conversationId': other, 'messages': [user, streaming_reply(user['id'])]},
+                         activate=True)
+    reads = []
+    real_read = disk_store.ConversationIndex._read_stream_file
+
+    def track(self, path):
+        reads.append(path.name)
+        return real_read(self, path)
+
+    monkeypatch.setattr(disk_store.ConversationIndex, '_read_stream_file', track)
+    reopened = disk_store.ConversationIndex(tmp_path, pid)
+    assert reads == []
+    listing = reopened.listing()
+    assert len(listing['items']) == 2
+    assert reads == []
+    assert reopened.needs_settle(cid) is False
+    assert reopened.needs_settle(other) is True
+    assert reads == []
+    assert reopened.get(other)['messages'][0]['text'] == 'two'
+    assert len(reads) == 1
+
+
+def test_fold_blocks_patch_updates_and_inserts_through_id_map():
+    base = [user_message(f'm{index}') for index in range(8)]
+    inserted = {'id': str(uuid4()), 'role': 'assistant', 'text': 'inserted'}
+    updated_tail = {'id': str(uuid4()), 'role': 'assistant', 'text': 'tail'}
+    blocks = [
+        {'v': 1, 'type': 'append', 'messages': base},
+        {'v': 1, 'type': 'patch',
+         'updates': [{'id': base[5]['id'], 'message': {**base[5], 'text': 'updated'}}],
+         'inserts': [{'after': base[1]['id'], 'message': inserted}]},
+        {'v': 1, 'type': 'patch',
+         'updates': [{'id': inserted['id'], 'message': {**inserted, 'text': 'updated again'}}],
+         'inserts': [{'after': None, 'message': updated_tail}]},
+    ]
+    messages, summaries = disk_store._fold_blocks(blocks)
+    assert summaries == []
+    assert [message['id'] for message in messages] == [
+        base[0]['id'], base[1]['id'], inserted['id'], base[2]['id'], base[3]['id'],
+        base[4]['id'], base[5]['id'], base[6]['id'], base[7]['id'], updated_tail['id']]
+    assert messages[2]['text'] == 'updated again'
+    assert messages[6]['text'] == 'updated'
+    with pytest.raises(ProjectError) as error:
+        disk_store._fold_blocks([
+            {'v': 1, 'type': 'append', 'messages': base},
+            {'v': 1, 'type': 'patch',
+             'updates': [{'id': str(uuid4()), 'message': {'id': str(uuid4())}}]},
+        ])
+    assert error.value.code == 'conversation_storage_corrupt'
+
+
+def test_finish_uses_the_initiating_client_draft_partition(project_env):
+    projects, pid, session = project_env
+    conversations = Conversations(projects)
+    conversations.update(pid, session, draft=Draft(draft='default secret'))
+    turn_id = str(uuid4())
+    started = conversations.update(pid, session, begin={'id': turn_id, 'role': 'user', 'text': 'hi'},
+                                   client_id='client-a')
+    assert started['draft'] == ''
+    reply_id = str(uuid5(UUID(turn_id), 'assistant'))
+    finished = conversations.update(
+        pid, session,
+        finish={'id': reply_id, 'role': 'assistant', 'text': 'ok', 'status': 'complete'},
+        conversation_id=UUID(started['conversationId']), finish_turn_id=UUID(turn_id),
+        client_id='client-a')
+    assert finished['draft'] == ''
+    reply = next(message for message in finished['messages'] if message['id'] == reply_id)
+    assert reply['status'] == 'complete'
+
+
+def test_background_dispatch_uses_queued_client_draft_partition(project_env):
+    projects, pid, session = project_env
+    conversations = Conversations(projects)
+    conversations.update(pid, session, draft=Draft(draft='default secret'))
+    conversations.update(pid, session, draft=Draft(draft='b draft'), client_id='client-b')
+    turn_id = str(uuid4())
+    started = conversations.update(pid, session, begin={'id': turn_id, 'role': 'user', 'text': 'one'},
+                                   client_id='client-a')
+    cid = UUID(started['conversationId'])
+    queued_id = str(uuid4())
+    conversations.queue(pid, session, {'id': queued_id, 'role': 'user', 'text': 'two'}, cid,
+                        client_id='client-b')
+    dispatched = conversations.dispatch(pid, session, session, cid,
+                                        queued_clients={queued_id: 'client-b'})
+    assert dispatched['message']['id'] == queued_id
+    assert dispatched['conversation']['draft'] == 'b draft'
+
+
+def test_failed_finish_publication_settles_reply_on_next_read(project_env, monkeypatch):
+    projects, pid, session = project_env
+    conversations = Conversations(projects)
+    turn_id = str(uuid4())
+    started = conversations.update(pid, session, begin={'id': turn_id, 'role': 'user', 'text': 'hi'})
+    reply_id = str(uuid5(UUID(turn_id), 'assistant'))
+    directory = projects._published_manifest(pid)[0]
+    store = store_for(directory, pid)
+    real_replace = local_projects._replace_json
+
+    def fail_state(temporary, path):
+        if path == store.state_file:
+            raise OSError('finish state failed')
+        real_replace(temporary, path)
+
+    monkeypatch.setattr(local_projects, '_replace_json', fail_state)
+    with pytest.raises(OSError, match='finish state failed'):
+        conversations.update(
+            pid, session,
+            finish={'id': reply_id, 'role': 'assistant', 'text': 'ok', 'status': 'complete'},
+            conversation_id=UUID(started['conversationId']), finish_turn_id=UUID(turn_id))
+    monkeypatch.setattr(local_projects, '_replace_json', real_replace)
+    settled = conversations.update(pid)
+    reply = next(message for message in settled['messages'] if message['id'] == reply_id)
+    assert reply['status'] == 'interrupted'

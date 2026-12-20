@@ -1,7 +1,7 @@
 """Project-scoped assistant persistence and native runtime streaming."""
 import asyncio
 from contextlib import ExitStack, aclosing, contextmanager, nullcontext, suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import json
 import logging
 import shutil
@@ -266,6 +266,7 @@ class Conversations:
         # never used. The monotonic start lives in this process only: after a restart the duration is
         # unknown and stays absent rather than invented.
         self._started: dict[str, float] = {}
+        self._live: set[str] = set()
         self._started_lock = threading.Lock()
         self.running_turn = None
 
@@ -323,7 +324,7 @@ class Conversations:
 
     def _settle_keep(self, project_id: UUID, conversation_id: str) -> set[str]:
         with self._started_lock:
-            keep = set(self._started)
+            keep = set(self._live)
         if self.running_turn is not None:
             try:
                 turn = self.running_turn(project_id, UUID(conversation_id))
@@ -424,6 +425,7 @@ class Conversations:
                                 'eventCursor': snapshot.eventCursor, 'timelines': timelines}}
                 with self._started_lock:
                     started = self._started.pop(finish['id'], None)
+                    self._live.discard(finish['id'])
                 def stamped(message):
                     result = dict(finish)
                     for key in ('startedAt', 'traceEngine'):
@@ -451,6 +453,7 @@ class Conversations:
                     # still inside the transaction, so no finish for this reply can run before it is set.
                     with self._started_lock:
                         self._started[reply_id] = _monotonic()
+                        self._live.add(reply_id)
             result = public_conversation(value)
         return with_trace_sources(result, directory)
 
@@ -631,7 +634,7 @@ class Conversations:
 
     def dispatch(self, project_id: UUID, session: str | None = None,
                  agent_session: str | None = None, conversation_id: UUID | None = None,
-                 client_id: str | None = None) -> dict | None:
+                 client_id: str | None = None, queued_clients: dict | None = None) -> dict | None:
         """Start the oldest queued message as this turn's user message.
 
         Dispatching takes the same lock as starting a run, so the conversation slot
@@ -648,6 +651,13 @@ class Conversations:
             pending = next((item for item in value['messages'] if item.get('status') == 'queued'), None)
             if pending is None:
                 return None
+            selected_client = (queued_clients or {}).get(str(pending['id']), client_id)
+            if selected_client != client_id:
+                store = self.index(directory, project_id, selected_client)
+                value = store.get(conversation_id)
+                pending = next((item for item in value['messages'] if item.get('status') == 'queued'), None)
+                if pending is None:
+                    return None
             index = value['messages'].index(pending)
             pending['status'] = 'complete'
             reply_id = str(uuid5(UUID(pending['id']), 'assistant'))
@@ -658,6 +668,7 @@ class Conversations:
             # Same boundary as update(begin): the clock starts once the write succeeded, inside the transaction.
             with self._started_lock:
                 self._started[reply_id] = _monotonic()
+                self._live.add(reply_id)
             result = public_conversation(value)
         return {'message': pending, 'conversation': with_trace_sources(result, directory)}
 
@@ -921,6 +932,8 @@ class Chain:
     stopped: bool = False
     interruptible: bool = False
     last: dict | None = None
+    client_id: str | None = None
+    queued_clients: dict[str, str | None] = field(default_factory=dict)
 
 
 def agent_routes(projects, generation, configs, provider=None, *, active=None, event_hub=None) -> APIRouter:
@@ -1526,7 +1539,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     **({'plan': steps} if steps is not None else {}),
                     **({'error': error, 'errorCode': error_code} if error else {})},
                     conversation_id=chain.conversation_id,
-                    finish_turn_id=turn_id, edited_documents=edited_documents)
+                    finish_turn_id=turn_id, edited_documents=edited_documents,
+                    client_id=chain.client_id)
             except Exception:
                 logger.exception(f'agent.turn.unfinished project_id={project_id} turn_id={turn_id}')
                 saved = None
@@ -1611,7 +1625,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                             if in_flight_dispatch_renewal.done():
                                 in_flight_dispatch_renewal = None
                     dispatched = None if chain.stopped else await asyncio.to_thread(
-                        conversations.dispatch, project_id, run_session, next_session, chain.conversation_id)
+                        conversations.dispatch, project_id, run_session, next_session, chain.conversation_id,
+                        queued_clients=chain.queued_clients)
                     if dispatched is None:
                         # Keep admission closed until the empty chain releases
                         # its lease and synchronously leaves the active slot.
@@ -1621,6 +1636,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 previous_session, run_session = run_session, next_session
                 await release_session(previous_session)
                 chain.turn = UUID(dispatched['message']['id'])
+                chain.client_id = chain.queued_clients.pop(str(chain.turn), None)
                 publish_runs(project_id)
                 chain.events.put({'type': 'end', 'turnId': str(turn_id), 'nextTurnId': str(chain.turn),
                                   'conversation': dispatched['conversation'], 'error': None})
@@ -1650,7 +1666,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
 
     def launch(project_id: UUID, plan: dict, conversation_id: UUID | None) -> StreamingResponse:
         chain = Chain(id=uuid4(), project_id=project_id, events=RunEvents(), session=plan['session'],
-                      turn=UUID(plan['message']['id']), conversation_id=conversation_id)
+                      turn=UUID(plan['message']['id']), conversation_id=conversation_id,
+                      client_id=plan.get('client_id'))
         active.setdefault(project_id, {})[conversation_id] = chain
         publish_runs(project_id)
         chain.task = asyncio.create_task(run_chain(chain, plan))
@@ -1744,6 +1761,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 plan['start'] = await asyncio.to_thread(conversations.update, project_id, session,
                     begin=plan['message'], conversation_id=value.conversationId,
                     before_begin=revalidate(plan), agent_session=run_session, client_id=client_id)
+                plan['client_id'] = client_id
             except ProjectError as failure:
                 # The message points at a thread that is no longer the active one.
                 # Clients of this endpoint read that from the stream, so report it
@@ -1776,6 +1794,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     raise ProjectError('当前对话已切换，请重新加载后重试；原对话未覆盖。', 409)
                 queued = await asyncio.to_thread(conversations.queue, project_id, session,
                                                  plan['message'], value.conversationId, client_id)
+                chain.queued_clients[str(queued['id'])] = client_id
                 chain.events.put({'type': 'queued', 'message': queued})
                 return JSONResponse({'queued': queued, 'chainId': str(chain.id),
                                      'turnId': str(chain.turn)}, status_code=202)
@@ -1792,6 +1811,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             started = await plan_for(project_id, dispatched['message'], session, plan['directory'], accept_language)
             started['start'] = dispatched['conversation']
             started['run_session'] = start_session
+            started['client_id'] = client_id
             return launch(project_id, started, UUID(dispatched['conversation']['conversationId']))
 
     return router
