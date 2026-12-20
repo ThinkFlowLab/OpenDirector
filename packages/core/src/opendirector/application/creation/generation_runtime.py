@@ -10,6 +10,7 @@ from opendirector.integrations.downloads import PendingDownload, DownloadPool, d
 
 import anyio
 from filelock import Timeout as StorageLockTimeout
+from opendirector.domain.creation.harness_sources import HARNESS_PROTOCOL
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.generation import GeneratedVideoTooLarge, GenerationError, GenerationFailure
 from opendirector.ports.gateway import gateway
@@ -283,6 +284,10 @@ class GenerationRuntime(ABC):
                             extras = produced[1:]
                     elif cached:
                         suffix, data = cached
+                        if task['protocol'] == HARNESS_PROTOCOL:
+                            model = (cache.metadata() or {}).get('harnessExecutionModelId')
+                            if isinstance(model, str) and model.strip() and len(model) <= 200 and model.isprintable():
+                                task['harnessExecutionModelId'] = model
                     await slots.aclose()
                     if asset is None and (isinstance(data, PendingDownload) or cached):
                         stage = 'download'
@@ -310,7 +315,10 @@ class GenerationRuntime(ABC):
                                 if data != cache.directory / 'output':
                                     raise ProjectError('生成结果未写入任务缓存。', 409)
                             else:
-                                await asyncio.to_thread(cache.save, suffix, data)
+                                if model := task.get('harnessExecutionModelId'):
+                                    await asyncio.to_thread(cache.save, suffix, data, harness_execution_model_id=model)
+                                else:
+                                    await asyncio.to_thread(cache.save, suffix, data)
                     try:
                         asset = await retry_storage_lock(self._commit_output, task, pinned, suffix if asset is None else None, data if asset is None else None)
                     except BaseException:

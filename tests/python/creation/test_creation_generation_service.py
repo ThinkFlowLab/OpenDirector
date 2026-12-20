@@ -1366,21 +1366,26 @@ async def test_harness_recovery_never_generates_under_a_different_cli_account(pr
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('change', ['account', 'reenabled', 'other_capability'])
+@pytest.mark.parametrize('change', ['account', 'live_account', 'reenabled', 'other_capability'])
 async def test_harness_adoption_checks_the_verified_capability_after_dispatch(project, monkeypatch, change):
     from opendirector.agent import harness_generation
 
     store, pid, session = project
     configs, submit = verified_harness_request(project, kind='image')
     calls = []
+    live_fingerprint = HARNESS_PROOF
     image = BytesIO()
     Image.new('RGB', (32, 32), 'red').save(image, 'PNG')
 
     async def environment(runtime):
-        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': live_fingerprint}
 
     async def generate(source, prompt, **kwargs):
+        nonlocal live_fingerprint
         calls.append(prompt)
+        if change == 'live_account':
+            live_fingerprint = 'b' * 64
+            return GeneratedArtifact('png', image.getvalue())
         if change == 'reenabled':
             configs.save_harness_capabilities('codex', [])
         configs.save_harness_capabilities('codex', ['image', 'agent'])
@@ -1411,7 +1416,7 @@ async def test_harness_adoption_checks_the_verified_capability_after_dispatch(pr
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('failure', ['registration', 'disabled', 'unknown', 'invalid'])
+@pytest.mark.parametrize('failure', ['registration', 'catalog', 'disabled', 'unknown', 'invalid'])
 async def test_harness_recovery_uses_existing_results_without_resubmission(project, monkeypatch, failure):
     from opendirector.agent import harness_generation
 
@@ -1424,7 +1429,8 @@ async def test_harness_recovery_uses_existing_results_without_resubmission(proje
     async def environment(runtime):
         return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
 
-    async def generate(source, prompt, **kwargs):
+    async def generate(source, prompt, *, before_dispatch, **kwargs):
+        await before_dispatch(reported_model='reported-image-model')
         calls.append(prompt)
         if failure == 'unknown':
             raise harness_generation._generation_error('harness_connection_lost')
@@ -1441,17 +1447,33 @@ async def test_harness_recovery_uses_existing_results_without_resubmission(proje
     try:
         with monkeypatch.context() as patch:
             patch.setattr(runner, '_register_output', failed_save)
+            if failure == 'catalog':
+                checkpoint = runner.checkpoint
+
+                def failed_terminal_checkpoint(project_id, task, pinned):
+                    if task['status'] == 'failed':
+                        raise OSError('storage unavailable')
+                    return checkpoint(project_id, task, pinned)
+
+                patch.setattr(runner, 'checkpoint', failed_terminal_checkpoint)
             receipt = await runner.execute(submit, session=session)
             job = await runner.wait_for_job(pid, receipt.jobIds[0])
-        assert job.status == 'failed'
-        assert job.recovery == {'registration': 'local', 'disabled': 'local', 'unknown': 'review', 'invalid': 'retry'}[failure]
+        if failure == 'catalog':
+            assert job.status == 'running' and job.harnessExecutionModelId is None
+            await runner.close()
+            store = CreationProjects(LocalProjects(store.local.repository))
+            runner = CreationGeneration(store, ModelConfigs(store.local.repository))
+        else:
+            assert job.status == 'failed'
+            assert job.recovery == {'registration': 'local', 'disabled': 'local', 'unknown': 'review', 'invalid': 'retry'}[failure]
         if failure == 'disabled':
             configs.save_harness_capabilities('codex', [])
         await runner.recover(pid, job.id, explicit=True, wait=True)
         recovered = runner.get_job(pid, job.id)
         assert len(calls) == 1
-        if failure in {'registration', 'disabled'}:
-            assert recovered.status == 'succeeded' and recovered.adopted == (failure == 'registration')
+        if failure in {'registration', 'catalog', 'disabled'}:
+            assert recovered.status == 'succeeded' and recovered.adopted == (failure != 'disabled')
+            assert recovered.harnessExecutionModelId == 'reported-image-model'
             stream, _ = runner.assets.open_media(pid, recovered.asset.assetId)
             with stream:
                 assert stream.read() == image.getvalue()

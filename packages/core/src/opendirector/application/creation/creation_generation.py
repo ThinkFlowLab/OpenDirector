@@ -1330,6 +1330,21 @@ class CreationGeneration(GenerationRuntime):
             return media_record(asset)
         return None
 
+    def _harness_output_verification(self, model):
+        if model.protocol != HARNESS_PROTOCOL:
+            return None
+        try:
+            config = self.configs.resolve(str(model.modelConfigId), model.kind)
+            proof = self._job_fingerprint(config)
+            if proof != model.harnessVerificationFingerprint:
+                return None
+            selected = {'model_id': model.harnessModelId} if model.harnessModelExplicit else {}
+            environment = gateway().harness_generation_environment(self.configs, harness_runtime(model.url), **selected)
+            self._checked_harness_model(config, environment)
+            return proof
+        except (ProjectError, OSError, TimeoutError):
+            return None
+
     def _commit_output(self, task, pinned, suffix, data):
         cache = gateway().results(pinned, task['id'])
         existing = self._result_asset(task, pinned)
@@ -1349,6 +1364,7 @@ class CreationGeneration(GenerationRuntime):
         for extra_handle, extra_name, extra_kind, record in staged:
             self.assets.stage_output(job.projectId, extra_handle, extra_name,
                 cache.artifact_file(record), expected_kind=extra_kind)
+        adoption_proof = self._harness_output_verification(job.inputSnapshot.model)
         # Sibling results or user edits may advance the same spec between our
         # read and commit. Retry only registration of these already saved bytes;
         # eligibility is recalculated from each new snapshot, never by resending
@@ -1356,7 +1372,8 @@ class CreationGeneration(GenerationRuntime):
         for attempt in range(16):
             try:
                 with self.projects.execution.registration((str(job.projectId), str(job.inputSnapshot.spec.id))):
-                    return self._register_output(task, pinned, suffix, handle, name, staged, primary_kind)
+                    return self._register_output(task, pinned, suffix, handle, name, staged, primary_kind,
+                                                 adoption_proof=adoption_proof)
             except ProjectError as error:
                 if error.code != 'revision_conflict' or attempt == 15:
                     raise
@@ -1367,7 +1384,7 @@ class CreationGeneration(GenerationRuntime):
                  if part and part != 'primary']
         return f"{name}-{'-'.join(parts)}" if parts else name
 
-    def _register_output(self, task, pinned, suffix, handle, name, staged=(), kind=None):
+    def _register_output(self, task, pinned, suffix, handle, name, staged=(), kind=None, *, adoption_proof=None):
         before = self.projects.snapshot(task['projectId'])
         job = next(j for j in before.jobs if str(j.id) == task['id'])
         if job.status == 'succeeded':
@@ -1406,7 +1423,7 @@ class CreationGeneration(GenerationRuntime):
                 model = current_job.inputSnapshot.model
                 eligible = eligible and (selected['url'], selected['modelId'], selected['protocol'], selected.get('videoAdapter', 'auto')) == (model.url, model.modelId, model.protocol, model.videoAdapter)
                 if eligible and model.protocol == HARNESS_PROTOCOL:
-                    eligible = model.harnessVerificationFingerprint == self._job_fingerprint(selected)
+                    eligible = adoption_proof is not None and adoption_proof == self._job_fingerprint(selected)
             except ProjectError:
                 eligible = False
             item = next((i for i in current.canvasItems if i.id == current_job.originItemId), None)
