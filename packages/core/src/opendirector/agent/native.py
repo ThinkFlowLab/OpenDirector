@@ -39,6 +39,7 @@ from opendirector.integrations.chat_completions import ChatCompletions
 
 BUNDLED_INSTALL_ERROR = ('内置 Agent 依赖安装不完整或无法运行，请重新执行 pip install --force-reinstall opendirector；源码安装使用 pip install -e .。')
 GIT_DEPENDENCY_ERROR = '内置 Agent 需要 Git：请安装 Git 并确保 git 在 PATH 中，然后重启服务。'
+WAITING_EXIT_GRACE_SECONDS = 10
 
 
 def bundled_engine() -> str:
@@ -205,7 +206,7 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
     else:
         plugin = work / 'plugin'
         (plugin / '.claude-plugin').mkdir(parents=True, exist_ok=True)
-        (plugin / '.claude-plugin/plugin.json').write_text(json.dumps({'name': 'opendirector', 'version': '0.1.8'}))
+        (plugin / '.claude-plugin/plugin.json').write_text(json.dumps({'name': 'opendirector', 'version': '0.1.9'}))
         skill_root = work / '.agents/skills'
         skill_root.mkdir(parents=True, exist_ok=True)
         unlink_directory(plugin / 'skills')
@@ -600,7 +601,7 @@ class NativeRuntime:
                     nonlocal terminated_for_waiting
                     await gateway.waiting_event.wait()
                     with suppress(TimeoutError):
-                        await asyncio.wait_for(process.wait(), 10)
+                        await asyncio.wait_for(process.wait(), WAITING_EXIT_GRACE_SECONDS)
                         return
                     terminated_for_waiting = True
                     await terminate(process, group=True)
