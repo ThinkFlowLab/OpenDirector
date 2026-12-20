@@ -1318,11 +1318,12 @@ class CreationGeneration(GenerationRuntime):
             raise SubmissionCancelled(job.phase)
         changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'klingDraftOutput', 'runningHubSucceededAt', 'providerRequestId', 'harnessExecutionModelId', 'errorDetails', 'technicalCheck') if key in task}
         changes['adopted'] = task.get('adopted', job.adopted)
-        if changes['status'] == 'cancelled' and job.cancelRequested:
+        changes['cancelRequested'] = job.cancelRequested or bool(task.get('cancelRequested'))
+        if changes['status'] == 'cancelled' and changes['cancelRequested']:
             changes['remoteCancellation'] = ('unknown' if task.get('errorDetails') else 'requested') if task.get('externalTaskId') else 'not_requested'
             if changes['recovery'] == 'submit':
                 changes['resumeAllowed'] = False
-        if job.cancelRequested and (task.get('errorDetails') or {}).get('providerStatus') == 'cancelled':
+        if changes['cancelRequested'] and (task.get('errorDetails') or {}).get('providerStatus') == 'cancelled':
             changes.update(status='cancelled', remoteCancellation='confirmed', resumeAllowed=False, recovery='retry')
         updated = Job.model_validate({**job.model_dump(), **changes, 'revision': job.revision + 1})
         if updated.model_copy(update={'revision': job.revision}) == job:

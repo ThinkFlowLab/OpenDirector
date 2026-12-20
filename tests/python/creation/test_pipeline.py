@@ -441,12 +441,23 @@ async def test_pipeline_stop_before_step_dispatch_prevents_submission(project, m
                     await asyncio.sleep(0.005)
             job, = store.snapshot(pid).jobs
             assert job.status == 'cancelled' and not job.submission_unconfirmed
+            assert job.cancelRequested and not job.resumeAllowed
         release_step_receipt.set()
         state = await _wait_pipeline(pipelines, pid, start.commandId, targets=('cancelled',))
         assert state['steps'][0]['status'] == 'cancelled'
         assert not store.snapshot(pid).results and not provider.calls
         if not after_admission:
             assert not store.snapshot(pid).jobs
+        else:
+            retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
+                                       payload=dict(executionId=start.commandId)))
+            await generation.execute(retry, session=session)
+            assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'succeeded'
+            recover = parse_command(dict(type='job.recover', projectId=pid, commandId=uuid4(),
+                expectedVersions=[ver('job', job)], payload=dict(jobId=job.id)))
+            await generation.execute(recover, session=session)
+            assert await generation.wait_for_job(pid, job.id) == job
+            assert provider.calls == ['Never send this after Stop']
     finally:
         release_admission.set()
         release_dispatch.set()

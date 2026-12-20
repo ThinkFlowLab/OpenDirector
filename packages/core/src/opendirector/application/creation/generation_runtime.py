@@ -327,7 +327,7 @@ class GenerationRuntime(ABC):
                         raise
                     task.update(status="succeeded", assetId=asset["id"], phase='complete', recovery='done')
         except SubmissionCancelled as stopped:
-            task.update(status='cancelled', phase=stopped.phase, resumeAllowed=False)
+            task.update(status='cancelled', phase=stopped.phase, cancelRequested=True, resumeAllowed=False)
         except asyncio.CancelledError:
             task["status"] = "cancelled" if task["id"] in self.cancelled else "interrupted"
             task['resumeAllowed'] = False
