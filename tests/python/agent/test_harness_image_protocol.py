@@ -274,6 +274,28 @@ def test_text_turn_uses_structured_cli_error_without_leaking_output(tmp_path, mo
     assert 'private CLI output' not in str(issue.value)
 
 
+@pytest.mark.parametrize('runtime', ['codex', 'claude'])
+@pytest.mark.parametrize('exit_code', [0, 1])
+def test_text_turn_without_a_terminal_event_has_unknown_submission(tmp_path, monkeypatch, runtime, exit_code):
+    script = tmp_path / 'silent_cli.py'
+    marker = script.with_suffix('.submitted')
+    script.write_text(f"""import sys
+from pathlib import Path
+
+if '--help' in sys.argv:
+    sys.exit(0)
+if sys.stdin.read():
+    Path(__file__).with_suffix('.submitted').touch()
+sys.exit({exit_code})
+""")
+    monkeypatch.setattr(harness.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(script)])
+    with pytest.raises(GenerationError) as issue:
+        asyncio.run(harness.generate({**CONFIG, 'kind': 'agent', 'url': f'harness://{runtime}'}, 'Short script'))
+    assert marker.is_file()
+    assert issue.value.details.category == 'submission_unknown'
+    assert issue.value.details.providerCode == 'harness_connection_lost'
+
+
 def test_terminal_login_is_not_lost_during_cli_cleanup(tmp_path, monkeypatch):
     script = tmp_path / 'login.py'
     script.write_text("""import sys

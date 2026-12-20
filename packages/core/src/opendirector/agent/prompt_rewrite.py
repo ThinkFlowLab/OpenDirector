@@ -224,7 +224,8 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None, o
 
 async def _read_turn(process, runtime, on_model):
     records = []
-    malformed = turn_open = False
+    malformed = turn_open = terminal_received = False
+    terminal_events = {"turn.failed", "turn.completed"} if runtime == "codex" else {"result"}
     while line := await process.stdout.readline():
         if not line.strip():
             continue
@@ -239,7 +240,8 @@ async def _read_turn(process, runtime, on_model):
         records.append(event)
         if event.get('type') == 'turn.started' or (runtime == 'claude' and event.get('type') == 'assistant'):
             turn_open = True
-        elif event.get('type') in {'turn.failed', 'turn.completed', 'result'}:
+        elif event.get('type') in terminal_events:
+            terminal_received = True
             turn_open = False
         native.check_cli_login(runtime, event)
         if on_model and (reported := native.reported_model(runtime, event)):
@@ -247,14 +249,14 @@ async def _read_turn(process, runtime, on_model):
         if runtime == 'codex' and native.codex_terminal_failure(event) == 'harness_quota':
             raise ProjectError('模型账户余额或套餐额度不足。', 409, code='harness_quota')
     await process.wait()
-    if malformed and process.returncode == 0:
-        raise ValueError
     if process.returncode and runtime == 'codex' and any(
             row.get('type') == 'error' and 'model is not supported when using Codex with a ChatGPT account'
             in str(row.get('message')) for row in records):
         raise ProjectError('所选模型不支持当前 Codex 登录账户。', 409, code='prompt_optimization_cli_model')
-    if turn_open:
+    if turn_open or not terminal_received:
         raise ProjectError('生成请求的提交结果不明。', 502, code='harness_connection_lost')
+    if malformed and process.returncode == 0:
+        raise ValueError
     if process.returncode != 0:
         raise ProjectError('右侧 Agent 的 CLI 未完成提示词优化，请检查模型和登录。', 502, code='prompt_optimization_cli')
     return records

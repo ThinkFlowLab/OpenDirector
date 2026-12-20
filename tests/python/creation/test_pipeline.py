@@ -753,8 +753,9 @@ async def test_assistant_text_restore_preserves_source_unless_requested(project,
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('failure', ['save', 'unknown'])
-@pytest.mark.parametrize('runtime', ['api', 'codex'])
-async def test_pipeline_retry_respects_existing_job_recovery(project, monkeypatch, failure, runtime):
+@pytest.mark.parametrize('runtime', ['api', 'codex', 'claude'])
+async def test_pipeline_retry_respects_existing_job_recovery(project, monkeypatch, tmp_path, failure, runtime):
+    import sys
     from opendirector.agent import harness_generation
     from opendirector.domain.generation import GenerationError, GenerationFailure
     from opendirector.integrations.providers import GeneratedArtifact
@@ -770,11 +771,12 @@ async def test_pipeline_retry_respects_existing_job_recovery(project, monkeypatc
     store, pid, session = project
     provider = RetryProvider()
     generation, pipelines, config = _make_runtime(project, provider)
-    if runtime == 'codex':
+    trace_path = tmp_path / 'submissions'
+    if runtime != 'api':
         configs = generation.configs
-        configs.save_harness_capabilities('codex', ['agent'])
-        _, revision = configs.harness_for_verification('codex', 'agent')
-        configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+        configs.save_harness_capabilities(runtime, ['agent'])
+        _, revision = configs.harness_for_verification(runtime, 'agent')
+        configs.mark_harness_verified(runtime, 'agent', revision, 'a' * 64)
         config = configs.harness_sources()[0]
 
         async def environment(runtime, *, model_id=None):
@@ -782,14 +784,26 @@ async def test_pipeline_retry_respects_existing_job_recovery(project, monkeypatc
 
         async def generate(config, prompt, **kwargs):
             provider.calls.append(config['harnessModelId'])
-            if failure == 'unknown':
-                raise harness_generation._generation_error('harness_connection_lost')
             return GeneratedArtifact('md', b'Complete result')
 
         monkeypatch.setattr(harness_generation, 'generation_environment', environment)
-        monkeypatch.setattr(harness_generation, 'generate', generate)
+        if failure == 'unknown':
+            cli = tmp_path / 'cli.py'
+            cli.write_text(f"""import sys
+from pathlib import Path
+
+if '--help' in sys.argv:
+    sys.exit(0)
+assert 'One provider request' in sys.stdin.read()
+with Path({str(trace_path)!r}).open('a') as trace:
+    trace.write('submitted\\n')
+sys.exit(1)
+""")
+            monkeypatch.setattr(harness_generation.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(cli)])
+        else:
+            monkeypatch.setattr(harness_generation, 'generate', generate)
     node, _ = _make_text_node(project, config, 'One provider request')
-    active = 'codex' if runtime == 'codex' else 'default'
+    active = runtime if runtime != 'api' else 'default'
 
     def fail_registration(*args, **kwargs):
         raise OSError('Local result registration interrupted')
@@ -823,7 +837,8 @@ async def test_pipeline_retry_respects_existing_job_recovery(project, monkeypatc
             job, = store.snapshot(pid).jobs
             assert recovered['status'] == 'succeeded' and recovered['steps'][0]['jobId'] == str(original.id)
             assert job.id == original.id and job.adopted and job.inputSnapshot == original.inputSnapshot
-        assert len(provider.calls) == 1
+        calls = trace_path.read_text().splitlines() if runtime != 'api' and failure == 'unknown' else provider.calls
+        assert len(calls) == 1
     finally:
         await pipelines.close()
         await generation.close()
