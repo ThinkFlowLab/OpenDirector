@@ -52,6 +52,7 @@ try {
   let failCatalog = true;
   let showBlockedImage = false;
   let showSearchModels = false;
+  let showPriorLanguageModel = false;
   let onlyLanguage = false;
   let blockedImage;
   await page.route(/\/api\/model-configs$/, async (route) => {
@@ -62,6 +63,7 @@ try {
     const response = await route.fetch();
     const configs = await response.json();
     const models = configs.filter((item) => item.modelId === languageModel || item.modelId === chatImageModel ||
+      (showPriorLanguageModel && item.modelId === "fixture-agent") ||
       (!onlyLanguage && !showBlockedImage && (videoModels.includes(item.modelId) || item.modelId === imageModel)));
     const savedLanguage = showSearchModels && configs.find((item) => item.modelId === languageModel);
     if (savedLanguage) models.push(
@@ -353,12 +355,16 @@ try {
   await page.locator(".react-flow__node").first().waitFor();
   assert.equal(await welcome.isVisible(), false);
 
-  // Reopen an older draft where onboarding copied the API config ID into the Codex preference.
+  // An older draft can retain the previously selected API model in the Codex preference.
   const existing = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
-  await page.evaluate(({ projectId, conversationId, apiModel }) => {
+  const modelConfigs = await (await page.request.get(base + "/api/model-configs", { headers })).json();
+  const priorLanguage = modelConfigs.find(item => item.modelId === "fixture-agent");
+  assert.ok(priorLanguage && priorLanguage.id !== savedLanguage.id);
+  showPriorLanguageModel = true;
+  await page.evaluate(({ projectId, conversationId, apiModel, priorModel }) => {
     localStorage.setItem(`opendirector.agent-selection:${projectId}:${conversationId ?? "default"}`,
-      JSON.stringify({ runtime: "codex", runtimeModel: apiModel, harnessModels: { codex: apiModel }, agent: apiModel }));
-  }, { projectId, conversationId: existing.conversationId, apiModel: savedLanguage.id });
+      JSON.stringify({ runtime: "codex", runtimeModel: priorModel, harnessModels: { codex: priorModel }, agent: apiModel }));
+  }, { projectId, conversationId: existing.conversationId, apiModel: savedLanguage.id, priorModel: priorLanguage.id });
   const queriedHarnessModels = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -376,7 +382,8 @@ try {
   assert.equal(harnessDraft.modelSelections.agent, savedLanguage.id);
   assert.equal(harnessDraft.runtimeModel, null);
   assert.equal(harnessDraft.harnessModels.codex, null);
-  assert.ok(!queriedHarnessModels.includes(savedLanguage.id));
+  assert.ok(!queriedHarnessModels.includes(priorLanguage.id));
+  showPriorLanguageModel = false;
   await welcome.getByRole("button", { name: "Back", exact: true }).click();
   await welcome.getByRole("heading", { name: "Choose an existing harness" }).waitFor();
   await welcome.getByRole("button", { name: "Back", exact: true }).click();

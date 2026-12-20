@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {rememberedHarnessModel, rememberAgentSelection, restoreAgentSelection, builtinThinking, mediaPreference, preferredMediaModel, rememberMediaSelection} from "../../../apps/web/src/features/assistant/agentPreferences.ts";
+import {rememberedHarnessModel, rememberAgentSelection, restoreAgentSelection, separateApiModelSelection, builtinThinking, mediaPreference, preferredMediaModel, rememberMediaSelection} from "../../../apps/web/src/features/assistant/agentPreferences.ts";
 import type {Conversation} from "../../../apps/web/src/backend/chat.ts";
 
 function storage() {
@@ -62,6 +62,22 @@ test("restoring older drafts clears API config IDs copied to CLI preferences", (
   const chosen = restoreAgentSelection("old", { ...legacy, runtimeModel: "explicit-codex" }, storage());
   assert.equal(rememberedHarnessModel(chosen, "codex"), "explicit-codex");
   assert.equal(rememberedHarnessModel({ ...chosen, harnessModels: { codex: null } }, "codex"), null);
+});
+
+test("a previously selected API configuration is recovered using the model catalogue", () => {
+  const previousApi = "398c7665-f463-417c-bf18-e9c52549956c";
+  const currentApi = "58045188-e04d-434c-8c13-185778c9342d";
+  const unavailableCli = "2f086290-7d05-4a2c-8f2a-f254ee02c49c";
+  const saved: Conversation = { ...draft(), runtime: "codex", runtimeModel: previousApi,
+    modelSelections: { agent: currentApi }, harnessModels: { codex: previousApi, claude: unavailableCli } };
+  const restored = separateApiModelSelection(restoreAgentSelection("project", saved, storage()), [
+    { id: previousApi, kind: "agent", connectionType: "api" },
+    { id: currentApi, kind: "agent", connectionType: "api" },
+  ]);
+  assert.equal(restored.modelSelections.agent, currentApi);
+  assert.equal(restored.runtimeModel, null);
+  assert.equal(rememberedHarnessModel(restored, "codex"), null);
+  assert.equal(rememberedHarnessModel(restored, "claude"), unavailableCli);
 });
 
 test("invalid or unavailable preference storage leaves the server conversation intact", () => {

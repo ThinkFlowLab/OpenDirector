@@ -12,7 +12,7 @@ import type { MessageKey } from "../../i18n/types";
 import staticLogo from "../../assets/open_director_logo.png";
 import welcomeCanvasZh from "../../assets/welcome/canvas-zh-CN.webp";
 import welcomeCanvasEn from "../../assets/welcome/canvas-en-US.webp";
-import { rememberedHarnessModel, rememberAgentSelection, restoreAgentSelection } from "../assistant/agentPreferences";
+import { rememberedHarnessModel, rememberAgentSelection, restoreAgentSelection, separateApiModelSelection } from "../assistant/agentPreferences";
 import { CanvasIcon } from "./CanvasIcon";
 import { HarnessLogo } from "../assistant/HarnessLogo";
 import { firstRunCapabilities, firstRunModelIssue, firstRunModelKind, hasFirstCanvasModel, type FirstRunCapability, type FirstRunMedia, type FirstRunSelection } from "../providers/firstRunModels";
@@ -260,7 +260,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
         setAssistantError(t("firstRun.assistantBusy"));
         return;
       }
-      const selected = restoreAgentSelection(projectId, stored);
+      const selected = separateApiModelSelection(restoreAgentSelection(projectId, stored), catalog.models);
       const runtimeModel = runtime === "default" ? null : rememberedHarnessModel(selected, runtime);
       const next: Conversation = {
         ...stored,

@@ -1,4 +1,5 @@
 import type { AgentRuntime, AssistantModelSelection, Conversation } from "../../backend/chat.ts";
+import type { ModelConfig } from "../../backend/rules.ts";
 import type { GenerationKind } from "../providers/modelResolution.ts";
 
 type Harness = Exclude<AgentRuntime, "default">;
@@ -90,13 +91,18 @@ export function rememberedHarnessModel(value: Conversation, runtime: Harness) {
   return value.runtime === runtime ? value.runtimeModel ?? null : null;
 }
 
-function separateApiModelSelection(value: Conversation): Conversation {
-  const apiConfigId = value.modelSelections.agent;
-  if (!apiConfigId) return value;
-  const copiedModel = value.runtimeModel === apiConfigId;
-  const copiedRuntimes = Object.keys(value.harnessModels ?? {}).filter(
-    (runtime) => value.harnessModels?.[runtime as Harness] === apiConfigId,
-  ) as Harness[];
+export function separateApiModelSelection(
+  value: Conversation,
+  models: readonly Pick<ModelConfig, "id" | "kind" | "connectionType">[] = [],
+): Conversation {
+  const isAppModel = (id?: string | null) => Boolean(id && (
+    id === value.modelSelections.agent ||
+    models.some(model => model.id === id && model.kind === "agent" && model.connectionType !== "harness")
+  ));
+  const copiedModel = isAppModel(value.runtimeModel);
+  const copiedRuntimes = (Object.keys(value.harnessModels ?? {}) as Harness[]).filter(
+    runtime => isAppModel(value.harnessModels?.[runtime]),
+  );
   if (!copiedModel && !copiedRuntimes.length) return value;
 
   // Older onboarding could also store the API config ID in the Harness preference.

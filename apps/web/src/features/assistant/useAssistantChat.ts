@@ -1,6 +1,6 @@
 import { availabilityBlocker } from "../../backend/availability.ts";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { assistantModelSelection, mediaPreference, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection } from "./agentPreferences";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { assistantModelSelection, mediaPreference, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection, separateApiModelSelection } from "./agentPreferences";
 import { creationClient } from "../../backend/creationClient";
 import { fingerprint } from "../../backend/generation";
 import { errorMessage } from "../../backend/api";
@@ -120,11 +120,12 @@ export function useAssistantChat(
   open: boolean,
   readOnly = false,
 ) {
-  const [value, setValue] = useState<Conversation>(empty);
+  const [savedValue, setValue] = useState<Conversation>(empty);
+  const value = useMemo(() => separateApiModelSelection(savedValue, catalog.models), [savedValue, catalog.models]);
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([]);
   const mode = readOnly ? "preview" : "edit";
   const [loadedMode, setLoadedMode] = useState<typeof mode | null>(null);
-  const loaded = loadedMode === mode;
+  const loaded = loadedMode === mode && (!catalog.loading || catalog.connected);
   const [runtimesLoading, setRuntimesLoading] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [sending, setSending] = useState(false);
@@ -335,7 +336,8 @@ export function useAssistantChat(
 
   useEffect(() => {
     if (!loaded || !catalog.connected || sending) return;
-    setValue((previous) => {
+    setValue((saved) => {
+      const previous = separateApiModelSelection(saved, catalog.models);
       const selections = { ...previous.modelSelections };
       let automaticImageSelection = previous.automaticImageSelection;
       let changed = false;
