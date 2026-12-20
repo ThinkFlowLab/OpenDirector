@@ -387,10 +387,6 @@ class ModelConfigs:
             previous = [item for item in models
                         if (item.get('providerId') == provider_id and (item['kind'] == kind or (legacy_segmentation and item['id'] == config_id)))
                         or item['id'] == config_id]
-            # The opt-in marker belongs to the provider account: rows of other
-            # categories keep their connection fields updated below, so the
-            # marker is inherited from the whole account, not only from the
-            # rows rebuilt here.
             account = [item for item in models if item.get('providerId', item['id']) == provider_id]
             inherited_opt_in = any(item.get('selfHostedOptIn') for item in account)
             opt_in = inherited_opt_in if append_only and account else (
