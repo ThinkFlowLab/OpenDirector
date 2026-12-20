@@ -183,7 +183,13 @@ export const assistant = {
     "The model reached its output length limit without generating a reply. Lower the thinking level or switch to another model, then retry.",
   "assistant.failure.budget":
     "This turn's context is over the request budget. Shorten the current message or remove some attachments or references; alternatively, start a new conversation or clear archived conversations, then retry.",
+  "assistant.failure.compaction":
+    "Pi failed to compact the conversation context repeatedly, so this turn was stopped. Start a new conversation or switch to a model with larger context and output limits, then try again.",
   "assistant.reply.copy": "Copy",
+  "assistant.reply.locate": "Locate on canvas",
+  "assistant.reply.locateItem": "Show {title} on canvas",
+  "assistant.reply.locateRepeated": "Show {title} on canvas ({index}/{total})",
+  "assistant.reply.unavailable": "Item unavailable",
   "assistant.reply.suggestions": "Suggested replies",
   "assistant.reply.useSuggestion": "Use this suggestion as the draft text",
   "assistant.reply.copyReply": "Copy reply",
@@ -349,6 +355,7 @@ export const assistant = {
     other: " ({count} running)",
   },
   "assistant.activity.thinking": "Thinking…",
+  "assistant.activity.compacting": "Compacting context…",
   "assistant.activity.plan": "Running plan: {step}",
   "assistant.activity.replying": "Thinking…",
 

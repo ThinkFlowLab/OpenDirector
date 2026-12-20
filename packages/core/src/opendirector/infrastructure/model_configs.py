@@ -341,7 +341,7 @@ class ModelConfigs:
 
     def save_many(self, kind: str, url: str, model_ids: list[str], api_key: str,
                   config_id: str | None = None, *, connection_type='api', protocol=None,
-                  auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, input_modalities=None, model_options=None, capabilities_supplied=False, capability_auto_check=None, storage=None, next_labs_token=None, self_hosted_opt_in=None, append_only=False) -> list[dict]:
+                  auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, input_modalities=None, model_options=None, capabilities_supplied=False, capability_auto_check=None, provider_id=None, storage=None, next_labs_token=None, self_hosted_opt_in=None, append_only=False) -> list[dict]:
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
         if self_hosted_opt_in is not None and type(self_hosted_opt_in) is not bool:
@@ -382,16 +382,27 @@ class ModelConfigs:
                         raise ProjectError('此操作只能添加模型，请在设置中修改服务连接。', 409, code='model_append_conflict')
                     capability_auto_check = existing.get('capabilityAutoCheck')
                     storage = None
-            provider_id = existing.get('providerId', existing['id']) if existing else str(uuid4())
+            provider_id = provider_id or (existing.get('providerId', existing['id']) if existing else str(uuid4()))
             auto_check = capability_auto_check if capability_auto_check is not None else (existing or {}).get('capabilityAutoCheck')
-            previous = [item for item in models if item.get('providerId', item['id']) == provider_id]
-            inherited_opt_in = any(item.get('selfHostedOptIn') for item in previous)
-            opt_in = inherited_opt_in if append_only and previous else (
+            previous = [item for item in models
+                        if (item.get('providerId') == provider_id and (item['kind'] == kind or (legacy_segmentation and item['id'] == config_id)))
+                        or item['id'] == config_id]
+            # The opt-in marker belongs to the provider account: rows of other
+            # categories keep their connection fields updated below, so the
+            # marker is inherited from the whole account, not only from the
+            # rows rebuilt here.
+            account = [item for item in models if item.get('providerId', item['id']) == provider_id]
+            inherited_opt_in = any(item.get('selfHostedOptIn') for item in account)
+            opt_in = inherited_opt_in if append_only and account else (
                 self_hosted_opt_in if self_hosted_opt_in is not None else inherited_opt_in)
             # Storage belongs to the provider account, so rebuilding the model
             # rows must carry it forward. A partial update (the UI never reads
             # the keys back) merges into the stored account in this same write.
-            inherited_storage = next((item['storage'] for item in previous if item.get('storage')), None)
+            inherited_storage = next(
+                (item['storage'] for item in models
+                 if (item.get('providerId') == provider_id or item['id'] == config_id) and item.get('storage')),
+                None,
+            )
             storage_values = storage_settings(storage, existing=inherited_storage) if storage is not None else inherited_storage
             peers = {item['modelId']: item for item in previous}
             saved = []
@@ -437,6 +448,41 @@ class ModelConfigs:
                         item['storage'] = dict(storage_values)
             self._write(remaining + saved)
             return [self._public(item) for item in saved]
+
+    def save_connection(self, url: str, api_key: str, entries: list[dict], *, connection_type='api', auth_mode=None,
+                         proxy_mode=None, capability_auto_check=None, provider_id=None,
+                         self_hosted_opt_in=None) -> dict:
+        if not 1 <= len(entries) <= len(MODEL_KINDS):
+            raise ProjectError('请选择 1—5 个模态。')
+        if len({entry['kind'] for entry in entries}) != len(entries):
+            raise ProjectError('同一连接中每个模态只能出现一次。')
+        if capability_auto_check is not None and type(capability_auto_check) is not bool:
+            raise ProjectError('自动能力检查设置必须为布尔值。')
+        if self_hosted_opt_in is not None and type(self_hosted_opt_in) is not bool:
+            raise ProjectError('自部署主动启用设置必须为布尔值。')
+        model_fields(url, 'connection', api_key)
+        with self.lock:
+            existing = self._read()
+            reused = next((item for item in existing if provider_id and item.get('providerId') == str(provider_id)), None)
+            if provider_id and reused is None:
+                raise ProjectError('连接已被删除，请重新加载。', 404)
+            shared = str(provider_id) if provider_id else str(uuid4())
+            saved, rejected = [], []
+            for entry in entries:
+                try:
+                    saved.extend(self.save_many(entry['kind'], url, entry['modelIds'], api_key, provider_id=shared,
+                                                connection_type=connection_type, protocol=entry.get('protocol'),
+                                                auth_mode=auth_mode, proxy_mode=proxy_mode,
+                                                model_options=entry.get('modelOptions'),
+                                                capability_auto_check=capability_auto_check,
+                                                self_hosted_opt_in=self_hosted_opt_in))
+                except ProjectError as error:
+                    rejected.append({'kind': entry['kind'], 'code': getattr(error, 'code', None) or 'connection_entry_invalid',
+                                     'message': str(error)})
+            if not saved:
+                raise ProjectError('这个连接没有保存任何模型。', 400, code='connection_entries_rejected')
+            peers = [item for item in self._read() if item.get('providerId') == shared]
+        return {'providerId': shared, 'saved': saved, 'rejected': rejected, 'kinds': sorted({item['kind'] for item in peers})}
 
     def delete_service(self, config_id: str) -> None:
         with self.lock:

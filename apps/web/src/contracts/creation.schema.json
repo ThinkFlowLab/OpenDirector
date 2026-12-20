@@ -5429,6 +5429,14 @@
               "bigmodel_video_frames",
               "bigmodel_video_prompt",
               "bigmodel_video_cancel",
+              "openrouter_model",
+              "openrouter_output",
+              "openrouter_parameters",
+              "openrouter_image",
+              "openrouter_frames",
+              "openrouter_media",
+              "openrouter_prompt",
+              "openrouter_video_cancel",
               "runninghub_model",
               "runninghub_prompt",
               "runninghub_aspect",
@@ -9501,8 +9509,8 @@
             "type": "string"
           },
           "size": {
-            "description": "Supported image dimensions or size preset.",
-            "pattern": "^(?:2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
+            "description": "Supported image dimensions, size preset, or auto when the provider chooses dimensions.",
+            "pattern": "^(?:auto|2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
             "title": "Size",
             "type": "string"
           }
@@ -10460,7 +10468,7 @@
               }
             ],
             "default": null,
-            "description": "Tool call within that turn that submitted this job; the command ID derives from both.",
+            "description": "Tool call within that turn that submitted this job; CLI operation IDs set the command ID directly, other calls derive it from both.",
             "title": "Agentcallid"
           }
         },
@@ -11634,6 +11642,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -11832,6 +11841,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -12017,6 +12027,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -12184,6 +12195,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -15747,7 +15759,7 @@
           },
           "type": {
             "const": "receipt.get",
-            "description": "Read the persisted receipt for a command ID or current-turn operation ID.",
+            "description": "Read the persisted receipt for a command ID or operation ID.",
             "title": "Type",
             "type": "string"
           },
@@ -21187,6 +21199,19 @@
             "description": "Allows an editable local recording ID when consent is omitted.",
             "title": "Autorecordingid",
             "type": "boolean"
+          },
+          "legacyConnectionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exact id released before the KDF change, for keyless connections only; older selections may carry it.",
+            "title": "Legacyconnectionid"
           },
           "requiresTranscript": {
             "description": "Registered voice must have a reference transcript.",
@@ -28709,6 +28734,14 @@
               "bigmodel_video_frames",
               "bigmodel_video_prompt",
               "bigmodel_video_cancel",
+              "openrouter_model",
+              "openrouter_output",
+              "openrouter_parameters",
+              "openrouter_image",
+              "openrouter_frames",
+              "openrouter_media",
+              "openrouter_prompt",
+              "openrouter_video_cancel",
               "runninghub_model",
               "runninghub_prompt",
               "runninghub_aspect",
@@ -32929,8 +32962,8 @@
             "type": "string"
           },
           "size": {
-            "description": "Supported image dimensions or size preset.",
-            "pattern": "^(?:2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
+            "description": "Supported image dimensions, size preset, or auto when the provider chooses dimensions.",
+            "pattern": "^(?:auto|2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
             "title": "Size",
             "type": "string"
           }
@@ -33900,7 +33933,7 @@
               }
             ],
             "default": null,
-            "description": "Tool call within that turn that submitted this job; the command ID derives from both.",
+            "description": "Tool call within that turn that submitted this job; CLI operation IDs set the command ID directly, other calls derive it from both.",
             "title": "Agentcallid"
           }
         },
@@ -35138,6 +35171,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -35327,6 +35361,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -35518,6 +35553,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -35689,6 +35725,7 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
@@ -39367,7 +39404,7 @@
           },
           "type": {
             "const": "receipt.get",
-            "description": "Read the persisted receipt for a command ID or current-turn operation ID.",
+            "description": "Read the persisted receipt for a command ID or operation ID.",
             "title": "Type",
             "type": "string"
           },
@@ -45017,6 +45054,19 @@
             "description": "Allows an editable local recording ID when consent is omitted.",
             "title": "Autorecordingid",
             "type": "boolean"
+          },
+          "legacyConnectionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exact id released before the KDF change, for keyless connections only; older selections may carry it.",
+            "title": "Legacyconnectionid"
           },
           "requiresTranscript": {
             "description": "Registered voice must have a reference transcript.",
