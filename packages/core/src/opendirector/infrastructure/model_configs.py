@@ -16,7 +16,7 @@ from opendirector.domain.providers.capabilities import agent_input_modalities
 from opendirector.domain.providers.local_models import local_error
 from opendirector.domain.providers.model_connection import connection_fields, connection_key, model_fields
 from opendirector.domain.providers.video_capabilities import check_video_config
-from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_REQUESTABLE, capability_fingerprint, codex_accepts_images, harness_config, harness_config_id
+from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, HARNESS_REQUESTABLE, capability_fingerprint, codex_accepts_images, harness_config
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 from opendirector.installation import legacy_state_file
 from opendirector.local_h3 import moss
@@ -334,9 +334,7 @@ class ModelConfigs:
     def resolve(self, config_id: str, kind: str, *, include_harness=True, require_running=False, active_harness=None) -> dict:
         with self.lock:
             item = next((item for item in self._read() if item["id"] == config_id and item["kind"] == kind), None)
-            if item is None and include_harness and any(
-                    kind in supported and config_id == harness_config_id(runtime, kind)
-                    for runtime, supported in HARNESS_CAPABILITIES.items()):
+            if item is None and include_harness and HARNESS_CONFIG_KINDS.get(config_id) == kind:
                 sources = self._verified_harness_configs(self._harness_connections(), active_harness)
                 item = next((item for item in sources if item['id'] == config_id), None)
             if item is None:

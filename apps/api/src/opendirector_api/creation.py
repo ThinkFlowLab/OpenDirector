@@ -47,6 +47,7 @@ from opendirector_api.localization import localized_error_for_language, localize
 
 
 CanvasHarness = Annotated[HarnessRuntime | Literal['default'], Header(alias='X-OpenDirector-Harness')]
+CommandHarness = Annotated[HarnessRuntime | Literal['default', 'pending'], Header(alias='X-OpenDirector-Harness')]
 CanvasHarnessModel = Annotated[str | None, Header(alias='X-OpenDirector-Harness-Model', max_length=200)]
 
 
@@ -311,7 +312,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
 
     @router.post('/projects/{project_id}/commands', response_model=CommandReceipt)
     async def execute(project_id: UUID, value: Command, request: Request, x_opendirector_session: UUID | None = Header(default=None),
-                      x_canvas_import: str | None = Header(default=None), active_harness: CanvasHarness = 'default'):
+                      x_canvas_import: str | None = Header(default=None), active_harness: CommandHarness = 'default'):
         # Source is selected by the trusted entrypoint, never by a payload flag.
         if value.projectId != project_id:
             raise ProjectError('命令不属于当前工程。')

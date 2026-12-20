@@ -2783,11 +2783,14 @@ test("canvas submissions and group retries use the current project Harness", asy
   try {
     const groupId = crypto.randomUUID();
     await client.command("pipeline.start", { scope: { kind: "group", groupId }, cachePolicy: "force_all" });
+    await client.command("pipeline.retry", { executionId: crypto.randomUUID() });
+    client.activeHarness = "default";
+    await client.command("pipeline.start", { scope: { kind: "group", groupId }, cachePolicy: "force_all" });
     client.activeHarness = "claude";
     await client.command("pipeline.retry", { executionId: crypto.randomUUID() });
     client.activeHarness = "codex";
     await client.command("generation.submit", { specId: crypto.randomUUID(), expectedSpecRevision: 1 });
-    assert.deepEqual(seen, ["default", "claude", "codex"]);
+    assert.deepEqual(seen, ["pending", "pending", "default", "claude", "codex"]);
   } finally {
     globalThis.fetch = previousFetch;
   }

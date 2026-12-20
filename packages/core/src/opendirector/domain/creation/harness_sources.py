@@ -26,6 +26,10 @@ def harness_config_id(runtime: str, kind: str) -> str:
     return str(uuid5(NAMESPACE_URL, f'opendirector:harness://{runtime}:{kind}'))
 
 
+HARNESS_CONFIG_KINDS = {harness_config_id(runtime, kind): kind
+                        for runtime, kinds in HARNESS_CAPABILITIES.items() for kind in kinds}
+
+
 def harness_config(runtime: str, kind: str, *, codex_images: bool = False) -> dict:
     return dict(
         id=harness_config_id(runtime, kind),

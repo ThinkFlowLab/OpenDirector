@@ -98,7 +98,7 @@ type ReferenceEdgeEvidence = {
 /** One server snapshot and one command queue per open project. No writable
  * business graph, browser result ownership or generation history is persisted. */
 export class CreationClient {
-  activeHarness: AgentRuntime = "default";
+  activeHarness: AgentRuntime | null = null;
   activeHarnessModel: string | null = null;
   snapshot!: ProjectSnapshot;
   referenceStates = new Map<
@@ -424,7 +424,7 @@ export class CreationClient {
       snapshot: ProjectSnapshot;
       edges: ReferenceEdgeEvidence[];
     }>(`${creationPath(this.id)}/canvas`, { headers: {
-      "X-OpenDirector-Harness": this.activeHarness,
+      "X-OpenDirector-Harness": this.activeHarness ?? "default",
       ...(this.activeHarnessModel ? { "X-OpenDirector-Harness-Model": this.activeHarnessModel } : {}),
     } });
     if (
@@ -487,7 +487,7 @@ export class CreationClient {
       ? { "X-Canvas-Import": importedFrom }
       : {};
     if (type === "generation.submit" || type === "pipeline.start" || type === "pipeline.retry") {
-      extra["X-OpenDirector-Harness"] = this.activeHarness;
+      extra["X-OpenDirector-Harness"] = this.activeHarness ?? (type === "generation.submit" ? "default" : "pending");
       if (this.activeHarness === "codex" || this.activeHarness === "claude") {
         payload = { ...payload, harnessModelId: this.activeHarnessModel ?? undefined };
       }

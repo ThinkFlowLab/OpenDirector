@@ -254,7 +254,7 @@ export function useBackendModels(projectId: string) {
   const [assistantRuntime, setAssistantRuntime] = useState<{ projectId: string; runtime: AgentRuntime; model: string | null } | null>(null);
   const reportAssistantRuntime = useCallback((id: string, runtime: AgentRuntime | null, model?: string | null) => {
     const client = creationClient(id);
-    client.activeHarness = runtime ?? "default";
+    client.activeHarness = runtime;
     const selected = model && model !== "default" ? model : null;
     client.activeHarnessModel = selected;
     setAssistantRuntime(current => {

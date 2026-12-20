@@ -9,7 +9,7 @@ from filelock import FileLock, Timeout
 
 from opendirector.application.creation.creation_workflow_assembly import CreationWorkflowAssembly
 from opendirector.domain.creation.commands import parse_command
-from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, harness_config_id
+from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, harness_config_id
 from opendirector.domain.creation.pipeline import (
     ACTIVE_EXECUTION_STATUSES,
     TERMINAL_EXECUTION_STATUSES,
@@ -206,10 +206,14 @@ class PipelineExecutor:
         specs = {spec.id: spec for spec in snapshot.generationSpecs}
         proofs = self.generation.pipeline_harness_proofs(active_harness, specs.values())
         for step in steps:
-            if step['kind'] != 'generation' or step.get('jobId'):
+            if step['kind'] != 'generation':
                 continue
             item = items.get(step['itemId'])
             spec = specs.get(item.binding.objectRef.id) if item and item.binding.role == 'generation' else None
+            if active_harness == 'pending' and spec is not None and str(spec.modelConfigId) in HARNESS_CONFIG_KINDS:
+                raise ProjectError('正在读取助手所选模型，请加载完成后重试。', 409, code='harness_selection_pending')
+            if step.get('jobId'):
+                continue
             if spec is None:
                 raise ProjectError('找不到节点的生成配置。', 409, code='pipeline_step_invalid')
             model_id = str(spec.modelConfigId)
@@ -254,7 +258,7 @@ class PipelineExecutor:
                     'projectId': str(project_id),
                     'executionId': execution_id,
                     'scope': payload.scope.model_dump(mode='json'),
-                    'activeHarness': active_harness or 'default',
+                    'activeHarness': 'default' if active_harness in (None, 'pending') else active_harness,
                     'cachePolicy': payload.cachePolicy,
                     'stopOnFailure': bool(payload.stopOnFailure),
                     'maxConcurrency': int(payload.maxConcurrency),
@@ -346,7 +350,7 @@ class PipelineExecutor:
                             raise ProjectError('仅失败、暂停或已取消的流水线可以重试。', 409, code='pipeline_invalid_state')
                         record['pauseRequested'] = False
                         record['cancelRequested'] = False
-                        record['activeHarness'] = active_harness or 'default'
+                        record['activeHarness'] = 'default' if active_harness in (None, 'pending') else active_harness
                         record['issue'] = None
                         if payload is not None:
                             record['stopOnFailure'] = bool(payload.stopOnFailure)

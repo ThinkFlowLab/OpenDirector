@@ -762,6 +762,37 @@ async def test_pending_generation_keeps_its_original_source(project, monkeypatch
 
 
 @pytest.mark.anyio
+async def test_pending_assistant_selection_defers_harness_pipeline_admission(project):
+    store, pid, session = project
+    provider = StubProvider()
+    generation, pipelines, api = _make_runtime(project, provider)
+    api_node, _ = _make_text_node(project, api, 'API step')
+    configs = generation.configs
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+    harness_node, _ = _make_text_node(project, configs.harness_sources()[0], 'Harness step')
+
+    def start(*nodes):
+        return parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+                                  payload=dict(scope=dict(kind='selection', itemIds=[node.id for node in nodes]))))
+
+    try:
+        with pytest.raises(ProjectError) as error:
+            await generation.execute(start(api_node, harness_node), session=session, active_harness='pending')
+        assert error.value.code == 'harness_selection_pending'
+        assert not provider.calls and not store.snapshot(pid).jobs
+        assert await pipelines.history(pid) == []
+
+        api_run = await generation.execute(start(api_node), session=session, active_harness='pending')
+        assert (await _wait_pipeline(pipelines, pid, api_run.pipelineExecutionId))['status'] == 'succeeded'
+        assert provider.calls == ['API step']
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(('assistant_model', 'retry_model'), [('selected-b', 'selected-b'), (None, 'cli-default')])
 async def test_pipeline_retry_uses_current_assistant_model(project, monkeypatch, assistant_model, retry_model):
     from opendirector.agent import harness_generation
@@ -806,6 +837,12 @@ async def test_pipeline_retry_uses_current_assistant_model(project, monkeypatch,
         assert failed['status'] == 'failed'
         assert sent == ['selected-a']
         failed_job_id = UUID(failed['steps'][0]['jobId'])
+        pending_retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
+                                           payload=dict(executionId=execution_id)))
+        with pytest.raises(ProjectError) as error:
+            await generation.execute(pending_retry, session=session, active_harness='pending')
+        assert error.value.code == 'harness_selection_pending'
+        assert await pipelines.status(pid, execution_id) == failed
 
         await execute({'type': 'pipeline.retry', 'payload': {
             'executionId': execution_id, 'harnessModelId': 'selected-a',
