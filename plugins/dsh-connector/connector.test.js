@@ -1,7 +1,8 @@
 import { projectLinks } from './projects.js'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, symlink, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import vm from 'node:vm'
 import { join } from 'node:path'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -108,4 +109,48 @@ test('switch only after probing, preserve original on failure and reject stale c
   const state = await runtime.status()
   assert.equal(state.bound, null)
   assert.equal(state.remoteUrl, 'https://two.test')
+})
+
+test('registers Arabic strings with the same keys as Chinese and English', async () => {
+  const source = await readFile(new URL('./client.js', import.meta.url), 'utf8')
+  let registration
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load: (module) => {
+          registration = module
+        },
+      },
+    },
+  }
+  vm.runInNewContext(source, sandbox)
+  const client = registration.factory((name) => {
+    assert.equal(name, 'react')
+    return { createElement: () => ({}) }
+  })
+  let locales
+  client.apply({
+    effect: (register) => register(),
+    slots: {
+      inject: (name, register) => register(),
+      register: () => {},
+    },
+    locale: {
+      register: (namespace, values) => {
+        assert.equal(namespace, 'opendirector-desk')
+        locales = values
+      },
+      bind: () => (key) => key,
+    },
+  })
+  assert.deepEqual(Object.keys(locales.ar).sort(), Object.keys(locales.en).sort())
+  assert.deepEqual(Object.keys(locales.ar).sort(), Object.keys(locales.zh).sort())
+  assert.equal(locales.ar.lang, 'ar-EG')
+  assert.match(locales.ar.recent, /[؀-ۿ]/)
+  assert.match(locales.ar.connect, /[؀-ۿ]/)
+  const metadata = JSON.parse(
+    await readFile(new URL('./locale/ar.json', import.meta.url), 'utf8'),
+  )
+  assert.match(metadata.meta.title, /[؀-ۿ]/)
+  assert.match(metadata.meta.description, /[؀-ۿ]/)
 })
