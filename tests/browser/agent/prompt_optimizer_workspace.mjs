@@ -158,6 +158,9 @@ try {
     localStorage.setItem("opendirector.locale.v1", "en-US");
   });
   await page.goto(base + "/ai-tool/ai-canvas/" + source.id);
+  await page.locator('.cw-workspace[aria-busy="false"]').waitFor();
+  headers["X-OpenDirector-Client-Partition"] = await page.evaluate(() =>
+    localStorage.getItem("opendirector.clientPartition.v1") ?? "");
   const mode = name => page.getByTestId("workspace-mode-" + name);
   const selectModel = async config => {
     await mode("agent").click();

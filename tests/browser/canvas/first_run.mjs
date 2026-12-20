@@ -107,6 +107,11 @@ try {
   await page.goto(`${url}?setup=models`);
   await page.locator("#settings-dialog .cw-settings-close").click();
   await welcomeTitle.waitFor();
+  const assistantHeaders = {
+    ...headers,
+    "X-OpenDirector-Client-Partition": await page.evaluate(() =>
+      localStorage.getItem("opendirector.clientPartition.v1") ?? ""),
+  };
   await page.goto(`${url}?setup=welcome&from=onboarding`);
   await welcomeTitle.waitFor();
   await welcome.getByRole("alert").getByText("Could not read model configuration. Try again.").waitFor();
@@ -186,7 +191,7 @@ try {
   assert.ok(await chatStart.isEnabled(), "The blocked canvas offers the chat route");
   assert.equal(await savedMode(), null);
   await welcome.getByRole("button", { name: "Back" }).click();
-  const languageAssistant = await page.request.get(base + projectPath + "/assistant", { headers });
+  const languageAssistant = await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders });
   assert.ok(languageAssistant.ok(), await languageAssistant.text());
   assert.equal((await languageAssistant.json()).modelSelections.agent, savedLanguage.id);
 
@@ -226,7 +231,7 @@ try {
   probe.resolve();
   assert.equal(await welcome.getByRole("button", { name: "Continue" }).count(), 0);
 
-  const assistant = await page.request.get(base + projectPath + "/assistant", { headers });
+  const assistant = await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders });
   assert.ok(assistant.ok(), await assistant.text());
   assert.equal((await assistant.json()).runtime, "codex");
 
@@ -367,7 +372,7 @@ try {
   await harnessLanguage.waitFor();
   await welcome.getByRole("button", { name: new RegExp(`^${languageModel}`) }).click();
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
-  const harnessAssistant = await page.request.get(base + projectPath + "/assistant", { headers });
+  const harnessAssistant = await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders });
   assert.ok(harnessAssistant.ok(), await harnessAssistant.text());
   assert.equal((await harnessAssistant.json()).runtime, "codex");
   assert.equal((await harnessAssistant.json()).modelSelections.agent, savedLanguage.id);

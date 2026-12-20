@@ -104,6 +104,8 @@ try {
   });
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}`);
   await page.locator('.cw-workspace[aria-busy="false"]').waitFor();
+  headers["X-OpenDirector-Client-Partition"] = await page.evaluate(() =>
+    localStorage.getItem("opendirector.clientPartition.v1") ?? "");
   const workspace = page.locator("[data-workspace-mode]");
   const canvas = page.getByTestId("canvas-region");
   const assistant = page.locator("#canvas-assistant");

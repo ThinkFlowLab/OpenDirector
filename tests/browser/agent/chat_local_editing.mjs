@@ -48,6 +48,9 @@ try {
   // A returning creator can edit local media after the model configuration is removed.
   await page.addInitScript(() => localStorage.setItem("opendirector.modelSetup.v1", "dismissed"));
   await page.goto(base + "/ai-tool/ai-canvas/" + projectId);
+  await page.getByText("Saved on this device", { exact: true }).waitFor({ state: "attached" });
+  headers["X-OpenDirector-Client-Partition"] = await page.evaluate(() =>
+    localStorage.getItem("opendirector.clientPartition.v1") ?? "");
   const mode = page.getByTestId("workspace-mode-agent");
   await mode.click();
   const assets = page.locator(".cw-creation-assets");

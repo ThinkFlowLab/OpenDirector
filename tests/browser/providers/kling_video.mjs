@@ -508,6 +508,8 @@ try {
         `${base}/ai-tool/ai-canvas/${unopenedId}?creation=unified`,
       );
       await unopened.getByText(text.saved, { exact: true }).waitFor();
+      headers["X-OpenDirector-Client-Partition"] = await unopened.evaluate(() =>
+        localStorage.getItem("opendirector.clientPartition.v1") ?? "");
       await until(async () => assistantHeld, Boolean, "assistant read held");
       // Keep the canvas-only path while the assistant's model selection is loading.
       const chatToggle = unopened.locator(".cw-chat-button");

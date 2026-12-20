@@ -70,7 +70,13 @@ try {
   await welcome.getByRole("heading", { name: "Choose how to create", exact: true }).waitFor();
   assert.equal(await welcome.getByRole("searchbox", { name: "Search language models" }).count(), 0);
 
-  const assistant = await page.request.get(base + projectPath + "/assistant", { headers });
+  const assistant = await page.request.get(base + projectPath + "/assistant", {
+    headers: {
+      ...headers,
+      "X-OpenDirector-Client-Partition": await page.evaluate(() =>
+        localStorage.getItem("opendirector.clientPartition.v1") ?? ""),
+    },
+  });
   assert.ok(assistant.ok(), await assistant.text());
   const draft = await assistant.json();
   assert.equal(draft.runtime, "codex");

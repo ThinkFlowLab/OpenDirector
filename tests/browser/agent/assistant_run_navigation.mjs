@@ -103,6 +103,8 @@ try {
   await page
     .getByText("已保存到本机", { exact: true })
     .waitFor({ state: "attached" });
+  headers["X-OpenDirector-Client-Partition"] = await page.evaluate(() =>
+    localStorage.getItem("opendirector.clientPartition.v1") ?? "");
   const panel = page.getByRole("complementary", {
     name: "AI 对话",
     exact: true,

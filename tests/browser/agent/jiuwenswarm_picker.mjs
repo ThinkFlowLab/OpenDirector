@@ -99,6 +99,8 @@ try {
   );
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}`);
   await page.getByText("已保存到本机", { exact: true }).waitFor();
+  headers["X-OpenDirector-Client-Partition"] = await page.evaluate(() =>
+    localStorage.getItem("opendirector.clientPartition.v1") ?? "");
   const chatToggle = page.getByRole("button", { name: "与 AI 对话", exact: true });
   if (await chatToggle.getAttribute("aria-expanded") === "false") await chatToggle.click();
   const trigger = page.getByRole("button", { name: /^Agent：/ });
