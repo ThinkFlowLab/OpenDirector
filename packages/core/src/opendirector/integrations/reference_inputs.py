@@ -314,6 +314,16 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
         return (source_kind == 'video' and kind == 'video' and mode == 'continuation'
                 and roles_by_asset.get(str(meta['id']), ['continuation']) == ['continuation'])
 
+    def check_media_bytes():
+        if media_bytes > 100 * 1024 * 1024:
+            raise ProjectError('参考素材合计超过 100 MB，请缩小文件。', 413)
+
+    def budgeted(listed):
+        for asset_id, meta, source_kind in listed:
+            check_media_bytes()
+            yield ((None, meta, source_kind) if latent_source(meta, source_kind)
+                   else next(references(store, task['projectId'], [asset_id], overrides)))
+
     sources = references(store, task['projectId'], task['referenceIds'], overrides)
     soundtracks = 0
     if rules['profile'] == 'vllm-omni-h3':
@@ -321,9 +331,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
         listed = list(reference_metadata(store, task['projectId'], task['referenceIds'], overrides))
         soundtracks = embedded_soundtracks((meta, source_kind) for _, meta, source_kind in listed
                                            if not latent_source(meta, source_kind))
-        sources = ((None, meta, source_kind) if latent_source(meta, source_kind)
-                   else next(references(store, task['projectId'], [asset_id], overrides))
-                   for asset_id, meta, source_kind in listed)
+        sources = budgeted(listed)
     for index, (data, meta, source_kind) in enumerate(sources, 1):
         entry = {'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': source_kind, 'transmission': 'content'}
         ark_id = ark_assets.get(str(meta['id']))
@@ -537,8 +545,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
         raise ProjectError(f'视频参考最多 {segment_video_limit} 段，总时长不超过 {media_seconds} 秒。')
     if rules['profile'] == 'fasth3-omni' and len(result['images']) + len(result['videos']) + len(result['audios']) > FASTH3_MEDIA_REFERENCE_LIMIT:
         raise ProjectError(f'FastH3-Omni 的图片、视频和音频参考合计最多 {FASTH3_MEDIA_REFERENCE_LIMIT} 项。')
-    if media_bytes > 100 * 1024 * 1024:
-        raise ProjectError('参考素材合计超过 100 MB，请缩小文件。', 413)
+    check_media_bytes()
     if complete and not rules.get('audioReferenceStandalone') and result['audios'] and not (result['images'] or result['videos']) and mode != 'continuation':
         raise ProjectError('音频参考须搭配至少一张参考图片或一段参考视频。')
     if rules['profile'] == 'fasth3-omni' and not dual_frames:

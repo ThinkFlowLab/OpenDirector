@@ -345,6 +345,34 @@ def test_native_h3_reads_reference_metadata_first_and_only_the_bytes_it_uploads(
     assert reads == [*metadata, ('content', 'voice')]
 
 
+def test_native_h3_stops_reading_references_once_they_pass_100_mb():
+    assets = {
+        'first': {'name': 'first.mp4', 'kind': 'video', 'type': 'video/mp4', 'durationMs': 3000},
+        'second': {'name': 'second.mp4', 'kind': 'video', 'type': 'video/mp4', 'durationMs': 3000},
+        'voice': {'name': 'voice.wav', 'kind': 'audio', 'type': 'audio/wav', 'durationMs': 3000},
+        'still': {'name': 'still.png', 'kind': 'image', 'type': 'image/png', 'width': 320, 'height': 320},
+    }
+    still, reads = io.BytesIO(), []
+    Image.new('RGB', (320, 320)).save(still, 'PNG')
+    contents = {'first': bytes(50 * 1024 * 1024), 'second': bytes(50 * 1024 * 1024), 'voice': bytes(1024),
+                'still': still.getvalue()}
+
+    class Store:
+        def asset_metadata(self, owner, key):
+            return {'id': key, 'fingerprint': '', **assets[key]}
+
+        def asset(self, owner, key):
+            reads.append(key)
+            return contents[key], {'id': key, 'fingerprint': '', **assets[key]}
+
+    task = {'kind': 'video', 'projectId': 'project', 'prompt': '沿视频 1 的路线登上灯塔', 'videoMode': 'reference',
+            'referenceIds': list(assets), 'parameters': {}}
+    with pytest.raises(ProjectError, match='100 MB') as failure:
+        generation_references(Store(), task, H3)
+    assert failure.value.status == 413
+    assert reads == ['first', 'second', 'voice']
+
+
 def test_fasth3_preflight_checks_imported_reference_image_geometry(tmp_path_factory):
     for size, error_code in [
         ((250, 450), 'reference_image_too_small'), ((256, 450), None), ((256, 800), 'reference_invalid'),
