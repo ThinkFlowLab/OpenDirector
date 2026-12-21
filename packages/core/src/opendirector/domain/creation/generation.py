@@ -875,10 +875,10 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
             label = '视频' if kind == 'video' else '音频'
             if rules.profile == 'happywan':
                 raise ProjectError('HappyWan 参考视频和音频每段须为 2–45 秒，同类素材总时长最多 45 秒。', 422, code='happywan_duration')
-            if rules.profile == higgsfield.PROFILE:
-                raise ProjectError('参考视频和音频每段须为 2–30 秒，同类素材总时长不能超过 30 秒。', 422, code='higgsfield_duration')
-            if rules.referenceMediaSeconds is not None:
+            if rules.profile == 'vllm-omni-h3':
                 raise ValueError(f'参考视频和音频每段须为 {minimum:g}–{maximum:g} 秒，同类素材总时长不能超过 {maximum:g} 秒。')
+            if rules.referenceMediaSeconds is not None:
+                raise ProjectError('参考视频和音频每段须为 2–30 秒，同类素材总时长不能超过 30 秒。', 422, code='higgsfield_duration')
             raise ValueError(f'{label}参考的时长必须已知，且总时长不能超过 {REFERENCE_MEDIA_SECONDS} 秒。')
     if rules.profile == 'fasth3-omni' and sum(ref.asset.kind in {'image', 'video', 'audio'} and ref.referenceId != guide_id
             for ref in references if ref.transmission != 'context_only') > FASTH3_MEDIA_REFERENCE_LIMIT:

@@ -529,6 +529,10 @@ def test_guided_fasth3_requests_upload_the_reference_video_before_the_image(tmp_
     async def submitted(external_id):
         assert external_id == 'video_gen_1'
 
+    plain = {key: value for key, value in task.items() if key != 'h3Guide'}
+    assert asyncio.run(providers.generate(config, plain, submitted)) == ('mp4', raw)
+    assert server.posts.pop()[1] == [('input_references', 'costume.png', 'image/png'),
+                                     ('input_references', 'video_2.mp4', 'video/mp4')]
     assert asyncio.run(providers.generate(config, task, submitted)) == ('mp4', raw)
     [(fields, files)] = server.posts
     assert 'timeline_guides' in fields
