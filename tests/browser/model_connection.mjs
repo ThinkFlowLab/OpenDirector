@@ -1706,6 +1706,10 @@ try {
     await manualCurrentBox.waitFor();
     assert.equal(await manualCurrentBox.isChecked(), true,
       "a manually entered model is selected on the current connection");
+    await manualCurrentBox.uncheck();
+    await manualCurrentBox.check();
+    assert.equal(await manualCurrentBox.isChecked(), true,
+      "a manually entered model can be unchecked and re-selected");
     await manualCurrentWizard.getByRole("button", {
       name: "Configure all modalities with one API key", exact: true,
     }).click();

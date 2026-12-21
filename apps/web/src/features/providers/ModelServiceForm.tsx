@@ -815,7 +815,6 @@ export function ModelServiceForm({
           onChange={(ids) => {
             keepResumeReceipts();
             setSelectedModels(ids);
-            setManualModelIds((current) => current.filter((id) => ids.includes(id)));
             setSelectionEdited(true);
             setError("");
           }}
