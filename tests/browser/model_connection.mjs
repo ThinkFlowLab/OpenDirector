@@ -1533,6 +1533,61 @@ try {
     await firstRun.close();
   }
 
+  const uneditedAgentProjectId = crypto.randomUUID();
+  const uneditedAgentCreate = await fetch(
+    `${base}/api/creation/projects/${uneditedAgentProjectId}/commands`, {
+      method: "POST", headers,
+      body: JSON.stringify({
+        projectId: uneditedAgentProjectId, commandId: crypto.randomUUID(), type: "project.create",
+        payload: { name: `Unedited agent one-key ${uneditedAgentProjectId.slice(0, 8)}` },
+      }),
+    });
+  assert.ok(uneditedAgentCreate.ok, await uneditedAgentCreate.text());
+  const uneditedAgentPage = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 1000 } });
+  try {
+    uneditedAgentPage.setDefaultTimeout(15000);
+    const discoveredAgentModels = ["qwen-max", "qwen-plus", "qwen-turbo"];
+    await uneditedAgentPage.route("**/api/model-configs/discover", (route) =>
+      route.fulfill({ json: { models: discoveredAgentModels } }));
+    await uneditedAgentPage.goto(`${base}/ai-tool/ai-canvas/${uneditedAgentProjectId}`);
+    const uneditedWizard = uneditedAgentPage.locator("dialog");
+    await uneditedWizard.getByRole("button", { name: "Get started", exact: true }).click();
+    await uneditedWizard.getByRole("button", { name: "Set up a language model", exact: true }).click();
+    await uneditedWizard.getByRole("button", { name: "Add a language model", exact: true }).click();
+    await uneditedWizard.getByRole("combobox", { name: "Provider", exact: true }).click();
+    await uneditedWizard.getByRole("option", {
+      name: "Alibaba Cloud Model Studio (Beijing)", exact: true,
+    }).click();
+    await uneditedWizard.getByLabel("API Key", { exact: true }).fill("fixture-unedited-agent");
+    await uneditedWizard.getByRole("button", { name: "Fetch models", exact: true }).click();
+    for (const model of discoveredAgentModels) {
+      const box = uneditedWizard.getByRole("checkbox", { name: model, exact: true });
+      await box.waitFor();
+      assert.equal(await box.isChecked(), true,
+        `${model} starts auto-selected in the first form`);
+    }
+    await uneditedWizard.getByRole("button", {
+      name: "Configure all modalities with one API key", exact: true,
+    }).click();
+    const uneditedMulti = uneditedWizard.getByRole("form", { name: "Add a connection" });
+    await uneditedMulti.waitFor();
+    const uneditedAgent = uneditedMulti.getByRole("region", { name: "Chat agent" });
+    const agentBoxes = uneditedAgent.locator(".cw-connection-model-row input[type=\"checkbox\"]");
+    await agentBoxes.first().waitFor();
+    const selectedAgentModels = await agentBoxes.evaluateAll((boxes) =>
+      boxes
+        .filter((box) => box.checked)
+        .map((box) => box.closest(".cw-connection-model-row")?.getAttribute("data-model-id")));
+    assert.equal(selectedAgentModels.length, 1,
+      "unedited one-key setup selects one random agent model instead of every discovered model");
+    assert.ok(
+      [...discoveredAgentModels, "qwen3.8-max"].includes(selectedAgentModels[0]),
+      `unexpected default agent model ${selectedAgentModels[0]}`,
+    );
+  } finally {
+    await uneditedAgentPage.close();
+  }
+
   const staleWorkspaceProjectId = crypto.randomUUID();
   const staleWorkspaceCreate = await fetch(
     `${base}/api/creation/projects/${staleWorkspaceProjectId}/commands`, {

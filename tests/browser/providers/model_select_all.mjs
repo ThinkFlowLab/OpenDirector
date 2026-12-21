@@ -608,8 +608,12 @@ try {
     await button(copy["en-US"].fetch, bailianDialog).click();
     const bailianPicker = bailianDialog.locator(".cw-model-picker");
     await bailianPicker.getByRole("checkbox", { name: "qwen-max", exact: true }).waitFor();
-    await bailianPicker.getByRole("checkbox", { name: "qwen-max", exact: true }).check();
-    await bailianPicker.getByRole("checkbox", { name: "qwen-plus", exact: true }).check();
+    const qwenMaxBox = bailianPicker.getByRole("checkbox", { name: "qwen-max", exact: true });
+    const qwenPlusBox = bailianPicker.getByRole("checkbox", { name: "qwen-plus", exact: true });
+    await qwenMaxBox.uncheck();
+    await qwenMaxBox.check();
+    await qwenPlusBox.uncheck();
+    await qwenPlusBox.check();
     await bailianPicker.getByRole("radio", { name: copy["en-US"].currentAria("qwen-plus"), exact: true }).check();
     await bailianDialog.getByText(copy["en-US"].willEnableCurrent("qwen-plus"), { exact: true }).waitFor();
     await button("Configure all modalities with one API key", bailianDialog).click();

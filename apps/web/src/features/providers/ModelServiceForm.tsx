@@ -525,7 +525,7 @@ export function ModelServiceForm({
               ...manualModelIds,
             ])]
           : presetModels;
-        const carriedModels = id === kind
+        const carriedModels = id === kind && selectionEdited
           ? selectedModels.filter((modelId) => models.includes(modelId))
           : [];
         const carried = carriedModels.length > 0;
