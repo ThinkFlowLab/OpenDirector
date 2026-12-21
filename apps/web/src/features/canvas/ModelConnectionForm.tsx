@@ -511,22 +511,24 @@ export function ModelConnectionForm({
           if (sequences[result.kind] !== discoverySeq.current[result.kind]) continue;
           const state = next[result.kind];
           if (!state) continue;
+          if (result.error) {
+            next[result.kind] = {
+              ...state,
+              error: result.error.code,
+              fetched: false,
+            };
+            continue;
+          }
           const declared = presetModels(result.kind, state);
-          const models = result.error
-            ? result.models
-            : [...new Set([...declared, ...result.models, ...state.manualModels])];
-          const discovered = result.error ? [] : [...new Set(result.models)];
+          const models = [...new Set([...declared, ...result.models, ...state.manualModels])];
+          const discovered = [...new Set(result.models)];
           const previousAuto = new Set(state.autoSelected);
-          const explicit = result.error
-            ? []
-            : state.selected.filter(
-                (id) => !previousAuto.has(id) && models.includes(id),
-              );
-          const keptAuto = result.error
-            ? []
-            : state.autoSelected.filter((id) => discovered.includes(id));
+          const explicit = state.selected.filter(
+            (id) => !previousAuto.has(id) && models.includes(id),
+          );
+          const keptAuto = state.autoSelected.filter((id) => discovered.includes(id));
           const initialAuto = (() => {
-            if (result.error || state.selectionInitialized) return [];
+            if (state.selectionInitialized) return [];
             if (!singleDiscoverySelection) return discovered;
             if (explicit.length > 0) return [];
             const picked = randomModelChoice(discovered);
@@ -540,12 +542,10 @@ export function ModelConnectionForm({
             selected,
             autoSelected,
             discovered,
-            error: result.error?.code ?? "",
-            fetched: !result.error,
-            selectionInitialized: result.error
-              ? state.selectionInitialized
-              : state.selectionInitialized || discovered.length > 0,
-                };
+            error: "",
+            fetched: true,
+            selectionInitialized: state.selectionInitialized || discovered.length > 0,
+          };
         }
         return next;
       });

@@ -1460,13 +1460,15 @@ try {
       "typing the API key keeps the default agent selection");
     const staleBailianModel = `stale-bailian-${suffix}`;
     let bailianDiscovery = { agent: [staleBailianModel] };
+    let failBailianImageDiscovery = false;
     await firstRun.route("**/api/model-configs/discover-many", async (route) => {
       const { kinds: requested } = route.request().postDataJSON();
       return route.fulfill({
         json: {
-          results: requested.map(({ kind, protocol }) => ({
-            kind, protocol, error: null, models: bailianDiscovery[kind] ?? [],
-          })),
+          results: requested.map(({ kind, protocol }) =>
+            kind === "image" && failBailianImageDiscovery
+              ? { kind, protocol, error: { code: "request_failed", message: "" }, models: [] }
+              : { kind, protocol, error: null, models: bailianDiscovery[kind] ?? [] }),
         },
       });
     });
@@ -1491,6 +1493,34 @@ try {
       "the default agent selection survives a credential change and discovery");
     assert.equal(await agentRegion.getByRole("checkbox", { name: "qwen-max", exact: true }).isChecked(), false,
       "other discovered models remain manually selectable and unchecked");
+    const imageRegion = wizardForm.getByRole("region", { name: "Image generation" });
+    const imageModels = imageRegion.getByRole("group", { name: "Image generation models" });
+    const defaultImageModel = await imageModels.locator(
+      '.cw-connection-model-row:has(input[type="checkbox"]:checked)',
+    ).getAttribute("data-model-id");
+    assert.ok(defaultImageModel, "one default image model is selected");
+    const manualImageModel = "bailian-manual-image";
+    await imageRegion.getByRole("button", { name: "Add manually", exact: true }).click();
+    await imageRegion.locator(".cw-model-manual input").fill(manualImageModel);
+    await imageRegion.locator(".cw-model-manual")
+      .getByRole("button", { name: "Add", exact: true }).click();
+    const manualImageBox = imageRegion.getByRole("checkbox", { name: manualImageModel, exact: true });
+    assert.equal(await manualImageBox.isChecked(), true, "a manually added image model is selected");
+    failBailianImageDiscovery = true;
+    await wizardForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+    await imageRegion.getByText(
+      "The model list could not be read. Check the service address, key and protocol.",
+      { exact: true },
+    ).waitFor();
+    assert.equal(
+      await imageRegion.getByRole("checkbox", { name: defaultImageModel, exact: true }).isChecked(),
+      true,
+      "a failed discovery keeps the default image selection",
+    );
+    assert.equal(await manualImageBox.isChecked(), true,
+      "a failed discovery keeps the manually added image selection");
+    await manualImageBox.uncheck();
+    failBailianImageDiscovery = false;
     let rejectBailianImage = true;
     await firstRun.route("**/api/model-configs/connections", async (route) => {
       const request = route.request();
@@ -1524,6 +1554,11 @@ try {
       "one-key setup keeps the preset agent selection after the connection change");
     assert.equal(firstAgentEntry.modelIds.includes(staleBailianModel), false,
       "one-key setup never saves a model discovered for the previous workspace or API key");
+    assert.deepEqual(
+      firstBailianBody.entries.find((entry) => entry.kind === "image")?.modelIds,
+      [defaultImageModel],
+      "save keeps the image modality and its default model after a failed discovery",
+    );
     assert.deepEqual((await firstBailianResponse.json()).rejected.map((item) => item.code), ["bailian_model"]);
     await wizardForm.getByText("Saved 3 modalities", { exact: true }).waitFor();
     await wizardForm.getByText(
