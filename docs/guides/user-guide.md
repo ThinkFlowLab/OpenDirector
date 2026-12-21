@@ -123,8 +123,8 @@ In **General** settings, you can switch themes and adjust the watermark removal 
 
 ### Alibaba Cloud Model Studio image, video, and speech
 
-The unified **Alibaba Cloud Model Studio** presets work across chat, image generation, video, and speech synthesis with one regional API key. In **Add service**, choose the preset for your region, then paste the pay-as-you-go **Base URL**
-and **API Key** from the same workspace in the Model Studio console. Check the detected workspace
+The unified **Alibaba Cloud Model Studio** preset works across chat, image generation, video, and speech synthesis with one regional API key. In **Add service**, choose **Alibaba Cloud Model Studio (Beijing)**, then paste the pay-as-you-go **Base URL**
+and **API Key** from the same region or workspace in the Model Studio console. Check the detected workspace
 and region. Open **Advanced connection settings** to see the request URL. The service form shows chat, image, video, and speech modalities inline with one supported preset model checked by default for each; keep that default or choose another supported model, then save once to enable them with the same key. Select `happywan` or `happywan-prime` for video, then choose the model in a video node or ask the Agent to use it. Use **First/last frame**
 for either frame or both, **Reference** for mixed media, and **Edit video** or
 **Extend video** with a single source video. When editing, you can also attach reference images and audio. **Save final frame** adds a JPEG
