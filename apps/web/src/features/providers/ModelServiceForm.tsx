@@ -135,6 +135,7 @@ export function ModelServiceForm({
       : [],
   );
   const [modelIds, setModelIds] = useState<string[]>(selectedModels);
+  const [manualModelIds, setManualModelIds] = useState<string[]>([]);
   const [discoveredFor, setDiscoveredFor] = useState<string | null>(null);
   const [selectionEdited, setSelectionEdited] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -425,6 +426,7 @@ export function ModelServiceForm({
     setSelectedModels(picked ? [picked] : presetModels);
     setSelectionEdited(false);
     setModelIds(presetModels);
+    setManualModelIds([]);
     setDiscoveredFor(null);
     setModelOptions({});
     setModelErrors({});
@@ -475,6 +477,7 @@ export function ModelServiceForm({
     setSelectedModels(peers.map((item) => item.modelId));
     setSelectionEdited(false);
     setModelIds(peers.map((item) => item.modelId));
+    setManualModelIds([]);
     setDiscoveredFor(null);
     setLoaded(false);
     setDiscoveryError("");
@@ -516,7 +519,11 @@ export function ModelServiceForm({
       for (const { id } of MODEL_KINDS) {
         const presetModels = [...(preset.modelsByKind?.[id] ?? [])];
         const models = id === kind
-          ? [...new Set([...presetModels, ...(discoveredFor === discoveryKey ? currentModelIds : [])])]
+          ? [...new Set([
+              ...presetModels,
+              ...(discoveredFor === discoveryKey ? currentModelIds : []),
+              ...manualModelIds,
+            ])]
           : presetModels;
         const carriedModels = id === kind
           ? selectedModels.filter((modelId) => models.includes(modelId))
@@ -544,7 +551,10 @@ export function ModelServiceForm({
         };
       }
     } else {
-      const offered = currentModelIds.length ? currentModelIds : selectedModels;
+      const offered = [...new Set([
+        ...(currentModelIds.length ? currentModelIds : selectedModels),
+        ...manualModelIds,
+      ])];
       const selected = selectedModels.filter((id) => offered.includes(id));
       draft[kind] = {
         enabled: true,
@@ -805,9 +815,14 @@ export function ModelServiceForm({
           onChange={(ids) => {
             keepResumeReceipts();
             setSelectedModels(ids);
+            setManualModelIds((current) => current.filter((id) => ids.includes(id)));
             setSelectionEdited(true);
             setError("");
           }}
+          onManualAdd={(id) =>
+            setManualModelIds((current) =>
+              current.includes(id) ? current : [...current, id])
+          }
           onTest={kind === "agent" ? (id) => void test(id) : undefined}
           results={results}
           primary={choosePrimary ? currentPrimary : undefined}

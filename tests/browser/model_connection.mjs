@@ -1665,6 +1665,81 @@ try {
     await manualStalePage.close();
   }
 
+  const manualCurrentProjectId = crypto.randomUUID();
+  const manualCurrentCreate = await fetch(
+    `${base}/api/creation/projects/${manualCurrentProjectId}/commands`, {
+      method: "POST", headers,
+      body: JSON.stringify({
+        projectId: manualCurrentProjectId, commandId: crypto.randomUUID(), type: "project.create",
+        payload: { name: `Manual current one-key ${manualCurrentProjectId.slice(0, 8)}` },
+      }),
+    });
+  assert.ok(manualCurrentCreate.ok, await manualCurrentCreate.text());
+  const manualCurrentPage = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 1000 } });
+  try {
+    manualCurrentPage.setDefaultTimeout(15000);
+    const manualCurrentModel = `manual-current-bailian-${suffix}`;
+    await manualCurrentPage.goto(`${base}/ai-tool/ai-canvas/${manualCurrentProjectId}`);
+    const manualCurrentWizard = manualCurrentPage.locator("dialog");
+    await manualCurrentWizard.getByRole("button", { name: "Get started", exact: true }).click();
+    await manualCurrentWizard.getByRole("button", { name: "Set up a language model", exact: true }).click();
+    await manualCurrentWizard.getByRole("button", { name: "Add a language model", exact: true }).click();
+    await manualCurrentWizard.getByRole("button", { name: "Save and continue", exact: true }).waitFor();
+    await manualCurrentWizard.getByRole("combobox", { name: "Provider", exact: true }).click();
+    await manualCurrentWizard.getByRole("option", {
+      name: "Alibaba Cloud Model Studio (Beijing)", exact: true,
+    }).click();
+    const manualPresetBox = manualCurrentWizard.getByRole("checkbox", {
+      name: "qwen3.8-max", exact: true,
+    });
+    await manualPresetBox.waitFor();
+    await manualCurrentWizard.getByLabel("API Key", { exact: true }).fill("fixture-manual-current");
+    await manualCurrentWizard.getByRole("button", { name: "Add manually", exact: true }).click();
+    await manualCurrentWizard.getByLabel(
+      "Model ID (the service's served-model-name)", { exact: true },
+    ).fill(manualCurrentModel);
+    await manualCurrentWizard.locator(".cw-model-manual")
+      .getByRole("button", { name: "Add", exact: true }).click();
+    const manualCurrentBox = manualCurrentWizard.getByRole("checkbox", {
+      name: manualCurrentModel, exact: true,
+    });
+    await manualCurrentBox.waitFor();
+    assert.equal(await manualCurrentBox.isChecked(), true,
+      "a manually entered model is selected on the current connection");
+    await manualCurrentWizard.getByRole("button", {
+      name: "Configure all modalities with one API key", exact: true,
+    }).click();
+    const manualCurrentMulti = manualCurrentWizard.getByRole("form", { name: "Add a connection" });
+    await manualCurrentMulti.waitFor();
+    const manualCurrentAgent = manualCurrentMulti.getByRole("region", { name: "Chat agent" });
+    const manualCurrentMultiBox = manualCurrentAgent.getByRole("checkbox", {
+      name: manualCurrentModel, exact: true,
+    });
+    await manualCurrentMultiBox.waitFor();
+    assert.equal(await manualCurrentMultiBox.isChecked(), true,
+      "one-key setup keeps a manually entered model from the current connection");
+    assert.equal(await manualCurrentAgent.getByRole("checkbox", {
+      name: "qwen3.8-max", exact: true,
+    }).isChecked(), true, "one-key setup also keeps the preset selection");
+    await manualCurrentMulti.getByRole("checkbox", {
+      name: "Automatically check service capabilities",
+    }).uncheck();
+    const manualCurrentSave = manualCurrentPage.waitForResponse((response) =>
+      response.request().method() === "POST"
+      && response.url().endsWith("/api/model-configs/connections"));
+    await manualCurrentMulti.getByRole("button", { name: "Save connection", exact: true }).click();
+    const manualCurrentResponse = await manualCurrentSave;
+    assert.ok(manualCurrentResponse.ok(), await manualCurrentResponse.text());
+    const manualCurrentBody = manualCurrentResponse.request().postDataJSON();
+    const manualCurrentAgentEntry = manualCurrentBody.entries.find((entry) => entry.kind === "agent");
+    assert.ok(manualCurrentAgentEntry.modelIds.includes(manualCurrentModel),
+      "one-key setup submits a manually entered model from the current connection");
+    assert.ok(manualCurrentAgentEntry.modelIds.includes("qwen3.8-max"),
+      "one-key setup submits the current preset selection alongside the manual model");
+  } finally {
+    await manualCurrentPage.close();
+  }
+
   const workspaceOneKeyProjectId = crypto.randomUUID();
   const workspaceOneKeyCreate = await fetch(
     `${base}/api/creation/projects/${workspaceOneKeyProjectId}/commands`, {
