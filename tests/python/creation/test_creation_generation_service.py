@@ -1558,6 +1558,57 @@ async def test_harness_adoption_checks_the_verified_capability_after_dispatch(pr
 
 
 @pytest.mark.anyio
+async def test_harness_text_read_failure_blocks_duplicate_dispatch(project, monkeypatch, tmp_path):
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    configs, submit = verified_harness_request(project)
+    cli = tmp_path / 'text-cli.py'
+    marker = tmp_path / 'sent'
+    cli.write_text(
+        'import sys\n'
+        'from pathlib import Path\n'
+        'assert sys.stdin.read()\n'
+        'with Path(__file__).with_name("sent").open("a") as marker:\n'
+        '    marker.write("submitted\\n")\n'
+        'print(\'{"type":"turn.started"}\', flush=True)\n'
+        'print("x" * 1024, flush=True)\n'
+    )
+    spawn = asyncio.create_subprocess_exec
+
+    async def low_read_limit(*args, **kwargs):
+        return await spawn(*args, **{**kwargs, 'limit': 128})
+
+    async def environment(runtime, **selected):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', low_read_limit)
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation.prompt_rewrite, 'cli_args', lambda runtime: [sys.executable, str(cli)])
+    monkeypatch.setattr(harness_generation.native, 'codex_isolation_flags', lambda args: ())
+    runner = CreationGeneration(store, configs)
+    try:
+        first = await runner.execute(submit, session=session)
+        assert first.status == 'accepted'
+        job = await runner.wait_for_job(pid, first.jobIds[0])
+        snapshot = store.snapshot(pid)
+        spec, = snapshot.generationSpecs
+        item, = snapshot.canvasItems
+        retry = parse_command(dict(type='generation.submit', projectId=pid, commandId=uuid4(),
+            expectedVersions=[ver('generation_spec', spec), ver('canvas_item', item)],
+            payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=item.id, previousJobId=job.id)))
+        receipt = await runner.execute(retry, session=session)
+        if receipt.jobIds:
+            await runner.wait_for_job(pid, receipt.jobIds[0])
+        assert marker.read_text().splitlines() == ['submitted']
+        assert job.errorDetails.providerCode == 'harness_connection_lost'
+        assert job.harness_submission_unconfirmed and job.recovery == 'review'
+        assert receipt.status == 'rejected' and receipt.issues[0].code == 'generation_submission_unknown'
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('failure', ['registration', 'catalog', 'disabled', 'unknown', 'invalid'])
 async def test_harness_recovery_uses_existing_results_without_resubmission(project, monkeypatch, failure):
     from opendirector.agent import harness_generation

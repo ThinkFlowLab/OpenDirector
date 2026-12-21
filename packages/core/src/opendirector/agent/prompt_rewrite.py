@@ -230,7 +230,13 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None, o
 async def _read_turn(process, runtime, on_model):
     records = []
     malformed = turn_open = model_rejected = False
-    while line := await process.stdout.readline():
+    while True:
+        try:
+            line = await process.stdout.readline()
+        except (OSError, ValueError) as error:
+            raise ProjectError('生成请求的提交结果不明。', 502, code='harness_connection_lost') from error
+        if not line:
+            break
         if not line.strip():
             continue
         try:
