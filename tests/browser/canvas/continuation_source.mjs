@@ -70,6 +70,14 @@ const pickerState = (locale) => picker(locale).evaluate((node) => ({
   options: [...node.options].map((option) => option.textContent),
   oneLine: getComputedStyle(node).whiteSpace === "nowrap",
 }));
+const pickerBeside = (locale) => picker(locale).evaluate((node) => {
+  const select = node.getBoundingClientRect();
+  const options = [...node.options].map((option) => option.getBoundingClientRect()).filter((rect) => rect.width);
+  const left = Math.min(...options.map((rect) => rect.left)), right = Math.max(...options.map((rect) => rect.right));
+  const top = Math.min(...options.map((rect) => rect.top)), bottom = Math.max(...options.map((rect) => rect.bottom));
+  return left < select.right && right > select.left && (top >= select.bottom - 2 || bottom <= select.top + 2)
+    && Math.min(Math.abs(top - select.bottom), Math.abs(select.top - bottom)) < 16;
+});
 const runTooltip = async () => {
   await page.mouse.move(0, 0);
   await page.locator(".cw-run-button").hover();
@@ -184,8 +192,9 @@ try {
   await picker("zh-CN").click();
   await page.waitForTimeout(300);
   await shot("zh-CN-pinned-open");
+  assert.equal(await pickerBeside("zh-CN"), true);
   await page.keyboard.press("Escape");
-  checks.push("zh-CN: an agent-pinned clip is labelled pinned first, kept selected, with its full label as the tooltip");
+  checks.push("zh-CN: an agent-pinned clip is labelled pinned first, kept selected, with its full label as the tooltip and its list beside the picker");
 
   await page.evaluate(() => localStorage.setItem("opendirector.locale.v1", "en-US"));
   await page.reload();
@@ -201,11 +210,12 @@ try {
   await picker("en-US").click();
   await page.waitForTimeout(300);
   await shot("en-US-pinned-open");
+  assert.equal(await pickerBeside("en-US"), true);
   await page.keyboard.press("Escape");
   const final = await roles(nodes.agent.specId);
   assert.deepEqual(Object.values(final).sort(), ["continuation", "reference"]);
   assert.equal(final[material.id], "reference");
-  checks.push("en-US: the saved choice and the pinned clip read back in English");
+  checks.push("en-US: the saved choice and the pinned clip read back in English; the longer pinned label still opens beside the picker");
   console.log(JSON.stringify({ passed: true, checks }));
 } finally {
   await browser.close();
