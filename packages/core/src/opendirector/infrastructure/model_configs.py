@@ -457,12 +457,14 @@ class ModelConfigs:
         url, api_key = fields['url'], fields['apiKey']
         auth_mode = auth_mode or ('none' if connection_type == 'self_hosted' else 'bearer')
         proxy_mode = 'system' if proxy_mode is None else proxy_mode
-        fingerprint = hashlib.sha256(json.dumps({
-            'url': url, 'apiKey': api_key, 'entries': entries, 'connectionType': connection_type,
-            'authMode': auth_mode, 'proxyMode': proxy_mode, 'capabilityAutoCheck': capability_auto_check,
-            'providerId': str(provider_id) if provider_id else None,
-            'previousRequestId': str(previous_request_id) if previous_request_id else None,
-        }, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        fingerprint = hashlib.pbkdf2_hmac(
+            'sha256', json.dumps({
+                'url': url, 'apiKey': api_key, 'entries': entries, 'connectionType': connection_type,
+                'authMode': auth_mode, 'proxyMode': proxy_mode, 'capabilityAutoCheck': capability_auto_check,
+                'providerId': str(provider_id) if provider_id else None,
+                'previousRequestId': str(previous_request_id) if previous_request_id else None,
+            }, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode(),
+            b'opendirector:connection-request:v1', 100_000).hex()
         with self.lock:
             requests = self._read_requests() if request_id else None
             if request_id:
