@@ -4,7 +4,10 @@ from uuid import UUID, uuid5
 
 from pydantic import Field
 
-from opendirector.application.creation.creation_canvas import CreationCanvas, current_asset, resolve_reference, visible_item_ids, validate_frame_reference_limit
+from opendirector.application.creation.creation_canvas import (
+    CreationCanvas, current_asset, resolve_reference, validate_agent_text_source_change,
+    validate_frame_reference_limit, visible_item_ids,
+)
 from opendirector.domain.creation.base import Contract, digest
 from opendirector.domain.creation.generation import validate_image_source
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
@@ -186,6 +189,7 @@ class CreationHistory:
             return self._delete(command, session=session, source=source)
         preserve_model = command.type in {'generationSpec.restore', 'canvas.applyVersion'} and (
             command.payload.restoreModel is False or (source == 'agent' and command.payload.restoreModel is None))
+        agent_replay = source == 'agent' and command.type in {'history.undo', 'history.redo'}
         def apply(before, records):
             if command.type == 'canvas.applyVersion':
                 from opendirector.application.creation.creation_node_versions import apply_node_version
@@ -273,6 +277,8 @@ class CreationHistory:
                         and spec.id in previous):
                     raise ContractError('history_model_restore_required',
                                         '完整恢复该版本会更换模型。请确认使用历史模型，或仅采用结果。', spec.id)
+                if agent_replay and spec.kind == 'text' and spec.id in previous:
+                    validate_agent_text_source_change(original_model, spec.modelConfigId, spec.id)
                 if image_models_for and spec.kind == 'image':
                     validate_image_source(spec, image_models_for(spec.id))
             return restored
@@ -280,7 +286,7 @@ class CreationHistory:
         uses_video_history = command.type == 'canvas.exportVersion' or (
             command.type == 'canvas.applyVersion' and command.payload.asset.kind == 'video')
         history = 'facts' if uses_video_history else True
-        return self.projects.commit(command, checked_apply if image_models_for or preserve_model else apply,
+        return self.projects.commit(command, checked_apply if image_models_for or preserve_model or agent_replay else apply,
                                     session=session, source=source, with_history=history)
 
     @staticmethod

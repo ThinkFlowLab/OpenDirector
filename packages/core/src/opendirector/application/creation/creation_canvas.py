@@ -319,6 +319,14 @@ def bind_unique_timeline_sources(data, document, *, new_slot_ids):
     document['inputConnections'] = connections
 
 
+def validate_agent_text_source_change(current_model, requested_model, spec_id):
+    current, requested = str(current_model), str(requested_model)
+    if current != requested and 'agent' in (HARNESS_CONFIG_KINDS.get(current), HARNESS_CONFIG_KINDS.get(requested)):
+        raise ContractError('harness_text_selection_changed',
+            '文本来源与节点当前选择不一致。请沿用原来源，或在画布节点上手动选择新的文本来源后重试。',
+            spec_id)
+
+
 class CreationCanvas:
     def __init__(self, projects):
         self.projects = projects
@@ -350,13 +358,7 @@ class CreationCanvas:
         for spec in data['generationSpecs']:
             previous = previous_specs.get(spec['id'])
             if source == 'agent' and spec['kind'] == 'text' and previous and previous['modelConfigId']:
-                current_model, requested_model = previous['modelConfigId'], spec['modelConfigId']
-                if current_model != requested_model and 'agent' in (
-                    HARNESS_CONFIG_KINDS.get(current_model), HARNESS_CONFIG_KINDS.get(requested_model)
-                ):
-                    raise ContractError('harness_text_selection_changed',
-                        '文本来源与节点当前选择不一致。请沿用原来源，或在画布节点上手动选择新的文本来源后重试。',
-                        UUID(spec['id']))
+                validate_agent_text_source_change(previous['modelConfigId'], spec['modelConfigId'], UUID(spec['id']))
             if spec['promptContent'] is not None and (previous is None or any(spec[key] != previous[key] for key in ('prompt', 'promptContent'))):
                 spec['prompt'] = prompt_projection(data, spec)
         # Bind after every mutation in this transaction so a later canvas.show

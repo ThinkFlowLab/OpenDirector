@@ -984,6 +984,72 @@ async def test_assistant_text_edit_requires_user_selection_to_switch_source(proj
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('initial_source', ['api', 'codex'])
+@pytest.mark.parametrize('operation', ['history.undo', 'history.redo'])
+async def test_assistant_history_cannot_change_harness_text_source(project, monkeypatch, initial_source, operation):
+    from opendirector.agent import harness_generation
+    from opendirector.agent.tools import AgentTools
+    from opendirector.integrations.providers import GeneratedArtifact
+
+    store, pid, session = project
+    provider = StubProvider()
+    generation, pipelines, api = _make_runtime(project, provider)
+    configs = generation.configs
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+    codex = configs.harness_sources()[0]
+    original, replacement = (api, codex) if initial_source == 'api' else (codex, api)
+    item, spec = _make_text_node(project, original, 'Write the next scene.')
+    source_edit = send(store, pid, 'generationSpec.update', session=session,
+        versions=[ver('generation_spec', spec)], spec=spec.model_copy(update={'modelConfigId': UUID(replacement['id'])}))
+    assert source_edit.status == 'applied'
+    if operation == 'history.redo':
+        selected, = store.snapshot(pid).generationSpecs
+        user_undo = send(store, pid, 'history.undo', session=session, versions=[ver('generation_spec', selected)],
+                         targetCommandId=source_edit.commandId)
+        assert user_undo.status == 'applied'
+    before, = store.snapshot(pid).generationSpecs
+
+    async def environment(runtime, *, model_id=None):
+        return dict(harnessModelId='fixture-text', inputModalities=['text'], verificationFingerprint='a' * 64)
+
+    harness_calls = []
+
+    async def generate(config, prompt, **kwargs):
+        harness_calls.append(prompt)
+        return GeneratedArtifact('md', b'The next scene opens on the platform.')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    tools = AgentTools(store, generation, configs)
+    try:
+        replay = await tools.execute(pid, uuid4(), session, 'replay', 'execute_command', {
+            'type': operation, 'expectedVersions': [ver('generation_spec', before)],
+            'payload': {'targetCommandId': source_edit.commandId},
+        }, [], None, 'codex')
+        assert replay['status'] == 'rejected'
+        assert replay['issues'][0]['code'] == 'harness_text_selection_changed'
+        assert store.snapshot(pid).generationSpecs == (before,)
+        assert not store.snapshot(pid).jobs
+
+        submit = await tools.execute(pid, uuid4(), session, 'submit', 'execute_command', {
+            'type': 'generation.submit', 'expectedVersions': [ver('generation_spec', before), ver('canvas_item', item)],
+            'payload': {'specId': before.id, 'expectedSpecRevision': before.revision, 'originItemId': item.id},
+        }, [], None, 'codex')
+        assert submit['status'] == 'accepted'
+        job = await generation.wait_for_job(pid, UUID(submit['jobIds'][0]))
+        assert job.status == 'succeeded' and job.adopted
+        assert job.inputSnapshot.model.modelConfigId == before.modelConfigId
+        uses_api = str(before.modelConfigId) == api['id']
+        assert len(provider.calls) == int(uses_api)
+        assert len(harness_calls) == int(not uses_api)
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('runtime', ['codex', 'claude'])
 async def test_pipeline_can_retry_after_terminal_harness_failure(project, monkeypatch, tmp_path, runtime):
     import json
