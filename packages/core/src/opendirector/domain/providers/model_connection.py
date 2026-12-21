@@ -2,6 +2,7 @@
 from urllib.parse import urlsplit
 
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.rule_facts import bailian_url_parts
 
 
 def connection_fields(kind, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None):
@@ -41,11 +42,19 @@ def model_fields(url: str, model_id: str, api_key: str) -> dict:
     return {"url": url, "modelId": model_id, "apiKey": api_key}
 
 
+def connection_url_matches(url: str, existing_url: str) -> bool:
+    left, right = url.strip(), existing_url.strip()
+    if left == right:
+        return True
+    left_parts, right_parts = bailian_url_parts(left), bailian_url_parts(right)
+    return bool(left_parts and right_parts and left_parts['host'] == right_parts['host'])
+
+
 def connection_key(url: str, api_key: str, auth_mode: str, existing: dict | None, *, require_key=True) -> str:
     if auth_mode == 'none':
         return ''
     if api_key:
         return api_key
-    if not existing or existing['url'] != url or (require_key and not existing['apiKey']):
+    if not existing or not connection_url_matches(url, existing['url']) or (require_key and not existing['apiKey']):
         raise ProjectError('请填写该服务的 API Key；新地址不能复用原地址的密钥。', code='model_key_required')
     return existing['apiKey']

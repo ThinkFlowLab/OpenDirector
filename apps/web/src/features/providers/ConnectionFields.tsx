@@ -4,7 +4,7 @@ import type { ModelConfig, ModelKind } from "../../backend/rules.ts";
 import { useT } from "../../i18n/I18nProvider";
 import { tNow } from "../../i18n/messages.ts";
 import type { MessageKey } from "../../i18n/types";
-import { bailianBaseUrl, bailianCanonicalBase, bailianCanonicalRegion, bailianCompatibleUrl, bailianWorkspace, isBailianProtocol, isBailianUrl, type BailianRegion } from "../canvas/bailianWorkspace";
+import { bailianBaseUrl, bailianCanonicalBase, bailianCanonicalRegion, bailianCompatibleUrl, bailianWorkspace, connectionUrlsMatch, isBailianProtocol, isBailianUrl, type BailianRegion } from "../canvas/bailianWorkspace";
 import { CanvasIcon } from "../canvas/CanvasIcon";
 
 export { reusableServices } from "./providerPresets";
@@ -71,8 +71,9 @@ export function connectionRequirements(
   value: ModelConfigInput,
   saved?: ModelConfig,
 ) {
-  const hasSavedKey =
-    saved?.authMode === "bearer" && saved.url === value.url.trim();
+  const hasSavedKey = Boolean(
+    saved?.authMode === "bearer" && connectionUrlsMatch(saved.url, value.url),
+  );
   const prerequisite = !value.url.trim()
     ? "generation.picker.addressRequired"
     : value.authMode === "bearer" && !value.apiKey.trim() && !hasSavedKey

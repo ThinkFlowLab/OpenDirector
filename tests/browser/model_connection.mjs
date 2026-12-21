@@ -1523,6 +1523,17 @@ try {
       }),
     });
   assert.ok(workspaceOneKeyCreate.ok, await workspaceOneKeyCreate.text());
+  const canonicalMediaCreate = await fetch(`${base}/api/model-configs`, {
+    method: "POST", headers,
+    body: JSON.stringify({
+      kind: "image", url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+      modelId: "qwen-image-2.1-pro", apiKey: "fixture-canonical-media",
+      protocol: "bailian_image", connectionType: "api", authMode: "bearer",
+    }),
+  });
+  assert.ok(canonicalMediaCreate.ok, await canonicalMediaCreate.clone().text());
+  const canonicalMedia = await canonicalMediaCreate.json();
+  createdIds.push(canonicalMedia.id);
   const workspaceOneKey = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 1000 } });
   try {
     workspaceOneKey.setDefaultTimeout(15000);
@@ -1579,11 +1590,50 @@ try {
     await workspaceEdit.locator("summary").filter({
       hasText: "Advanced connection settings",
     }).click();
+    const workspaceCompatibleUrl = workspaceOneKeyUrl.replace("/api/v1", "/compatible-mode/v1");
     assert.equal(
       await workspaceEdit.getByLabel("Service URL (Base URL)", { exact: true }).inputValue(),
-      workspaceOneKeyUrl.replace("/api/v1", "/compatible-mode/v1"),
+      workspaceCompatibleUrl,
       "reopening the saved agent shows its compatible-mode request endpoint",
     );
+    const workspaceAgentSave = workspaceOneKey.waitForResponse((response) =>
+      response.request().method() === "POST"
+      && response.url().endsWith("/api/model-configs/batch")
+      && response.request().postDataJSON().configId === workspaceAgent.id);
+    await workspaceEdit.getByRole("button", { name: "Save service", exact: true }).click();
+    const workspaceAgentResponse = await workspaceAgentSave;
+    const workspaceAgentBody = await workspaceAgentResponse.json();
+    assert.ok(workspaceAgentResponse.ok(), JSON.stringify(workspaceAgentBody));
+    assert.equal(workspaceAgentBody[0].url, workspaceCompatibleUrl,
+      "editing a one-key agent saves without re-entering the API key");
+    await workspaceEdit.waitFor({ state: "hidden" });
+
+    await workspaceDialog.getByRole("button", { name: "Image", exact: true }).click();
+    const canonicalService = workspaceDialog.locator(".cw-model-service").filter({
+      hasText: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    });
+    await canonicalService.waitFor();
+    await canonicalService.getByRole("button", { name: "Manage", exact: true }).click();
+    const canonicalEdit = workspaceDialog.getByRole("form", { name: "Edit service" });
+    await canonicalEdit.waitFor();
+    await canonicalEdit.locator("summary").filter({
+      hasText: "Advanced connection settings",
+    }).click();
+    assert.equal(
+      await canonicalEdit.getByLabel("Request URL", { exact: true }).inputValue(),
+      "https://dashscope-intl.aliyuncs.com/api/v1",
+      "reopening canonical saved media shows its native request endpoint",
+    );
+    const canonicalMediaSave = workspaceOneKey.waitForResponse((response) =>
+      response.request().method() === "POST"
+      && response.url().endsWith("/api/model-configs/batch")
+      && response.request().postDataJSON().configId === canonicalMedia.id);
+    await canonicalEdit.getByRole("button", { name: "Save service", exact: true }).click();
+    const canonicalMediaResponse = await canonicalMediaSave;
+    const canonicalMediaBody = await canonicalMediaResponse.json();
+    assert.ok(canonicalMediaResponse.ok(), JSON.stringify(canonicalMediaBody));
+    assert.equal(canonicalMediaBody[0].url, "https://dashscope-intl.aliyuncs.com/api/v1",
+      "editing saved canonical media saves without re-entering the API key");
   } finally {
     await workspaceOneKey.close();
   }

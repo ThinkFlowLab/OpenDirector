@@ -15,6 +15,7 @@ from opendirector.domain.generation import GenerationError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers import bailian
+from opendirector.domain.providers.model_connection import connection_key
 from opendirector.domain.providers.capabilities import ChatRequest, ImageRequest, SpeechRequest
 from opendirector.domain.voices import effective_speech_voice
 from opendirector.infrastructure.local_projects import LocalProjects
@@ -262,6 +263,53 @@ def test_bailian_malformed_port_is_localized_connection_error():
         'en-US', chinese=str(failure.value), status=failure.value.status,
         code=failure.value.code) == (
         'Use the Model Studio compatible-mode Base URL with API Key authentication.')
+
+
+@pytest.mark.parametrize('existing, url, reused', [
+    (URL, 'https://dashscope.aliyuncs.com/api/v1', True),
+    ('https://dashscope.aliyuncs.com/api/v1', URL, True),
+    (WORKSPACE_URL, 'https://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', True),
+    ('https://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1', WORKSPACE_URL, True),
+    (WORKSPACE_URL, 'https://ws-other.cn-beijing.maas.aliyuncs.com/api/v1', False),
+    (URL, 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', False),
+    ('http://127.0.0.1:12345/v1', 'http://127.0.0.1:12345/v2', False),
+])
+def test_connection_key_reuses_credentials_for_equivalent_bailian_endpoints(existing, url, reused):
+    saved = {'url': existing, 'apiKey': SECRET}
+    if reused:
+        assert connection_key(url, '', 'bearer', saved) == SECRET
+    else:
+        with pytest.raises(ProjectError) as failure:
+            connection_key(url, '', 'bearer', saved)
+        assert failure.value.code == 'model_key_required'
+
+
+def test_one_key_connections_edit_without_reentering_key(api):
+    client, store = api
+    created = client.post('/api/model-configs/connections', json=connection_payload(url=WORKSPACE_URL))
+    assert created.status_code == 200, created.text
+    receipt = created.json()
+    agent = next(item for item in receipt['saved'] if item['kind'] == 'agent')
+    compatible = WORKSPACE_URL.replace('/api/v1', '/compatible-mode/v1')
+    edited = client.patch(f"/api/model-configs/{agent['id']}", json={
+        'kind': 'agent', 'url': compatible, 'modelId': agent['modelId'], 'apiKey': '',
+        'protocol': 'openai', 'connectionType': 'api', 'authMode': 'bearer'})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()['url'] == compatible
+    peers = [item for item in client.get('/api/model-configs').json() if item.get('providerId') == receipt['providerId']]
+    assert {item['url'] for item in peers} == {compatible}
+
+    canonical = client.post('/api/model-configs', json={
+        'kind': 'image', 'url': URL, 'modelId': 'qwen-image-3.0', 'apiKey': SECRET,
+        'protocol': 'bailian_image', 'connectionType': 'api', 'authMode': 'bearer'})
+    assert canonical.status_code == 200, canonical.text
+    media = canonical.json()
+    native = URL.replace('/compatible-mode/v1', '/api/v1')
+    media_edit = client.patch(f"/api/model-configs/{media['id']}", json={
+        'kind': 'image', 'url': native, 'modelId': media['modelId'], 'apiKey': '',
+        'protocol': 'bailian_image', 'connectionType': 'api', 'authMode': 'bearer'})
+    assert media_edit.status_code == 200, media_edit.text
+    assert media_edit.json()['url'] == native
 
 
 def test_bailian_error_codes_have_english_messages():

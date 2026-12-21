@@ -51,6 +51,15 @@ export function isBailianUrl(input: string): boolean {
   return bailianUrlParts(input) !== null;
 }
 
+export function connectionUrlsMatch(savedUrl: string, inputUrl: string): boolean {
+  const saved = savedUrl.trim();
+  const input = inputUrl.trim();
+  if (saved === input) return true;
+  const savedParts = bailianUrlParts(saved);
+  const inputParts = bailianUrlParts(input);
+  return Boolean(savedParts && inputParts && savedParts.host === inputParts.host);
+}
+
 export function bailianCompatibleUrl(input: string): string | null {
   const parts = bailianUrlParts(input);
   if (!parts) return null;

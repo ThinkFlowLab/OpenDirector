@@ -25,7 +25,7 @@ import {
   serviceVoice,
   backendAspectRatios,
 } from "../../../apps/web/src/backend/rules.ts";
-import { bailianBaseUrl, bailianCanonicalBase, bailianCanonicalRegion, bailianCompatibleUrl, bailianUrlRegion, bailianWorkspace } from "../../../apps/web/src/features/canvas/bailianWorkspace.ts";
+import { bailianBaseUrl, bailianCanonicalBase, bailianCanonicalRegion, bailianCompatibleUrl, bailianUrlRegion, bailianWorkspace, connectionUrlsMatch } from "../../../apps/web/src/features/canvas/bailianWorkspace.ts";
 import { modelDescription } from "../../../apps/web/src/features/providers/modelDescriptions.ts";
 import { getActiveLocale, setActiveLocale, translate } from "../../../apps/web/src/i18n/messages.ts";
 import {
@@ -235,6 +235,15 @@ test("Provider Presets — MiniMax chat presets offer M4 and M3.1 Flash on both 
       "https://ws-example.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1");
     assert.equal(bailianCompatibleUrl("https://dashscope-intl.aliyuncs.com"),
       "https://dashscope-intl.aliyuncs.com/compatible-mode/v1");
+    for (const [saved, input, matches] of [
+      ["https://dashscope.aliyuncs.com/compatible-mode/v1", "https://dashscope.aliyuncs.com/api/v1/", true],
+      ["https://ws-example.cn-beijing.maas.aliyuncs.com/api/v1", "https://ws-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", true],
+      ["https://ws-example.cn-beijing.maas.aliyuncs.com/api/v1", "https://ws-other.cn-beijing.maas.aliyuncs.com/api/v1", false],
+      ["https://dashscope.aliyuncs.com/compatible-mode/v1", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", false],
+      ["http://127.0.0.1:12345/v1", "http://127.0.0.1:12345/v2", false],
+    ] as const) {
+      assert.equal(connectionUrlsMatch(saved, input), matches, `${saved} vs ${input}`);
+    }
   }
   // Model Studio rejects untrusted or unsupported workspace URLs
   {
