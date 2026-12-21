@@ -159,9 +159,9 @@ class VllmOmniGeneration:
         elif mode != 'reference' and prepared['images']:
             files.append(('input_reference', _upload(prepared['images'][0], 'first_frame')))
             prepared = {**prepared, 'images': []}
-        files.extend(('input_references', _upload(image, f'image_{index}')) for index, image in enumerate(prepared['images'], 1))
-        files.extend(('input_references', _upload(audio, f'audio_{index}')) for index, audio in enumerate(prepared['audios'], 1))
         files.extend(('input_references', _upload(video, f'video_{index}')) for index, video in enumerate(prepared.get('videos', ()), 1))
+        files.extend(('input_references', _upload(audio, f'audio_{index}')) for index, audio in enumerate(prepared['audios'], 1))
+        files.extend(('input_references', _upload(image, f'image_{index}')) for index, image in enumerate(prepared['images'], 1))
         if guide := task.get('h3Guide'):
             if prepared.get('guides'):
                 raise mixed_h3_guide_error()

@@ -95,7 +95,12 @@ def prepared(images=(), audios=(), continue_from=None, size=None, videos=()):
     ('first_frame', prepared(), {'task': 't2va', 'aspect_ratio': '9:16'}, []),
     ('first_frame', prepared([data_uri(png(), 'image/png')]), {'task': 'fl2va'}, [('input_reference', 'first_frame.png', 'image/png')]),
     ('reference', prepared([data_uri(png(), 'image/png')], [data_uri(b'ID3', 'audio/mpeg')]), {'task': 'ref2va'},
-     [('input_references', 'image_1.png', 'image/png'), ('input_references', 'audio_1.mp3', 'audio/mpeg')]),
+     [('input_references', 'audio_1.mp3', 'audio/mpeg'), ('input_references', 'image_1.png', 'image/png')]),
+    ('reference', prepared([data_uri(png(), 'image/png')] * 2, [data_uri(b'ID3', 'audio/mpeg')],
+                           videos=[data_uri(b'mp4', 'video/mp4')] * 2), {'task': 'ref2va'},
+     [('input_references', 'video_1.mp4', 'video/mp4'), ('input_references', 'video_2.mp4', 'video/mp4'),
+      ('input_references', 'audio_1.mp3', 'audio/mpeg'), ('input_references', 'image_1.png', 'image/png'),
+      ('input_references', 'image_2.png', 'image/png')]),
     ('continuation', prepared([data_uri(png(), 'image/png')], continue_from='video_gen_a', size=(1344, 768)),
      {'task': 'ref2va', 'continue_from': 'video_gen_a'}, [('input_references', 'image_1.png', 'image/png')]),
     ('continuation', prepared(videos=[data_uri(b'mp4', 'video/mp4')], continue_from='video_gen_a', size=(1344, 768)),
@@ -267,7 +272,7 @@ def test_native_h3_uploads_reference_videos_while_the_continuation_source_stays_
         await generate('沿视频 1 的路线走向灯塔', 'reference', [speech['id'], motion['id']])
         fields, files = server.posts[1]
         assert json.loads(fields['extra_params']) == {'task': 'ref2va'}
-        assert files == [('input_references', 'audio_1.wav', 'audio/wav'), ('input_references', 'video_1.mp4', 'video/mp4')]
+        assert files == [('input_references', 'video_1.mp4', 'video/mp4'), ('input_references', 'audio_1.wav', 'audio/wav')]
         assert '<Audio 2>' in fields['prompt'] and '<Audio 1>' not in fields['prompt'] and '<Video 1>' in fields['prompt']
         with pytest.raises(ProjectError, match='每段须为 2–15 秒'):
             await generate('沿视频 1 的路线走向灯塔', 'reference', [short['id']])
