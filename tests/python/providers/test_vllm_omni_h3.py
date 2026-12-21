@@ -26,6 +26,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GenerationProviders
+from opendirector.integrations.reference_inputs import generation_references
 from opendirector.integrations.capability_probe import CapabilityProbe
 from opendirector.integrations.vllm_omni import VllmOmniGeneration, generation_fields, video_frame_parameters
 from opendirector.integrations.volcengine import VolcengineGeneration
@@ -281,7 +282,10 @@ def test_native_h3_uploads_reference_videos_while_the_continuation_source_stays_
         with pytest.raises(ProjectError, match='每段须为 2–15 秒'):
             await generate('沿视频 1 的路线走向灯塔', 'reference', [short['id']])
 
+        read, content = [], manager.store.asset
+        manager.store.asset = lambda project_id, asset_id: read.append(asset_id) or content(project_id, asset_id)
         await generate('沿视频 1 的路线登上灯塔', 'continuation', [first['assetId'], motion['id']], {1: 'reference'})
+        assert motion['id'] in read and first['assetId'] not in read
         fields, files = server.posts[2]
         assert json.loads(fields['extra_params']) == {'task': 'ref2va', 'continue_from': 'video_gen_1'}
         assert files == [('input_references', 'video_1.mp4', 'video/mp4')] and '<Video 1>' in fields['prompt']
@@ -297,6 +301,48 @@ def test_native_h3_uploads_reference_videos_while_the_continuation_source_stays_
 
     manager = None
     asyncio.run(run())
+
+
+def test_native_h3_reads_reference_metadata_first_and_only_the_bytes_it_uploads():
+    assets = {
+        'voice': {'name': 'voice.wav', 'kind': 'audio', 'type': 'audio/wav', 'durationMs': 3000},
+        'previous': {'name': 'previous.mp4', 'kind': 'video', 'type': 'video/mp4', 'durationMs': 5000,
+                     'width': 64, 'height': 48, 'hasAudio': True, 'generationTaskId': 'job-1'},
+        'motion': {'name': 'motion.mp4', 'kind': 'video', 'type': 'video/mp4', 'durationMs': 3000, 'hasAudio': True},
+        'still': {'name': 'still.png', 'kind': 'image', 'type': 'image/png', 'width': 320, 'height': 320},
+    }
+    still, reads = io.BytesIO(), []
+    Image.new('RGB', (320, 320)).save(still, 'PNG')
+
+    class Store:
+        def asset_metadata(self, owner, key):
+            reads.append(('metadata', key))
+            return {'id': key, 'fingerprint': '', **assets[key]}
+
+        def asset(self, owner, key):
+            reads.append(('content', key))
+            return still.getvalue() if key == 'still' else key.encode(), {'id': key, 'fingerprint': '', **assets[key]}
+
+        def generation_task(self, owner, key):
+            assert key == 'job-1'
+            return {'kind': 'video', 'status': 'succeeded', 'externalTaskId': 'video_gen_1',
+                    'baseURL': H3['url'], 'model': H3['modelId']}
+
+    task = {'kind': 'video', 'projectId': 'project', 'prompt': '沿视频 1 的路线登上灯塔', 'videoMode': 'continuation',
+            'referenceIds': ['voice', 'previous', 'motion', 'still'], 'parameters': {},
+            'referenceRoles': [{'assetId': 'previous', 'role': 'continuation'},
+                               *[{'assetId': key, 'role': 'reference'} for key in ('voice', 'motion', 'still')]]}
+    result = generation_references(Store(), task, H3)
+    metadata = [('metadata', key) for key in task['referenceIds']]
+    assert reads == [*metadata, ('content', 'voice'), ('content', 'motion'), ('content', 'still')]
+    assert result['continueFrom'] == 'video_gen_1'
+    assert [upload['assetId'] for upload in result['uploads']] == ['voice', 'motion', 'still']
+    assert '对应音频2（<Audio 2>）' in result['prompt']
+    reads.clear()
+    assets['voice']['type'] = 'audio/ogg'
+    with pytest.raises(ProjectError, match='WAV 或 MP3'):
+        generation_references(Store(), task, H3)
+    assert reads == [*metadata, ('content', 'voice')]
 
 
 def test_fasth3_preflight_checks_imported_reference_image_geometry(tmp_path_factory):

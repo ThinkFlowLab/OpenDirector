@@ -54,6 +54,11 @@ def letterbox_fasth3_reference(data, width, height):
             return result.getvalue()
 
 
+def reference_kind(meta):
+    mime = meta['type']
+    return meta.get('kind') or ('text' if mime.startswith('text/') or meta['name'].lower().endswith(('.txt', '.md')) else mime.split('/')[0])
+
+
 def references(store, owner, ids, overrides=None):
     ids = list(dict.fromkeys(map(str, ids)))
     for asset_id in ids:
@@ -61,9 +66,14 @@ def references(store, owner, ids, overrides=None):
         fingerprint = meta.get('fingerprint', '')
         if fingerprint.startswith('sha256:') and fingerprint != 'sha256:' + hashlib.sha256(data).hexdigest():
             raise ProjectError(f'“{meta["name"]}”内容已变化，请重新核对参考。', 409)
-        mime = meta['type']
-        kind = meta.get('kind') or ('text' if mime.startswith('text/') or meta['name'].lower().endswith(('.txt', '.md')) else mime.split('/')[0])
-        yield data, meta, kind
+        yield data, meta, reference_kind(meta)
+
+
+def reference_metadata(store, owner, ids, overrides=None):
+    for asset_id in dict.fromkeys(map(str, ids)):
+        override = (overrides or {}).get(asset_id)
+        meta = override[1] if override else store.asset_metadata(owner, asset_id)
+        yield asset_id, meta, reference_kind(meta)
 
 
 def data_uri(data, mime):
@@ -308,9 +318,12 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     soundtracks = 0
     if rules['profile'] == 'vllm-omni-h3':
         from opendirector.integrations.fasth3 import embedded_soundtracks
-        sources = list(sources)
-        soundtracks = embedded_soundtracks((meta, source_kind) for _, meta, source_kind in sources
+        listed = list(reference_metadata(store, task['projectId'], task['referenceIds'], overrides))
+        soundtracks = embedded_soundtracks((meta, source_kind) for _, meta, source_kind in listed
                                            if not latent_source(meta, source_kind))
+        sources = ((None, meta, source_kind) if latent_source(meta, source_kind)
+                   else next(references(store, task['projectId'], [asset_id], overrides))
+                   for asset_id, meta, source_kind in listed)
     for index, (data, meta, source_kind) in enumerate(sources, 1):
         entry = {'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': source_kind, 'transmission': 'content'}
         ark_id = ark_assets.get(str(meta['id']))
