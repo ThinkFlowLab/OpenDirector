@@ -281,14 +281,29 @@ export function ModelServiceForm({
         setModelIds(presetModels);
         setDiscoveredFor(null);
       }
-      if (autoSelectedFor !== null) {
+      if (connection) {
+        const connectionModelIds = new Set(
+          catalog.models
+            .filter((model) =>
+              model.kind === kind &&
+              (connection.providerId
+                ? model.providerId === connection.providerId
+                : model.id === connection.id))
+            .map((model) => model.modelId),
+        );
+        setSelectedModels((current) => {
+          const kept = current.filter((id) => connectionModelIds.has(id));
+          if (kept.length > 0) return kept;
+          return presetModels;
+        });
+      } else {
         const picked = preset?.id === "bailian-beijing"
           ? randomModelChoice(presetModels)
           : undefined;
         setSelectedModels(picked ? [picked] : presetModels);
-        setAutoSelectedFor(null);
-        setSelectionEdited(false);
       }
+      setAutoSelectedFor(null);
+      setSelectionEdited(false);
       setLoaded(false);
       setDiscoveryError("");
     }
@@ -506,9 +521,12 @@ export function ModelServiceForm({
         const models = id === kind
           ? [...new Set([...presetModels, ...(discoveredFor === discoveryKey ? currentModelIds : [])])]
           : presetModels;
-        const carried = id === kind && selectedModels.length > 0;
+        const carriedModels = id === kind
+          ? selectedModels.filter((modelId) => models.includes(modelId))
+          : [];
+        const carried = carriedModels.length > 0;
         const picked = carried
-          ? selectedModels
+          ? carriedModels
           : (() => {
               const one = randomModelChoice(models);
               return one ? [one] : [];
@@ -529,14 +547,16 @@ export function ModelServiceForm({
         };
       }
     } else {
+      const offered = currentModelIds.length ? currentModelIds : selectedModels;
+      const selected = selectedModels.filter((id) => offered.includes(id));
       draft[kind] = {
         enabled: true,
         protocol: value.protocol ?? PROTOCOL_OPTIONS[kind][0][0],
         protocolChosen,
-        models: currentModelIds.length ? currentModelIds : selectedModels,
-        selected: selectedModels,
+        models: offered,
+        selected,
         modelOptions: Object.fromEntries(
-          selectedModels.map((id) => [id, optionsFor(id)]),
+          selected.map((id) => [id, optionsFor(id)]),
         ),
       };
     }
