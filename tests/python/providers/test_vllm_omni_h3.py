@@ -501,6 +501,41 @@ def test_fasth3_guided_job_uses_native_multipart_only_with_deployment_opt_in(tmp
                      ('guide_files', 'guide_1.png', 'image/png')]
 
 
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='media fixtures require ffmpeg')
+def test_guided_fasth3_requests_upload_the_reference_video_before_the_image(tmp_path):
+    clip, picture = tmp_path / 'source.mp4', io.BytesIO()
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=64x48:r=24',
+                    '-frames:v', '24', '-pix_fmt', 'yuv420p', str(clip)], check=True)
+    Image.new('RGB', (320, 320)).save(picture, 'PNG')
+    raw = clip.read_bytes()
+    assets = {'upstream': (raw, {'name': 'upstream.mp4', 'type': 'video/mp4', 'durationMs': 1000}),
+              'source': (raw, {'name': 'source.mp4', 'type': 'video/mp4', 'durationMs': 1000}),
+              'costume': (picture.getvalue(), {'name': 'costume.png', 'type': 'image/png', 'width': 320, 'height': 320})}
+
+    class Store:
+        def asset(self, owner, asset_id):
+            assert owner == 'project'
+            data, meta = assets[asset_id]
+            return data, {'id': asset_id, 'fingerprint': '', **meta}
+
+    server = FakeOmni(raw)
+    providers = GenerationProviders(Store(), transport=httpx.MockTransport(server), poll_interval=0)
+    fast = {**H3, 'modelId': 'FastH3-Omni'}
+    config = {**fast, 'videoCapabilities': {**input_rules(fast)['videoCapabilities'], 'timelineGuides': True}}
+    task = {'projectId': 'project', 'kind': 'video', 'videoMode': 'reference', 'referenceIds': ['costume', 'source'],
+            'prompt': 'Dress the subject in the costume.', 'parameters': {'duration': 5},
+            'h3Guide': {'assetId': 'upstream', 'frames': (0, 21)}}
+
+    async def submitted(external_id):
+        assert external_id == 'video_gen_1'
+
+    assert asyncio.run(providers.generate(config, task, submitted)) == ('mp4', raw)
+    [(fields, files)] = server.posts
+    assert 'timeline_guides' in fields
+    assert files == [('input_references', 'video_1.mp4', 'video/mp4'), ('input_references', 'image_1.png', 'image/png'),
+                     ('guide_files', 'guide_0.png', 'image/png'), ('guide_files', 'guide_1.png', 'image/png')]
+
+
 def test_slow_h3_guide_extraction_keeps_peer_generation_and_cancel_responsive(monkeypatch):
     entered, release, finished = threading.Event(), threading.Event(), threading.Event()
     image = png()
