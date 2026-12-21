@@ -174,6 +174,7 @@ READ_AND_PLANNING_TOOLS = frozenset({
     'motion_inspect',
     'ask_user',
     'update_plan',
+    'observation_record',
 })
 
 
@@ -435,7 +436,10 @@ class ToolGateway:
                         if name in {'prompt_optimize', 'workshop'} else {}),
                     **({'skill_catalog': self.run.skills} if name == 'skill_content' else {}),
                     **({'stop_event': self.stop_event} if name in {'motion_inspect', 'motion_render'} else {}),
-                    **({'motion_inspect_session': self.motion_inspect_session} if name == 'motion_inspect' else {}))
+                    **({'motion_inspect_session': self.motion_inspect_session} if name == 'motion_inspect' else {}),
+                    **({'conversation_id': self.run.conversation_id,
+                        'config_fingerprint': self.run.config_fingerprint}
+                       if name == 'observation_record' else {}))
                 if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):
                     receipt = value.get('receipt') if name == 'timeline_package_import' else value
                     if receipt and receipt.get('status') == 'applied':

@@ -29,6 +29,7 @@ class RunContext:
     turn_references: tuple[TurnReference, ...] = ()
     earlier_references: tuple[TurnReference, ...] = ()
     conversation_id: UUID | None = None
+    config_fingerprint: str | None = None
     runtime_root: Path | None = None
     thinking: str = 'auto'
     runtime_model: str | None = None

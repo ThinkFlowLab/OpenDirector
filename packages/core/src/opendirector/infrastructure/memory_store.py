@@ -15,7 +15,9 @@ from opendirector.domain.memory import (
     MEDIA_CARD_ROLES,
     MEMORY_SECTION_NAMES,
     RENDERER_VERSION,
+    JournalEntry,
     MemoryJournalEntry,
+    MemoryObservationEntry,
     MemoryRecord,
     MemoryState,
 )
@@ -355,7 +357,7 @@ class MemoryStore:
         except (OSError, ValueError, ValidationError):
             return None
 
-    def read_journal(self, conversation_id: UUID | str) -> tuple[list[MemoryJournalEntry], bool]:
+    def read_journal(self, conversation_id: UUID | str) -> tuple[list[JournalEntry], bool]:
         if not self.exists():
             return [], False
         path = self.journal_path(conversation_id)
@@ -365,7 +367,7 @@ class MemoryStore:
         lines = _jsonl_lines(raw)
         nonempty = [index for index, line in enumerate(lines) if line.strip()]
         last = nonempty[-1] if nonempty else None
-        entries: list[MemoryJournalEntry] = []
+        entries: list[JournalEntry] = []
         corrupt_tail = False
         for index, line in enumerate(lines):
             if not line.strip():
@@ -381,7 +383,10 @@ class MemoryStore:
             if not isinstance(value, dict) or value.get('v') != 1:
                 raise MemoryCorrupt('journal uses an unknown schema')
             try:
-                entries.append(MemoryJournalEntry.model_validate(value))
+                entry_model = (
+                    MemoryObservationEntry if value.get('type') == 'observation' else MemoryJournalEntry
+                )
+                entries.append(entry_model.model_validate(value))
             except ValidationError as error:
                 if tail:
                     corrupt_tail = True
@@ -422,7 +427,7 @@ class MemoryStore:
         self.replace_records(kept)
         return kept
 
-    def append_journal_entry(self, conversation_id: UUID | str, entry: MemoryJournalEntry) -> None:
+    def append_journal_entry(self, conversation_id: UUID | str, entry: JournalEntry) -> None:
         self.ensure()
         path = self.journal_path(conversation_id)
         if path.is_symlink():
@@ -433,7 +438,7 @@ class MemoryStore:
         if not corrupt_tail and len(all_entries) <= JOURNAL_MAX_ENTRIES and sum(sizes) <= JOURNAL_MAX_BYTES:
             append_jsonl(path, entry.model_dump(mode='json'))
             return
-        keep: list[MemoryJournalEntry] = []
+        keep: list[JournalEntry] = []
         used = 0
         for item, size in reversed(list(zip(all_entries, sizes))):
             if keep and (len(keep) >= JOURNAL_MAX_ENTRIES or used + size > JOURNAL_MAX_BYTES):

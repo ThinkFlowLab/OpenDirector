@@ -1926,6 +1926,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 runtime_model=message.get('runtimeModel'),
                 skills=plan['available'],
                 conversation_id=chain.conversation_id,
+                config_fingerprint=config_fingerprint_value,
                 edited_documents=edited_documents,
                 turn_references=tuple(TurnReference.model_validate(ref) for ref in references),
                 earlier_references=tuple(TurnReference.model_validate(ref) for item in earlier_messages

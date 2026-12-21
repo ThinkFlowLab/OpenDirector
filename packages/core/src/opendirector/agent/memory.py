@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -27,8 +27,11 @@ from opendirector.domain.memory import (
     MemoryCounts,
     MemoryEvidence,
     MemoryJournalEntry,
+    MemoryObservationEntry,
     MemoryRecord,
     MemoryState,
+    ObservationRecordInput,
+    canonical_observation_structured,
     config_fingerprint as compute_config_fingerprint,
     journal_id,
     normalize_text,
@@ -101,6 +104,8 @@ class MemoryTurnInput:
     decisions: tuple[dict, ...] = ()
     snapshot: object | None = None
     config_fingerprint: str = ''
+    refs: tuple[dict, ...] = ()
+    journal_entries: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -323,6 +328,158 @@ def _message_text(message: Mapping) -> str:
     return text.strip() if isinstance(text, str) else ''
 
 
+def _structured_detail(structured: Mapping) -> str:
+    for key in ('summary', 'description', 'text'):
+        value = structured.get(key)
+        if isinstance(value, str) and value.strip():
+            return _clean_line(value)
+    parts: list[str] = []
+    for key in sorted(structured):
+        value = structured[key]
+        if isinstance(value, str):
+            rendered = _clean_line(value)
+        elif isinstance(value, bool):
+            rendered = 'true' if value else 'false'
+        elif value is None or isinstance(value, (int, float)):
+            rendered = str(value)
+        else:
+            rendered = _clean_line(json.dumps(
+                value, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False,
+            ))
+        parts.append(f'{key}={rendered}')
+    return '; '.join(parts)
+
+
+def _observation_identity(entry: MemoryObservationEntry) -> tuple:
+    return (
+        str(entry.assetRef.assetId),
+        entry.assetRef.fingerprint,
+        entry.purpose,
+        canonical_observation_structured(entry.structured),
+        entry.method,
+    )
+
+
+def _observation_subject(entry: MemoryObservationEntry) -> str:
+    identity = '\n'.join((
+        entry.assetRef.fingerprint,
+        entry.purpose,
+        canonical_observation_structured(entry.structured),
+        entry.method,
+    ))
+    digest = sha256(identity.encode('utf-8')).hexdigest()[:16]
+    return f'observation.{entry.assetRef.assetId}.{digest}'
+
+
+def _reference_asset_key(reference, assets: Mapping[str, dict]) -> tuple[str, str] | None:
+    parts = _reference_parts(reference)
+    if parts is not None:
+        asset_id = parts['assetId']
+        fingerprint = parts['fingerprint']
+    elif isinstance(reference, Mapping):
+        nested = reference.get('asset')
+        fields = dict(nested) if isinstance(nested, Mapping) else dict(reference)
+        raw_id = fields.get('assetId', fields.get('id'))
+        if raw_id is None:
+            return None
+        asset_id = str(raw_id)
+        fingerprint = str(fields.get('fingerprint') or '')
+    else:
+        return None
+    if not fingerprint:
+        asset = assets.get(asset_id)
+        fingerprint = str(asset['fingerprint']) if asset is not None else ''
+    if not fingerprint:
+        return None
+    return asset_id, fingerprint
+
+
+def _published_asset_key(item, assets: Mapping[str, dict]) -> tuple[str, str] | None:
+    if not isinstance(item, Mapping):
+        return None
+    raw_id = item.get('id', item.get('assetId'))
+    if raw_id is None:
+        return None
+    asset_id = str(raw_id)
+    fingerprint = str(item.get('fingerprint') or '')
+    if not fingerprint:
+        asset = assets.get(asset_id)
+        fingerprint = str(asset['fingerprint']) if asset is not None else ''
+    if not fingerprint:
+        return None
+    return asset_id, fingerprint
+
+
+def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
+    if not inputs.config_fingerprint:
+        return []
+    assets = asset_entries(inputs.snapshot)
+    entries = [
+        item for item in inputs.journal_entries or ()
+        if isinstance(item, MemoryObservationEntry)
+    ]
+    reference_turns: dict[tuple[str, str], set[str]] = {}
+
+    def mark(key, turn_id) -> None:
+        if key is not None and turn_id is not None:
+            reference_turns.setdefault(key, set()).add(str(turn_id))
+
+    for item in inputs.journal_entries or ():
+        if isinstance(item, MemoryJournalEntry):
+            for reference in item.refs:
+                mark(_reference_asset_key(reference, assets), item.turnId)
+            for published in item.publishedAssets:
+                mark(_published_asset_key(published, assets), item.turnId)
+        elif isinstance(item, MemoryObservationEntry):
+            mark((str(item.assetRef.assetId), item.assetRef.fingerprint), item.turnId)
+    for reference in inputs.refs or ():
+        mark(_reference_asset_key(reference, assets), inputs.turn_id)
+    for published in inputs.published_assets or ():
+        mark(_published_asset_key(published, assets), inputs.turn_id)
+
+    groups: dict[tuple, list[MemoryObservationEntry]] = {}
+    for entry in sorted(entries, key=lambda item: (item.seq, str(item.id))):
+        if entry.configFingerprint != inputs.config_fingerprint:
+            continue
+        ref = entry.assetRef
+        if inputs.snapshot is not None:
+            current = assets.get(str(ref.assetId))
+            if current is None or current['fingerprint'] != ref.fingerprint:
+                continue
+        groups.setdefault(_observation_identity(entry), []).append(entry)
+
+    drafts: list[MemoryDraft] = []
+    for group in groups.values():
+        first = group[0]
+        key = (str(first.assetRef.assetId), first.assetRef.fingerprint)
+        turns = {str(entry.turnId) for entry in group}
+        if len(turns) < 2 and len(reference_turns.get(key, ())) < 2:
+            continue
+        for entry in group:
+            purpose = _clean_line(entry.purpose)
+            detail = _structured_detail(entry.structured)
+            text = _truncate(f'{purpose}: {detail}' if detail else purpose, 2000)
+            drafts.append(MemoryDraft(
+                project_id=inputs.project_id,
+                kind='observation',
+                subject=_observation_subject(entry),
+                text=text,
+                summary=_truncate(text, 240),
+                evidence=MemoryEvidence(
+                    turnId=entry.turnId,
+                    conversationId=entry.conversationId,
+                    assetRef=entry.assetRef,
+                    assetName=entry.assetName,
+                    configFingerprint=entry.configFingerprint,
+                    source='observation-record',
+                ),
+                confidence=entry.confidence,
+                source=f'deterministic:v1:observation:{entry.method}',
+                status='active',
+            ))
+    return drafts
+
+
 def extract_turn(inputs: MemoryTurnInput) -> list[MemoryDraft]:
     reply = inputs.reply if isinstance(inputs.reply, Mapping) else {}
     if reply.get('status') != 'complete':
@@ -448,6 +605,7 @@ def extract_turn(inputs: MemoryTurnInput) -> list[MemoryDraft]:
                 source='deterministic:v1:remember',
                 status='candidate',
             ))
+    drafts.extend(_observation_drafts(inputs))
     return drafts
 
 
@@ -1462,6 +1620,8 @@ def record_turn(
                 decisions=tuple(decisions or ()),
                 snapshot=snapshot,
                 config_fingerprint=config_fingerprint,
+                refs=tuple(refs or ()),
+                journal_entries=tuple(existing_entries),
             )
             drafts = extract_turn(inputs)
             if snapshot is not None:
@@ -1547,6 +1707,91 @@ def record_turn(
             'version': new_state.version,
             'mode': mode,
         }
+
+
+def record_observation(
+    store: MemoryStore,
+    *,
+    project_id: UUID,
+    conversation_id: UUID,
+    turn_id: UUID,
+    observation: ObservationRecordInput,
+    asset_name: str | None = None,
+    config_fingerprint: str,
+    now: str | None = None,
+    cancel=None,
+    deadline: float | None = None,
+    guard=None,
+) -> dict:
+    check_deadline(cancel, deadline)
+    timestamp = now or now_iso()
+    store.ensure()
+    with memory_lock(store, cancel, deadline, guard):
+        check_deadline(cancel, deadline)
+        with (guard() if guard is not None else nullcontext()):
+            versions, _ = store.read_versions()
+            index = fold(versions)
+            previous = store.read_state()
+            conversation_key = str(conversation_id)
+            prior_conversation = previous.conversations.get(conversation_key) if previous is not None else None
+            prior_journal_seq = prior_conversation.journalEvents if prior_conversation is not None else 0
+            existing_entries, _ = store.read_journal(conversation_id)
+            durable_journal_seq = max((item.seq for item in existing_entries), default=0)
+            journal_seq = max(prior_journal_seq, durable_journal_seq) + 1
+            canonical = canonical_observation_structured(observation.structured)
+            entry = MemoryObservationEntry(
+                id=journal_id(turn_id, 'observation', 'observation', journal_seq, canonical),
+                seq=journal_seq,
+                at=timestamp,
+                conversationId=conversation_id,
+                turnId=turn_id,
+                type='observation',
+                assetRef=observation.assetRef,
+                assetName=_truncate(_clean_line(asset_name), 255) if asset_name else None,
+                purpose=observation.purpose,
+                structured=observation.structured,
+                confidence=observation.confidence,
+                method=observation.method,
+                configFingerprint=config_fingerprint,
+            )
+            check_deadline(cancel, deadline)
+            store.append_journal_entry(conversation_id, entry)
+            check_deadline(cancel, deadline)
+            new_state = build_state(
+                index,
+                previous,
+                conversation_id=conversation_id,
+                turn_id=turn_id,
+                journal_seq=journal_seq,
+            )
+            store.write_state(new_state)
+            _append_event_safe(store, {
+                'type': 'observation',
+                'at': timestamp,
+                'mode': memory_mode(),
+                'conversationId': str(conversation_id),
+                'turnId': str(turn_id),
+                'journalSeq': journal_seq,
+                'observationId': str(entry.id),
+                'assetId': str(entry.assetRef.assetId),
+                'revision': entry.assetRef.revision,
+                'fingerprint': entry.assetRef.fingerprint,
+                'purpose': entry.purpose,
+                'method': entry.method,
+                'confidence': entry.confidence,
+            })
+            return {
+                'status': 'recorded',
+                'recorded': True,
+                'mode': memory_mode(),
+                'journalSeq': journal_seq,
+                'observationId': str(entry.id),
+                'assetId': str(entry.assetRef.assetId),
+                'fingerprint': entry.assetRef.fingerprint,
+                'purpose': entry.purpose,
+                'method': entry.method,
+                'confidence': entry.confidence,
+            }
 
 
 def transition_record(
