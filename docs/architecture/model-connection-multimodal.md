@@ -21,14 +21,17 @@ Implemented in this repository:
   the matching provider preset for that address or its host; a modality with a single protocol
   shows it as text instead of a one-item choice. For Alibaba Cloud Model Studio (Bailian), the
   unified `bailian-beijing` preset spans agent, image, video and audio, using the native
-  `bailian_image` and `bailian_audio` protocols alongside `openai` and `happywan_video`. Its
-  form offers `Configure all modalities with one API key`, carrying the workspace or canonical
-  address and key into one save across all four kinds.
-- The Model Studio preset and its unified all-modality form select one random default model per
-  modality (`randomModelChoice()`). Multi-modal connection discovery also selects one random
-  returned model on a modality's first discovery, while later discoveries keep explicitly selected
-  ids and drop auto-selected ids that are no longer returned; models explicitly selected before
-  opening the form are preserved.
+  `bailian_image` and `bailian_audio` protocols alongside `openai` and `happywan_video`.
+  Selecting this preset in the multi-modal `Add service` form renders all four modality sections
+  inline in the same form, carrying the workspace or canonical address and key into one save; the
+  former `Configure all modalities with one API key` step is gone. Other provider presets keep
+  `Configure other modalities too`.
+- The Model Studio inline form selects one random default preset model per modality
+  (`randomModelChoice()`) and leaves the other preset models unchecked but manually selectable;
+  `Add manually` accepts a custom model id for any modality. Multi-modal connection discovery also
+  selects one random returned model on a modality's first discovery, while later discoveries keep
+  explicitly selected ids and drop auto-selected ids that are no longer returned; models
+  explicitly selected before opening the form are preserved.
 - Enabling a modality or switching its protocol fetches that modality's models without pressing
   `Fetch models`. A quiet failure leaves the manual button as the recovery path.
 - Discovery and saving group modalities by their resolved address. A successful first discovery
@@ -133,9 +136,12 @@ Replay: the request carries no operation id. Replaying a save without `providerI
 ## UI flow
 
 1. Settings' per-kind `Add service` form remains the entry, and the first-run wizard's model step
-   uses the same form and also offers the multi-modal step. After fetching models it offers a
-   per-selected-row `Current` / `当前` choice; saving the chosen model continues directly to
-   harness setup.
+   uses the same form. For Alibaba Cloud Model Studio (Beijing), all four modality sections appear
+   inline with one preset model selected each and `Save service` / `Save and continue` saves them
+   together; other presets offer `Configure other modalities too`. After fetching models a
+   non-inline form offers a per-selected-row `Current` / `当前` choice; saving the chosen model
+   continues directly to harness setup, and for the inline Model Studio form the first saved chat
+   model becomes primary.
 2. `Configure other modalities too` carries the address, key, connection type and the current
    modality's protocol and model selection into the multi-modal step. Nothing has to be re-entered.
 3. Each enabled kind in that step shows a protocol. It is preselected from an exact match with

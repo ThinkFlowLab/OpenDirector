@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
 import { ApiError, errorMessage } from "../../backend/api.ts";
 import {
   MODEL_KINDS,
@@ -14,6 +14,7 @@ import { CanvasIcon } from "./CanvasIcon";
 import { PROTOCOL_OPTIONS, protocolLabel } from "./modelProtocols";
 import {
   PROVIDER_PRESETS,
+  presetMatchesUrl,
   presetProtocol,
   protocolServiceUrl,
   randomModelChoice,
@@ -31,6 +32,7 @@ type KindState = {
   autoSelected: string[];
   modelOptions: Record<string, ModelOptions>;
   discovered: string[];
+  manualModels: string[];
   error: string;
   fetched: boolean;
   selectionInitialized: boolean;
@@ -44,6 +46,7 @@ export type ConnectionKindDraft = {
   autoSelected?: string[];
   modelOptions?: Record<string, ModelOptions>;
   discovered?: string[];
+  manualModels?: string[];
   fetched?: boolean;
   selectionInitialized?: boolean;
 };
@@ -65,6 +68,15 @@ export type ConnectionDraft = {
   proxyMode?: "system" | "direct";
   capabilityAutoCheck?: boolean;
 };
+export type ConnectionFormStatus = {
+  selectedCount: number;
+  locked: boolean;
+  rejectedCount: number;
+};
+export interface ModelConnectionHandle {
+  discover: () => Promise<void>;
+  save: () => Promise<void>;
+}
 
 const REJECT_REASONS: Record<string, MessageKey> = {
   invalid_input: "models.connection.rejectReason.invalidInput",
@@ -148,7 +160,7 @@ function presetModels(kind: ConnectionKind, state: KindState): readonly string[]
       (preset) =>
         preset.kinds.includes(kind) &&
         presetProtocol(preset, kind) === state.protocol &&
-        preset.url.replace(/\/+$/, "") === normalized,
+        presetMatchesUrl(preset, normalized),
     )?.modelsByKind?.[kind] ?? []
   );
 }
@@ -204,6 +216,7 @@ function kindDrafts(kinds: Record<ConnectionKind, KindState>): Partial<Record<Co
         Object.entries(state.modelOptions).map(([modelId, options]) => [modelId, { ...options }]),
       ),
       discovered: [...state.discovered],
+      manualModels: [...state.manualModels],
       fetched: state.fetched,
       selectionInitialized: state.selectionInitialized,
     };
@@ -236,6 +249,7 @@ function initialKindStates(
       autoSelected: value?.autoSelected ?? [],
       modelOptions: value?.modelOptions ?? {},
       discovered: value?.discovered ?? value?.models ?? [],
+      manualModels: value?.manualModels ?? [],
       error: "",
       fetched: value?.fetched ?? Boolean(value?.models?.length),
       selectionInitialized: value?.selectionInitialized ?? Boolean(value?.selected?.length),
@@ -253,6 +267,10 @@ export function ModelConnectionForm({
   initialState,
   onStateChange,
   singleDiscoverySelection,
+  embedded,
+  connection,
+  onStatus,
+  controlRef,
 }: {
   catalog: BackendModels;
   onClose: () => void;
@@ -262,6 +280,10 @@ export function ModelConnectionForm({
   initialState?: ConnectionFormState;
   onStateChange?: (state: ConnectionFormState) => void;
   singleDiscoverySelection?: boolean;
+  embedded?: boolean;
+  connection?: ConnectionDraft;
+  onStatus?: (status: ConnectionFormStatus) => void;
+  controlRef?: Ref<ModelConnectionHandle>;
 }) {
   const t = useT();
   const fieldId = useId();
@@ -270,6 +292,9 @@ export function ModelConnectionForm({
   const [url, setUrl] = useState(startUrl);
   const [apiKey, setApiKey] = useState(startDraft?.apiKey ?? "");
   const [showKey, setShowKey] = useState(false);
+  const [manualOpen, setManualOpen] = useState<ConnectionKind | null>(null);
+  const [manualModelId, setManualModelId] = useState("");
+  const [manualModelError, setManualModelError] = useState<MessageKey | "">("");
   const [authMode, setAuthMode] = useState<"none" | "bearer">(startDraft?.authMode ?? "bearer");
   const [connectionType, setConnectionType] = useState<"api" | "self_hosted">(startDraft?.connectionType ?? "api");
   const [proxyMode, setProxyMode] = useState<"system" | "direct">(startDraft?.proxyMode ?? "direct");
@@ -307,6 +332,27 @@ export function ModelConnectionForm({
     .filter((kind) => !retrying.size || retrying.has(kind))
     .reduce((total, kind) => total + kinds[kind].selected.length, 0);
   const locked = busy || discovering;
+  const currentUrl = embedded ? connection?.url ?? "" : url;
+  const currentApiKey = embedded ? connection?.apiKey ?? "" : apiKey;
+  const currentAuthMode = embedded ? connection?.authMode ?? "bearer" : authMode;
+  const currentConnectionType = embedded
+    ? connection?.connectionType ?? "api"
+    : connectionType;
+  const currentProxyMode = embedded
+    ? connection?.proxyMode ?? "direct"
+    : proxyMode;
+  const currentCapabilityAutoCheck = embedded
+    ? connection?.capabilityAutoCheck ?? currentConnectionType === "self_hosted"
+    : capabilityAutoCheck;
+  const onStatusRef = useRef(onStatus);
+  onStatusRef.current = onStatus;
+  useEffect(() => {
+    onStatusRef.current?.({
+      selectedCount,
+      locked,
+      rejectedCount: rejected.length,
+    });
+  }, [selectedCount, locked, rejected.length]);
   const currentState = (
     nextReceipts: ConnectionSaveAttempt[] = receipts,
     nextPending: Partial<Record<ConnectionKind, string>> = pending,
@@ -322,19 +368,86 @@ export function ModelConnectionForm({
     setReceipts([]);
     setPending({});
   };
-  const resetDiscovery = () => {
+  const resetDiscovery = (nextUrl: string = url) => {
     for (const kind of Object.keys(kinds) as ConnectionKind[])
       discoverySeq.current[kind] = (discoverySeq.current[kind] ?? 0) + 1;
     setKinds((current) => {
       const next = {} as Record<ConnectionKind, KindState>;
-      for (const kind of Object.keys(current) as ConnectionKind[])
+      for (const kind of Object.keys(current) as ConnectionKind[]) {
+        const state = rematch(current[kind], kind, catalog.models, nextUrl);
+        if (!singleDiscoverySelection) {
+          next[kind] = {
+            ...state, models: [], selected: [], autoSelected: [], discovered: [],
+            manualModels: [], error: "", fetched: false, selectionInitialized: false,
+          };
+          continue;
+        }
+        const declared = presetModels(kind, state);
+        const kept = current[kind].selected.filter((id) => declared.includes(id));
+        const picked = kept.length > 0
+          ? kept
+          : (() => {
+              const one = randomModelChoice(declared);
+              return one ? [one] : [];
+            })();
         next[kind] = {
-          ...current[kind], models: [], selected: [], autoSelected: [], discovered: [],
-          error: "", fetched: false, selectionInitialized: false,
+          ...state,
+          models: [...declared],
+          selected: picked,
+          autoSelected: [],
+          modelOptions: {},
+          discovered: [],
+          manualModels: [],
+          error: "",
+          fetched: declared.length > 0,
+          selectionInitialized: picked.length > 0,
         };
+      }
       return next;
     });
   };
+  const addManualModel = (kind: ConnectionKind) => {
+    const id = manualModelId.trim();
+    if (!id || id.length > 200 || /[\x00-\x1f]/.test(id)) {
+      setManualModelError("generation.picker.invalidId");
+      return;
+    }
+    const state = kinds[kind];
+    if (state.selected.includes(id)) {
+      setManualModelError("generation.picker.duplicate");
+      return;
+    }
+    update(kind, {
+      models: state.models.includes(id) ? state.models : [...state.models, id],
+      selected: [...state.selected, id],
+      manualModels: state.manualModels.includes(id)
+        ? state.manualModels
+        : [...state.manualModels, id],
+    });
+    setManualModelId("");
+    setManualModelError("");
+    setManualOpen(null);
+  };
+
+  const embeddedConnectionKey = embedded
+    ? JSON.stringify([
+        connection?.url ?? "",
+        connection?.apiKey ?? "",
+        connection?.authMode ?? "bearer",
+        connection?.connectionType ?? "api",
+        connection?.proxyMode ?? "direct",
+      ])
+    : null;
+  const embeddedFirstRender = useRef(true);
+  useEffect(() => {
+    if (!embedded) return;
+    if (embeddedFirstRender.current) {
+      embeddedFirstRender.current = false;
+      return;
+    }
+    resetDiscovery(connection?.url ?? "");
+    clearAttempts();
+  }, [embeddedConnectionKey]);
 
   const discover = async (
     targets: readonly ConnectionKind[] = enabled,
@@ -343,7 +456,7 @@ export function ModelConnectionForm({
   ) => {
     const requested = targets.filter((kind) => source[kind].enabled);
     if (!requested.length || busy || discovering) return;
-    if (quiet && authMode === "bearer" && !apiKey.trim()) return;
+    if (quiet && currentAuthMode === "bearer" && !currentApiKey.trim()) return;
     const groups = new Map<string, ConnectionKind[]>();
     for (const kind of requested) {
       const target = source[kind].serviceUrl;
@@ -367,10 +480,10 @@ export function ModelConnectionForm({
           try {
             const { results } = await catalog.discoverConnectionModels({
               url: target,
-              apiKey: authMode === "none" ? "" : apiKey,
-              connectionType,
-              authMode,
-              proxyMode,
+              apiKey: currentAuthMode === "none" ? "" : currentApiKey,
+              connectionType: currentConnectionType,
+              authMode: currentAuthMode,
+              proxyMode: currentProxyMode,
               kinds: kindsInGroup.map((kind) => ({ kind, protocol: source[kind].protocol })),
             });
             return results;
@@ -394,7 +507,7 @@ export function ModelConnectionForm({
           const declared = presetModels(result.kind, state);
           const models = result.error
             ? result.models
-            : [...new Set([...declared, ...result.models])];
+            : [...new Set([...declared, ...result.models, ...state.manualModels])];
           const discovered = result.error ? [] : [...new Set(result.models)];
           const previousAuto = new Set(state.autoSelected);
           const explicit = result.error
@@ -408,6 +521,7 @@ export function ModelConnectionForm({
           const initialAuto = (() => {
             if (result.error || state.selectionInitialized) return [];
             if (!singleDiscoverySelection) return discovered;
+            if (explicit.length > 0) return [];
             const picked = randomModelChoice(discovered);
             return picked ? [picked] : [];
           })();
@@ -436,8 +550,7 @@ export function ModelConnectionForm({
     }
   };
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const save = async () => {
     if (locked) return;
     const groups = new Map<string, {
       kind: ConnectionKind;
@@ -464,7 +577,7 @@ export function ModelConnectionForm({
         );
         if (Object.keys(selectedOptions).length) modelOptions = selectedOptions;
       }
-      const target = kinds[kind].serviceUrl || url;
+      const target = kinds[kind].serviceUrl || currentUrl;
       groups.set(target, [...(groups.get(target) ?? []), {
         kind,
         protocol: kinds[kind].protocol,
@@ -499,11 +612,11 @@ export function ModelConnectionForm({
         try {
           const result = await catalog.saveConnection({
             url: target,
-            apiKey: authMode === "none" ? "" : apiKey,
-            connectionType,
-            authMode,
-            proxyMode,
-            capabilityAutoCheck,
+            apiKey: currentAuthMode === "none" ? "" : currentApiKey,
+            connectionType: currentConnectionType,
+            authMode: currentAuthMode,
+            proxyMode: currentProxyMode,
+            capabilityAutoCheck: currentCapabilityAutoCheck,
             providerId: previous?.providerId || undefined,
             entries,
           });
@@ -540,7 +653,225 @@ export function ModelConnectionForm({
     }
     if (failure) setError(failure);
   };
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    await save();
+  };
+  useImperativeHandle(controlRef, () => ({
+    discover: () => discover(),
+    save: () => save(),
+  }));
 
+  const modalityFieldset = (
+        <fieldset className="cw-connection-kinds" aria-label={t("models.connection.kindsLabel")} disabled={locked}>
+          <legend>{t("models.connection.kindsLabel")}</legend>
+          {MODEL_KINDS.map((spec) => {
+            const state = kinds[spec.id];
+            const kindLabel = t(spec.labelKey);
+            const declared = presetModels(spec.id, state);
+            return (
+              <section key={spec.id} className="cw-connection-kind" aria-label={kindLabel}>
+                <div className="cw-connection-kind-top">
+                  <label className="cw-connection-kind-toggle">
+                    <input type="checkbox" checked={state.enabled}
+                      onChange={(event) => {
+                        const enabledNext = event.currentTarget.checked;
+                        const next = { ...kinds, [spec.id]: { ...state, enabled: enabledNext } };
+                        setKinds(next);
+                        if (enabledNext) void discover([spec.id], next, true);
+                      }} />
+                    <strong>{kindLabel}</strong>
+                  </label>
+                  {state.enabled && (PROTOCOL_OPTIONS[spec.id].length > 1 ? (
+                    <label className="cw-connection-kind-protocol">
+                      {t("models.connection.protocol")}
+                      <select value={state.protocol}
+                        onChange={(event) => {
+                          const protocol = event.currentTarget.value as Protocol;
+                          const serviceUrl = protocolServiceUrl(spec.id, protocol, currentUrl) ?? currentUrl;
+                          const next = {
+                            ...kinds,
+                            [spec.id]: {
+                              ...state,
+                              protocol,
+                              protocolChosen: true,
+                              serviceUrl,
+                              models: [],
+                              selected: [],
+                              autoSelected: [],
+                              modelOptions: {},
+                              discovered: [],
+                              manualModels: [],
+                              fetched: false,
+                              error: "",
+                              selectionInitialized: false,
+                            },
+                          };
+                          setKinds(next);
+                          void discover([spec.id], next, true);
+                        }}>
+                        {PROTOCOL_OPTIONS[spec.id].map(([protocol]) => (
+                          <option key={protocol} value={protocol}>{t(protocolLabel(spec.id, protocol))}</option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <span className="cw-connection-kind-protocol">
+                      {t("models.connection.protocol")}
+                      <span className="cw-connection-kind-protocol-value">
+                        {t(protocolLabel(spec.id, state.protocol))}
+                      </span>
+                    </span>
+                  ))}
+                  {state.enabled && state.fetched && (
+                    <span className="cw-connection-kind-count">
+                      {t("models.connection.kindSelected", { count: state.selected.length })}
+                    </span>
+                  )}
+                </div>
+                {state.enabled && state.serviceUrl.replace(/\/+$/, "") !== currentUrl.replace(/\/+$/, "") && (
+                  <p className="cw-connection-kind-address">
+                    {t("models.connection.kindAddress")} <code>{state.serviceUrl}</code>
+                  </p>
+                )}
+                {state.enabled && state.error && (
+                  <p className="cw-model-feedback" role="alert">
+                    {t(DISCOVERY_REASONS[state.error] ?? "models.connection.discoveryError")}
+                  </p>
+                )}
+                {state.enabled && state.models.length > 0 && (
+                  <div className="cw-connection-kind-models" role="group" aria-label={t("models.connection.modelsFor", { kind: kindLabel })}>
+                    {state.models.map((id) => {
+                      const unverified = !state.discovered.includes(id)
+                        && declared.includes(id);
+                      return (
+                        <div key={id} className="cw-connection-model-row" data-model-id={id}>
+                          <label className="cw-connection-model">
+                            <input type="checkbox" checked={state.selected.includes(id)}
+                              onChange={(event) => update(spec.id, {
+                                selected: event.currentTarget.checked
+                                  ? [...state.selected, id]
+                                  : state.selected.filter((item) => item !== id),
+                                autoSelected: state.autoSelected.filter((item) => item !== id),
+                              })} />
+                            {id}
+                          </label>
+                          {unverified && (
+                            <span className="cw-connection-model-unverified">
+                              {t("models.connection.unverified")}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {state.enabled && (
+                  <div className="cw-connection-kind-manual">
+                    <button
+                      type="button"
+                      className="cw-settings-button cw-settings-button-quiet"
+                      disabled={locked}
+                      aria-expanded={manualOpen === spec.id}
+                      onClick={() => {
+                        setManualOpen(manualOpen === spec.id ? null : spec.id);
+                        setManualModelId("");
+                        setManualModelError("");
+                      }}
+                    >
+                      <CanvasIcon name="plus" size={14} />
+                      {t("generation.picker.manual")}
+                    </button>
+                    {manualOpen === spec.id && (
+                      <div className="cw-model-manual">
+                        <label htmlFor={`${fieldId}-manual-${spec.id}`}>
+                          {t("generation.picker.modelId")}
+                        </label>
+                        <div>
+                          <input
+                            id={`${fieldId}-manual-${spec.id}`}
+                            autoFocus
+                            value={manualModelId}
+                            maxLength={200}
+                            disabled={locked}
+                            onChange={(event) => {
+                              setManualModelId(event.target.value);
+                              setManualModelError("");
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") {
+                                event.preventDefault();
+                                addManualModel(spec.id);
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="cw-settings-button"
+                            disabled={locked || !manualModelId.trim()}
+                            onClick={() => addManualModel(spec.id)}
+                          >
+                            {t("generation.picker.add")}
+                          </button>
+                          <button
+                            type="button"
+                            className="cw-settings-button cw-settings-button-quiet"
+                            disabled={locked}
+                            onClick={() => {
+                              setManualOpen(null);
+                              setManualModelError("");
+                            }}
+                          >
+                            {t("generation.picker.cancel")}
+                          </button>
+                        </div>
+                        {manualModelError && (
+                          <p className="cw-model-feedback" role="alert">
+                            {t(manualModelError)}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </fieldset>
+  );
+  const feedbackBlock = (
+    <>
+        {discoveryError && <p className="cw-model-feedback" role="alert">{discoveryError}</p>}
+        {(receipt || rejected.length > 0) && (
+          <div className="cw-connection-receipt" role="status">
+            {receipt && receipt.saved.length > 0 && (
+              <p>{t("models.connection.savedKinds", {
+                count: new Set(receipt.saved.map((item) => item.kind)).size,
+              })}</p>
+            )}
+            {rejected.length > 0 && (
+              <ul>
+                {rejected.map((item) => (
+                  <li key={item.kind}>{t("models.connection.rejected", {
+                    kind: t(MODEL_KINDS.find((spec) => spec.id === item.kind)?.labelKey ?? "models.category.agent"),
+                    reason: t(REJECT_REASONS[item.code] ?? "models.connection.rejectReason.generic"),
+                  })}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+    </>
+  );
+  if (embedded) {
+    return (
+      <div className="cw-connection-embedded">
+        {modalityFieldset}
+        {feedbackBlock}
+        {error && <p className="cw-model-feedback" role="alert">{error}</p>}
+      </div>
+    );
+  }
   return (
     <form
       className="cw-model-editor cw-connection-editor"
@@ -572,21 +903,9 @@ export function ModelConnectionForm({
                 placeholder={t("models.service.urlPlaceholder")}
                 onChange={(event) => {
                   const next = event.target.value;
-                  resetDiscovery();
+                  resetDiscovery(next);
                   clearAttempts();
                   setUrl(next);
-                  setKinds((current) => {
-                    let changed = false;
-                    const matched = { ...current };
-                    for (const kind of Object.keys(current) as ConnectionKind[]) {
-                      const state = rematch(current[kind], kind, catalog.models, next);
-                      if (state !== current[kind]) {
-                        matched[kind] = state;
-                        changed = true;
-                      }
-                    }
-                    return changed ? matched : current;
-                  });
                 }} />
             </label>
           </div>
@@ -656,132 +975,8 @@ export function ModelConnectionForm({
             </button>
           </div>
         </fieldset>
-        <fieldset className="cw-connection-kinds" aria-label={t("models.connection.kindsLabel")} disabled={locked}>
-          <legend>{t("models.connection.kindsLabel")}</legend>
-          {MODEL_KINDS.map((spec) => {
-            const state = kinds[spec.id];
-            const kindLabel = t(spec.labelKey);
-            const declared = presetModels(spec.id, state);
-            return (
-              <section key={spec.id} className="cw-connection-kind" aria-label={kindLabel}>
-                <div className="cw-connection-kind-top">
-                  <label className="cw-connection-kind-toggle">
-                    <input type="checkbox" checked={state.enabled}
-                      onChange={(event) => {
-                        const enabledNext = event.currentTarget.checked;
-                        const next = { ...kinds, [spec.id]: { ...state, enabled: enabledNext } };
-                        setKinds(next);
-                        if (enabledNext) void discover([spec.id], next, true);
-                      }} />
-                    <strong>{kindLabel}</strong>
-                  </label>
-                  {state.enabled && (PROTOCOL_OPTIONS[spec.id].length > 1 ? (
-                    <label className="cw-connection-kind-protocol">
-                      {t("models.connection.protocol")}
-                      <select value={state.protocol}
-                        onChange={(event) => {
-                          const protocol = event.currentTarget.value as Protocol;
-                          const serviceUrl = protocolServiceUrl(spec.id, protocol, url) ?? url;
-                          const next = {
-                            ...kinds,
-                            [spec.id]: {
-                              ...state,
-                              protocol,
-                              protocolChosen: true,
-                              serviceUrl,
-                              models: [],
-                              selected: [],
-                              autoSelected: [],
-                              modelOptions: {},
-                              discovered: [],
-                              fetched: false,
-                              error: "",
-                              selectionInitialized: false,
-                            },
-                          };
-                          setKinds(next);
-                          void discover([spec.id], next, true);
-                        }}>
-                        {PROTOCOL_OPTIONS[spec.id].map(([protocol]) => (
-                          <option key={protocol} value={protocol}>{t(protocolLabel(spec.id, protocol))}</option>
-                        ))}
-                      </select>
-                    </label>
-                  ) : (
-                    <span className="cw-connection-kind-protocol">
-                      {t("models.connection.protocol")}
-                      <span className="cw-connection-kind-protocol-value">
-                        {t(protocolLabel(spec.id, state.protocol))}
-                      </span>
-                    </span>
-                  ))}
-                  {state.enabled && state.fetched && (
-                    <span className="cw-connection-kind-count">
-                      {t("models.connection.kindSelected", { count: state.selected.length })}
-                    </span>
-                  )}
-                </div>
-                {state.enabled && state.serviceUrl.replace(/\/+$/, "") !== url.replace(/\/+$/, "") && (
-                  <p className="cw-connection-kind-address">
-                    {t("models.connection.kindAddress")} <code>{state.serviceUrl}</code>
-                  </p>
-                )}
-                {state.enabled && state.error && (
-                  <p className="cw-model-feedback" role="alert">
-                    {t(DISCOVERY_REASONS[state.error] ?? "models.connection.discoveryError")}
-                  </p>
-                )}
-                {state.enabled && state.models.length > 0 && (
-                  <div className="cw-connection-kind-models" role="group" aria-label={t("models.connection.modelsFor", { kind: kindLabel })}>
-                    {state.models.map((id) => {
-                      const unverified = !state.discovered.includes(id)
-                        && declared.includes(id);
-                      return (
-                        <div key={id} className="cw-connection-model-row" data-model-id={id}>
-                          <label className="cw-connection-model">
-                            <input type="checkbox" checked={state.selected.includes(id)}
-                              onChange={(event) => update(spec.id, {
-                                selected: event.currentTarget.checked
-                                  ? [...state.selected, id]
-                                  : state.selected.filter((item) => item !== id),
-                                autoSelected: state.autoSelected.filter((item) => item !== id),
-                              })} />
-                            {id}
-                          </label>
-                          {unverified && (
-                            <span className="cw-connection-model-unverified">
-                              {t("models.connection.unverified")}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            );
-          })}
-        </fieldset>
-        {discoveryError && <p className="cw-model-feedback" role="alert">{discoveryError}</p>}
-        {(receipt || rejected.length > 0) && (
-          <div className="cw-connection-receipt" role="status">
-            {receipt && receipt.saved.length > 0 && (
-              <p>{t("models.connection.savedKinds", {
-                count: new Set(receipt.saved.map((item) => item.kind)).size,
-              })}</p>
-            )}
-            {rejected.length > 0 && (
-              <ul>
-                {rejected.map((item) => (
-                  <li key={item.kind}>{t("models.connection.rejected", {
-                    kind: t(MODEL_KINDS.find((spec) => spec.id === item.kind)?.labelKey ?? "models.category.agent"),
-                    reason: t(REJECT_REASONS[item.code] ?? "models.connection.rejectReason.generic"),
-                  })}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+        {modalityFieldset}
+        {feedbackBlock}
       </div>
       <footer className="cw-model-editor-footer">
         <p className="cw-model-note" role="status">

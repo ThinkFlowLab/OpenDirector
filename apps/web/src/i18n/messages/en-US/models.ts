@@ -347,7 +347,6 @@ export const models = {
   "models.protocolOption.happywanVideo": "Alibaba Cloud Model Studio video API",
   "models.protocolOption.bailianImage": "Alibaba Cloud Model Studio image generation API",
   "models.protocolOption.bailianAudio": "Alibaba Cloud Model Studio speech synthesis API",
-  "models.connection.configureBailianAll": "Configure all modalities with one API key",
   "models.service.bailianBaseUrl": "Base URL",
   "models.service.bailianGetConnection": "Get the Model Studio Base URL and API key ({region})",
   "models.service.bailianWorkspaceNote": "The default is the Alibaba Cloud Model Studio (Beijing) compatible-mode URL; the International (Singapore) compatible-mode URL is also supported. You can paste a workspace Base URL and use the same workspace API key.",

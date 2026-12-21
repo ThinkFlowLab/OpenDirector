@@ -316,7 +316,6 @@ export const models = {
   "models.protocolOption.happywanVideo": "阿里云百炼视频接口",
   "models.protocolOption.bailianImage": "阿里云百炼图片生成接口",
   "models.protocolOption.bailianAudio": "阿里云百炼语音合成接口",
-  "models.connection.configureBailianAll": "使用同一个 API Key 配置全部模态",
   "models.service.bailianBaseUrl": "Base URL",
   "models.service.bailianGetConnection": "获取百炼 Base URL 和 API Key（{region}）",
   "models.service.bailianWorkspaceNote": "默认使用阿里云百炼（北京）兼容模式地址，也支持国际站（新加坡）兼容模式地址；也可粘贴工作空间专属 Base URL，并使用同一工作空间的 API Key。",

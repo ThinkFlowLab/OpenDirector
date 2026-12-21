@@ -605,29 +605,32 @@ try {
     await bailianBase.fill(bailianIntl);
     await bailianDialog.getByText("Using the default Alibaba Cloud Model Studio (Singapore) address", { exact: true }).waitFor();
     await bailianKey.fill("fixture-bailian");
+    const bailianForm = bailianDialog.getByRole("form", { name: "Add service" });
+    const bailianAgent = bailianForm.getByRole("region", { name: "Chat agent" });
+    await bailianAgent.waitFor();
+    assert.equal(await bailianForm.getByRole("button", {
+      name: "Configure all modalities with one API key", exact: true,
+    }).count(), 0, "Bailian setup no longer requires the extra configure-all step");
     await button(copy["en-US"].fetch, bailianDialog).click();
-    const bailianPicker = bailianDialog.locator(".cw-model-picker");
-    await bailianPicker.getByRole("checkbox", { name: "qwen-max", exact: true }).waitFor();
-    const qwenMaxBox = bailianPicker.getByRole("checkbox", { name: "qwen-max", exact: true });
-    const qwenPlusBox = bailianPicker.getByRole("checkbox", { name: "qwen-plus", exact: true });
-    await qwenMaxBox.uncheck();
+    const qwenMaxBox = bailianAgent.getByRole("checkbox", { name: "qwen-max", exact: true });
+    const qwenPlusBox = bailianAgent.getByRole("checkbox", { name: "qwen-plus", exact: true });
+    const qwenPresetBox = bailianAgent.getByRole("checkbox", { name: "qwen3.8-max", exact: true });
+    await qwenMaxBox.waitFor();
+    assert.equal(await qwenPresetBox.isChecked(), true,
+      "the preset agent model stays the single default after discovery");
+    assert.equal(await qwenMaxBox.isChecked(), false);
+    assert.equal(await qwenPlusBox.isChecked(), false);
+    await qwenPresetBox.uncheck();
     await qwenMaxBox.check();
     await qwenPlusBox.uncheck();
     await qwenPlusBox.check();
-    await bailianPicker.getByRole("radio", { name: copy["en-US"].currentAria("qwen-plus"), exact: true }).check();
-    await bailianDialog.getByText(copy["en-US"].willEnableCurrent("qwen-plus"), { exact: true }).waitFor();
-    await button("Configure all modalities with one API key", bailianDialog).click();
-    const bailianMulti = bailianDialog.getByRole("form", { name: "Add a connection" });
-    await bailianMulti.waitFor();
-    const bailianAgent = bailianMulti.getByRole("region", { name: "Chat agent" });
-    assert.equal(await bailianAgent.getByRole("checkbox", { name: "qwen-max", exact: true }).isChecked(), true,
-      "the first selected agent model opens checked in the multi-modal form");
-    assert.equal(await bailianAgent.getByRole("checkbox", { name: "qwen-plus", exact: true }).isChecked(), true);
-    await bailianMulti.getByRole("checkbox", { name: "Automatically check service capabilities" }).uncheck();
+    assert.equal(await qwenMaxBox.isChecked(), true,
+      "other discovered agent models can be selected manually");
+    assert.equal(await qwenPlusBox.isChecked(), true);
     const bailianSaveWait = bailianWizard.waitForResponse((response) =>
       response.url().endsWith("/api/model-configs/connections")
       && response.request().method() === "POST");
-    await button("Save connection", bailianMulti).click();
+    await button(copy["en-US"].saveAndContinue, bailianDialog).click();
     const bailianSave = await bailianSaveWait;
     assert.ok(bailianSave.ok(), await bailianSave.text());
     const bailianReceipt = await bailianSave.json();
@@ -636,12 +639,12 @@ try {
     assert.deepEqual(savedBailianAgent.map((item) => item.modelId).sort(), ["qwen-max", "qwen-plus"]);
     assert.equal(bailianReceipt.saved.every((item) => item.url === bailianIntl), true,
       "all modalities keep the international canonical URL through multi-modal save");
-    const chosenBailianAgent = savedBailianAgent.find((item) => item.modelId === "qwen-plus");
+    const chosenBailianAgent = savedBailianAgent[0];
     assert.ok(chosenBailianAgent);
     await bailianDialog.getByRole("heading", { name: copy["en-US"].chooseHarness, exact: true }).waitFor();
     const bailianAssistant = await call(`/api/creation/projects/${bailianProjectId}/assistant`);
     assert.equal(bailianAssistant.modelSelections.agent, chosenBailianAgent.id,
-      "the current model chosen in the first form stays primary through multi-modal save");
+      "the first saved agent model becomes primary through multi-modal save");
   } finally {
     await bailianWizard.close();
   }

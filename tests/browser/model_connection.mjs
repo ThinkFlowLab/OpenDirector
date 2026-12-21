@@ -1388,49 +1388,74 @@ try {
     await wizard.getByRole("button", { name: "Save and continue", exact: true }).waitFor();
     await wizard.getByRole("combobox", { name: "Provider", exact: true }).click();
     await wizard.getByRole("option", { name: "Alibaba Cloud Model Studio (Beijing)", exact: true }).click();
-    await wizard.getByLabel("API Key", { exact: true }).fill("fixture-bailian");
-    const wizardPresetRow = wizard.locator(".cw-model-option").filter({
-      has: firstRun.getByRole("checkbox", { name: "qwen3.8-max", exact: true }),
-    });
-    await wizardPresetRow.getByRole("button", {
-      name: "Show service capabilities for qwen3.8-max", exact: true,
-    }).click();
-    const wizardImageInput = wizard.getByRole("checkbox", { name: "Image understanding", exact: true });
-    assert.equal(await wizardImageInput.isChecked(), true);
-    await wizardImageInput.uncheck();
+    const wizardForm = wizard.getByRole("form", { name: "Add service" });
+    await wizardForm.waitFor();
+    assert.equal(await wizardForm.getByRole("button", {
+      name: "Configure all modalities with one API key", exact: true,
+    }).count(), 0, "Bailian setup exposes all modalities directly without an extra configure button");
+    const kinds = [
+      ["Chat agent", "openai", ["qwen3.8-max"]],
+      ["Image generation", "bailian_image", ["qwen-image-3.0-pro", "qwen-image-3.0", "qwen-image-2.1-pro", "qwen-image-2.1-turbo"]],
+      ["Video generation", "happywan_video", ["happywan", "happywan-prime"]],
+      ["Audio generation", "bailian_audio", ["qwen3-tts-flash"]],
+    ];
+    for (const [label, protocol, models] of kinds) {
+      const region = wizardForm.getByRole("region", { name: label });
+      await region.waitFor();
+      assert.equal(await region.getByRole("checkbox", { name: label, exact: true }).isChecked(), true,
+        `${label} is enabled by the Bailian service setup`);
+      if (protocol !== "openai")
+        assert.equal(
+          await region.getByRole("combobox", { name: "Protocol" }).inputValue(),
+          protocol,
+          `${label} keeps its Bailian protocol`,
+        );
+      const selected = [];
+      for (const model of models) {
+        const box = region.getByRole("checkbox", { name: model, exact: true });
+        assert.ok(await box.isVisible(), `${model} is offered by the Bailian preset`);
+        if (await box.isChecked()) selected.push(model);
+      }
+      assert.equal(selected.length, 1, `${label} selects one random preset model by default`);
+    }
+    const agentRegion = wizardForm.getByRole("region", { name: "Chat agent" });
+    const presetAgentBox = agentRegion.getByRole("checkbox", { name: "qwen3.8-max", exact: true });
+    await wizardForm.getByLabel("API Key", { exact: true }).fill("fixture-bailian");
+    assert.equal(await presetAgentBox.isChecked(), true,
+      "typing the API key keeps the default agent selection");
     const staleBailianModel = `stale-bailian-${suffix}`;
-    await firstRun.route("**/api/model-configs/discover", (route) =>
-      route.fulfill({ json: { models: [staleBailianModel] } }));
-    const fetchBailianModels = async () => {
-      await wizard.getByRole("button", { name: "Fetch models", exact: true }).click();
-      const stale = wizard.getByRole("checkbox", { name: staleBailianModel, exact: true });
-      await stale.waitFor();
-      assert.equal(await stale.isChecked(), true);
-    };
-    await fetchBailianModels();
-    await wizard.getByLabel("API Key", { exact: true }).fill("fixture-bailian-rotated");
-    await wizard.getByRole("checkbox", { name: staleBailianModel, exact: true }).waitFor({ state: "detached" });
-    await wizard.getByRole("button", { name: "Configure all modalities with one API key", exact: true }).click();
-    const bailianMulti = wizard.getByRole("form", { name: "Add a connection" });
-    await bailianMulti.waitFor();
-    assert.equal(await bailianMulti.getByRole("checkbox", { name: staleBailianModel, exact: true }).count(), 0,
-      "one-key setup drops models discovered for the previous workspace or API key without refetching");
+    let bailianDiscovery = { agent: [staleBailianModel] };
+    await firstRun.route("**/api/model-configs/discover-many", async (route) => {
+      const { kinds: requested } = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          results: requested.map(({ kind, protocol }) => ({
+            kind, protocol, error: null, models: bailianDiscovery[kind] ?? [],
+          })),
+        },
+      });
+    });
+    await wizardForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+    const staleBox = agentRegion.getByRole("checkbox", { name: staleBailianModel, exact: true });
+    await staleBox.waitFor();
+    assert.equal(await staleBox.isChecked(), false,
+      "newly discovered models stay selectable without replacing the default checked model");
+    await staleBox.check();
+    await wizardForm.getByLabel("API Key", { exact: true }).fill("fixture-bailian-rotated");
+    await staleBox.waitFor({ state: "detached" });
     const bailianKinds = {
       agent: ["qwen-max", "qwen-plus"],
       image: ["qwen-image-3.0"],
       video: ["happywan"],
       audio: ["qwen3-tts-flash"],
     };
-    await firstRun.route("**/api/model-configs/discover-many", async (route) => {
-      const { kinds: requested } = route.request().postDataJSON();
-      return route.fulfill({
-        json: {
-          results: requested.map(({ kind, protocol }) => ({
-            kind, protocol, error: null, models: bailianKinds[kind] ?? [],
-          })),
-        },
-      });
-    });
+    bailianDiscovery = bailianKinds;
+    await wizardForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+    await agentRegion.getByRole("checkbox", { name: "qwen-max", exact: true }).waitFor();
+    assert.equal(await agentRegion.getByRole("checkbox", { name: "qwen3.8-max", exact: true }).isChecked(), true,
+      "the default agent selection survives a credential change and discovery");
+    assert.equal(await agentRegion.getByRole("checkbox", { name: "qwen-max", exact: true }).isChecked(), false,
+      "other discovered models remain manually selectable and unchecked");
     let rejectBailianImage = true;
     await firstRun.route("**/api/model-configs/connections", async (route) => {
       const request = route.request();
@@ -1452,47 +1477,10 @@ try {
       const response = await route.fetch({ postData: JSON.stringify(postData) });
       await route.fulfill({ response });
     });
-    const kinds = [
-      ["Chat agent", "openai", ["qwen3.8-max"]],
-      ["Image generation", "bailian_image", ["qwen-image-3.0-pro", "qwen-image-3.0", "qwen-image-2.1-pro", "qwen-image-2.1-turbo"]],
-      ["Video generation", "happywan_video", ["happywan", "happywan-prime"]],
-      ["Audio generation", "bailian_audio", ["qwen3-tts-flash"]],
-    ];
-    for (const [label, protocol, models] of kinds) {
-      const region = bailianMulti.getByRole("region", { name: label });
-      assert.equal(await region.getByRole("checkbox", { name: label, exact: true }).isChecked(), true,
-        `${label} is enabled by the unified Bailian setup`);
-      if (protocol !== "openai")
-        assert.equal(
-          await region.getByRole("combobox", { name: "Protocol" }).inputValue(),
-          protocol,
-          `${label} keeps its Bailian protocol`,
-        );
-      const selected = [];
-      for (const model of models) {
-        const box = region.getByRole("checkbox", { name: model, exact: true });
-        assert.ok(await box.isVisible(), `${model} is offered by the Bailian preset`);
-        if (await box.isChecked()) selected.push(model);
-      }
-      assert.equal(selected.length, 1, `${label} selects one random preset model by default`);
-    }
-    const agentRegion = bailianMulti.getByRole("region", { name: "Chat agent" });
-    assert.equal(await agentRegion.getByRole("checkbox", { name: "qwen3.8-max", exact: true }).isChecked(), true,
-      "the first-form selection is carried into the multi-modal form");
-    const bailianFetch = firstRun.waitForResponse((response) =>
-      response.url().endsWith("/api/model-configs/discover-many")
-      && response.request().method() === "POST");
-    await bailianMulti.getByRole("button", { name: "Fetch models", exact: true }).click();
-    await bailianFetch;
-    await agentRegion.getByRole("checkbox", { name: "qwen-max", exact: true }).waitFor();
-    assert.equal(await agentRegion.getByRole("checkbox", { name: "qwen3.8-max", exact: true }).isChecked(), true,
-      "a carried explicit selection survives multi-modal discovery");
-    assert.equal(await agentRegion.getByRole("checkbox", { name: "qwen-max", exact: true }).isChecked(), false);
-    await bailianMulti.getByRole("checkbox", { name: "Automatically check service capabilities" }).uncheck();
     const firstBailianSave = firstRun.waitForResponse((response) =>
       response.url().endsWith("/api/model-configs/connections")
       && response.request().method() === "POST");
-    await bailianMulti.getByRole("button", { name: "Save connection", exact: true }).click();
+    await wizardForm.getByRole("button", { name: "Save and continue", exact: true }).click();
     const firstBailianResponse = await firstBailianSave;
     assert.ok(firstBailianResponse.ok(), await firstBailianResponse.text());
     const firstBailianBody = firstBailianResponse.request().postDataJSON();
@@ -1502,18 +1490,18 @@ try {
     assert.equal(firstAgentEntry.modelIds.includes(staleBailianModel), false,
       "one-key setup never saves a model discovered for the previous workspace or API key");
     assert.deepEqual((await firstBailianResponse.json()).rejected.map((item) => item.code), ["bailian_model"]);
-    await bailianMulti.getByText("Saved 3 modalities", { exact: true }).waitFor();
-    await bailianMulti.getByText(
+    await wizardForm.getByText("Saved 3 modalities", { exact: true }).waitFor();
+    await wizardForm.getByText(
       "Image generation was not saved: the Model Studio model does not support this modality. Fix it and retry just that modality.",
       { exact: true },
     ).waitFor();
     const bailianRetry = firstRun.waitForRequest((request) =>
       request.method() === "POST" && request.url().endsWith("/api/model-configs/connections"));
-    await bailianMulti.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+    await wizardForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
     const bailianRetryBody = (await bailianRetry).postDataJSON();
     assert.deepEqual(bailianRetryBody.entries.map((entry) => entry.kind), ["image"],
       "retrying saves only the rejected Bailian modality");
-    await bailianMulti.waitFor({ state: "hidden" });
+    await wizardForm.waitFor({ state: "hidden" });
     const bailianModels = kinds.flatMap(([, , models]) => models);
     const wizardRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
       .filter((item) => !wizardBefore.has(item.id) && bailianModels.includes(item.modelId));
@@ -1526,8 +1514,8 @@ try {
       Object.fromEntries(wizardRows.map((item) => [item.kind, item.protocol])),
       { agent: "openai", image: "bailian_image", video: "happywan_video", audio: "bailian_audio" },
     );
-    assert.deepEqual(wizardRows.find((item) => item.kind === "agent").inputModalities, ["text"],
-      "one-key setup keeps edited agent input modalities");
+    assert.deepEqual(wizardRows.find((item) => item.kind === "agent").inputModalities, ["text", "image"],
+      "one-key setup saves the default agent input modalities");
     createdIds.push(...wizardRows.map((item) => item.id));
   } finally {
     await firstRun.close();
@@ -1547,8 +1535,17 @@ try {
   try {
     uneditedAgentPage.setDefaultTimeout(15000);
     const discoveredAgentModels = ["qwen-max", "qwen-plus", "qwen-turbo"];
-    await uneditedAgentPage.route("**/api/model-configs/discover", (route) =>
-      route.fulfill({ json: { models: discoveredAgentModels } }));
+    await uneditedAgentPage.route("**/api/model-configs/discover-many", (route) => {
+      const { kinds: requested } = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          results: requested.map(({ kind, protocol }) => ({
+            kind, protocol, error: null,
+            models: kind === "agent" ? discoveredAgentModels : [],
+          })),
+        },
+      });
+    });
     await uneditedAgentPage.goto(`${base}/ai-tool/ai-canvas/${uneditedAgentProjectId}`);
     const uneditedWizard = uneditedAgentPage.locator("dialog");
     await uneditedWizard.getByRole("button", { name: "Get started", exact: true }).click();
@@ -1558,32 +1555,36 @@ try {
     await uneditedWizard.getByRole("option", {
       name: "Alibaba Cloud Model Studio (Beijing)", exact: true,
     }).click();
-    await uneditedWizard.getByLabel("API Key", { exact: true }).fill("fixture-unedited-agent");
-    await uneditedWizard.getByRole("button", { name: "Fetch models", exact: true }).click();
-    for (const model of discoveredAgentModels) {
-      const box = uneditedWizard.getByRole("checkbox", { name: model, exact: true });
-      await box.waitFor();
-      assert.equal(await box.isChecked(), true,
-        `${model} starts auto-selected in the first form`);
-    }
-    await uneditedWizard.getByRole("button", {
-      name: "Configure all modalities with one API key", exact: true,
-    }).click();
-    const uneditedMulti = uneditedWizard.getByRole("form", { name: "Add a connection" });
-    await uneditedMulti.waitFor();
-    const uneditedAgent = uneditedMulti.getByRole("region", { name: "Chat agent" });
+    const uneditedForm = uneditedWizard.getByRole("form", { name: "Add service" });
+    const uneditedAgent = uneditedForm.getByRole("region", { name: "Chat agent" });
+    await uneditedAgent.waitFor();
+    await uneditedForm.getByLabel("API Key", { exact: true }).fill("fixture-unedited-agent");
     const agentBoxes = uneditedAgent.locator(".cw-connection-model-row input[type=\"checkbox\"]");
-    await agentBoxes.first().waitFor();
+    const selectedBeforeFetch = await agentBoxes.evaluateAll((boxes) =>
+      boxes
+        .filter((box) => box.checked)
+        .map((box) => box.closest(".cw-connection-model-row")?.getAttribute("data-model-id")));
+    assert.deepEqual(selectedBeforeFetch, ["qwen3.8-max"],
+      "Bailian setup selects one agent model by default before discovery");
+    await uneditedForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+    await uneditedAgent.getByRole("checkbox", { name: "qwen-max", exact: true }).waitFor();
     const selectedAgentModels = await agentBoxes.evaluateAll((boxes) =>
       boxes
         .filter((box) => box.checked)
         .map((box) => box.closest(".cw-connection-model-row")?.getAttribute("data-model-id")));
     assert.equal(selectedAgentModels.length, 1,
-      "unedited one-key setup selects one random agent model instead of every discovered model");
+      "discovery keeps exactly one agent model checked by default");
     assert.ok(
       [...discoveredAgentModels, "qwen3.8-max"].includes(selectedAgentModels[0]),
       `unexpected default agent model ${selectedAgentModels[0]}`,
     );
+    const otherAgentModel = uneditedAgent.getByRole("checkbox", { name: "qwen-turbo", exact: true });
+    assert.equal(await otherAgentModel.isChecked(), false,
+      "other discovered models remain unselected and manually selectable");
+    await otherAgentModel.check();
+    assert.equal(await otherAgentModel.isChecked(), true,
+      "an unselected discovered model can be checked manually");
+    await otherAgentModel.uncheck();
   } finally {
     await uneditedAgentPage.close();
   }
@@ -1602,8 +1603,17 @@ try {
   try {
     staleWorkspacePage.setDefaultTimeout(15000);
     const staleWorkspaceModel = `stale-workspace-${suffix}`;
-    await staleWorkspacePage.route("**/api/model-configs/discover", (route) =>
-      route.fulfill({ json: { models: [staleWorkspaceModel] } }));
+    await staleWorkspacePage.route("**/api/model-configs/discover-many", (route) => {
+      const { kinds: requested } = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          results: requested.map(({ kind, protocol }) => ({
+            kind, protocol, error: null,
+            models: kind === "agent" ? [staleWorkspaceModel] : [],
+          })),
+        },
+      });
+    });
     await staleWorkspacePage.goto(`${base}/ai-tool/ai-canvas/${staleWorkspaceProjectId}`);
     const staleWizard = staleWorkspacePage.locator("dialog");
     await staleWizard.getByRole("button", { name: "Get started", exact: true }).click();
@@ -1612,31 +1622,24 @@ try {
     await staleWizard.getByRole("button", { name: "Save and continue", exact: true }).waitFor();
     await staleWizard.getByRole("combobox", { name: "Provider", exact: true }).click();
     await staleWizard.getByRole("option", { name: "Alibaba Cloud Model Studio (Beijing)", exact: true }).click();
-    await staleWizard.getByLabel("API Key", { exact: true }).fill("fixture-workspace-stale");
-    await staleWizard.getByRole("button", { name: "Fetch models", exact: true }).click();
-    const staleWorkspaceBox = staleWizard.getByRole("checkbox", { name: staleWorkspaceModel, exact: true });
+    const staleForm = staleWizard.getByRole("form", { name: "Add service" });
+    await staleForm.getByLabel("API Key", { exact: true }).fill("fixture-workspace-stale");
+    await staleForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+    const staleWorkspaceBox = staleForm.getByRole("checkbox", { name: staleWorkspaceModel, exact: true });
     await staleWorkspaceBox.waitFor();
-    assert.equal(await staleWorkspaceBox.isChecked(), true);
-    await staleWizard.locator("summary").filter({
+    assert.equal(await staleWorkspaceBox.isChecked(), false);
+    await staleWorkspaceBox.check();
+    await staleForm.locator("summary").filter({
       hasText: "Advanced connection settings",
     }).click();
-    await staleWizard.getByLabel("Service URL (Base URL)", { exact: true }).fill(
+    await staleForm.getByLabel("Service URL (Base URL)", { exact: true }).fill(
       `https://ws-a${suffix}.cn-beijing.maas.aliyuncs.com/api/v1`);
     await staleWorkspaceBox.waitFor({ state: "detached" });
-    await staleWizard.getByRole("button", {
-      name: "Configure all modalities with one API key", exact: true,
-    }).click();
-    const staleWorkspaceMulti = staleWizard.getByRole("form", { name: "Add a connection" });
-    await staleWorkspaceMulti.waitFor();
-    assert.equal(await staleWorkspaceMulti.getByRole("checkbox", {
-      name: staleWorkspaceModel, exact: true,
-    }).count(), 0,
-      "one-key setup drops models discovered for the previous workspace without refetching");
-    const staleWorkspaceAgent = staleWorkspaceMulti.getByRole("region", { name: "Chat agent" });
+    const staleWorkspaceAgent = staleForm.getByRole("region", { name: "Chat agent" });
     assert.equal(await staleWorkspaceAgent.getByRole("checkbox", {
       name: "qwen3.8-max", exact: true,
     }).isChecked(), true,
-      "one-key setup falls back to the preset agent selection after a workspace change");
+      "changing the workspace URL drops discovered models and restores the preset agent selection");
   } finally {
     await staleWorkspacePage.close();
   }
@@ -1655,8 +1658,17 @@ try {
   try {
     manualStalePage.setDefaultTimeout(15000);
     const manualStaleModel = `manual-stale-bailian-${suffix}`;
-    await manualStalePage.route("**/api/model-configs/discover", (route) =>
-      route.fulfill({ json: { models: [manualStaleModel] } }));
+    await manualStalePage.route("**/api/model-configs/discover-many", (route) => {
+      const { kinds: requested } = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          results: requested.map(({ kind, protocol }) => ({
+            kind, protocol, error: null,
+            models: kind === "agent" ? [manualStaleModel] : [],
+          })),
+        },
+      });
+    });
     await manualStalePage.goto(`${base}/ai-tool/ai-canvas/${manualStaleProjectId}`);
     const manualWizard = manualStalePage.locator("dialog");
     await manualWizard.getByRole("button", { name: "Get started", exact: true }).click();
@@ -1667,47 +1679,34 @@ try {
     await manualWizard.getByRole("option", {
       name: "Alibaba Cloud Model Studio (Beijing)", exact: true,
     }).click();
-    const presetBox = manualWizard.getByRole("checkbox", { name: "qwen3.8-max", exact: true });
+    const manualForm = manualWizard.getByRole("form", { name: "Add service" });
+    const presetBox = manualForm.getByRole("checkbox", { name: "qwen3.8-max", exact: true });
     await presetBox.waitFor();
     assert.equal(await presetBox.isChecked(), true, "the preset agent model starts selected");
-    await manualWizard.getByLabel("API Key", { exact: true }).fill("fixture-manual-stale");
+    await manualForm.getByLabel("API Key", { exact: true }).fill("fixture-manual-stale");
+    assert.equal(await presetBox.isChecked(), true,
+      "typing the API key keeps the preset agent model selected");
     await presetBox.uncheck();
-    await manualWizard.getByRole("button", { name: "Fetch models", exact: true }).click();
-    const manualStaleBox = manualWizard.getByRole("checkbox", {
+    await manualForm.getByRole("button", { name: "Fetch models", exact: true }).click();
+    const manualStaleBox = manualForm.getByRole("checkbox", {
       name: manualStaleModel, exact: true,
     });
     await manualStaleBox.waitFor();
     assert.equal(await manualStaleBox.isChecked(), false,
-      "a manually edited selection is not replaced by automatic discovery selection");
+      "a manually cleared selection is not replaced by automatic discovery selection");
     await manualStaleBox.check();
-    await manualWizard.getByLabel("API Key", { exact: true }).fill("fixture-manual-stale-rotated");
+    await manualForm.getByLabel("API Key", { exact: true }).fill("fixture-manual-stale-rotated");
     await manualStaleBox.waitFor({ state: "detached" });
-    const restoredPreset = manualWizard.getByRole("checkbox", {
+    const restoredPreset = manualForm.getByRole("checkbox", {
       name: "qwen3.8-max", exact: true,
     });
     await restoredPreset.waitFor();
     assert.equal(await restoredPreset.isChecked(), true,
       "changing the connection identity clears a manual selection from the old discovery");
-    await manualWizard.getByRole("button", {
-      name: "Configure all modalities with one API key", exact: true,
-    }).click();
-    const manualMulti = manualWizard.getByRole("form", { name: "Add a connection" });
-    await manualMulti.waitFor();
-    assert.equal(await manualMulti.getByRole("checkbox", {
-      name: manualStaleModel, exact: true,
-    }).count(), 0,
-      "one-key setup does not offer a manually selected model discovered for the previous connection");
-    const manualAgent = manualMulti.getByRole("region", { name: "Chat agent" });
-    assert.equal(await manualAgent.getByRole("checkbox", {
-      name: "qwen3.8-max", exact: true,
-    }).isChecked(), true);
-    await manualMulti.getByRole("checkbox", {
-      name: "Automatically check service capabilities",
-    }).uncheck();
     const manualSave = manualStalePage.waitForResponse((response) =>
       response.request().method() === "POST"
       && response.url().endsWith("/api/model-configs/connections"));
-    await manualMulti.getByRole("button", { name: "Save connection", exact: true }).click();
+    await manualForm.getByRole("button", { name: "Save and continue", exact: true }).click();
     const manualResponse = await manualSave;
     assert.ok(manualResponse.ok(), await manualResponse.text());
     const manualBody = manualResponse.request().postDataJSON();
@@ -1744,18 +1743,24 @@ try {
     await manualCurrentWizard.getByRole("option", {
       name: "Alibaba Cloud Model Studio (Beijing)", exact: true,
     }).click();
-    const manualPresetBox = manualCurrentWizard.getByRole("checkbox", {
+    const manualCurrentForm = manualCurrentWizard.getByRole("form", { name: "Add service" });
+    const manualCurrentAgent = manualCurrentForm.getByRole("region", { name: "Chat agent" });
+    await manualCurrentAgent.waitFor();
+    const manualPresetBox = manualCurrentAgent.getByRole("checkbox", {
       name: "qwen3.8-max", exact: true,
     });
     await manualPresetBox.waitFor();
-    await manualCurrentWizard.getByLabel("API Key", { exact: true }).fill("fixture-manual-current");
-    await manualCurrentWizard.getByRole("button", { name: "Add manually", exact: true }).click();
-    await manualCurrentWizard.getByLabel(
+    assert.equal(await manualPresetBox.isChecked(), true);
+    await manualCurrentForm.getByLabel("API Key", { exact: true }).fill("fixture-manual-current");
+    assert.equal(await manualPresetBox.isChecked(), true,
+      "typing the API key keeps the preset agent model selected");
+    await manualCurrentAgent.getByRole("button", { name: "Add manually", exact: true }).click();
+    await manualCurrentAgent.getByLabel(
       "Model ID (the service's served-model-name)", { exact: true },
     ).fill(manualCurrentModel);
-    await manualCurrentWizard.locator(".cw-model-manual")
+    await manualCurrentAgent.locator(".cw-model-manual")
       .getByRole("button", { name: "Add", exact: true }).click();
-    const manualCurrentBox = manualCurrentWizard.getByRole("checkbox", {
+    const manualCurrentBox = manualCurrentAgent.getByRole("checkbox", {
       name: manualCurrentModel, exact: true,
     });
     await manualCurrentBox.waitFor();
@@ -1765,28 +1770,12 @@ try {
     await manualCurrentBox.check();
     assert.equal(await manualCurrentBox.isChecked(), true,
       "a manually entered model can be unchecked and re-selected");
-    await manualCurrentWizard.getByRole("button", {
-      name: "Configure all modalities with one API key", exact: true,
-    }).click();
-    const manualCurrentMulti = manualCurrentWizard.getByRole("form", { name: "Add a connection" });
-    await manualCurrentMulti.waitFor();
-    const manualCurrentAgent = manualCurrentMulti.getByRole("region", { name: "Chat agent" });
-    const manualCurrentMultiBox = manualCurrentAgent.getByRole("checkbox", {
-      name: manualCurrentModel, exact: true,
-    });
-    await manualCurrentMultiBox.waitFor();
-    assert.equal(await manualCurrentMultiBox.isChecked(), true,
-      "one-key setup keeps a manually entered model from the current connection");
-    assert.equal(await manualCurrentAgent.getByRole("checkbox", {
-      name: "qwen3.8-max", exact: true,
-    }).isChecked(), true, "one-key setup also keeps the preset selection");
-    await manualCurrentMulti.getByRole("checkbox", {
-      name: "Automatically check service capabilities",
-    }).uncheck();
+    assert.equal(await manualPresetBox.isChecked(), true,
+      "one-key setup keeps the preset selection alongside the manual model");
     const manualCurrentSave = manualCurrentPage.waitForResponse((response) =>
       response.request().method() === "POST"
       && response.url().endsWith("/api/model-configs/connections"));
-    await manualCurrentMulti.getByRole("button", { name: "Save connection", exact: true }).click();
+    await manualCurrentForm.getByRole("button", { name: "Save and continue", exact: true }).click();
     const manualCurrentResponse = await manualCurrentSave;
     assert.ok(manualCurrentResponse.ok(), await manualCurrentResponse.text());
     const manualCurrentBody = manualCurrentResponse.request().postDataJSON();
@@ -1841,20 +1830,17 @@ try {
     await workspaceDialog.getByRole("option", {
       name: "Alibaba Cloud Model Studio (Beijing)", exact: true,
     }).click();
+    const workspaceAgentRegion = workspaceForm.getByRole("region", { name: "Chat agent" });
+    await workspaceAgentRegion.waitFor();
+    assert.equal(await workspaceForm.getByRole("button", {
+      name: "Configure all modalities with one API key", exact: true,
+    }).count(), 0, "media-form Bailian setup shows all modalities directly");
     await workspaceForm.getByLabel("Base URL", { exact: true }).fill(workspaceOneKeyUrl);
     await workspaceForm.getByLabel("API Key", { exact: true }).fill("fixture-workspace-onekey");
-    await workspaceForm.getByRole("button", {
-      name: "Configure all modalities with one API key", exact: true,
-    }).click();
-    const workspaceMulti = workspaceDialog.getByRole("form", { name: "Add a connection" });
-    await workspaceMulti.waitFor();
-    assert.equal(await workspaceMulti.getByLabel("Service URL (Base URL)").inputValue(),
+    assert.equal(await workspaceForm.getByLabel("Base URL", { exact: true }).inputValue(),
       workspaceOneKeyUrl, "one-key setup keeps the workspace URL entered on the media form");
-    await workspaceMulti.getByRole("checkbox", {
-      name: "Automatically check service capabilities",
-    }).uncheck();
-    await workspaceMulti.getByRole("button", { name: "Save connection", exact: true }).click();
-    await workspaceMulti.waitFor({ state: "hidden" });
+    await workspaceForm.getByRole("button", { name: "Save service", exact: true }).click();
+    await workspaceForm.waitFor({ state: "hidden" });
     const workspaceRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
       .filter((item) => !beforeIds.has(item.id) && item.url === workspaceOneKeyUrl);
     createdIds.push(...workspaceRows.map((item) => item.id));
