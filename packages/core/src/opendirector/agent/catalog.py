@@ -1,5 +1,6 @@
 """Read model choices from the installed harness without starting a model turn."""
 import asyncio
+from collections import Counter
 import json
 import os
 import re
@@ -12,6 +13,10 @@ from pydantic import BaseModel, Field
 from opendirector.agent.native import codex_environment, executable
 from opendirector.agent.process import terminate
 from opendirector.domain.projects import ProjectError
+
+
+DEFAULT_INITIALIZE_TIMEOUT = 15
+WORKBUDDY_INITIALIZE_TIMEOUT = 30
 
 
 class ModelChoice(BaseModel):
@@ -68,7 +73,7 @@ async def model_choices(runtime: str) -> list[dict]:
         if binary is None:
             raise ProjectError('CLI 尚未安装。', 503)
         return await antigravity_models(binary)
-    if runtime not in {'opencode', 'codex', 'claude'}:
+    if runtime not in {'opencode', 'codex', 'claude', 'workbuddy'}:
         raise ProjectError('此引擎使用模型设置中的模型。')
     binary = executable(runtime)
     if binary is None:
@@ -125,7 +130,7 @@ async def model_choices(runtime: str) -> list[dict]:
                 if 'error' in event:
                     raise ProjectError('CLI 无法提供模型列表。', 503)
                 return event['result']
-            if runtime == 'claude' and event.get('type') == 'control_response':
+            if runtime in {'claude', 'workbuddy'} and event.get('type') == 'control_response':
                 response = event['response']
                 if response.get('request_id') == request_id:
                     if response['subtype'] != 'success':
@@ -134,7 +139,7 @@ async def model_choices(runtime: str) -> list[dict]:
         raise ProjectError('CLI 未返回模型列表。', 503)
 
     try:
-        async with asyncio.timeout(15):
+        async with asyncio.timeout(WORKBUDDY_INITIALIZE_TIMEOUT if runtime == 'workbuddy' else DEFAULT_INITIALIZE_TIMEOUT):
             if runtime == 'codex':
                 await request({'id': 1, 'method': 'initialize', 'params': {
                     'clientInfo': {'name': 'opendirector', 'version': '0.1'},
@@ -162,6 +167,11 @@ async def model_choices(runtime: str) -> list[dict]:
                 return [item.model_dump() for item in choices]
             result = await request({'type': 'control_request', 'request_id': 'model-catalog',
                 'request': {'subtype': 'initialize'}}, 'model-catalog')
+            if runtime == 'workbuddy':
+                names = Counter(item.get('name') or item['id'] for item in result['models'])
+                return [ModelChoice(id=item['id'], label=(item.get('name') or item['id'])
+                        + (f" ({item['id']})" if names[item.get('name') or item['id']] > 1 else '')).model_dump()
+                        for item in result['models']]
             return [ModelChoice(id=item['value'], label=(item.get('resolvedModel') if item['value'] == 'default' else None) or item.get('displayName') or item['value'],
                 efforts=item.get('supportedEffortLevels', []), isDefault=item['value'] == 'default' or item.get('isDefault', False)).model_dump()
                 for item in result['models'] if not item.get('disabled', False)]

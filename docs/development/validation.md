@@ -138,9 +138,9 @@ The reusable workflow's `static-checks` defaults to false and is enabled by `ci.
 
 [`ci.yml`](../../.github/workflows/ci.yml), [`codeql.yml`](../../.github/workflows/codeql.yml) and [`dsh-plugin.yml`](../../.github/workflows/dsh-plugin.yml) handle `merge_group: checks_requested` targeting main. Default checkout tests GitHub's combined SHA, not the final PR's head. Static checks remain inside the single reusable Release checks workflow. Queue runs are isolated by `run_id` and are not cancelled by PR updates. See [GitHub merge_group](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#merge_group).
 
-DSH 工作流对 PR、main push 及合并组合均返回稳定的 `tests` 结果；移除事件级 `paths` 过滤，以免 required check 永久等待。在任务内用 `select_checks.py --dsh` 比较整个事件差异，仅插件目录、DSH 工作流、`.nvmrc` 或范围选择脚本有变更时安装和运行插件测试。重命名检查新旧两侧；差异为空、基线未知、队列 SHA 不匹配或比较失败时都运行插件测试。无相关变更时任务成功并在 summary 中报告跳过依据，不把失败或取消改写为成功。
+DSH 工作流对 PR、main push 及合并组合均返回稳定的 `tests` 结果；移除事件级 `paths` 过滤，以免 required check 永久等待。在任务内用 `select_checks.py --dsh` 比较整个事件差异，仅插件目录、DSH 工作流、安装验证脚本或范围选择脚本有变更时运行插件测试并试装打包产物。重命名检查新旧两侧；差异为空、基线未知、队列 SHA 不匹配或比较失败时都运行插件测试。无相关变更时任务成功并在 summary 中报告跳过依据，不把失败或取消改写为成功。
 
-DSH reports a stable `tests` result on PRs, main pushes and merge groups. Event-level `paths` filters are removed to avoid a required check remaining pending. Inside the job, `select_checks.py --dsh` compares the entire event diff and installs/runs plugin tests only for changes to the plugin directory, DSH workflow, `.nvmrc` or selector script. Both sides of renames count. Empty diffs, unknown baselines, mismatched queue SHAs and comparison errors run plugin tests. Unrelated changes produce a successful job with a summary explaining the skip; failures and cancellations are not rewritten as success.
+DSH reports a stable `tests` result on PRs, main pushes and merge groups. Event-level `paths` filters are removed to avoid a required check remaining pending. Inside the job, `select_checks.py --dsh` compares the entire event diff and runs plugin tests and installs the tarball for changes to the plugin directory, DSH workflows, installation check or selector script. Both sides of renames count. Empty diffs, unknown baselines, mismatched queue SHAs and comparison errors run plugin tests. Unrelated changes produce a successful job with a summary explaining the skip; failures and cancellations are not rewritten as success.
 
 本地真实 Git 仓库测试覆盖“前序代码/插件 PR + 最后纯文档 PR”、纯文档组合、分叉/缺失/错配 SHA、重命名、选择结果到汇总结果的传递。它们不等于真实合并队列验收；在 PR7 强制规则前，需在 GitHub 验证并发组合、纯文档组合、失败阻止合入及所有 required check 的实际名称。main、手动及 nightly 仍保留现有完整门槛，PR/队列也未切换 Python 分层筛选。
 
@@ -283,9 +283,9 @@ The image browser workflow covers pinned, followed and mixed references. With an
 
 ## Agent 原生视觉读取 / Agent native visual inspection
 
-发布检查使用真实 Bundled、OpenCode、Codex、Claude Code、JiuwenSwarm 和 DeepSeek Harness CLI 以及本地模型夹具，检查原图和 FFmpeg 抽帧是否以正确顺序作为可解码图片到达模型。Bundled 还检查纯文本模型不会收到图片。CI 安装固定版本的外部 CLI，所需 CLI 缺失即失败。Pi 和 Antigravity 不在此门禁内：它们依赖 release CI 未提供的本机服务商凭证或账号登录。
+发布检查使用真实 Bundled、OpenCode、Codex、Claude Code、JiuwenSwarm、DeepSeek Harness 和 WorkBuddy Code CLI 以及本地模型夹具，检查原图和 FFmpeg 抽帧是否以正确顺序作为可解码图片到达模型。Bundled 还检查纯文本模型不会收到图片。CI 安装固定版本的外部 CLI，所需 CLI 缺失即失败。Pi 和 Antigravity 不在此门禁内：它们依赖 release CI 未提供的本机服务商凭证或账号登录。
 
-Release checks use the real Bundled, OpenCode, Codex, Claude Code, JiuwenSwarm and DeepSeek Harness CLIs with local model fixtures. They verify that decodable pixels from the still and FFmpeg frame reach the model in order. The Bundled check also verifies that a text-only model receives no pixels. CI installs pinned external CLI versions and fails if a required CLI is unavailable. Pi and Antigravity stay out of this gate: they need provider credentials or an account sign-in that release CI does not provision.
+Release checks use the real Bundled, OpenCode, Codex, Claude Code, JiuwenSwarm, DeepSeek Harness and WorkBuddy Code CLIs with local model fixtures. They verify that decodable pixels from the still and FFmpeg frame reach the model in order. The Bundled check also verifies that a text-only model receives no pixels. CI installs pinned external CLI versions and fails if a required CLI is unavailable. Pi and Antigravity stay out of this gate: they need provider credentials or an account sign-in that release CI does not provision.
 
 在 `python-native` 中，只有推送到 `main` 时才写入两份 Harness 缓存。PR 分别恢复 Node CLI 和 JiuwenSwarm 虚拟环境。任一缓存未命中、入口不可执行或文件校验失败时，CI 只重装对应工具。连续校验失败时，请删除对应的 Actions 缓存，让下次主分支推送重建。可在两个 Restore 步骤中查看下载耗时，在 Install 步骤中查看校验或安装耗时。
 
@@ -456,6 +456,14 @@ L1–L4 的自动检查不调用付费模型、不依赖真实服务；真实凭
 
 `mp4_render_probe.mjs` 与 `reference_drag_performance.mjs` 需要导入 `/src/*.ts`，只在 dev server 上运行；`vite preview` lane 只运行不导入 `/src` 的脚本。需要 `--assistant-fixture` 的浏览器脚本不属于普通隔离服务阶段。
 
+同一文件可登记多个独立场景。每个 `scenario` 与顶层 `test("场景名", …)` 同名，使用小写英文字母、数字和下划线。运行器为每个场景启动独立进程，按场景名记录日志和结果。在对应的隔离服务启动后，可单独运行一个场景。
+
+A file can contain several independent scenarios. Each `scenario` matches a top-level test name using lowercase letters, digits and underscores. The runner starts a separate process per scenario and uses its name for logs and reports. With the corresponding isolated services running, select one scenario with the following command.
+
+```sh
+node --test-name-pattern='^canvas_keyboard$' tests/browser/canvas/canvas_keyboard.mjs
+```
+
 `extendedHttpFixture` 使用独立 API `:8021` 和网页 `:5181`，API 同时启用 `--http-generation-fixture --assistant-fixture`。需要 HTTP 生成适配器的脚本声明 `httpGenerationFixture: true`，需要助手替身的脚本另声明 `fixture: true`。原有 `extendedFixture` 保留 API `:8020`、网页 `:5180` 和普通生成替身。两组执行前均运行 `node scripts/check-browser-manifest.mjs --lane <lane>`；检查根据清单要求读取实际服务状态，并确认网页代理与直接 API 请求使用同一个隔离服务。
 
 The `extendedHttpFixture` lane uses a separate API on `:8021` and web server on `:5181`, with both `--http-generation-fixture --assistant-fixture` enabled. Scripts requiring HTTP generation adapters declare `httpGenerationFixture: true`; assistant scripts also declare `fixture: true`. The existing `extendedFixture` lane retains its generic provider on API `:8020` and web `:5180`. Before either lane runs, `node scripts/check-browser-manifest.mjs --lane <lane>` checks the live service flags against the manifest and verifies that the web proxy and direct API requests reach the same isolated service.
@@ -598,9 +606,9 @@ Local visible-Chrome test: upload `IMG_8066.HEIC` through the system file picker
 
 `browser-image` also supplies the pixel dimensions for cropping, masks and image editing, so this patch does not impose a 2048-pixel limit on that shared route. A bounded display rendition must be separate from editing inputs. The first full-resolution PNG transfer remains about 14 MB. Other platforms, HDR accuracy and the full Python suite were not revalidated.
 
-MAGI-2 protocol checks use `python -m pytest tests/test_higgsfield_open.py -q`. For its bilingual browser workflow, start `python tests/browser/higgsfield_server.py --port 8504`, run Vite with `OPENDIRECTOR_API_URL=http://127.0.0.1:8504 npm run dev -- --port 5504`, and run `node tests/browser/higgsfield_open.mjs`. The fixture creates an isolated temporary project directory and uses the actual upload/generation adapter with mocked HTTP. It checks all three routes, mixed media, output adoption, reload and MP3 rejection. Screenshots and a JSON receipt are written to `output/playwright/higgsfield` or `CREATION_SCREENSHOTS`.
+MAGI-2 and Kling 4.5 Preview protocol checks use `python -m pytest tests/python/providers/test_higgsfield_open.py -q`. For its bilingual browser workflow, start `python tests/browser/higgsfield_server.py --port 8504`, run Vite with `OPENDIRECTOR_API_URL=http://127.0.0.1:8504 npm run dev -- --port 5504`, and run `node tests/browser/providers/higgsfield_open.mjs`. The fixture creates an isolated temporary project directory and uses the actual upload/generation adapter with mocked HTTP. It checks Kling text and frame generation, 480p draft finalization into a separate 1080p candidate, all three MAGI-2 routes, mixed media, output adoption, reload and MP3 rejection. Screenshots and a JSON receipt are written to `output/playwright/higgsfield` or `CREATION_SCREENSHOTS`.
 
-MAGI-2 协议测试命令为 `python -m pytest tests/test_higgsfield_open.py -q`。双语浏览器检查使用上述独立服务和命令，验证真实适配器发送的请求与工程保存结果，供应商 HTTP 由模拟服务代替。检查不调用真实模型，不证明账户权限、计费或生成质量。真实验收需另行记录实际提交、查询、下载、采用和远端任务编号，不保存密钥。
+MAGI-2 和 Kling 4.5 Preview 协议测试命令为 `python -m pytest tests/python/providers/test_higgsfield_open.py -q`。双语浏览器检查使用上述独立服务和命令，覆盖 Kling 文生视频、首尾帧、480p 样片转为独立 1080p 候选和 MAGI-2 三种模式，验证真实适配器发送的请求与工程保存结果，供应商 HTTP 由模拟服务代替。检查不调用真实模型，不证明账户权限、计费或生成质量。真实验收需另行记录实际提交、查询、下载、采用和远端任务编号，不保存密钥。
 
 Kling 4.0 protocol and bilingual workflow checks:
 

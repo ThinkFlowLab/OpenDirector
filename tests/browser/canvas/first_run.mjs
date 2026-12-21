@@ -32,6 +32,10 @@ try {
     id: "codex", label: "Codex", group: "harness", modelSource: "cli",
     modelOverride: true, available: true, status: "ready",
   };
+  const opencode = {
+    id: "opencode", label: "OpenCode", group: "harness", modelSource: "settings",
+    modelOverride: false, available: true, status: "ready",
+  };
   const claude = { ...codex, id: "claude", label: "Claude Code", status: "needs_login" };
   const defaultAgent = { ...codex, id: "default", label: "Default", group: "default", modelSource: "settings", modelOverride: false };
   const slowHarness = { ...codex, id: "deepseek", label: "DeepSeek Harness", status: "checking" };
@@ -41,9 +45,9 @@ try {
     await route.fulfill({ json: { ...slowHarness, status: "unknown" } }).catch(() => {});
   });
   await page.route(/\/assistant\/runtimes\?probe=false$/, (route) =>
-    route.fulfill({ json: [slowHarness, { ...codex, status: "checking" }, claude] }));
-  await page.route(/\/assistant\/runtimes\/(codex|claude)\/status$/, (route) =>
-    route.fulfill({ json: route.request().url().includes("codex") ? codex : claude }));
+    route.fulfill({ json: [slowHarness, { ...codex, status: "checking" }, opencode, claude] }));
+  await page.route(/\/assistant\/runtimes\/(codex|opencode|claude)\/status$/, (route) =>
+    route.fulfill({ json: route.request().url().includes("codex") ? codex : route.request().url().includes("opencode") ? opencode : claude }));
   await page.route("**/assistant/runtimes/default/status", (route) => route.fulfill({ json: defaultAgent }));
   const languageModel = `first-run-agent-${projectId.slice(0, 8)}`;
   const videoModels = ["alpha", "beta"].map((suffix) => `first-run-video-${projectId.slice(0, 8)}-${suffix}`);
@@ -120,6 +124,7 @@ try {
   assert.equal(await assistantTitle.count(), 0);
   assert.equal(await canvasMode.count(), 0);
   const enter = welcome.getByRole("button", { name: "Enter canvas", exact: true });
+  const chatStart = welcome.getByRole("button", { name: "Create with chat instead", exact: true });
   assert.equal(await enter.count(), 0);
   assert.equal(await savedMode(), null);
   await page.setViewportSize({ width: 375, height: 640 });
@@ -182,6 +187,7 @@ try {
   assert.ok(await enter.isDisabled());
   assert.ok(await welcome.getByRole("button", { name: "Import media", exact: true }).isDisabled());
   assert.ok(await welcome.getByRole("button", { name: "Open an example canvas", exact: true }).isDisabled());
+  assert.ok(await chatStart.isEnabled(), "The blocked canvas offers the chat route");
   assert.equal(await savedMode(), null);
   await welcome.getByRole("button", { name: "Back" }).click();
   const languageAssistant = await page.request.get(base + projectPath + "/assistant", { headers });
@@ -361,13 +367,20 @@ try {
   await assistantTitle.waitFor();
   await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
   await welcome.getByRole("button", { name: /^Codex/ }).click();
+  await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
+  const cliHarnessAssistant = await page.request.get(base + projectPath + "/assistant", { headers });
+  assert.ok(cliHarnessAssistant.ok(), await cliHarnessAssistant.text());
+  assert.equal((await cliHarnessAssistant.json()).runtime, "codex");
+  await welcome.getByRole("button", { name: "Back", exact: true }).click();
+  await welcome.getByRole("heading", { name: "Choose an existing harness" }).waitFor();
+  await welcome.getByRole("button", { name: /^OpenCode/ }).click();
   const harnessLanguage = welcome.getByRole("searchbox", { name: "Search language models" });
   await harnessLanguage.waitFor();
   await welcome.getByRole("button", { name: new RegExp(`^${languageModel}`) }).click();
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
   const harnessAssistant = await page.request.get(base + projectPath + "/assistant", { headers });
   assert.ok(harnessAssistant.ok(), await harnessAssistant.text());
-  assert.equal((await harnessAssistant.json()).runtime, "codex");
+  assert.equal((await harnessAssistant.json()).runtime, "opencode");
   assert.equal((await harnessAssistant.json()).modelSelections.agent, savedLanguage.id);
   await welcome.getByRole("button", { name: "Back", exact: true }).click();
   await harnessLanguage.waitFor();
@@ -441,6 +454,27 @@ try {
   await page.reload();
   await page.locator('.cw-workspace[aria-busy="false"][data-workspace-mode="agent"]').waitFor();
   assert.equal(await welcome.isVisible(), false);
+  await page.evaluate(() => {
+    localStorage.removeItem("opendirector.workspaceMode.v1");
+    localStorage.removeItem("opendirector.modelSetup.v1");
+  });
+  assert.equal(await savedMode(), null, "The chat route starts from a profile without a chosen mode");
+  assert.equal(await dismissed(), null);
+  await page.goto(url + "?setup=welcome");
+  await getStarted.click();
+  await chooseHarness();
+  await canvasMode.click();
+  assert.ok(await chatStart.isEnabled(), "Only language models keep the canvas blocked");
+  await welcome.locator("#welcome-language").selectOption("zh-CN");
+  const chatStartZh = welcome.getByRole("button", { name: "改用对话创作", exact: true });
+  await chatStartZh.waitFor();
+  await welcome.locator("#welcome-language").selectOption("en-US");
+  await chatStart.click();
+  await welcome.waitFor({ state: "hidden" });
+  await chat.waitFor();
+  assert.equal(await canvasRegion.isVisible(), false);
+  assert.equal(await savedMode(), "agent");
+  assert.equal(await dismissed(), "chat-ready");
   const settings = page.locator("#settings-dialog");
   for (const locale of ["en-US", "zh-CN"]) {
     const zh = locale === "zh-CN";
@@ -451,6 +485,7 @@ try {
       await notice.getByText(zh ? "首次进入画布前，请先配置一个图片或视频生成模型。" :
         "Set up an image or video generation model before entering the canvas for the first time.").waitFor();
       assert.ok(await notice.getByRole("button", { name: zh ? "进入画布" : "Enter canvas" }).isDisabled());
+      await notice.getByRole("button", { name: zh ? "回到对话" : "Back to chat" }).waitFor();
       const categories = settings.locator(".cw-model-categories");
       const bounds = await settings.locator(".cw-settings-body").boundingBox();
       const message = await notice.boundingBox();
@@ -484,6 +519,13 @@ try {
       await settings.waitFor({ state: "hidden" });
     }
   }
+  assert.equal(await savedMode(), "agent");
+  await page.getByTestId("workspace-mode-canvas").click();
+  await settings.waitFor();
+  await settings.locator(".cw-settings-notice").getByRole("button", { name: "Back to chat" }).click();
+  await settings.waitFor({ state: "hidden" });
+  await page.locator('.cw-workspace[data-workspace-mode="agent"]').waitFor();
+  assert.equal(await dismissed(), "chat-ready");
   assert.equal(await savedMode(), "agent");
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByTestId("workspace-float-chat").click();

@@ -7,6 +7,8 @@ export const firstRun = {
   "firstRun.modeHint.agent": "Start with an idea. No video experience needed. Set up image, video, or audio models as you chat.",
   "firstRun.modeHint.canvas": "For creators with video experience. Choose how to start and set up an image or video model for your first canvas.",
   "firstRun.enterCanvas": "Enter canvas",
+  "firstRun.startInChat": "Create with chat instead",
+  "firstRun.backToChat": "Back to chat",
   "firstRun.welcomeStart": "Get started",
   "firstRun.welcomeCanvasAlt": "OpenDirector canvas screenshot with six storyboard shots and the editing timeline below",
   "firstRun.steps": "First-time setup steps",
