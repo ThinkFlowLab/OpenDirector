@@ -649,7 +649,7 @@ def validate_image_source(spec: GenerationSpec, allowed: tuple[str, ...], *, sub
     requested = str(spec.modelConfigId)
     choices = allowed[-1:] if submitting else allowed
     if requested not in choices and harness_config_id('codex', 'image') in (*allowed, requested):
-        raise ProjectError('图片来源与已有节点或助手选择不一致。请沿用原来源，或在助手的「媒体模型」中选择目标图片模型后重试。', 409,
+        raise ProjectError('图片来源与节点或助手的选择不一致。已有节点请在画布确认来源。使用助手生成时，请在「媒体模型」中选择相同来源后重试。', 409,
                            code='harness_image_selection_changed')
 
 

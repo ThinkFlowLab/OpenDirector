@@ -1476,6 +1476,10 @@ class AgentTools:
             initial = initial_image_models.get(str(spec_id))
             return tuple(model for model in (initial, preferred_image_model) if model)
 
+        def image_edit_models_for(spec_id: UUID) -> tuple[str, ...]:
+            initial = initial_image_models.get(str(spec_id))
+            return (initial,) if initial else image_models_for(spec_id)
+
         operations = command.payload.operations if command.type == 'creation.batch' else (command,)
         for operation in operations:
             if operation.type not in COMMANDS:
@@ -1483,11 +1487,11 @@ class AgentTools:
             if isinstance(operation.payload, (SpecWrite, CanvasCreateGeneration)):
                 spec = operation.payload.spec
                 if spec.modelConfigId or str(spec.id) in initial_image_models:
-                    validate_image_source(spec, image_models_for(spec.id))
+                    validate_image_source(spec, image_edit_models_for(spec.id))
         return await self._journal_project_write(
             project_id, turn_id, session, call_id, command,
             config=config, native_runtime=native_runtime, execution_directory=execution_directory,
-            image_models_for=image_models_for,
+            image_models_for=image_edit_models_for if command.type in RESTORE_COMMANDS else image_models_for,
         )
 
     async def _journal_project_write(self, project_id, turn_id, session, call_id, command, *,

@@ -2188,18 +2188,23 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
             versions.append(version('canvas_item', target))
         update = await gateway.call('switch', 'execute_command', dict(**operation, expectedVersions=versions))
         snapshot = store.snapshot(pid)
-        if selection == 'explicit':
-            assert not update.error and update.value['status'] == 'applied', update.value
-            assert str(snapshot.generationSpecs[-1].modelConfigId) == chosen['id']
-            assert snapshot.generationSpecs[-1].prompt == changed.prompt
+        if edit in {'restore', 'undo', 'redo'}:
+            assert update.value['status'] == 'rejected', update.value
+            assert update.value['issues'][0]['code'] == 'harness_image_selection_changed'
         else:
-            if edit in {'restore', 'undo', 'redo'}:
-                assert update.value['status'] == 'rejected', update.value
-                assert update.value['issues'][0]['code'] == 'harness_image_selection_changed'
-            else:
-                assert update.value.get('code') == 'harness_image_selection_changed', update.value
-            assert snapshot.generationSpecs[-1] == spec and snapshot.canvasItems[-1] == target
-            assert not snapshot.jobs and not calls
+            assert update.value.get('code') == 'harness_image_selection_changed', update.value
+        assert snapshot.generationSpecs[-1] == spec and snapshot.canvasItems[-1] == target
+        assert not snapshot.jobs and not calls
+        if selection == 'explicit':
+            unconfirmed = await gateway.call('unconfirmed', 'execute_command', dict(type='generation.submit',
+                expectedVersions=[version('canvas_item', target), version('generation_spec', spec)],
+                payload=dict(specId=str(spec.id), originItemId=str(target.id), expectedSpecRevision=spec.revision)))
+            assert unconfirmed.value.get('code') == 'harness_image_selection_changed', unconfirmed.value
+            assert not store.snapshot(pid).jobs and not calls
+            confirmed = send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                             spec=spec.model_copy(update={'modelConfigId': UUID(chosen['id'])}))
+            assert confirmed.status == 'applied'
+            snapshot = store.snapshot(pid)
         await gateway.close()
         gateway = start_turn()
         target, spec = snapshot.canvasItems[-1], snapshot.generationSpecs[-1]
