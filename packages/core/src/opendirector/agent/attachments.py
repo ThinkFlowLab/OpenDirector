@@ -40,7 +40,6 @@ IMAGE_MIMES = frozenset({
     'image/svg+xml', 'image/heic', 'image/heif', 'image/avif',
 })
 
-# Stable reason codes used by the audit trail and omission metadata.
 ATTACHMENT_POLICY_OFF = IMAGE_INPUT_POLICY_OFF
 ATTACHMENT_READY = IMAGE_INPUT_READY
 ATTACHMENT_NOT_IMAGE = 'image_attachment_not_image'
@@ -293,15 +292,10 @@ def select_attachments(
     refs = _iter_reference_asset_ids(references)
     plan.total_candidates = len(refs)
     if not policy_enabled:
-        # Capability negotiation keeps the agreed precedence, so a baseline
-        # policy-off turn on an unsupported runtime still names the runtime
-        # blocker while ``enabled=false`` records the policy switch.
         plan.reason = capability.reason or ATTACHMENT_POLICY_OFF
         return plan
     if not capability.supported:
         plan.reason = capability.reason
-        # Record the referenced inputs as rejected by capability, without
-        # touching asset bytes or claiming any visual observation.
         for _, ref in refs[:MAX_AUDIT_ENTRIES]:
             asset = assets.get(str((ref.get('asset') or {}).get('assetId')))
             entry = _attachment_metadata(ref, asset)

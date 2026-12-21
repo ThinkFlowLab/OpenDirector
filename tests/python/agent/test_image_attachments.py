@@ -153,6 +153,5 @@ def test_wire_parts_attach_only_to_last_user_message_without_mutating_input(tmp_
     assert parts[1]['image_url']['url'].startswith('data:image/jpeg;base64,')
     assert updated[0] is messages[0]
     assert attachments.attach_openai_images(messages, ()) is messages
-    # Claude's structured content shape carries the same encoded bytes.
     claude = plan.selected[0].claude_part()
     assert claude['type'] == 'image' and claude['source']['media_type'] == 'image/jpeg'

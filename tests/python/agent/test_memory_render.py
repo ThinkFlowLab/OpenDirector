@@ -1909,7 +1909,6 @@ def test_record_observation_writes_journal_only_and_advances_cursor(tmp_path, mo
     events = [json.loads(line) for line in store.events_path.read_text(encoding='utf-8').splitlines()]
     assert [event['type'] for event in events] == ['observation', 'observation']
     assert events[0]['assetId'] == str(asset_id) and events[0]['journalSeq'] == 1
-    # Journal reads accept mixed turn and observation entries in sequence.
     record_turn(
         store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=TURN,
         message={'id': str(TURN), 'role': 'user', 'text': 'continue'},
@@ -1936,7 +1935,6 @@ def test_observation_promotion_requires_repeat_reference_and_current_fingerprint
     assets = snapshot(asset(asset_id, fingerprint))
     reference = _reference('Hero', asset_id, fingerprint)
 
-    # One observation in one turn does not enter records.
     first_turn = uuid4()
     record_observation(
         store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=first_turn,
@@ -1952,7 +1950,6 @@ def test_observation_promotion_requires_repeat_reference_and_current_fingerprint
     assert result['records'] == 0
     assert store.read_versions() == ([], False)
 
-    # Referencing the same asset in a second turn promotes the observation.
     second_turn = uuid4()
     result = record_turn(
         store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=second_turn,
@@ -1973,7 +1970,6 @@ def test_observation_promotion_requires_repeat_reference_and_current_fingerprint
     assert promoted.evidence[0].assetRef == ref
     assert promoted.evidence[0].turnId == first_turn
 
-    # Repeating extraction is idempotent and the card projects the promoted summary.
     repeat = record_turn(
         store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=uuid4(),
         message={'id': str(uuid4()), 'role': 'user', 'text': 'no change'},
@@ -1992,7 +1988,6 @@ def test_observation_promotion_requires_repeat_reference_and_current_fingerprint
     snapshot_data = MemoryStore(root).read_context_index()
     assert snapshot_data['media']['observations'][f'{asset_id}|{fingerprint}'] == 'composition: centered portrait'
 
-    # Identical observations across two turns also promote directly.
     other_root = tmp_path / 'repeat'
     other_root.mkdir()
     other_store = MemoryStore(other_root)
@@ -2016,7 +2011,6 @@ def test_observation_promotion_requires_repeat_reference_and_current_fingerprint
     assert len(latest.evidence) == 2
     assert {item.turnId for item in latest.evidence} == {TURN, repeated}
 
-    # Stale asset fingerprints and config mismatches never promote raw observations.
     stale_root = tmp_path / 'stale'
     stale_root.mkdir()
     stale_store = MemoryStore(stale_root)
@@ -2040,7 +2034,6 @@ def test_observation_promotion_requires_repeat_reference_and_current_fingerprint
     )
     assert other_fp_result['records'] == 0
 
-    # Deleting the asset tombstones an active observation.
     tombstones = record_turn(
         store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=uuid4(),
         message={'id': str(uuid4()), 'role': 'user', 'text': 'delete asset'},
@@ -2051,7 +2044,6 @@ def test_observation_promotion_requires_repeat_reference_and_current_fingerprint
     latest = fold(store.read_versions()[0]).records[str(promoted.id)]
     assert latest.status == 'tombstone'
 
-    # A suppressed observation record is not revived by later extraction.
     suppressed_root = tmp_path / 'suppressed'
     suppressed_root.mkdir()
     suppressed_store = MemoryStore(suppressed_root)

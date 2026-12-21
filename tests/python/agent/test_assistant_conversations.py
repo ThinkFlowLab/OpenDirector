@@ -3484,7 +3484,6 @@ def test_attachment_turn_audits_metadata_without_persisting_image_bytes(tmp_path
         assert timing['summary']['contextBudget']['reserve'] >= attachment_audit['reserveBytes']
         assert memory_audit['budget']['attachmentReserve'] == attachment_audit['reserveBytes']
 
-        # Metadata only: no base64 source/encoded bytes in timing, session, memory or events.
         leak_needles = [b64encode(raw).decode('ascii') for raw in raw_images] + list(run['encoded'])
         persisted = [
             (directory / 'agent-runs' / 'timing' / f'{turn_id}.json').read_text(encoding='utf-8'),
@@ -3499,7 +3498,6 @@ def test_attachment_turn_audits_metadata_without_persisting_image_bytes(tmp_path
             assert 'data:image' not in text
             assert not any(needle and needle in text for needle in leak_needles)
 
-        # Capability rejection: policy on but the selected model has no image input.
         rejected_turn = str(uuid4())
         _memory_turn(client, path, cid, 'plain model with image', modelId=text_id,
                      assets=[assets[0]], turn_id=rejected_turn)
@@ -3547,7 +3545,6 @@ def test_attachment_budget_omits_deterministically_and_off_keeps_baseline(tmp_pa
         assert set(off_timing) == {'summary', 'calls'}
         assert 'memory' not in off_timing and 'attachment' not in off_timing
 
-        # Large noisy image: base64 payload exceeds a deliberately small budget.
         from io import BytesIO
         from PIL import Image
         import os
