@@ -1923,11 +1923,27 @@ test("assistant_revision", async (t) => {
       assert.ok(events[0].error);
       await send.waitFor();
       assert.equal(ordinary.at(-1).id, failedAttempt.id);
+      const draftWrites = [];
+      const recordDraftWrite = (request) => {
+        if (request.method() === "PUT" && new URL(request.url()).pathname === `/api${path}/draft`) {
+          draftWrites.push(request.postDataJSON().draft);
+        }
+      };
+      page.on("request", recordDraftWrite);
       await openHistory();
       assert.equal((await api(path)).draft, "", "a late first commit must not be overwritten by its retry");
+      assert.equal(draftWrites.includes("Result card: timeline"), false);
       await editor.fill("A fresh draft after rejection");
       await openHistory();
       assert.equal((await api(path)).draft, "A fresh draft after rejection");
+      assert.ok(draftWrites.includes("A fresh draft after rejection"));
+      await page.reload();
+      await page.locator('[data-testid="canvas-workspace"][aria-busy="false"]').waitFor();
+      if (await openChat.isVisible()) await openChat.click();
+      await editor.waitFor();
+      await until(editorText, (value) => value === "A fresh draft after rejection", "the new draft must survive reload");
+      assert.equal((await api(path)).draft, "A fresh draft after rejection");
+      page.off("request", recordDraftWrite);
     });
     await editor.fill("Result card: timeline");
     await openHistory();
