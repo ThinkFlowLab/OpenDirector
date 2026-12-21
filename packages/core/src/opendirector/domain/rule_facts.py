@@ -63,9 +63,6 @@ STORED_VOICE_PATTERN = r'^[\w.-]{1,64}$'
 VIDEO_ASPECT_RATIOS = (
     '21:9', '16:9', '3:2', '4:3', '1:1', '3:4', '2:3', '9:16', '5:4', '4:5', '2:1',
 )
-# Alibaba Cloud Model Studio canonical and workspace endpoints. The browser
-# parses these through the generated twin of bailian_url_parts so edit-time
-# validation and backend save/adapters accept exactly the same URLs.
 BAILIAN_REGIONS = ('cn-beijing', 'ap-southeast-1', 'ap-northeast-1', 'eu-central-1', 'us-east-1', 'cn-hongkong')
 BAILIAN_CANONICAL_HOSTS = ('dashscope.aliyuncs.com', 'dashscope-intl.aliyuncs.com')
 BAILIAN_CANONICAL_PATHS = ('', '/compatible-mode/v1', '/api/v1')

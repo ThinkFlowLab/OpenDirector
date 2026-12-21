@@ -136,7 +136,6 @@ export function ModelServiceForm({
   );
   const [modelIds, setModelIds] = useState<string[]>(selectedModels);
   const [discoveredFor, setDiscoveredFor] = useState<string | null>(null);
-  const [autoSelectedFor, setAutoSelectedFor] = useState<string | null>(null);
   const [selectionEdited, setSelectionEdited] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [discovering, setDiscovering] = useState(false);
@@ -304,7 +303,6 @@ export function ModelServiceForm({
           return kept.length > 0 ? kept : presetModels;
         });
       }
-      setAutoSelectedFor(null);
       setSelectionEdited(false);
       setLoaded(false);
       setDiscoveryError("");
@@ -347,7 +345,6 @@ export function ModelServiceForm({
         setSelectedModels(
           discoveredModelSelection(value.protocol, selectedModels, models),
         );
-        setAutoSelectedFor(targetKey);
       }
       setLoaded(true);
       setConnectionOpen(false);
@@ -429,7 +426,6 @@ export function ModelServiceForm({
     setSelectionEdited(false);
     setModelIds(presetModels);
     setDiscoveredFor(null);
-    setAutoSelectedFor(null);
     setModelOptions({});
     setModelErrors({});
     setLoaded(false);
@@ -480,7 +476,6 @@ export function ModelServiceForm({
     setSelectionEdited(false);
     setModelIds(peers.map((item) => item.modelId));
     setDiscoveredFor(null);
-    setAutoSelectedFor(null);
     setLoaded(false);
     setDiscoveryError("");
     setModelOptions({});
