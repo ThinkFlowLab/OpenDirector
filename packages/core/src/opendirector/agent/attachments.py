@@ -224,7 +224,6 @@ def _encode_attachment(data: bytes) -> tuple[bytes, int, int]:
         image = open_image(data)
     except ProjectError:
         raise ValueError(ATTACHMENT_DECODE_FAILED) from None
-    # Model inputs are opaque RGB: transparency is flattened onto white.
     background = Image.new('RGBA', image.size, (255, 255, 255, 255))
     rgb = Image.alpha_composite(background, image.convert('RGBA')).convert('RGB')
     width, height = rgb.size

@@ -141,7 +141,7 @@ def write(directory, turn_id, ledger, turn_seconds, *, details=None, audit=None)
             payload.update(bounded_audit)
         runs_dir.mkdir(exist_ok=True)
         timing_dir.mkdir(exist_ok=True)
-        path.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+        path.write_text(json.dumps(payload, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
         return path
     except OSError:
         return None

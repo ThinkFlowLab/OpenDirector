@@ -12,9 +12,6 @@ RUNTIME_IDS = frozenset({'default', 'opencode', 'codex', 'claude', 'jiuwenswarm'
 ASK_SUPPORTED_RUNTIMES = frozenset({'default', 'opencode', 'claude', 'codex', 'deepseek', 'pi'})
 
 STRUCTURED_IMAGE_CAPABILITY_VERSION = 'structured-image:v1'
-# Runtime/transport declarations for inline structured image turns. A runtime
-# that reads images only through tool calls is deliberately absent: tool paths
-# are not a structured image input and must never be presented as one.
 STRUCTURED_IMAGE_TRANSPORTS: dict[str, tuple[str, str]] = {
     'default': ('model-gateway', 'inline-chat-v1'),
     'codex': ('codex-cli', 'codex-image-flag-v1'),

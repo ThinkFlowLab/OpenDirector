@@ -33,7 +33,6 @@ class RunContext:
     config_fingerprint: str | None = None
     image_capability: StructuredImageCapability | None = None
     image_attachments: tuple[ImageAttachment, ...] = ()
-    # Turn-local observation audit entries collected from tool traffic; never persisted here.
     observation_audit: list[dict] = field(default_factory=list)
     runtime_root: Path | None = None
     thinking: str = 'auto'

@@ -281,8 +281,8 @@ def test_oversized_audit_is_bounded_and_never_keeps_raw_bytes(tmp_path):
     assert 'raw' not in stored['attachment'] or stored['attachment']['raw'] == '[omitted bytes]'
     section_bytes = len(json.dumps({'memory': stored.get('memory'),
                                     'attachment': stored.get('attachment')},
-                                   ensure_ascii=False).encode('utf-8'))
-    assert section_bytes <= timing.AUDIT_MAX_BYTES + 1024
+                                   ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+    assert section_bytes <= timing.AUDIT_MAX_BYTES
     assert stored['memory'].get('truncated') or stored['attachment'].get('truncated')
     assert all(len(value) <= timing._MAX_AUDIT_STRING for value in (
         stored['memory']['mode'], stored['attachment'].get('reason', '')))
