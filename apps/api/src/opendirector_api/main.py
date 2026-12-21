@@ -51,7 +51,7 @@ from opendirector_api.lan import LanAccess
 from opendirector_api.local_models import local_model_routes
 from opendirector_api.updates import update_routes
 from opendirector_api.examples import router as example_routes
-from opendirector_api.localization import localized_error
+from opendirector_api.localization import localized_error, localized_rejections
 from opendirector_api.models import (ModelConfigInput, ModelConfigPublic, AgentModelTest,
     ToolModelConnection, ToolModelDiscovery, ModelCapabilityRequest, ModelDiscoveryRequest, ModelBatchInput,
     ConnectionDiscoveryRequest, ConnectionSaveRequest,
@@ -437,14 +437,20 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
             auth_mode=value.authMode, proxy_mode=value.proxyMode)}
 
     @app.post('/api/model-configs/connections')
-    def save_connection(value: ConnectionSaveRequest):
-        return catalog.save_connection(
-            [{'kind': entry.kind, 'protocol': entry.protocol, 'modelIds': entry.modelIds,
-              'modelOptions': entry_model_options(entry)} for entry in value.entries],
-            value.url, value.apiKey.get_secret_value(), connection_type=value.connectionType,
-            auth_mode=value.authMode, proxy_mode=value.proxyMode,
-            capability_auto_check=value.capabilityAutoCheck,
-            provider_id=str(value.providerId) if value.providerId else None)
+    def save_connection(value: ConnectionSaveRequest, request: Request):
+        try:
+            receipt = catalog.save_connection(
+                [{'kind': entry.kind, 'protocol': entry.protocol, 'modelIds': entry.modelIds,
+                  'modelOptions': entry_model_options(entry)} for entry in value.entries],
+                value.url, value.apiKey.get_secret_value(), connection_type=value.connectionType,
+                auth_mode=value.authMode, proxy_mode=value.proxyMode,
+                capability_auto_check=value.capabilityAutoCheck,
+                provider_id=str(value.providerId) if value.providerId else None)
+        except ProjectError as error:
+            if error.code == 'connection_entries_rejected':
+                error.details = {**error.details, 'rejected': localized_rejections(request, error.details['rejected'])}
+            raise
+        return {**receipt, 'rejected': localized_rejections(request, receipt['rejected'])}
 
     @app.post('/api/model-configs/test-agent')
     async def test_agent_model(value: AgentModelTest):
