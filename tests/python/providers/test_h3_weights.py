@@ -451,11 +451,11 @@ def test_declared_partition_and_tasks_narrow_the_offered_modes(weights, modes):
 
 
 @pytest.mark.parametrize('weights,mode,image,refused', [
-    ({'partition': 'fl2va', 'tasks': ['t2va']}, 'first_frame', False, False),
-    ({'partition': 'fl2va', 'tasks': ['t2va']}, 'first_frame', True, True),
-    ({'partition': 'fl2va'}, 'first_frame', True, False),
-    ({'partition': 'ref2va'}, 'first_frame', False, True),
-    ({'partition': 'ref2va'}, 'reference', True, False),
+    ({'partition': 'fl2va', 'tasks': ['t2va']}, 'first_frame', False, None),
+    ({'partition': 'fl2va', 'tasks': ['t2va']}, 'first_frame', True, 'fl2va'),
+    ({'partition': 'fl2va'}, 'first_frame', True, None),
+    ({'partition': 'ref2va'}, 'first_frame', False, 't2va'),
+    ({'partition': 'ref2va'}, 'reference', True, None),
 ])
 def test_submission_refuses_a_task_the_declared_weights_cannot_serve(project, weights, mode, image, refused):
     store, pid, session, configs = project
@@ -467,8 +467,10 @@ def test_submission_refuses_a_task_the_declared_weights_cannot_serve(project, we
     assert receipt.status == ('rejected' if refused else 'accepted'), receipt
     if refused:
         assert receipt.issues[0].code == 'h3_weights_task_unsupported'
+        assert f' {refused} 任务' in receipt.issues[0].message
         english = localized_error_for_language('en-US', chinese=receipt.issues[0].message, status=422, code=receipt.issues[0].code)
-        assert english.startswith("This connection's declared H3 partition")
+        assert english == (f"This connection's declared H3 partition or weights cannot serve the {refused} task. "
+                           'Use the matching connection or change the references.')
 
 
 @pytest.mark.parametrize('tasks', [['ref2va'], ['t2va', 'ref2va']])
@@ -597,6 +599,31 @@ def test_connections_to_one_server_declare_one_partition(project):
     configs.delete(peer['id'])
     moved = configs.save('video', H3['url'], H3['modelId'], 'token', pika['id'], video_weights={'partition': 'fl2va'}, **SELF_HOSTED)
     assert moved['videoWeights'] == {'partition': 'fl2va'}
+
+
+def test_connection_rejections_read_in_the_request_language(tmp_path):
+    english = ('One server address can declare one H3 partition, so native H3 connections to it must declare the same one. '
+               'Connections through the video gateway (one address, several backends) should leave the partition undeclared '
+               'or use a separate address for each backend.')
+    chinese = ('一个服务地址只能声明一个 H3 分区，连到这个地址的原版 H3 连接必须声明相同的分区。'
+               '经视频转发层接入的连接（一个地址对应多个后端）请不要声明分区，或为每个后端使用单独的地址。')
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': 'session'}
+    video = {'kind': 'video', 'protocol': 'vllm_omni', 'modelIds': [H3['modelId']],
+             'modelOptions': {H3['modelId']: {'videoWeights': {'partition': 'fl2va'}}}}
+    connection = {'url': H3['url'], 'apiKey': 'token', 'connectionType': 'self_hosted', 'authMode': 'bearer'}
+    with TestClient(create_app(LocalProjects(tmp_path)), headers=headers) as client:
+        pika = client.post('/api/model-configs', json={'kind': 'video', 'protocol': 'vllm_omni', 'modelId': H3['modelId'],
+                                                       'videoWeights': PIKA_WEIGHTS, **connection})
+        assert pika.status_code == 200, pika.text
+        for language, message in (('en-US', english), ('zh-CN', chinese)):
+            refused = client.post('/api/model-configs/connections', json={**connection, 'entries': [video]},
+                                  headers={'Accept-Language': language})
+            assert refused.status_code == 400 and refused.json()['code'] == 'connection_entries_rejected', refused.text
+            assert refused.json()['details'] == {'rejected': [{'kind': 'video', 'code': 'h3_partition_conflict', 'message': message}]}
+            partial = client.post('/api/model-configs/connections', json={**connection, 'entries': [
+                {'kind': 'agent', 'modelIds': ['chat-a']}, video]}, headers={'Accept-Language': language})
+            assert partial.status_code == 200, partial.text
+            assert partial.json()['rejected'] == [{'kind': 'video', 'code': 'h3_partition_conflict', 'message': message}]
 
 
 @pytest.mark.parametrize('code', ['h3_weights_fasth3_family', 'h3_weights_task_partition', 'h3_partition_conflict', 'h3_weights_task_unsupported',

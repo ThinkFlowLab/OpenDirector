@@ -533,6 +533,10 @@ def localized_error_for_language(
         translated = model_list_message(chinese)
         if translated:
             return translated
+    if code == 'h3_weights_task_unsupported' and (task := re.fullmatch(
+            r'当前连接声明的 H3 分区或权重不能生成 (\S+) 任务，请换用对应的连接或调整参考素材。', chinese)):
+        return (f"This connection's declared H3 partition or weights cannot serve the {task[1]} task. "
+                'Use the matching connection or change the references.')
     size_limit = re.fullmatch(r'模型声明超过 (\d+) MB，未修改配置。', chinese)
     if size_limit:
         return f'The model declaration exceeds {size_limit[1]} MB. Nothing was changed.'
@@ -620,6 +624,11 @@ def localized_decision_record(record: dict, language: str | None) -> dict:
     if code not in DECISION_ERRORS:
         return record
     return {**record, "error": ENGLISH_BY_CODE[code] if wants_english_language(language) else DECISION_ERRORS[code]}
+
+
+def localized_rejections(request: Request, rejected: list[dict]) -> list[dict]:
+    return [{**entry, 'message': localized_error(request, chinese=entry['message'], status=400, code=entry['code'])}
+            for entry in rejected]
 
 
 def localized_receipt(request: Request, receipt: CommandReceipt) -> CommandReceipt:
