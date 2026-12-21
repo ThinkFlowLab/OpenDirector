@@ -373,7 +373,7 @@ try {
   await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
   await welcome.getByRole("button", { name: /^Codex/ }).click();
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
-  const cliHarnessAssistant = await page.request.get(base + projectPath + "/assistant", { headers });
+  const cliHarnessAssistant = await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders });
   assert.ok(cliHarnessAssistant.ok(), await cliHarnessAssistant.text());
   assert.equal((await cliHarnessAssistant.json()).runtime, "codex");
   await welcome.getByRole("button", { name: "Back", exact: true }).click();
