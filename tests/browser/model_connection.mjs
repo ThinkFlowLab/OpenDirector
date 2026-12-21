@@ -1537,29 +1537,7 @@ try {
     );
     assert.equal(await manualImageBox.isChecked(), true,
       "a failed discovery keeps the manually added image selection");
-    await manualImageBox.uncheck();
     failBailianImageDiscovery = false;
-    let rejectBailianImage = true;
-    await firstRun.route("**/api/model-configs/connections", async (route) => {
-      const request = route.request();
-      if (request.method() !== "POST" || !rejectBailianImage) {
-        await route.continue();
-        return;
-      }
-      const body = request.postDataJSON();
-      if (!body.entries?.some((entry) => entry.kind === "image")) {
-        await route.continue();
-        return;
-      }
-      rejectBailianImage = false;
-      const postData = {
-        ...body,
-        entries: body.entries.map((entry) =>
-          entry.kind === "image" ? { ...entry, modelIds: ["qwen-max"] } : entry),
-      };
-      const response = await route.fetch({ postData: JSON.stringify(postData) });
-      await route.fulfill({ response });
-    });
     const firstBailianSave = firstRun.waitForResponse((response) =>
       response.url().endsWith("/api/model-configs/connections")
       && response.request().method() === "POST");
@@ -1573,9 +1551,9 @@ try {
     assert.equal(firstAgentEntry.modelIds.includes(staleBailianModel), false,
       "one-key setup never saves a model discovered for the previous workspace or API key");
     assert.deepEqual(
-      firstBailianBody.entries.find((entry) => entry.kind === "image")?.modelIds,
-      [defaultImageModel],
-      "save keeps the image modality and its default model after a failed discovery",
+      [...firstBailianBody.entries.find((entry) => entry.kind === "image").modelIds].sort(),
+      [defaultImageModel, manualImageModel].sort(),
+      "save posts both the preset and manually added image selections after a failed discovery",
     );
     assert.deepEqual((await firstBailianResponse.json()).rejected.map((item) => item.code), ["bailian_model"]);
     await wizardForm.getByText("Saved 3 modalities", { exact: true }).waitFor();
@@ -1583,12 +1561,20 @@ try {
       "Image generation was not saved: the Model Studio model does not support this modality. Fix it and retry just that modality.",
       { exact: true },
     ).waitFor();
+    assert.equal(await manualImageBox.isChecked(), true,
+      "the rejected manual image selection stays checked for correction");
+    await manualImageBox.uncheck();
     const bailianRetry = firstRun.waitForRequest((request) =>
       request.method() === "POST" && request.url().endsWith("/api/model-configs/connections"));
     await wizardForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
     const bailianRetryBody = (await bailianRetry).postDataJSON();
     assert.deepEqual(bailianRetryBody.entries.map((entry) => entry.kind), ["image"],
       "retrying saves only the rejected Bailian modality");
+    assert.deepEqual(
+      bailianRetryBody.entries.find((entry) => entry.kind === "image")?.modelIds,
+      [defaultImageModel],
+      "retry saves the supported preset image model after removing the rejected manual id",
+    );
     await wizardForm.waitFor({ state: "hidden" });
     const bailianModels = kinds.flatMap(([, , models]) => models);
     const wizardRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
@@ -1604,6 +1590,12 @@ try {
     );
     assert.deepEqual(wizardRows.find((item) => item.kind === "agent").inputModalities, ["text", "image"],
       "one-key setup saves the default agent input modalities");
+    await firstRun.goto(`${base}/ai-tool/ai-canvas/${wizardProjectId}?setup=models`);
+    const reloadedSetup = firstRun.locator("dialog");
+    await reloadedSetup.locator(".cw-model-setup-row").first().waitFor();
+    const reloadedRows = await reloadedSetup.locator(".cw-model-setup-row").allInnerTexts();
+    assert.equal(reloadedRows.filter((text) => /configured/i.test(text)).length, 4,
+      "reopening the project shows all four configured model types");
     createdIds.push(...wizardRows.map((item) => item.id));
   } finally {
     await firstRun.close();

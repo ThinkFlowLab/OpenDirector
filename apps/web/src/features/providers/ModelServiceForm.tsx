@@ -52,6 +52,7 @@ import { firstRunModelKind, type FirstRunCapability } from "./firstRunModels";
 import { PROTOCOL_OPTIONS } from "../canvas/modelProtocols";
 import {
   ModelConnectionForm,
+  type ConnectionDraft,
   type ConnectionFormState,
   type ConnectionFormStatus,
   type ConnectionKindDraft,
@@ -162,6 +163,15 @@ export function ModelServiceForm({
     rejectedCount: 0,
   });
   const connectionControl = useRef<ModelConnectionHandle>(null);
+  const connectionDraft: ConnectionDraft = {
+    url: value.url,
+    apiKey: value.apiKey ?? "",
+    authMode: value.authMode ?? "bearer",
+    connectionType: value.connectionType,
+    proxyMode: value.proxyMode ?? "direct",
+    capabilityAutoCheck:
+      value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
+  };
   const inlineBailian = !existing && Boolean(multiModal)
     && presetId === "bailian-beijing" && !connection;
   const locked = busy || discovering || testing || (inlineBailian && inlineStatus.locked);
@@ -582,15 +592,6 @@ export function ModelServiceForm({
     else onClose();
   };
   if (!existing && multiModal && multi) {
-    const initialDraft = {
-      url: value.url,
-      apiKey: value.apiKey,
-      authMode: value.authMode,
-      connectionType: value.connectionType,
-      proxyMode: value.proxyMode,
-      capabilityAutoCheck:
-        value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
-    };
     const offered = [...new Set([
       ...(currentModelIds.length ? currentModelIds : selectedModels),
       ...manualModelIds,
@@ -611,7 +612,7 @@ export function ModelServiceForm({
     return (
       <ModelConnectionForm
         catalog={catalog}
-        initial={{ ...initialDraft, ...(connectionResume?.draft ?? {}) }}
+        initial={{ ...connectionDraft, ...(connectionResume?.draft ?? {}) }}
         initialKinds={connectionResume?.kinds ?? draft}
         initialState={connectionResume}
         singleDiscoverySelection={bailianAll}
@@ -756,25 +757,9 @@ export function ModelServiceForm({
             <ModelConnectionForm
               catalog={catalog}
               embedded
-              initial={{
-                url: value.url,
-                apiKey: value.apiKey ?? "",
-                authMode: value.authMode ?? "bearer",
-                connectionType: value.connectionType,
-                proxyMode: value.proxyMode ?? "direct",
-                capabilityAutoCheck:
-                  value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
-              }}
+              initial={connectionDraft}
               initialKinds={bailianDraft()}
-              connection={{
-                url: value.url,
-                apiKey: value.apiKey ?? "",
-                authMode: value.authMode ?? "bearer",
-                connectionType: value.connectionType,
-                proxyMode: value.proxyMode ?? "direct",
-                capabilityAutoCheck:
-                  value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
-              }}
+              connection={connectionDraft}
               singleDiscoverySelection
               controlRef={connectionControl}
               onStatus={setInlineStatus}
