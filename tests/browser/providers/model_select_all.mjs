@@ -644,7 +644,7 @@ try {
     const chosenBailianAgent = savedBailianAgent[0];
     assert.ok(chosenBailianAgent);
     await bailianDialog.getByRole("heading", { name: copy["en-US"].chooseHarness, exact: true }).waitFor();
-    const bailianAssistant = await call(`/api/creation/projects/${bailianProjectId}/assistant`);
+    const bailianAssistant = await call(`/api/creation/projects/${bailianProjectId}/assistant`, { page: bailianWizard });
     assert.equal(bailianAssistant.modelSelections.agent, chosenBailianAgent.id,
       "the first saved agent model becomes primary through multi-modal save");
   } finally {
