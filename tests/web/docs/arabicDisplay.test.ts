@@ -73,6 +73,74 @@ test("Arabic plurals use zero one two few many and other forms", () => {
     translate("ar-EG", "errors.refs.connected"),
     "متصل",
   );
+  assert.equal(translate("ar-EG", "settings.workspace"), "مجلد بيانات المشاريع");
+  assert.equal(
+    translate("ar-EG", "settings.workspaceHint"),
+    "تعيش المشاريع في المجلد الفرعي projects. أعد التشغيل لتبديل المشاريع. تبقى بيانات اعتماد النماذج والإعدادات في مساحة العمل الأصلية. تبقى الملفات الحالية في مكانها.",
+  );
+  assert.equal(
+    translate("ar-EG", "settings.folderUnavailable"),
+    "المجلد المحدد غير متاح",
+  );
+  assert.equal(translate("ar-EG", "settings.workspaceChoose"), "اختر مجلدًا");
+  assert.equal(
+    translate("ar-EG", "settings.workspaceReset"),
+    "مسح التحديد",
+  );
+  assert.equal(
+    translate("ar-EG", "settings.folderConflict"),
+    "تعذّر تحديث التحديد. أعد التشغيل وتحقق من المجلد وأذوناته.",
+  );
+  assert.equal(
+    translate("ar-EG", "settings.folderRecovery"),
+    "أعد توصيل القرص أو تحقق من الأذونات، ثم أعد التشغيل. يمكنك أيضًا اختيار مجلد آخر أو مسح التحديد وإعادة التشغيل لاستخدام مجلد البيئة أو المجلد الافتراضي. تبقى الملفات الحالية في مكانها.",
+  );
+  assert.equal(translate("ar-EG", "settings.folderPath"), "المجلد الحالي");
+  assert.equal(translate("ar-EG", "settings.folderPlaces"), "المواقع");
+  assert.equal(translate("ar-EG", "settings.folderHidden"), "إظهار المجلدات المخفية");
+  assert.equal(translate("ar-EG", "settings.folderSelect"), "اختيار هذا المجلد");
+  assert.equal(translate("ar-EG", "settings.hfHome"), "مجلد النماذج المحلية");
+  assert.equal(translate("ar-EG", "settings.comfyRuntime"), "بيئة تشغيل ComfyUI");
+  assert.equal(
+    translate("ar-EG", "settings.storageChange"),
+    "تغيير مواقع التخزين",
+  );
+  assert.equal(translate("ar-EG", "settings.storageBack"), "العودة إلى الإعداد");
+  assert.equal(
+    translate("ar-EG", "settings.storageExplain"),
+    "مجلد المشروع لا يتحكم في تخزين النماذج. اختر موقعين منفصلين للأوزان وبيئة الاستدلال. الملفات الحالية تبقى في مكانها. أعد تشغيل تطبيق سطح المكتب أو الخدمة الخلفية، ثم عُد إلى هذا النموذج لإعادة التحقق من المساحة.",
+  );
+  assert.equal(translate("ar-EG", "firstRun.harnessHint"), "اختر مساعدًا لاستخدام إعداده الحالي.");
+  assert.equal(translate("ar-EG", "firstRun.checkAgain"), "تحقق مرة أخرى");
+  assert.equal(translate("ar-EG", "firstRun.dshMissing"), "لم يُعثر على أمر dsh");
+  assert.equal(
+    translate("ar-EG", "firstRun.dshLogin"),
+    "سجّل الدخول إلى DeepSeek Harness، ثم عد إلى هنا للتحقق مرة أخرى.",
+  );
+  assert.equal(
+    translate("ar-EG", "assistant.failure.dsh.workspace"),
+    "رُفض الوصول إلى مساحة العمل. لم يبدأ DeepSeek Harness ولم يُرسل أي توليد. تحقق من أذونات القراءة والكتابة لهذا الحساب على هذا المجلد فقط، ثم اختر «تعديل وإعادة إرسال».",
+  );
+  assert.equal(
+    translate("ar-EG", "assistant.failure.dsh.launch"),
+    "حظر النظام تشغيل dsh قبل إرسال أي توليد. تحقق مما إذا كان هذا الحساب يستطيع تشغيل dsh في هذا المجلد، ثم اختر «تعديل وإعادة إرسال».",
+  );
+  assert.equal(
+    translate("ar-EG", "assistant.failure.dsh.sandbox"),
+    "تعذّر على إحدى أدوات DeepSeek Harness استخدام مساحة العمل. تحقق من توفر بيئة العزل وأذونات القراءة والكتابة لهذا المجلد، وراجع المهام الحالية قبل اختيار «تعديل وإعادة إرسال» لتجنب التكرار.",
+  );
+  assert.equal(
+    translate("ar-EG", "localModels.disk.recheck"),
+    "إعادة التحقق من المساحة",
+  );
+  assert.equal(
+    translate("ar-EG", "localModels.disk.short", { amount: "2 GiB" }),
+    "ينقص \u20682 GiB\u2069. حرّر مساحة وتحقق مرة أخرى.",
+  );
+  assert.equal(
+    translate("ar-EG", "generation.frame.projectImages"),
+    "صور المشروع",
+  );
   assert.equal(
     translate("ar-EG", "errors.mask.recognized", { count: 1 }),
     "تم التعرف على عنصر واحد. عدّله بالتحديد السريع أو الفرشاة أو الممحاة.",

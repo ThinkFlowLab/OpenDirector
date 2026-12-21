@@ -9,11 +9,10 @@ import { migrationMessages } from './migration-locale.mjs';
 import { createUpdates } from './updates.mjs';
 import { Host, ownedURL, proxyRequest, videoPlayback } from './host.mjs';
 import { resolveHostEnv } from './environment.mjs';
-import { messages, localeFor } from './locale.mjs';
+import { messages, localeFor, isSupportedLocale, readLocalePreference, writeLocalePreference } from './locale.mjs';
 import { commandPath } from './command.mjs';
 import { showCommandGuide } from './command-guide.mjs';
 import { permissionGranted } from './permissions.mjs';
-import { isSupportedLocale, readLocalePreference, writeLocalePreference } from './locale.mjs';
 
 app.setName('OpenDirector');
 const desktopChrome = ['darwin', 'win32'].includes(process.platform);
@@ -36,7 +35,7 @@ let managingCommand = false;
 let exporting = false;
 let quitting = false;
 let quitPending = false;
-let locale = 'en-US';
+let locale = localeFor(app.getLocale());
 const text = () => messages[locale];
 const userData = app.getPath('userData');
 const logs = join(userData, 'logs');
@@ -45,8 +44,8 @@ let migrationDeferred = false;
 mkdirSync(logs, { recursive: true });
 const logFile = join(logs, 'desktop.log');
 const log = createWriteStream(logFile, { flags: 'a', mode: 0o600 });
-try { locale = localeFor(readFileSync(join(userData, 'locale'), 'utf8')); }
-catch (error) { if (error.code !== 'ENOENT') log.write(`Locale read failed: ${error.message}\n`); }
+try { locale = readLocalePreference(join(userData, 'locale'), app.getLocale()); }
+catch (error) { log.write(`Locale read failed: ${error.message}\n`); }
 
 try { migrationDeferred = readFileSync(deferredMigration, 'utf8') === 'true'; }
 catch (error) { if (error.code !== 'ENOENT') log.write('Legacy migration preference could not be read\n'); }
@@ -210,8 +209,6 @@ async function manageCommand() {
 }
 
 async function start() {
-  try { locale = readLocalePreference(join(userData, 'locale'), app.getLocale()); }
-  catch (error) { log.write(`Locale read failed: ${error.message}\n`); }
   void updates.start();
   powerMonitor.on('resume', updates.resume);
   app.once('will-quit', updates.stop);

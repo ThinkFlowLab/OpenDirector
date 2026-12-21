@@ -49,6 +49,22 @@ def test_decision_errors_are_localized_by_code():
         assert localized_error(request('en-US'), chinese=chinese, status=409, code=code) == english
 
 
+def test_conversation_storage_errors_have_arabic_copy():
+    for code, arabic in [
+        ('conversation_corrupt',
+         'رسائل المحادثة أو مسودتها غير سليمة. أعد تحميل المحادثة وحاول مرة أخرى.'),
+        ('conversation_append_only',
+         'سجل المحادثة للإضافة فقط. أرسل رسالة جديدة بدل إعادة كتابة الرسائل السابقة أو حذفها.'),
+        ('conversation_storage_corrupt',
+         'تخزين المحادثة تالف أو غير مكتمل. استعد ملفات المشروع وحاول مرة أخرى.'),
+        ('conversation_migration_failed',
+         'تعذّر تحويل ملف المحادثة القديم. احتُفظ بالملف الأصلي؛ أصلحه وحاول مرة أخرى.'),
+    ]:
+        assert localized_error(
+            request('ar-EG'), chinese='更新后的中文', status=409, code=code
+        ) == arabic
+
+
 def test_execution_errors_are_localized_by_code():
     for status, code, chinese, english in [
         (409, 'decision_not_answered', '当前问题尚未保存答案，无法接续。',
@@ -519,6 +535,22 @@ def test_seedance_error_codes_are_arabic():
         'seedance_reference': 'بدّل إلى وضع المراجع وأضف وسائط مرجعية.',
         'seedance_video': 'التحرير يحتاج إلى فيديو من 4 إلى 30 ثانية. التمديد يحتاج إلى فيديو من 2 إلى 30 ثانية.',
         'seedance_dimensions': 'تحقق من أبعاد المراجع وعدد البكسلات ومعدل الإطارات مقابل حدود Seedance 2.6.',
+    }
+    for code, arabic in expected.items():
+        assert code in ENGLISH_BY_CODE
+        assert ARABIC_BY_CODE[code] == arabic
+
+
+def test_folder_and_dsh_denial_codes_are_arabic():
+    from opendirector_api.localization import ARABIC_BY_CODE, ENGLISH_BY_CODE
+    expected = {
+        'folder_changed': 'تغيّر تحديد المجلد. أعد التشغيل وحاول مرة أخرى.',
+        'folder_unavailable': 'اختر مجلدًا موجودًا قابلًا للكتابة.',
+        'folder_browse_failed': 'تعذّر فتح هذا المجلد. تحقق من أذونات القراءة أو اختر مجلدًا آخر.',
+        'dsh_workspace_denied': 'رُفض الوصول إلى مساحة العمل. لم يبدأ DeepSeek Harness ولم يُرسل أي توليد. تحقق من أذونات القراءة والكتابة لهذا الحساب على هذا المجلد فقط، ثم اختر «تعديل وإعادة إرسال».',
+        'dsh_launch_denied': 'حظر النظام تشغيل dsh قبل إرسال أي توليد. تحقق مما إذا كان هذا الحساب يستطيع تشغيل dsh في هذا المجلد، ثم اختر «تعديل وإعادة إرسال».',
+        'dsh_sandbox_denied': 'تعذّر على إحدى أدوات DeepSeek Harness استخدام مساحة العمل. تحقق من توفر بيئة العزل وأذونات القراءة والكتابة لهذا المجلد، وراجع المهام الحالية قبل اختيار «تعديل وإعادة إرسال» لتجنب التكرار.',
+        'deepseek_login': 'سجّل الدخول إلى DeepSeek Harness، ثم حاول مرة أخرى.',
     }
     for code, arabic in expected.items():
         assert code in ENGLISH_BY_CODE

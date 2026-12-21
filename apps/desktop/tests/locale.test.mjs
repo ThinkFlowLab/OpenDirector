@@ -13,6 +13,10 @@ test('Desktop locale mapping and IPC allowlist cover Arabic', () => {
   assert.deepEqual(supportedLocales, ['en-US', 'zh-CN', 'ar-EG']);
   assert.equal(localeFor('ar'), 'ar-EG');
   assert.equal(localeFor('ar-EG'), 'ar-EG');
+  assert.equal(localeFor('ar_EG'), 'ar-EG');
+  assert.equal(localeFor('ar-SA'), 'ar-EG');
+  assert.equal(localeFor('zh_CN'), 'zh-CN');
+  assert.equal(localeFor('ar-EG\n'), 'ar-EG');
   assert.equal(localeFor('arn'), 'en-US');
   assert.equal(localeFor('arn-CL'), 'en-US');
   assert.equal(localeFor('zh-Hant'), 'zh-CN');
@@ -21,6 +25,13 @@ test('Desktop locale mapping and IPC allowlist cover Arabic', () => {
   assert.equal(isSupportedLocale('ar-EG'), true);
   assert.equal(isSupportedLocale('ar'), false);
   assert.equal(isSupportedLocale('fr-FR'), false);
+  assert.equal(
+    messages['ar-EG'].interrupted,
+    'توقفت الخدمة المحلية. أعد تشغيل OpenDirector لإعادة الاتصال. لن تُلغى المهام البعيدة الحالية تلقائيًا.',
+  );
+  assert.equal(messages['ar-EG'].startup, 'تعذّر بدء OpenDirector');
+  assert.equal(messages['ar-EG'].commandMissing, 'تثبيت أمر OpenDirector في الطرفية');
+  assert.equal(messages['ar-EG'].quit, 'إنهاء');
   for (const locale of supportedLocales) {
     assert.ok(messages[locale], locale);
     assert.ok(migrationMessages[locale], locale);

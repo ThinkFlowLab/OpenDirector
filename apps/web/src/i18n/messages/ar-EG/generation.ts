@@ -307,6 +307,7 @@ export const generation = {
   "generation.frame.missingOriginal":
     "الوسائط الأصلية غير متصلة. اخترها مرة أخرى.",
   "generation.frame.unavailableTag": " (الوسائط غير متاحة)",
+  "generation.frame.projectImages": "صور المشروع",
   "generation.frame.addImage": "إضافة صورة مرجعية…",
   "generation.reference.add": "إضافة مرجع",
   "generation.reference.addMusic": "إضافة موسيقى مرجعية",

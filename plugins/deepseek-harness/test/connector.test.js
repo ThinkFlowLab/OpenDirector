@@ -823,8 +823,8 @@ test('registers Arabic strings with the same keys as Chinese and English', async
   assert.equal(locales.ar.github, 'GitHub')
   assert.equal(locales.ar.external, 'يفتح في نافذة جديدة')
   assert.equal(locales.ar.intro, 'اطلب نسخة أولية في المحادثة، ثم صقّل كل لقطة على اللوحة.')
-  assert.equal(locales.ar.setup, 'تتشارك الخدمة المحلية وتطبيق سطح المكتب المشاريع نفسها.')
-  assert.equal(locales.ar.uninstall, 'إلغاء تثبيت الخدمة المحلية')
+  assert.equal(locales.ar.setup, 'تتشارك الخدمة الخلفية وتطبيق سطح المكتب المشاريع نفسها.')
+  assert.equal(locales.ar.uninstall, 'إلغاء تثبيت الخدمة الخلفية')
   assert.equal(locales.ar.uninstallConfirm, 'إلغاء التثبيت')
   assert.equal(
     locales.ar.uninstallNotice,
@@ -838,6 +838,16 @@ test('registers Arabic strings with the same keys as Chinese and English', async
   assert.equal(locales.ar.latestVersion, 'أحدث إصدار متوافق')
   assert.equal(locales.ar.checkingVersion, 'جارٍ التحقق من أحدث إصدار…')
   assert.equal(locales.ar.versionUnavailable, 'الإصدار غير متاح مؤقتًا. سيتحقق الإعداد مرة أخرى.')
+  assert.equal(locales.ar.lastProgress, 'آخر تقدّم في {time}. ما زال التثبيت جاريًا. لا تبدأ تثبيتًا آخر.')
+  assert.equal(
+    locales.ar.slowInstall,
+    'لم تتغيّر المرحلة منذ دقيقتين. تحقق من الشبكة ومساحة القرص، وانتظر انتهاء المهمة قبل إعادة المحاولة.',
+  )
+  assert.equal(locales.ar.reviewDesktop, 'مراجعة تطبيق سطح المكتب')
+  assert.equal(
+    locales.ar.installRecovery,
+    'لا يوجد تثبيت جارٍ الآن. أعد المحاولة أو راجع تطبيق سطح المكتب. يستخدم الاثنان مجلد المشاريع نفسه، والتبديل بينهما لا ينقل المشاريع.',
+  )
   assert.equal(
     locales.ar.notice,
     'التثبيت من PyPI في بيئة معزولة مع مشاركة المشاريع مع تطبيق سطح المكتب · يتطلب uv وFFmpeg وffprobe',
@@ -845,11 +855,26 @@ test('registers Arabic strings with the same keys as Chinese and English', async
   assert.equal(locales.ar.results, 'نتائج البحث')
   assert.equal(locales.ar.noResults, 'لا توجد مشاريع مطابقة')
   assert.equal(locales.ar.clearSearch, 'مسح البحث')
-  assert.equal(locales.ar.missingUv, 'تعذّر تشغيل uv. ثبّت uv وأعد تشغيل DSH ثم حاول مرة أخرى.')
+  assert.equal(locales.ar.missingUv, 'تعذّر تشغيل uv. تحقق من uv --version في الطرفية، ثم ثبّت uv أو أصلحه وأعد تشغيل DSH.')
+  assert.equal(locales.ar.checkAtInstall, 'سيتحقق الإعداد من أحدث إصدار متوافق.')
+  assert.equal(
+    locales.ar.managedSetup,
+    'تتشارك الخدمة الخلفية وتطبيق سطح المكتب المشاريع نفسها. وينزّل الإعداد Python وuv وFFmpeg وffprobe عند الحاجة.',
+  )
+  assert.equal(locales.ar.preparingMedia, 'جارٍ تجهيز أدوات الوسائط والتحقق منها…')
+  assert.equal(
+    locales.ar.mediaSetupFailed,
+    'تعذّر تنزيل أدوات الوسائط أو التحقق منها. تحقق من مصادر التنزيل وأذونات الكتابة، ثم حاول مرة أخرى.',
+  )
+  assert.equal(locales.ar.preparingUv, 'جارٍ تجهيز uv والتحقق منه…')
+  assert.equal(
+    locales.ar.uvSetupFailed,
+    'تعذّر تنزيل uv أو التحقق منه. تحقق من مصادر التنزيل وأذونات الكتابة، أو ثبّت uv يدويًا ثم حاول مرة أخرى.',
+  )
   assert.equal(locales.ar.missingFfmpeg, 'تعذّر تشغيل ffmpeg. أضف FFmpeg إلى PATH وأعد تشغيل DSH.')
   assert.equal(locales.ar.missingFfprobe, 'تعذّر تشغيل ffprobe. أضف ffprobe إلى PATH وأعد تشغيل DSH.')
   assert.equal(locales.ar.creatingRuntime, 'جارٍ إنشاء بيئة Python 3.12…')
-  assert.equal(locales.ar.checkingRuntime, 'جارٍ فحص الخدمة المحلية…')
+  assert.equal(locales.ar.checkingRuntime, 'جارٍ فحص الخدمة الخلفية…')
   assert.equal(
     locales.ar.runtimeFailed,
     'تعذّر إنشاء بيئة Python 3.12. تحقق من اتصال تنزيل Python وأذونات الكتابة في الدليل.',
@@ -858,14 +883,81 @@ test('registers Arabic strings with the same keys as Chinese and English', async
     locales.ar.downloadFailed,
     'فشل تثبيت OpenDirector من PyPI. تحقق من الشبكة وإعدادات الوكيل ومساحة القرص ثم حاول مرة أخرى.',
   )
-  assert.equal(locales.ar.runtimeInvalid, 'فشل أمر OpenDirector بعد التثبيت. أعد تثبيت الخدمة المحلية.')
+  assert.equal(locales.ar.runtimeInvalid, 'فشل أمر OpenDirector بعد التثبيت. أعد تثبيت الخدمة الخلفية.')
   assert.equal(
     locales.ar.serviceExited,
-    'خرجت الخدمة المحلية أثناء بدء التشغيل. تحقق من أذونات مساحة العمل وتوفر المنفذ ثم حاول مرة أخرى.',
+    'خرجت الخدمة الخلفية أثناء بدء التشغيل. تحقق من أذونات مساحة العمل وتوفر المنفذ ثم حاول مرة أخرى.',
   )
   assert.equal(
     locales.ar.startTimeout,
-    'الخدمة المحلية ليست جاهزة بعد. حدّث بعد لحظة للتحقق من حالتها.',
+    'الخدمة الخلفية ليست جاهزة بعد. حدّث بعد لحظة للتحقق من حالتها.',
+  )
+  assert.equal(locales.ar.desktop, 'تطبيق سطح المكتب')
+  assert.equal(locales.ar.local, 'الخدمة الخلفية')
+  assert.equal(locales.ar.remote, 'خدمة بعيدة')
+  assert.equal(locales.ar.power, 'الخدمة الخلفية')
+  assert.equal(locales.ar.powerOn, 'تشغيل الخدمة الخلفية والاتصال بها')
+  assert.equal(locales.ar.powerOff, 'إيقاف الخدمة الخلفية أو إعادة تشغيلها؟')
+  assert.equal(locales.ar.turnOff, 'إيقاف الخدمة الخلفية')
+  assert.equal(locales.ar.desktopDownload, 'جارٍ تنزيل تطبيق سطح المكتب…')
+  assert.equal(locales.ar.desktopInstalling, 'جارٍ تثبيت تطبيق سطح المكتب…')
+  assert.equal(locales.ar.desktopPermission, 'تحقق من حق الكتابة في مجلد تثبيت سطح المكتب.')
+  assert.equal(locales.ar.desktopCancelled, 'لم يخرج تطبيق سطح المكتب. أُلغيت العملية.')
+  assert.equal(
+    locales.ar.desktopManualStop,
+    'لم يخرج تطبيق سطح المكتب. اخرج من قائمة تطبيق سطح المكتب، ثم حدّث DSH.',
+  )
+  assert.equal(locales.ar.desktopPowerOff, 'إغلاق تطبيق سطح المكتب أو إعادة تشغيله؟')
+  assert.equal(
+    locales.ar.desktopPowerHint,
+    'إغلاق النافذة يخفي تطبيق سطح المكتب فقط. تبديل الخدمات أو قطع الاتصال يبقيه يعمل. استخدم المفتاح للخروج أو إعادة التشغيل.',
+  )
+  assert.equal(
+    locales.ar.desktopWarning,
+    'احفظ عملك وانتظر انتهاء المهام. الخروج يوقف تطبيق سطح المكتب وخدمته. إعادة التشغيل تخرج أولًا وتعيد الاتصال إذا كان متصلًا من قبل. تبقى المشاريع المحفوظة.',
+  )
+  assert.equal(locales.ar.restart, 'إعادة التشغيل')
+  assert.equal(locales.ar.stopDesktop, 'خروج')
+  assert.equal(locales.ar.uninstallDesktop, 'إلغاء تثبيت تطبيق سطح المكتب')
+  assert.equal(
+    locales.ar.desktopRemoval,
+    'يزيل هذا تطبيق سطح المكتب حتى لو ثبّتّه بنفسك. ستبقى المشاريع والوسائط والإعدادات.',
+  )
+  assert.equal(
+    locales.ar.upgradeRunning,
+    'ستؤدي الترقية إلى إعادة تشغيل الخدمة الخلفية وقد تقاطع المهام. ستُحفظ المشاريع والإعدادات.',
+  )
+  assert.equal(locales.ar.upgradeStopped, 'ستظل الخدمة الخلفية متوقفة بعد الترقية.')
+  assert.equal(locales.ar.upgraded, 'تمت ترقية الخدمة الخلفية إلى')
+  assert.equal(locales.ar.recoveryFailed, 'تعذّر التحقق من إعادة التشغيل. تحقق من الخدمة الخلفية مرة أخرى.')
+  assert.equal(locales.ar.startFailed, 'تعذّر تشغيل الخدمة الخلفية. تحقق من بيئة التشغيل.')
+  assert.equal(
+    locales.ar.interrupted,
+    'انقطعت العملية الأخيرة. تحقق من حالة التثبيت والخدمة قبل المتابعة.',
+  )
+  assert.equal(locales.ar.acknowledge, 'فهمت')
+  assert.equal(locales.ar.workspaceBusy, 'أوقف الخدمة التي تستخدم مساحة العمل هذه قبل بدء خدمة أخرى.')
+  assert.equal(
+    locales.ar.localInUse,
+    'تستخدم الخدمة الخلفية مساحة العمل هذه. أوقفها قبل بدء تطبيق سطح المكتب.',
+  )
+  assert.equal(
+    locales.ar.desktopInUse,
+    'يستخدم تطبيق سطح المكتب مساحة العمل هذه. اخرج من تطبيق سطح المكتب قبل بدء الخدمة الخلفية.',
+  )
+  assert.equal(locales.ar.connectLocal, 'الاتصال بالخدمة الخلفية')
+  assert.equal(locales.ar.connectDesktop, 'الاتصال بتطبيق سطح المكتب')
+  assert.equal(locales.ar.externalService, 'بدأت هذه الخدمة خارج DSH. يمكنك الاتصال بها دون إدارتها.')
+  assert.equal(locales.ar.adoptDesktop, 'إدارة تطبيق سطح المكتب')
+  assert.equal(
+    locales.ar.adoptNotice,
+    'هل تسمح لـDSH بإغلاق مثيل تطبيق سطح المكتب هذا وإعادة تشغيله وتحديثه؟',
+  )
+  assert.equal(locales.ar.allow, 'سماح')
+  assert.equal(locales.ar.upgradeDesktopStopped, 'سيبقى تطبيق سطح المكتب متوقفًا بعد التحديث.')
+  assert.equal(
+    locales.ar.upgradeDesktopRunning,
+    'سيعيد التحديث تشغيل تطبيق سطح المكتب. احفظ عملك وانتظر انتهاء المهام أولًا.',
   )
   assert.match(source, /\.odc \.odc-power\{direction:ltr;/)
   const metadata = JSON.parse(

@@ -68,6 +68,11 @@ export const localModels = {
     "تفريغ الصوت أو الفيديو إلى نص. يحفظ MOSS-Transcribe-Diarize أيضًا الطوابع الزمنية وتسميات المتحدثين.",
   "localModels.transcribing": "جارٍ تفريغ الكلام",
   "localModels.title": "النماذج المحلية",
+  "localModels.disk.plan": "{volume} · الأوزان المتبقية {weights}، احتياطي البيئة {runtime}، الإجمالي المطلوب {required}، المتاح {free}.",
+  "localModels.disk.short": "ينقص {amount}. حرّر مساحة وتحقق مرة أخرى.",
+  "localModels.disk.checking": "جارٍ التحقق من الأوزان المخزنة ومساحة القرص…",
+  "localModels.disk.failed": "تعذّر التحقق من مساحة القرص. تحقق من الوصول إلى المجلد وحاول مرة أخرى.",
+  "localModels.disk.recheck": "إعادة التحقق من المساحة",
   "localModels.loading": "جارٍ تحميل النماذج المحلية…",
   "localModels.unsupported":
     "يتطلب التشغيل المحلي macOS 15 أو أحدث على جهاز Mac بشريحة Apple Silicon ومضيف تطبيق Python 3.12. تبقى خدمات API متاحة.",

@@ -440,6 +440,33 @@ try {
   await switchLocaleViaSettings(page, "ar-EG");
   await assertLocaleSurvivesReload(page, "ar-EG");
 
+  const folderLocation = (current) => ({
+    source: "default", nextSource: "default", current, next: current,
+    custom: false, restartRequired: false, change: null,
+  });
+  await page.route("**/settings/folders", (route) =>
+    route.fulfill({
+      json: {
+        OPENDIRECTOR_ROOT: folderLocation("/fixture/projects"),
+        HF_HOME: folderLocation("/fixture/models"),
+        COMFY_RUNTIME_ROOT: folderLocation("/fixture/comfy"),
+      },
+    }));
+  await page
+    .getByRole("button", { name: settingsLabels["ar-EG"].settings, exact: true })
+    .click();
+  const folderDialog = page.locator("#settings-dialog");
+  await folderDialog
+    .getByRole("button", { name: settingsLabels["ar-EG"].general, exact: true })
+    .click();
+  await folderDialog.getByRole("group", { name: "مجلد بيانات المشاريع" }).waitFor();
+  await folderDialog.getByRole("group", { name: "مجلد النماذج المحلية" }).waitFor();
+  await folderDialog.getByRole("group", { name: "بيئة تشغيل ComfyUI" }).waitFor();
+  await folderDialog.getByText("الافتراضي", { exact: true }).first().waitFor();
+  await folderDialog.locator(".cw-settings-close").click();
+  await folderDialog.waitFor({ state: "hidden" });
+  await page.unroute("**/settings/folders");
+
   const welcomeSession = crypto.randomUUID();
   const welcomeCall = async (path, body) => {
     const response = await fetch(`${api}${path}`, {
@@ -481,10 +508,16 @@ try {
       id: "codex", label: "Codex", group: "harness", modelSource: "settings",
       modelOverride: true, available: true, status: "ready",
     };
+    const dshMissing = {
+      ...codex, id: "deepseek", label: "DeepSeek Harness",
+      available: false, status: "not_installed",
+    };
     await welcomePage.route(/\/assistant\/runtimes\?probe=false$/, (route) =>
-      route.fulfill({ json: [codex] }));
+      route.fulfill({ json: [codex, dshMissing] }));
     await welcomePage.route(/\/assistant\/runtimes\/codex\/status$/, (route) =>
       route.fulfill({ json: codex }));
+    await welcomePage.route("**/assistant/runtimes/deepseek/status", (route) =>
+      route.fulfill({ json: dshMissing }));
     await welcomePage.route("**/assistant/runtimes/default/status", (route) =>
       route.fulfill({ json: { ...codex, id: "default", label: "Default", group: "default", modelSource: "settings", modelOverride: false } }));
     await welcomePage.route(/\/api\/model-configs(\?.*)?$/, async (route) => {
@@ -514,6 +547,10 @@ try {
     await welcome.getByRole("heading", { name: "وصّل نموذج لغة" }).waitFor();
     await welcome.getByRole("button", { name: "استخدم بيئة مساعد موجودة", exact: true }).click();
     await welcome.getByRole("heading", { name: "اختر بيئة مساعد موجودة" }).waitFor();
+    await welcome.getByText("لم يُعثر على أمر dsh", { exact: true }).waitFor();
+    await welcome.getByText(/يتصل OpenDirector عبر أمر dsh/).waitFor();
+    await welcome.getByText("مثبّت بالفعل لكنه ما زال مفقودًا؟", { exact: true }).waitFor();
+    await welcome.getByRole("button", { name: "تحقق مرة أخرى", exact: true }).waitFor();
     await welcome.getByRole("button", { name: /^Codex/ }).click();
     await welcome.getByText("اختر نموذج اللغة لاستخدامه مع ⁨Codex⁩.").waitFor();
     const modelSearch = welcome.getByRole("searchbox", { name: "ابحث في نماذج اللغة" });
@@ -540,10 +577,25 @@ try {
     await welcome.getByRole("heading", { name: "اختر بيئة مساعد موجودة" }).waitFor();
     await welcome.getByRole("button", { name: "متابعة", exact: true }).click();
     await welcome.getByRole("heading", { name: "اختر طريقة الإنشاء" }).waitFor();
+    await welcome.getByRole("button", { name: "أنشئ على اللوحة" }).click();
+    await welcome.getByText("اختر توليد صورة أو صنع فيديو لإعداد نموذج. يمكنك اختيار عدة مهام للبدء معًا.").waitFor();
+    const imageTask = welcome.getByRole("checkbox", { name: "توليد صورة" });
+    await imageTask.check();
+    await welcome.getByText(/تستخدم المحادثة/).waitFor();
+    const imageSetup = welcome.getByRole("region", { name: /إعداد.*نموذج نص إلى صورة/ });
+    await imageSetup.getByText(/حساب مزوّد الصور/).waitFor();
+    await imageSetup.getByRole("button", { name: "إعداد نموذج صور محلي", exact: true }).click();
+    const localImages = welcomePage.getByRole("dialog", { name: "نماذج الصور المحلية", exact: true });
+    await localImages.getByText(/لا يتضمن تثبيت سطح المكتب/).waitFor();
+    await localImages.getByRole("button", { name: "عودة إلى إعداد الصور", exact: true }).click();
+    await localImages.waitFor({ state: "hidden" });
+    assert.ok(await imageTask.isChecked(), "image task stays selected after local setup");
+    const speechTask = welcome.getByRole("checkbox", { name: "إنشاء تعليق صوتي" });
+    await speechTask.check();
+    const speechSetup = welcome.getByRole("region", { name: /إعداد.*نموذج نص إلى كلام/ });
+    await speechSetup.getByText(/حساب مزوّد الكلام/).waitFor();
     await welcomeContext.close();
 
-    // CLI-discovery path: a ready "cli" harness connects directly to creation
-    // mode; no model-choice step is shown (distinct from the settings path above).
     const cliProjectId = crypto.randomUUID();
     const cliProject = await welcomeCall(
       `/api/creation/projects/${cliProjectId}/commands`,
