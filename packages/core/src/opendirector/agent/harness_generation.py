@@ -211,6 +211,11 @@ async def _codex_turn(parts, model, *, kind, instructions, before_dispatch, thin
                         else:
                             error = None
                         if code := native.codex_failure_code(error):
+                            if code == 'harness_authentication':
+                                started_turns = {turn_id for turn_id, earlier in early_events
+                                                 if earlier.get('method') == 'turn/started'}
+                                if started_turns == {initial_id}:
+                                    raise _generation_error(code, terminal=True)
                             rejections[initial_id] = code
                         item = notice.get('item')
                         if (kind in {'turn/started', 'turn/completed', 'error'} or

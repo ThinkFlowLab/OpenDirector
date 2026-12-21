@@ -84,12 +84,14 @@ if scenario in ('failed-turn-no-ack', 'bad-request-no-ack'):
         'id': 'fixture-turn', 'status': 'failed', 'error': {'codexErrorInfo': reason}}})
     sys.exit()
 if scenario.endswith(('-before-ack', '-no-ack')):
+    if scenario == 'auth-started-no-ack':
+        send(method='turn/started', params={'threadId': 'fixture-thread', 'turn': {'id': 'fixture-turn'}})
     send(method='error', params={
         'threadId': 'other' if scenario == 'other-thread-no-ack' else 'fixture-thread',
         'turnId': {'other-turn-before-ack': 'other', 'blank-turn-no-ack': ''}.get(scenario, 'fixture-turn'),
         'error': {'codexErrorInfo': 'usageLimitExceeded' if scenario.startswith('quota-') else 'unauthorized'},
         'willRetry': scenario == 'retry-no-ack'})
-    if scenario == 'timeout-no-ack':
+    if scenario in ('timeout-no-ack', 'auth-started-no-ack'):
         time.sleep(30)
     if scenario.endswith('-no-ack'):
         sys.exit()
@@ -211,6 +213,7 @@ def test_codex_text_with_reference_uses_the_session_turn(tmp_path, monkeypatch, 
     ('failed-turn-no-ack', 'harness_authentication'),
     ('bad-request-no-ack', 'harness_generation_failed'),
     ('timeout-no-ack', 'harness_authentication'),
+    ('auth-started-no-ack', 'harness_authentication'),
     ('retry-no-ack', 'harness_connection_lost'),
     ('blank-turn-no-ack', 'harness_connection_lost'),
     ('other-thread-no-ack', 'harness_connection_lost'),
@@ -289,7 +292,10 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
     config = {**CONFIG, 'harnessModelExplicit': result_source == 'model-replaced'}
     if failure:
         with pytest.raises(GenerationError) as issue:
-            asyncio.run(harness.generate(config, parts))
+            operation = harness.generate(config, parts)
+            if result_source == 'auth-started-no-ack':
+                operation = asyncio.wait_for(operation, timeout=4)
+            asyncio.run(operation)
         assert issue.value.details.providerCode == failure
         assert 'private account' not in str(issue.value)
         if failure in ('harness_connection_lost', 'harness_timeout'):
