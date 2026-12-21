@@ -89,16 +89,6 @@ class ImageAttachment:
     def wire_part(self) -> dict[str, Any]:
         return {'type': 'image_url', 'image_url': {'url': self.data_uri()}}
 
-    def claude_part(self) -> dict[str, Any]:
-        return {
-            'type': 'image',
-            'source': {
-                'type': 'base64',
-                'media_type': self.mime_type,
-                'data': self.base64(),
-            },
-        }
-
     def as_dict(self) -> dict[str, Any]:
         return {
             'assetId': self.asset_id,

@@ -40,8 +40,8 @@ pytestmark = pytest.mark.cpu
         ('default', ('text',), False, IMAGE_INPUT_MODEL_UNSUPPORTED, False),
         ('opencode', ('text', 'image'), True, IMAGE_INPUT_TRANSPORT_UNSUPPORTED, False),
         ('opencode', ('text',), True, IMAGE_INPUT_TRANSPORT_UNSUPPORTED, False),
-        ('codex', ('text', 'image'), True, IMAGE_INPUT_READY, True),
-        ('claude', ('text', 'image'), True, IMAGE_INPUT_READY, True),
+        ('codex', ('text', 'image'), True, IMAGE_INPUT_TRANSPORT_UNSUPPORTED, False),
+        ('claude', ('text', 'image'), True, IMAGE_INPUT_TRANSPORT_UNSUPPORTED, False),
         ('pi', ('text', 'image'), True, IMAGE_INPUT_TRANSPORT_UNSUPPORTED, False),
         ('unverified-runtime', ('text', 'image'), True, IMAGE_INPUT_RUNTIME_UNKNOWN, False),
         ('', ('text', 'image'), True, IMAGE_INPUT_RUNTIME_UNKNOWN, False),
@@ -52,7 +52,7 @@ def test_structured_image_capability_matrix(runtime, modalities, policy, reason,
     assert capability.supported is supported
     assert capability.reason == reason
     assert capability.model_supports_image is ('image' in modalities)
-    assert capability.runtime_supports_image is (runtime in {'default', 'codex', 'claude'})
+    assert capability.runtime_supports_image is (runtime == 'default')
     assert capability.capability_version == STRUCTURED_IMAGE_CAPABILITY_VERSION
     payload = capability.as_dict()
     assert payload['reason'] == reason
@@ -64,8 +64,10 @@ def test_structured_image_capability_matrix(runtime, modalities, policy, reason,
 def test_runtime_catalog_declares_versioned_transport_and_unknown_is_unsupported():
     assert RUNTIMES['default'].supportsStructuredImage is True
     assert RUNTIMES['default'].structuredImageTransport == 'model-gateway'
-    assert RUNTIMES['codex'].structuredImageTransport == 'codex-cli'
-    assert RUNTIMES['claude'].structuredImageTransport == 'claude-cli'
+    assert RUNTIMES['codex'].supportsStructuredImage is False
+    assert RUNTIMES['codex'].structuredImageTransport is None
+    assert RUNTIMES['claude'].supportsStructuredImage is False
+    assert RUNTIMES['claude'].structuredImageTransport is None
     assert RUNTIMES['opencode'].supportsStructuredImage is False
     assert RUNTIMES['opencode'].structuredImageTransport is None
     assert RUNTIMES['opencode'].structuredImageTransportVersion == 'none'
@@ -73,7 +75,8 @@ def test_runtime_catalog_declares_versioned_transport_and_unknown_is_unsupported
     assert catalog['default']['supportsStructuredImage'] is True
     assert catalog['default']['structuredImageTransportVersion'] == 'inline-chat-v1'
     assert catalog['pi']['supportsStructuredImage'] is False
-    assert runtime_supports_structured_image('codex') is True
+    assert runtime_supports_structured_image('codex') is False
+    assert runtime_supports_structured_image('claude') is False
     assert runtime_supports_structured_image('unverified-runtime') is False
     assert IMAGE_PROMPT_HARNESSES == frozenset({'codex', 'claude'})
 

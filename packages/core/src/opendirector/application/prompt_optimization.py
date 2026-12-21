@@ -18,8 +18,8 @@ from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.application.creation.creation_canvas import resolve_reference
 from opendirector.domain.agent_runtime import (
     AssistantModel,
+    IMAGE_PROMPT_HARNESSES,
     negotiate_structured_image,
-    runtime_supports_structured_image,
 )
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.input_rules import H3_IMAGE_PROFILES
@@ -291,7 +291,7 @@ class PromptOptimization:
 
     async def rewrite(self, project_id, item_id, draft, inline, model_id=None, assistant_model=None):
         native = assistant_model and assistant_model.runtime != 'default'
-        native_video = bool(native and runtime_supports_structured_image(assistant_model.runtime))
+        native_video = bool(native and assistant_model.runtime in IMAGE_PROMPT_HARNESSES)
         if native:
             if self.cli_rewrite is None:
                 raise ProjectError('右侧 Agent 的 CLI 暂不支持独立的提示词优化，请在右侧切换 Agent 或模型。',

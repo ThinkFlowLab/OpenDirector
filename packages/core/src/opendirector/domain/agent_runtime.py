@@ -14,10 +14,8 @@ ASK_SUPPORTED_RUNTIMES = frozenset({'default', 'opencode', 'claude', 'codex', 'd
 STRUCTURED_IMAGE_CAPABILITY_VERSION = 'structured-image:v1'
 STRUCTURED_IMAGE_TRANSPORTS: dict[str, tuple[str, str]] = {
     'default': ('model-gateway', 'inline-chat-v1'),
-    'codex': ('codex-cli', 'codex-image-flag-v1'),
-    'claude': ('claude-cli', 'claude-base64-image-v1'),
 }
-IMAGE_PROMPT_HARNESSES = frozenset(runtime for runtime in STRUCTURED_IMAGE_TRANSPORTS if runtime != 'default')
+IMAGE_PROMPT_HARNESSES = frozenset({'codex', 'claude'})
 
 IMAGE_INPUT_READY = 'image_input_ready'
 IMAGE_INPUT_POLICY_OFF = 'image_input_policy_off'

@@ -84,14 +84,12 @@ memory/
 | 运行时 | 传输 | 传输版本 |
 | --- | --- | --- |
 | `default` | `model-gateway` | `inline-chat-v1` |
-| `codex` | `codex-cli` | `codex-image-flag-v1` |
-| `claude` | `claude-cli` | `claude-base64-image-v1` |
 | 其他已声明运行时 | 不支持（`none`/`none`） | — |
 | 未声明/未知运行时 | 不支持（`none`/`none`） | — |
 
 原因码优先级固定为：`image_input_runtime_unknown` → `image_input_transport_unsupported` → `image_input_model_unsupported` → `image_input_policy_off` → `image_input_ready`；仅 `image_input_ready` 时 `supported=true`。五个原因码在 `domain/agent_runtime.py`、`apps/api/src/opendirector_api/localization.py` 与 Web `zh-CN`/`en-US` 文案表中都有对应文案，并通过 `node scripts/check-i18n.mjs` 检查。
 
-附件策略开关为环境变量 `OPENDIRECTOR_IMAGE_ATTACHMENTS`，默认 `off`（不开启附件）；`1`/`true`/`yes`/`on`/`enabled`（忽略大小写与首尾空白）视为开启，其他取值按关闭处理。开关只决定附件能力是否可用，不改变模型自身经原生工具读取图片的模态声明；`declared_model_input_modalities` 仅在传输层不支持结构化图片时从默认运行时配置中移除 `image`。`IMAGE_PROMPT_HARNESSES` 由传输声明派生（当前为 `codex`/`claude`），提示词优化按协商结果过滤视觉模型，原生默认运行时的 `input_modalities` 使用同一声明助手。
+附件策略开关为环境变量 `OPENDIRECTOR_IMAGE_ATTACHMENTS`，默认 `off`（不开启附件）；`1`/`true`/`yes`/`on`/`enabled`（忽略大小写与首尾空白）视为开启，其他取值按关闭处理。开关只决定附件能力是否可用，不改变模型自身经原生工具读取图片的模态声明；`declared_model_input_modalities` 仅在传输层不支持结构化图片时从默认运行时配置中移除 `image`。结构化图片附件当前只声明 `default` 模型网关传输；`codex`/`claude` 等 CLI 运行时没有可核验的传输声明，按 `image_input_transport_unsupported` 拒绝。`IMAGE_PROMPT_HARNESSES` 仍只表示既有提示词优化支持 `codex`/`claude`，与结构化附件传输无关。
 
 能力结果进入 `RunContext.image_capability`、域 `config_fingerprint`、会话 `turn_config_fingerprint` 与 timing；已有 `configMismatch` 只读可见、下一次完整回合降级语义保持不变，管理 GET 不写入任何能力或记忆状态。
 
@@ -99,11 +97,11 @@ memory/
 
 - 仅对本轮 `turnReferences` 中的栅格图片按需附带：默认关闭（`OPENDIRECTOR_IMAGE_ATTACHMENTS` 显式开启），最多 2 张，长边缩至 ≤512 px，输出 JPEG 单张 ≤50 KB；音频、视频、SVG/HEIC 等非栅格/非图片永不内联；历史轮次引用与已提升记忆图片不附带。选择结果只包含当前回合的 `ImageAttachment` 一次性字节，按需读取素材文件；策略关闭或能力未就绪时不读取图片字节，直接记录原因并回退到媒体 Card 与既有工具路径，不宣称模型看见图片。
 - 有效能力按轮协商；仅 `image_input_ready` 时附带。省略原因码固定：`image_input_policy_off`、`image_input_runtime_unknown`、`image_input_transport_unsupported`、`image_input_model_unsupported`、`image_attachment_missing_asset`、`image_attachment_not_image`、`image_attachment_non_raster`、`image_attachment_stale_reference`、`image_attachment_limit`、`image_attachment_decode_failed`、`image_attachment_encode_failed`、`image_attachment_budget`。
-- 附件字节只存在于 `RunContext.image_attachments` 与当轮模型请求：`default` 运行时由 `ModelGateway` 将 `image_url` content part 追加到最后一条 user 消息（压缩请求不附带），`codex` 写入回合临时目录并通过 `--image` 传入，`claude` 追加 `--input-format stream-json` 并以 user stream-json 内容块发送 base64 图片；请求 trace 通过 `trace_safe_payload` 将 data URI 归约为 MIME/字节数/sha256 摘要，不落 base64。附件线上字节计入 `fit_context` reserve；超预算时按确定性顺序移除最后选中的附件并记为 `image_attachment_budget` 后重试，仍不足才按文本基线报错。默认关闭时上下文与请求与纯文本基线逐字节一致。
+- 附件字节只存在于 `RunContext.image_attachments` 与当轮模型请求：`default` 运行时由 `ModelGateway` 将 `image_url` content part 追加到最后一条 user 消息（压缩请求不附带）；请求 trace 通过 `trace_safe_payload` 将 data URI 归约为 MIME/字节数/sha256 摘要，不落 base64。附件线上字节计入 `fit_context` reserve；超预算时按确定性顺序移除最后选中的附件并记为 `image_attachment_budget` 后重试，仍不足才按文本基线报错。默认关闭时上下文与请求与纯文本基线逐字节一致。
 - `agent-runs/timing/<turn>.json` 在 `summary`/`calls` 之外新增顶层 `memory` 与 `attachment` 审计 section：`memory` 记录模式、信封 version/bytes/sections/dropped/injected、Card 标识/状态/角色、观察 accept/reject 原因码与 AssetRef/指纹、能力/模型/运行时/configFingerprint、快照来源与 fallback、预算合计；`attachment` 记录策略开关、原因码、能力、候选/选中/省略的 assetId/指纹/MIME/尺寸/字节数、总字节、reserveBytes 与 fallbackReason。仅记录元数据，不记录用户正文、观察原文、图片字节/base64、签名 URL 或密钥；observation 审计由 `ToolGateway` 在回合内收集，接受时保留既有事件写入，拒绝时不创建 `memory/`。
 - 审计写入有界：顶层 section 序列化超过 `16 KiB` 时按列表长度裁剪并标记 `truncated`，字符串截断至 512 字符、列表至多 64 项、禁用未声明 section；`timing.read` 为纯只读（缺失/损坏返回 `None`，不创建目录、不取记忆锁）。`memory=off` 且附件策略关闭时 `build_turn_audit` 返回空，不改变既有 timing 文件形状；`#713` 原始 trace 体积治理与 `#506` 导出脱敏语义不变。
 - Trace UI 尚未展示这些新审计字段/原因码，因此没有新增 UI 文案；若后续展示，reason code 的 zh-CN/en-US 文案需通过 `node scripts/check-i18n.mjs`。
-- 测试：`tests/python/agent/test_image_attachments.py` 覆盖 3 张引用确定性选 2 张、大图降采样到 ≤512 px/≤50 KB、无效/非栅格/陈旧/缺失原因、策略关闭与能力拒绝不读字节、OpenAI/Claude 内容块与不修改原消息；`test_assistant_conversations.py` 覆盖回合级附件选择/省略、审计字段、会话/记忆/事件/timing 无 base64 泄漏、能力拒绝回退 Card/tools、策略关闭无审计且保持基线形状、预算超限确定性省略；`test_agent_timing.py` 覆盖审计 section 独立于 summary details、只读 read 与缺失/损坏处理、超大审计有界裁剪；`test_agent_artifacts.py` 覆盖 observation accept/reject 审计原因码与元数据；`test_native_runtime.py` 覆盖 codex `--image` 与 claude stream-json 交付；`tests/python/providers/test_model_gateway.py` 覆盖默认运行时请求附加图片、压缩请求不附带与 trace 不含 base64。
+- 测试：`tests/python/agent/test_image_attachments.py` 覆盖 3 张引用确定性选 2 张、大图降采样到 ≤512 px/≤50 KB、无效/非栅格/陈旧/缺失原因、策略关闭与能力拒绝不读字节、OpenAI 内容块与不修改原消息；`test_assistant_conversations.py` 覆盖回合级附件选择/省略、审计字段、会话/记忆/事件/timing 无 base64 泄漏、能力拒绝回退 Card/tools、策略关闭无审计且保持基线形状、预算超限确定性省略；`test_agent_timing.py` 覆盖审计 section 独立于 summary details、只读 read 与缺失/损坏处理、超大审计有界裁剪；`test_agent_artifacts.py` 覆盖 observation accept/reject 审计原因码与元数据；`tests/python/providers/test_model_gateway.py` 覆盖默认运行时请求附加图片、压缩请求不附带与 trace 不含 base64。
 
 ## 信封渲染与注入
 
