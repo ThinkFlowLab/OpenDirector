@@ -32,6 +32,7 @@ export const models = {
   "models.harness.noImage": "No image was returned. Check that the Harness image tool is available.",
   "models.harness.reselectModel": "The selected Harness model is unavailable. Choose a model in the assistant and try again.",
   "models.harness.dispatchReverify": "The Harness verification for this job expired. Verify the capability in Settings, then submit a new generation.",
+  "models.harness.catalogTimeout": "The Harness model list timed out. No generation request was sent. Try again shortly.",
   "models.harness.codexText": "Codex · Text",
   "models.harness.codexImage": "Codex · Image generation",
   "models.harness.claudeText": "Claude Code · Text",

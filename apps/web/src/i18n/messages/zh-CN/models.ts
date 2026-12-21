@@ -32,6 +32,7 @@ export const models = {
   "models.harness.noImage": "未收到图片，请检查 Harness 的生图工具是否可用。",
   "models.harness.reselectModel": "所选 Harness 模型不可用，请在助手中重新选择模型。",
   "models.harness.dispatchReverify": "当前任务的 Harness 验证已失效。请在设置中重新验证，再发起生成。",
+  "models.harness.catalogTimeout": "读取 Harness 模型列表超时。未提交生成请求，请稍后重试。",
   "models.harness.codexText": "Codex · 文本",
   "models.harness.codexImage": "Codex · 生图",
   "models.harness.claudeText": "Claude Code · 文本",

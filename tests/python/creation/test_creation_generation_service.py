@@ -837,7 +837,7 @@ async def test_assistant_cannot_submit_a_node_outside_its_harness_catalog(projec
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('change', ['none', 'account', 'switch_back', 'model', 'inputs', 'disabled', 'reverifying', 'reenabled',
-                                    'login_expired', 'catalog_timeout', 'catalog_unavailable'])
+                                    'login_expired', 'catalog_timeout', 'catalog_unavailable', 'catalog_admission_timeout'])
 async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(project, monkeypatch, change):
     from opendirector.agent import harness_generation
     from opendirector.application.creation import generation_runtime
@@ -846,7 +846,7 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
     configs, submit = verified_harness_request(project)
     observed = {'harnessModelId': 'same-cli-model', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
     sent = []
-    probe_timeouts = 0
+    probe_timeouts = 2 if change == 'catalog_admission_timeout' else 0
     slot = generation_runtime.provider_slot
     original_environment = harness_generation.generation_environment
 
@@ -910,6 +910,16 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
     runner = CreationGeneration(store, configs)
     try:
         receipt = await runner.execute(submit, session=session)
+        if change == 'catalog_admission_timeout':
+            from opendirector_api.localization import localized_error_for_language, localized_pipeline_issue
+
+            assert receipt.status == 'rejected' and not receipt.jobIds and not sent
+            issue, = receipt.issues
+            assert issue.code == 'harness_catalog_timeout'
+            for locale, expected in [('en-US', 'No generation request was sent'), ('zh-CN', '未提交生成请求')]:
+                assert expected in localized_error_for_language(locale, chinese=issue.message, status=422, code=issue.code)
+                assert expected in localized_pipeline_issue(locale, issue.model_dump())['message']
+            return
         assert receipt.status == 'accepted', receipt
         job = await runner.wait_for_job(pid, receipt.jobIds[0])
         if change in {'none', 'model', 'inputs', 'catalog_timeout'}:
@@ -918,7 +928,7 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
             assert job.harnessExecutionModelId is None
         else:
             assert not sent and job.status == 'failed' and job.asset is None
-            expected_error = 'harness_request_failed' if change == 'catalog_unavailable' else 'harness_settings_changed'
+            expected_error = 'harness_catalog_timeout' if change == 'catalog_unavailable' else 'harness_settings_changed'
             assert job.errorDetails.providerCode == expected_error
     finally:
         await runner.close()

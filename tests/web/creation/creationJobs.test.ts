@@ -9,6 +9,7 @@ import { creationClient } from "../../../apps/web/src/backend/creationClient.ts"
 import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
 import projectFixture from "../../fixtures/creation-project.json" with { type: "json" };
 import { recoverGeneration } from "../../../apps/web/src/backend/generation.ts";
+import { getActiveLocale, setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
 import {
   generationTaskActions,
   parseGenerationJob,
@@ -77,6 +78,29 @@ import {
       };
       const [row] = creationJobs({ ...snapshot, jobs: [job] });
       assert.match(row!.failure!, expected);
+    }
+  });
+
+  test("catalogue timeouts say the generation was not sent in both locales", () => {
+    const { snapshot, active } = fixture();
+    const job = {
+      ...active, status: "failed" as const,
+      errorDetails: {
+        category: "temporary" as const, stage: "submit" as const, providerCode: "harness_catalog_timeout",
+        message: "读取 Harness 模型列表超时。未提交生成请求，请稍后重试。", suggestion: "可以保留当前能力验证。",
+      },
+    };
+    const previous = getActiveLocale();
+    try {
+      for (const [locale, expected] of [["en-US", /No generation request was sent\. Try again shortly/],
+        ["zh-CN", /未提交生成请求，请稍后重试/]] as const) {
+        setActiveLocale(locale);
+        const [row] = creationJobs({ ...snapshot, jobs: [job] });
+        assert.match(row!.message!, expected);
+        assert.match(row!.failure!, expected);
+      }
+    } finally {
+      setActiveLocale(previous);
     }
   });
 

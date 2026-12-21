@@ -8,6 +8,7 @@ import asyncio
 from pathlib import Path
 
 from opendirector.application.creation.creation_commands import register_creation_commands
+from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.app_settings import AppSettings
 from opendirector.infrastructure.creation_files import file_identity as read_file_identity
 from opendirector.infrastructure.directories import directory as ensure_directory, sync_directory
@@ -76,7 +77,13 @@ class InfrastructureGateway:
     def harness_generation_environment(self, configs, runtime: str, *, model_id=None):
         from opendirector.agent.harness_generation import checked_generation_environment
 
-        return asyncio.run(checked_generation_environment(configs, runtime, model_id=model_id))
+        try:
+            return asyncio.run(checked_generation_environment(configs, runtime, model_id=model_id))
+        except ProjectError as error:
+            if runtime != 'codex' or not isinstance(error.__cause__, TimeoutError):
+                raise
+            raise ProjectError('读取 Harness 模型列表超时。未提交生成请求，请稍后重试。', 503,
+                               code='harness_catalog_timeout') from error
 
     async def generate_with_harness(self, config, prompt, *, thinking: str, max_tokens: int, before_dispatch, on_model=None):
         from opendirector.agent.harness_generation import generate

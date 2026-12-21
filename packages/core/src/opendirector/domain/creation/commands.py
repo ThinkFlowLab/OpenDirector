@@ -708,6 +708,7 @@ IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'canvas_position_space_r
                     'opendev_magi_model', 'opendev_magi_key', 'opendev_magi_prompt', 'opendev_magi_url',
                     'opendev_magi_reference_count', 'opendev_magi_local_reference', 'opendev_magi_reference_model',
                     'harness_image_selection_changed', 'harness_settings_changed', 'harness_not_ready', 'harness_model_unavailable', 'harness_settings',
+                    'harness_catalog_timeout',
                     'capability_unavailable', 'capability_paused', 'capability_connection_changed',
                     'capability_unsupported', 'preview_expired', 'storage_unavailable', 'submission_unknown',
                     'generation_submission_unknown', 'provider_error',

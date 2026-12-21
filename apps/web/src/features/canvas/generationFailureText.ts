@@ -161,6 +161,8 @@ export function generationFailureMessage(
     return t("models.harness.reselectModel");
   if (failure.providerCode === "harness_settings_changed")
     return t("models.harness.dispatchReverify");
+  if (failure.providerCode === "harness_catalog_timeout")
+    return t("models.harness.catalogTimeout");
   const exact = BY_MESSAGE[failure.message];
   if (exact) return t(exact);
   if (failure.stage === "download")
