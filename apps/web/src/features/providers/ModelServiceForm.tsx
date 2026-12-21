@@ -296,11 +296,13 @@ export function ModelServiceForm({
           if (kept.length > 0) return kept;
           return presetModels;
         });
-      } else {
-        const picked = preset?.id === "bailian-beijing"
-          ? randomModelChoice(presetModels)
-          : undefined;
-        setSelectedModels(picked ? [picked] : presetModels);
+      } else if (discoveredFor !== null) {
+        const staleDiscovered = new Set(modelIds);
+        setSelectedModels((current) => {
+          const kept = current.filter((id) =>
+            presetModels.includes(id) || !staleDiscovered.has(id));
+          return kept.length > 0 ? kept : presetModels;
+        });
       }
       setAutoSelectedFor(null);
       setSelectionEdited(false);
