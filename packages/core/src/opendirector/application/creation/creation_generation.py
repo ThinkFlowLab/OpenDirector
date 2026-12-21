@@ -35,6 +35,7 @@ from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers.minimax_speech import is_minimax_speech
 from opendirector.domain.providers import higgsfield, kling_models
+from opendirector.domain.providers.model_connection import accepted_identity, configured_identity
 from opendirector.domain.providers.runninghub_models import runninghub_parameters
 from opendirector.domain.generation import GenerationFailure
 from opendirector.domain.projects import ProjectError
@@ -1277,8 +1278,7 @@ class CreationGeneration(GenerationRuntime):
                     eligible = False
             try:
                 selected = self.configs.resolve(str(current_spec.modelConfigId), current_job.inputSnapshot.model.kind, require_running=True)
-                model = current_job.inputSnapshot.model
-                eligible = eligible and (selected['url'], selected['modelId'], selected['protocol'], selected.get('videoAdapter', 'auto')) == (model.url, model.modelId, model.protocol, model.videoAdapter)
+                eligible = eligible and configured_identity(selected) == accepted_identity(current_job)
             except ProjectError:
                 eligible = False
             item = next((i for i in current.canvasItems if i.id == current_job.originItemId), None)
@@ -1407,7 +1407,7 @@ class CreationGeneration(GenerationRuntime):
         if mode != 'local':
             try:
                 config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
-                valid = (config['url'], config['modelId'], config['protocol'], config.get('videoAdapter', 'auto')) == (task['baseURL'], task['model'], task['protocol'], job.inputSnapshot.model.videoAdapter)
+                valid = configured_identity(config) == accepted_identity(job)
                 if valid and (config['protocol'] == 'runninghub' or
                               (config['protocol'] == 'kling_video' and job.inputSnapshot.model.modelId == kling_models.PREVIEW
                                and (job.inputSnapshot.sourceDraftJobId or job.execution.resolution == '480P')) or
