@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from pathlib import Path
 import shutil
@@ -840,4 +841,20 @@ async def test_observation_record_tool_validates_asset_and_journals_only(publica
     )
     assert no_context.error and no_context.value['code'] == 'observation_context_missing'
     run.conversation_id = saved_conversation
+    audit = run.observation_audit
+    assert [(item['status'], item['reason']) for item in audit] == [
+        ('rejected', 'observation_disabled'),
+        ('rejected', 'observation_asset_mismatch'),
+        ('rejected', 'observation_asset_mismatch'),
+        ('rejected', invalid.value.get('code') or 'observation_rejected'),
+        ('accepted', 'observation_accepted'),
+        ('rejected', 'observation_config_unavailable'),
+        ('rejected', 'observation_context_missing'),
+    ]
+    accepted = audit[4]
+    assert accepted['observationId'] == value['observationId']
+    assert accepted['fingerprint'] == asset['fingerprint']
+    assert accepted['assetRef']['assetId'] == asset['id']
+    assert 'purpose' not in accepted and 'structured' not in accepted
+    assert 'blue frame' not in json.dumps(audit)
     await gateway.close()

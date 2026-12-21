@@ -2876,12 +2876,24 @@ def check_image_capability_renegotiates_per_turn_and_get_stays_read_only(assista
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', capture_stream)
     store = _memory_store(directory)
 
-    _memory_turn(client, path, cid, 'first preference', modelId=vision_id,
-                 modelSelections={'image': vision_id})
-    assert _memory_wait(lambda: store.read_state() is not None and
-                        store.read_state().configFingerprint == runs[0][1] and
-                        any(item.kind == 'preference' and item.status == 'active'
-                            for item in _memory_records(directory).records.values()))
+    def settled(turn_id, predicate, *, envelope=True):
+        def check():
+            if not predicate() or not store.context_index_path.is_file():
+                return False
+            events = {(event.get('type'), event.get('turnId'))
+                      for event in _memory_events(store)}
+            return ('extract', turn_id) in events and (
+                not envelope or ('shadow_envelope', turn_id) in events)
+        return _memory_wait(check)
+
+    first_turn = str(uuid4())
+    _memory_turn(client, path, cid, 'first preference', turn_id=first_turn,
+                 modelId=vision_id, modelSelections={'image': vision_id})
+    assert settled(first_turn, lambda: store.read_state() is not None and
+                   store.read_state().configFingerprint == runs[0][1] and
+                   any(item.kind == 'preference' and item.status == 'active'
+                       for item in _memory_records(directory).records.values()),
+                   envelope=False)
     vision_capability, vision_fingerprint = runs[0]
     assert vision_capability is not None and vision_capability.supported is True
     assert vision_capability.reason == 'image_input_ready'
@@ -2899,11 +2911,12 @@ def check_image_capability_renegotiates_per_turn_and_get_stays_read_only(assista
     assert first_read.json()['stats']['configFingerprint'] == vision_fingerprint
     assert memory_snapshot() == before_get
 
-    _memory_turn(client, path, cid, 'second plain turn', modelId=text_id)
-    assert _memory_wait(lambda: len(runs) == 2 and store.read_state() is not None and
-                        store.read_state().configFingerprint == runs[1][1] and
-                        all(item.status == 'candidate'
-                            for item in _memory_records(directory).records.values()))
+    second_turn = str(uuid4())
+    _memory_turn(client, path, cid, 'second plain turn', turn_id=second_turn, modelId=text_id)
+    assert settled(second_turn, lambda: len(runs) == 2 and store.read_state() is not None and
+                   store.read_state().configFingerprint == runs[1][1] and
+                   all(item.status == 'candidate'
+                       for item in _memory_records(directory).records.values()))
     text_capability, text_fingerprint = runs[1]
     assert text_capability is not None and text_capability.supported is False
     assert text_capability.reason == 'image_input_model_unsupported'
@@ -2918,9 +2931,11 @@ def check_image_capability_renegotiates_per_turn_and_get_stays_read_only(assista
     assert preference['status'] == 'candidate' and preference['configMismatch'] is True
     assert memory_snapshot() == before_get
 
-    _memory_turn(client, path, cid, 'runtime switch', runtime='opencode', modelId=vision_id)
-    assert _memory_wait(lambda: len(runs) == 3 and store.read_state() is not None and
-                        store.read_state().configFingerprint == runs[2][1])
+    third_turn = str(uuid4())
+    _memory_turn(client, path, cid, 'runtime switch', turn_id=third_turn,
+                 runtime='opencode', modelId=vision_id)
+    assert settled(third_turn, lambda: len(runs) == 3 and store.read_state() is not None and
+                   store.read_state().configFingerprint == runs[2][1])
     runtime_capability, runtime_fingerprint = runs[2]
     assert runtime_capability is not None and runtime_capability.supported is False
     assert runtime_capability.reason == 'image_input_transport_unsupported'
@@ -3377,3 +3392,185 @@ def check_memory_extraction_skips_incomplete_turn_records(assistant, monkeypatch
     assert store.read_versions() == ([], False)
     assert store.read_state().counts.active == 0
     assert store.read_state().counts.candidate == 0
+
+
+def _upload_image_asset(client, base, name, size=(64, 48), color='red'):
+    from io import BytesIO
+    from PIL import Image
+    buffer = BytesIO()
+    Image.new('RGB', size, color).save(buffer, format='PNG')
+    raw = buffer.getvalue()
+    handle = str(uuid4())
+    uploaded = client.put(base + '/uploads/' + handle, content=raw,
+                          headers={'X-Asset-Name': name})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = client.post(base + '/commands', json={'type': 'asset.import',
+        'commandId': str(uuid4()), 'projectId': base.rsplit('/', 1)[-1],
+        'payload': {'uploadHandle': handle, 'name': name, 'expectedKind': 'image'}})
+    assert imported.status_code == 200, imported.text
+    return imported.json()['changed'][0]['id'], raw
+
+
+def test_attachment_turn_audits_metadata_without_persisting_image_bytes(tmp_path, monkeypatch):
+    from base64 import b64encode
+    from opendirector.agent import timing as agent_timing
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    with make_assistant_case(tmp_path, monkeypatch) as assistant:
+        client, _, _ = assistant
+        monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+        monkeypatch.setenv('OPENDIRECTOR_IMAGE_ATTACHMENTS', 'on')
+        root = _memory_project(client, f'Attachment Audit {uuid4().hex[:8]}')
+        path = root + '/assistant'
+        directory, pid = _memory_directory(tmp_path, root)
+        store = _memory_store(directory)
+        _seed_preference(directory, pid)
+        cid = client.get(path).json()['conversationId']
+        vision_id, text_id = str(uuid4()), str(uuid4())
+        base_config = {'kind': 'agent', 'url': 'http://models.test/v1', 'connectionType': 'api',
+                       'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
+        vision = {**base_config, 'id': vision_id, 'modelId': 'vision-model',
+                  'inputModalities': ['text', 'image']}
+        plain = {**base_config, 'id': text_id, 'modelId': 'text-model',
+                 'inputModalities': ['text']}
+        monkeypatch.setattr(ModelConfigs, 'resolve',
+                            lambda self, config_id, kind: dict(
+                                vision if str(config_id) == vision_id else plain))
+        captured = []
+
+        async def capture_stream(self, run):
+            captured.append({
+                'attachments': run.image_attachments,
+                'capability': run.image_capability,
+                'fingerprint': run.config_fingerprint,
+                'messages': [dict(item) for item in run.messages],
+                'encoded': [item.base64() for item in run.image_attachments],
+            })
+            yield {'type': 'delta', 'text': 'ok'}
+
+        monkeypatch.setattr(agent.AgentRuntimes, 'stream', capture_stream)
+        assets = []
+        raw_images = []
+        for index, color in enumerate(('red', 'green', 'blue')):
+            asset_id, raw = _upload_image_asset(client, root, f'image-{index}.png', color=color)
+            assets.append(asset_id)
+            raw_images.append(raw)
+
+        turn_id = str(uuid4())
+        _memory_turn(client, path, cid, 'three references', modelId=vision_id,
+                     assets=assets, turn_id=turn_id)
+        run = captured[-1]
+        assert [item.asset_id for item in run['attachments']] == assets[:2]
+        assert len(run['encoded']) == 2
+        timing = agent_timing.read(directory, turn_id)
+        assert timing is not None
+        memory_audit = timing['memory']
+        assert memory_audit['mode'] == 'auto'
+        assert memory_audit['capability']['reason'] == 'image_input_ready'
+        assert memory_audit['runtime'] == 'default' and memory_audit['model'] == 'vision-model'
+        assert memory_audit['configFingerprint'] == run['fingerprint']
+        assert memory_audit['cardCount'] == 3
+        assert [item['assetId'] for item in memory_audit['cards']] == sorted(assets)
+        assert all(item['status'] == 'current' for item in memory_audit['cards'])
+        assert memory_audit['envelope']['version'] and memory_audit['envelope']['bytes'] > 0
+        assert memory_audit['fallbackReason'] == 'image_attachment_limit'
+        attachment_audit = timing['attachment']
+        assert attachment_audit['enabled'] is True
+        assert attachment_audit['reason'] == 'image_input_ready'
+        assert attachment_audit['selectedCount'] == 2 and attachment_audit['candidateCount'] == 3
+        assert [item['assetId'] for item in attachment_audit['omitted']] == [assets[2]]
+        assert attachment_audit['omitted'][0]['reason'] == 'image_attachment_limit'
+        assert attachment_audit['totalBytes'] == sum(item.bytes for item in run['attachments'])
+        assert timing['summary']['contextBudget']['reserve'] >= attachment_audit['reserveBytes']
+        assert memory_audit['budget']['attachmentReserve'] == attachment_audit['reserveBytes']
+
+        # Metadata only: no base64 source/encoded bytes in timing, session, memory or events.
+        leak_needles = [b64encode(raw).decode('ascii') for raw in raw_images] + list(run['encoded'])
+        persisted = [
+            (directory / 'agent-runs' / 'timing' / f'{turn_id}.json').read_text(encoding='utf-8'),
+            (directory / 'agent-runs' / 'conversations' / 'streams' / f'{cid}.jsonl').read_text(encoding='utf-8'),
+            json.dumps([event for event in _memory_events(store)], ensure_ascii=False),
+        ]
+        memory_dir = store.directory
+        if memory_dir.is_dir():
+            persisted.extend(item.read_text(encoding='utf-8', errors='replace')
+                             for item in memory_dir.rglob('*') if item.is_file())
+        for text in persisted:
+            assert 'data:image' not in text
+            assert not any(needle and needle in text for needle in leak_needles)
+
+        # Capability rejection: policy on but the selected model has no image input.
+        rejected_turn = str(uuid4())
+        _memory_turn(client, path, cid, 'plain model with image', modelId=text_id,
+                     assets=[assets[0]], turn_id=rejected_turn)
+        rejected = captured[-1]
+        assert rejected['attachments'] == ()
+        rejected_timing = agent_timing.read(directory, rejected_turn)
+        assert rejected_timing['attachment']['enabled'] is True
+        assert rejected_timing['attachment']['reason'] == 'image_input_model_unsupported'
+        assert rejected_timing['attachment']['selectedCount'] == 0
+        assert rejected_timing['attachment']['omitted'][0]['reason'] == 'image_input_model_unsupported'
+        assert rejected_timing['memory']['fallbackReason'] == 'image_input_model_unsupported'
+        assert 'Referenced project assets:' in rejected['messages'][-1]['content']
+
+
+def test_attachment_budget_omits_deterministically_and_off_keeps_baseline(tmp_path, monkeypatch):
+    from opendirector.agent import timing as agent_timing
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    with make_assistant_case(tmp_path, monkeypatch) as assistant:
+        client, _, _ = assistant
+        monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+        monkeypatch.setenv('OPENDIRECTOR_IMAGE_ATTACHMENTS', 'off')
+        root = _memory_project(client, f'Attachment Off {uuid4().hex[:8]}')
+        path = root + '/assistant'
+        directory, _ = _memory_directory(tmp_path, root)
+        cid = client.get(path).json()['conversationId']
+        vision_id = str(uuid4())
+        vision = {'id': vision_id, 'kind': 'agent', 'modelId': 'vision-model',
+                  'url': 'http://models.test/v1', 'connectionType': 'api', 'protocol': 'openai',
+                  'authMode': 'none', 'apiKey': '', 'inputModalities': ['text', 'image']}
+        monkeypatch.setattr(ModelConfigs, 'resolve', lambda self, config_id, kind: dict(vision))
+        captured = []
+
+        async def capture_stream(self, run):
+            captured.append((run.image_attachments, [dict(item) for item in run.messages]))
+            yield {'type': 'delta', 'text': 'ok'}
+
+        monkeypatch.setattr(agent.AgentRuntimes, 'stream', capture_stream)
+        asset_id, _raw = _upload_image_asset(client, root, 'off.png', size=(512, 512))
+        off_turn = str(uuid4())
+        _memory_turn(client, path, cid, 'off baseline', modelId=vision_id,
+                     assets=[asset_id], turn_id=off_turn)
+        assert captured[-1][0] == ()
+        off_timing = agent_timing.read(directory, off_turn)
+        assert set(off_timing) == {'summary', 'calls'}
+        assert 'memory' not in off_timing and 'attachment' not in off_timing
+
+        # Large noisy image: base64 payload exceeds a deliberately small budget.
+        from io import BytesIO
+        from PIL import Image
+        import os
+        buffer = BytesIO()
+        Image.frombytes('RGB', (512, 512), os.urandom(512 * 512 * 3)).save(buffer, format='PNG')
+        handle = str(uuid4())
+        assert client.put(root + '/uploads/' + handle, content=buffer.getvalue(),
+                          headers={'X-Asset-Name': 'noise.png'}).status_code == 200
+        imported = client.post(root + '/commands', json={'type': 'asset.import',
+            'commandId': str(uuid4()), 'projectId': root.rsplit('/', 1)[-1],
+            'payload': {'uploadHandle': handle, 'name': 'noise.png', 'expectedKind': 'image'}})
+        assert imported.status_code == 200, imported.text
+        noise_id = imported.json()['changed'][0]['id']
+        monkeypatch.setenv('OPENDIRECTOR_IMAGE_ATTACHMENTS', 'on')
+        monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '16384')
+        budget_turn = str(uuid4())
+        _memory_turn(client, path, cid, 'budgeted image', modelId=vision_id,
+                     assets=[noise_id], turn_id=budget_turn)
+        assert captured[-1][0] == ()
+        budget_timing = agent_timing.read(directory, budget_turn)
+        assert budget_timing['attachment']['enabled'] is True
+        assert budget_timing['attachment']['configFingerprint'].startswith('sha256:')
+        assert budget_timing['attachment']['selectedCount'] == 0
+        assert budget_timing['attachment']['omitted'][0]['reason'] == 'image_attachment_budget'
+        assert budget_timing['attachment']['reason'] == 'image_attachment_budget'
+        assert budget_timing['summary']['contextBudget']['limit'] == 16384

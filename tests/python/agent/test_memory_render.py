@@ -426,8 +426,6 @@ def check_media_cards_report_statuses_and_filter_observations():
             asset_ref=AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint,
                                kind='image'),
         ).model_copy(update={'summary': summary}))
-    # A stale fingerprint observation points at the old revision of the currently
-    # present asset; it must not leak into the current card either.
     seq += 1
     records.append(_asset_evidence(
         seq, text='old revision observation', updated='2026-01-01T00:00:09Z',
@@ -558,6 +556,59 @@ def check_prepare_memory_context_renders_media_cards_from_snapshot_and_fallback(
     fallback = prepare_memory_context(store, 'auto', references=[ref], assets=assets)
     assert fallback.prefix == baseline.prefix
     assert store.context_index_path.read_bytes() == old_raw
+
+
+def test_text_only_turns_keep_snapshot_fast_path_above_media_cap(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        check_text_only_turns_keep_snapshot_fast_path_above_media_cap(tmp_path, monkeypatch)
+
+
+def check_text_only_turns_keep_snapshot_fast_path_above_media_cap(tmp_path, monkeypatch):
+    from opendirector.domain.creation.assets import AssetRef
+
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    records = []
+    for index in range(257):
+        asset_id = uuid4()
+        fingerprint = 'sha256:' + f'{index:064x}'
+        records.append(_asset_evidence(
+            index + 1, text=f'observation {index}',
+            asset_ref=AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint, kind='image'),
+        ).model_copy(update={'summary': f'observation {index}'}))
+    store.replace_records(records)
+    versions, _ = store.read_versions()
+    index = fold(versions)
+    snapshot = agent_memory.build_context_snapshot(index)
+    assert snapshot['media']['complete'] is False
+    assert store.write_context_index(snapshot) is True
+
+    expected = render_envelope(versions, [], max_bytes=ENVELOPE_HARD_BYTES - 2)
+    baseline = prepare_memory_context(MemoryStore(root), 'auto')
+    assert baseline.prefix == expected.text
+    assert baseline.snapshot_source == 'context-index'
+    assert len(agent_memory._media_projection(index)['observations']) > 256
+
+    def forbidden(self):
+        raise AssertionError('text-only snapshot path must not parse records')
+
+    monkeypatch.setattr(MemoryStore, 'read_versions', forbidden)
+    cached = prepare_memory_context(MemoryStore(root), 'auto')
+    assert cached.prefix == expected.text
+    assert cached.stats == baseline.stats
+    assert cached.snapshot_source == 'context-index'
+    monkeypatch.undo()
+
+    latest = records[-1].evidence[0].assetRef
+    reference = _reference('Latest', latest.assetId, latest.fingerprint)
+    assets = {str(latest.assetId): _asset(latest.assetId, latest.fingerprint)}
+    fallback = prepare_memory_context(
+        MemoryStore(root), 'auto', references=[reference], assets=assets)
+    assert '- [card]' in fallback.prefix
+    assert '"status":"current"' in fallback.prefix
+    assert fallback.snapshot_source == 'full-render'
 
 
 def test_prepare_memory_context_shadow_records_metrics_without_prefix(tmp_path_factory):
@@ -802,7 +853,9 @@ def check_context_snapshot_rendering_matches_full_render():
     assert agent_memory.render_context_snapshot(old_renderer, [], max_bytes=4096) is None
     incomplete = json.loads(json.dumps(snapshot, ensure_ascii=False))
     incomplete['media']['complete'] = False
-    assert agent_memory.render_context_snapshot(incomplete, [], max_bytes=4096) is None
+    text_only = agent_memory.render_context_snapshot(incomplete, [], max_bytes=4096)
+    assert text_only == agent_memory.render_context_snapshot(snapshot, [], max_bytes=4096)
+    assert agent_memory.render_context_snapshot(incomplete, references[2], max_bytes=4096) is None
 
 
 def check_prepare_memory_context_uses_snapshot_and_falls_back_safely(tmp_path, monkeypatch):

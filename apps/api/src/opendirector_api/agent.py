@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from opendirector.agent import attachments as agent_attachments
 from opendirector.agent import capabilities as agent_capabilities
 from opendirector.agent import memory as agent_memory
 from opendirector.agent import native, timing as agent_timing
@@ -1731,6 +1732,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         run_session = plan['run_session']
         timing: dict = {}
         budget_stats: dict | None = None
+        attachment_plan = None
+        observation_audit: list[dict] = []
+        memory_context = None
         turn_started = time.monotonic()
         renewal: asyncio.Task | None = None
         stop_renewal = threading.Event()
@@ -1740,6 +1744,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         config_fingerprint_value: str | None = None
         memory_injected_version: str | None = None
         references = tuple(message.get('turnReferences') or ())
+        current_turn_references = tuple(message.get('turnReferences') or ())
 
         def record_failure(failure: Exception) -> None:
             nonlocal status, error
@@ -1779,7 +1784,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     in_flight_renewal = None
 
         try:
-            if memory_mode_value != 'off':
+            if memory_mode_value != 'off' or image_capability.policy_enabled:
                 try:
                     config_fingerprint_value = await asyncio.to_thread(
                         agent_memory.turn_config_fingerprint,
@@ -1870,6 +1875,13 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 current_segment=segment_meta,
                 reference_message=reference_message,
             )
+            attachment_plan = agent_attachments.select_attachments(
+                current_turn_references,
+                assets,
+                plan['directory'],
+                image_capability,
+                policy_enabled=image_capability.policy_enabled,
+            )
             memory_prefix = ''
             memory_reserve = 0
             memory_version_candidate = None
@@ -1897,11 +1909,17 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 memory_prefix = memory_context.prefix
                 memory_reserve = memory_context.reserve
                 memory_version_candidate = memory_context.version
-            try:
-                context, budget_stats = fit_context(context, reserve=memory_reserve)
-            except ContextBudgetError as failure:
-                budget_stats = failure.stats
-                raise
+            while True:
+                try:
+                    context, budget_stats = fit_context(
+                        context,
+                        reserve=memory_reserve + attachment_plan.wire_reserve(),
+                    )
+                    break
+                except ContextBudgetError as failure:
+                    budget_stats = failure.stats
+                    if attachment_plan.drop_last_for_budget() is None:
+                        raise
             if memory_prefix:
                 context[-1]['content'] = memory_prefix + agent_memory.MEMORY_SEPARATOR + (context[-1].get('content') or '')
                 memory_injected_version = memory_version_candidate
@@ -1934,6 +1952,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 conversation_id=chain.conversation_id,
                 config_fingerprint=config_fingerprint_value,
                 image_capability=image_capability,
+                image_attachments=tuple(attachment_plan.selected),
+                observation_audit=observation_audit,
                 edited_documents=edited_documents,
                 turn_references=tuple(TurnReference.model_validate(ref) for ref in references),
                 earlier_references=tuple(TurnReference.model_validate(ref) for item in earlier_messages
@@ -2055,9 +2075,23 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     with suppress(Exception, asyncio.CancelledError):
                         await pending_renewal
                 try:
+                    config_for_audit = plan.get('config') if isinstance(plan.get('config'), dict) else {}
+                    model_for_audit = config_for_audit.get('modelId') or plan.get('model')
+                    audit = agent_memory.build_turn_audit(
+                        memory_mode=memory_mode_value,
+                        memory_context=memory_context,
+                        capability=image_capability,
+                        runtime=message['runtime'],
+                        model=model_for_audit if isinstance(model_for_audit, str) else None,
+                        config_fingerprint=config_fingerprint_value,
+                        observation_audit=observation_audit,
+                        attachment_plan=attachment_plan,
+                        budget=budget_stats,
+                    )
                     await asyncio.to_thread(agent_timing.write, plan['directory'], turn_id, timing,
                                             round(time.monotonic() - turn_started, 3),
-                                            details=({'contextBudget': budget_stats} if budget_stats else None))
+                                            details=({'contextBudget': budget_stats} if budget_stats else None),
+                                            audit=audit)
                 except Exception:
                     logger.exception(f'agent.turn.timing.failed project_id={project_id} turn_id={turn_id}')
                 try:

@@ -125,6 +125,9 @@ class MemoryContext:
     version: str | None
     stats: dict
     event: dict | None = None
+    cards: tuple[dict, ...] = ()
+    active_observations: int = 0
+    snapshot_source: str = 'none'
 
 
 def memory_mode() -> str:
@@ -1175,6 +1178,58 @@ def _reference_lines(
     return ordered
 
 
+def reference_card_audit(
+    references,
+    assets,
+    observations: Mapping,
+    roles: Mapping,
+    tombstones,
+    *,
+    limit: int = 32,
+) -> tuple[dict, ...]:
+    """Metadata-only audit view of the Cards rendered for this turn's references."""
+    asset_index = _asset_index(assets)
+    tombstone_ids = {str(item) for item in tombstones or ()}
+    cards: dict[str, tuple[tuple, dict]] = {}
+    for reference in references or ():
+        parts = _reference_parts(reference)
+        if parts is None:
+            continue
+        asset_id = parts['assetId']
+        asset = asset_index.get(asset_id)
+        fingerprint = parts['fingerprint']
+        if asset is None:
+            status = 'tombstone' if asset_id in tombstone_ids else 'missing'
+        elif not fingerprint or str(_asset_field(asset, 'fingerprint', '')) == fingerprint:
+            status = 'current'
+        else:
+            status = 'stale'
+        key = _media_key(asset_id, fingerprint)
+        role = parts['role'] or roles.get(key)
+        if role is None and asset is not None:
+            provenance = _asset_field(asset, 'provenance')
+            if _asset_field(provenance, 'source') == 'agent_written':
+                role = 'output'
+        role = role or 'reference'
+        entry = {
+            'assetId': asset_id,
+            'fingerprint': fingerprint,
+            'status': status,
+            'role': role,
+        }
+        priority = (
+            STATUS_PRIORITY[status],
+            ROLE_PRIORITY.get(role, 99),
+            asset_id,
+            fingerprint,
+        )
+        existing = cards.get(asset_id)
+        if existing is None or priority < existing[0]:
+            cards[asset_id] = (priority, entry)
+    ordered = [entry for _, entry in sorted(cards.values(), key=lambda item: item[0])]
+    return tuple(ordered[:max(0, limit)])
+
+
 def _assemble_envelope(version: str, items: list[tuple[str, str]]) -> tuple[str, tuple[str, ...]]:
     if not items:
         return '', ()
@@ -1361,20 +1416,26 @@ def render_context_snapshot(
     media = snapshot.get('media')
     if (
         not isinstance(media, Mapping)
-        or media.get('complete') is not True
+        or type(media.get('complete')) is not bool
         or not isinstance(media.get('observations'), Mapping)
         or not isinstance(media.get('roles'), Mapping)
         or not isinstance(media.get('tombstones'), list)
     ):
         return None
+    if references and media['complete'] is not True:
+        return None
     version = snapshot['version']
     sections = snapshot['sections']
-    reference_lines = _reference_lines(
-        references,
-        assets,
-        media['observations'],
-        media['roles'],
-        media['tombstones'],
+    reference_lines = (
+        _reference_lines(
+            references,
+            assets,
+            media['observations'],
+            media['roles'],
+            media['tombstones'],
+        )
+        if references
+        else []
     )
     total_items = sum(sections[name]['total'] for name in MEMORY_SECTION_NAMES) + len(reference_lines)
     return _render_sectioned_envelope(
@@ -1498,6 +1559,10 @@ def _memory_context_from_rendered(
     mode: str,
     conversation_id: UUID | str | None,
     turn_id: UUID | str | None,
+    *,
+    cards=(),
+    active_observations: int = 0,
+    snapshot_source: str = 'none',
 ) -> MemoryContext:
     version = rendered.version
     stats = {
@@ -1527,6 +1592,9 @@ def _memory_context_from_rendered(
         version=version if prefix else None,
         stats=stats,
         event=event,
+        cards=tuple(cards),
+        active_observations=active_observations,
+        snapshot_source=snapshot_source,
     )
 
 
@@ -1564,8 +1632,20 @@ def prepare_memory_context(
         except (KeyError, TypeError, ValueError):
             rendered = None
         if rendered is not None:
+            media = snapshot.get('media') or {}
+            cards = reference_card_audit(
+                references,
+                assets,
+                media.get('observations') or {},
+                media.get('roles') or {},
+                media.get('tombstones') or (),
+            )
+            observation_total = int((snapshot.get('sections') or {}).get('observations', {}).get('total', 0))
             return _memory_context_from_rendered(
                 rendered, snapshot['active'], mode, conversation_id, turn_id,
+                cards=cards,
+                active_observations=observation_total,
+                snapshot_source='context-index',
             )
     try:
         versions, _ = store.read_versions()
@@ -1580,7 +1660,24 @@ def prepare_memory_context(
         assets=assets,
     )
     active = sum(1 for record in index.records.values() if record.status == 'active')
-    return _memory_context_from_rendered(rendered, active, mode, conversation_id, turn_id)
+    media = _media_projection(index)
+    cards = reference_card_audit(
+        references,
+        assets,
+        media['observations'],
+        media['roles'],
+        media['tombstones'],
+    )
+    active_observations = sum(
+        1 for record in index.records.values()
+        if record.status == 'active' and record.kind == 'observation'
+    )
+    return _memory_context_from_rendered(
+        rendered, active, mode, conversation_id, turn_id,
+        cards=cards,
+        active_observations=active_observations,
+        snapshot_source='full-render',
+    )
 
 
 def record_turn(
@@ -1882,3 +1979,102 @@ def record_event(store: MemoryStore, event: dict) -> None:
     store.ensure()
     with store.lock:
         store.append_event(event)
+
+TURN_AUDIT_ITEM_LIMIT = 32
+
+
+def build_turn_audit(
+    *,
+    memory_mode: str,
+    memory_context: MemoryContext | None,
+    capability,
+    runtime: str,
+    model: str | None,
+    config_fingerprint: str | None,
+    observation_audit=(),
+    attachment_plan=None,
+    budget: dict | None = None,
+) -> dict:
+    """Metadata-only memory/attachment audit for one turn's timing file."""
+    from opendirector.agent import attachments as attachment_module
+
+    audit: dict = {}
+    if attachment_plan is not None:
+        policy_enabled = bool(getattr(attachment_plan, 'policy_enabled', False))
+    else:
+        policy_enabled = bool(getattr(capability, 'policy_enabled', False))
+    fallback_reason = None
+    if capability is not None and not getattr(capability, 'supported', False):
+        fallback_reason = getattr(capability, 'reason', None)
+    elif not policy_enabled:
+        fallback_reason = getattr(attachment_module, 'ATTACHMENT_POLICY_OFF', 'image_input_policy_off')
+    elif attachment_plan is not None and attachment_plan.omitted:
+        reasons = [item.get('reason') for item in attachment_plan.omitted if isinstance(item, dict)]
+        fallback_reason = (getattr(attachment_module, 'ATTACHMENT_BUDGET', 'image_attachment_budget')
+                           if getattr(attachment_module, 'ATTACHMENT_BUDGET', None) in reasons
+                           else next((reason for reason in reasons if reason), None))
+    if memory_mode != 'off':
+        context = memory_context
+        stats = (context.stats if context is not None else {}) or {}
+        observations = [
+            {
+                'status': str(item.get('status') or ''),
+                'reason': str(item.get('reason') or ''),
+                'assetRef': dict(item.get('assetRef') or {}),
+                'fingerprint': str(item.get('fingerprint') or ''),
+                **({'observationId': str(item['observationId'])}
+                   if isinstance(item.get('observationId'), str) else {}),
+            }
+            for item in list(observation_audit or ())[:TURN_AUDIT_ITEM_LIMIT]
+            if isinstance(item, dict)
+        ]
+        all_observations = [item for item in (observation_audit or ()) if isinstance(item, dict)]
+        cards = [dict(item) for item in ((context.cards if context is not None else ()) or ())][
+            :TURN_AUDIT_ITEM_LIMIT
+        ]
+        snapshot_source = context.snapshot_source if context is not None else 'none'
+        budget_view = dict(budget or {})
+        if attachment_plan is not None:
+            budget_view['attachmentReserve'] = attachment_plan.wire_reserve()
+            budget_view['attachmentBytes'] = sum(item.bytes for item in attachment_plan.selected)
+        audit['memory'] = {
+            'mode': memory_mode,
+            'envelope': {
+                'version': stats.get('version'),
+                'bytes': int(stats.get('bytes') or 0),
+                'sections': list(stats.get('sections') or []),
+                'dropped': int(stats.get('dropped') or 0),
+                'injected': bool(stats.get('version')) and bool(context is not None and context.prefix),
+            },
+            'cards': cards,
+            'cardCount': len(cards),
+            'observations': observations,
+            'observationCounts': {
+                'accepted': sum(1 for item in all_observations if item.get('status') == 'accepted'),
+                'rejected': sum(1 for item in all_observations if item.get('status') == 'rejected'),
+            },
+            'observationsTruncated': len(all_observations) > TURN_AUDIT_ITEM_LIMIT,
+            'activeObservations': int(context.active_observations if context is not None else 0),
+            'capability': capability.as_dict() if capability is not None else None,
+            'model': model,
+            'runtime': runtime,
+            'configFingerprint': config_fingerprint,
+            'snapshotSource': snapshot_source,
+            'fallback': {
+                'attachment': fallback_reason,
+                'memory': 'snapshot_fallback' if snapshot_source == 'full-render' else None,
+            },
+            'fallbackReason': fallback_reason,
+            'budget': budget_view or None,
+        }
+    if attachment_plan is not None and policy_enabled:
+        section = attachment_plan.as_dict()
+        section.update({
+            'model': model,
+            'runtime': runtime,
+            'configFingerprint': config_fingerprint,
+            'fallbackReason': fallback_reason,
+            'reserveBytes': attachment_plan.wire_reserve(),
+        })
+        audit['attachment'] = section
+    return audit

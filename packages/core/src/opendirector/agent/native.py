@@ -467,6 +467,7 @@ class NativeRuntime:
                     model = ModelGateway(
                         config, thinking, token, str(project_id), str(turn_id), self.transport,
                         trace_path=directory / 'agent-runs' / f'{turn_id}.model.jsonl',
+                        attachments=run.image_attachments,
                     )
                 model_server = await asyncio.start_server(model.connect, '127.0.0.1', 0) if model else None
                 model_url = f'http://127.0.0.1:{model_server.sockets[0].getsockname()[1]}' if model_server else ''
@@ -479,6 +480,13 @@ class NativeRuntime:
                         config['modelId'] if config else runtime_model, model_url, catalog, bridge_env=bridge_env,
                         **({'native_directory': native_work} if runtime == 'opencode' else {}),
                         **({'input_modalities': declared_model_input_modalities(run.runtime, config)} if run.runtime == 'default' else {}))
+                    if run.runtime == 'codex' and run.image_attachments:
+                        for index, attachment in enumerate(run.image_attachments, start=1):
+                            file = Path(temporary) / f'attachment-{index}.jpg'
+                            file.write_bytes(attachment.data)
+                            args += ['--image', str(file)]
+                    elif run.runtime == 'claude' and run.image_attachments:
+                        args += ['--input-format', 'stream-json']
                 if os.name == 'nt':
                     permissions.enter_context(windows_media.turn_launchers(work, env))
                 if runtime == 'opencode':
@@ -571,6 +579,11 @@ class NativeRuntime:
                     if runtime == 'workbuddy':
                         message = {'type': 'user', 'message': {'role': 'user',
                             'content': [{'type': 'text', 'text': prompt}]}}
+                        process.stdin.write((json.dumps(message, ensure_ascii=False) + '\n').encode())
+                    elif runtime == 'claude' and run.image_attachments:
+                        message = {'type': 'user', 'message': {'role': 'user',
+                            'content': [{'type': 'text', 'text': prompt},
+                                        *(item.claude_part() for item in run.image_attachments)]}}
                         process.stdin.write((json.dumps(message, ensure_ascii=False) + '\n').encode())
                     else:
                         process.stdin.write(prompt.encode() + b'\n')
