@@ -860,6 +860,7 @@ export const errors = {
   "errors.refEvidence.historyMaterial": "وسائط عقدة المصدر التاريخية",
   "errors.refEvidence.nextUses": "يستخدمه التوليد التالي: ",
   "errors.refEvidence.separator": ": ",
+  "errors.refs.connected": "متصل",
   "errors.refs.canvasMaterial": "وسائط اللوحة",
   "errors.refs.projectMaterial": "وسائط المشروع",
   "errors.refs.tooLarge": "يتجاوز الملف حد حجم المرجع",

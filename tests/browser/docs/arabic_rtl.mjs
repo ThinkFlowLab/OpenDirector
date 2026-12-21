@@ -541,6 +541,51 @@ try {
     await welcome.getByRole("button", { name: "متابعة", exact: true }).click();
     await welcome.getByRole("heading", { name: "اختر طريقة الإنشاء" }).waitFor();
     await welcomeContext.close();
+
+    // CLI-discovery path: a ready "cli" harness connects directly to creation
+    // mode; no model-choice step is shown (distinct from the settings path above).
+    const cliProjectId = crypto.randomUUID();
+    const cliProject = await welcomeCall(
+      `/api/creation/projects/${cliProjectId}/commands`,
+      {
+        commandId: crypto.randomUUID(),
+        projectId: cliProjectId,
+        type: "project.create",
+        payload: { name: `Arabic CLI first-run ${cliProjectId}` },
+      },
+    );
+    assert.equal(cliProject.status, "applied", "cli welcome project created");
+    const cliContext = await browser.newContext({ locale: "ar-EG" });
+    const cliPage = await cliContext.newPage();
+    cliPage.setDefaultTimeout(15000);
+    await cliPage.addInitScript(() => {
+      localStorage.setItem("opendirector.locale.v1", "ar-EG");
+    });
+    const cliCodex = {
+      id: "codex", label: "Codex", group: "harness", modelSource: "cli",
+      modelOverride: true, available: true, status: "ready",
+    };
+    await cliPage.route(/\/assistant\/runtimes\?probe=false$/, (route) =>
+      route.fulfill({ json: [cliCodex] }));
+    await cliPage.route(/\/assistant\/runtimes\/codex\/status$/, (route) =>
+      route.fulfill({ json: cliCodex }));
+    await cliPage.goto(`${base}/ai-tool/ai-canvas/${cliProjectId}?setup=welcome&from=onboarding`);
+    const cliWelcome = cliPage.locator("dialog.cw-welcome");
+    await cliWelcome.getByRole("heading", { name: "مرحبًا بك في OpenDirector" }).waitFor();
+    assert.equal(await cliPage.locator("html").getAttribute("dir"), "rtl");
+    await cliWelcome.getByRole("button", { name: "ابدأ الآن", exact: true }).click();
+    await cliWelcome.getByRole("heading", { name: "وصّل نموذج لغة" }).waitFor();
+    await cliWelcome.getByRole("button", { name: "استخدم بيئة مساعد موجودة", exact: true }).click();
+    await cliWelcome.getByRole("heading", { name: "اختر بيئة مساعد موجودة" }).waitFor();
+    await cliWelcome.getByText("قابل للاختيار · يستخدم الإعدادات الحالية").waitFor();
+    await cliWelcome.getByRole("button", { name: /^Codex/ }).click();
+    await cliWelcome.getByRole("heading", { name: "اختر طريقة الإنشاء" }).waitFor();
+    assert.equal(
+      await cliWelcome.getByText(/اختر نموذج اللغة لاستخدامه/).count(),
+      0,
+      "cli path shows no model-choice step",
+    );
+    await cliContext.close();
   } finally {
     for (const model of savedModels) {
       const removed = await fetch(`${api}/api/model-configs/${model.id}`, {

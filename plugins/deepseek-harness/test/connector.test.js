@@ -756,6 +756,29 @@ test('registers Arabic strings with the same keys as Chinese and English', async
   assert.match(locales.ar.recent, /[؀-ۿ]/)
   assert.match(locales.ar.connect, /[؀-ۿ]/)
   assert.equal(locales.ar.searchProjects, 'بحث في المشاريع')
+  assert.equal(locales.ar.site, 'الموقع الرسمي')
+  assert.equal(locales.ar.github, 'GitHub')
+  assert.equal(locales.ar.external, 'يفتح في نافذة جديدة')
+  assert.equal(locales.ar.intro, 'اطلب نسخة أولية في المحادثة، ثم صقّل كل لقطة على اللوحة.')
+  assert.equal(locales.ar.setup, 'تتشارك الخدمة المحلية وتطبيق سطح المكتب المشاريع نفسها.')
+  assert.equal(locales.ar.uninstall, 'إلغاء تثبيت الخدمة المحلية')
+  assert.equal(locales.ar.uninstallConfirm, 'إلغاء التثبيت')
+  assert.equal(
+    locales.ar.uninstallNotice,
+    'يزيل فقط بيئة التشغيل المحلية التي ثبّتها DSH. يحتفظ بالمشاريع والوسائط والإعدادات.',
+  )
+  assert.equal(locales.ar.uninstalling, 'جارٍ إلغاء التثبيت…')
+  assert.equal(
+    locales.ar.uninstallFailed,
+    'فشل إلغاء التثبيت. تحقق مما إذا كانت بيئة التشغيل ما زالت قيد الاستخدام ومن صلاحيتك لحذفها.',
+  )
+  assert.equal(locales.ar.latestVersion, 'أحدث إصدار متوافق')
+  assert.equal(locales.ar.checkingVersion, 'جارٍ التحقق من أحدث إصدار…')
+  assert.equal(locales.ar.versionUnavailable, 'الإصدار غير متاح مؤقتًا. سيتحقق الإعداد مرة أخرى.')
+  assert.equal(
+    locales.ar.notice,
+    'التثبيت من PyPI في بيئة معزولة مع مشاركة المشاريع مع تطبيق سطح المكتب · يتطلب uv وFFmpeg وffprobe',
+  )
   assert.equal(locales.ar.results, 'نتائج البحث')
   assert.equal(locales.ar.noResults, 'لا توجد مشاريع مطابقة')
   assert.equal(locales.ar.clearSearch, 'مسح البحث')

@@ -70,6 +70,10 @@ test("Arabic plurals use zero one two few many and other forms", () => {
     "تم تحديد \u20683\u2069 عناصر",
   );
   assert.equal(
+    translate("ar-EG", "errors.refs.connected"),
+    "متصل",
+  );
+  assert.equal(
     translate("ar-EG", "errors.mask.recognized", { count: 1 }),
     "تم التعرف على عنصر واحد. عدّله بالتحديد السريع أو الفرشاة أو الممحاة.",
   );
