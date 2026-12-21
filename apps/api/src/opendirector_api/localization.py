@@ -9,6 +9,7 @@ import re
 from fastapi import Request
 
 
+from opendirector.domain.memory_errors import observation_error_message
 from opendirector.domain.timeline_errors import timeline_error_message
 from opendirector.domain.library.url_import import url_import_message
 
@@ -521,7 +522,8 @@ def localized_error_for_language(
     if code == 'agent_dependency_unavailable' and 'git' in chinese.lower():
         return (chinese if not wants_english_language(language) else
                 'Bundled Agent requires Git. Install Git and ensure git is on PATH, then restart the service.')
-    specific = (timeline_error_message(code, language) or url_import_message(code, language, chinese)
+    specific = (timeline_error_message(code, language) or observation_error_message(code, language)
+                or url_import_message(code, language, chinese)
                 or contract_message(code, language, chinese))
     if specific is not None:
         return specific

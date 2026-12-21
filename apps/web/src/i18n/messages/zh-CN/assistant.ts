@@ -216,6 +216,11 @@ export const assistant = {
   "assistant.reply.toolModelUnavailable": "所选模型不可用。",
   "assistant.reply.toolUnknown": "未知业务工具。",
   "assistant.reply.toolForbidden": "批量命令包含未开放的 Agent 操作。",
+  "assistant.reply.observationContextMissing": "缺少当前会话上下文，无法记录媒体观察。",
+  "assistant.reply.observationContextInvalid": "当前会话标识无效，无法记录媒体观察。",
+  "assistant.reply.observationConfigUnavailable": "无法确定当前模型配置指纹，媒体观察未记录。",
+  "assistant.reply.observationAssetMismatch":
+    "观察必须引用当前工程中精确匹配的素材版本（AssetRef 已过期、不存在或类型不符）。",
 
   // Attachment cards and hover preview inside the conversation.
   "assistant.media.preview": "预览素材 {name}",
@@ -407,10 +412,4 @@ export const assistant = {
     "“{name}”与正文中的版本不同，请重新核对参考，整批未插入。",
   "assistant.error.limitExceeded":
     "合并后超过正文、参考数量或 {max} 张图片限制，整批未插入。",
-
-  "assistant.capability.image.ready": "当前模型与运行时支持结构化图片输入。",
-  "assistant.capability.image.policyOff": "图片附件开关已关闭，本次不发送图片。",
-  "assistant.capability.image.modelUnsupported": "所选模型未声明图片输入能力，本次不发送图片。",
-  "assistant.capability.image.transportUnsupported": "所选运行时或传输层不支持结构化图片输入。",
-  "assistant.capability.image.runtimeUnknown": "未知的运行时，按不支持图片输入处理。",
 } as const;

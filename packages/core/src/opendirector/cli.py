@@ -41,6 +41,7 @@ from opendirector.domain.creation.assets import (
 )
 from opendirector.domain.creation.commands import COMMAND_MODELS, command_fingerprint, parse_command
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_message, kebab
+from opendirector.domain.memory_errors import observation_error_message
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.timeline_errors import timeline_error, timeline_error_message
 from opendirector.domain.library.url_import import url_import_error, url_import_message
@@ -2720,7 +2721,7 @@ def main():
             guidance = error.guidance if isinstance(error, _CliCallError) else None
             receipt_command = error.receipt_command if isinstance(error, _CliCallError) else None
             language = os.environ.get('OPENDIRECTOR_LANGUAGE', 'en-US')
-            translated = timeline_error_message(error.code, language)
+            translated = timeline_error_message(error.code, language) or observation_error_message(error.code, language)
             if not language.lower().startswith('zh'):
                 translated = translated or ASSET_DOWNLOAD_ENGLISH.get(error.code) or SKILL_ENGLISH.get(error.code)
                 if translated is None and error.code == 'missing_receipt':

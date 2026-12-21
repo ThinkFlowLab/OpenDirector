@@ -1845,6 +1845,34 @@ def test_observation_record_forwards_payload_and_operation_id(tmp_path, monkeypa
     )
 
 
+def test_observation_record_errors_localize_by_code(tmp_path, monkeypatch, capsys):
+    from opendirector.domain.memory_errors import OBSERVATION_MESSAGES
+
+    asset = uuid4()
+    fingerprint = 'sha256:' + 'a' * 64
+    source = tmp_path / 'observation.json'
+    source.write_text(
+        '{"assetRef":{"assetId":"%s","revision":2,"fingerprint":"%s","kind":"image"},'
+        '"purpose":"composition","structured":{"summary":"centered"},"confidence":0.75,'
+        '"method":"vision-model"}' % (asset, fingerprint),
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(sys, 'argv', ['opendirector', 'observation', 'record', '--file', str(source)])
+    for code, (chinese, english) in OBSERVATION_MESSAGES.items():
+        client = _mock_live_client(monkeypatch)
+        client.call.side_effect = ProjectError(chinese, 409, code=code)
+        monkeypatch.setenv('OPENDIRECTOR_LANGUAGE', 'en-US')
+        with pytest.raises(SystemExit) as exited:
+            cli.main()
+        assert exited.value.code == 1
+        assert json.loads(capsys.readouterr().out) == {'error': english, 'code': code}
+        monkeypatch.setenv('OPENDIRECTOR_LANGUAGE', 'zh-CN')
+        with pytest.raises(SystemExit) as exited:
+            cli.main()
+        assert exited.value.code == 1
+        assert json.loads(capsys.readouterr().out) == {'error': chinese, 'code': code}
+
+
 def test_agent_job_wait_uses_step_identity_only_for_successful_terminal_read():
     for terminal, exit_code in [('succeeded', 0), ('failed', 1)]:
         with pytest.MonkeyPatch.context() as monkeypatch:

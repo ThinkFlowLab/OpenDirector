@@ -623,6 +623,39 @@ def test_prepare_memory_context_shadow_records_metrics_without_prefix(tmp_path_f
         check_prepare_memory_context_uses_snapshot_and_falls_back_safely(tmp_path, monkeypatch)
 
 
+def test_prepare_memory_context_reports_activation_counts_from_snapshot(tmp_path, monkeypatch):
+    from opendirector.infrastructure.memory_store import CONTEXT_INDEX_VERSION
+
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    store.replace_records([
+        record(1, kind='fact', text='fact'),
+        record(2, kind='correction', text='correction'),
+        record(3, kind='observation', text='observation'),
+        record(4, kind='observation', status='candidate', text='candidate observation'),
+    ])
+    versions, _ = store.read_versions()
+    snapshot = agent_memory.build_context_snapshot(fold(versions))
+    assert CONTEXT_INDEX_VERSION == 3
+    assert snapshot['active'] == 3
+    assert snapshot['sections']['observations']['total'] == 3
+    assert snapshot['activeObservations'] == 1
+    full = prepare_memory_context(store, 'auto')
+    assert full.snapshot_source == 'full-render'
+    assert full.active_observations == 1
+    assert store.write_context_index(snapshot) is True
+
+    def forbidden(self):
+        raise AssertionError('snapshot path must not parse records')
+
+    monkeypatch.setattr(MemoryStore, 'read_versions', forbidden)
+    cached = prepare_memory_context(MemoryStore(root), 'auto')
+    assert cached.snapshot_source == 'context-index'
+    assert cached.active_observations == full.active_observations == 1
+    assert cached.prefix == full.prefix
+
+
 def check_prepare_memory_context_shadow_records_metrics_without_prefix(tmp_path):
     root = tmp_path / 'project'
     root.mkdir()
@@ -1008,6 +1041,14 @@ def check_context_snapshot_file_mode_and_metadata_validation(tmp_path):
     old_renderer['renderer'] = 'opendirector:memory-render:v1'
     old_renderer['checksum'] = store._context_checksum(old_renderer)
     mutations.append(old_renderer)
+    bad_observation_count = dict(valid)
+    bad_observation_count['activeObservations'] = valid['sections']['observations']['total'] + 1
+    bad_observation_count['checksum'] = store._context_checksum(bad_observation_count)
+    mutations.append(bad_observation_count)
+    negative_observation_count = dict(valid)
+    negative_observation_count['activeObservations'] = -1
+    negative_observation_count['checksum'] = store._context_checksum(negative_observation_count)
+    mutations.append(negative_observation_count)
     bad_media = dict(valid)
     bad_media['media'] = {'complete': True, 'observations': {}, 'roles': {}, 'tombstones': 'bad'}
     bad_media['checksum'] = store._context_checksum(bad_media)

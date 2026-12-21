@@ -223,6 +223,14 @@ export const assistant = {
   "assistant.reply.toolUnknown": "Unknown business tool.",
   "assistant.reply.toolForbidden":
     "The batch command contains an Agent operation that is not open.",
+  "assistant.reply.observationContextMissing":
+    "The current conversation context is unavailable, so the media observation was not recorded.",
+  "assistant.reply.observationContextInvalid":
+    "The current conversation identity is invalid, so the media observation was not recorded.",
+  "assistant.reply.observationConfigUnavailable":
+    "The current model configuration fingerprint is unavailable, so the media observation was not recorded.",
+  "assistant.reply.observationAssetMismatch":
+    "An observation must reference the exact asset revision in this project. The AssetRef is stale, missing, or has the wrong kind.",
 
   // Attachment cards and hover preview inside the conversation.
   "assistant.media.preview": "Preview {name}",
@@ -416,10 +424,4 @@ export const assistant = {
     "\"{name}\" differs from the version in the message; review the reference, nothing was inserted.",
   "assistant.error.limitExceeded":
     "The combined message would exceed the text, reference count or {max}-image limit; nothing was inserted.",
-
-  "assistant.capability.image.ready": "The selected model and runtime accept structured image input.",
-  "assistant.capability.image.policyOff": "Image attachments are turned off; no image bytes will be sent.",
-  "assistant.capability.image.modelUnsupported": "The selected model does not declare image input; no image bytes will be sent.",
-  "assistant.capability.image.transportUnsupported": "The selected runtime or transport does not support structured image input.",
-  "assistant.capability.image.runtimeUnknown": "Unknown runtime; treated as not supporting image input.",
 } as const;

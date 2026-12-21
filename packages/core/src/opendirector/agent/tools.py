@@ -39,6 +39,7 @@ from opendirector.domain.creation.assets import AssetDownloadFile, AssetInputErr
 from opendirector.domain.creation.base import ObjectVersion
 from opendirector.domain.creation.commands import Query, COMMAND_MODELS, CommandReceipt, command_fingerprint, parse_command
 from opendirector.domain.creation.models import ModelSnapshot
+from opendirector.domain.memory_errors import observation_error
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.local_models import local_error
 from opendirector.domain.voices import VOICE_CREATE_TEXT_LIMITS
@@ -608,13 +609,13 @@ class AgentTools:
         if mode == 'off':
             return {'status': 'disabled', 'recorded': False, 'mode': 'off'}
         if conversation_id is None:
-            raise ProjectError('缺少当前会话上下文，无法记录媒体观察。', 409, code='observation_context_missing')
+            raise observation_error('observation_context_missing')
         try:
             conversation_id = UUID(str(conversation_id))
         except (TypeError, ValueError) as error:
-            raise ProjectError('当前会话标识无效，无法记录媒体观察。', 409, code='observation_context_invalid') from error
+            raise observation_error('observation_context_invalid') from error
         if not isinstance(config_fingerprint, str) or fullmatch(FINGERPRINT_PATTERN, config_fingerprint) is None:
-            raise ProjectError('无法确定当前模型配置指纹，媒体观察未记录。', 409, code='observation_config_unavailable')
+            raise observation_error('observation_config_unavailable')
         directory, manifest = await asyncio.to_thread(self.projects._published_manifest, project_id)
         snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
         reference = payload.assetRef
@@ -628,7 +629,7 @@ class AgentTools:
             or str(asset.fingerprint) != reference.fingerprint
             or str(asset.kind) != reference.kind
         ):
-            error = ProjectError('观察必须引用当前工程中精确匹配的素材版本（AssetRef 已过期、不存在或类型不符）。', 409, code='observation_asset_mismatch')
+            error = observation_error('observation_asset_mismatch')
             error._invalid_tool_input = True
             raise error
         captured_head = manifest.head

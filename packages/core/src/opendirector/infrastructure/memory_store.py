@@ -31,7 +31,7 @@ JOURNAL_MAX_ENTRIES = 200
 JOURNAL_MAX_BYTES = 512 * 1024
 EVENTS_MAX_BYTES = 1024 * 1024
 EVENTS_KEEP_ENTRIES = 500
-CONTEXT_INDEX_VERSION = 2
+CONTEXT_INDEX_VERSION = 3
 CONTEXT_INDEX_MAX_BYTES = 256 * 1024
 
 
@@ -194,7 +194,7 @@ class MemoryStore:
             not isinstance(value, dict)
             or set(value) != {
                 'v', 'signature', 'checksum', 'seq', 'version', 'active',
-                'sections', 'renderer', 'media',
+                'activeObservations', 'sections', 'renderer', 'media',
             }
             or value.get('v') != CONTEXT_INDEX_VERSION
             or value.get('renderer') != RENDERER_VERSION
@@ -256,6 +256,13 @@ class MemoryStore:
                 return None
             total_active += total
         if total_active != active:
+            return None
+        active_observations = value.get('activeObservations')
+        if (
+            type(active_observations) is not int
+            or active_observations < 0
+            or active_observations > sections['observations']['total']
+        ):
             return None
         media = value.get('media')
         if not isinstance(media, dict) or set(media) != {

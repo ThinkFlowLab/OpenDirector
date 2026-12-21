@@ -1394,10 +1394,12 @@ def build_context_snapshot(index: MemoryIndex, *, version: str | None = None) ->
         return {'total': len(records), 'lines': lines}
 
     grouped = {'rules': rules, 'observations': observations, 'decisions': decisions}
+    active_observations = sum(1 for record in observations if record.kind == 'observation')
     return {
         'seq': index.seq,
         'version': resolved_version,
         'active': active,
+        'activeObservations': active_observations,
         'sections': {name: section_payload(name, grouped[name]) for name in MEMORY_SECTION_NAMES},
         'renderer': RENDERER_VERSION,
         'media': _snapshot_media(index),
@@ -1640,11 +1642,10 @@ def prepare_memory_context(
                 media.get('roles') or {},
                 media.get('tombstones') or (),
             )
-            observation_total = int((snapshot.get('sections') or {}).get('observations', {}).get('total', 0))
             return _memory_context_from_rendered(
                 rendered, snapshot['active'], mode, conversation_id, turn_id,
                 cards=cards,
-                active_observations=observation_total,
+                active_observations=int(snapshot['activeObservations']),
                 snapshot_source='context-index',
             )
     try:
