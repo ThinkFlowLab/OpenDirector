@@ -34,6 +34,7 @@ const openrouterUrl = "https://openrouter.ai/api/v1";
 const optionUrl = `http://127.0.0.1:12345/options/${suffix}`;
 const optionChatModel = `connection-chat-options-${suffix}`;
 const rejectedSpeechModel = `speech-unknown-${suffix}`;
+const workspaceOneKeyUrl = `https://ws-onekey${suffix}.cn-beijing.maas.aliyuncs.com/api/v1`;
 const before = await (await fetch(base + "/api/model-configs", { headers })).json();
 const beforeIds = new Set(before.map((item) => item.id));
 const createdIds = [];
@@ -171,8 +172,11 @@ try {
   for (const name of chatModels) {
     if (await form.getByRole("checkbox", { name, exact: true }).isChecked()) autoChat.push(name);
   }
-  assert.equal(autoChat.length, 1, "discovery selects one random chat model");
-  await form.getByRole("checkbox", { name: autoChat[0], exact: true }).uncheck();
+  assert.deepEqual([...autoChat].sort(), [...chatModels].sort(),
+    "discovery selects every returned chat model outside Model Studio one-key setup");
+  for (const name of autoChat) {
+    await form.getByRole("checkbox", { name, exact: true }).uncheck();
+  }
   const refetched = page.waitForResponse((response) =>
     response.url().endsWith("/api/model-configs/discover-many")
     && response.request().method() === "POST");
@@ -948,9 +952,8 @@ try {
         `${id} returned by this discovery is not marked unverified`,
       );
     }
-    assert.equal(selected.length, 1,
-      `each modality selects one random discovered model by default: ${selected.join(", ")}`);
-    assert.ok(ids.includes(selected[0]));
+    assert.deepEqual([...selected].sort(), [...ids].sort(),
+      `each modality selects every discovered model by default: ${selected.join(", ")}`);
   }
   await backToServiceList(minimaxUrl);
 
@@ -1386,6 +1389,15 @@ try {
     await wizard.getByRole("combobox", { name: "Provider", exact: true }).click();
     await wizard.getByRole("option", { name: "Alibaba Cloud Model Studio (Beijing)", exact: true }).click();
     await wizard.getByLabel("API Key", { exact: true }).fill("fixture-bailian");
+    const wizardPresetRow = wizard.locator(".cw-model-option").filter({
+      has: firstRun.getByRole("checkbox", { name: "qwen3.8-max", exact: true }),
+    });
+    await wizardPresetRow.getByRole("button", {
+      name: "Show service capabilities for qwen3.8-max", exact: true,
+    }).click();
+    const wizardImageInput = wizard.getByRole("checkbox", { name: "Image understanding", exact: true });
+    assert.equal(await wizardImageInput.isChecked(), true);
+    await wizardImageInput.uncheck();
     await wizard.getByRole("button", { name: "Configure all modalities with one API key", exact: true }).click();
     const bailianMulti = wizard.getByRole("form", { name: "Add a connection" });
     await bailianMulti.waitFor();
@@ -1494,16 +1506,93 @@ try {
       Object.fromEntries(wizardRows.map((item) => [item.kind, item.protocol])),
       { agent: "openai", image: "bailian_image", video: "happywan_video", audio: "bailian_audio" },
     );
+    assert.deepEqual(wizardRows.find((item) => item.kind === "agent").inputModalities, ["text"],
+      "one-key setup keeps edited agent input modalities");
     createdIds.push(...wizardRows.map((item) => item.id));
   } finally {
     await firstRun.close();
+  }
+
+  const workspaceOneKeyProjectId = crypto.randomUUID();
+  const workspaceOneKeyCreate = await fetch(
+    `${base}/api/creation/projects/${workspaceOneKeyProjectId}/commands`, {
+      method: "POST", headers,
+      body: JSON.stringify({
+        projectId: workspaceOneKeyProjectId, commandId: crypto.randomUUID(), type: "project.create",
+        payload: { name: `Workspace one-key ${workspaceOneKeyProjectId.slice(0, 8)}` },
+      }),
+    });
+  assert.ok(workspaceOneKeyCreate.ok, await workspaceOneKeyCreate.text());
+  const workspaceOneKey = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 1000 } });
+  try {
+    workspaceOneKey.setDefaultTimeout(15000);
+    await workspaceOneKey.addInitScript(() => {
+      localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+      localStorage.setItem("opendirector.locale.v1", "en-US");
+    });
+    await workspaceOneKey.goto(`${base}/ai-tool/ai-canvas/${workspaceOneKeyProjectId}?setup=models`);
+    const workspaceDialog = workspaceOneKey.locator("dialog");
+    const videoSetup = workspaceDialog.locator(".cw-model-setup-row").filter({ hasText: "Video model" });
+    await videoSetup.waitFor();
+    await videoSetup.getByRole("button").first().click();
+    const addWorkspaceService = workspaceDialog.getByRole("button", { name: "Add service", exact: true });
+    const workspaceForm = workspaceDialog.getByRole("form", { name: "Add service" });
+    await addWorkspaceService.or(workspaceForm).first().waitFor();
+    if (await addWorkspaceService.count()) await addWorkspaceService.first().click();
+    await workspaceForm.waitFor();
+    await workspaceDialog.getByRole("combobox", { name: "Provider", exact: true }).click();
+    await workspaceDialog.getByRole("option", {
+      name: "Alibaba Cloud Model Studio (Beijing)", exact: true,
+    }).click();
+    await workspaceForm.getByLabel("Base URL", { exact: true }).fill(workspaceOneKeyUrl);
+    await workspaceForm.getByLabel("API Key", { exact: true }).fill("fixture-workspace-onekey");
+    await workspaceForm.getByRole("button", {
+      name: "Configure all modalities with one API key", exact: true,
+    }).click();
+    const workspaceMulti = workspaceDialog.getByRole("form", { name: "Add a connection" });
+    await workspaceMulti.waitFor();
+    assert.equal(await workspaceMulti.getByLabel("Service URL (Base URL)").inputValue(),
+      workspaceOneKeyUrl, "one-key setup keeps the workspace URL entered on the media form");
+    await workspaceMulti.getByRole("checkbox", {
+      name: "Automatically check service capabilities",
+    }).uncheck();
+    await workspaceMulti.getByRole("button", { name: "Save connection", exact: true }).click();
+    await workspaceMulti.waitFor({ state: "hidden" });
+    const workspaceRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+      .filter((item) => !beforeIds.has(item.id) && item.url === workspaceOneKeyUrl);
+    createdIds.push(...workspaceRows.map((item) => item.id));
+    assert.deepEqual(workspaceRows.map((item) => item.kind).sort(),
+      ["agent", "audio", "image", "video"],
+      "media-form one-key setup saves every Model Studio modality on the workspace URL");
+    assert.equal(new Set(workspaceRows.map((item) => item.providerId)).size, 1);
+    const workspaceAgent = workspaceRows.find((item) => item.kind === "agent");
+    assert.equal(workspaceAgent.protocol, "openai");
+    assert.equal(workspaceAgent.url, workspaceOneKeyUrl,
+      "the saved agent keeps the shared workspace URL while requests normalize it");
+    await workspaceDialog.getByRole("button", { name: "Chat", exact: true }).click();
+    const workspaceService = workspaceDialog.locator(".cw-model-service")
+      .filter({ hasText: `ws-onekey${suffix}` });
+    await workspaceService.waitFor();
+    await workspaceService.getByRole("button", { name: "Manage", exact: true }).click();
+    const workspaceEdit = workspaceDialog.getByRole("form", { name: "Edit service" });
+    await workspaceEdit.waitFor();
+    await workspaceEdit.locator("summary").filter({
+      hasText: "Advanced connection settings",
+    }).click();
+    assert.equal(
+      await workspaceEdit.getByLabel("Service URL (Base URL)", { exact: true }).inputValue(),
+      workspaceOneKeyUrl.replace("/api/v1", "/compatible-mode/v1"),
+      "reopening the saved agent shows its compatible-mode request endpoint",
+    );
+  } finally {
+    await workspaceOneKey.close();
   }
 
   console.log("Multimodal connection saved two modalities, then retried only the rejected one");
 } finally {
   await browser.close();
   for (const id of createdIds) await fetch(base + "/api/model-configs/" + id, { method: "DELETE", headers });
-  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, openrouterUrl, "https://api.minimax.cn/v2", optionUrl, `http://127.0.0.1:12345/parent-retry/${suffix}`, `http://127.0.0.1:12345/modal-identity/${suffix}`, `http://127.0.0.1:12346/modal-identity-edited/${suffix}`, `http://127.0.0.1:12345/modal-clear/${suffix}`, `http://127.0.0.1:12346/modal-clear-edited/${suffix}`, `http://127.0.0.1:12345/stale-parent/${suffix}`, `http://127.0.0.1:12346/stale-modal/${suffix}`, `http://127.0.0.1:12345/stale-saved-parent/${suffix}`, `http://127.0.0.1:12346/stale-saved-modal/${suffix}`];
+  const urls = [connectionUrl, ttsUrl, higgsfieldUrl, minimaxUrl, openrouterUrl, "https://api.minimax.cn/v2", optionUrl, workspaceOneKeyUrl, `http://127.0.0.1:12345/parent-retry/${suffix}`, `http://127.0.0.1:12345/modal-identity/${suffix}`, `http://127.0.0.1:12346/modal-identity-edited/${suffix}`, `http://127.0.0.1:12345/modal-clear/${suffix}`, `http://127.0.0.1:12346/modal-clear-edited/${suffix}`, `http://127.0.0.1:12345/stale-parent/${suffix}`, `http://127.0.0.1:12346/stale-modal/${suffix}`, `http://127.0.0.1:12345/stale-saved-parent/${suffix}`, `http://127.0.0.1:12346/stale-saved-modal/${suffix}`];
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const after = await (await fetch(base + "/api/model-configs", { headers })).json();
     const ours = after.filter((row) => urls.includes(row.url) && !beforeIds.has(row.id));

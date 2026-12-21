@@ -481,6 +481,9 @@ export function ModelServiceForm({
           models,
           selected: picked,
           autoSelected: [],
+          modelOptions: id === kind
+            ? Object.fromEntries(models.map((modelId) => [modelId, optionsFor(modelId)]))
+            : {},
           discovered: [...models],
           fetched: true,
           selectionInitialized: true,
@@ -504,6 +507,7 @@ export function ModelServiceForm({
         initial={{ ...initialDraft, ...(connectionResume?.draft ?? {}) }}
         initialKinds={connectionResume?.kinds ?? draft}
         initialState={connectionResume}
+        singleDiscoverySelection={bailianAll}
         onStateChange={(state) => {
           setConnectionResume(state);
           if (state.draft?.connectionType)

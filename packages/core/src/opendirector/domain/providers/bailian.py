@@ -1,46 +1,37 @@
 import re
-from urllib.parse import urlsplit
 
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.rule_facts import SERVICE_VOICE_PATTERN
+from opendirector.domain.rule_facts import (
+    BAILIAN_CANONICAL_HOSTS, SERVICE_VOICE_PATTERN, bailian_url_parts,
+)
 
-CANONICAL_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
+CANONICAL_URL = f'https://{BAILIAN_CANONICAL_HOSTS[0]}/compatible-mode/v1'
 IMAGE_MODELS = ('qwen-image-3.0-pro', 'qwen-image-3.0', 'qwen-image-2.1-pro', 'qwen-image-2.1-turbo')
 AUDIO_MODELS = ('qwen3-tts-flash',)
 DEFAULT_VOICE = 'Cherry'
 IMAGE_PROMPT_LIMIT = 8000
 AUDIO_TEXT_LIMIT = 600
-_REGIONS = ('cn-beijing', 'ap-southeast-1', 'ap-northeast-1', 'eu-central-1', 'us-east-1', 'cn-hongkong')
-_WORKSPACE_HOST = re.compile(r'(?:llm|ws)-[a-z0-9]{1,59}\.(' + '|'.join(_REGIONS) + r')\.maas\.aliyuncs\.com')
-_DASHSCOPE_HOSTS = {'dashscope.aliyuncs.com', 'dashscope-intl.aliyuncs.com'}
-_CANONICAL_PATHS = {'', '/compatible-mode/v1', '/api/v1'}
-_WORKSPACE_PATHS = _CANONICAL_PATHS | {'/apps/anthropic'}
+
+
+def _api_base(url, suffix):
+    parts = bailian_url_parts(url)
+    if parts is None:
+        raise ProjectError('请填写阿里云百炼兼容模式 Base URL，并使用 API Key 鉴权。', 422, code='bailian_connection')
+    return f'https://{parts["host"]}/{suffix}'
 
 
 def native_api_base(url):
-    try:
-        parsed = urlsplit(url or '')
-        hostname = (parsed.hostname or '').lower()
-        port = parsed.port
-    except ValueError:
-        raise ProjectError('请填写阿里云百炼兼容模式 Base URL，并使用 API Key 鉴权。', 422, code='bailian_connection') from None
-    canonical = hostname in _DASHSCOPE_HOSTS
-    workspace = bool(_WORKSPACE_HOST.fullmatch(hostname))
-    host = hostname if canonical or workspace else None
-    paths = _WORKSPACE_PATHS if workspace else _CANONICAL_PATHS
-    if (parsed.scheme != 'https' or not host or port not in {None, 443}
-            or parsed.username or parsed.password or parsed.query or parsed.fragment
-            or parsed.path.rstrip('/') not in paths):
-        raise ProjectError('请填写阿里云百炼兼容模式 Base URL，并使用 API Key 鉴权。', 422, code='bailian_connection')
-    return f'https://{host}/api/v1'
+    return _api_base(url, 'api/v1')
+
+
+def compatible_api_base(url):
+    """Map a Model Studio URL to its chat-compatible base; other URLs stay unchanged."""
+    parts = bailian_url_parts(url)
+    return f'https://{parts["host"]}/compatible-mode/v1' if parts else url
 
 
 def is_bailian_url(url):
-    try:
-        native_api_base(url)
-    except ProjectError:
-        return False
-    return True
+    return bailian_url_parts(url) is not None
 
 
 def validate_image_input(prompt, *, has_images=False):

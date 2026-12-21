@@ -252,6 +252,7 @@ export function ModelConnectionForm({
   initialKinds,
   initialState,
   onStateChange,
+  singleDiscoverySelection,
 }: {
   catalog: BackendModels;
   onClose: () => void;
@@ -260,6 +261,7 @@ export function ModelConnectionForm({
   initialKinds?: Partial<Record<ConnectionKind, ConnectionKindDraft>>;
   initialState?: ConnectionFormState;
   onStateChange?: (state: ConnectionFormState) => void;
+  singleDiscoverySelection?: boolean;
 }) {
   const t = useT();
   const fieldId = useId();
@@ -405,6 +407,7 @@ export function ModelConnectionForm({
             : state.autoSelected.filter((id) => discovered.includes(id));
           const initialAuto = (() => {
             if (result.error || state.selectionInitialized) return [];
+            if (!singleDiscoverySelection) return discovered;
             const picked = randomModelChoice(discovered);
             return picked ? [picked] : [];
           })();

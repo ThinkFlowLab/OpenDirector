@@ -1,6 +1,7 @@
 import asyncio
 import io
 import json
+import time
 from uuid import uuid4
 
 import httpx
@@ -8,16 +9,20 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from opendirector.agent.model_gateway import ModelGateway
+from opendirector.application.providers.model_availability import requests_for
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers import bailian
-from opendirector.domain.providers.capabilities import ImageRequest, SpeechRequest
+from opendirector.domain.providers.capabilities import ChatRequest, ImageRequest, SpeechRequest
 from opendirector.domain.voices import effective_speech_voice
 from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.integrations.chat_completions import ChatCompletions
 from opendirector.integrations.model_adapters import (
     BailianImages,
     BailianSpeech,
+    OpenAIChat,
     adapter_for,
 )
 from opendirector.integrations import model_capabilities
@@ -340,6 +345,83 @@ def test_native_discovery_enforces_overall_deadline(monkeypatch):
         asyncio.run(read_service_models(
             AUDIO_CONFIG, httpx.MockTransport(handle)))
     assert failure.value.code == 'request_failed'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('stalled', ['response', 'chunk'])
+async def test_native_discovery_deadline_covers_stalled_pages(monkeypatch, stalled):
+    monkeypatch.setattr(model_capabilities, '_BAILIAN_MODEL_DEADLINE_SECONDS', 0.05)
+
+    class StalledStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            await asyncio.sleep(5)
+            yield b'{}'
+
+    async def handle(request):
+        if stalled == 'response':
+            await asyncio.sleep(5)
+        return httpx.Response(200, stream=StalledStream())
+
+    started = time.monotonic()
+    with pytest.raises(ProjectError) as failure:
+        await read_service_models(AUDIO_CONFIG, httpx.MockTransport(handle))
+    assert failure.value.code == 'request_failed'
+    assert time.monotonic() - started < 1
+
+
+@pytest.mark.anyio
+async def test_workspace_agent_requests_use_compatible_mode_endpoint():
+    config = {**AGENT_CONFIG, 'url': WORKSPACE_URL}
+    expected = 'https://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions'
+    assert requests_for(config)[0].path == '/compatible-mode/v1/chat/completions'
+
+    calls = []
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(
+            200, headers={'content-type': 'text/event-stream'},
+            content=b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+    parts = [part async for part in ChatCompletions(httpx.MockTransport(handle)).stream(
+        config, {'model': AGENT_CONFIG['modelId'], 'messages': [], 'stream': True})]
+    assert any(part.get('text') == 'ok' for part in parts)
+    assert str(calls[0].url) == expected
+
+    def chat_handle(request):
+        calls.append(request)
+        return httpx.Response(200, json={'choices': [{'message': {'content': 'ok'}, 'finish_reason': 'stop'}]})
+    answer = await OpenAIChat(httpx.MockTransport(chat_handle)).chat(
+        config, ChatRequest(messages=({'role': 'user', 'content': 'hi'},), max_tokens=32))
+    assert answer == 'ok'
+    assert str(calls[-1].url) == expected
+
+    gateway_calls = []
+    def gateway_handle(request):
+        gateway_calls.append(request)
+        return httpx.Response(
+            200, headers={'content-type': 'text/event-stream'},
+            content=b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+    gateway = ModelGateway(config, 'auto', 'local-token', 'project', 'turn',
+                           httpx.MockTransport(gateway_handle))
+    async def connect(reader, writer):
+        gateway.connect(reader, writer)
+    server = await asyncio.start_server(connect, '127.0.0.1', 0)
+    try:
+        async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+            async with client.stream(
+                'POST', f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions',
+                headers={'Authorization': 'Bearer local-token'},
+                json={'messages': [{'role': 'user', 'content': 'hello'}]},
+            ) as response:
+                assert response.status_code == 200
+                await response.aread()
+        assert str(gateway_calls[0].url) == expected
+    finally:
+        server.close()
+        await server.wait_closed()
+        tasks = list(gateway.active)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def test_native_discovery_normalizes_workspace_base():

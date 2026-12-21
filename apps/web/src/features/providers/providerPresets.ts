@@ -2,7 +2,7 @@ import type { ModelConfigInput } from "../../backend/models.ts";
 import type { ModelConfig, ModelKind } from "../../backend/rules.ts";
 import { getActiveLocale, tNow } from "../../i18n/messages.ts";
 import type { MessageKey } from "../../i18n/types";
-import { BAILIAN_DEFAULT_URL, BAILIAN_WORKSPACE_PATTERN, bailianUrlRegion, type BailianRegion } from "../canvas/bailianWorkspace.ts";
+import { BAILIAN_CANONICAL_PATTERN, BAILIAN_DEFAULT_URL, BAILIAN_WORKSPACE_PATTERN, bailianUrlRegion, type BailianRegion } from "../canvas/bailianWorkspace.ts";
 
 /** Preset labels are product copy; ids, protocols and URLs stay stable. */
 const EN_NAMES: Record<string, string> = {
@@ -259,7 +259,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     name: "阿里云百炼（北京）",
     kinds: ["agent", "image", "video", "audio"],
     url: BAILIAN_DEFAULT_URL,
-    urlPattern: /^https:\/\/(?:dashscope\.aliyuncs\.com|dashscope-intl\.aliyuncs\.com)(?::443)?(?:\/(?:compatible-mode\/v1|api\/v1))?$/i,
+    urlPattern: BAILIAN_CANONICAL_PATTERN,
     workspaceUrlPattern: BAILIAN_WORKSPACE_PATTERN,
     protocol: "openai",
     protocolsByKind: {

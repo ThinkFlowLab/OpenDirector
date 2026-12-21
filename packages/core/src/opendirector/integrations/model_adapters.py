@@ -1033,7 +1033,7 @@ class OpenAIChat(ModelAdapter):
 
         async def work():
             async with _client(self, config, timeout=120) as client:
-                async with client.stream('POST', endpoint(config['url'], '/chat/completions'), headers=auth_headers(config),
+                async with client.stream('POST', endpoint(bailian.compatible_api_base(config['url']), '/chat/completions'), headers=auth_headers(config),
                                          json=payload) as response:
                     value = json.loads(await bounded(response, stage='check', secrets=(config.get('apiKey', ''),)))
             choice = value['choices'][0]

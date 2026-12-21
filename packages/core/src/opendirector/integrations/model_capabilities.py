@@ -1,4 +1,5 @@
 """Read service model lists and resolve video capabilities."""
+import asyncio
 import json
 import logging
 import time
@@ -50,21 +51,26 @@ async def _bailian_native_models(config, transport=None):
                                      timeout=15, follow_redirects=False) as client:
             deadline = time.monotonic() + _BAILIAN_MODEL_DEADLINE_SECONDS
             for page_no in range(1, 21):
-                if time.monotonic() >= deadline:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
                     raise ProjectError('读取阿里云百炼模型列表超时，请重试。', code='request_failed')
-                async with client.stream('GET', endpoint(base, suffix), headers=auth_headers(config),
-                                         params={'page_no': page_no, 'page_size': 100}) as response:
-                    if response.status_code != 200:
-                        raise ProjectError(
-                            f'读取模型列表失败（HTTP {response.status_code}，'
-                            f'GET {endpoint(base, suffix)}）：{_model_list_hint(response.status_code, suffix)}；'
-                            f'未修改配置。', code='model_list_http_error')
-                    data = bytearray()
-                    async for chunk in response.aiter_bytes():
-                        data.extend(chunk)
-                        if len(data) > 4 * 1024 * 1024:
-                            raise ProjectError('模型声明超过限制，未修改配置。')
-                value = json.loads(data)
+                try:
+                    async with asyncio.timeout(remaining):
+                        async with client.stream('GET', endpoint(base, suffix), headers=auth_headers(config),
+                                                 params={'page_no': page_no, 'page_size': 100}) as response:
+                            if response.status_code != 200:
+                                raise ProjectError(
+                                    f'读取模型列表失败（HTTP {response.status_code}，'
+                                    f'GET {endpoint(base, suffix)}）：{_model_list_hint(response.status_code, suffix)}；'
+                                    f'未修改配置。', code='model_list_http_error')
+                            data = bytearray()
+                            async for chunk in response.aiter_bytes():
+                                data.extend(chunk)
+                                if len(data) > 4 * 1024 * 1024:
+                                    raise ProjectError('模型声明超过限制，未修改配置。')
+                        value = json.loads(data)
+                except TimeoutError:
+                    raise ProjectError('读取阿里云百炼模型列表超时，请重试。', code='request_failed') from None
                 output = value.get('output') if isinstance(value, dict) else None
                 models = output.get('models') if isinstance(output, dict) else None
                 if not isinstance(models, list):

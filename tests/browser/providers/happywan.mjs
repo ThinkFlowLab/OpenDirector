@@ -133,6 +133,8 @@ test("happywan", async () => {
       await page.getByText(en ? "Using the default Alibaba Cloud Model Studio (Beijing) address" : "已使用阿里云百炼（北京）默认地址", { exact: true }).waitFor();
       await base.fill("https://dashscope-intl.aliyuncs.com/compatible-mode/v1");
       await page.getByText(en ? "Using the default Alibaba Cloud Model Studio (Singapore) address" : "已使用阿里云百炼（新加坡）默认地址", { exact: true }).waitFor();
+      assert.equal(await endpoint.inputValue(), "https://dashscope-intl.aliyuncs.com/api/v1",
+        "canonical media requests display the native Model Studio endpoint");
       const canonicalKeyLink = page.getByRole("link", {
         name: en ? "Get the Model Studio Base URL and API key (Singapore)" : "获取百炼 Base URL 和 API Key（新加坡）",
         exact: true,
@@ -143,6 +145,8 @@ test("happywan", async () => {
         "https://bailian.console.aliyun.com/ap-southeast-1/model/settings/api-key",
       );
       await base.fill("https://dashscope.aliyuncs.com/compatible-mode/v1");
+      assert.equal(await endpoint.inputValue(), "https://dashscope.aliyuncs.com/api/v1",
+        "Beijing canonical media requests display the native Model Studio endpoint");
       await key.fill("before-url");
       await base.fill("https://dashscope-intl.aliyuncs.com/compatible-mode/v1");
       assert.equal(await key.inputValue(), "", "switching canonical Beijing to Singapore clears the key");

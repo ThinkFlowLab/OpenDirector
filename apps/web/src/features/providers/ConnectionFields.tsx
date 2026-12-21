@@ -125,7 +125,8 @@ export function useConnectionDraft(initial: ModelConfigInput, saved?: ModelConfi
   const credentialTarget = workspace?.url
     ?? canonical
     ?? (bailian ? (credentialUrl ?? "") : fields.url.trim());
-  const url = workspace && saved?.protocol === fields.protocol && bailianWorkspace(saved.url)?.url === workspace.url
+  const url = mediaBailian && workspace && saved?.protocol === fields.protocol
+    && bailianWorkspace(saved.url)?.url === workspace.url
     ? saved.url
     : endpoint ? endpoint.url : mediaBailian ? "" : agentEndpoint ?? fields.url;
   const value = credentialUrl !== undefined && credentialUrl !== credentialTarget

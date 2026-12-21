@@ -213,14 +213,15 @@ test("Provider Presets — MiniMax chat presets offer M4 and M3.1 Flash on both 
     };
     assert.deepEqual(bailianWorkspace("  HTTPS://WS-Example.AP-SOUTHEAST-1.maas.aliyuncs.com:443/compatible-mode/v1/  "), workspace);
     assert.deepEqual(bailianWorkspace(workspace.url), workspace);
-    for (const [input, expected] of [
-      ["https://dashscope.aliyuncs.com/compatible-mode/v1", "https://dashscope.aliyuncs.com/compatible-mode/v1"],
-      ["https://dashscope.aliyuncs.com/api/v1/", "https://dashscope.aliyuncs.com/compatible-mode/v1"],
-      ["https://DASHSCOPE-INTL.aliyuncs.com:443", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"],
+    for (const [input, compatible, native] of [
+      ["https://dashscope.aliyuncs.com/compatible-mode/v1", "https://dashscope.aliyuncs.com/compatible-mode/v1", "https://dashscope.aliyuncs.com/api/v1"],
+      ["https://dashscope.aliyuncs.com/api/v1/", "https://dashscope.aliyuncs.com/compatible-mode/v1", "https://dashscope.aliyuncs.com/api/v1"],
+      ["https://DASHSCOPE-INTL.aliyuncs.com:443", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "https://dashscope-intl.aliyuncs.com/api/v1"],
+      ["https://dashscope-intl.aliyuncs.com/compatible-mode/v1//", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "https://dashscope-intl.aliyuncs.com/api/v1"],
     ] as const) {
-      assert.equal(bailianCanonicalBase(input), expected, input);
+      assert.equal(bailianCanonicalBase(input), compatible, input);
       assert.equal(bailianBaseUrl(input)?.workspace, null, input);
-      assert.equal(bailianBaseUrl(input)?.url, expected, input);
+      assert.equal(bailianBaseUrl(input)?.url, native, input);
     }
     assert.deepEqual(bailianBaseUrl(workspace.url), { workspace, url: workspace.url });
     assert.equal(bailianCanonicalRegion("https://dashscope.aliyuncs.com/compatible-mode/v1"), "cn-beijing");
