@@ -1875,13 +1875,24 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 current_segment=segment_meta,
                 reference_message=reference_message,
             )
-            attachment_plan = agent_attachments.select_attachments(
-                current_turn_references,
-                assets,
-                plan['directory'],
-                image_capability,
-                policy_enabled=image_capability.policy_enabled,
-            )
+            def select_attachments() -> agent_attachments.AttachmentPlan:
+                media_reader = None
+
+                def read_media(asset_id):
+                    nonlocal media_reader
+                    if media_reader is None:
+                        media_reader = runtimes.business.assets.snapshot_media_reader(snapshot)
+                    return media_reader(asset_id)
+
+                return agent_attachments.select_attachments(
+                    current_turn_references,
+                    assets,
+                    read_media,
+                    image_capability,
+                    policy_enabled=image_capability.policy_enabled,
+                )
+
+            attachment_plan = await asyncio.to_thread(select_attachments)
             memory_prefix = ''
             memory_reserve = 0
             memory_version_candidate = None

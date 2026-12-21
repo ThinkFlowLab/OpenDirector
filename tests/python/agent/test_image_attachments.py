@@ -8,6 +8,7 @@ from PIL import Image
 
 from opendirector.agent import attachments
 from opendirector.domain.agent_runtime import negotiate_structured_image
+from opendirector.domain.projects import ProjectError
 
 
 def _image_bytes(size=(13, 7), color='purple', format='PNG'):
@@ -25,8 +26,22 @@ def _asset(root: Path, asset_id: str, data: bytes, mime='image/png', size=(13, 7
         id=asset_id, path=f'assets/{asset_id}', kind='image',
         revision=revision, fingerprint=f'sha256:{asset_id}',
         name=f'{asset_id}.png',
-        metadata=SimpleNamespace(mimeType=mime, width=size[0], height=size[1]),
+        metadata=SimpleNamespace(mimeType=mime, width=size[0], height=size[1],
+                                 size=len(data) if data is not None else 0),
     )
+
+
+def _reader(root: Path, assets):
+    def read(asset_id):
+        asset = assets[asset_id]
+        path = Path(root) / asset.path
+        try:
+            stream = path.open('rb')
+        except FileNotFoundError:
+            raise ProjectError('素材文件缺失，元信息与历史已保留，请恢复文件。', 409,
+                               code='storage_unavailable') from None
+        return stream, asset
+    return read
 
 
 def _ref(asset, fingerprint=None):
@@ -56,7 +71,7 @@ def test_three_references_select_two_deterministically_and_keep_the_third_as_car
     assets = {key: _asset(tmp_path, key, data) for key in ('a', 'b', 'c')}
     refs = [_ref(assets[key]) for key in ('a', 'b', 'c')]
     plan = attachments.select_attachments(
-        refs, assets, tmp_path, _capability(), policy_enabled=True,
+        refs, assets, _reader(tmp_path, assets), _capability(), policy_enabled=True,
     )
     assert [item.asset_id for item in plan.selected] == ['a', 'b']
     assert [(entry['assetId'], entry['status'], entry['reason']) for entry in plan.omitted] == [
@@ -76,7 +91,8 @@ def test_large_image_is_downscaled_to_512_and_50kb(tmp_path):
     data = buffer.getvalue()
     asset = _asset(tmp_path, 'large', data, size=(4096, 2048))
     plan = attachments.select_attachments(
-        [_ref(asset)], {'large': asset}, tmp_path, _capability(), policy_enabled=True,
+        [_ref(asset)], {'large': asset}, _reader(tmp_path, {'large': asset}), _capability(),
+        policy_enabled=True,
     )
     assert len(plan.selected) == 1
     selected = plan.selected[0]
@@ -101,7 +117,7 @@ def test_invalid_or_non_raster_inputs_are_omitted_with_stable_reasons(tmp_path):
                              fingerprint='sha256:missing', kind='image')),
     ]
     plan = attachments.select_attachments(
-        refs, assets, tmp_path, _capability(), policy_enabled=True,
+        refs, assets, _reader(tmp_path, assets), _capability(), policy_enabled=True,
     )
     assert [item.asset_id for item in plan.selected] == ['good']
     reasons = {entry['assetId']: entry['reason'] for entry in plan.omitted}
@@ -115,19 +131,23 @@ def test_invalid_or_non_raster_inputs_are_omitted_with_stable_reasons(tmp_path):
     }
 
 
+def _forbidden_reader(asset_id):
+    raise AssertionError(f'attachment bytes must not be read for {asset_id}')
+
+
 def test_policy_off_and_capability_rejection_never_touch_bytes(tmp_path):
     asset = _asset(tmp_path, 'image', None)
     missing_path = tmp_path / 'assets' / 'image'
     assert not missing_path.exists()
     disabled = negotiate_structured_image('default', ['text', 'image'], policy_enabled=False)
     plan = attachments.select_attachments(
-        [_ref(asset)], {'image': asset}, tmp_path, disabled, policy_enabled=False,
+        [_ref(asset)], {'image': asset}, _forbidden_reader, disabled, policy_enabled=False,
     )
     assert plan.selected == [] and plan.reason == attachments.ATTACHMENT_POLICY_OFF
     assert plan.as_dict()['enabled'] is False
     rejected = negotiate_structured_image('default', ['text'], policy_enabled=True)
     plan = attachments.select_attachments(
-        [_ref(asset)], {'image': asset}, tmp_path, rejected, policy_enabled=True,
+        [_ref(asset)], {'image': asset}, _forbidden_reader, rejected, policy_enabled=True,
     )
     assert plan.selected == []
     assert plan.reason == 'image_input_model_unsupported'
@@ -138,7 +158,8 @@ def test_policy_off_and_capability_rejection_never_touch_bytes(tmp_path):
 def test_wire_parts_attach_only_to_last_user_message_without_mutating_input(tmp_path):
     asset = _asset(tmp_path, 'image', _image_bytes())
     plan = attachments.select_attachments(
-        [_ref(asset)], {'image': asset}, tmp_path, _capability(), policy_enabled=True,
+        [_ref(asset)], {'image': asset}, _reader(tmp_path, {'image': asset}), _capability(),
+        policy_enabled=True,
     )
     messages = [
         {'role': 'user', 'content': 'first'},
@@ -155,3 +176,53 @@ def test_wire_parts_attach_only_to_last_user_message_without_mutating_input(tmp_
     assert attachments.attach_openai_images(messages, ()) is messages
     claude = plan.selected[0].claude_part()
     assert claude['type'] == 'image' and claude['source']['media_type'] == 'image/jpeg'
+
+
+def test_verified_reader_rejection_omits_asset_without_emitting_attachment(tmp_path):
+    good = _asset(tmp_path, 'good', _image_bytes())
+    tampered = _asset(tmp_path, 'tampered', _image_bytes(color='red'))
+
+    def read(asset_id):
+        if asset_id == 'tampered':
+            raise ProjectError('素材文件内容已变化，已阻止返回错误媒体。', 409,
+                               code='storage_unavailable')
+        return _reader(tmp_path, {'good': good})(asset_id)
+
+    plan = attachments.select_attachments(
+        [_ref(tampered), _ref(good)], {'tampered': tampered, 'good': good}, read,
+        _capability(), policy_enabled=True,
+    )
+    assert [item.asset_id for item in plan.selected] == ['good']
+    assert [(entry['assetId'], entry['reason']) for entry in plan.omitted] == [
+        ('tampered', attachments.ATTACHMENT_VERIFY_FAILED)]
+    audit = plan.as_dict()
+    assert audit['selectedCount'] == 1 and audit['omitted'][0]['reason'] == 'image_attachment_verify_failed'
+    rejected = attachments.select_attachments(
+        [_ref(tampered)], {'tampered': tampered}, read, _capability(), policy_enabled=True,
+    )
+    messages = [{'role': 'user', 'content': 'hi'}]
+    assert rejected.selected == []
+    assert attachments.attach_openai_images(messages, rejected.selected) is messages
+    assert 'image_url' not in str(messages)
+
+
+def test_oversized_source_is_omitted_before_reading_bytes(tmp_path):
+    asset = _asset(tmp_path, 'huge', None)
+    asset.metadata.size = attachments.MAX_SOURCE_BYTES + 1
+    plan = attachments.select_attachments(
+        [_ref(asset)], {'huge': asset}, _forbidden_reader, _capability(), policy_enabled=True,
+    )
+    assert plan.selected == []
+    assert [(entry['assetId'], entry['reason']) for entry in plan.omitted] == [
+        ('huge', attachments.ATTACHMENT_SOURCE_TOO_LARGE)]
+
+
+def test_reader_size_mismatch_omits_asset(tmp_path):
+    asset = _asset(tmp_path, 'short', _image_bytes())
+    asset.metadata.size = asset.metadata.size + 1
+    plan = attachments.select_attachments(
+        [_ref(asset)], {'short': asset}, _reader(tmp_path, {'short': asset}),
+        _capability(), policy_enabled=True,
+    )
+    assert plan.selected == []
+    assert plan.omitted[0]['reason'] == attachments.ATTACHMENT_VERIFY_FAILED

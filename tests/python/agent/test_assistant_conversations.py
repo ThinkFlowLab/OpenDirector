@@ -3512,6 +3512,63 @@ def test_attachment_turn_audits_metadata_without_persisting_image_bytes(tmp_path
         assert 'Referenced project assets:' in rejected['messages'][-1]['content']
 
 
+
+def test_attachment_content_verification_failure_emits_no_image_part(tmp_path, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from opendirector.agent import timing as agent_timing
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    with make_assistant_case(tmp_path, monkeypatch) as assistant:
+        client, _, _ = assistant
+        monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+        monkeypatch.setenv('OPENDIRECTOR_IMAGE_ATTACHMENTS', 'on')
+        root = _memory_project(client, f'Attachment Verify {uuid4().hex[:8]}')
+        path = root + '/assistant'
+        directory, pid = _memory_directory(tmp_path, root)
+        _seed_preference(directory, pid)
+        cid = client.get(path).json()['conversationId']
+        vision_id = str(uuid4())
+        vision = {'id': vision_id, 'kind': 'agent', 'modelId': 'vision-model',
+                  'url': 'http://models.test/v1', 'connectionType': 'api', 'protocol': 'openai',
+                  'authMode': 'none', 'apiKey': '', 'inputModalities': ['text', 'image']}
+        monkeypatch.setattr(ModelConfigs, 'resolve',
+                            lambda self, config_id, kind: dict(vision))
+        captured = []
+
+        async def capture_stream(self, run):
+            captured.append({
+                'attachments': run.image_attachments,
+                'messages': [dict(item) for item in run.messages],
+            })
+            yield {'type': 'delta', 'text': 'ok'}
+
+        monkeypatch.setattr(agent.AgentRuntimes, 'stream', capture_stream)
+        asset_id, original = _upload_image_asset(client, root, 'verified.png', color='red')
+        buffer = BytesIO()
+        Image.new('RGB', (64, 48), 'blue').save(buffer, format='PNG')
+        tampered = buffer.getvalue()
+        assert tampered != original
+        (directory / 'assets' / asset_id).write_bytes(tampered)
+
+        turn_id = str(uuid4())
+        _memory_turn(client, path, cid, 'use tampered reference', modelId=vision_id,
+                     assets=[asset_id], turn_id=turn_id)
+        run = captured[-1]
+        assert run['attachments'] == ()
+        assert 'image_url' not in json.dumps(run['messages'], ensure_ascii=False)
+        timing = agent_timing.read(directory, turn_id)
+        assert timing['attachment']['reason'] == 'image_input_ready'
+        assert timing['attachment']['selectedCount'] == 0
+        assert len(timing['attachment']['omitted']) == 1
+        omitted = timing['attachment']['omitted'][0]
+        assert omitted['assetId'] == asset_id
+        assert omitted['status'] == 'omitted'
+        assert omitted['reason'] == 'image_attachment_verify_failed'
+        assert timing['memory']['fallbackReason'] == 'image_attachment_verify_failed'
+        assert timing['attachment']['totalBytes'] == 0
+
+
 def test_attachment_budget_omits_deterministically_and_off_keeps_baseline(tmp_path, monkeypatch):
     from opendirector.agent import timing as agent_timing
     from opendirector.infrastructure.model_configs import ModelConfigs

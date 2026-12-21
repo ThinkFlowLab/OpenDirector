@@ -11,7 +11,6 @@ from collections.abc import Iterable, Mapping
 import io
 from dataclasses import dataclass, field
 import json
-from pathlib import Path
 from typing import Any
 
 from PIL import Image
@@ -30,6 +29,7 @@ from opendirector.media.processing import open_image
 MAX_ATTACHMENTS = 2
 MAX_LONG_EDGE = 512
 MAX_ENCODED_BYTES = 50 * 1024
+MAX_SOURCE_BYTES = 32 * 1024 * 1024
 MAX_AUDIT_ENTRIES = 32
 
 RASTER_IMAGE_MIMES = frozenset({
@@ -50,12 +50,15 @@ ATTACHMENT_LIMIT = 'image_attachment_limit'
 ATTACHMENT_DECODE_FAILED = 'image_attachment_decode_failed'
 ATTACHMENT_ENCODE_FAILED = 'image_attachment_encode_failed'
 ATTACHMENT_BUDGET = 'image_attachment_budget'
+ATTACHMENT_SOURCE_TOO_LARGE = 'image_attachment_source_too_large'
+ATTACHMENT_VERIFY_FAILED = 'image_attachment_verify_failed'
 
 ATTACHMENT_REASONS = frozenset({
     ATTACHMENT_POLICY_OFF, ATTACHMENT_READY, ATTACHMENT_NOT_IMAGE,
     ATTACHMENT_NON_RASTER, ATTACHMENT_MISSING_ASSET, ATTACHMENT_STALE_REFERENCE,
     ATTACHMENT_LIMIT, ATTACHMENT_DECODE_FAILED, ATTACHMENT_ENCODE_FAILED,
-    ATTACHMENT_BUDGET, IMAGE_INPUT_TRANSPORT_UNSUPPORTED,
+    ATTACHMENT_BUDGET, ATTACHMENT_SOURCE_TOO_LARGE, ATTACHMENT_VERIFY_FAILED,
+    IMAGE_INPUT_TRANSPORT_UNSUPPORTED,
     IMAGE_INPUT_MODEL_UNSUPPORTED, IMAGE_INPUT_RUNTIME_UNKNOWN,
 })
 
@@ -281,12 +284,16 @@ def _reference_is_stale(ref: Mapping[str, Any], asset: Any) -> bool:
 def select_attachments(
     references: Iterable[Any],
     assets: Mapping[str, Any],
-    directory: Path,
+    read_media: Any,
     capability: StructuredImageCapability,
     *,
     policy_enabled: bool,
 ) -> AttachmentPlan:
-    """Choose at most two current-turn raster images when the capability allows it."""
+    """Choose at most two current-turn raster images when the capability allows it.
+
+    ``read_media(asset_id) -> (stream, asset)`` must be the snapshot-pinned
+    verified media reader; bytes are never read from a catalog path directly.
+    """
     plan = AttachmentPlan(policy_enabled=policy_enabled, capability=capability)
     refs = _iter_reference_asset_ids(references)
     plan.total_candidates = len(refs)
@@ -324,47 +331,65 @@ def select_attachments(
             elif selected_count >= MAX_ATTACHMENTS:
                 reason = ATTACHMENT_LIMIT
         if reason is None:
-            path = Path(directory) / str(getattr(asset, 'path', ''))
-            try:
-                source = path.read_bytes()
-            except OSError:
-                reason = ATTACHMENT_MISSING_ASSET
+            metadata = getattr(asset, 'metadata', None)
+            expected_size = getattr(metadata, 'size', None)
+            if not isinstance(expected_size, int) or isinstance(expected_size, bool) or expected_size < 0:
+                reason = ATTACHMENT_VERIFY_FAILED
+            elif expected_size > MAX_SOURCE_BYTES:
+                reason = ATTACHMENT_SOURCE_TOO_LARGE
             else:
                 try:
-                    encoded, width, height = _encode_attachment(source)
-                except ValueError as failure:
-                    reason = str(failure)
+                    stream, _ = read_media(asset_id)
+                except ProjectError as failure:
+                    reason = (ATTACHMENT_MISSING_ASSET if failure.status == 404
+                              else ATTACHMENT_VERIFY_FAILED)
                 except OSError:
-                    reason = ATTACHMENT_ENCODE_FAILED
+                    reason = ATTACHMENT_VERIFY_FAILED
                 else:
-                    attachment = ImageAttachment(
-                        asset_id=asset_id,
-                        revision=int(getattr(asset, 'revision', 0) or 0),
-                        fingerprint=str(getattr(asset, 'fingerprint', '')),
-                        mime_type='image/jpeg',
-                        source_mime_type=_asset_mime(asset),
-                        width=width,
-                        height=height,
-                        bytes=len(encoded),
-                        data=encoded,
-                    )
-                    plan.selected.append(attachment)
-                    selected_count += 1
-                    entry.update({
-                        'status': 'selected',
-                        'reason': None,
-                        'mimeType': attachment.mime_type,
-                        'width': width,
-                        'height': height,
-                        'bytes': len(encoded),
-                        'fingerprint': attachment.fingerprint,
-                        'revision': attachment.revision,
-                    })
-                    if len(plan.candidates) < MAX_AUDIT_ENTRIES:
-                        plan.candidates.append(entry)
+                    try:
+                        with stream:
+                            source = stream.read(MAX_SOURCE_BYTES + 1)
+                    except OSError:
+                        reason = ATTACHMENT_VERIFY_FAILED
                     else:
-                        plan.truncated = True
-                    continue
+                        if len(source) != expected_size:
+                            reason = ATTACHMENT_VERIFY_FAILED
+                        else:
+                            try:
+                                encoded, width, height = _encode_attachment(source)
+                            except ValueError as failure:
+                                reason = str(failure)
+                            except OSError:
+                                reason = ATTACHMENT_ENCODE_FAILED
+                            else:
+                                attachment = ImageAttachment(
+                                    asset_id=asset_id,
+                                    revision=int(getattr(asset, 'revision', 0) or 0),
+                                    fingerprint=str(getattr(asset, 'fingerprint', '')),
+                                    mime_type='image/jpeg',
+                                    source_mime_type=_asset_mime(asset),
+                                    width=width,
+                                    height=height,
+                                    bytes=len(encoded),
+                                    data=encoded,
+                                )
+                                plan.selected.append(attachment)
+                                selected_count += 1
+                                entry.update({
+                                    'status': 'selected',
+                                    'reason': None,
+                                    'mimeType': attachment.mime_type,
+                                    'width': width,
+                                    'height': height,
+                                    'bytes': len(encoded),
+                                    'fingerprint': attachment.fingerprint,
+                                    'revision': attachment.revision,
+                                })
+                                if len(plan.candidates) < MAX_AUDIT_ENTRIES:
+                                    plan.candidates.append(entry)
+                                else:
+                                    plan.truncated = True
+                                continue
         entry.update({'status': 'omitted', 'reason': reason})
         plan.omitted.append(entry)
         if len(plan.candidates) < MAX_AUDIT_ENTRIES:
