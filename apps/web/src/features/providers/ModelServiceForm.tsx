@@ -1,4 +1,5 @@
 import { ProviderPicker } from "./ProviderPicker";
+import "./model-settings.css";
 import {
   useEffect,
   useId,
@@ -347,6 +348,15 @@ export function ModelServiceForm({
     const preset = PROVIDER_PRESETS.find((item) => item.id === id);
     setPresetId(id);
     setProtocolChosen(true);
+    if (mode === "manage" && kind === "video" && id === "vllm-omni-video" &&
+        connection?.connectionType === "self_hosted" && connection.protocol === "comfyui" &&
+        !connection.localCapabilities) {
+      update({ protocol: "vllm_omni" });
+      setConnectionOpen(true);
+      setLoaded(false);
+      setDiscoveryError("");
+      return;
+    }
     setConnection(undefined);
     const presetModels = [...(preset?.modelsByKind?.[kind] ?? [])];
     setSelectedModels(presetModels);
