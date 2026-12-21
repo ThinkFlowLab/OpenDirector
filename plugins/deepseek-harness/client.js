@@ -6,241 +6,236 @@ window.__ModuleLoader__.load({
     const icon =
       'data:image/png;base64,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'
     const strings = {
-      lang: ['zh-CN', 'en-US', 'ar-EG'],
-      recent: ['最近工程', 'Recent projects', 'المشاريع الحديثة'],
-      projects: ['工程列表', 'Projects', 'المشاريع'],
-      projectName: ['工程名称', 'Project name', 'اسم المشروع'],
-      modified: ['最近修改', 'Last modified', 'آخر تعديل'],
-      searchProjects: ['搜索工程', 'Search projects', 'بحث في المشاريع'],
-      results: ['搜索结果', 'Search results', 'نتائج البحث'],
-      noResults: ['没有匹配的工程', 'No matching projects', 'لا توجد مشاريع مطابقة'],
-      clearSearch: ['清空搜索', 'Clear search', 'مسح البحث'],
-      refreshList: ['刷新', 'Refresh', 'تحديث'],
-      loadingList: ['正在读取工程…', 'Loading projects…', 'جارٍ تحميل المشاريع…'],
-      emptyList: ['当前工作区暂无工程。', 'No projects in this workspace.', 'لا توجد مشاريع في مساحة العمل هذه.'],
-      listError: ['无法读取工程列表，请刷新重试。', 'Could not load projects. Refresh to retry.', 'تعذّر تحميل المشاريع. حدّث الصفحة وحاول مرة أخرى.'],
-      showAll: ['查看全部工程', 'Show all projects', 'عرض كل المشاريع'],
-      less: ['收起', 'Show fewer', 'عرض أقل'],
+      lang: ['zh-CN', 'en-US'],
+      recent: ['最近工程', 'Recent projects'],
+      projects: ['工程列表', 'Projects'],
+      projectName: ['工程名称', 'Project name'],
+      modified: ['最近修改', 'Last modified'],
+      searchProjects: ['搜索工程', 'Search projects'],
+      results: ['搜索结果', 'Search results'],
+      noResults: ['没有匹配的工程', 'No matching projects'],
+      clearSearch: ['清空搜索', 'Clear search'],
+      refreshList: ['刷新', 'Refresh'],
+      loadingList: ['正在读取工程…', 'Loading projects…'],
+      emptyList: ['当前工作区暂无工程。', 'No projects in this workspace.'],
+      listError: ['无法读取工程列表，请刷新重试。', 'Could not load projects. Refresh to retry.'],
+      showAll: ['查看全部工程', 'Show all projects'],
+      less: ['收起', 'Show fewer'],
 
-      title: ['OpenDirector', 'OpenDirector', 'OpenDirector'],
-      upgrade: ['立即升级', 'Upgrade now', 'ترقية الآن'],
-      upgradeDesktop: ['升级并重启', 'Update and restart', 'تحديث وإعادة تشغيل'],
-      desktopDownload: ['正在下载桌面版…', 'Downloading OpenDirector Desktop…', 'جارٍ تنزيل OpenDirector Desktop…'],
-      desktopVerifyProgress: ['正在校验安装包…', 'Verifying installer…', 'جارٍ التحقق من المثبّت…'],
-      windowsUpgrade: ['升级（需手动退出）', 'Update (manual quit required)', 'تحديث (يلزم الخروج يدويًا)'],
-      unhealthy: ['进程运行中 · 服务无响应', 'Running · Not responding', 'قيد التشغيل · لا يستجيب'],
+      title: ['OpenDirector', 'OpenDirector'],
+      site: ['官网', 'Website'],
+      github: ['GitHub', 'GitHub'],
+      external: ['在新窗口打开', 'Opens in a new window'],
+      intro: [
+        '在对话里让 AI 剪出第一版，再到画布里挑镜头、调节奏。',
+        'Ask for a rough cut in chat, then refine each shot on the canvas.',
+      ],
+      upgrade: ['立即升级', 'Upgrade now'],
+      upgradeDesktop: ['升级并重启', 'Update and restart'],
+      desktopDownload: ['正在下载桌面版…', 'Downloading OpenDirector Desktop…'],
+      desktopVerifyProgress: ['正在校验安装包…', 'Verifying installer…'],
+      windowsUpgrade: ['升级（需手动退出）', 'Update (manual quit required)'],
+      unhealthy: ['进程运行中 · 服务无响应', 'Running · Not responding'],
       windowsQuit: [
         '请在桌面版按 Ctrl+Q 退出，随后将自动安装并重启。',
         'Press Ctrl+Q in Desktop to continue. Installation and restart will follow.',
-        'اضغط Ctrl+Q في تطبيق سطح المكتب للمتابعة. سيتبع ذلك التثبيت وإعادة التشغيل.',
       ],
       windowsUnconfirmed: [
         '无法确认 Windows 升级结果，请检查桌面版安装和运行状态。',
         'Could not confirm the Windows update. Check the installation and whether Desktop is running.',
-        'تعذّر تأكيد تحديث Windows. تحقق من التثبيت ومن تشغيل تطبيق سطح المكتب.',
       ],
       desktopQuit: [
         '正在等待桌面版退出，请查看桌面版提示…',
         'Waiting for Desktop to quit. Check Desktop for a prompt…',
-        'في انتظار خروج تطبيق سطح المكتب. تحقق من أي مطالبة فيه…',
       ],
-      desktopRestart: ['正在重启并验证新版…', 'Restarting and checking the new version…', 'جارٍ إعادة التشغيل والتحقق من الإصدار الجديد…'],
-      desktopSuccess: ['桌面版已升级至', 'Desktop updated to', 'تم تحديث تطبيق سطح المكتب إلى'],
+      desktopRestart: ['正在重启并验证新版…', 'Restarting and checking the new version…'],
+      desktopSuccess: ['桌面版已升级至', 'Desktop updated to'],
       desktopPermission: [
         '无法写入“应用程序”目录，请检查权限。',
         'Check write access to the Applications folder.',
-        'تحقق من صلاحية الكتابة في مجلد Applications.',
       ],
-      desktopVerify: ['无法验证桌面版或安装包。', 'Could not verify the app or installer.', 'تعذّر التحقق من التطبيق أو المثبّت.'],
-      desktopCancelled: ['桌面版未退出，已取消此次升级。', 'Desktop did not quit. Update cancelled.', 'لم يخرج تطبيق سطح المكتب. أُلغي التحديث.'],
+      desktopVerify: ['无法验证桌面版或安装包。', 'Could not verify the app or installer.'],
+      desktopCancelled: ['桌面版未退出，已取消此次升级。', 'Desktop did not quit. Update cancelled.'],
       desktopRestored: [
         '新版未能启动，已恢复原版本。',
         'The update failed to launch. Restored the previous version.',
-        'فشل تشغيل التحديث. استُعيد الإصدار السابق.',
       ],
       desktopUnconfirmed: [
         '尚未确认新版启动，已保留原应用备份。请检查桌面版。',
         'Startup is unconfirmed. The previous app is backed up. Check Desktop.',
-        'بدء التشغيل غير مؤكد. احتُفظ بنسخة احتياطية من التطبيق السابق. تحقق من تطبيق سطح المكتب.',
       ],
       desktopFailed: [
         '升级未完成，请检查网络、应用位置和系统提示后重新检测。',
         'Update incomplete. Check the network, app location and system prompts, then check again.',
-        'لم يكتمل التحديث. تحقق من الشبكة وموقع التطبيق ومطالبات النظام، ثم تحقق مرة أخرى.',
       ],
-      downloadUpgrade: ['下载升级包', 'Download update', 'تنزيل التحديث'],
+      downloadUpgrade: ['下载升级包', 'Download update'],
       upgradeRunning: [
         '升级会重启本地服务，正在执行的任务可能中断。工程和设置会保留。',
         'Upgrading restarts the local service and may interrupt jobs. Projects and settings will be kept.',
-        'ستؤدي الترقية إلى إعادة تشغيل الخدمة المحلية وقد تقاطع المهام. ستُحفظ المشاريع والإعدادات.',
       ],
-      upgradeStopped: ['升级后本地服务仍将保持关闭。', 'The local service will stay off after the upgrade.', 'ستظل الخدمة المحلية متوقفة بعد الترقية.'],
-      confirmUpgrade: ['确认升级', 'Confirm upgrade', 'تأكيد الترقية'],
-      upgraded: ['本地服务已升级至', 'Local service upgraded to', 'تمت ترقية الخدمة المحلية إلى'],
+      upgradeStopped: ['升级后本地服务仍将保持关闭。', 'The local service will stay off after the upgrade.'],
+      confirmUpgrade: ['确认升级', 'Confirm upgrade'],
+      upgraded: ['本地服务已升级至', 'Local service upgraded to'],
       upgradeFailed: [
         '升级失败，已保留原版本。请检查网络和磁盘空间后重试。',
         'Upgrade failed. The previous version was kept. Check your network and disk space, then retry.',
-        'فشلت الترقية. احتُفظ بالإصدار السابق. تحقق من الشبكة ومساحة القرص، ثم حاول مرة أخرى.',
       ],
       recoveryFailed: [
         '无法确认重启状态。请重新检测本地服务。',
         'Could not verify the restart. Check the local service again.',
-        'تعذّر التحقق من إعادة التشغيل. تحقق من الخدمة المحلية مرة أخرى.',
       ],
-      updateAvailable: ['有新版本', 'Update available', 'يتوفر تحديث'],
-      releaseNotes: ['查看发布说明', 'View release notes', 'عرض ملاحظات الإصدار'],
-      viewPackage: ['在 PyPI 查看', 'View on PyPI', 'العرض على PyPI'],
-      services: ['服务连接', 'Services', 'الخدمات'],
-      desktop: ['OpenDirector 桌面版', 'OpenDirector Desktop', 'تطبيق OpenDirector لسطح المكتب'],
-      local: ['本地服务', 'Local service', 'خدمة محلية'],
-      remote: ['远程服务', 'Remote', 'عن بُعد'],
-      cancel: ['取消', 'Cancel', 'إلغاء'],
-      missing: ['未发现', 'Not found', 'غير موجود'],
-      found: ['已发现', 'Detected', 'تم العثور عليه'],
-      uninstalled: ['未安装', 'Not installed', 'غير مثبّت'],
-      setup: [
-        '在本机安装 OpenDirector，使用独立工作区。',
-        'Install OpenDirector locally with a separate workspace.',
-        'ثبّت OpenDirector محليًا بمساحة عمل منفصلة.',
-      ],
-      desktopStopped: ['未运行', 'Not running', 'غير قيد التشغيل'],
-      installDesktop: ['下载安装', 'Download and install', 'تنزيل وتثبيت'],
-      startDesktop: ['启动并连接', 'Start and connect', 'تشغيل واتصال'],
-      desktopInstalling: ['正在安装桌面版…', 'Installing OpenDirector Desktop…', 'جارٍ تثبيت OpenDirector Desktop…'],
-      desktopStarting: ['正在启动并连接…', 'Starting and connecting…', 'جارٍ التشغيل والاتصال…'],
+      updateAvailable: ['有新版本', 'Update available'],
+      releaseNotes: ['查看发布说明', 'View release notes'],
+      viewPackage: ['在 PyPI 查看', 'View on PyPI'],
+      services: ['服务连接', 'Services'],
+      desktop: ['OpenDirector 桌面版', 'OpenDirector Desktop'],
+      local: ['本地服务', 'Local service'],
+      remote: ['远程服务', 'Remote'],
+      cancel: ['取消', 'Cancel'],
+      missing: ['未发现', 'Not found'],
+      found: ['已发现', 'Detected'],
+      uninstalled: ['未安装', 'Not installed'],
+      setup: ['本地服务与桌面版共享工程目录。', 'Local service and Desktop share the same projects.'],
+      desktopStopped: ['未运行', 'Not running'],
+      installDesktop: ['下载安装', 'Download and install'],
+      startDesktop: ['启动并连接', 'Start and connect'],
+      desktopInstalling: ['正在安装桌面版…', 'Installing OpenDirector Desktop…'],
+      desktopStarting: ['正在启动并连接…', 'Starting and connecting…'],
       desktopSetup: [
         '安装完成后将自动启动并连接，已有工程和设置会保留。',
         'Desktop will start and connect automatically after installation. Existing projects and settings are preserved.',
-        'سيبدأ تطبيق سطح المكتب ويتصل تلقائيًا بعد التثبيت. تُحفظ المشاريع والإعدادات الحالية.',
       ],
       desktopInstallFailed: [
         '桌面版安装失败，请检查网络和安装权限后重试。',
         'Installation failed. Check network access and permissions, then try again.',
-        'فشل التثبيت. تحقق من الشبكة وأذونات التثبيت، ثم حاول مرة أخرى.',
       ],
       desktopStartFailed: [
         '未能连接桌面版，请检查启动提示后重新检测。',
         'Could not connect. Check for startup prompts and scan again.',
-        'تعذّر الاتصال. تحقق من مطالبات بدء التشغيل ثم امسح مرة أخرى.',
       ],
       notFound: [
         '未发现可用的桌面版，请先启动 OpenDirector。',
         'No desktop service found. Start OpenDirector first.',
-        'لم يتم العثور على خدمة سطح مكتب. شغّل OpenDirector أولًا.',
       ],
-      connect: ['连接', 'Connect', 'اتصال'],
-      install: ['安装并启动', 'Install and start', 'تثبيت وتشغيل'],
-      checking: ['正在验证服务…', 'Verifying service…', 'جارٍ التحقق من الخدمة…'],
-      preparing: ['正在准备运行环境…', 'Preparing runtime…', 'جارٍ تجهيز بيئة التشغيل…'],
-      downloading: ['正在从 PyPI 安装 OpenDirector…', 'Installing OpenDirector from PyPI…', 'جارٍ تثبيت OpenDirector من PyPI…'],
-      power: ['OpenDirector 本地服务', 'OpenDirector local service', 'خدمة OpenDirector المحلية'],
-      powerOn: ['启动并连接本地服务', 'Start and connect the local service', 'تشغيل الخدمة المحلية والاتصال بها'],
-      powerOff: ['关闭 OpenDirector 本地服务？', 'Turn off the OpenDirector local service?', 'إيقاف خدمة OpenDirector المحلية؟'],
-      stopped: ['已关闭', 'Off', 'متوقفة'],
-      detached: ['运行中 · 未连接', 'Running · Not connected', 'قيد التشغيل · غير متصلة'],
-      turnOff: ['关闭本地服务', 'Turn off local service', 'إيقاف الخدمة المحلية'],
-      running: ['运行中', 'Running', 'قيد التشغيل'],
+      connect: ['连接', 'Connect'],
+      uninstall: ['卸载本地服务', 'Uninstall local service'],
+      uninstallConfirm: ['确认卸载', 'Uninstall'],
+      uninstallNotice: [
+        '只移除 DSH 安装的本地服务运行环境，保留工程、素材和设置。',
+        'Remove only the local runtime installed by DSH. Keep projects, media, and settings.',
+      ],
+      uninstalling: ['正在卸载…', 'Uninstalling…'],
+      uninstallFailed: [
+        '卸载失败。请检查运行环境是否仍在使用，以及你是否有权限删除它。',
+        'Uninstall failed. Check whether the runtime is still in use and you have permission to remove it.',
+      ],
+      latestVersion: ['最新兼容版', 'Latest compatible version'],
+      checkingVersion: ['正在查询最新版本…', 'Checking for the latest version…'],
+      versionUnavailable: ['暂时查不到版本，安装时会重试。', 'Version unavailable. Setup will check again.'],
+      install: ['安装并启动', 'Install and start'],
+      checking: ['正在验证服务…', 'Verifying service…'],
+      preparing: ['正在准备运行环境…', 'Preparing runtime…'],
+      downloading: ['正在从 PyPI 安装 OpenDirector…', 'Installing OpenDirector from PyPI…'],
+      power: ['OpenDirector 本地服务', 'OpenDirector local service'],
+      powerOn: ['启动并连接本地服务', 'Start and connect the local service'],
+      powerOff: ['关闭 OpenDirector 本地服务？', 'Turn off the OpenDirector local service?'],
+      stopped: ['已关闭', 'Off'],
+      detached: ['运行中 · 未连接', 'Running · Not connected'],
+      turnOff: ['关闭本地服务', 'Turn off local service'],
+      running: ['运行中', 'Running'],
       stopConfirm: [
         '任务可能中断，工程和设置会保留。',
         'Running jobs may stop. Projects and settings will be kept.',
-        'قد تتوقف المهام الجارية. ستُحفظ المشاريع والإعدادات.',
       ],
-      stop: ['确认关闭', 'Turn off', 'إيقاف'],
-      stopping: ['正在关闭…', 'Stopping…', 'جارٍ الإيقاف…'],
+      stop: ['确认关闭', 'Turn off'],
+      stopping: ['正在关闭…', 'Stopping…'],
       stopFailed: [
         '未能确认本地服务已关闭，请重新检测。',
         'Could not confirm shutdown. Check the service again.',
-        'تعذّر تأكيد الإيقاف. تحقق من الخدمة مرة أخرى.',
       ],
-      starting: ['正在启动…', 'Starting…', 'جارٍ التشغيل…'],
+      starting: ['正在启动…', 'Starting…'],
       notice: [
-        '从 PyPI 安装到独立工作区 · 需要 uv、FFmpeg 和 ffprobe',
-        'Install from PyPI in a separate workspace · Requires uv, FFmpeg and ffprobe',
-        'التثبيت من PyPI في مساحة عمل منفصلة · يتطلب uv وFFmpeg وffprobe',
+        '从 PyPI 安装到独立环境，与桌面版共享工程 · 需要 uv、FFmpeg 和 ffprobe',
+        'Install from PyPI in an isolated environment and share projects with Desktop · Requires uv, FFmpeg and ffprobe',
       ],
-      linked: ['已连接', 'Connected', 'متصل'],
-      disconnect: ['断开 DSH 连接', 'Disconnect DSH', 'قطع اتصال DSH'],
+      linked: ['已连接', 'Connected'],
+      disconnect: ['断开 DSH 连接', 'Disconnect DSH'],
       disconnectInfo: [
         '切换或断开不会停止已有任务。切换服务后，请使用新会话。',
         'Switching or disconnecting keeps jobs running. Start a new chat after switching.',
-        'التبديل أو قطع الاتصال يُبقي المهام قيد التشغيل. ابدأ محادثة جديدة بعد التبديل.',
       ],
-      open: ['查看 OpenDirector 画布 ↗', 'View OpenDirector canvas ↗', 'عرض لوحة OpenDirector ↗'],
-      chat: ['返回会话', 'Back to chat', 'عودة إلى المحادثة'],
-      remoteInfo: ['已授权的 HTTPS 地址或本机隧道地址', 'Authorized HTTPS origin or local tunnel URL', 'عنوان HTTPS مصرّح به أو رابط نفق محلي'],
-      lost: ['连接中断', 'Offline', 'غير متصل'],
-      retry: ['重新连接', 'Reconnect', 'إعادة الاتصال'],
-      refresh: ['重新检测', 'Check again', 'التحقق مرة أخرى'],
+      open: ['查看 OpenDirector 画布 ↗', 'View OpenDirector canvas ↗'],
+      chat: ['返回会话', 'Back to chat'],
+      remoteInfo: ['已授权的 HTTPS 地址或本机隧道地址', 'Authorized HTTPS origin or local tunnel URL'],
+      lost: ['连接中断', 'Offline'],
+      retry: ['重新连接', 'Reconnect'],
+      refresh: ['重新检测', 'Check again'],
       offline: [
         '服务未响应或接口不兼容。请检查地址、网络和 OpenDirector 运行状态。',
         'Service unreachable or incompatible. Check the address, network and server.',
-        'تعذّر الوصول إلى الخدمة أو أنها غير متوافقة. تحقق من العنوان والشبكة والخادم.',
       ],
       missingUv: [
         '无法运行 uv。请安装 uv 并重启 DSH 后重试。',
         'Cannot run uv. Install uv and restart DSH, then try again.',
-        'تعذّر تشغيل uv. ثبّت uv وأعد تشغيل DSH ثم حاول مرة أخرى.',
       ],
       missingFfmpeg: [
         '无法运行 ffmpeg。请将 FFmpeg 加入 PATH 并重启 DSH。',
         'Cannot run ffmpeg. Add FFmpeg to PATH and restart DSH.',
-        'تعذّر تشغيل ffmpeg. أضف FFmpeg إلى PATH وأعد تشغيل DSH.',
       ],
       missingFfprobe: [
         '无法运行 ffprobe。请将 ffprobe 加入 PATH 并重启 DSH。',
         'Cannot run ffprobe. Add ffprobe to PATH and restart DSH.',
-        'تعذّر تشغيل ffprobe. أضف ffprobe إلى PATH وأعد تشغيل DSH.',
       ],
-      creatingRuntime: ['正在创建 Python 3.12 环境…', 'Creating the Python 3.12 environment…', 'جارٍ إنشاء بيئة Python 3.12…'],
-      checkingRuntime: ['正在检查本地服务…', 'Checking the local service…', 'جارٍ فحص الخدمة المحلية…'],
+      creatingRuntime: ['正在创建 Python 3.12 环境…', 'Creating the Python 3.12 environment…'],
+      checkingRuntime: ['正在检查本地服务…', 'Checking the local service…'],
       runtimeFailed: [
         '无法创建 Python 3.12 环境。请检查 Python 下载连接和目录写入权限。',
         'Could not create the Python 3.12 environment. Check Python download access and directory permissions.',
-        'تعذّر إنشاء بيئة Python 3.12. تحقق من اتصال تنزيل Python وأذونات الكتابة في الدليل.',
       ],
       downloadFailed: [
         '从 PyPI 安装 OpenDirector 失败。请检查网络、代理设置和磁盘空间后重试。',
         'Could not install OpenDirector from PyPI. Check network access, proxy settings and free disk space.',
-        'فشل تثبيت OpenDirector من PyPI. تحقق من الشبكة وإعدادات الوكيل ومساحة القرص ثم حاول مرة أخرى.',
       ],
       runtimeInvalid: [
         '安装后无法运行 OpenDirector 命令。请重新安装本地服务。',
         'The OpenDirector command failed after installation. Reinstall the local service.',
-        'فشل أمر OpenDirector بعد التثبيت. أعد تثبيت الخدمة المحلية.',
       ],
       serviceExited: [
         '本地服务在启动期间退出了。请检查工作区权限和端口占用后重试。',
         'The local service exited during startup. Check workspace permissions and port availability, then retry.',
-        'خرجت الخدمة المحلية أثناء بدء التشغيل. تحقق من أذونات مساحة العمل وتوفر المنفذ ثم حاول مرة أخرى.',
       ],
       startTimeout: [
         '本地服务尚未就绪。请稍后刷新，查看服务是否已启动。',
         'The local service is not ready yet. Refresh in a moment to check its status.',
-        'الخدمة المحلية ليست جاهزة بعد. حدّث بعد لحظة للتحقق من حالتها.',
       ],
       installFailed: [
         '安装中断，请检查网络和磁盘空间后重试。',
         'Installation interrupted. Check network and disk space, then retry.',
-        'انقطع التثبيت. تحقق من الشبكة ومساحة القرص ثم حاول مرة أخرى.',
       ],
       startFailed: [
         '启动失败，请检查本地服务运行环境。',
         'Could not start the local service. Check the runtime.',
-        'تعذّر تشغيل الخدمة المحلية. تحقق من بيئة التشغيل.',
       ],
       invalid: [
         '无法验证连接。请检查地址或刷新 DSH。',
         'Could not verify the connection. Check the URL or refresh DSH.',
-        'تعذّر التحقق من الاتصال. تحقق من الرابط أو حدّث DSH.',
       ],
-      busy: ['正在处理另一项操作。', 'Another operation is in progress.', 'جارٍ تنفيذ عملية أخرى.'],
-      reload: ['请重新启动 DSH 以加载新版连接器。', 'Restart DSH to load the updated connector.', 'أعد تشغيل DSH لتحميل الموصّل المحدّث.'],
-      changed: ['服务已变化，请重新检测。', 'Service changed. Check again.', 'تغيّرت الخدمة. تحقق مرة أخرى.'],
+      busy: ['正在处理另一项操作。', 'Another operation is in progress.'],
+      reload: ['请重新启动 DSH 以加载新版连接器。', 'Restart DSH to load the updated connector.'],
+      changed: ['服务已变化，请重新检测。', 'Service changed. Check again.'],
     }
     const language = (i) => Object.fromEntries(Object.entries(strings).map(([k, v]) => [k, v[i]]))
     const css = `
       .odc{box-sizing:border-box;display:flex;flex-direction:column;height:100%;width:100%;overflow:auto;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);padding:clamp(20px,8vh,76px) 5% 24px}
-      .odc header{display:flex;align-items:center;justify-content:space-between;font-size:20px;font-weight:550}
+      .odc header{display:flex;align-items:center;flex-wrap:wrap;gap:6px 18px;font-size:20px;font-weight:550}
+      .odc-brand,.odc-links{display:flex;align-items:center;gap:9px}
+      .odc-links{flex-wrap:wrap;gap:4px 16px}
+      .odc header button{margin-left:auto;white-space:nowrap}
+      .odc .odc-intro{font-size:14px;margin:12px 0 -10px}
+      .odc a.odc-external{min-height:26px;padding:0;gap:4px;white-space:nowrap;font-weight:450;border-radius:3px}
+      .odc a.odc-external span:first-child{text-decoration:underline;text-underline-offset:3px;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent)}
+      .odc a.odc-external:hover,.odc a.odc-external:focus-visible{color:var(--dsw-alias-label-primary)}
+      .odc a.odc-external:focus-visible{outline:2px solid currentColor;outline-offset:3px}
       .odc h2{font-size:19px;line-height:1.5;margin:16px 0 6px;font-weight:550}
       .odc p{color:var(--dsw-alias-label-secondary);font-size:14px;line-height:1.7;margin:0 auto;overflow-wrap:anywhere}
       .odc button,.odc a{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;padding:6px 11px;border-radius:9px;background:none;border:0;text-decoration:none}
@@ -253,7 +248,7 @@ window.__ModuleLoader__.load({
       .odc [role=alert]{margin-top:12px;color:#dc804a}
       .odc-desk{container-type:inline-size;padding:30px 0 24px}
       .odc-bar,.odc-form,.odc-actions,.odc-heading,.odc-columns,.odc a.odc-project{display:flex;align-items:center;gap:12px}
-      .odc .odc-power{direction:ltr;width:34px;height:20px;padding:2px;box-sizing:border-box;border-radius:12px;background:color-mix(in srgb,currentColor 28%,transparent);justify-content:flex-start;flex:none}
+      .odc .odc-power{width:34px;height:20px;padding:2px;box-sizing:border-box;border-radius:12px;background:color-mix(in srgb,currentColor 28%,transparent);justify-content:flex-start;flex:none}
       .odc .odc-power[aria-checked=true]{background:#279c63}
       .odc-power:before{content:'';width:16px;height:16px;background:white;border-radius:50%;box-shadow:0 1px 3px #0003}
       .odc .odc-power[aria-checked=true]:before{transform:translateX(14px)}
@@ -272,7 +267,6 @@ window.__ModuleLoader__.load({
       .odc .odc-update .odc-upgrade{background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-base);padding:6px 12px;margin-left:auto;font-weight:500;text-decoration:none}
       .odc .odc-update .odc-upgrade:hover{opacity:.85}
       .odc-update{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--dsw-alias-label-secondary)}
-      .odc .odc-update a{text-decoration:underline;padding:0;color:var(--dsw-alias-label-primary);text-underline-offset:3px}
       .odc-actions{margin-left:auto;gap:6px}
       .odc-service p{font-size:13px;margin:8px 8px 0}
       .odc-form{padding:10px 0 0 8px}
@@ -346,10 +340,28 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         const ns = 'dsh-opendirector'
         ctx.effect(
-          () => ctx.locale.register(ns, { zh: language(0), en: language(1), ar: language(2) }),
+          () => ctx.locale.register(ns, { zh: language(0), en: language(1) }),
           'OpenDirector locales',
         )
         const t = ctx.locale.bind(ns)
+        const repository = 'https://github.com/ThinkFlowLab/OpenDirector'
+        const packagePage = (version) => 'https://pypi.org/project/opendirector/' + version + '/'
+        function externalLink(href, label, description = label) {
+          const title = description + ' · ' + t('external')
+          return h(
+            'a',
+            {
+              className: 'odc-external',
+              href,
+              target: '_blank',
+              rel: 'noopener noreferrer',
+              title,
+              'aria-label': title,
+            },
+            h('span', null, label),
+            h('span', { 'aria-hidden': true }, '↗'),
+          )
+        }
         function Presence({ children }) {
           const last = React.useRef(null)
           const element = React.useRef(null)
@@ -732,6 +744,7 @@ window.__ModuleLoader__.load({
                   { className: 'odc-menu', role: 'menu', 'aria-label': t('services'), onKeyDown: navigate },
                   ['desktop', 'local', 'remote'].map((k) => {
                     if (k === 'local') {
+                      if (data.shared) return item(k, 'v' + data.shared.version + ' · ' + data.shared.url)
                       const label = !data.installed
                         ? 'uninstalled'
                         : data.running?.unhealthy
@@ -739,7 +752,10 @@ window.__ModuleLoader__.load({
                           : data.running
                             ? 'running'
                             : 'stopped'
-                      const version = data.local?.version || (current?.kind === 'local' && current.version)
+                      const version =
+                        data.local?.version ||
+                        data.install?.latest ||
+                        (current?.kind === 'local' && current.version)
                       return item(k, [version && 'v' + version, t(label)].filter(Boolean).join(' · '))
                     }
                     const source = k === 'desktop' ? data.desktop : k === current?.kind ? current : null
@@ -763,6 +779,7 @@ window.__ModuleLoader__.load({
         function Panel() {
           const [upgradeTarget, confirmUpgrade] = React.useState(null)
           const [upgraded, setUpgraded] = React.useState(null)
+          const [removal, confirmRemoval] = React.useState(null)
           const [stopTarget, confirmStop] = React.useState(null)
           const [selection, select] = React.useState(null)
           const [data, set] = React.useState({})
@@ -784,6 +801,7 @@ window.__ModuleLoader__.load({
             const id = ++sequence.current
             const upgrading = action === 'upgrade' || action === 'upgradeDesktop'
             if (kind || action) {
+              confirmRemoval(null)
               confirmUpgrade(null)
               setUpgraded(null)
             }
@@ -792,20 +810,25 @@ window.__ModuleLoader__.load({
               pending.current = true
               wait({
                 kind,
+                installingVersion: action === 'install' ? data.install?.latest : undefined,
                 phase:
-                  action === 'local' && !data.running
-                    ? 'starting'
-                    : action === 'stop'
-                      ? 'stopping'
-                      : ['install', 'upgrade'].includes(action)
-                        ? 'preparing'
-                        : 'checking',
+                  action === 'uninstall'
+                    ? 'uninstalling'
+                    : action === 'local' && !data.running
+                      ? 'starting'
+                      : action === 'stop'
+                        ? 'stopping'
+                        : ['install', 'upgrade'].includes(action)
+                          ? 'preparing'
+                          : 'checking',
               })
             }
             try {
               const response = await (action
                 ? post(data, action, input)
-                : fetch('/api/dsh-opendirector/target', { cache: 'no-store' }))
+                : fetch('/api/dsh-opendirector/target' + (kind === 'refresh' ? '?refresh' : ''), {
+                    cache: 'no-store',
+                  }))
               const state = await response.json()
               if (id !== sequence.current) return
               if (!response.ok) {
@@ -870,7 +893,12 @@ window.__ModuleLoader__.load({
                   const response = await fetch('/api/dsh-opendirector/target', { cache: 'no-store' })
                   const state = await response.json()
                   if (!stopped && state.active && pending.current)
-                    wait({ kind: busy.kind, phase: state.phase, downloadProgress: state.downloadProgress })
+                    wait({
+                      kind: busy.kind,
+                      phase: state.phase,
+                      installingVersion: state.installingVersion || busy.installingVersion,
+                      downloadProgress: state.downloadProgress,
+                    })
                   else if (!stopped && pending.current) wait({ ...busy })
                 } catch {
                   if (!stopped && pending.current) wait({ ...busy })
@@ -878,7 +906,7 @@ window.__ModuleLoader__.load({
               },
               busy?.kind === 'desktop' || data.active === 'desktop'
                 ? 650
-                : locked || data.local?.checking
+                : locked || data.local?.checking || data.install?.checking
                   ? 1600
                   : 15000,
             )
@@ -913,6 +941,7 @@ window.__ModuleLoader__.load({
             upgradeTarget.running?.url === data.running?.url &&
             upgradeTarget.revision === data.revision
           const choose = (k) => {
+            confirmRemoval(null)
             confirmUpgrade(null)
             setUpgraded(null)
             confirmStop(null)
@@ -923,9 +952,17 @@ window.__ModuleLoader__.load({
           }
           const submit = () => request('remote', 'remote', url.trim())
           const remoteForm = remote && (configuring || !current)
+          const website =
+            'https://thinkflowlab.github.io/OpenDirector/' + (t('lang') === 'zh-CN' ? 'zh-cn/' : 'en/')
           const installed = data.installed
-          const hasPower = kind === 'local' && installed
+          const reuse =
+            kind === 'local'
+              ? data.shared || data.desktop
+              : kind === 'desktop' && !data.desktop && (data.shared || data.running)
+          const hasPower = kind === 'local' && installed && !reuse
           const powered = Boolean(data.running)
+          const canRemove = hasPower && !powered && data.uninstallId && !locked
+          const removing = canRemove && removal?.id === data.uninstallId && removal.revision === data.revision
           const stopping =
             hasPower &&
             stopTarget &&
@@ -952,6 +989,7 @@ window.__ModuleLoader__.load({
           const localBusy = locked && kind === 'local' && (busy?.kind || data.active) === 'local'
           let state = ''
           if (localBusy) state = phase
+          else if (reuse) state = online ? 'linked' : 'found'
           else if (kind === 'local') {
             if (!installed) state = 'uninstalled'
             else if (!powered) state = 'stopped'
@@ -981,6 +1019,13 @@ window.__ModuleLoader__.load({
               { className: 'primary', href: connected.url, target: '_blank', rel: 'noreferrer' },
               t('open'),
             )
+          else if (reuse)
+            action = button(
+              'connect',
+              () =>
+                data.desktop ? request('desktop', 'desktop', data.desktop.url) : request('local', 'local'),
+              true,
+            )
           else if (remoteForm) action = button('connect', submit, true, !url.trim())
           else if (kind === 'desktop') {
             if (data.desktop)
@@ -994,7 +1039,7 @@ window.__ModuleLoader__.load({
                 button(command, () => request(kind, command, { locale: t('lang') }), true),
               )
             } else action = button('refresh', () => request('refresh'), true)
-          } else if (current)
+          } else if (current && installed)
             action = button('retry', () => request(kind, kind === 'local' ? 'restart' : 'retry'), true)
           else action = button('install', () => request(kind, 'install'), true)
           return h(
@@ -1004,9 +1049,26 @@ window.__ModuleLoader__.load({
             h(
               'header',
               null,
-              t('title'),
+              h(
+                'span',
+                { className: 'odc-brand' },
+                h('img', { src: icon, width: 25, height: 25, alt: '' }),
+                t('title'),
+              ),
+              h(
+                'nav',
+                { className: 'odc-links', 'aria-label': t('title') },
+                externalLink(website, t('site')),
+                externalLink(repository, t('github')),
+              ),
               h('button', { onClick: () => ctx.layout.selectPanel(null) }, t('chat')),
             ),
+            data.nonce &&
+              !connected &&
+              !installed &&
+              !reuse &&
+              kind === 'local' &&
+              h('p', { className: 'odc-intro' }, t('intro')),
             h(
               'div',
               { className: 'odc-desk' },
@@ -1032,6 +1094,10 @@ window.__ModuleLoader__.load({
                         className: 'odc-service',
                         onKeyDown: (e) => {
                           if (e.key === 'Escape' && !locked) {
+                            if (removing) {
+                              confirmRemoval(null)
+                              return
+                            }
                             if (confirming) {
                               confirmUpgrade(null)
                               return
@@ -1064,7 +1130,7 @@ window.__ModuleLoader__.load({
                               'aria-label': t('power'),
                               'aria-checked': powered,
                               title: stopping ? undefined : t(powered ? 'turnOff' : 'powerOn'),
-                              disabled: locked || Boolean(confirming),
+                              disabled: locked || Boolean(confirming || removing),
                               onClick: () => {
                                 fail(null)
                                 confirmUpgrade(null)
@@ -1103,7 +1169,33 @@ window.__ModuleLoader__.load({
                             ),
                           ),
                         state && h(ServiceStatus, { state, busy: localBusy, online: online && !hasPower }),
+                        kind === 'local' &&
+                          !reuse &&
+                          !installed &&
+                          !locked &&
+                          data.install &&
+                          h(
+                            'span',
+                            { role: 'status' },
+                            data.install.checking
+                              ? t('checkingVersion')
+                              : data.install.latest
+                                ? externalLink(
+                                    packagePage(data.install.latest),
+                                    t('latestVersion') + ' v' + data.install.latest,
+                                    t('latestVersion') +
+                                      ' v' +
+                                      data.install.latest +
+                                      ' · ' +
+                                      t('viewPackage'),
+                                  )
+                                : t('versionUnavailable'),
+                          ),
+                        localBusy &&
+                          (busy || data).installingVersion &&
+                          h('span', null, 'v' + (busy || data).installingVersion),
                         !remoteForm &&
+                          !removing &&
                           !confirming &&
                           h(
                             'div',
@@ -1114,7 +1206,40 @@ window.__ModuleLoader__.load({
                                 select(null)
                                 fail(null)
                               }),
+                            canRemove &&
+                              button('uninstall', () =>
+                                confirmRemoval({ id: data.uninstallId, revision: data.revision }),
+                              ),
                             action,
+                          ),
+                      ),
+                      fold(
+                        removing &&
+                          h(
+                            'div',
+                            {
+                              className: 'odc-update',
+                              role: 'alertdialog',
+                              'aria-label': t('uninstall'),
+                              'aria-describedby': 'odc-uninstall-notice',
+                            },
+                            h(
+                              'p',
+                              { id: 'odc-uninstall-notice' },
+                              h('strong', null, t('uninstall') + ' v' + data.local.version),
+                              h('br'),
+                              t('uninstallNotice'),
+                            ),
+                            h(
+                              'div',
+                              { className: 'odc-stop-actions' },
+                              h(
+                                'button',
+                                { type: 'button', autoFocus: true, onClick: () => confirmRemoval(null) },
+                                t('cancel'),
+                              ),
+                              button('uninstallConfirm', () => request('local', 'uninstall', removal)),
+                            ),
                           ),
                       ),
                       problem && h('p', { role: 'alert' }, t(problem)),
@@ -1130,6 +1255,7 @@ window.__ModuleLoader__.load({
                       ),
                       fold(
                         update &&
+                          !removing &&
                           !locked &&
                           h(
                             'p',
@@ -1139,17 +1265,11 @@ window.__ModuleLoader__.load({
                               (kind === 'desktop' ? data.desktop.version : data.local.version) +
                               ' → v' +
                               update,
-                            h(
-                              'a',
-                              {
-                                href:
-                                  kind === 'desktop'
-                                    ? 'https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v' + update
-                                    : 'https://pypi.org/project/opendirector/' + update + '/',
-                                target: '_blank',
-                                rel: 'noopener noreferrer',
-                              },
-                              t(kind === 'desktop' ? 'releaseNotes' : 'viewPackage') + ' ↗',
+                            externalLink(
+                              kind === 'desktop'
+                                ? repository + '/releases/tag/v' + update
+                                : packagePage(update),
+                              t(kind === 'desktop' ? 'releaseNotes' : 'viewPackage'),
                             ),
                             kind === 'desktop' &&
                               data.desktopCanUpgrade &&
@@ -1277,6 +1397,7 @@ window.__ModuleLoader__.load({
                       kind === 'local' &&
                         !current &&
                         !installed &&
+                        !reuse &&
                         h('p', null, t(configuring ? 'notice' : 'setup')),
                     ),
                     connected &&
