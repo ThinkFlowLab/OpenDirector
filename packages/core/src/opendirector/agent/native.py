@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from urllib.request import getproxies
 from uuid import UUID, uuid4
 
+from opendirector.agent.capabilities import declared_model_input_modalities
 from opendirector.agent.model_gateway import ModelGateway
 from opendirector.agent import antigravity, cli_transport, deepseek, pi, windows_media, windows_powershell
 from opendirector.agent.cli_discovery import cli_executable
@@ -477,7 +478,7 @@ class NativeRuntime:
                     args, env = command(run.runtime, work, endpoint, token,
                         config['modelId'] if config else runtime_model, model_url, catalog, bridge_env=bridge_env,
                         **({'native_directory': native_work} if runtime == 'opencode' else {}),
-                        **({'input_modalities': config.get('inputModalities', ['text'])} if run.runtime == 'default' else {}))
+                        **({'input_modalities': declared_model_input_modalities(run.runtime, config)} if run.runtime == 'default' else {}))
                 if os.name == 'nt':
                     permissions.enter_context(windows_media.turn_launchers(work, env))
                 if runtime == 'opencode':

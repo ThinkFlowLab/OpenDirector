@@ -9,7 +9,7 @@ from uuid import UUID
 from pydantic import JsonValue
 
 from opendirector.agent.references import TurnReference
-from opendirector.domain.agent_runtime import RuntimeId
+from opendirector.domain.agent_runtime import RuntimeId, StructuredImageCapability
 from opendirector.infrastructure.local_projects import write_json
 
 AgentEvent = dict[str, JsonValue]
@@ -30,6 +30,7 @@ class RunContext:
     earlier_references: tuple[TurnReference, ...] = ()
     conversation_id: UUID | None = None
     config_fingerprint: str | None = None
+    image_capability: StructuredImageCapability | None = None
     runtime_root: Path | None = None
     thinking: str = 'auto'
     runtime_model: str | None = None

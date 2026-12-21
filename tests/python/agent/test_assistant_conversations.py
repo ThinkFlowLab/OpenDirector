@@ -2842,6 +2842,108 @@ def check_memory_conversation_delete_does_not_recreate_a_trashed_project(
     assert not directory.exists()
 
 
+def test_image_capability_renegotiates_per_turn_and_get_stays_read_only(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_image_capability_renegotiates_per_turn_and_get_stays_read_only(
+                assistant, monkeypatch, tmp_path)
+
+
+def check_image_capability_renegotiates_per_turn_and_get_stays_read_only(assistant, monkeypatch, tmp_path):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    monkeypatch.setenv('OPENDIRECTOR_IMAGE_ATTACHMENTS', 'on')
+    root = _memory_project(client, f'Capability Switch {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    vision_id, text_id = str(uuid4()), str(uuid4())
+    base = {'kind': 'agent', 'url': 'http://models.test/v1', 'connectionType': 'api',
+            'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
+    vision = {**base, 'id': vision_id, 'modelId': 'vision-model',
+              'inputModalities': ['text', 'image']}
+    text = {**base, 'id': text_id, 'modelId': 'text-model', 'inputModalities': ['text']}
+    monkeypatch.setattr(ModelConfigs, 'resolve',
+                        lambda self, config_id, kind: dict(vision if str(config_id) == vision_id else text))
+    runs = []
+
+    async def capture_stream(self, run):
+        runs.append((run.image_capability, run.config_fingerprint))
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', capture_stream)
+    store = _memory_store(directory)
+
+    _memory_turn(client, path, cid, 'first preference', modelId=vision_id,
+                 modelSelections={'image': vision_id})
+    assert _memory_wait(lambda: store.read_state() is not None and
+                        store.read_state().configFingerprint == runs[0][1] and
+                        any(item.kind == 'preference' and item.status == 'active'
+                            for item in _memory_records(directory).records.values()))
+    vision_capability, vision_fingerprint = runs[0]
+    assert vision_capability is not None and vision_capability.supported is True
+    assert vision_capability.reason == 'image_input_ready'
+    assert vision_capability.transport == 'model-gateway'
+    assert vision_capability.transport_version == 'inline-chat-v1'
+
+    def memory_snapshot():
+        memory_dir = directory / 'memory'
+        return {str(item.relative_to(memory_dir)): (item.stat().st_mtime_ns, item.read_bytes())
+                for item in sorted(memory_dir.rglob('*')) if item.is_file()}
+
+    before_get = memory_snapshot()
+    first_read = client.get(root + '/memory')
+    assert first_read.status_code == 200
+    assert first_read.json()['stats']['configFingerprint'] == vision_fingerprint
+    assert memory_snapshot() == before_get
+
+    _memory_turn(client, path, cid, 'second plain turn', modelId=text_id)
+    assert _memory_wait(lambda: len(runs) == 2 and store.read_state() is not None and
+                        store.read_state().configFingerprint == runs[1][1] and
+                        all(item.status == 'candidate'
+                            for item in _memory_records(directory).records.values()))
+    text_capability, text_fingerprint = runs[1]
+    assert text_capability is not None and text_capability.supported is False
+    assert text_capability.reason == 'image_input_model_unsupported'
+    assert text_capability.model_supports_image is False
+    assert text_fingerprint != vision_fingerprint
+    before_get = memory_snapshot()
+    mismatch_read = client.get(root + '/memory')
+    assert mismatch_read.status_code == 200
+    body = mismatch_read.json()
+    assert body['stats']['configFingerprint'] == text_fingerprint
+    preference = next(row for row in body['records'] if row['kind'] == 'preference')
+    assert preference['status'] == 'candidate' and preference['configMismatch'] is True
+    assert memory_snapshot() == before_get
+
+    _memory_turn(client, path, cid, 'runtime switch', runtime='opencode', modelId=vision_id)
+    assert _memory_wait(lambda: len(runs) == 3 and store.read_state() is not None and
+                        store.read_state().configFingerprint == runs[2][1])
+    runtime_capability, runtime_fingerprint = runs[2]
+    assert runtime_capability is not None and runtime_capability.supported is False
+    assert runtime_capability.reason == 'image_input_transport_unsupported'
+    assert runtime_capability.transport == 'none' and runtime_capability.transport_version == 'none'
+    assert runtime_fingerprint not in {vision_fingerprint, text_fingerprint}
+
+    from opendirector.domain.projects import ProjectError
+    missing_id = str(uuid4())
+
+    def reject_missing(self, config_id, kind):
+        if str(config_id) == missing_id:
+            raise ProjectError('所选模型不存在或类别不符。', 409)
+        return dict(vision if str(config_id) == vision_id else text)
+
+    monkeypatch.setattr(ModelConfigs, 'resolve', reject_missing)
+    response = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid,
+        'text': 'missing model', 'modelId': missing_id,
+    })
+    assert response.status_code == 409
+    assert len(runs) == 3
+
+
 def test_memory_config_change_downgrades_active_record_on_next_extraction(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('case')
     with pytest.MonkeyPatch.context() as monkeypatch:

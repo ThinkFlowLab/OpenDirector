@@ -46,7 +46,7 @@ memory/
 - 记录 `id = uuid5(projectId, kind, subject, contentHash(normalized text))`；journal 行 `id = uuid5(turnId, rule, kind, index, contentHash(...))`。归一化文本为折叠空白并 casefold，重放/重建不产生重复记录。
 - 状态变化追加同 `id`、更大 `seq` 的新版本，不原地改写。去重键为 `(kind, subject, normalized text, scope)`；重复候选/事实信号合并 evidence 并提高 confidence，重复 active preference 不追加新版本，不产生重复 active。
 
-`configFingerprint` 为 `sha256:` 覆盖排序后的 `{runtime, engineVersion, modelConfigId, modelId, providerId, protocol, inputModalities, skillsDigest, toolsDigest}`；`thinking` 是逐轮选择，不进入指纹。`skillsDigest` 为选中技能名与技能文件指纹的摘要；`toolsDigest` 为工具 schema 版本常量。
+`configFingerprint` 为 `sha256:` 覆盖排序后的 `{runtime, engineVersion, modelConfigId, modelId, providerId, protocol, inputModalities, capabilityVersion, effectiveCapability: {imageInput, reason, transport, transportVersion}, skillsDigest, toolsDigest}`；`thinking` 是逐轮选择，不进入指纹。`capabilityVersion` 当前为 `structured-image:v1`，`effectiveCapability` 记录本轮协商得到的图片输入开关、原因码与传输声明；`skillsDigest` 为选中技能名与技能文件指纹的摘要；`toolsDigest` 为工具 schema 版本常量。任一能力相关输入（模型 `inputModalities`、运行时/传输声明或版本、附件策略开关）变化都会改变 `turn_config_fingerprint`。
 
 `memoryVersion` 为 `sha256:` 覆盖排序后的活跃记录 `{id, seq, kind, subject, text, evidenceFingerprints}`（`evidenceFingerprints` 为每个活跃记录 evidence 的去重 `(configFingerprint, assetFingerprint)` 对按序排序后转成的列表，`assetFingerprint` 无资产时为 `null`）与渲染器版本 `opendirector:memory-render:v2`；相同输入稳定，候选/墓碑/抑制记录不影响 version。
 
@@ -75,6 +75,26 @@ memory/
 
 抽取调度：`produce_one` 保存回复成功后，在 `finally` 中创建后台任务，通过 `Conversations.record_memory` 写入。任务受 `EXTRACTION_TIMEOUT_SECONDS=8` 的取消事件与单调时钟截止时间约束：worker 在进入写入前、等待 `memory/.lock` 的轮询过程中（50ms 粒度）、进入工程事务后以及 records/压缩/journal/state 每个写入阶段前都会检查截止时间；内存锁在工程目录事务之前获取，避免等待记忆锁时阻塞会话写入/派发，拿到锁后再在同一 `local.transaction()` 内重新解析工程目录并校验路径未变，避免工程发布重命名期间写错目录。管理写端点（DELETE/suppress）先在短事务内解析工程目录并校验租约（`off` 时到此返回），随后获取 `memory/.lock`：等待期间每次非阻塞 `store.lock.acquire(timeout=0)` 尝试都在短事务 guard 内执行（guard 校验工程目录），该 guard 事务在尝试失败后、重试 sleep 之前退出，因此等待锁时不持有工程事务；拿到锁后再进入 `local.transaction()` 复核工程目录与租约并执行状态变更。会话删除（shadow/auto）在进入会话目录作用域前按需获取 `memory/.lock`（等待期间同样通过 guard 短事务校验工程目录后非阻塞重试），在锁内完成租约读取、会话保存与 sidecar journal 清理。两者都不会在等待记忆锁时持有工程事务，也不会在已删除或改名的工程路径下重建 `memory/` 或锁文件。超时后 `asyncio.wait_for` 设置取消事件，worker 在截止时间后不再写入 records/journal/state；超时或异常只记录 `extract_error` 事件和日志，不改变已保存回复；解析失败（工程已删除/回收）按 no-op 处理。
 
+## 结构化图片能力协商
+
+有效能力按轮计算，等于三者交集：所选模型声明的 `inputModalities` 含 `image`、运行时/传输声明支持结构化图片、附件策略开关开启。每轮开始时由 `prepare`、`plan_for` 与 `produce_one` 按当前运行时与模型配置重新协商并写入 `RunContext.image_capability`；两轮之间切换模型或运行时立即生效，不沿用上一轮结果。运行时或模型配置缺失时对应条件为不支持；未知运行时按不支持处理；不会静默回退到另一个未声明的视觉模型。
+
+传输声明在 `RuntimeSpec` 与运行时目录中统一暴露（`supportsStructuredImage`、`structuredImageTransport`、`structuredImageTransportVersion`）：
+
+| 运行时 | 传输 | 传输版本 |
+| --- | --- | --- |
+| `default` | `model-gateway` | `inline-chat-v1` |
+| `codex` | `codex-cli` | `codex-image-flag-v1` |
+| `claude` | `claude-cli` | `claude-base64-image-v1` |
+| 其他已声明运行时 | 不支持（`none`/`none`） | — |
+| 未声明/未知运行时 | 不支持（`none`/`none`） | — |
+
+原因码优先级固定为：`image_input_runtime_unknown` → `image_input_transport_unsupported` → `image_input_model_unsupported` → `image_input_policy_off` → `image_input_ready`；仅 `image_input_ready` 时 `supported=true`。五个原因码在 `domain/agent_runtime.py`、`apps/api/src/opendirector_api/localization.py` 与 Web `zh-CN`/`en-US` 文案表中都有对应文案，并通过 `node scripts/check-i18n.mjs` 检查。
+
+附件策略开关为环境变量 `OPENDIRECTOR_IMAGE_ATTACHMENTS`，默认 `off`（不开启附件）；`1`/`true`/`yes`/`on`/`enabled`（忽略大小写与首尾空白）视为开启，其他取值按关闭处理。开关只决定附件能力是否可用，不改变模型自身经原生工具读取图片的模态声明；`declared_model_input_modalities` 仅在传输层不支持结构化图片时从默认运行时配置中移除 `image`。`IMAGE_PROMPT_HARNESSES` 由传输声明派生（当前为 `codex`/`claude`），提示词优化按协商结果过滤视觉模型，原生默认运行时的 `input_modalities` 使用同一声明助手。
+
+能力结果进入 `RunContext.image_capability`、域 `config_fingerprint`、会话 `turn_config_fingerprint` 与 timing；已有 `configMismatch` 只读可见、下一次完整回合降级语义保持不变，管理 GET 不写入任何能力或记忆状态。
+
 ## 信封渲染与注入
 
 - 只渲染 `status=active` 记录；顺序为 `[rules]`（constraint/preference）→ `[references]`（本轮引用素材 Card）→ `[observations]`（fact/correction 等）→ `[decisions]`。`candidate`/`tombstone`/`suppressed`/`superseded` 不进入信封。
@@ -102,11 +122,11 @@ memory/
   - 10k fixture：`records.jsonl` 9,653,909 字节、`context-index.json` 12,626 字节。有效快照命中的 `prepare_memory_context(auto)`（每次新建 `MemoryStore`，35 次）中位数 0.602ms / p95 1.275ms / 0.484–1.389ms（目标 p95 ≤10ms；PR #914 基线 344.551ms / p95 443.136ms / 308.006–454.980ms）；`shadow` p95 1.601ms；`shadow - off` 成对 delta 中位数 0.325ms / p95 1.339ms / -0.304–3.934ms（目标 <5ms）。复用已准备 `MemoryIndex` 的热渲染（63 次）中位数 0.099ms / p95 0.123ms（目标 ≤30ms；基线 p95 104.985ms）；不传 index、每次从 records 重建的冷渲染（21 次）中位数 38.637ms / p95 43.225ms / 32.852–60.330ms（目标 ≤100ms；基线 p95 123.510ms）。快照缺失/损坏/陈旧时仍走原全量回退，不满足原 10k 首载目标，保留为未达标开放项。
   - 10k 无快照 fixture（`context-index.json` 不存在，其余同上，35 次）：`prepare_memory_context(auto)` 中位数 337.715ms / p95 403.820ms / 308.609–410.116ms（PR #914 基线 377.961ms / p95 559.525ms / 327.039–645.256ms）；回退路径同时验证未创建快照。该升级首次加载不满足也不宣称 ≤10ms，保留为未达标开放项；本 PR 不改变 #579 验收口径，后续真实记忆写入或幂等转换会补建缺失快照。
   - 典型 100 条 fixture：`records.jsonl` 95,751 字节、快照 11,008 字节。`prepare_memory_context(auto)`（147 次）中位数 0.634ms / p95 0.922ms / 0.454–3.004ms（中位数亚毫秒；基线 p95 4.697ms）；热渲染 p95 0.122ms；冷渲染 p95 0.609ms。
-- 单元测试：`tests/python/agent/test_memory_api.py`、`tests/python/agent/test_memory_render.py`、`tests/python/core/test_app_settings.py`；集成测试在 `tests/python/agent/test_assistant_conversations.py` 覆盖 off 不创建、shadow 与 off 上下文逐字节一致、auto 注入位置与不落盘、配置降级、素材删除对账、会话删除清理、超时/异常隔离、未完成回合跳过、持锁时回复不等待记忆锁、超时 worker 无迟到写入、锁内到期不写入、journal 追加后超时导致 state 游标落后的恢复（下一回合不复用序号）、管理删除与会话删除等待记忆锁时不持有工程事务、guard 退出异常时释放记忆锁、符号链接 `memory/` 降级且不中断回复、`shadow`/`auto` 下 `memory/` 或 `memory/journal` 为符号链接时会话删除仍成功且不触碰外部目标、`off` 不计算 `configFingerprint`、`auto` reserve 使用与 `fit_context` 一致的 JSON 序列化字节增量、`auto` 预算失败或前缀为空时不调度 `auto_envelope` 注入事件、工程回收后后台事件任务/管理写端点/会话删除不重建目录、锁内逐条追加检查截止时间、真实上传图片引用在首轮回退路径与次轮快照路径渲染相同媒体 Card 且用户原话保持连续；存储测试覆盖 Unicode 行分隔符往返、损坏 journal 尾部重写与缺少尾部换行符的 journal/records 追加；管理 API 测试覆盖符号链接 `memory/` 的写端点返回 409 且不触碰目标、管理写端点与会话删除不重建已回收工程目录、publication journal 两个匹配候选目录时返回 409 `storage_unavailable`；抽取测试覆盖真实 UI 结构化 `content` 文本分段的 `remember` 与 `revisionOf`；`test_local_json.py` 覆盖缺少尾部换行符时 `append_jsonl` 补齐行边界；渲染测试覆盖 `correction` 归入 `[observations]` 小节、媒体 Card 的有界大小/媒体事实/角色映射（reference、first_frame、output、adopted、rejected）/状态（current、stale、missing、tombstone）/活跃观察筛选/去重/稳定排序与预算丢弃、快照与完整渲染在转义/Unicode/多 evidence/素材引用与多预算下的差分一致性、旧渲染器版本与不完整媒体投影快照失效回退、独立参考预算遍历差分、快照缺失/校验和篡改/records 直接追加过期/坏 JSON/符号链接/目录路径的回退与非创建只读语义、快照 `0600` 权限/额外顶层字段/非法 version/签名/超长/非法 UTF-8 拒绝、快速 `memoryVersion` canonical payload 与 `json.dumps` 哈希一致；存储测试覆盖非法 UTF-8 尾行 fail-closed 拒绝与文本 parser 差分；抽取测试还覆盖 `record_turn` 与 `transition_record` 刷新快照、无新记录回合补建缺失快照、幂等转换补建缺失快照、快照写入失败隔离；管理 GET 断言不创建快照；渲染测试加载 benchmark 脚本验证“两侧本地校验均通过但输出摘要不同”时交叉比较失败，以及同侧 worker 摘要不一致失败；观察测试覆盖输入边界与内嵌字节拒绝、`record_observation` 只写 journal 并推进游标、同回合单次观察不提升、跨回合重复或引用后提升、Card/快照投影、指纹或配置变化跳过、素材删除 tombstone，以及 `observation_record` 工具在 `off`/shadow 下的素材校验、无效输入释放、规划阶段可用、gateway 幂等重放与缺失上下文错误。
-- CI 分片：上述新测试列入 `scripts/ci/python_shards.json` 的 `agent-cli`。
+- 单元测试：`tests/python/agent/test_memory_api.py`、`tests/python/agent/test_memory_render.py`、`tests/python/core/test_app_settings.py`；集成测试在 `tests/python/agent/test_assistant_conversations.py` 覆盖 off 不创建、shadow 与 off 上下文逐字节一致、auto 注入位置与不落盘、配置降级、素材删除对账、会话删除清理、超时/异常隔离、未完成回合跳过、持锁时回复不等待记忆锁、超时 worker 无迟到写入、锁内到期不写入、journal 追加后超时导致 state 游标落后的恢复（下一回合不复用序号）、管理删除与会话删除等待记忆锁时不持有工程事务、guard 退出异常时释放记忆锁、符号链接 `memory/` 降级且不中断回复、`shadow`/`auto` 下 `memory/` 或 `memory/journal` 为符号链接时会话删除仍成功且不触碰外部目标、`off` 不计算 `configFingerprint`、`auto` reserve 使用与 `fit_context` 一致的 JSON 序列化字节增量、`auto` 预算失败或前缀为空时不调度 `auto_envelope` 注入事件、工程回收后后台事件任务/管理写端点/会话删除不重建目录、锁内逐条追加检查截止时间、真实上传图片引用在首轮回退路径与次轮快照路径渲染相同媒体 Card 且用户原话保持连续；存储测试覆盖 Unicode 行分隔符往返、损坏 journal 尾部重写与缺少尾部换行符的 journal/records 追加；管理 API 测试覆盖符号链接 `memory/` 的写端点返回 409 且不触碰目标、管理写端点与会话删除不重建已回收工程目录、publication journal 两个匹配候选目录时返回 409 `storage_unavailable`；抽取测试覆盖真实 UI 结构化 `content` 文本分段的 `remember` 与 `revisionOf`；`test_local_json.py` 覆盖缺少尾部换行符时 `append_jsonl` 补齐行边界；渲染测试覆盖 `correction` 归入 `[observations]` 小节、媒体 Card 的有界大小/媒体事实/角色映射（reference、first_frame、output、adopted、rejected）/状态（current、stale、missing、tombstone）/活跃观察筛选/去重/稳定排序与预算丢弃、快照与完整渲染在转义/Unicode/多 evidence/素材引用与多预算下的差分一致性、旧渲染器版本与不完整媒体投影快照失效回退、独立参考预算遍历差分、快照缺失/校验和篡改/records 直接追加过期/坏 JSON/符号链接/目录路径的回退与非创建只读语义、快照 `0600` 权限/额外顶层字段/非法 version/签名/超长/非法 UTF-8 拒绝、快速 `memoryVersion` canonical payload 与 `json.dumps` 哈希一致；存储测试覆盖非法 UTF-8 尾行 fail-closed 拒绝与文本 parser 差分；抽取测试还覆盖 `record_turn` 与 `transition_record` 刷新快照、无新记录回合补建缺失快照、幂等转换补建缺失快照、快照写入失败隔离；管理 GET 断言不创建快照；渲染测试加载 benchmark 脚本验证“两侧本地校验均通过但输出摘要不同”时交叉比较失败，以及同侧 worker 摘要不一致失败；观察测试覆盖输入边界与内嵌字节拒绝、`record_observation` 只写 journal 并推进游标、同回合单次观察不提升、跨回合重复或引用后提升、Card/快照投影、指纹或配置变化跳过、素材删除 tombstone，以及 `observation_record` 工具在 `off`/shadow 下的素材校验、无效输入释放、规划阶段可用、gateway 幂等重放与缺失上下文错误；能力协商测试位于 `tests/python/agent/test_image_capability.py` 与 `test_assistant_conversations.py`，覆盖模型/传输 2×2 能力矩阵与原因码优先级、未知运行时、运行时目录传输声明、中英文原因文案、附件开关默认关闭与取值、能力/传输版本进入指纹、运行时与模型切换逐轮重协商且不静默回退、`configMismatch` 可见与下一回合降级、GET 只读不改写。
+- CI 分片：能力协商测试列入 `scripts/ci/python_shards.json` 的 `agent-core`，其余上述新测试列入 `agent-cli`。
 
 ## 已知边界
 
-- 本批已实现媒体 Card 与 `observation.record` 原始观察写入/确定性提升；模型能力协商与按需图片附件等后续项仍不在本批范围；`#580` 存储拆分、`#581` 选择器、`#582` 压缩见对应分支。`memory/` 可整体删除，默认 `off` 即停止读写（含管理写端点与会话删除）。
+- 本批已实现媒体 Card、`observation.record` 原始观察写入/确定性提升与结构化图片能力协商；按需当前轮图片附件与 timing 可审计字段仍为后续项；`#580` 存储拆分、`#581` 选择器、`#582` 压缩见对应分支。`memory/` 可整体删除，默认 `off` 即停止读写（含管理写端点与会话删除）。
 - 用户级作用域、显式“记住”确认提升与记忆管理 UI 属于后续阶段；当前显式记住只进 candidate，不注入。
 - 旧工程遗留执行目录不自动删除；清理旧 `agent-runs/<turn>/work` 另行处理。

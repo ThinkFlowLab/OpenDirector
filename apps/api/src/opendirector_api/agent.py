@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from opendirector.agent import capabilities as agent_capabilities
 from opendirector.agent import memory as agent_memory
 from opendirector.agent import native, timing as agent_timing
 from opendirector.agent.budget import ContextBudgetError, fit_context
@@ -1618,6 +1619,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             'preferences': await preferences_for(model_selections),
             'thinking': thinking,
             'accept_language': accept_language,
+            'capability': agent_capabilities.turn_capability(runtime_name, config),
             'snapshot': snapshot,
         }
 
@@ -1704,7 +1706,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 'model_is_cli_default': bool(message.get('modelIsCliDefault')),
                 'model_selections': model_selections,
                 'preferences': await preferences_for(model_selections), 'accept_language': accept_language,
-                'thinking': message.get('thinking') or 'auto', 'message': message}
+                'thinking': message.get('thinking') or 'auto',
+                'capability': agent_capabilities.turn_capability(spec.id, config),
+                'message': message}
 
     async def produce_one(chain: Chain, plan: dict) -> tuple[dict | None, dict | None, str]:
         """Run one turn and persist its reply; the caller decides what runs next."""
@@ -1732,6 +1736,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         stop_renewal = threading.Event()
         in_flight_renewal: asyncio.Task[bool] | None = None
         memory_mode_value = agent_memory.memory_mode()
+        image_capability = agent_capabilities.turn_capability(message['runtime'], plan.get('config'))
         config_fingerprint_value: str | None = None
         memory_injected_version: str | None = None
         references = tuple(message.get('turnReferences') or ())
@@ -1782,6 +1787,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         model_config_id=message.get('modelConfigId'),
                         selected_skills=message.get('skills') or [],
                         available_skills=plan.get('available') or [],
+                        capability=image_capability,
                     )
                 except Exception:
                     logger.exception(f'agent.memory.fingerprint.failed project_id={project_id} turn_id={turn_id}')
@@ -1927,6 +1933,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 skills=plan['available'],
                 conversation_id=chain.conversation_id,
                 config_fingerprint=config_fingerprint_value,
+                image_capability=image_capability,
                 edited_documents=edited_documents,
                 turn_references=tuple(TurnReference.model_validate(ref) for ref in references),
                 earlier_references=tuple(TurnReference.model_validate(ref) for item in earlier_messages

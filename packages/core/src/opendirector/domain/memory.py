@@ -236,6 +236,11 @@ def config_fingerprint(
     provider_id: str | None = None,
     protocol: str | None = None,
     input_modalities: tuple[str, ...] | list[str] = (),
+    capability_version: str = '',
+    image_input: bool | None = None,
+    image_input_reason: str = '',
+    image_transport: str = '',
+    image_transport_version: str = '',
     skills_digest: str = '',
     tools_digest: str = TOOLS_DIGEST,
 ) -> str:
@@ -247,6 +252,13 @@ def config_fingerprint(
         'providerId': provider_id,
         'protocol': protocol,
         'inputModalities': sorted(str(item) for item in input_modalities),
+        'capabilityVersion': capability_version,
+        'effectiveCapability': {
+            'imageInput': image_input,
+            'reason': image_input_reason,
+            'transport': image_transport,
+            'transportVersion': image_transport_version,
+        },
         'skillsDigest': skills_digest,
         'toolsDigest': tools_digest,
     }

@@ -407,4 +407,11 @@ export const assistant = {
     "“{name}”与正文中的版本不同，请重新核对参考，整批未插入。",
   "assistant.error.limitExceeded":
     "合并后超过正文、参考数量或 {max} 张图片限制，整批未插入。",
+
+  // Structured image capability negotiation reasons.
+  "assistant.capability.image.ready": "当前模型与运行时支持结构化图片输入。",
+  "assistant.capability.image.policyOff": "图片附件开关已关闭，本次不发送图片。",
+  "assistant.capability.image.modelUnsupported": "所选模型未声明图片输入能力，本次不发送图片。",
+  "assistant.capability.image.transportUnsupported": "所选运行时或传输层不支持结构化图片输入。",
+  "assistant.capability.image.runtimeUnknown": "未知的运行时，按不支持图片输入处理。",
 } as const;

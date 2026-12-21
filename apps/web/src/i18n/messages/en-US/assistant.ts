@@ -416,4 +416,11 @@ export const assistant = {
     "\"{name}\" differs from the version in the message; review the reference, nothing was inserted.",
   "assistant.error.limitExceeded":
     "The combined message would exceed the text, reference count or {max}-image limit; nothing was inserted.",
+
+  // Structured image capability negotiation reasons.
+  "assistant.capability.image.ready": "The selected model and runtime accept structured image input.",
+  "assistant.capability.image.policyOff": "Image attachments are turned off; no image bytes will be sent.",
+  "assistant.capability.image.modelUnsupported": "The selected model does not declare image input; no image bytes will be sent.",
+  "assistant.capability.image.transportUnsupported": "The selected runtime or transport does not support structured image input.",
+  "assistant.capability.image.runtimeUnknown": "Unknown runtime; treated as not supporting image input.",
 } as const;

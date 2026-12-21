@@ -18,6 +18,7 @@ from uuid import UUID
 
 from filelock import Timeout as FileLockTimeout
 
+from opendirector.agent.capabilities import turn_capability
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.memory import (
     MEDIA_CARD_ROLES,
@@ -1413,16 +1414,27 @@ def turn_config_fingerprint(
     model_config_id: str | None = None,
     selected_skills=(),
     available_skills=(),
+    policy_enabled: bool | None = None,
+    capability=None,
 ) -> str:
     resolved = dict(config or {})
+    runtime_name = '' if runtime is None else str(runtime)
+    effective = capability if capability is not None else turn_capability(
+        runtime_name, resolved, policy_enabled=policy_enabled,
+    )
     return compute_config_fingerprint(
-        runtime=str(runtime or 'default'),
+        runtime=runtime_name,
         engine_version=resolved.get('engineVersion'),
         model_config_id=model_config_id or resolved.get('id'),
         model_id=resolved.get('modelId'),
         provider_id=resolved.get('providerId'),
         protocol=resolved.get('protocol'),
         input_modalities=tuple(resolved.get('inputModalities') or ()),
+        capability_version=effective.capability_version,
+        image_input=effective.supported,
+        image_input_reason=effective.reason,
+        image_transport=effective.transport,
+        image_transport_version=effective.transport_version,
         skills_digest=skills_digest(selected_skills, available_skills),
     )
 
