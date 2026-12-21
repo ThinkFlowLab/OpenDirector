@@ -5,6 +5,7 @@ to be refused outright. These cases pin the delivery guarantee: the message is
 stored at once, it runs in order after the active turn, and stopping or
 rejecting cannot leave a message that runs later by surprise.
 """
+from contextlib import contextmanager
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -45,17 +46,8 @@ async def empty_skills(*args):
     return []
 
 
-@pytest.fixture
-def assistant(assistant_with_saved_models, monkeypatch):
-    from opendirector.infrastructure.model_configs import ModelConfigs
-    config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
-              'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
-    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, **kwargs: dict(config))
-    return assistant_with_saved_models
-
-
-@pytest.fixture
-def assistant_with_saved_models(tmp_path, monkeypatch):
+@contextmanager
+def make_assistant_case(tmp_path, monkeypatch, *, saved_models=False):
     """A project whose first turn blocks until the test lets it finish."""
     contexts = []
     gate = {'started': threading.Event(), 'release': threading.Event(), 'earlier': []}
@@ -72,6 +64,11 @@ def assistant_with_saved_models(tmp_path, monkeypatch):
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
     monkeypatch.setattr(agent, 'runtime_available', lambda _: True)
     monkeypatch.setattr(agent, 'skills', empty_skills)
+    if not saved_models:
+        from opendirector.infrastructure.model_configs import ModelConfigs
+        config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
+                  'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
+        monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, **kwargs: dict(config))
     with TestClient(create_app(LocalProjects(tmp_path)), headers={
         'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
         pid = str(uuid4())
@@ -86,6 +83,18 @@ def assistant_with_saved_models(tmp_path, monkeypatch):
             # releasing it lets the client shut down without waiting out the wait.
             gate['release'].set()
 
+
+@pytest.fixture
+def assistant(tmp_path, monkeypatch):
+    with make_assistant_case(tmp_path, monkeypatch) as value:
+        yield value
+
+
+
+@pytest.fixture
+def assistant_with_saved_models(tmp_path, monkeypatch):
+    with make_assistant_case(tmp_path, monkeypatch, saved_models=True) as value:
+        yield value
 
 
 @pytest.fixture
@@ -209,7 +218,22 @@ def test_image_selection_intent_is_pinned_to_each_accepted_turn(assistant, autom
     assert [m['automaticImageSelection'] for m in saved] == [automatic, not automatic]
 
 
-def test_supplementary_message_waits_for_the_running_turn_and_then_runs(assistant):
+def test_supplementary_message_waits_for_the_running_turn_and_then_runs(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_supplementary_message_waits_for_the_running_turn_and_then_runs(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_supplementary_message_that_cannot_run_is_rejected_before_it_is_queued(assistant, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_idle_message_endpoint_starts_a_turn_and_keeps_message_ids_unique(assistant)
+
+
+def check_supplementary_message_waits_for_the_running_turn_and_then_runs(assistant):
     client, path, contexts, gate = assistant
     cid = client.get(path).json()['conversationId']
     first, second = str(uuid4()), str(uuid4())
@@ -292,7 +316,18 @@ def test_events_endpoint_resumes_from_the_cursor_the_viewer_sent(assistant, monk
     assert resumed == whole[1:]
 
 
-def test_stop_cancels_the_chain_and_leaves_queued_messages_cancelled(assistant):
+def test_stop_cancels_the_chain_and_leaves_queued_messages_cancelled(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_stop_cancels_the_chain_and_leaves_queued_messages_cancelled(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_cancelled_requests_and_references_stay_in_history_only(assistant)
+
+
+def check_stop_cancels_the_chain_and_leaves_queued_messages_cancelled(assistant):
     client, path, contexts, gate = assistant
     cid = client.get(path).json()['conversationId']
     first, second = str(uuid4()), str(uuid4())
@@ -313,7 +348,7 @@ def test_stop_cancels_the_chain_and_leaves_queued_messages_cancelled(assistant):
     assert len(contexts) == 1
 
 
-def test_cancelled_requests_and_references_stay_in_history_only(assistant):
+def check_cancelled_requests_and_references_stay_in_history_only(assistant):
     client, path, contexts, gate = assistant
     base = path.removesuffix('/assistant')
     asset = client.post(base + '/commands', json={
@@ -343,7 +378,7 @@ def test_cancelled_requests_and_references_stay_in_history_only(assistant):
     assert [str(ref.id) for ref in gate['earlier'][3]] == [saved[-4]['turnReferences'][0]['id']]
 
 
-def test_supplementary_message_that_cannot_run_is_rejected_before_it_is_queued(assistant, monkeypatch):
+def check_supplementary_message_that_cannot_run_is_rejected_before_it_is_queued(assistant, monkeypatch):
     client, path, contexts, gate = assistant
     cid = client.get(path).json()['conversationId']
     first = str(uuid4())
@@ -368,7 +403,7 @@ def test_supplementary_message_that_cannot_run_is_rejected_before_it_is_queued(a
     assert len(contexts) == 1
 
 
-def test_idle_message_endpoint_starts_a_turn_and_keeps_message_ids_unique(assistant):
+def check_idle_message_endpoint_starts_a_turn_and_keeps_message_ids_unique(assistant):
     client, path, _, gate = assistant
     cid = client.get(path).json()['conversationId']
     turn = str(uuid4())

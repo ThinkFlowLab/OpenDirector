@@ -167,6 +167,7 @@ READ_AND_PLANNING_TOOLS = frozenset({
     'voice_list',
     'timeline_package_export',
     'asset_download',
+    'skill_content',
     'motion_skills',
     'motion_skill_read',
     'motion_scene',
@@ -211,7 +212,7 @@ def _query_type(name, arguments) -> str | None:
 
 def _read_only(name, arguments) -> bool:
     return (
-        name in {'motion_skills', 'motion_skill_read', 'motion_scene', 'read_project', 'voice_list'} and isinstance(arguments, dict)
+        name in {'skill_content', 'motion_skills', 'motion_skill_read', 'motion_scene', 'read_project', 'voice_list'} and isinstance(arguments, dict)
         or _query_type(name, arguments) in READ_ONLY_QUERIES
     )
 
@@ -436,6 +437,7 @@ class ToolGateway:
                         if name in {'prompt_optimize', 'workshop'} else {}),
                     **({'runtime_model': self.selected_harness_model} if name in {'execute_command', 'read_project', 'query'}
                        and self.run.runtime in {'codex', 'claude'} and self.selected_harness_model else {}),
+                    **({'skill_catalog': self.run.skills} if name == 'skill_content' else {}),
                     **({'stop_event': self.stop_event} if name in {'motion_inspect', 'motion_render'} else {}),
                     **({'preferred_image_model': self.preferred_image_model,
                         'initial_image_models': self.run.initial_image_models}

@@ -2,6 +2,11 @@
 // Names without Input describe normalized JSON output; Input permits declared defaults.
 // Runtime constraints and cross-object validation are enforced by the Python contracts.
 
+export interface ArkMediaInput extends ContractInput {
+  readonly role: "first_frame" | "last_frame" | "reference_image" | "reference_video" | "reference_audio";
+  readonly uri: string;
+}
+
 export interface ArtifactPublishInput extends ContractInput {
   readonly path: string;
   readonly name: string;
@@ -1707,6 +1712,14 @@ export interface ResultVersionInput extends ProjectEntityInput {
   readonly track?: string | null;
 }
 
+export interface SeedanceOptionsInput extends ContractInput {
+  readonly arkMedia?: ReadonlyArray<ArkMediaInput>;
+  readonly priority?: number;
+  readonly taskType?: "auto" | "reference" | "edit" | "extend";
+  readonly webSearch?: boolean;
+  readonly expiresAfter?: number;
+}
+
 export interface SegmentRunAnchorInput {
   readonly kind: "anchor";
 }
@@ -2170,6 +2183,7 @@ export interface VideoOutputInput {
 }
 
 export interface VideoParametersInput extends ContractInput {
+  readonly seedance?: SeedanceOptionsInput | null;
   readonly h3Segment?: H3SegmentInput | null;
   readonly seed?: number | null;
   readonly generateAudio?: boolean;
@@ -2403,6 +2417,11 @@ export type RoleActionInput = "configure_generation" | "save_manual_text" | "upl
 export type ModelKindInput = "agent" | "image" | "video" | "audio" | "vision";
 
 export type VideoModeInput = "first_frame" | "reference" | "continuation" | "control" | "edit" | "extend";
+
+export interface ArkMedia extends Contract {
+  readonly role: "first_frame" | "last_frame" | "reference_image" | "reference_video" | "reference_audio";
+  readonly uri: string;
+}
 
 export interface ArtifactPublish extends Contract {
   readonly path: string;
@@ -4108,6 +4127,14 @@ export interface ResultVersion extends ProjectEntity {
   readonly track?: string | null;
 }
 
+export interface SeedanceOptions extends Contract {
+  readonly arkMedia: ReadonlyArray<ArkMedia>;
+  readonly priority: number;
+  readonly taskType: "auto" | "reference" | "edit" | "extend";
+  readonly webSearch: boolean;
+  readonly expiresAfter: number;
+}
+
 export interface SegmentRunAnchor {
   readonly kind: "anchor";
 }
@@ -4571,6 +4598,7 @@ export interface VideoOutput {
 }
 
 export interface VideoParameters extends Contract {
+  readonly seedance?: SeedanceOptions | null;
   readonly h3Segment?: H3Segment | null;
   readonly seed?: number | null;
   readonly generateAudio: boolean;

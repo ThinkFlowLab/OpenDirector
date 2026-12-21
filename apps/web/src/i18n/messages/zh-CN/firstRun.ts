@@ -25,6 +25,8 @@ export const firstRun = {
   "firstRun.continueStep": "继续",
   "firstRun.harnessTitle": "选择已有 Harness",
   "firstRun.harnessHint": "选择一个检测到的助手，使用它现有的配置。还没装好的助手可在终端配置后重新检测。",
+  "firstRun.languageForHarness": "为 {harness} 选择要使用的语言模型。",
+  "firstRun.harnessNeedsModel": "此 Harness 仍需要配置语言模型",
   "firstRun.harnessDetected": "可选择 · 使用现有配置",
   "firstRun.harnessLoading": "正在检测本机助手…",
   "firstRun.harnessFailed": "没能读取本机助手列表，请重试。",

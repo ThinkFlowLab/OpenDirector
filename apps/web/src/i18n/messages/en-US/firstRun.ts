@@ -25,6 +25,8 @@ export const firstRun = {
   "firstRun.continueStep": "Continue",
   "firstRun.harnessTitle": "Choose an existing harness",
   "firstRun.harnessHint": "Use a detected assistant with its existing configuration. If one needs setup, finish in your terminal, then reload this list.",
+  "firstRun.languageForHarness": "Choose the language model to use with {harness}.",
+  "firstRun.harnessNeedsModel": "This harness still needs a language model",
   "firstRun.harnessDetected": "Selectable · uses existing settings",
   "firstRun.harnessLoading": "Checking local assistants…",
   "firstRun.harnessFailed": "Could not read the list of local assistants. Try again.",
