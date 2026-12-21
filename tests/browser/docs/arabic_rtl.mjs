@@ -478,7 +478,7 @@ try {
       localStorage.setItem("opendirector.locale.v1", "ar-EG");
     });
     const codex = {
-      id: "codex", label: "Codex", group: "harness", modelSource: "cli",
+      id: "codex", label: "Codex", group: "harness", modelSource: "settings",
       modelOverride: true, available: true, status: "ready",
     };
     await welcomePage.route(/\/assistant\/runtimes\?probe=false$/, (route) =>
