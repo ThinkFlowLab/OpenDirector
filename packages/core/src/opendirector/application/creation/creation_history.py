@@ -7,7 +7,6 @@ from pydantic import Field
 from opendirector.application.creation.creation_canvas import CreationCanvas, current_asset, resolve_reference, visible_item_ids, validate_frame_reference_limit
 from opendirector.domain.creation.base import Contract, digest
 from opendirector.domain.creation.generation import validate_image_source
-from opendirector.domain.creation.harness_sources import HARNESS_CONFIG_KINDS
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.projects import ProjectError
@@ -270,9 +269,8 @@ class CreationHistory:
                 original_model = previous.get(spec.id)
                 if original_model == spec.modelConfigId:
                     continue
-                activates_harness = spec.id in previous and str(spec.modelConfigId) in HARNESS_CONFIG_KINDS
                 if (command.type == 'canvas.applyVersion' and preserve_model and spec.kind in {'text', 'image'}
-                        and (original_model or activates_harness)):
+                        and spec.id in previous):
                     raise ContractError('history_model_restore_required',
                                         '完整恢复该版本会更换模型。请确认使用历史模型，或仅采用结果。', spec.id)
                 if image_models_for and spec.kind == 'image':
@@ -364,8 +362,7 @@ class CreationHistory:
                 CreationCanvas._editable(data, item.id)
         spec = next(s for s in data['generationSpecs'] if s['id'] == str(current.id))
         excluded = {'revision', 'purpose', 'currentResultId'}
-        if (preserve_model and current.kind in {'text', 'image'}
-                and (current.modelConfigId or str(historic.modelConfigId) in HARNESS_CONFIG_KINDS)):
+        if preserve_model and current.kind in {'text', 'image'}:
             excluded.add('modelConfigId')
         spec.update(historic.model_dump(mode='json', exclude=excluded))
         old_refs = {r.id: r for r in before.references if r.targetSpecId == current.id}

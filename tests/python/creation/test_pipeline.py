@@ -856,8 +856,12 @@ async def test_assistant_pipeline_checks_restored_image_source(project):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('restore_model', [None, False, True])
-@pytest.mark.parametrize('source_cleared', [False, True])
-async def test_assistant_text_restore_preserves_source_unless_requested(project, monkeypatch, restore_model, source_cleared):
+@pytest.mark.parametrize(('historical_source', 'current_source'), [
+    ('api', 'codex'), ('codex', 'api'), ('api', None), ('codex', None), (None, 'api'), (None, 'codex'),
+])
+async def test_assistant_text_restore_preserves_source_unless_requested(
+    project, monkeypatch, restore_model, historical_source, current_source,
+):
     from opendirector.agent import harness_generation
     from opendirector.agent.tools import AgentTools
     from opendirector.integrations.providers import GeneratedArtifact
@@ -870,11 +874,13 @@ async def test_assistant_text_restore_preserves_source_unless_requested(project,
     _, revision = configs.harness_for_verification('codex', 'agent')
     configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
     harness = configs.harness_sources()[0]
-    historical = harness if source_cleared else api
-    selected = None if source_cleared else UUID(harness['id'])
-    node, spec = _make_text_node(project, historical, 'Initial')
+    source_ids = {'api': UUID(api['id']), 'codex': UUID(harness['id']), None: None}
+    historical = source_ids[historical_source]
+    selected = source_ids[current_source]
+    node, spec = _make_text_node(project, api, 'Initial')
     saved = send(store, pid, 'generationSpec.update', session=session,
-                 versions=[ver('generation_spec', spec)], spec=spec.model_copy(update={'prompt': 'Earlier wording'}))
+                 versions=[ver('generation_spec', spec)],
+                 spec=spec.model_copy(update={'modelConfigId': historical, 'prompt': 'Earlier wording'}))
     prior, = store.snapshot(pid).generationSpecs
     assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', prior)],
                 spec=prior.model_copy(update={'modelConfigId': selected, 'prompt': 'New wording'})).status == 'applied'
@@ -897,7 +903,7 @@ async def test_assistant_text_restore_preserves_source_unless_requested(project,
         }, [], None, 'codex')
         assert response['status'] == 'applied'
         restored, = store.snapshot(pid).generationSpecs
-        chosen = UUID(historical['id']) if restore_model else selected
+        chosen = historical if restore_model else selected
         assert restored.modelConfigId == chosen
         assert restored.prompt == 'Earlier wording'
 
@@ -913,7 +919,7 @@ async def test_assistant_text_restore_preserves_source_unless_requested(project,
         assert job.status == 'succeeded' and job.adopted
         assert job.inputSnapshot.model.modelConfigId == chosen
         assert provider.calls == (['Earlier wording'] if str(chosen) == api['id'] else [])
-        if source_cleared and restore_model:
+        if current_source is None and restore_model:
             from opendirector.application.creation.creation_canvas import asset_ref
 
             snapshot = store.snapshot(pid)
