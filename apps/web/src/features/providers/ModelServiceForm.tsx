@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useRef,
   useState,
   type FormEvent,
   type Ref,
@@ -134,6 +135,8 @@ export function ModelServiceForm({
       : [],
   );
   const [modelIds, setModelIds] = useState<string[]>(selectedModels);
+  const [discoveredFor, setDiscoveredFor] = useState<string | null>(null);
+  const [autoSelectedFor, setAutoSelectedFor] = useState<string | null>(null);
   const [selectionEdited, setSelectionEdited] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [discovering, setDiscovering] = useState(false);
@@ -182,6 +185,21 @@ export function ModelServiceForm({
   const currentPrimary = selectedModels.includes(primaryModelId)
     ? primaryModelId
     : selectedModels[0] ?? "";
+  const discoveryKey = JSON.stringify([
+    connection?.id ?? "",
+    value.protocol ?? "",
+    value.url,
+    value.authMode ?? "",
+    value.connectionType ?? "",
+    value.proxyMode ?? "",
+    value.apiKey ?? "",
+    value.nextLabsToken ?? "",
+  ]);
+  const discoveryKeyRef = useRef(discoveryKey);
+  discoveryKeyRef.current = discoveryKey;
+  const currentModelIds = discoveredFor !== null && discoveredFor !== discoveryKey
+    ? []
+    : modelIds;
   const selectedTestFailed = continuesSetup && selectedModels.some((id) => results[id]?.status === "failed");
   const segmentation = value.protocol === "vllm_omni_segmentation";
   const depth = value.protocol === "vllm_omni_depth";
@@ -257,7 +275,20 @@ export function ModelServiceForm({
     patchConnection(patch);
     if (patch.url !== undefined || patch.connectionType !== undefined ||
         patch.apiKey !== undefined || patch.authMode !== undefined ||
-        patch.proxyMode !== undefined) {
+        patch.proxyMode !== undefined || "nextLabsToken" in patch) {
+      const presetModels = [...(preset?.modelsByKind?.[kind] ?? [])];
+      if (discoveredFor !== null) {
+        setModelIds(presetModels);
+        setDiscoveredFor(null);
+      }
+      if (autoSelectedFor !== null) {
+        const picked = preset?.id === "bailian-beijing"
+          ? randomModelChoice(presetModels)
+          : undefined;
+        setSelectedModels(picked ? [picked] : presetModels);
+        setAutoSelectedFor(null);
+        setSelectionEdited(false);
+      }
       setLoaded(false);
       setDiscoveryError("");
     }
@@ -271,13 +302,16 @@ export function ModelServiceForm({
       if (fetchPrerequisite === "generation.picker.addressRequired") setConnectionOpen(true);
       return;
     }
+    const targetKey = discoveryKey;
     setDiscovering(true);
     setDiscoveryError("");
     try {
       const models = mediaPresetModels
         ? [...mediaPresetModels]
         : await loadServiceModels(value, connection);
+      if (discoveryKeyRef.current !== targetKey) return;
       setModelIds(models);
+      setDiscoveredFor(mediaPresetModels ? null : targetKey);
       if (mediaPresetModels) {
         if (!connection && !selectionEdited) {
           if (presetId === "bailian-beijing") {
@@ -296,6 +330,7 @@ export function ModelServiceForm({
         setSelectedModels(
           discoveredModelSelection(value.protocol, selectedModels, models),
         );
+        setAutoSelectedFor(targetKey);
       }
       setLoaded(true);
       setConnectionOpen(false);
@@ -376,6 +411,8 @@ export function ModelServiceForm({
     setSelectedModels(picked ? [picked] : presetModels);
     setSelectionEdited(false);
     setModelIds(presetModels);
+    setDiscoveredFor(null);
+    setAutoSelectedFor(null);
     setModelOptions({});
     setModelErrors({});
     setLoaded(false);
@@ -425,6 +462,8 @@ export function ModelServiceForm({
     setSelectedModels(peers.map((item) => item.modelId));
     setSelectionEdited(false);
     setModelIds(peers.map((item) => item.modelId));
+    setDiscoveredFor(null);
+    setAutoSelectedFor(null);
     setLoaded(false);
     setDiscoveryError("");
     setModelOptions({});
@@ -465,7 +504,7 @@ export function ModelServiceForm({
       for (const { id } of MODEL_KINDS) {
         const presetModels = [...(preset.modelsByKind?.[id] ?? [])];
         const models = id === kind
-          ? [...new Set([...presetModels, ...(modelIds.length ? modelIds : selectedModels)])]
+          ? [...new Set([...presetModels, ...(discoveredFor === discoveryKey ? currentModelIds : [])])]
           : presetModels;
         const carried = id === kind && selectedModels.length > 0;
         const picked = carried
@@ -494,7 +533,7 @@ export function ModelServiceForm({
         enabled: true,
         protocol: value.protocol ?? PROTOCOL_OPTIONS[kind][0][0],
         protocolChosen,
-        models: modelIds.length ? modelIds : selectedModels,
+        models: currentModelIds.length ? currentModelIds : selectedModels,
         selected: selectedModels,
         modelOptions: Object.fromEntries(
           selectedModels.map((id) => [id, optionsFor(id)]),
@@ -737,7 +776,7 @@ export function ModelServiceForm({
         )}
         <ModelPicker
           modelPlaceholder={t("models.service.modelPlaceholder")}
-          available={modelIds}
+          available={currentModelIds}
           selected={selectedModels}
           loaded={loaded}
           loading={discovering}

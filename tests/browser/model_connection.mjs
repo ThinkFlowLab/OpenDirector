@@ -1398,9 +1398,23 @@ try {
     const wizardImageInput = wizard.getByRole("checkbox", { name: "Image understanding", exact: true });
     assert.equal(await wizardImageInput.isChecked(), true);
     await wizardImageInput.uncheck();
+    const staleBailianModel = `stale-bailian-${suffix}`;
+    await firstRun.route("**/api/model-configs/discover", (route) =>
+      route.fulfill({ json: { models: [staleBailianModel] } }));
+    const fetchBailianModels = async () => {
+      await wizard.getByRole("button", { name: "Fetch models", exact: true }).click();
+      const stale = wizard.getByRole("checkbox", { name: staleBailianModel, exact: true });
+      await stale.waitFor();
+      assert.equal(await stale.isChecked(), true);
+    };
+    await fetchBailianModels();
+    await wizard.getByLabel("API Key", { exact: true }).fill("fixture-bailian-rotated");
+    await wizard.getByRole("checkbox", { name: staleBailianModel, exact: true }).waitFor({ state: "detached" });
     await wizard.getByRole("button", { name: "Configure all modalities with one API key", exact: true }).click();
     const bailianMulti = wizard.getByRole("form", { name: "Add a connection" });
     await bailianMulti.waitFor();
+    assert.equal(await bailianMulti.getByRole("checkbox", { name: staleBailianModel, exact: true }).count(), 0,
+      "one-key setup drops models discovered for the previous workspace or API key without refetching");
     const bailianKinds = {
       agent: ["qwen-max", "qwen-plus"],
       image: ["qwen-image-3.0"],
@@ -1481,6 +1495,12 @@ try {
     await bailianMulti.getByRole("button", { name: "Save connection", exact: true }).click();
     const firstBailianResponse = await firstBailianSave;
     assert.ok(firstBailianResponse.ok(), await firstBailianResponse.text());
+    const firstBailianBody = firstBailianResponse.request().postDataJSON();
+    const firstAgentEntry = firstBailianBody.entries.find((entry) => entry.kind === "agent");
+    assert.ok(firstAgentEntry.modelIds.includes("qwen3.8-max"),
+      "one-key setup keeps the preset agent selection after the connection change");
+    assert.equal(firstAgentEntry.modelIds.includes(staleBailianModel), false,
+      "one-key setup never saves a model discovered for the previous workspace or API key");
     assert.deepEqual((await firstBailianResponse.json()).rejected.map((item) => item.code), ["bailian_model"]);
     await bailianMulti.getByText("Saved 3 modalities", { exact: true }).waitFor();
     await bailianMulti.getByText(
@@ -1511,6 +1531,59 @@ try {
     createdIds.push(...wizardRows.map((item) => item.id));
   } finally {
     await firstRun.close();
+  }
+
+  const staleWorkspaceProjectId = crypto.randomUUID();
+  const staleWorkspaceCreate = await fetch(
+    `${base}/api/creation/projects/${staleWorkspaceProjectId}/commands`, {
+      method: "POST", headers,
+      body: JSON.stringify({
+        projectId: staleWorkspaceProjectId, commandId: crypto.randomUUID(), type: "project.create",
+        payload: { name: `Stale workspace one-key ${staleWorkspaceProjectId.slice(0, 8)}` },
+      }),
+    });
+  assert.ok(staleWorkspaceCreate.ok, await staleWorkspaceCreate.text());
+  const staleWorkspacePage = await browser.newPage({ locale: "en-US", viewport: { width: 1440, height: 1000 } });
+  try {
+    staleWorkspacePage.setDefaultTimeout(15000);
+    const staleWorkspaceModel = `stale-workspace-${suffix}`;
+    await staleWorkspacePage.route("**/api/model-configs/discover", (route) =>
+      route.fulfill({ json: { models: [staleWorkspaceModel] } }));
+    await staleWorkspacePage.goto(`${base}/ai-tool/ai-canvas/${staleWorkspaceProjectId}`);
+    const staleWizard = staleWorkspacePage.locator("dialog");
+    await staleWizard.getByRole("button", { name: "Get started", exact: true }).click();
+    await staleWizard.getByRole("button", { name: "Set up a language model", exact: true }).click();
+    await staleWizard.getByRole("button", { name: "Add a language model", exact: true }).click();
+    await staleWizard.getByRole("button", { name: "Save and continue", exact: true }).waitFor();
+    await staleWizard.getByRole("combobox", { name: "Provider", exact: true }).click();
+    await staleWizard.getByRole("option", { name: "Alibaba Cloud Model Studio (Beijing)", exact: true }).click();
+    await staleWizard.getByLabel("API Key", { exact: true }).fill("fixture-workspace-stale");
+    await staleWizard.getByRole("button", { name: "Fetch models", exact: true }).click();
+    const staleWorkspaceBox = staleWizard.getByRole("checkbox", { name: staleWorkspaceModel, exact: true });
+    await staleWorkspaceBox.waitFor();
+    assert.equal(await staleWorkspaceBox.isChecked(), true);
+    await staleWizard.locator("summary").filter({
+      hasText: "Advanced connection settings",
+    }).click();
+    await staleWizard.getByLabel("Service URL (Base URL)", { exact: true }).fill(
+      `https://ws-a${suffix}.cn-beijing.maas.aliyuncs.com/api/v1`);
+    await staleWorkspaceBox.waitFor({ state: "detached" });
+    await staleWizard.getByRole("button", {
+      name: "Configure all modalities with one API key", exact: true,
+    }).click();
+    const staleWorkspaceMulti = staleWizard.getByRole("form", { name: "Add a connection" });
+    await staleWorkspaceMulti.waitFor();
+    assert.equal(await staleWorkspaceMulti.getByRole("checkbox", {
+      name: staleWorkspaceModel, exact: true,
+    }).count(), 0,
+      "one-key setup drops models discovered for the previous workspace without refetching");
+    const staleWorkspaceAgent = staleWorkspaceMulti.getByRole("region", { name: "Chat agent" });
+    assert.equal(await staleWorkspaceAgent.getByRole("checkbox", {
+      name: "qwen3.8-max", exact: true,
+    }).isChecked(), true,
+      "one-key setup falls back to the preset agent selection after a workspace change");
+  } finally {
+    await staleWorkspacePage.close();
   }
 
   const workspaceOneKeyProjectId = crypto.randomUUID();
