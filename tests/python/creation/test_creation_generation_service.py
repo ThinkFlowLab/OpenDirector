@@ -1558,21 +1558,30 @@ async def test_harness_adoption_checks_the_verified_capability_after_dispatch(pr
 
 
 @pytest.mark.anyio
-async def test_harness_text_read_failure_blocks_duplicate_dispatch(project, monkeypatch, tmp_path):
+@pytest.mark.parametrize('transcript', ['overlong_line', 'startup_noise', 'truncated_turn'])
+async def test_harness_text_stream_preserves_execution_outcome(project, monkeypatch, tmp_path, transcript):
     from opendirector.agent import harness_generation
 
     store, pid, session = project
     configs, submit = verified_harness_request(project)
     cli = tmp_path / 'text-cli.py'
     marker = tmp_path / 'sent'
+    lines = {
+        'overlong_line': ['{"type":"turn.started"}', 'x' * 1024],
+        'startup_noise': ['Starting the CLI', '{"type":"turn.started"}',
+            '{"type":"item.completed","item":{"type":"agent_message","text":"The last tram leaves."}}',
+            '{"type":"item.completed"}', '{"type":"turn.completed"}'],
+        'truncated_turn': ['Starting the CLI', '{"type":"turn.started"}',
+            '{"type":"item.completed","item":{"type":"agent_message","text":"The last tram leaves."}}'],
+    }[transcript]
     cli.write_text(
         'import sys\n'
         'from pathlib import Path\n'
         'assert sys.stdin.read()\n'
         'with Path(__file__).with_name("sent").open("a") as marker:\n'
         '    marker.write("submitted\\n")\n'
-        'print(\'{"type":"turn.started"}\', flush=True)\n'
-        'print("x" * 1024, flush=True)\n'
+        f'for line in {lines!r}:\n'
+        '    print(line, flush=True)\n'
     )
     spawn = asyncio.create_subprocess_exec
 
@@ -1591,6 +1600,13 @@ async def test_harness_text_read_failure_blocks_duplicate_dispatch(project, monk
         first = await runner.execute(submit, session=session)
         assert first.status == 'accepted'
         job = await runner.wait_for_job(pid, first.jobIds[0])
+        if transcript == 'startup_noise':
+            assert job.status == 'succeeded' and job.adopted
+            stream, _ = runner.assets.open_media(pid, job.asset.assetId)
+            with stream:
+                assert stream.read() == b'The last tram leaves.'
+            assert marker.read_text().splitlines() == ['submitted']
+            return
         snapshot = store.snapshot(pid)
         spec, = snapshot.generationSpecs
         item, = snapshot.canvasItems

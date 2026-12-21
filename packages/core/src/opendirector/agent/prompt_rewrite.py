@@ -220,8 +220,11 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None, o
         if video and not (work / 'clip-inspected').is_file():
             raise ProjectError('Harness 未读取完整片段的画面序列。', 502, code='prompt_optimization_cli')
         if runtime == 'codex' and any(row.get('type') == 'turn.completed' for row in records):
-            return next((row['item']['text'] for row in reversed(records)
-                if row.get('type') == 'item.completed' and row['item']['type'] == 'agent_message'), '')
+            for row in reversed(records):
+                item = row.get('item')
+                if (row.get('type') == 'item.completed' and isinstance(item, dict)
+                        and item.get('type') == 'agent_message' and isinstance(item.get('text'), str)):
+                    return item['text']
         if runtime == 'claude':
             return _claude_result(records)
         return ''
@@ -229,7 +232,7 @@ async def rewrite(runtime, model, thinking, messages, *, before_dispatch=None, o
 
 async def _read_turn(process, runtime, on_model):
     records = []
-    malformed = turn_open = model_rejected = False
+    model_rejected = False
     while True:
         try:
             line = await process.stdout.readline()
@@ -242,8 +245,6 @@ async def _read_turn(process, runtime, on_model):
         try:
             event = json.loads(line)
         except (ValueError, UnicodeError):
-            if not turn_open:
-                malformed = True
             continue
         if not isinstance(event, dict):
             continue
@@ -263,13 +264,9 @@ async def _read_turn(process, runtime, on_model):
             if model_rejected:
                 break
             raise ProjectError('Harness 未能完成此请求，请检查登录与工具设置。', 502, code='harness_request_failed')
-        if event_type == 'turn.started' or (runtime == 'claude' and event_type == 'assistant'):
-            turn_open = True
         completed = (event_type == 'turn.completed' if runtime == 'codex' else
                      event_type == 'result' and event.get('subtype') == 'success' and not event.get('is_error'))
         if completed:
-            if malformed:
-                raise ValueError
             return records
     if model_rejected:
         raise ProjectError('所选模型不支持当前 Codex 登录账户。', 409, code='prompt_optimization_cli_model')
