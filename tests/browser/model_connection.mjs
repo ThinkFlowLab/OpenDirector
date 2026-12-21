@@ -1597,6 +1597,41 @@ try {
     assert.equal(reloadedRows.filter((text) => /configured/i.test(text)).length, 4,
       "reopening the project shows all four configured model types");
     createdIds.push(...wizardRows.map((item) => item.id));
+    const canonicalBailianUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+    await reloadedSetup.locator(".cw-model-setup-row").filter({ hasText: "Text model" })
+      .getByRole("button").first().click();
+    const addRepeated = reloadedSetup.getByRole("button", { name: "Add service", exact: true });
+    await addRepeated.waitFor();
+    await addRepeated.click();
+    const repeatedForm = reloadedSetup.getByRole("form", { name: "Add service" });
+    await repeatedForm.waitFor();
+    await reloadedSetup.getByRole("combobox", { name: "Provider", exact: true }).click();
+    await firstRun.getByRole("option", {
+      name: "Alibaba Cloud Model Studio (Beijing)", exact: true,
+    }).click();
+    await repeatedForm.getByLabel("API Key", { exact: true }).fill("fixture-bailian-rotated");
+    const repeatedSave = firstRun.waitForResponse((response) =>
+      response.request().method() === "POST"
+      && response.url().endsWith("/api/model-configs/connections"));
+    await repeatedForm.getByRole("button", { name: "Save service", exact: true }).click();
+    const repeatedResponse = await repeatedSave;
+    assert.ok(repeatedResponse.ok(), await repeatedResponse.text());
+    assert.equal((await repeatedResponse.json()).providerId, wizardRows[0].providerId,
+      "reconfiguring the same service updates its existing connection");
+    await repeatedForm.waitFor({ state: "hidden" });
+    const repeatedRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+      .filter((item) => item.url === canonicalBailianUrl);
+    assert.equal(new Set(repeatedRows.map((item) => item.providerId)).size, 1,
+      "repeated configuration keeps one provider connection");
+    assert.deepEqual([...new Set(repeatedRows.map((item) => item.kind))].sort(),
+      ["agent", "audio", "image", "video"],
+      "repeated configuration still stores all four modalities");
+    createdIds.push(...repeatedRows.map((item) => item.id));
+    const repeatedService = reloadedSetup.locator(".cw-model-service")
+      .filter({ hasText: "dashscope.aliyuncs.com" });
+    await repeatedService.first().waitFor();
+    assert.equal(await repeatedService.count(), 1,
+      "settings shows one service card after configuring the same service twice");
   } finally {
     await firstRun.close();
   }

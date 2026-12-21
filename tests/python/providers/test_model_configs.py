@@ -713,6 +713,56 @@ def check_connection_carries_per_model_options_and_connection_type(api):
     assert not store.root.exists()
 
 
+def test_repeated_connection_save_reuses_matching_provider(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with make_api_case(tmp_path) as api:
+        check_repeated_connection_save_reuses_matching_provider(api)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with make_api_case(tmp_path) as api:
+        check_connection_save_collapses_matching_duplicate_providers(api)
+
+
+def check_repeated_connection_save_reuses_matching_provider(api):
+    client, store = api
+    first = client.post("/api/model-configs/connections", json=connection_payload())
+    assert first.status_code == 200, first.text
+    second = client.post("/api/model-configs/connections", json=connection_payload())
+    assert second.status_code == 200, second.text
+    assert second.json()["providerId"] == first.json()["providerId"]
+    listed = client.get("/api/model-configs").json()
+    assert len(listed) == 3
+    assert {item["providerId"] for item in listed} == {first.json()["providerId"]}
+    raw = json.loads((store.state_dir / "models.json").read_text())
+    assert len(raw["services"]) == 1
+    assert raw["services"][first.json()["providerId"]]["apiKey"] == "test-secret"
+    other = client.post("/api/model-configs/connections", json=connection_payload(apiKey="other-secret"))
+    assert other.status_code == 200, other.text
+    assert other.json()["providerId"] != first.json()["providerId"]
+
+
+def check_connection_save_collapses_matching_duplicate_providers(api):
+    client, store = api
+    first = client.post("/api/model-configs/connections", json=connection_payload()).json()
+    second = client.post(
+        "/api/model-configs/connections", json=connection_payload(apiKey="other-secret")
+    ).json()
+    rotated = client.post("/api/model-configs/connections", json=connection_payload(
+        apiKey="test-secret", providerId=second["providerId"],
+        entries=[{"kind": "agent", "modelIds": ["chat-a", "chat-b"]},
+                 {"kind": "image", "protocol": "openai", "modelIds": ["image-a"]}]))
+    assert rotated.status_code == 200, rotated.text
+    assert {item["providerId"] for item in client.get("/api/model-configs").json()} == {
+        first["providerId"], second["providerId"]}
+    merged = client.post("/api/model-configs/connections", json=connection_payload())
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["providerId"] == first["providerId"]
+    listed = client.get("/api/model-configs").json()
+    assert {item["providerId"] for item in listed} == {first["providerId"]}
+    assert sorted(item["kind"] for item in listed) == ["agent", "agent", "image"]
+    raw = json.loads((store.state_dir / "models.json").read_text())
+    assert list(raw["services"]) == [first["providerId"]]
+
+
 def check_connection_reports_partial_failure_and_a_retry_reuses_the_same_provider_id(api):
     client, store = api
     response = client.post("/api/model-configs/connections", json=connection_payload(entries=[
