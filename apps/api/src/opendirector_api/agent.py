@@ -962,7 +962,7 @@ class Chain:
     stopped: bool = False
     interruptible: bool = False
     last: dict | None = None
-    unsaved: dict | None = None  # the error this turn reports if the chain is cancelled
+    unsaved: dict | None = None
 
 
 def _build_context_messages(
@@ -1916,8 +1916,6 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                                     for link in resolved]
                 except Exception:
                     logger.exception('agent.canvas_links.failed')
-                # A Stop landing mid-write must not abandon the write unobserved:
-                # wait for its real outcome, then let the cancellation continue.
                 write = asyncio.ensure_future(asyncio.to_thread(conversations.update, project_id, finish={
                     'id': str(uuid5(turn_id, 'assistant')), 'role': 'assistant', 'text': text, 'status': status,
                     'taskId': str(effective_task_id),
@@ -1972,7 +1970,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                                             round(time.monotonic() - turn_started, 3),
                                             details=({'contextBudget': budget_stats} if budget_stats else None))
                 except asyncio.CancelledError:
-                    cancelled = True   # stop waiting on the ledger; run_chain still releases the lease
+                    cancelled = True
                 except Exception:
                     logger.exception(f'agent.turn.timing.failed project_id={project_id} turn_id={turn_id}')
                 finally:
@@ -1999,7 +1997,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         ))
             chain.last = saved
             if cancelled:
-                chain.unsaved = error   # run_chain reports this on the stopped end
+                chain.unsaved = error
                 raise asyncio.CancelledError
         return saved, error, status
 

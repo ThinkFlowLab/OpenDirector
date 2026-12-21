@@ -738,9 +738,7 @@ export function useAssistantChat(
             const messages = event.conversation?.messages;
             // The reply can finish before the next draft reaches autosave.
             if (messages) setValue((previous) => ({ ...previous, messages }));
-            else {
-              // The turn ended without a durable conversation snapshot. Keep
-              // the streamed text visible, but do not leave the reply streaming.
+            else if (accepted) {
               setValue((previous) => ({
                 ...previous,
                 messages: previous.messages.map((message) =>

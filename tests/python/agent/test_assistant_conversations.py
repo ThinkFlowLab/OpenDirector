@@ -1391,11 +1391,11 @@ class FinishProbe:
     """Records what the producer queued and which writes the turn attempted."""
 
     def __init__(self):
-        self.ends = []        # `end` frames the producer put into the event queue (not what a client received)
+        self.ends = []
         self.begins = 0
         self.finishes = 0
         self.runs = 0
-        self.sessions = []    # agent sessions opened for a turn, in order
+        self.sessions = []
 
 
 @pytest.fixture
@@ -1535,7 +1535,7 @@ def test_ledger_or_lease_release_failure_does_not_block_the_end(finish_probe, as
     real_release = LocalProjects.release_agent_session
     if broken == 'write':
         def explode(*args, **kwargs):
-            raise RuntimeError('ledger exploded')   # not an OSError, so timing.write does not absorb it
+            raise RuntimeError('ledger exploded')
         monkeypatch.setattr(agent.agent_timing, 'write', explode)
     else:
         def explode(self, session):
@@ -1548,7 +1548,6 @@ def test_ledger_or_lease_release_failure_does_not_block_the_end(finish_probe, as
     assert len(finish_probe.ends) == 1 and finish_probe.finishes == 1
     assert 'activeTurnId' not in client.get(path).json()
     if broken == 'write':
-        # The ledger failure must not cost the project its write lease.
         monkeypatch.setattr(agent.agent_timing, 'write', lambda *a: None)
         assert_project_released(client, path, tmp_path, finish_probe)
 
@@ -1566,14 +1565,12 @@ def test_disconnected_client_does_not_stop_the_run_and_a_later_stream_sees_the_f
     turn_id = str(uuid4())
     disconnect_turn(client, path, turn_id)
     assert client.get(path).json()['activeTurnId'] == turn_id
-    assert finish_probe.ends == [] and finish_probe.finishes == 0   # nothing was delivered to the closed stream
+    assert finish_probe.ends == [] and finish_probe.finishes == 0
     with ThreadPoolExecutor() as pool:
         pending = pool.submit(client.get, path + f'/turns/{turn_id}/events')
         time.sleep(0.2)
         release.set()
         events = frames(pending.result(timeout=10))
-    # The producer queued exactly one end and a re-attached viewer received it; a viewer that
-    # never re-attaches would receive nothing (the queue is not a delivery guarantee).
     assert_one_failed_end(events, finish_probe)
     assert finish_probe.runs == 1
     assert_project_released(client, path, tmp_path, finish_probe)

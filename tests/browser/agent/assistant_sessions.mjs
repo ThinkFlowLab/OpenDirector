@@ -527,9 +527,6 @@ test("assistant_sessions", async () => {
     await until(() => api(path), (value) => value.messages.length === edited.messages.length + 2 &&
       value.messages.at(-1)?.status === "complete", "Complete the manually submitted turn");
 
-    // #502: a turn whose final write failed ends with `end.error` and no
-    // conversation. The panel must leave the running state, show the error and
-    // keep the partial reply. Only the SSE response is faked here.
     const unsaved = "回复未能保存，请检查后端日志。";
     const beforeFailure = await api(path);
     await page.route(/\/assistant\/turns$/, (route) => {

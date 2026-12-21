@@ -2,9 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { streamChat, type ChatEvent } from "../../../apps/web/src/backend/chat.ts";
 
-// #502: when the final write fails the server ends the stream with
-// `{type: "end", conversation: null, error}`. The client must deliver that
-// frame as the terminal event (not as "interrupted") with the partial text intact.
 test("a failed finish ends the stream with its error and no conversation", async (t) => {
   const error = "回复未能保存，请检查后端日志。";
   t.mock.method(globalThis, "fetch", async () =>

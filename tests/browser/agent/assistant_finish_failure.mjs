@@ -1,6 +1,3 @@
-/** Bilingual UI regression for a terminal finish-write failure.
- * Uses the assistant fixture and a queued request and a failed fixture finish write; no model calls.
- */
 import assert from "node:assert/strict";
 import { launchBrowser } from "../engine.mjs";
 
