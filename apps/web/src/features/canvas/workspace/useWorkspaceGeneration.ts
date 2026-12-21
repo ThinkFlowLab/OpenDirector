@@ -11,6 +11,7 @@ import type {
   PipelineExecutionQuery,
   PipelineExecutionsQuery,
 } from "../../../contracts/generated.ts";
+import type { Locale } from "../../../i18n/messages.ts";
 
 import { deliverTool, pendingToolDelivery } from "../../../backend/toolDeliveries";
 import {
@@ -70,6 +71,12 @@ export type PipelineStepStatus =
   | "failed"
   | "skipped"
   | "cancelled";
+type PipelineIssue = {
+  code: string;
+  message: string;
+  itemId?: string | null;
+  localizedMessages?: Record<Locale, string>;
+};
 export type PipelineStep = {
   itemId: string;
   kind: "generation" | "assembly";
@@ -78,7 +85,7 @@ export type PipelineStep = {
   status: PipelineStepStatus;
   jobId: string | null;
   assetId: string | null;
-  issue: { code: string; message: string; itemId?: string | null } | null;
+  issue: PipelineIssue | null;
 };
 export type PipelineExecution = {
   executionId: string;
@@ -87,7 +94,7 @@ export type PipelineExecution = {
   cachePolicy: PipelineCachePolicy;
   status: PipelineExecutionStatus;
   steps: readonly PipelineStep[];
-  issue: { code: string; message: string; itemId?: string | null } | null;
+  issue: PipelineIssue | null;
   createdAt?: number;
   updatedAt?: number;
 };

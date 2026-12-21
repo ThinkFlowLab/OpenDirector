@@ -533,8 +533,10 @@ def localized_pipeline_issue(language, issue):
                          'reference_invalid', 'revision_conflict', 'pipeline_submission_unknown', 'pipeline_source_changed'}
                          or issue['message'] == _UNAVAILABLE_MODEL):
         return issue
-    return {**issue, 'message': localized_error_for_language(
-        language, chinese=issue['message'], status=422, code=issue['code'])}
+    messages = {locale: localized_error_for_language(locale, chinese=issue['message'], status=422, code=issue['code'])
+                for locale in ('zh-CN', 'en-US')}
+    locale = 'en-US' if wants_english_language(language) else 'zh-CN'
+    return {**issue, 'message': messages[locale], 'localizedMessages': messages}
 
 
 def localized_error_for_language(

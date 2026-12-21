@@ -916,9 +916,15 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
             assert receipt.status == 'rejected' and not receipt.jobIds and not sent
             issue, = receipt.issues
             assert issue.code == 'harness_catalog_timeout'
+            translated = issue.model_dump()
+            pipeline_english = localized_pipeline_issue('en-US', translated)
+            pipeline_chinese = localized_pipeline_issue('zh-CN', translated)
             for locale, expected in [('en-US', 'No generation request was sent'), ('zh-CN', '未提交生成请求')]:
                 assert expected in localized_error_for_language(locale, chinese=issue.message, status=422, code=issue.code)
-                assert expected in localized_pipeline_issue(locale, issue.model_dump())['message']
+                assert expected in pipeline_english['localizedMessages'][locale]
+                assert expected in pipeline_chinese['localizedMessages'][locale]
+            assert pipeline_english['message'] == pipeline_english['localizedMessages']['en-US']
+            assert pipeline_chinese['message'] == pipeline_chinese['localizedMessages']['zh-CN']
             return
         assert receipt.status == 'accepted', receipt
         job = await runner.wait_for_job(pid, receipt.jobIds[0])
@@ -1777,8 +1783,13 @@ async def test_harness_text_submission_enforces_the_catalog_image_count(project,
         from opendirector_api.localization import localized_pipeline_issue
         issue = receipt.issues[0].model_dump(mode='json')
         assert issue['code'] == 'image_input_count'
-        assert localized_pipeline_issue('en-US', issue)['message'] == 'Up to 8 images; 9 added.'
-        assert localized_pipeline_issue('zh-CN', issue) == issue
+        english = localized_pipeline_issue('en-US', issue)
+        chinese = localized_pipeline_issue('zh-CN', issue)
+        assert english['message'] == 'Up to 8 images; 9 added.'
+        assert chinese['message'] == issue['message']
+        assert english['localizedMessages'] == chinese['localizedMessages'] == {
+            'en-US': english['message'], 'zh-CN': chinese['message'],
+        }
         assert store.snapshot(pid).jobs == ()
     finally:
         await runner.close()
