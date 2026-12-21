@@ -400,10 +400,11 @@ async def check_pipeline_cancel_marks_pending_steps_cancelled(project):
         assert not store.snapshot(pid).results
         retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
                                    payload=dict(executionId=cmd_id)))
-        with pytest.raises(ProjectError) as error:
-            await generation.execute(retry, session=session)
-        assert error.value.code == 'pipeline_submission_unknown'
-        assert store.snapshot(pid).jobs == (job,)
+        gate.set()
+        await generation.execute(retry, session=session)
+        assert (await _wait_pipeline(pipelines, pid, cmd_id))['status'] == 'succeeded'
+        assert generation.get_job(pid, job.id) == job
+        assert provider.calls == ['cancel-a', 'cancel-a', 'cancel-b']
     finally:
         gate.set()
         await pipelines.close()
@@ -516,12 +517,15 @@ async def test_pipeline_restart_does_not_resubmit_an_interrupted_submission(proj
 
         retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
                                    payload=dict(executionId=start.commandId)))
-        with pytest.raises(ProjectError) as error:
-            await generation.execute(retry, session=session)
-        assert error.value.code == 'pipeline_submission_unknown'
-        assert await pipelines.status(pid, start.commandId) == previous
+        assert previous['status'] == 'failed'
         assert store.snapshot(pid).jobs == (original,)
         assert provider.calls == ['One sent prompt']
+        await generation.execute(retry, session=session)
+        recovered = await _wait_pipeline(pipelines, pid, start.commandId)
+        assert recovered['status'] == 'succeeded'
+        assert recovered['steps'][0]['jobId'] != str(original.id)
+        assert generation.get_job(pid, original.id) == original
+        assert provider.calls == ['One sent prompt', 'One sent prompt']
     finally:
         await pipelines.close()
         await generation.close()
@@ -1023,8 +1027,10 @@ else:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('failure', ['save', 'unknown'])
-@pytest.mark.parametrize('runtime', ['api', 'codex', 'claude'])
+@pytest.mark.parametrize(('failure', 'runtime'), [
+    ('save', 'api'), ('save', 'codex'), ('save', 'claude'),
+    ('unknown', 'codex'), ('unknown', 'claude'),
+])
 async def test_pipeline_retry_respects_existing_job_recovery(project, monkeypatch, tmp_path, failure, runtime):
     import sys
     from opendirector.agent import harness_generation
@@ -1120,6 +1126,56 @@ sys.exit(1)
             assert job.id == original.id and job.adopted and job.inputSnapshot == original.inputSnapshot
         calls = trace_path.read_text().splitlines() if runtime != 'api' and failure == 'unknown' else provider.calls
         assert len(calls) == 1
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('linked', [False, True])
+async def test_api_manual_submission_is_allowed_after_an_unknown_result(project, linked):
+    from opendirector.integrations.generation_errors import transport_failure
+
+    class TimeoutProvider(StubProvider):
+        async def generate(self, config, task, submitted):
+            self.calls.append(task['prompt'])
+            if len(self.calls) == 1:
+                raise transport_failure('submit', timeout=True, kind='ReadTimeout')
+            return 'md', b'Completed on the new attempt.'
+
+    store, pid, session = project
+    provider = TimeoutProvider()
+    generation, pipelines, config = _make_runtime(project, provider)
+    item, spec = _make_text_node(project, config, 'Keep this API prompt')
+
+    def submit(previous_job_id=None):
+        state = store.snapshot(pid)
+        node = next(row for row in state.canvasItems if row.id == item.id)
+        current = next(row for row in state.generationSpecs if row.id == spec.id)
+        return parse_command(dict(type='generation.submit', projectId=pid, commandId=uuid4(),
+            expectedVersions=[ver('canvas_item', node), ver('generation_spec', current)],
+            payload=dict(specId=current.id, expectedSpecRevision=current.revision, originItemId=node.id,
+                         previousJobId=previous_job_id)))
+
+    try:
+        original_submit = submit()
+        first = await generation.execute(original_submit, session=session)
+        original = await generation.wait_for_job(pid, first.jobIds[0])
+        assert original.errorDetails.category == 'submission_unknown' and original.recovery == 'review'
+
+        recover = parse_command(dict(type='job.recover', projectId=pid, commandId=uuid4(),
+            expectedVersions=[ver('job', original)], payload=dict(jobId=original.id)))
+        await generation.execute(recover, session=session)
+        assert await generation.execute(original_submit, session=session) == first
+        assert provider.calls == ['Keep this API prompt']
+
+        receipt = await generation.execute(submit(original.id if linked else None), session=session)
+        assert receipt.status == 'accepted', receipt.issues
+        result = await generation.wait_for_job(pid, receipt.jobIds[0])
+        assert result.status == 'succeeded' and result.adopted and result.id != original.id
+        assert result.previousJobId == (original.id if linked else None)
+        assert generation.get_job(pid, original.id).recovery == 'review'
+        assert provider.calls == ['Keep this API prompt', 'Keep this API prompt']
     finally:
         await pipelines.close()
         await generation.close()

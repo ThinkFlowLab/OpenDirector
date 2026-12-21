@@ -375,7 +375,7 @@ class PipelineExecutor:
                                          and job.recovery in {'local', 'download', 'remote'})):
                                 step['recoverOnly'] = True
                                 continue
-                            if job and job.submission_unconfirmed:
+                            if job and job.harness_submission_unconfirmed:
                                 raise ProjectError('原任务是否已提交尚不明确。请先核对原任务，再决定是否重新生成。',
                                                    409, code='pipeline_submission_unknown')
                             step.pop('recoverOnly', None)
@@ -541,7 +541,7 @@ class PipelineExecutor:
                         details = latest.errorDetails
                         code = details.providerCode if (details.providerCode or '').startswith('harness_') else details.category
                         raise ProjectError(details.message, 409, code=code)
-                    if latest.submission_unconfirmed:
+                    if latest.harness_submission_unconfirmed:
                         raise ProjectError('原任务是否已提交尚不明确。请先核对原任务，再决定是否重新生成。',
                                            409, code='pipeline_submission_unknown')
                 raise ProjectError('生成任务异常中止。', 409, code='pipeline_job_failed')

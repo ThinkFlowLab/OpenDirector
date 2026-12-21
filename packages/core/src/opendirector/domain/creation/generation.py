@@ -524,6 +524,10 @@ class Job(ProjectEntity):
         return (self.recovery == 'review' and self.phase == 'submit' and not self.externalTaskId
                 and self.status in {'interrupted', 'cancelled'})
 
+    @property
+    def harness_submission_unconfirmed(self) -> bool:
+        return self.inputSnapshot.model.protocol == HARNESS_PROTOCOL and self.submission_unconfirmed
+
     @model_validator(mode='after')
     def execution_identity(self):
         if self.harnessExecutionModelId is not None and self.inputSnapshot.model.protocol != HARNESS_PROTOCOL:

@@ -1106,7 +1106,7 @@ class CreationGeneration(GenerationRuntime):
                 previous = next((j for j in before.jobs if j.id == command.payload.previousJobId), None)
                 if previous is None or previous.inputSnapshot.spec.id != command.payload.specId:
                     raise ContractError('invalid_input', '新尝试必须关联同一生成配置的原任务。', command.payload.previousJobId)
-                if previous.submission_unconfirmed:
+                if previous.harness_submission_unconfirmed:
                     raise ContractError('generation_submission_unknown', '原任务是否已提交尚不明确，请先核对该任务。', previous.id)
             origin = command.payload.originItemId
             if command.payload.sourceDraftJobId:
@@ -1166,14 +1166,15 @@ class CreationGeneration(GenerationRuntime):
                     wrap_provider_validate=False,
                 )
                 job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config, resolved)})
-                unresolved = next((past for past in reversed(before.jobs)
-                    if past.submission_unconfirmed
-                    and past.inputSnapshot.spec.id == spec.id
-                    and past.inputSnapshot.model.modelConfigId == job.inputSnapshot.model.modelConfigId
-                    and past.inputSnapshot.model_copy(update={'model': job.inputSnapshot.model}).fingerprint()
-                    == job.inputFingerprint), None)
-                if unresolved:
-                    raise ContractError('generation_submission_unknown', '原任务是否已提交尚不明确，请先核对该任务。', unresolved.id)
+                if job.inputSnapshot.model.protocol == HARNESS_PROTOCOL:
+                    unresolved = next((past for past in reversed(before.jobs)
+                        if past.harness_submission_unconfirmed
+                        and past.inputSnapshot.spec.id == spec.id
+                        and past.inputSnapshot.model.modelConfigId == job.inputSnapshot.model.modelConfigId
+                        and past.inputSnapshot.model_copy(update={'model': job.inputSnapshot.model}).fingerprint()
+                        == job.inputFingerprint), None)
+                    if unresolved:
+                        raise ContractError('generation_submission_unknown', '原任务是否已提交尚不明确，请先核对该任务。', unresolved.id)
                 data['jobs'].append(job.model_dump(mode='json'))
             return ProjectSnapshot.model_validate(data)
         return self.projects.commit(command, accept, session=session, source=source)
