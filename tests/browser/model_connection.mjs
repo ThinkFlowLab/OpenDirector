@@ -1555,7 +1555,9 @@ try {
       [defaultImageModel, manualImageModel].sort(),
       "save posts both the preset and manually added image selections after a failed discovery",
     );
-    assert.deepEqual((await firstBailianResponse.json()).rejected.map((item) => item.code), ["bailian_model"]);
+    const firstBailianReceipt = await firstBailianResponse.json();
+    assert.deepEqual(firstBailianReceipt.rejected.map((item) => item.code), ["bailian_model"]);
+    assert.ok(firstBailianReceipt.providerId, "the partial save returns its provider id");
     await wizardForm.getByText("Saved 3 modalities", { exact: true }).waitFor();
     await wizardForm.getByText(
       "Image generation was not saved: the Model Studio model does not support this modality. Fix it and retry just that modality.",
@@ -1563,11 +1565,24 @@ try {
     ).waitFor();
     assert.equal(await manualImageBox.isChecked(), true,
       "the rejected manual image selection stays checked for correction");
+    await wizardForm.getByText("Advanced connection settings", { exact: true }).click();
+    const inlineProxy = wizardForm.getByRole("combobox", { name: "Network connection mode" });
+    await inlineProxy.waitFor();
+    assert.equal(await inlineProxy.inputValue(), "direct");
+    await inlineProxy.selectOption("system");
+    await wizardForm.getByRole("button", { name: "Retry failed modalities", exact: true }).waitFor();
+    await wizardForm.getByText("Saved 3 modalities", { exact: true }).waitFor();
+    assert.equal(await manualImageBox.isChecked(), true,
+      "changing proxy mode keeps the rejected inline selection and retry state");
     await manualImageBox.uncheck();
     const bailianRetry = firstRun.waitForRequest((request) =>
       request.method() === "POST" && request.url().endsWith("/api/model-configs/connections"));
     await wizardForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
     const bailianRetryBody = (await bailianRetry).postDataJSON();
+    assert.equal(bailianRetryBody.providerId, firstBailianReceipt.providerId,
+      "retrying an inline Bailian rejection after a proxy change keeps the original provider id");
+    assert.equal(bailianRetryBody.proxyMode, "system",
+      "the inline retry uses the updated proxy mode");
     assert.deepEqual(bailianRetryBody.entries.map((entry) => entry.kind), ["image"],
       "retrying saves only the rejected Bailian modality");
     assert.deepEqual(
@@ -1582,8 +1597,11 @@ try {
     assert.deepEqual(wizardRows.map((item) => item.kind).sort(),
       ["agent", "audio", "image", "video"],
       "the first-run wizard configures all four modalities with one Bailian API key");
+    assert.equal(wizardRows.length, 4, "the inline retry creates no duplicate model rows");
     assert.equal(new Set(wizardRows.map((item) => item.providerId)).size, 1,
       "one saved modality group shares one provider connection");
+    assert.equal(wizardRows[0].providerId, firstBailianReceipt.providerId,
+      "the inline retry updates the original provider instead of creating a duplicate");
     assert.deepEqual(
       Object.fromEntries(wizardRows.map((item) => [item.kind, item.protocol])),
       { agent: "openai", image: "bailian_image", video: "happywan_video", audio: "bailian_audio" },

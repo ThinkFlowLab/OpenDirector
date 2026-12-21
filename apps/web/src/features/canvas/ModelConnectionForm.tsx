@@ -439,15 +439,15 @@ export function ModelConnectionForm({
     setManualOpen(null);
   };
 
-  const embeddedConnectionKey = embedded
+  const embeddedIdentityKey = embedded
     ? JSON.stringify([
         connection?.url ?? "",
         connection?.apiKey ?? "",
         connection?.authMode ?? "bearer",
         connection?.connectionType ?? "api",
-        connection?.proxyMode ?? "direct",
       ])
     : null;
+  const embeddedProxyMode = embedded ? connection?.proxyMode ?? "direct" : null;
   const embeddedFirstRender = useRef(true);
   useEffect(() => {
     if (!embedded) return;
@@ -457,7 +457,18 @@ export function ModelConnectionForm({
     }
     resetDiscovery(connection?.url ?? "");
     clearAttempts();
-  }, [embeddedConnectionKey]);
+  }, [embeddedIdentityKey]);
+  const embeddedProxyReady = useRef(false);
+  useEffect(() => {
+    if (!embedded) return;
+    if (!embeddedProxyReady.current) {
+      embeddedProxyReady.current = true;
+      return;
+    }
+    for (const kind of MODEL_KINDS) {
+      discoverySeq.current[kind.id] = (discoverySeq.current[kind.id] ?? 0) + 1;
+    }
+  }, [embeddedProxyMode]);
 
   const discover = async (
     targets: readonly ConnectionKind[] = enabled,
