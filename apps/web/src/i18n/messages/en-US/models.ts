@@ -12,6 +12,7 @@ export const models = {
   "models.harness.notReady": "The current Harness is not ready. Check again after signing in.",
   "models.harness.tab": "External Harness",
   "models.harness.configure": "Configure capabilities",
+  "models.harness.configureWithoutModel": "The selected Harness model is unavailable. You can still turn off capabilities and save. Select an available model in the assistant before verifying.",
   "models.harness.save": "Save",
   "models.harness.verify": "Verify",
   "models.harness.verifyCapability": "Verify {capability}",

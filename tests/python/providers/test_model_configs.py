@@ -1387,6 +1387,35 @@ def test_harness_capabilities_are_saved_and_verified_per_runtime(api, monkeypatc
     assert other['models'] == []
 
 
+def test_harness_capabilities_can_be_disabled_after_selected_model_is_removed(api, monkeypatch):
+    from opendirector.agent import harness_generation
+
+    client, store = api
+    endpoint = '/api/harness-generation'
+    selected_endpoint = endpoint + '?runtime=codex&model_id=retired'
+    configs = ModelConfigs(store.repository)
+    configs.save_harness_capabilities('codex', ['agent', 'image'])
+    for kind in ('agent', 'image'):
+        _, revision = configs.harness_for_verification('codex', kind)
+        configs.mark_harness_verified('codex', kind, revision, 'current-proof')
+
+    async def environment(runtime, *, model_id=None):
+        if model_id == 'retired':
+            raise ProjectError('Model was removed.', 409, code='harness_model_unavailable')
+        return {'harnessModelId': 'current', 'inputModalities': ['text'], 'verificationFingerprint': 'current-proof'}
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    saved = client.get(selected_endpoint).raise_for_status().json()
+    assert saved['modelUnavailable'] and saved['models'] == []
+    assert saved['connections'][0]['capabilities'] == ['agent', 'image']
+    assert client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent']}).is_success
+    updated = client.get(selected_endpoint).raise_for_status().json()
+    assert updated['modelUnavailable'] and updated['models'] == []
+    assert updated['connections'][0]['capabilities'] == ['agent']
+    reopened = ModelConfigs(store.repository).harness_catalog()
+    assert reopened['connections'] == [{'runtime': 'codex', 'capabilities': ['agent'], 'verified': ['agent']}]
+
+
 @pytest.mark.parametrize('change', ['fresh-image-setting', 'unrelated-text-setting', 'expired-login'])
 def test_inflight_harness_verification_only_updates_its_original_setting(api, monkeypatch, change):
     import asyncio

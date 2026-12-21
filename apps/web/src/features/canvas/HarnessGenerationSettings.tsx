@@ -48,6 +48,8 @@ function HarnessCapabilities({ catalog, runtime }: { catalog: BackendModels; run
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<HarnessCapability[] | null>(null);
   const settings = catalog.harnessCatalog;
+  const modelUnavailable = settings?.modelUnavailable === true;
+  const feedback = error || catalog.harnessError || (modelUnavailable ? t("models.harness.configureWithoutModel") : "");
   const saved = settings?.connections.find(connection => connection.runtime === runtime);
   const selected = draft ?? saved?.capabilities ?? [];
   const changed = draft !== null && (draft.length !== (saved?.capabilities.length ?? 0) ||
@@ -73,7 +75,7 @@ function HarnessCapabilities({ catalog, runtime }: { catalog: BackendModels; run
   );
   return <>
     <p className="cw-model-note">{t("models.harness.help")}</p>
-    {(error || catalog.harnessError) && <p className="cw-model-feedback" role="alert">{error || catalog.harnessError}</p>}
+    {feedback && <p className="cw-model-feedback" role="alert">{feedback}</p>}
     {!settings ? (catalog.harnessError
       ? <button type="button" className="cw-settings-button" onClick={() => void catalog.refreshHarness()}>{t("models.reload")}</button>
       : <p role="status">{t("modelSetup.loading")}</p>) : (
@@ -85,7 +87,7 @@ function HarnessCapabilities({ catalog, runtime }: { catalog: BackendModels; run
             const supported = settings.adapters[runtime].includes(kind);
             const isSaved = saved?.capabilities.includes(kind);
             const verified = saved?.verified.includes(kind) ?? false;
-            const canVerify = supported && enabled && isSaved && !changed;
+            const canVerify = supported && enabled && isSaved && !changed && !modelUnavailable;
             return <div key={kind}>
               <label className="cw-harness-capability-choice">
                 <input type="checkbox" checked={enabled} onChange={() => toggle(kind)} />

@@ -12,6 +12,7 @@ export const models = {
   "models.harness.notReady": "当前 Harness 尚未就绪。登录后可以重新检测。",
   "models.harness.tab": "外部 Harness",
   "models.harness.configure": "配置能力",
+  "models.harness.configureWithoutModel": "选中的 Harness 模型已不可用。你仍可取消勾选能力并保存。验证前，请在助手中选择可用的模型。",
   "models.harness.save": "保存",
   "models.harness.verify": "验证",
   "models.harness.verifyCapability": "验证{capability}",

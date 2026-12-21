@@ -366,7 +366,13 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         from opendirector.agent.harness_generation import checked_generation_environment
 
         if model_id and model_id != 'default' and runtime and HARNESS_CAPABILITIES[runtime]:
-            environment = await checked_generation_environment(model_configs, runtime, model_id=model_id)
+            try:
+                environment = await checked_generation_environment(model_configs, runtime, model_id=model_id)
+            except ProjectError as error:
+                if error.code != 'harness_model_unavailable':
+                    raise
+                catalog = await asyncio.to_thread(model_configs.harness_catalog, runtime=runtime, environment={})
+                return {**catalog, 'modelUnavailable': True}
         else:
             environment = (await checked_generation_environment(model_configs, runtime, observe=True)
                            if runtime and HARNESS_CAPABILITIES[runtime] else {})

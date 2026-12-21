@@ -214,6 +214,7 @@ interface HarnessGenerationCatalog {
   adapters: Record<HarnessRuntime, HarnessCapability[]>;
   connections: HarnessConnection[];
   models: (ModelConfig & { connectionType: "harness" })[];
+  modelUnavailable?: boolean;
 }
 
 export function checkDraftAvailability(
