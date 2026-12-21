@@ -28,20 +28,26 @@ Implemented in this repository:
   `Configure other modalities too`.
 - The Model Studio inline form selects one random default preset model per modality
   (`randomModelChoice()`) and leaves the other preset models unchecked but manually selectable;
-  `Add manually` accepts a custom model id for any modality. Multi-modal connection discovery also
-  selects one random returned model on a modality's first discovery, while later discoveries keep
-  explicitly selected ids and drop auto-selected ids that are no longer returned; models
-  explicitly selected before opening the form are preserved.
+  `Add manually` accepts a custom model id for any modality in the UI; saving image, video, or
+  speech configs still validates the supported media model ids, while chat accepts out-of-preset
+  agent ids. Its modality selections are marked
+  initialized, so discovery preserves the current checked preset models while adding returned ids
+  as unchecked options. Outside this inline form, multi-modal connection discovery selects one
+  random returned model on a modality's first discovery when `singleDiscoverySelection` is set,
+  otherwise selects every returned model; later discoveries keep explicitly selected ids and drop
+  auto-selected ids that are no longer returned; models explicitly selected before opening the form
+  are preserved.
 - Enabling a modality or switching its protocol fetches that modality's models without pressing
   `Fetch models`. A quiet failure leaves the manual button as the recovery path.
-- Discovery and saving group modalities by their resolved address. A successful first discovery
-  selects one random model from the ids the provider returned; models declared by the matching
-  provider preset but not returned by that discovery are still listed for convenience, marked
-  `Unverified`, and are not auto-selected. Later discoveries keep explicit selections while they
-  are returned or declared by the preset, and drop auto-selected ids the new result no longer
-  returns. Saving a pass that resolves to several addresses creates one connection (`providerId`)
-  per address, sends the entered key to each, and reports the merged receipt; retrying a failed
-  modality reuses the connection of its own address.
+- Discovery and saving group modalities by their resolved address. Outside the inline form, a
+  successful first discovery selects one random returned model when `singleDiscoverySelection` is
+  set (or all returned models otherwise); models declared by the matching provider preset but not
+  returned by that discovery are still listed for convenience, marked `Unverified`, and are not
+  auto-selected. The inline Model Studio form instead keeps its checked preset defaults. Later
+  discoveries keep explicit selections while they are returned or declared by the preset, and drop
+  auto-selected ids the new result no longer returns. Saving a pass that resolves to several
+  addresses creates one connection (`providerId`) per address, sends the entered key to each, and
+  reports the merged receipt; retrying a failed modality reuses the connection of its own address.
 - Reusing a saved connection from the settings list keeps the single-kind form and hides `Configure other modalities too`, so it does not create a second connection for the same address.
 - Tests: `tests/python/providers/test_model_catalog.py` (discovery isolation), `tests/python/providers/test_model_configs.py`
   (one providerId across kinds, partial failure, retry reusing the connection, rejected input),
@@ -154,13 +160,15 @@ Replay: the request carries no operation id. Replaying a save without `providerI
    one-item dropdown.
 4. Enabling a kind, switching its protocol, or pressing `Fetch models` discovers models. The first
    two happen quietly in the background; `Fetch models` fetches all enabled kinds and reports
-   failures in place. Each section shows its own models, selection count and error. A successful
-   first discovery selects one random id from the models it returned, so the default reflects what
-   the account can actually list. Models declared by the matching provider preset but absent from
-   that result are merged into the list marked `Unverified` and stay unchecked; the user may
-   select them deliberately. Later discoveries keep explicitly selected ids and retain an
-   auto-selected id only when the new result still returns it; a dropped auto-selected preset
-   stays listed, unchecked, and marked `Unverified`.
+   failures in place. Each section shows its own models, selection count and error. If the form
+   did not initialize its selections, a successful first discovery selects one random returned id
+   when `singleDiscoverySelection` is set, or every returned id otherwise; initialized forms such
+   as the inline Model Studio form keep their checked preset defaults. Models declared by the
+   matching provider preset but absent from that result are merged into the list marked
+   `Unverified` and stay unchecked unless already selected; the user may select them deliberately.
+   Later discoveries keep explicitly selected ids and retain an auto-selected id only when the new
+   result still returns it; a dropped auto-selected preset stays listed, unchecked, and marked
+   `Unverified`.
 5. Selecting models across sections enables one `Save connection` action; the footer reports
    `Will enable N models` (pluralized) for the current selection. Saving groups the selection by
    resolved address.
