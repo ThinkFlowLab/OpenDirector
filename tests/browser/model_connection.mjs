@@ -1425,6 +1425,24 @@ try {
     await wizard.getByRole("option", { name: "Alibaba Cloud Model Studio (Beijing)", exact: true }).click();
     const wizardForm = wizard.getByRole("form", { name: "Add service" });
     await wizardForm.waitFor();
+    const discoverButton = wizardForm
+      .locator(".cw-connection-embedded-toolbar")
+      .getByRole("button", { name: "Fetch models", exact: true });
+    await discoverButton.waitFor();
+    const discoverBox = await discoverButton.boundingBox();
+    const modalitiesBox = await wizardForm.locator(".cw-connection-kinds").boundingBox();
+    assert.ok(
+      discoverBox && modalitiesBox
+        && discoverBox.y + discoverBox.height <= modalitiesBox.y + 1
+        && discoverBox.x + discoverBox.width >= modalitiesBox.x + modalitiesBox.width - 1,
+      "Fetch models stays right-aligned above the modality list",
+    );
+    assert.equal(
+      await wizardForm.locator(".cw-model-editor-footer")
+        .getByRole("button", { name: "Fetch models", exact: true }).count(),
+      0,
+      "Fetch models is not moved into the footer",
+    );
     assert.equal(await wizardForm.getByRole("button", {
       name: "Configure all modalities with one API key", exact: true,
     }).count(), 0, "Bailian setup exposes all modalities directly without an extra configure button");

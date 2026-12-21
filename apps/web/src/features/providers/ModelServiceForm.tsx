@@ -742,34 +742,46 @@ export function ModelServiceForm({
           )}
         </ConnectionFields>
         {inlineBailian ? (
-          <ModelConnectionForm
-            catalog={catalog}
-            embedded
-            initial={{
-              url: value.url,
-              apiKey: value.apiKey ?? "",
-              authMode: value.authMode ?? "bearer",
-              connectionType: value.connectionType,
-              proxyMode: value.proxyMode ?? "direct",
-              capabilityAutoCheck:
-                value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
-            }}
-            initialKinds={bailianDraft()}
-            connection={{
-              url: value.url,
-              apiKey: value.apiKey ?? "",
-              authMode: value.authMode ?? "bearer",
-              connectionType: value.connectionType,
-              proxyMode: value.proxyMode ?? "direct",
-              capabilityAutoCheck:
-                value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
-            }}
-            singleDiscoverySelection
-            controlRef={connectionControl}
-            onStatus={setInlineStatus}
-            onSaved={handleConnectionSaved}
-            onClose={onClose}
-          />
+          <>
+            <div className="cw-connection-embedded-toolbar">
+              <button
+                type="button"
+                className="cw-settings-button"
+                disabled={locked || !canFetch}
+                onClick={() => void connectionControl.current?.discover()}
+              >
+                {t("models.connection.discover")}
+              </button>
+            </div>
+            <ModelConnectionForm
+              catalog={catalog}
+              embedded
+              initial={{
+                url: value.url,
+                apiKey: value.apiKey ?? "",
+                authMode: value.authMode ?? "bearer",
+                connectionType: value.connectionType,
+                proxyMode: value.proxyMode ?? "direct",
+                capabilityAutoCheck:
+                  value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
+              }}
+              initialKinds={bailianDraft()}
+              connection={{
+                url: value.url,
+                apiKey: value.apiKey ?? "",
+                authMode: value.authMode ?? "bearer",
+                connectionType: value.connectionType,
+                proxyMode: value.proxyMode ?? "direct",
+                capabilityAutoCheck:
+                  value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
+              }}
+              singleDiscoverySelection
+              controlRef={connectionControl}
+              onStatus={setInlineStatus}
+              onSaved={handleConnectionSaved}
+              onClose={onClose}
+            />
+          </>
         ) : (
           <>
         {storageNeeded && (
@@ -963,14 +975,6 @@ export function ModelServiceForm({
         </div>
         {inlineBailian ? (
           <>
-            <button
-              type="button"
-              className="cw-settings-button"
-              disabled={locked || !canFetch}
-              onClick={() => void connectionControl.current?.discover()}
-            >
-              {t("models.connection.discover")}
-            </button>
             <button
               ref={cancelButtonRef}
               className="cw-settings-button"
