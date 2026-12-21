@@ -1,6 +1,7 @@
 from test_assistant_conversations import make_assistant_case
 import asyncio
 from opendirector.agent import conversations as disk_store
+from opendirector.agent import timing as agent_timing
 from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
@@ -121,8 +122,39 @@ def check_trace_ignores_messages_that_never_executed_and_does_not_pair_by_positi
     assert [(turn['id'], turn['text']) for turn in turns] == [(executed, '已执行')]
 
 
+def test_turn_audit_endpoint_returns_only_audit_sections_without_writing(assistant, tmp_path):
+    client, path, _ = assistant
+    conversation = client.get(path).json()['conversationId']
+    send(client, path, conversation, '审计')
+    turn_id = client.get(f'{path}/conversations/{conversation}/trace').json()['turns'][0]['id']
+    root = conversation_dir(tmp_path).parent.parent
+    written = agent_timing.write(root, turn_id, {}, 1.0, audit={
+        'memory': {'mode': 'shadow', 'envelope': {'version': 'v2', 'bytes': 120, 'dropped': 1}},
+        'attachment': {'enabled': True, 'reason': 'image_input_ready', 'selectedCount': 1, 'totalBytes': 1917},
+        'ignored': {'userText': 'must not be exposed'},
+    })
+    timing_file = conversation_dir(tmp_path).parent / 'timing' / f'{turn_id}.json'
+    assert written == timing_file
+    before = (timing_file.read_bytes(), timing_file.stat().st_mtime_ns)
+    result = client.get(f'{path}/turns/{turn_id}/audit')
+    assert result.status_code == 200
+    body = result.json()
+    assert set(body) == {'memory', 'attachment'}
+    assert body['memory']['mode'] == 'shadow'
+    assert body['attachment']['reason'] == 'image_input_ready'
+    assert 'summary' not in body and 'calls' not in body and 'ignored' not in body
+    assert (timing_file.read_bytes(), timing_file.stat().st_mtime_ns) == before
+
+    missing = str(uuid4())
+    assert client.get(f'{path}/turns/{missing}/audit').json() == {}
+    assert not (conversation_dir(tmp_path).parent / 'timing' / f'{missing}.json').exists()
+    timing_file.write_text('{not json', encoding='utf-8')
+    assert client.get(f'{path}/turns/{turn_id}/audit').json() == {}
+
+
 def test_interrupted_streaming_turn_is_not_reported_as_running(assistant, tmp_path):
     client, path, _ = assistant
+    conversation = client.get(path).json()['conversationId']
     conversation = client.get(path).json()['conversationId']
     send(client, path, conversation, '中断')
     file = conversation_file(tmp_path)

@@ -159,3 +159,11 @@ def read(directory, turn_id):
     except ValueError:
         return None
     return value if isinstance(value, dict) else None
+
+
+def read_audit(directory, turn_id):
+    """Return only the bounded memory and attachment audit sections for a turn."""
+    stored = read(directory, turn_id)
+    if stored is None:
+        return {}
+    return _bounded_audit({key: stored[key] for key in _AUDIT_SECTIONS if key in stored})

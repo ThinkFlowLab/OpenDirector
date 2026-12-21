@@ -258,6 +258,45 @@ def test_audit_only_write_and_read_do_not_create_or_modify_files(tmp_path):
     assert not (empty / 'agent-runs').exists()
 
 
+def test_read_audit_returns_only_bounded_audit_sections(tmp_path):
+    turn = uuid4()
+    timing.write(
+        tmp_path, turn, {}, 1.0,
+        details={'contextBudget': {'bytes': 1}},
+        audit={
+            'memory': {'mode': 'shadow', 'observations': [{'status': 'accepted', 'reason': 'observation_accepted'}]},
+            'attachment': {'enabled': True, 'reason': 'image_input_ready'},
+            'ignored': {'userText': 'must not be exposed'},
+        },
+    )
+    audit = timing.read_audit(tmp_path, turn)
+    assert set(audit) == {'memory', 'attachment'}
+    assert audit['memory']['mode'] == 'shadow'
+    assert audit['attachment']['reason'] == 'image_input_ready'
+    assert 'summary' not in audit and 'calls' not in audit and 'ignored' not in audit
+    assert timing.read_audit(tmp_path, uuid4()) == {}
+    empty = tmp_path / 'empty-project'
+    empty.mkdir()
+    assert timing.read_audit(empty, uuid4()) == {}
+    assert not (empty / 'agent-runs').exists()
+    broken = tmp_path / 'agent-runs' / 'timing' / f'{uuid4()}.json'
+    broken.write_text('{not json', encoding='utf-8')
+    assert timing.read_audit(tmp_path, UUID(broken.stem)) == {}
+
+    big = tmp_path / 'big'
+    big.mkdir()
+    big_turn = uuid4()
+    path = timing.write(big, big_turn, {}, 1.0, audit={'memory': {'mode': 'shadow', 'cards': []}})
+    raw = json.loads(path.read_text(encoding='utf-8'))
+    raw['memory']['cards'] = [{'assetId': f'a{index}', 'blob': 'x' * 200} for index in range(1000)]
+    raw['memory']['raw'] = 'y' * 100000
+    path.write_text(json.dumps(raw), encoding='utf-8')
+    bounded = timing.read_audit(big, big_turn)
+    assert len(bounded['memory']['cards']) <= timing._MAX_AUDIT_ITEMS
+    assert len(json.dumps({'memory': bounded.get('memory')}, ensure_ascii=False,
+                          separators=(',', ':')).encode('utf-8')) <= timing.AUDIT_MAX_BYTES
+
+
 def test_oversized_audit_is_bounded_and_never_keeps_raw_bytes(tmp_path):
     turn = uuid4()
     audit = {
