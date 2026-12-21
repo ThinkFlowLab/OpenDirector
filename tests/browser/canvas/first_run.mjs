@@ -117,6 +117,11 @@ try {
   await page.goto(`${url}?setup=models`);
   await page.locator("#settings-dialog .cw-settings-close").click();
   await welcomeTitle.waitFor();
+  const assistantHeaders = {
+    ...headers,
+    "X-OpenDirector-Client-Partition": await page.evaluate(() =>
+      localStorage.getItem("opendirector.clientPartition.v1") ?? ""),
+  };
   await page.goto(`${url}?setup=welcome&from=onboarding`);
   await welcomeTitle.waitFor();
   await welcome.getByRole("alert").getByText("Could not read model configuration. Try again.").waitFor();
@@ -198,7 +203,7 @@ try {
   assert.ok(await chatStart.isEnabled(), "The blocked canvas offers the chat route");
   assert.equal(await savedMode(), null);
   await welcome.getByRole("button", { name: "Back" }).click();
-  const languageAssistant = await page.request.get(base + projectPath + "/assistant", { headers });
+  const languageAssistant = await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders });
   assert.ok(languageAssistant.ok(), await languageAssistant.text());
   assert.equal((await languageAssistant.json()).modelSelections.agent, savedLanguage.id);
 
@@ -238,7 +243,7 @@ try {
   probe.resolve();
   assert.equal(await welcome.getByRole("button", { name: "Continue" }).count(), 0);
 
-  const assistant = await page.request.get(base + projectPath + "/assistant", { headers });
+  const assistant = await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders });
   assert.ok(assistant.ok(), await assistant.text());
   assert.equal((await assistant.json()).runtime, "codex");
 
@@ -440,7 +445,7 @@ try {
   await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
   await welcome.getByRole("button", { name: /^Codex/ }).click();
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
-  const cliHarnessAssistant = await page.request.get(base + projectPath + "/assistant", { headers });
+  const cliHarnessAssistant = await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders });
   assert.ok(cliHarnessAssistant.ok(), await cliHarnessAssistant.text());
   assert.equal((await cliHarnessAssistant.json()).runtime, "codex");
   await welcome.getByRole("button", { name: "Back", exact: true }).click();
@@ -450,7 +455,7 @@ try {
   await harnessLanguage.waitFor();
   await welcome.getByRole("button", { name: new RegExp(`^${languageModel}`) }).click();
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
-  const harnessAssistant = await page.request.get(base + projectPath + "/assistant", { headers });
+  const harnessAssistant = await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders });
   assert.ok(harnessAssistant.ok(), await harnessAssistant.text());
   assert.equal((await harnessAssistant.json()).runtime, "opencode");
   assert.equal((await harnessAssistant.json()).modelSelections.agent, savedLanguage.id);

@@ -8,6 +8,7 @@ from uuid import UUID, uuid4, uuid5
 
 import pytest
 from fastapi.testclient import TestClient
+from opendirector.agent import conversations as disk_store
 from opendirector.agent.canvas_links import (
     canvas_link_guide,
     canvas_link_rule,
@@ -696,6 +697,13 @@ def frames(response):
     return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
 
 
+def persisted_messages(tmp_path):
+    for path in tmp_path.glob('**/agent-runs/conversations/streams/*.jsonl'):
+        blocks = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line]
+        messages, _ = disk_store._fold_blocks(blocks)
+        yield from messages
+
+
 async def empty_skills(*args):
     return []
 
@@ -766,10 +774,7 @@ def test_finished_turn_persists_canvas_links_across_move_rename_and_reopen(tmp_p
                                                      nodeId=item_id, kind='text',
                                                      turnId=turn_id).model_dump(mode='json')]
 
-        conversations = [path for path in tmp_path.glob('**/agent-runs/conversations/*.json')
-                         if path.name != 'index.json']
-        persisted = next(message for path in conversations
-                         for message in json.loads(path.read_text(encoding='utf-8'))['messages']
+        persisted = next(message for message in persisted_messages(tmp_path)
                          if message['id'] == saved['id'])
         assert persisted['canvasLinks'] == saved['canvasLinks']
 

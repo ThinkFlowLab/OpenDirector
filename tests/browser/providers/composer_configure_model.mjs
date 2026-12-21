@@ -93,6 +93,8 @@ test("composer_configure_model", async () => {
         );
         throw error;
       });
+    headers["X-OpenDirector-Client-Partition"] = await page.evaluate(() =>
+      localStorage.getItem("opendirector.clientPartition.v1") ?? "");
 
     // Another category being configured must not hide the action.
     await addCanvasNode(page, "图片");
