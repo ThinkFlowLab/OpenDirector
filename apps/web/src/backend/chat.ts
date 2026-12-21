@@ -141,6 +141,7 @@ export interface ChatAsset {
 }
 export interface ChatDraft {
   conversationId?: string;
+  clientId?: string;
   draft: string;
   draftContent?: ReferenceContent | null;
   assets: ChatAsset[];

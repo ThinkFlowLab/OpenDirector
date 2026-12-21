@@ -384,6 +384,10 @@ ENGLISH_BY_CODE = {
     "revision_conflict": "This item changed since it was loaded. Reload it and try again.",
     "ask_mode_runtime_unsupported": "This Agent runtime does not support Ask mode. Choose a runtime that supports Ask mode.",
     "task_conversation_changed": "Switch back to the conversation that owns this task before continuing.",
+    "conversation_corrupt": "The conversation messages or draft are malformed. Reload the conversation and try again.",
+    "conversation_append_only": "Conversation history is append-only. Send a new message instead of rewriting or deleting earlier messages.",
+    "conversation_storage_corrupt": "The conversation storage is damaged or incomplete. Restore the project files and try again.",
+    "conversation_migration_failed": "The legacy conversation file could not be converted. Its original file was kept; repair it and try again.",
     "task_waiting_input": "This task already has an unanswered question. Wait for the answer before continuing.",
     "decision_answer_invalid": (
         "Answer every required question and submit at most one answer per current question. "

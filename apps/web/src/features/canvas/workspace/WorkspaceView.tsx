@@ -158,6 +158,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     assistantModel.current = { projectId, selection };
   }, []);
   const timelineOutput = useTimelineOutput(rt.doc.id, rt.doc.nodes);
+  const [framePicker, setFramePicker] = useState<((source: CanvasNode) => void) | undefined>();
   const runLayoutPending = useRef(false);
   const {
     actionMedia,
@@ -342,7 +343,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     setSaveStatus,
     setSelected,
     setSelectedEdges,
-    setSettingsCategory,
     setSettingsModelKind,
     setSettingsOpen,
     setShowEdges,
@@ -353,7 +353,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     setWelcomeOpen,
     setZoom,
     setZoomMenu,
-    settingsCategory,
     settingsModelKind,
     settingsOpen,
     showAssistant,
@@ -466,7 +465,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   };
   const actionCapability = activeAction ? toolCatalog.capabilities[activeAction.tool] : undefined;
   function openModelSettings(kind: SettingsModelKind | null = null) {
-    setSettingsCategory("models");
     setSettingsModelKind(kind);
     setSettingsOpen(true);
   }
@@ -937,10 +935,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         setDesktopSidebarOpen(true);
         setDesktopSearchRequest((n) => n + 1);
       },
-      settings: () => {
-        setSettingsCategory("general");
-        setSettingsOpen(true);
-      },
+      settings: () => openModelSettings(),
       assistant: () => {
         if (assistantOpen) setAssistantOpen(false);
         else showAssistant();
@@ -1283,7 +1278,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           )}
           {workspaceMode === "agent" && <IconButton
             name="settings" label={t("canvas.workspace.toolbar.settings")}
-            onClick={() => { setSettingsCategory("general"); setSettingsOpen(true); }}
+            onClick={() => openModelSettings()}
           />}
           <UpdateIndicator />
           {desktop && window.opendirectorDesktop?.showMore && <IconButton name="more" label={t("common.more")} tooltipSide="bottom"
@@ -1299,7 +1294,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         onCreate={createDesktopProject}
         onDelete={deleteProject}
         onSelect={project => switchDocument(() => openWorkspaceProject(project))}
-        onSettings={() => setSettingsOpen(true)} />}
+        onSettings={() => openModelSettings()} />}
       <div className="cw-canvas-region" ref={canvasRegion} data-testid="canvas-region"
         inert={!canvasVisible} aria-hidden={!canvasVisible} data-visible={canvasVisible}>
       <CanvasPlaybackProvider
@@ -1745,8 +1740,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             active={settingsOpen}
             onClick={() => {
               setZoomMenu(false);
-              setSettingsCategory("general");
-              setSettingsOpen(true);
+              openModelSettings();
             }}
           />
         </div>
@@ -2527,9 +2521,10 @@ export function WorkspaceView({ rt, editingState, editSession }: {
                 onCancel={() => {
                   cancelServiceRuns(composerNode.id);
                 }}
-                onPickReference={() => {
+                onPickReference={(field) => {
                   setExpandedComposerId(null);
-                  referenceTarget.current = composerNode.id;
+                  const { onFrame } = generationReferenceControls(composerNode);
+                  setFramePicker(() => (source: CanvasNode) => onFrame(source, field));
                   setLibraryOpen(true);
                 }}
                 running={composerRunning}
@@ -2960,7 +2955,6 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               }
               onVideoLimitSettings={backendCatalog.connected ? () => {
                 setFocusVideoLimit(true);
-                setSettingsCategory("general");
                 setSettingsOpen(true);
               } : undefined}
               onTaskAction={
@@ -3724,7 +3718,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           <SettingsDialog
             catalog={backendCatalog}
             theme={theme}
-            initialCategory={settingsCategory}
+            initialCategory={focusVideoLimit ? "general" : "models"}
             initialModelKind={settingsModelKind}
             focusVideoLimit={focusVideoLimit}
             canvasEntry={canvasEntry.current ? {
@@ -3836,10 +3830,12 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             onBackupSubject={backupLibrarySubject}
             onClose={() => {
               setLibraryOpen(false);
+              setFramePicker(undefined);
               referenceTarget.current = null;
             }}
-            onImportCanvas={importCanvasSource}
-            onInsert={insertLibraryItems}
+            frameMode={!!framePicker}
+            onImportCanvas={(id, item) => importCanvasSource(id, item, framePicker)}
+            onInsert={(items) => insertLibraryItems(items, framePicker)}
           />
         </Suspense>
       )}

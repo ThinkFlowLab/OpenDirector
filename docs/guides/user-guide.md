@@ -137,6 +137,8 @@ In Beijing, Prime defaults to 1080P. Choose 4K in Generation settings to enable 
 
 ## Make your first short film
 
+In first and last frame mode, open a frame slot and choose an image under **Project images**. The choice connects the image to that slot. Available slots depend on the video model.
+
 Start by generating and exporting a single shot, then expand to more clips.
 
 1. **Connect models**: In **Settings → Model connections**, configure the image and video models you need. Add an audio model if you want narration.
@@ -327,6 +329,8 @@ Editable JSON describes the timeline within the same project and does not embed 
 Keep the page and editor open while rendering. Closing the editor or canceling stops the current render. MP4 rendering requires the browser; the assistant cannot render a final video after the browser is closed.
 
 ## Save, back up, and download
+
+In the desktop app, go to **Settings → General → Project location** and choose a folder. Restart to open the project list under its `projects` subfolder. Existing projects stay where they are. Choose the previous folder or reset to the default and restart to return. Model credentials remain in the original workspace. If the folder is unavailable at startup, retry, choose a folder, restore the default or quit.
 
 - Use a node's download control to save its asset.
 - Use **Export canvas** at the top right to save a JSON copy of the canvas.

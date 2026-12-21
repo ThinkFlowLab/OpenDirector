@@ -75,6 +75,8 @@ test("assistant_sessions", async () => {
     );
     await page.goto(base);
     await page.getByText("已保存到本机", { exact: true }).waitFor();
+    headers["X-OpenDirector-Client-Partition"] = await page.evaluate(() =>
+      localStorage.getItem("opendirector.clientPartition.v1") ?? "");
     const panel = page.getByRole("complementary", {
       name: "AI 对话",
       exact: true,
@@ -1084,6 +1086,8 @@ test("assistant_run_navigation", async () => {
     await page
       .getByText("已保存到本机", { exact: true })
       .waitFor({ state: "attached" });
+    headers["X-OpenDirector-Client-Partition"] = await page.evaluate(() =>
+      localStorage.getItem("opendirector.clientPartition.v1") ?? "");
     const panel = page.getByRole("complementary", {
       name: "AI 对话",
       exact: true,
@@ -1553,6 +1557,8 @@ test("assistant_revision", async (t) => {
     }, projectId);
     await page.goto(base);
     await page.getByText("已保存到本机", { exact: true }).waitFor({ state: "attached" });
+    headers["X-OpenDirector-Client-Partition"] = await page.evaluate(() =>
+      localStorage.getItem("opendirector.clientPartition.v1") ?? "");
     const panel = page.getByRole("complementary", { name: "AI 对话", exact: true });
     const editor = panel.getByRole("textbox", { name: "消息内容", exact: true });
     const editorText = async () =>

@@ -70,7 +70,13 @@ try {
   await welcome.getByRole("heading", { name: "Choose how to create", exact: true }).waitFor();
   assert.equal(await welcome.getByRole("searchbox", { name: "Search language models" }).count(), 0);
 
-  const assistant = await page.request.get(base + projectPath + "/assistant", { headers });
+  const assistant = await page.request.get(base + projectPath + "/assistant", {
+    headers: {
+      ...headers,
+      "X-OpenDirector-Client-Partition": await page.evaluate(() =>
+        localStorage.getItem("opendirector.clientPartition.v1") ?? ""),
+    },
+  });
   assert.ok(assistant.ok(), await assistant.text());
   const draft = await assistant.json();
   assert.equal(draft.runtime, "codex");
@@ -124,6 +130,11 @@ try {
     [savedAgent] = await batch.json();
   }
   const welcomeWithModel = pageWithModel.locator("dialog.cw-welcome");
+  const modelAssistantHeaders = async () => ({
+    ...headers,
+    "X-OpenDirector-Client-Partition": await pageWithModel.evaluate(() =>
+      localStorage.getItem("opendirector.clientPartition.v1") ?? ""),
+  });
   await pageWithModel.goto(`${base}/ai-tool/ai-canvas/${projectWithModelId}?setup=welcome`, { waitUntil: "domcontentloaded" });
   await welcomeWithModel.waitFor({ timeout: 30000 });
   await welcomeWithModel.getByRole("button", { name: "Get started" }).click();
@@ -145,7 +156,7 @@ try {
   await welcomeWithModel.getByRole("button", { name: new RegExp(`^${savedAgent.modelId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) }).click();
   await welcomeWithModel.getByRole("heading", { name: "Choose how to create", exact: true }).waitFor();
 
-  const preservedRes = await pageWithModel.request.get(base + projectWithModelPath + "/assistant", { headers });
+  const preservedRes = await pageWithModel.request.get(base + projectWithModelPath + "/assistant", { headers: await modelAssistantHeaders() });
   assert.ok(preservedRes.ok(), await preservedRes.text());
   const preservedDraft = await preservedRes.json();
   assert.equal(preservedDraft.runtime, "codex", "Selecting a language model must preserve the chosen harness (#556)");
@@ -158,7 +169,7 @@ try {
   await welcomeWithModel.getByRole("button", { name: "Set up a language model", exact: true }).click();
   await welcomeWithModel.getByRole("button", { name: new RegExp(`^${savedAgent.modelId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) }).click();
   await welcomeWithModel.getByRole("alert").waitFor();
-  const unchangedRes = await pageWithModel.request.get(base + projectWithModelPath + "/assistant", { headers });
+  const unchangedRes = await pageWithModel.request.get(base + projectWithModelPath + "/assistant", { headers: await modelAssistantHeaders() });
   assert.ok(unchangedRes.ok(), await unchangedRes.text());
   assert.equal((await unchangedRes.json()).runtime, "codex", "Unavailable preserved harness must report an error instead of switching to default (#556)");
 } finally {
