@@ -855,8 +855,9 @@ async def test_assistant_pipeline_checks_restored_image_source(project):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('restore_model', [False, True])
-async def test_assistant_text_restore_preserves_source_unless_requested(project, monkeypatch, restore_model):
+@pytest.mark.parametrize('restore_model', [None, False, True])
+@pytest.mark.parametrize('source_cleared', [False, True])
+async def test_assistant_text_restore_preserves_source_unless_requested(project, monkeypatch, restore_model, source_cleared):
     from opendirector.agent import harness_generation
     from opendirector.agent.tools import AgentTools
     from opendirector.integrations.providers import GeneratedArtifact
@@ -869,12 +870,14 @@ async def test_assistant_text_restore_preserves_source_unless_requested(project,
     _, revision = configs.harness_for_verification('codex', 'agent')
     configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
     harness = configs.harness_sources()[0]
-    node, spec = _make_text_node(project, api, 'Initial')
+    historical = harness if source_cleared else api
+    selected = None if source_cleared else UUID(harness['id'])
+    node, spec = _make_text_node(project, historical, 'Initial')
     saved = send(store, pid, 'generationSpec.update', session=session,
                  versions=[ver('generation_spec', spec)], spec=spec.model_copy(update={'prompt': 'Earlier wording'}))
     prior, = store.snapshot(pid).generationSpecs
     assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', prior)],
-                spec=prior.model_copy(update={'modelConfigId': UUID(harness['id']), 'prompt': 'New wording'})).status == 'applied'
+                spec=prior.model_copy(update={'modelConfigId': selected, 'prompt': 'New wording'})).status == 'applied'
     current, = store.snapshot(pid).generationSpecs
 
     async def environment(runtime, *, model_id=None):
@@ -889,23 +892,44 @@ async def test_assistant_text_restore_preserves_source_unless_requested(project,
     try:
         response = await tools.execute(pid, uuid4(), session, 'restore', 'execute_command', {
             'type': 'generationSpec.restore', 'expectedVersions': [ver('generation_spec', current)],
-            'payload': {'specId': current.id, 'commandId': saved.commandId, **({'restoreModel': True} if restore_model else {})},
+            'payload': {'specId': current.id, 'commandId': saved.commandId,
+                        **({'restoreModel': restore_model} if restore_model is not None else {})},
         }, [], None, 'codex')
         assert response['status'] == 'applied'
         restored, = store.snapshot(pid).generationSpecs
-        chosen = api if restore_model else harness
-        assert restored.modelConfigId == UUID(chosen['id'])
+        chosen = UUID(historical['id']) if restore_model else selected
+        assert restored.modelConfigId == chosen
         assert restored.prompt == 'Earlier wording'
 
         submit = await tools.execute(pid, uuid4(), session, 'submit', 'execute_command', {
             'type': 'generation.submit', 'expectedVersions': [ver('generation_spec', restored), ver('canvas_item', node)],
             'payload': {'specId': restored.id, 'originItemId': node.id, 'expectedSpecRevision': restored.revision},
         }, [], None, 'codex')
+        if chosen is None:
+            assert submit['status'] == 'rejected' and not store.snapshot(pid).jobs and not provider.calls
+            return
         assert submit['status'] == 'accepted'
         job = await generation.wait_for_job(pid, UUID(submit['jobIds'][0]))
         assert job.status == 'succeeded' and job.adopted
-        assert job.inputSnapshot.model.modelConfigId == UUID(chosen['id'])
-        assert provider.calls == (['Earlier wording'] if restore_model else [])
+        assert job.inputSnapshot.model.modelConfigId == chosen
+        assert provider.calls == (['Earlier wording'] if str(chosen) == api['id'] else [])
+        if source_cleared and restore_model:
+            from opendirector.application.creation.creation_canvas import asset_ref
+
+            snapshot = store.snapshot(pid)
+            spec, = snapshot.generationSpecs
+            assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                        spec=spec.model_copy(update={'modelConfigId': None})).status == 'applied'
+            before = store.snapshot(pid)
+            spec, = before.generationSpecs
+            item = next(item for item in before.canvasItems if item.id == node.id)
+            asset = next(asset for asset in before.assets if asset.id == job.asset.assetId)
+            applied = await tools.execute(pid, uuid4(), session, 'apply', 'execute_command', {
+                'type': 'canvas.applyVersion', 'expectedVersions': [ver('canvas_item', item), ver('generation_spec', spec)],
+                'payload': {'itemId': item.id, 'asset': asset_ref(asset), 'restoreModel': False},
+            }, [], None, 'codex')
+            assert applied['status'] == 'rejected' and applied['issues'][0]['code'] == 'history_model_restore_required'
+            assert store.snapshot(pid) == before
     finally:
         await pipelines.close()
         await generation.close()
