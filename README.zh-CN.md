@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/guides/assets/opendirector-creative-harness.jpg" alt="OpenDirector 开源创作平台，展示八种智能体集成以及本地和在线模型" width="900" />
+  <img src="docs/guides/assets/opendirector-creative-harness.jpg" alt="OpenDirector 开源创作平台，展示七种智能体集成以及本地和在线模型" width="900" />
 </p>
 
 <p align="center">
@@ -73,7 +73,7 @@
 
 ## 架构
 
-[![OpenDirector 架构：使用入口、本地 Project Host、模型服务与数据边界](docs/guides/assets/architecture.zh-CN.png)](docs/guides/assets/architecture.zh-CN.png)
+[![OpenDirector 架构：使用入口、本地 Project Host、模型服务与数据边界](docs/guides/assets/architecture.zh-CN.svg)](docs/guides/assets/architecture.zh-CN.svg)
 
 OpenDirector 的创作框架（Creative Harness）通过本地 Project Host 连接应用和 CLI。Host 管理工程状态，也负责运行任务。
 
@@ -205,7 +205,7 @@ opendirector serve
 - [使用指南](docs/guides/user-guide.zh-CN.md) — 创作模式、模型接入、AI 协作、画布、媒体编辑与导出。
 - [故障排查](docs/guides/user-guide.zh-CN.md#故障排查) — 安装、网络与代理直连、生成、保存与导出问题。
 - [业务 CLI](docs/guides/cli.md) — 通过终端或 Agent Shell 操作工程与 Motion Studio。
-- [DeepSeek Harness 插件](plugins/deepseek-harness/README.zh-CN.md) — 连接 OpenDirector，在 DSH 中查找工程并打开画布。
+- [DeepSeek Harness 插件](plugins/deepseek-harness/README.md) — 连接 OpenDirector，在 DSH 中查找工程并打开画布。
 - [文档索引](docs/README.md) — 架构、开发与验证文档。
 
 ## 社区交流

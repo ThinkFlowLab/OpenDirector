@@ -1,7 +1,7 @@
 """Project-scoped assistant persistence and native runtime streaming."""
 import asyncio
 from contextlib import ExitStack, aclosing, asynccontextmanager, contextmanager, nullcontext, suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 import json
 import logging
 import shutil
@@ -947,6 +947,8 @@ def _localized_failure(record: dict, language: str | None) -> dict:
     result = record.copy()
     result['error'] = localized_error_for_language(
         language, chinese=record['error'], status=result.pop('_errorStatus'), code=record['errorCode'])
+    if workspace := result.get('errorWorkspace'):
+        result['error'] += ' ' + workspace
     return result
 
 
@@ -1522,8 +1524,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
     @router.get('/runtimes/{runtime}/status')
     async def runtime_detail(project_id: UUID, runtime: Runtime):
         await asyncio.to_thread(conversations.path, project_id)
-        item = next(item for item in await runtime_catalog_cached() if item['id'] == runtime)
-        return {**item, 'status': await runtime_status(runtime)}
+        status = await runtime_status(runtime)
+        return {**asdict(runtime_spec(runtime)), 'available': status != 'not_installed', 'status': status}
 
     @router.get('/runtimes/{runtime}/models')
     async def runtime_models(project_id: UUID, runtime: Literal['opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek', 'pi', 'antigravity', 'workbuddy'], selected: str | None = None):
@@ -1749,6 +1751,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             elif not isinstance(failure, ProjectError):
                 failure = ProjectError('Agent 执行失败，请检查后端日志。', 500)
             error = {'error': str(failure), 'errorCode': failure.code, '_errorStatus': failure.status}
+            if failure.code in {'dsh_workspace_denied', 'dsh_launch_denied', 'dsh_sandbox_denied'} and failure.details:
+                error['errorWorkspace'] = failure.details['workspace']
 
         async def renew_session() -> None:
             """Keep the project writable while a turn outlives the lease it started under."""

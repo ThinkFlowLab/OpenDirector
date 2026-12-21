@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/guides/assets/opendirector-creative-harness.jpg" alt="OpenDirector — The Open-Source Creative Harness, with eight agent integrations and local and online models" width="900" />
+  <img src="docs/guides/assets/opendirector-creative-harness.jpg" alt="OpenDirector — The Open-Source Creative Harness, showing seven agent integrations and local and online models" width="900" />
 </p>
 
 <p align="center">
@@ -73,7 +73,7 @@ You and your agent work on the same editable project. Switch between **Chat** an
 
 ## Architecture
 
-[![OpenDirector architecture: endpoints, the local Project Host, model services, and the data boundary](docs/guides/assets/architecture.en.png)](docs/guides/assets/architecture.en.png)
+[![OpenDirector architecture: endpoints, the local Project Host, model services, and the data boundary](docs/guides/assets/architecture.en.svg)](docs/guides/assets/architecture.en.svg)
 
 OpenDirector’s creative harness connects the app and CLI to a local Project Host. The Host manages project state and runs jobs.
 
@@ -205,7 +205,7 @@ To use AI chat and generation, configure a service in **Settings → Model conne
 - [User guide](docs/guides/user-guide.md) — Creation modes, model connections, AI collaboration, canvas, media editing, and export.
 - [Troubleshooting](docs/guides/user-guide.md#troubleshooting) — Installation, proxy/network settings, generation, saving, and export issues.
 - [Business CLI (Chinese)](docs/guides/cli.md) — Drive projects and Motion Studio from a terminal or Agent Shell.
-- [DeepSeek Harness plugin](plugins/deepseek-harness/README.md) — Connect to OpenDirector, find a project in DSH, and open its canvas.
+- [DeepSeek Harness plugin](plugins/deepseek-harness/README.en.md) — Connect to OpenDirector, find a project in DSH, and open its canvas.
 - [Documentation index (Chinese)](docs/README.md) — Architecture, development, and validation documents.
 
 ## Community

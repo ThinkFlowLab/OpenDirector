@@ -292,6 +292,9 @@ if args.assistant_fixture:
             failed_finishes.add(run.turn_id)
             yield {'type': 'delta', 'text': 'Partial reply before the failed save'}
             return
+        if prompt == '工作区拒绝测试':
+            from opendirector.agent.deepseek import access_failure
+            raise access_failure(run.work_directory(), 'dsh_workspace_denied')
         if '读取本轮附件' in run.messages[-1]['content']:
             gateway = ToolGateway(self.business, run)
             try:

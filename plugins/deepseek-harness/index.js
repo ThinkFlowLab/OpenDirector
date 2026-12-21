@@ -28,6 +28,7 @@ export function apply(ctx) {
                   error: [
                     'offline',
                     'busy',
+                    'workspaceBusy',
                     'changed',
                     'mediaSetupFailed',
                     'uvSetupFailed',
@@ -49,6 +50,7 @@ export function apply(ctx) {
                     'desktopPermission',
                     'desktopVerify',
                     'desktopCancelled',
+                    'desktopManualStop',
                     'desktopRestored',
                     'desktopUnconfirmed',
                     'windowsUnconfirmed',
