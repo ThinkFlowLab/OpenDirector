@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/guides/assets/opendirector-creative-harness.jpg" alt="OpenDirector 开源创作平台，展示七种智能体集成以及本地和在线模型" width="900" />
+  <img src="docs/guides/assets/opendirector-creative-harness.jpg" alt="OpenDirector 开源创作平台，展示八种智能体集成以及本地和在线模型" width="900" />
 </p>
 
 <p align="center">
@@ -85,6 +85,7 @@ OpenDirector 的创作框架（Creative Harness）通过本地 Project Host 连�
 
 ## 最新动态 🔥
 
+- [2026/12/21] 我们在 [v0.1.9](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.9) 中推出了**角色替换工坊**，可以按镜头替换视频中的角色。这个版本还支持用 HappyWan Edit 编辑多个镜头、用 HappyWan 优速版生成 4K HDR 视频，以及把 DOCX 剧本拆成可编辑的文字分镜。我们还新增了 DeepSeek Harness 侧栏、OpenRouter 接入、Linux CUDA 本地模型自动部署和 Docker Compose 安装。
 - [2026/12/11] 我们发布了 [v0.1.8](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.8)，新增结构参考和视频脱模，重新生成视频时可以参考原片的动作和机位。这个版本还支持本地部署 MiniMax H3 轻量版、在 Motion Studio 中局部修改动效，以及用 Seed Audio 1.5 从文字生成音频。
 - [2026/12/04] 我们发布了 [v0.1.7](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.7)，新增 **Motion Studio**，支持在网页上编辑声明式动效、无头渲染 MP4 和通过 CLI 操作。这个版本还增加了对话和画布两种模式、从网页链接导入视频、版本对比与导出，以及本地视频压缩。
 - [2026/11/21] 我们发布了 [v0.1.5](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.5)，提供 macOS（Apple 芯片）和 Windows（x64）桌面安装包，以及可一键导入的官方示例画布。
@@ -131,10 +132,10 @@ https://github.com/user-attachments/assets/11babc03-e35c-40e7-b5f6-7d476b6bf11a
 
 ### 一句话安装
 
-把下面的安装指令发给你的 AI 助手。
+把下面这句话发给能使用终端的 AI 助手。
 
 ```text
-请按照这个 skill 帮我安装并启动 OpenDirector：https://github.com/ThinkFlowLab/OpenDirector/blob/main/.agents/skills/install-opendirector/SKILL.md
+请按这个技能安装并启动 OpenDirector。https://github.com/ThinkFlowLab/OpenDirector/blob/main/skills/opendirector/SKILL.md
 ```
 
 ### 手动安装
@@ -152,11 +153,9 @@ opendirector serve
 
 #### 安装 DeepSeek Harness 插件
 
-先启动 OpenDirector。在 DeepSeek Harness 桌面版中打开**插件**，点击**添加插件**。输入 `dsh-opendirector`，安装源选择 **npm 官方源**，再点击**安装**。
+在 DeepSeek Harness 桌面版中打开**插件**，点击**添加插件**。输入 `dsh-opendirector`，点击**安装**。
 
 <img src="docs/guides/assets/dsh-plugin-install.jpg" alt="DeepSeek Harness 桌面版的添加插件对话框，已输入 dsh-opendirector" width="900" />
-
-*添加插件对话框。安装源请选择 **npm 官方源**。*
 
 #### 从源码安装
 
@@ -185,7 +184,7 @@ opendirector serve
 - [使用指南](docs/guides/user-guide.zh-CN.md) — 创作模式、模型接入、AI 协作、画布、媒体编辑与导出。
 - [故障排查](docs/guides/user-guide.zh-CN.md#故障排查) — 安装、网络与代理直连、生成、保存与导出问题。
 - [业务 CLI](docs/guides/cli.md) — 通过终端或 Agent Shell 操作工程与 Motion Studio。
-- [DeepSeek Harness 插件](plugins/deepseek-harness/README.zh-CN.md) — 从 DSH 生成素材、跟踪任务，再回到 OpenDirector 继续编辑。
+- [DeepSeek Harness 插件](plugins/deepseek-harness/README.zh-CN.md) — 连接 OpenDirector，在 DSH 中查找工程并打开画布。
 - [文档索引](docs/README.md) — 架构、开发与验证文档。
 
 ## 社区交流
