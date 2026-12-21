@@ -62,7 +62,7 @@ try {
   let showBlockedImage = false;
   let showSearchModels = false;
   let onlyLanguage = false;
-  let blockedImage;
+  let blockedImage, localImageId;
   await page.route(/\/api\/model-configs$/, async (route) => {
     if (failCatalog) {
       await route.fulfill({ status: 503, json: {} });
@@ -88,7 +88,8 @@ try {
           reasonCode: "execution_paused", checkedAt: null, expiresAt: null,
         }],
       };
-      models.push({ ...image, availability: blockedImage });
+      localImageId = image.id;
+      models.push({ ...image, localRuntimeRunning: true, localCapabilities: ["t2i"], availability: blockedImage });
     }
     await route.fulfill({ response, json: models });
   });
@@ -186,7 +187,7 @@ try {
   await welcome.getByRole("heading", { name: "Choose an existing harness" }).waitFor();
   await welcome.getByRole("button", { name: "Continue", exact: true }).click();
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
-  const firstAssistant = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
+  const firstAssistant = await (await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders })).json();
   assert.equal(firstAssistant.runtime, "default");
   assert.ok(await agentMode.isVisible() && await canvasMode.isVisible());
   assert.equal(await welcome.getByRole("checkbox").count(), 0);
@@ -265,7 +266,7 @@ try {
   configuredIds.push(savedSecond.id);
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
   await welcome.getByText("Selected assistant: Codex", { exact: true }).waitFor();
-  const keptHarness = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
+  const keptHarness = await (await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders })).json();
   assert.equal(keptHarness.runtime, "codex");
   assert.equal(keptHarness.modelSelections.agent, savedSecond.id);
 
@@ -273,7 +274,7 @@ try {
   await welcomeTitle.waitFor();
   await getStarted.click();
   await assistantTitle.waitFor();
-  const reopenedHarness = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
+  const reopenedHarness = await (await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders })).json();
   assert.equal(reopenedHarness.runtime, "codex");
   assert.equal(reopenedHarness.modelSelections.agent, savedSecond.id);
 
@@ -296,7 +297,7 @@ try {
   configuredIds.push(...(await unavailableReceipt.json()).map((model) => model.id));
   await welcome.getByRole("alert")
     .getByText("This assistant isn’t available right now. Check its setup or choose another way to connect.").waitFor();
-  const stoppedHarness = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
+  const stoppedHarness = await (await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders })).json();
   assert.equal(stoppedHarness.runtime, "codex");
   assert.equal(stoppedHarness.modelSelections.agent, savedSecond.id);
   harnessStatus.codex = codex;
@@ -308,7 +309,7 @@ try {
   await opencodeLanguage.waitFor();
   await welcome.getByRole("button", { name: new RegExp(`^${languageModel}`) }).click();
   await welcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
-  const switchedHarness = await (await page.request.get(base + projectPath + "/assistant", { headers })).json();
+  const switchedHarness = await (await page.request.get(base + projectPath + "/assistant", { headers: assistantHeaders })).json();
   assert.equal(switchedHarness.runtime, "opencode");
 
   assert.equal(await welcome.getByRole("checkbox", { checked: true }).count(), 0);
@@ -355,9 +356,18 @@ try {
   await imageUrl.fill("http://127.0.0.1:12345/v1");
   await imageSetup.getByRole("button", { name: "Add manually" }).click();
   await imageSetup.getByLabel(manualModelId, { exact: true }).fill(imageModel);
+  await imageSetup.getByText(/provider.*credit/i).waitFor();
+  await imageSetup.getByRole("button", { name: "Set up a local image model" }).click();
+  const local = page.getByRole("dialog", { name: "Local image models", exact: true });
+  await local.locator(".cw-local-card").first().waitFor();
+  await local.getByRole("button", { name: "Back to image setup" }).click();
+  assert.ok(await imageTask.isChecked());
+  assert.equal(await imageUrl.inputValue(), "http://127.0.0.1:12345/v1");
+  assert.equal(await imageSetup.getByLabel(manualModelId, { exact: true }).inputValue(), imageModel);
   const speechTask = welcome.getByRole("checkbox", { name: "Create voice-over" });
   await speechTask.check();
   const speechSetup = welcome.getByRole("region", { name: "Set up a text-to-speech model" });
+  await speechSetup.getByText(/voice.*provider.*credit/i).waitFor();
   await speechSetup.getByRole("button", { name: "Add manually" }).click();
   const speechInput = speechSetup.getByLabel(manualModelId, { exact: true });
   assert.notEqual(await speechInput.getAttribute("id"), await imageSetup.getByLabel(manualModelId, { exact: true }).getAttribute("id"));
@@ -495,6 +505,17 @@ try {
   await welcome.getByRole("combobox", { name: "Choose a text-to-image model" }).waitFor();
   assert.ok(await welcome.getByRole("button", { name: "Import media", exact: true }).isEnabled(), "One ready image model unlocks the canvas");
 
+  await imageSetup.getByRole("button", { name: "Set up a local image model" }).click();
+  await local.getByRole("button", { name: "Use fixture-image", exact: true }).click();
+  await local.waitFor({ state: "hidden" });
+  assert.equal(await imagePicker.inputValue(), localImageId);
+  await start.click();
+  await welcome.waitFor({ state: "hidden" });
+  const localCanvas = await page.request.get(base + projectPath + "/canvas", { headers });
+  assert.ok(localCanvas.ok());
+  assert.deepEqual((await localCanvas.json()).snapshot.generationSpecs.map(spec => spec.modelConfigId).sort(),
+    [configured.id, savedImage.id, localImageId].sort());
+
   onlyLanguage = true;
   // An unavailable model catalog cannot be bypassed, even on a project deep link.
   failCatalog = true;
@@ -543,6 +564,11 @@ try {
   await canvasMode.click();
   assert.ok(await chatStart.isEnabled(), "Only language models keep the canvas blocked");
   await welcome.locator("#welcome-language").selectOption("zh-CN");
+  const zhImage = welcome.getByRole("checkbox", { name: "生成一张图片" });
+  await zhImage.check();
+  await welcome.getByRole("button", { name: "部署本地图片模型" }).click();
+  await page.getByRole("dialog", { name: "本地图片模型", exact: true }).getByRole("button", { name: "返回图片设置" }).click();
+  await zhImage.uncheck();
   const chatStartZh = welcome.getByRole("button", { name: "改用对话创作", exact: true });
   await chatStartZh.waitFor();
   await welcome.locator("#welcome-language").selectOption("en-US");

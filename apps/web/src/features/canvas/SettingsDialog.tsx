@@ -1,5 +1,5 @@
-import type { ProjectLocation } from "../../desktop";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { WorkspaceSettings } from "./WorkspaceSettings";
+import { useLayoutEffect, useRef, useState } from "react";
 import { CanvasIcon } from "./CanvasIcon";
 import { UpdatePanel } from "./DesktopUpdates";
 import { ModelSettings } from "../providers/ModelSettings";
@@ -15,52 +15,6 @@ const categories = [
   { id: "general", labelKey: "settings.general", icon: "settings" },
   { id: "about", labelKey: "updates.about", icon: "help" },
 ] as const;
-
-function ProjectDirectory() {
-  const { t } = useI18n();
-  const bridge = window.opendirectorDesktop?.projectLocation;
-  const [location, setLocation] = useState<ProjectLocation>();
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let current = true;
-    bridge?.("read").then(
-      (value) => { if (current) setLocation(value); },
-      () => { if (current) setFailed(true); },
-    );
-    return () => { current = false; };
-  }, [bridge]);
-  if (!bridge) return null;
-  const update = async (action: "choose" | "reset") => {
-    setBusy(true);
-    try {
-      setLocation(await bridge(action));
-      setFailed(false);
-    } catch {
-      setFailed(true);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="cw-settings-field cw-project-location">
-      <div>
-        <label>{t("settings.projects")}</label>
-        <p role="status">{location?.path}</p>
-        <p>{t(location?.pending ? "settings.projectsPending" : "settings.projectsHint")}</p>
-        {(failed || location?.unavailable) && (
-          <p role="alert">{t(failed ? "settings.projectsFailed" : "settings.projectsUnavailable")}</p>
-        )}
-      </div>
-      <div>
-        <button type="button" disabled={busy || !location} onClick={() => void update("choose")}>{t("settings.projectsChoose")}</button>
-        {(location?.custom || location?.unavailable) && (
-          <button type="button" disabled={busy} onClick={() => void update("reset")}>{t("settings.projectsReset")}</button>
-        )}
-      </div>
-    </div>
-  );
-}
 
 function GeneralSettings({
   catalog,
@@ -131,7 +85,6 @@ function GeneralSettings({
           <option value="dark">{t("common.dark")}</option>
         </select>
       </div>
-      <ProjectDirectory />
       <div className="cw-settings-field cw-settings-watermark">
         <div>
           <label id="settings-watermark-label" htmlFor="settings-watermark">
@@ -182,6 +135,7 @@ function GeneralSettings({
           ))}
         </select>
       </div>
+      <WorkspaceSettings />
       {(error || catalog.settings === null) && (
         <div className="cw-settings-notice" role="alert">
           <span>{error || catalog.error || t("settings.readFailed")}</span>

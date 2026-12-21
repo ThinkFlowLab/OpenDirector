@@ -25,6 +25,9 @@ from opendirector.agent.skill_resources import SKILL_ENGLISH
 from opendirector.domain.providers.local_models import ERRORS as LOCAL_MODEL_ERRORS
 
 ENGLISH_BY_CODE = {
+    'folder_changed': 'Folder selection changed. Restart and try again.',
+    'folder_unavailable': 'Choose an existing writable folder.',
+    'folder_browse_failed': 'Cannot open this folder. Check read permissions or choose another folder.',
     "context_budget_exceeded": "This turn's context is over the request budget. Shorten the current message or remove some attachments or references; alternatively, start a new conversation or clear archived conversations, then retry.",
     "canvas_position_space_required": "Specify canvas or parent positionSpace when creating an item inside a group.",
     "h3_timeline_guides_single_model": "Configure native timeline guides for one FastH3 model at a time.",
@@ -339,6 +342,10 @@ ENGLISH_BY_CODE = {
     "bigmodel_image_prompt": "Enter a GLM-Image prompt.",
     "bigmodel_image_size": "GLM-Image requires a preset size, or dimensions of 1024–2048 in multiples of 32.",
     "moss_layout_reference": "MOSS layout JSON does not accept additional text references. Put the requirements in the JSON or remove the text references.",
+    "dsh_workspace_denied": "Workspace access was denied. DeepSeek Harness did not start and no generation was submitted. Check read and write access for this account on this folder only, then choose Edit and resend.",
+    "dsh_launch_denied": "The system blocked dsh before any generation was submitted. Check whether this account can run dsh in this folder, then choose Edit and resend.",
+    "dsh_sandbox_denied": "A DeepSeek Harness tool could not use the workspace. Check sandbox availability and read/write access to this folder, and review existing jobs before choosing Edit and resend to avoid duplicates.",
+    "deepseek_login": "Sign in to DeepSeek Harness, then try again.",
     "antigravity_login": "Antigravity CLI is not signed in or its sign-in expired. Run agy in a terminal to sign in, then try again.",
     "antigravity_models": "Could not read the Antigravity model list. Check the local agy installation.",
     "antigravity_failed": "Antigravity did not finish this turn. Check its sign-in, the selected model, or the native trace.",
