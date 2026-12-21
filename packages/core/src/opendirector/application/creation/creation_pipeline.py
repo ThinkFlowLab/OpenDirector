@@ -9,7 +9,9 @@ from filelock import FileLock, Timeout
 
 from opendirector.application.creation.creation_workflow_assembly import CreationWorkflowAssembly
 from opendirector.domain.creation.commands import parse_command
-from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, harness_config_id
+from opendirector.domain.creation.harness_sources import (
+    HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, harness_config_id, pipeline_harness_source_changed,
+)
 from opendirector.domain.creation.pipeline import (
     ACTIVE_EXECUTION_STATUSES,
     TERMINAL_EXECUTION_STATUSES,
@@ -217,9 +219,7 @@ class PipelineExecutor:
             if spec is None:
                 raise ProjectError('找不到节点的生成配置。', 409, code='pipeline_step_invalid')
             model_id = str(spec.modelConfigId)
-            previous = step.get('source')
-            if (previous and (model_id in HARNESS_CONFIG_KINDS or previous['modelConfigId'] in HARNESS_CONFIG_KINDS)
-                    and (model_id != previous['modelConfigId'] or str(spec.id) != previous['specId'])):
+            if pipeline_harness_source_changed(step.get('source'), spec.id, model_id):
                 raise ProjectError('节点的生成来源已变更。请恢复原来源后重试，或使用新来源启动新的流水线。',
                                    409, code='pipeline_source_changed')
             step['source'] = {'specId': str(spec.id), 'modelConfigId': model_id,

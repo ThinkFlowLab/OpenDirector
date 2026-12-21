@@ -30,6 +30,15 @@ HARNESS_CONFIG_KINDS = {harness_config_id(runtime, kind): kind
                         for runtime, kinds in HARNESS_CAPABILITIES.items() for kind in kinds}
 
 
+def pipeline_harness_source_changed(source, spec_id, model_config_id) -> bool:
+    if not source:
+        return False
+    saved_model = source['modelConfigId']
+    current_model = str(model_config_id)
+    return ((saved_model in HARNESS_CONFIG_KINDS or current_model in HARNESS_CONFIG_KINDS)
+            and (saved_model != current_model or source['specId'] != str(spec_id)))
+
+
 def harness_config(runtime: str, kind: str, *, codex_images: bool = False) -> dict:
     return dict(
         id=harness_config_id(runtime, kind),

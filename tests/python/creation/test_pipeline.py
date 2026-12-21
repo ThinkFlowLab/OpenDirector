@@ -1182,6 +1182,60 @@ async def test_api_manual_submission_is_allowed_after_an_unknown_result(project,
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('switch_to_harness', [False, True], ids=['api-to-api', 'api-to-harness'])
+async def test_pending_api_step_uses_edit_unless_it_switches_to_harness(project, monkeypatch, switch_to_harness):
+    from unittest.mock import AsyncMock
+
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    gate = asyncio.Event()
+    provider = StubProvider(gate=gate, barrier_prompts=['first'])
+    generation, pipelines, api = _make_runtime(project, provider)
+    configs = generation.configs
+    alternative = configs.save('agent', 'http://127.0.0.1:12346/v1', 'alternate-api', '',
+                               connection_type='self_hosted', protocol='openai', auth_mode='none')
+    observe_harness = AsyncMock(return_value={'harnessModelId': 'fixture', 'inputModalities': ['text'],
+                                              'verificationFingerprint': 'a' * 64})
+    generate_with_harness = AsyncMock(side_effect=AssertionError('Unexpected Harness request.'))
+    monkeypatch.setattr(harness_generation, 'generation_environment', observe_harness)
+    monkeypatch.setattr(harness_generation, 'generate', generate_with_harness)
+    if switch_to_harness:
+        configs.save_harness_capabilities('codex', ['agent'])
+        _, revision = configs.harness_for_verification('codex', 'agent')
+        configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+        alternative = configs.harness_sources()[0]
+    first, _ = _make_text_node(project, api, 'first')
+    second, spec = _make_text_node(project, api, 'second')
+    _link(project, first, second, spec)
+    start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+                              payload=dict(scope=dict(kind='from_node', itemId=first.id))))
+    try:
+        await generation.execute(start, session=session, active_harness='codex')
+        await asyncio.wait_for(provider.barrier_ready.wait(), 5)
+        state = store.snapshot(pid)
+        saved = next(row for row in state.generationSpecs if row.id == spec.id)
+        assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', saved)],
+                    spec=saved.model_copy(update={'modelConfigId': UUID(alternative['id'])})).status == 'applied'
+        gate.set()
+        final = await _wait_pipeline(pipelines, pid, start.commandId)
+        if switch_to_harness:
+            assert final['status'] == 'failed' and final['steps'][1]['issue']['code'] == 'revision_conflict'
+            assert provider.calls == ['first'] and len(store.snapshot(pid).jobs) == 1
+        else:
+            assert final['status'] == 'succeeded', final['steps']
+            assert provider.calls == ['first', 'second']
+            completed = generation.get_job(pid, final['steps'][1]['jobId'])
+            assert completed.inputSnapshot.model.modelConfigId == UUID(alternative['id']) and completed.asset
+        observe_harness.assert_not_awaited()
+        generate_with_harness.assert_not_awaited()
+    finally:
+        gate.set()
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('change', ['none', 'selected_model', 'verify_again', 'switch_source'])
 async def test_pending_generation_keeps_its_original_source(project, monkeypatch, change):
     from opendirector.agent import harness_generation

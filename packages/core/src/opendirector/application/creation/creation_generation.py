@@ -33,6 +33,7 @@ from opendirector.domain.creation.generation import (
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
 from opendirector.domain.creation.harness_sources import (
     HARNESS_CAPABILITIES, HARNESS_PROTOCOL, capability_fingerprint, harness_config_id, harness_runtime,
+    pipeline_harness_source_changed,
 )
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.plan_guides import GUIDE_MISMATCH, submission_matches
@@ -1063,8 +1064,7 @@ class CreationGeneration(GenerationRuntime):
         voice_spec = next((spec for spec in initial.generationSpecs if spec.id == command.payload.specId), None)
         if voice_spec is not None:
             validate_image_source(voice_spec, allowed_image_models, submitting=True)
-            if pipeline_source and (str(voice_spec.modelConfigId) != pipeline_source['modelConfigId']
-                                    or str(voice_spec.id) != pipeline_source['specId']):
+            if pipeline_harness_source_changed(pipeline_source, voice_spec.id, voice_spec.modelConfigId):
                 raise ProjectError('生成来源已变化，请重新提交。', 409, code='revision_conflict')
         capability_identity = None
         capability_failure = None
