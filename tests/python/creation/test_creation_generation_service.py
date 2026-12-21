@@ -537,19 +537,13 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
         await before_dispatch()
         assert (source, model) == ('codex', 'fixture-vision')
         assert 'approximately 1 token' in messages[0]['content']
-        content = messages[1]['content']
-        if with_reference:
-            assert content[0] == {'type': 'text', 'text': 'Generate this content'}
-            part, = [part for part in content if part['type'] == 'image_url']
-            assert b64decode(part['image_url']['url'].partition(',')[2]).startswith(b'\x89PNG')
-        else:
-            assert content == 'Generate this content'
+        assert not with_reference and messages[1]['content'] == 'Generate this content'
         return expected.data.decode()
 
     async def codex_image(parts, model, *, before_dispatch):
         await before_dispatch(reported_model='fixture-vision' if with_reference else 'fixture-session')
         assert model == 'fixture-vision'
-        turn_items = harness_generation._image_turn_input(parts, tmp_path)
+        turn_items = harness_generation._codex_turn_input(parts, tmp_path)
         assert turn_items[0]['text'] == 'Generate this content'
         images = [part for part in turn_items if part['type'] == 'localImage']
         assert len(images) == int(with_reference)
@@ -558,15 +552,22 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
                 assert attachment.getpixel((8, 8)) == (0, 0, 255)
         return expected
 
+    async def codex_turn(parts, model, *, kind, instructions, thinking, before_dispatch):
+        assert kind == 'text' and with_reference
+        assert 'approximately 1 token' in instructions
+        return (await codex_image(parts, model, before_dispatch=before_dispatch)).data.decode()
+
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(prompt_rewrite, 'rewrite', rewrite)
     monkeypatch.setattr(harness_generation, 'codex_image', codex_image)
+    monkeypatch.setattr(harness_generation, '_codex_turn', codex_turn)
     try:
         submit = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
             expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
             payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
         turn = uuid4()
-        if kind == 'image':
+        via_assistant = kind == 'image' or with_reference
+        if via_assistant:
             from opendirector.agent.tools import AgentTools
 
             assistant = AgentTools(store, runner, configs)
@@ -585,11 +586,11 @@ async def test_enabled_harness_source_runs_in_the_durable_generation_job(
         snapshot = store.snapshot(pid)
         job, = snapshot.jobs
         assert job.status == 'succeeded' and job.adopted, job
-        assert job.agentRunId == (turn if kind == 'image' else None)
+        assert job.agentRunId == (turn if via_assistant else None)
         assert job.inputSnapshot.model.protocol == 'harness_cli'
         assert job.inputSnapshot.model.harnessModelId == 'fixture-vision'
         if kind == 'text':
-            assert job.harnessExecutionModelId is None
+            assert job.harnessExecutionModelId == ('fixture-vision' if with_reference else None)
         else:
             assert job.harnessExecutionModelId == ('fixture-vision' if with_reference else 'fixture-session')
         if kind == 'image':
@@ -1114,13 +1115,15 @@ def pause():
     sys.exit(1)
 
 if '--help' in sys.argv:
-    pause()
+    sys.exit(0)
 elif sys.argv[1] == 'exec':
     if '--image' in sys.argv:
         Path(__file__).with_suffix('.received').touch()
+        pause()
     if sys.stdin.read():
         Path(__file__).with_suffix('.sent').touch()
 else:
+    assert not list(Path.cwd().glob('reference-*'))
     for line in sys.stdin:
         request = json.loads(line)
         if request['method'] == 'initialized':

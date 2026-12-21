@@ -43,6 +43,7 @@ start = read()
 assert start['method'] == 'thread/start'
 assert start['params']['model'] == 'fixture-model'
 assert Path(start['params']['cwd']).resolve() == Path.cwd()
+assert not list(Path.cwd().glob('reference-*'))
 assert start['params']['ephemeral'] is True
 assert start['params']['sandbox'] == 'read-only'
 assert start['params']['approvalPolicy'] == 'never'
@@ -55,8 +56,27 @@ text, image = turn['params']['input']
 assert text == {'type': 'text', 'text': 'Rain on the final tram', 'text_elements': []}
 assert image['type'] == 'localImage'
 reference = Path(image['path'])
-assert reference.resolve().parent == Path.cwd()
+assert reference.resolve().parent == Path.cwd().parent / 'references'
 assert reference.read_bytes().startswith(b'\\x89PNG')
+if scenario.startswith('text-'):
+    assert turn['params']['effort'] == 'low'
+    assert 'approximately 18 tokens' in start['params']['developerInstructions']
+    Path(trace).write_text(str(reference))
+    if scenario != 'text-before-reply':
+        send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
+    send(method='item/completed', params={'threadId': 'fixture-thread', 'turnId': 'fixture-turn',
+        'item': {'type': 'agentMessage', 'phase': 'commentary', 'text': 'I will examine the tram.'}})
+    send(method='item/completed', params={'threadId': 'fixture-thread', 'turnId': 'other-turn',
+        'item': {'type': 'agentMessage', 'phase': 'final_answer', 'text': 'An unrelated result.'}})
+    if scenario == 'text-disconnected':
+        sys.exit()
+    send(method='item/completed', params={'threadId': 'fixture-thread', 'turnId': 'fixture-turn',
+        'item': {'type': 'agentMessage', 'phase': 'final_answer', 'text': 'The tram leaves in the rain.'}})
+    send(method='turn/completed', params={'threadId': 'fixture-thread', 'turn': {
+        'id': 'fixture-turn', 'status': 'completed'}})
+    if scenario == 'text-before-reply':
+        send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
+    sys.exit()
 if scenario == 'failed-turn-no-ack':
     send(method='turn/completed', params={'threadId': 'fixture-thread', 'turn': {
         'id': 'fixture-turn', 'status': 'failed', 'error': {'codexErrorInfo': 'unauthorized'}}})
@@ -128,6 +148,39 @@ def image_bytes(format_='PNG', size=(4, 3)):
     output = BytesIO()
     Image.new('RGB', size, '#a64831').save(output, format_)
     return output.getvalue()
+
+
+@pytest.mark.parametrize('scenario', ['text-after-reply', 'text-before-reply', 'text-disconnected'])
+def test_codex_text_with_reference_uses_the_session_turn(tmp_path, monkeypatch, scenario):
+    script, trace = (tmp_path / name for name in ('app_server.py', 'reference.txt'))
+    script.write_text(APP_SERVER, encoding='utf-8')
+    monkeypatch.setattr(harness.native, 'codex_environment', lambda: {'CODEX_HOME': str(tmp_path)})
+    monkeypatch.setattr(harness.prompt_rewrite, 'cli_args', lambda _runtime: [
+        sys.executable, str(script), scenario, str(tmp_path / 'unused'), str(trace),
+    ])
+    dispatch_models, execution_models = [], []
+
+    async def before_dispatch(*, reported_model):
+        assert not trace.exists()
+        dispatch_models.append(reported_model)
+
+    parts = [{'type': 'text', 'text': 'Rain on the final tram'}, {
+        'type': 'image_url', 'image_url': {'url': f'data:image/png;base64,{b64encode(image_bytes()).decode()}'},
+    }]
+
+    async def run():
+        return await harness.generate({**CONFIG, 'kind': 'agent'}, parts, thinking='low', max_tokens=18,
+                                      before_dispatch=before_dispatch, on_model=execution_models.append)
+
+    if scenario == 'text-disconnected':
+        with pytest.raises(GenerationError) as issue:
+            asyncio.run(run())
+        assert issue.value.details.category == 'submission_unknown'
+    else:
+        artifact = asyncio.run(run())
+        assert artifact.suffix == 'md' and artifact.data == b'The tram leaves in the rain.'
+    assert dispatch_models == execution_models == ['fixture-model']
+    assert not Path(trace.read_text()).exists()
 
 
 @pytest.mark.parametrize(('result_source', 'failure'), [

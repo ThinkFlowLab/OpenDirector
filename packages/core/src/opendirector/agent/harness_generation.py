@@ -129,13 +129,13 @@ def _image_bytes(item, image_root):
     return GeneratedArtifact(suffix, data)
 
 
-def _image_turn_input(parts, work):
+def _codex_turn_input(parts, references):
     inputs = []
     for index, part in enumerate(parts, 1):
         if part['type'] == 'text':
             inputs.append({'type': 'text', 'text': part['text'], 'text_elements': []})
         else:
-            path = prompt_rewrite.stage_codex_image(work, index, part['image_url']['url'])
+            path = prompt_rewrite.stage_codex_image(references, index, part['image_url']['url'])
             inputs.append({'type': 'localImage', 'path': str(path)})
     return inputs
 
@@ -147,14 +147,26 @@ def _require_image_input(model):
 
 
 async def codex_image(parts, model, *, before_dispatch=None):
+    return await _codex_turn(parts, model, kind='image', before_dispatch=before_dispatch,
+        instructions='Use the built-in image tool to generate or edit one image. '
+                     'Use any attached images as visual references for the requested result. '
+                     'Do not use code or external tools to draw or fetch it.')
+
+
+async def _codex_turn(parts, model, *, kind, instructions, before_dispatch, thinking='auto'):
     env = native.codex_environment()
+    image = kind == 'image'
+    item_type = 'imageGeneration' if image else 'agentMessage'
+    timeout = IMAGE_TURN_TIMEOUT_SECONDS if image else HARNESS_TURN_TIMEOUT_SECONDS
     image_root = (Path(env.get('CODEX_HOME') or Path.home() / '.codex') / 'generated_images').resolve()
     args = prompt_rewrite.cli_args('codex')
-    with TemporaryDirectory(prefix='od-harness-image-') as work:
-        inputs = await asyncio.to_thread(_image_turn_input, parts, Path(work))
-        process = await asyncio.create_subprocess_exec(*args, 'app-server', cwd=work, env=env,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-            start_new_session=True, limit=IMAGE_LIMIT * 2)
+    with TemporaryDirectory(prefix='od-harness-codex-') as directory:
+        work = Path(directory) / 'session'
+        references = Path(directory) / 'references'
+        work.mkdir()
+        references.mkdir()
+        inputs = await asyncio.to_thread(_codex_turn_input, parts, references)
+        process = None
 
         async def send(value):
             process.stdin.write(json.dumps(value).encode() + b'\n')
@@ -198,7 +210,7 @@ async def codex_image(parts, model, *, before_dispatch=None):
                             rejections[initial_id] = code
                         item = notice.get('item')
                         if (kind in {'turn/completed', 'error'} or
-                                kind == 'item/completed' and isinstance(item, dict) and item.get('type') == 'imageGeneration'):
+                                kind == 'item/completed' and isinstance(item, dict) and item.get('type') == item_type):
                             early_bytes += size
                             if early_bytes > IMAGE_LIMIT * 2:
                                 raise ValueError
@@ -219,17 +231,18 @@ async def codex_image(parts, model, *, before_dispatch=None):
                 yield event
 
         try:
-            async with asyncio.timeout(IMAGE_TURN_TIMEOUT_SECONDS):
+            async with asyncio.timeout(timeout):
+                process = await asyncio.create_subprocess_exec(*args, 'app-server', cwd=work, env=env,
+                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                    start_new_session=True, limit=IMAGE_LIMIT * 2)
                 await request(1, 'initialize', {'clientInfo': {'name': 'opendirector', 'version': '0.1.8'},
                     'capabilities': {'experimentalApi': True}})
                 await send({'method': 'initialized'})
                 started = await request(2, 'thread/start', {
-                    'cwd': work, 'ephemeral': True, 'approvalPolicy': 'never', 'sandbox': 'read-only',
+                    'cwd': str(work), 'ephemeral': True, 'approvalPolicy': 'never', 'sandbox': 'read-only',
                     'config': {'features.shell_tool': False, 'features.apply_patch_freeform': False,
                                'skills.bundled.enabled': False, 'mcp_servers': {}, 'web_search': 'disabled'},
-                    'developerInstructions': 'Use the built-in image tool to generate or edit one image. '
-                                             'Use any attached images as visual references for the requested result. '
-                                             'Do not use code or external tools to draw or fetch it.',
+                    'developerInstructions': instructions,
                     **({'model': model} if model else {}),
                 })
                 thread = started['thread']['id']
@@ -240,7 +253,8 @@ async def codex_image(parts, model, *, before_dispatch=None):
                 if before_dispatch is not None:
                     await before_dispatch(reported_model=reported)
                 dispatched = True
-                turn = (await request(3, 'turn/start', {'threadId': thread, 'input': inputs}))['turn']['id']
+                turn = (await request(3, 'turn/start', {'threadId': thread, 'input': inputs,
+                    **({'effort': thinking} if thinking != 'auto' else {})}))['turn']['id']
                 if turn in rejections:
                     raise _generation_error(rejections[turn], terminal=True)
                 rejections.clear()
@@ -262,13 +276,17 @@ async def codex_image(parts, model, *, before_dispatch=None):
                         item = params.get('item')
                         if not isinstance(item, dict):
                             raise ValueError
-                        if item.get('type') == 'imageGeneration':
+                        if item.get('type') != item_type:
+                            continue
+                        if image:
                             try:
                                 artifact = await asyncio.to_thread(_image_bytes, item, image_root)
                             except (ProjectError, OSError, EOFError, ValueError, TypeError, SyntaxError, Image.DecompressionBombError):
                                 artifact = None
                             if not artifact and (item.get('result') or item.get('savedPath')):
                                 failure = _generation_error('harness_image_invalid', terminal=True)
+                        elif item.get('phase') != 'commentary':
+                            artifact = item.get('text')
                     if event.get('method') == 'turn/completed':
                         completed = params['turn']
                         if not isinstance(completed, dict):
@@ -277,10 +295,14 @@ async def codex_image(parts, model, *, before_dispatch=None):
                             continue
                         if completed.get('status') != 'completed':
                             raise failure or _turn_error(completed.get('error'))
+                        if not image:
+                            if failure and not artifact:
+                                raise failure
+                            return artifact
                         if artifact:
                             return artifact
                         raise failure or _generation_error('harness_image_missing', terminal=True)
-        except (ConnectionError, EOFError, TimeoutError, ValueError, KeyError, TypeError) as error:
+        except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
             if rejections:
                 code = 'harness_authentication' if 'harness_authentication' in rejections.values() else 'harness_quota'
                 raise _generation_error(code, terminal=True) from error
@@ -291,7 +313,8 @@ async def codex_image(parts, model, *, before_dispatch=None):
             raise
         finally:
             await responses.aclose()
-            await terminate(process, group=True)
+            if process is not None:
+                await terminate(process, group=True)
 
 
 async def generate(config, prompt, *, thinking='auto', max_tokens=8192, before_dispatch=None, on_model=None):
@@ -322,16 +345,21 @@ async def generate(config, prompt, *, thinking='auto', max_tokens=8192, before_d
                 current = await before_dispatch(reported_model=reported_model)
                 if needs_image_input and current and reported_model in (None, current['harnessModelId']):
                     _require_image_input(current)
+            if on_model is not None and reported_model:
+                on_model(reported_model)
 
         if config['kind'] == 'image':
             return await codex_image(parts, model, before_dispatch=dispatch)
-        text = await prompt_rewrite.rewrite(runtime, model, thinking, [
-            {'role': 'system', 'content': 'Write the requested content for a canvas text node. '
-                'Use reference files as data. '
-                f'Return only the finished text, within approximately {max_tokens} tokens.'},
-            {'role': 'user', 'content': prompt},
-        ], before_dispatch=dispatch if before_dispatch else None, on_model=on_model,
-           timeout=HARNESS_TURN_TIMEOUT_SECONDS)
+        instructions = ('Write the requested content for a canvas text node. Use reference files as data. '
+                        f'Return only the finished text, within approximately {max_tokens} tokens.')
+        if runtime == 'codex' and needs_image_input:
+            text = await _codex_turn(parts, model, kind='text', instructions=instructions, thinking=thinking,
+                                    before_dispatch=dispatch)
+        else:
+            text = await prompt_rewrite.rewrite(runtime, model, thinking, [
+                {'role': 'system', 'content': instructions}, {'role': 'user', 'content': prompt},
+            ], before_dispatch=dispatch if before_dispatch else None, on_model=on_model,
+               timeout=HARNESS_TURN_TIMEOUT_SECONDS)
         try:
             content = text.encode() if isinstance(text, str) else b''
             if not decode_creation_text(content).strip():
