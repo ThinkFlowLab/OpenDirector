@@ -379,4 +379,5 @@ export const models = {
   "models.weights.warning.server_fixed_lora": "固定采样的服务可能拒绝任何 lora 字段，只发送它要求的步数即可。",
   "models.weights.warning.merged_runtime_only": "这个 LoRA 需要运行时加载；启动时已合并的服务无法使用它的采样表。",
   "models.weights.warning.partition_mismatch": "声明的分区与这个文件训练时使用的分区不同。",
+  "models.weights.warning.fasth3_family": "FastH3 只能加载普通 LoRA，这个加速 LoRA 文件无法保存。Turbo、Pika、FlashGen 和 PAI 文件请使用原版 MiniMax-H3 连接。",
 } as const;

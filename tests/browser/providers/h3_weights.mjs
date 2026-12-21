@@ -48,14 +48,15 @@ const copy = {
     audio: "Audio flow shift", partition: "Server partition (--task-type)", detected: "Detected: Pika Flex Turbo",
     warning: /dedicated server whose --task-type matches the file/, label: "MiniMax-H3 · pika-4step · 4 steps",
     saved: "Saved on this device", adapter: "Video adapter", fast: "FastH3 keeps its fixed schedule. Declare an ordinary LoRA adapter only.",
-    custom: "Custom output specs (off follows the adapter preset)", seconds: "Spec 1 durations", scale: "Scale" },
+    custom: "Custom output specs (off follows the adapter preset)", seconds: "Spec 1 durations", scale: "Scale",
+    family: /FastH3 loads ordinary LoRA adapters only, so saving this acceleration file is refused/ },
   "zh-CN": { settings: "设置", models: "模型接入", video: "视频模型", manage: "管理", save: "保存服务",
     output: "参考与输出能力", heading: "H3 权重（LoRA 与采样）", add: "添加 LoRA", name: "LoRA 名称",
     path: "服务端文件路径", fill: "按文件名填写", steps: "步数（num_inference_steps）", flow: "流偏移",
     audio: "音频流偏移", partition: "服务分区（--task-type）", detected: "识别为：Pika Flex Turbo",
     warning: /--task-type 与文件一致/, label: "MiniMax-H3 · pika-4step · 4 步", saved: "已保存到本机", adapter: "视频适配方式",
     fast: "FastH3 使用固定的采样设置，只能填写一个普通 LoRA。", custom: "自定义输出规格（关闭时跟随适配预设）", seconds: "规格 1 时长",
-    scale: "强度" },
+    scale: "强度", family: /这个加速 LoRA 文件无法保存/ },
 };
 const browser = await launchBrowser();
 const evidence = [];
@@ -204,7 +205,10 @@ try {
     await page.locator("details.cw-h3-weights").waitFor();
     await page.locator("label").filter({ hasText: labels.adapter }).locator("select").selectOption("fasth3");
     await page.locator("details.cw-h3-weights").getByText(labels.fast, { exact: true }).waitFor();
+    const family = page.locator("details.cw-h3-weights").getByText(labels.family);
+    await family.waitFor();
     await page.locator("details.cw-h3-weights").getByLabel(labels.path, { exact: true }).fill("/models/ink_style.safetensors");
+    await family.waitFor({ state: "detached" });
     await page.getByRole("button", { name: labels.save, exact: true }).click();
     const fast = await until(() => call("/api/model-configs"), (list) =>
       list.find((item) => item.id === config.id)?.videoAdapter === "fasth3", "FastH3 adapter");

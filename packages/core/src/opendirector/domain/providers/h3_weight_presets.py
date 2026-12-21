@@ -75,4 +75,6 @@ def connection_weight_preset(connection, weights):
                                connection.get('authMode'), connection.get('proxyMode'))
     profile = model_input_rules({**connection, 'videoAdapter': connection.get('videoAdapter') or 'auto', **fields})['profile']
     preset = weight_preset(weights) if profile == 'vllm-omni-h3' else {'preset': None, 'prefill': {}, 'warnings': []}
+    if profile == 'fasth3-omni' and any(adapter_family(item['path']) for item in (weights or {}).get('lora') or ()):
+        preset['warnings'] = ['fasth3_family']
     return {'profile': profile, **preset}

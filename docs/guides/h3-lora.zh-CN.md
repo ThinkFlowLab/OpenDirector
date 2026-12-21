@@ -70,7 +70,7 @@ FastH3 使用固定的采样设置（8 步、guidance 1、音频流偏移 3；�
 - 接续要求上一段视频来自同一套权重：其任务固定下来的标识必须与连接当前的标识相同。来自另一套权重的视频，包括同一服务上的原版 H3，会被拒绝，错误码 `h3_weights_continuation_mismatch`；否则服务端会照常接续而不提示。
 - 一个地址只能声明一个 `partition`：OpenDirector 把一个地址视为一台服务，而一台服务只有一个 `--task-type`，所以地址相同的原版 H3 连接必须声明相同的分区。其中一个声明了分区后，连到这个地址的原版连接也要声明同一分区；只填 `partition` 的声明不发送任何字段，也不改变连接的权重标识，所以已有片段仍可接续，Pipeline 已缓存的步骤仍会复用。冲突的保存会被拒绝，错误码 `h3_partition_conflict`；FastH3 连接不参与比较。地址去掉末尾的斜杠后比较，不比较模型 ID。同一台服务的两个不同地址（例如隧道和代理，或主机别名）不会被识别为同一台服务。反过来，[视频转发层](video-gateway.zh-CN.md)用一个地址按模型 ID 分流到多个后端，这个地址仍算作一台服务：经转发层接入的原版 H3 连接请不要声明分区，或改为分别连接各后端自己的地址。
 - 支持能力发现（`GET /v1/omni/capabilities`）的服务也会报告其 `--task-type` 排除了哪些任务；OpenDirector 同时应用该报告和声明的分区，两者任一都可以拒绝任务，声明不会重新放开服务报告为不支持的任务。声明的分区用于没有发布分区信息的服务。已加载的 LoRA 及其可服务的任务不在该报告中，因此始终在这里声明。
-- FastH3 连接拒绝按 LightX2V Turbo、Pika Flex Turbo、FlashGen 或 PAI Acc 命名的 LoRA 文件（`h3_weights_fasth3_family`）：FastH3 使用自己的固定采样，服务端在该检查点上也不支持这些 LoRA。
+- FastH3 连接拒绝按 LightX2V Turbo、Pika Flex Turbo、FlashGen 或 PAI Acc 命名的 LoRA 文件（`h3_weights_fasth3_family`）：FastH3 使用自己的固定采样，服务端在该检查点上也不支持这些 LoRA。设置页在填入这类文件时就会提示。
 - 流水线只有在步骤固定下来的权重与其连接当前的声明一致时，才复用缓存的步骤。
 - 这些规则在保存连接时检查。旧版本保存的或手工改过的声明仍可读取；在其上提交任务时，按它违反的单个连接规则返回对应错误码（`h3_weights_task_partition`、`h3_weights_fasth3_family`、`h3_weights_task_unsupported`）。连接之间的分区比较（`h3_partition_conflict`）只在保存连接时进行：手工改成同一地址、不同分区的两个连接在提交时不会被拒绝，服务端会拒绝其 `--task-type` 排除的任务。
 

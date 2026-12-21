@@ -723,7 +723,9 @@ def test_settings_read_presets_for_drafts_only_on_h3_profiles(tmp_path):
         assert native == {'profile': 'vllm-omni-h3', 'preset': 'pika_flex_turbo', 'warnings': ['pika_partition', 'pika_buffer_rank'],
                           'prefill': {'partition': 'fl2va', 'numInferenceSteps': 4, 'flowShift': 6.0, 'audioFlowShift': 3.0}}
         fast = client.post('/api/model-configs/h3-weights', json={**draft, 'modelId': 'FastH3-Omni'}).json()
-        assert fast == {'profile': 'fasth3-omni', 'preset': None, 'prefill': {}, 'warnings': []}
+        assert fast == {'profile': 'fasth3-omni', 'preset': None, 'prefill': {}, 'warnings': ['fasth3_family']}
+        ordinary = {**draft, 'videoWeights': {'lora': [{'name': 'ink', 'path': '/m/ink_style.safetensors'}]}}
+        assert client.post('/api/model-configs/h3-weights', json={**ordinary, 'modelId': 'FastH3-Omni'}).json()['warnings'] == []
         other = client.post('/api/model-configs/h3-weights', json={**draft, 'modelId': 'wan', 'videoAdapter': 'standard'}).json()
         assert other['profile'] == 'standard-video' and other['preset'] is None
         secret = client.post('/api/model-configs/h3-weights', json={**draft, 'modelId': H3['modelId'], 'apiKey': 'token'})

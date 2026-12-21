@@ -410,4 +410,5 @@ export const models = {
   "models.weights.warning.server_fixed_lora": "Servers with a fixed schedule may refuse any lora field; send only the step count they require.",
   "models.weights.warning.merged_runtime_only": "This adapter needs runtime application; a server that merged it at startup cannot apply its schedule.",
   "models.weights.warning.partition_mismatch": "The declared partition differs from the one this file was trained for.",
+  "models.weights.warning.fasth3_family": "FastH3 loads ordinary LoRA adapters only, so saving this acceleration file is refused. Use a native MiniMax-H3 connection for Turbo, Pika, FlashGen or PAI files.",
 } satisfies Record<string, string | { one: string; other: string }>;
