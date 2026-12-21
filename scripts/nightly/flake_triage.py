@@ -50,7 +50,7 @@ def phase_elapsed_seconds(start, end):
     return round(end - start, 3)
 
 
-def load_setup_outcome(directory, media_outcome="", dependencies_outcome=""):
+def load_setup_outcome(directory, media_outcome="", dependencies_outcome="", python_outcome=""):
     status_text = read_text(Path(directory) / "setup-exit").strip() if directory is not None else ""
     status = None
     if status_text:
@@ -58,7 +58,7 @@ def load_setup_outcome(directory, media_outcome="", dependencies_outcome=""):
             status = int(status_text.split()[0])
         except ValueError:
             status = None
-    outcomes = {media_outcome, dependencies_outcome}
+    outcomes = {python_outcome, media_outcome, dependencies_outcome}
     if status in {124, 137}:
         return "timed_out"
     if status not in {None, 0}:
@@ -69,7 +69,7 @@ def load_setup_outcome(directory, media_outcome="", dependencies_outcome=""):
         return "failure"
     if status == 0:
         return "success"
-    if outcomes in ({"success"}, {"success", ""}):
+    if "success" in outcomes and outcomes <= {"success", ""}:
         return "success"
     if "skipped" in outcomes:
         return "skipped"
@@ -226,6 +226,7 @@ def format_final_summary(timings):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
+    parser.add_argument("--setup-python-outcome", default="")
     parser.add_argument("--setup-media-outcome", default="")
     parser.add_argument("--setup-dependencies-outcome", default="")
     parser.add_argument("--suite-outcome", default="")
@@ -278,6 +279,7 @@ def main(argv=None):
         args.timings_dir,
         args.setup_media_outcome,
         args.setup_dependencies_outcome,
+        args.setup_python_outcome,
     )
     report = build_report(
         sha=args.sha,

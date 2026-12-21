@@ -45,7 +45,8 @@ def write_markers(directory, values):
 
 def run_script(tmp_path, *, suite_outcome='success', rerun_outcome='skipped',
                watchlist_outcome='success', failed_tests=(), watchlist_lines=(),
-               markers=None, setup_media_outcome=None, setup_dependencies_outcome=None):
+               markers=None, setup_python_outcome=None, setup_media_outcome=None,
+               setup_dependencies_outcome=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     timings_dir = tmp_path / 'timing'
     timings_dir.mkdir(exist_ok=True)
@@ -75,6 +76,8 @@ def run_script(tmp_path, *, suite_outcome='success', rerun_outcome='skipped',
         '--summary', str(summary),
         '--github-output', str(github_output),
     ]
+    if setup_python_outcome is not None:
+        command.extend(['--setup-python-outcome', setup_python_outcome])
     if setup_media_outcome is not None:
         command.extend(['--setup-media-outcome', setup_media_outcome])
     if setup_dependencies_outcome is not None:
@@ -168,10 +171,12 @@ def test_nightly_triage_budget_bounds_suite_and_always_publishes_report():
 def test_preparation_steps_have_bounded_timeouts_and_record_setup_outcome():
     triage = load_triage()
     job = load_jobs()['pytest-flake-triage']
+    python_setup = next(step for step in job['steps'] if step.get('id') == 'setup-python')
     media = named_step(job, 'Install media tools')
     dependencies = named_step(job, 'Install locked dependencies')
     classify = named_step(job, 'Classify outcome and write flake report')
     watchlist = named_step(job, 'Probe flaky watchlist')
+    assert python_setup['uses'].startswith('actions/setup-python@')
     assert media['id'] == 'install-media'
     assert dependencies['id'] == 'install-dependencies'
     for step in (media, dependencies):
@@ -187,6 +192,7 @@ def test_preparation_steps_have_bounded_timeouts_and_record_setup_outcome():
     assert total_setup_seconds + triage.REPORT_RESERVE_SECONDS < triage.JOB_TIMEOUT_SECONDS
     assert (total_setup_seconds + triage.REPORT_RESERVE_SECONDS
             + triage.PHASE_MINIMUMS['suite'] <= triage.JOB_TIMEOUT_SECONDS)
+    assert '--setup-python-outcome' in classify['run']
     assert '--setup-media-outcome' in classify['run']
     assert '--setup-dependencies-outcome' in classify['run']
     assert "steps.install-media.outcome == 'success'" in watchlist['if']
@@ -303,6 +309,8 @@ def test_setup_outcome_detection_prefers_timeout_marker_and_step_outcomes(tmp_pa
     assert triage.load_setup_outcome(missing, 'success', 'success') == 'success'
     assert triage.load_setup_outcome(missing, 'skipped', 'skipped') == 'skipped'
     assert triage.load_setup_outcome(ok, 'success', 'failure') == 'failure'
+    assert triage.load_setup_outcome(missing, 'skipped', 'skipped', 'failure') == 'failure'
+    assert triage.load_setup_outcome(directory, 'skipped', 'skipped', 'success') == 'timed_out'
 
 
 @pytest.mark.parametrize('setup_outcome', ['failure', 'timed_out', 'cancelled'])
@@ -310,6 +318,27 @@ def test_setup_terminal_outcome_classifies_failure_even_when_suite_skipped(setup
     triage = load_triage()
     assert triage.classify('skipped', 'skipped', setup_outcome) == ('fail', 'not-needed')
     assert triage.classify('success', 'skipped', setup_outcome) == ('fail', 'not-needed')
+
+
+def test_setup_python_failure_without_marker_is_terminal_failure(tmp_path):
+    data, summary, github_output = run_script(
+        tmp_path,
+        setup_python_outcome='failure',
+        setup_media_outcome='skipped',
+        setup_dependencies_outcome='skipped',
+        suite_outcome='skipped',
+        rerun_outcome='skipped',
+        watchlist_outcome='skipped',
+    )
+    assert data['classification'] == 'fail'
+    assert data['setupOutcome'] == 'failure'
+    assert data['suiteOutcome'] == 'skipped'
+    assert data['rerun'] == 'not-needed'
+    assert data['watchlist'] == 'not-run'
+    assert data['timings']['setupSeconds'] == 0.0
+    assert 'Classification: **fail**' in summary
+    assert 'Setup outcome: **failure**' in summary
+    assert github_output.strip() == 'classification=fail'
 
 
 @pytest.mark.parametrize('exit_code', ['124', '137'])

@@ -53,7 +53,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/flake-triage"
           date +%s.%N > "$RUNNER_TEMP/flake-triage/job-start"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - id: setup-python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
           cache: pip
@@ -199,6 +200,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/flake-triage"
           date +%s.%N > "$RUNNER_TEMP/flake-triage/report-start"
           python scripts/nightly/flake_triage.py \
+            --setup-python-outcome "${{ steps.setup-python.outcome }}" \
             --setup-media-outcome "${{ steps.install-media.outcome }}" \
             --setup-dependencies-outcome "${{ steps.install-dependencies.outcome }}" \
             --suite-outcome "${{ steps.suite.outcome }}" \
