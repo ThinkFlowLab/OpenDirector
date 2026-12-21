@@ -788,6 +788,103 @@ def check_connection_save_retry_with_same_request_id_reuses_provider(api):
     assert len(client.get("/api/model-configs").json()) == 6
 
 
+def test_connection_request_replay_does_not_overwrite_later_edit(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with make_api_case(tmp_path) as api:
+        check_connection_request_replay_does_not_overwrite_later_edit(api)
+
+
+def check_connection_request_replay_does_not_overwrite_later_edit(api):
+    client, store = api
+    request_id = str(uuid4())
+    original = connection_payload(requestId=request_id, entries=[
+        {"kind": "agent", "modelIds": ["chat-a"]},
+        {"kind": "image", "protocol": "openai", "modelIds": ["image-a"]},
+    ])
+    first = client.post("/api/model-configs/connections", json=original)
+    assert first.status_code == 200, first.text
+    provider_id = first.json()["providerId"]
+    edited = client.post("/api/model-configs/connections", json=connection_payload(
+        providerId=provider_id,
+        entries=[{"kind": "agent", "modelIds": ["chat-b"]}],
+    ))
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["providerId"] == provider_id
+    assert {item["modelId"] for item in client.get("/api/model-configs").json()} == {
+        "chat-b", "image-a"}
+    replay = client.post("/api/model-configs/connections", json=original)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == first.json()
+    listed = client.get("/api/model-configs").json()
+    assert {item["modelId"] for item in listed} == {"chat-b", "image-a"}
+    assert {item["providerId"] for item in listed} == {provider_id}
+    raw = json.loads((store.state_dir / "models.json").read_text())
+    assert list(raw["services"]) == [provider_id]
+
+
+def test_connection_edited_retry_replaces_previous_committed_modalities(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with make_api_case(tmp_path) as api:
+        check_connection_edited_retry_replaces_previous_committed_modalities(api)
+
+
+def check_connection_edited_retry_replaces_previous_committed_modalities(api):
+    client, store = api
+    first_id = str(uuid4())
+    original = connection_payload(requestId=first_id, entries=[
+        {"kind": "agent", "modelIds": ["chat-a"]},
+        {"kind": "image", "protocol": "openai", "modelIds": ["image-a"]},
+        {"kind": "video", "protocol": "minimax_video_v2", "modelIds": ["MiniMax-H3"]},
+    ])
+    first = client.post("/api/model-configs/connections", json=original)
+    assert first.status_code == 200, first.text
+    provider_id = first.json()["providerId"]
+    retry_id = str(uuid4())
+    edited = client.post("/api/model-configs/connections", json=connection_payload(
+        requestId=retry_id, previousRequestId=first_id,
+        entries=[
+            {"kind": "agent", "modelIds": ["chat-a"]},
+            {"kind": "video", "protocol": "minimax_video_v2", "modelIds": ["MiniMax-H3"]},
+        ]))
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["providerId"] == provider_id
+    assert edited.json()["kinds"] == ["agent", "video"]
+    listed = client.get("/api/model-configs").json()
+    assert {item["providerId"] for item in listed} == {provider_id}
+    assert sorted(item["kind"] for item in listed) == ["agent", "video"]
+    replay = client.post("/api/model-configs/connections", json=original)
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["providerId"] == provider_id
+    assert replay.json()["kinds"] == ["agent", "image", "video"]
+    assert sorted(item["kind"] for item in client.get("/api/model-configs").json()) == [
+        "agent", "video"]
+    raw = json.loads((store.state_dir / "models.json").read_text())
+    assert list(raw["services"]) == [provider_id]
+
+
+def test_connection_request_id_rejects_changed_draft(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with make_api_case(tmp_path) as api:
+        check_connection_request_id_rejects_changed_draft(api)
+
+
+def check_connection_request_id_rejects_changed_draft(api):
+    client, store = api
+    request_id = str(uuid4())
+    first = client.post("/api/model-configs/connections", json=connection_payload(
+        requestId=request_id, entries=[{"kind": "agent", "modelIds": ["chat-a"]}]))
+    assert first.status_code == 200, first.text
+    changed = client.post("/api/model-configs/connections", json=connection_payload(
+        requestId=request_id, entries=[{"kind": "agent", "modelIds": ["chat-b"]}]))
+    assert changed.status_code == 409, changed.text
+    assert changed.json()["code"] == "connection_request_conflict"
+    listed = client.get("/api/model-configs").json()
+    assert [(item["modelId"], item["providerId"]) for item in listed] == [
+        ("chat-a", first.json()["providerId"])]
+    raw = json.loads((store.state_dir / "models.json").read_text())
+    assert list(raw["services"]) == [first.json()["providerId"]]
+
+
 def check_connection_reports_partial_failure_and_a_retry_reuses_the_same_provider_id(api):
     client, store = api
     response = client.post("/api/model-configs/connections", json=connection_payload(entries=[

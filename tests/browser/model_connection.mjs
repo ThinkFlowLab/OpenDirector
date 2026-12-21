@@ -1658,6 +1658,90 @@ try {
     await repeatedService.first().waitFor();
     assert.equal(await repeatedService.count(), 2,
       "settings shows the separate saved connection alongside the original");
+
+    const editedAdd = reloadedSetup.getByRole("button", { name: "Add service", exact: true });
+    await editedAdd.click();
+    const editedForm = reloadedSetup.getByRole("form", { name: "Add service" });
+    await editedForm.waitFor();
+    await reloadedSetup.getByRole("combobox", { name: "Provider", exact: true }).click();
+    await firstRun.getByRole("option", {
+      name: "Alibaba Cloud Model Studio (Beijing)", exact: true,
+    }).click();
+    await editedForm.getByLabel("API Key", { exact: true }).fill("fixture-bailian-edited");
+    let editedLostRequest;
+    let editedLostReceipt;
+    let resolveEditedLost;
+    const editedLost = new Promise((resolve) => { resolveEditedLost = resolve; });
+    await firstRun.route(connectionPattern, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      editedLostRequest = route.request().postDataJSON();
+      const response = await route.fetch();
+      editedLostReceipt = await response.json();
+      await route.abort("failed");
+      resolveEditedLost();
+    });
+    await editedForm.getByRole("button", { name: "Save service", exact: true }).click();
+    await editedLost;
+    await firstRun.unroute(connectionPattern);
+    await editedForm.getByRole("region", { name: "Image generation" })
+      .getByRole("checkbox", { name: "Image generation", exact: true }).uncheck();
+    const editedSave = firstRun.waitForResponse((response) =>
+      response.request().method() === "POST"
+      && response.url().endsWith("/api/model-configs/connections"));
+    await editedForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+    const editedResponse = await editedSave;
+    assert.ok(editedResponse.ok(), await editedResponse.text());
+    const editedBody = editedResponse.request().postDataJSON();
+    assert.ok(editedBody.requestId, "an edited retry carries a submission id");
+    assert.notEqual(editedBody.requestId, editedLostRequest.requestId,
+      "editing the draft before retry starts a new submission id rather than replaying the old one");
+    assert.equal(editedBody.previousRequestId, editedLostRequest.requestId,
+      "an edited retry links back to the committed submission whose response was lost");
+    const editedReceipt = await editedResponse.json();
+    assert.equal(editedReceipt.providerId, editedLostReceipt.providerId,
+      "an edited retry updates the connection committed by the lost response");
+    assert.notEqual(editedReceipt.providerId, lostReceipt.providerId,
+      "an edited retry does not touch an earlier separate connection");
+    assert.deepEqual(editedReceipt.kinds, ["agent", "audio", "video"],
+      "the edited retry replaces the modality set without Image generation");
+    assert.equal(editedBody.providerId, undefined,
+      "the edited draft relies on the linked submission for the provider id");
+    await editedForm.waitFor({ state: "hidden" });
+    const afterEditedRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
+      .filter((item) => item.url === canonicalBailianUrl);
+    const editedRows = afterEditedRows.filter((item) => item.providerId === editedReceipt.providerId);
+    assert.deepEqual(editedRows.map((item) => item.kind).sort(), ["agent", "audio", "video"],
+      "the edited connection stores no Image generation row");
+    const lostRowsAfterEdit = afterEditedRows.filter((item) => item.providerId === lostReceipt.providerId);
+    assert.equal(lostRowsAfterEdit.length, 4,
+      "the earlier committed connection remains an untouched separate configuration");
+    assert.equal(afterEditedRows.length, 11,
+      "the edited retry replaces the lost connection rows instead of leaving an orphan");
+    assert.deepEqual(afterEditedRows.filter((item) => item.providerId === wizardRows[0].providerId)
+      .map((item) => item.id).sort(), wizardRows.map((item) => item.id).sort(),
+      "editing a retry leaves the original saved configuration unchanged");
+    createdIds.push(...editedRows.map((item) => item.id));
+    await firstRun.goto(`${base}/ai-tool/ai-canvas/${wizardProjectId}?setup=models`);
+    const savedAfterEditedRetry = firstRun.locator("dialog");
+    await savedAfterEditedRetry.locator(".cw-model-setup-row").first().waitFor();
+    const savedAfterEditedRows = await savedAfterEditedRetry.locator(".cw-model-setup-row").allInnerTexts();
+    assert.equal(savedAfterEditedRows.filter((text) => /configured/i.test(text)).length, 4,
+      "reloading shows the configured state after an edited retry");
+    await savedAfterEditedRetry.locator(".cw-model-setup-row").filter({ hasText: "Text model" })
+      .getByRole("button").first().click();
+    const savedAfterEditedServices = savedAfterEditedRetry.locator(".cw-model-service")
+      .filter({ hasText: "dashscope.aliyuncs.com" });
+    await savedAfterEditedServices.first().waitFor();
+    assert.equal(await savedAfterEditedServices.count(), 3,
+      "after reload the original and repeated connections remain listed alongside the edited retry");
+    const persistedAfterReload = (await (await fetch(base + "/api/model-configs", { headers })).json())
+      .filter((item) => item.url === canonicalBailianUrl);
+    const persistedKindCounts = Object.values(persistedAfterReload.reduce((groups, item) => {
+      groups[item.providerId] = [...(groups[item.providerId] ?? []), item.kind];
+      return groups;
+    }, {})).map((kinds) => kinds.length).sort((a, b) => a - b);
+    assert.deepEqual(persistedKindCounts, [3, 4, 4],
+      "after reload the edited connection persists without Image generation while separate connections keep their modalities");
   } finally {
     await firstRun.close();
   }

@@ -428,6 +428,7 @@ ENGLISH_BY_CODE = {
     "tool_connection_invalid": "Choose a compatible saved service or enter a new service URL.",
     "model_key_required": "Enter an API key for this service. Saved keys can only be used at the original URL.",
     "model_append_conflict": "This action can only add models. Change the service connection in Settings.",
+    "connection_request_conflict": "The submission content changed. Submit the updated connection again.",
     "tool_model_incompatible": "This model and protocol do not support the requested tool. Check the model ID.",
     "tool_model_not_listed": "The service did not list this model. Check the model ID and service URL.",
     "tool_connection_changed": "The saved connection changed during the check. Refresh and try again.",

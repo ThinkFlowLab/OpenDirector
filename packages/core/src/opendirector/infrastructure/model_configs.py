@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -87,6 +89,7 @@ class ModelConfigs:
         if os.name == "posix":
             self.directory.chmod(0o700)
         self.path = child(self.directory, "models.json")
+        self.requests_path = child(self.directory, "connection_requests.json")
         self.lock = FileLock(self.directory / "models.lock", timeout=15)
         self.local_deployment = lambda config_id: None
         self.running_check = lambda config_id: None
@@ -313,6 +316,20 @@ class ModelConfigs:
             if additions:
                 self._write(models + additions)
 
+    def _read_requests(self) -> dict:
+        if not self.requests_path.exists() and not self.requests_path.is_symlink():
+            return {}
+        try:
+            value = read_json(self.requests_path)
+            if value.get('version') != 1 or not isinstance(value.get('requests'), dict):
+                raise ValueError()
+            return value['requests']
+        except (ValueError, TypeError, KeyError, AttributeError, ProjectError):
+            raise ProjectError("连接保存记录无法读取，请检查 .opendirector/connection_requests.json；原文件未覆盖。", 409) from None
+
+    def _write_requests(self, requests: dict) -> None:
+        write_json(self.requests_path, {'version': 1, 'requests': requests})
+
     def _write(self, models: list[dict]) -> None:
         services = {}
         stored = []
@@ -428,7 +445,8 @@ class ModelConfigs:
             return [self._public(item) for item in saved]
 
     def save_connection(self, url: str, api_key: str, entries: list[dict], *, connection_type='api', auth_mode=None,
-                         proxy_mode=None, capability_auto_check=None, provider_id=None, request_id=None) -> dict:
+                         proxy_mode=None, capability_auto_check=None, provider_id=None, request_id=None,
+                         previous_request_id=None) -> dict:
         if not 1 <= len(entries) <= len(MODEL_KINDS):
             raise ProjectError('请选择 1—5 个模态。')
         if len({entry['kind'] for entry in entries}) != len(entries):
@@ -439,13 +457,35 @@ class ModelConfigs:
         url, api_key = fields['url'], fields['apiKey']
         auth_mode = auth_mode or ('none' if connection_type == 'self_hosted' else 'bearer')
         proxy_mode = 'system' if proxy_mode is None else proxy_mode
+        fingerprint = hashlib.sha256(json.dumps({
+            'url': url, 'apiKey': api_key, 'entries': entries, 'connectionType': connection_type,
+            'authMode': auth_mode, 'proxyMode': proxy_mode, 'capabilityAutoCheck': capability_auto_check,
+            'providerId': str(provider_id) if provider_id else None,
+            'previousRequestId': str(previous_request_id) if previous_request_id else None,
+        }, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         with self.lock:
+            requests = self._read_requests() if request_id else None
+            if request_id:
+                recorded = requests.get(str(request_id))
+                if recorded is not None:
+                    if recorded.get('fingerprint') != fingerprint:
+                        raise ProjectError('这次提交的内容已更改，请重新保存。', 409, code='connection_request_conflict')
+                    return recorded['receipt']
             existing = self._read()
             reused = next((item for item in existing if provider_id and item.get('providerId') == str(provider_id)), None)
             if provider_id and reused is None:
                 raise ProjectError('连接已被删除，请重新加载。', 404)
+            previous = requests.get(str(previous_request_id)) if previous_request_id else None
+            prior_provider = (previous or {}).get('receipt', {}).get('providerId')
+            replace_provider = None
             if provider_id:
                 shared = str(provider_id)
+                if previous_request_id and prior_provider == shared:
+                    replace_provider = shared
+            elif prior_provider and previous.get('url') == url and any(
+                    item.get('providerId') == prior_provider for item in existing):
+                shared = prior_provider
+                replace_provider = shared
             elif request_id:
                 shared = str(uuid5(NAMESPACE_URL, f'opendirector:connection-save:{request_id}'))
             else:
@@ -463,8 +503,19 @@ class ModelConfigs:
                                      'message': str(error)})
             if not saved:
                 raise ProjectError('这个连接没有保存任何模型。', 400, code='connection_entries_rejected')
+            if replace_provider:
+                submitted_kinds = {entry['kind'] for entry in entries}
+                models = self._read()
+                remaining = [item for item in models if item.get('providerId') != replace_provider
+                             or item['kind'] in submitted_kinds]
+                if len(remaining) != len(models):
+                    self._write(remaining)
             peers = [item for item in self._read() if item.get('providerId') == shared]
-        return {'providerId': shared, 'saved': saved, 'rejected': rejected, 'kinds': sorted({item['kind'] for item in peers})}
+            receipt = {'providerId': shared, 'saved': saved, 'rejected': rejected, 'kinds': sorted({item['kind'] for item in peers})}
+            if request_id:
+                requests[str(request_id)] = {'fingerprint': fingerprint, 'url': url, 'receipt': receipt}
+                self._write_requests(requests)
+        return receipt
 
     def delete_service(self, config_id: str) -> None:
         with self.lock:

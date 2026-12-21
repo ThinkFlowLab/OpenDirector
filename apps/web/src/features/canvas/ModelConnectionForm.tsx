@@ -82,6 +82,7 @@ const REJECT_REASONS: Record<string, MessageKey> = {
   invalid_input: "models.connection.rejectReason.invalidInput",
   connection_entry_invalid: "models.connection.rejectReason.invalidInput",
   connection_entries_rejected: "models.connection.rejectReason.invalidInput",
+  connection_request_conflict: "models.connection.rejectReason.invalidInput",
   bigmodel_video_model: "models.connection.rejectReason.invalidInput",
   bigmodel_video_output: "models.connection.rejectReason.invalidInput",
   openrouter_model: "models.connection.rejectReason.invalidInput",
@@ -320,7 +321,7 @@ export function ModelConnectionForm({
     initialState?.pending ?? {},
   );
   const discoverySeq = useRef<Partial<Record<ConnectionKind, number>>>({});
-  const saveRequests = useRef(new Map<string, string>());
+  const saveRequests = useRef(new Map<string, { requestId: string; signature: string }>());
   const receipt = mergeReceipts(receipts);
   const enabled = (Object.keys(kinds) as ConnectionKind[]).filter((kind) => kinds[kind].enabled);
   const retrying = new Set<ConnectionKind>([
@@ -613,23 +614,34 @@ export function ModelConnectionForm({
       }))
       .filter((item) => item.receipt.saved.length > 0 || item.receipt.rejected.length > 0);
     const nextPending: Partial<Record<ConnectionKind, string>> = { ...pending };
+    for (const kind of Object.keys(nextPending) as ConnectionKind[])
+      if (!kinds[kind].enabled) delete nextPending[kind];
     let failure = "";
     try {
       for (const [target, entries] of groups) {
         const previous = receipts.find((item) => item.url === target)?.receipt;
-        const requestId = saveRequests.current.get(target) ?? crypto.randomUUID();
-        saveRequests.current.set(target, requestId);
+        const draft = {
+          url: target,
+          apiKey: currentAuthMode === "none" ? "" : currentApiKey,
+          connectionType: currentConnectionType,
+          authMode: currentAuthMode,
+          proxyMode: currentProxyMode,
+          capabilityAutoCheck: currentCapabilityAutoCheck,
+          providerId: previous?.providerId || null,
+          entries,
+        };
+        const signature = JSON.stringify(draft);
+        const submitted = saveRequests.current.get(target);
+        const unchanged = submitted?.signature === signature;
+        const requestId = unchanged ? submitted.requestId : crypto.randomUUID();
+        const previousRequestId = !unchanged && submitted ? submitted.requestId : undefined;
+        saveRequests.current.set(target, { requestId, signature });
         try {
           const result = await catalog.saveConnection({
-            url: target,
-            apiKey: currentAuthMode === "none" ? "" : currentApiKey,
-            connectionType: currentConnectionType,
-            authMode: currentAuthMode,
-            proxyMode: currentProxyMode,
-            capabilityAutoCheck: currentCapabilityAutoCheck,
+            ...draft,
             providerId: previous?.providerId || undefined,
             requestId,
-            entries,
+            previousRequestId,
           });
           saveRequests.current.delete(target);
           const resent = new Set<ModelKind>(entries.map((entry) => entry.kind));
