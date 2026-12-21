@@ -85,6 +85,7 @@ OpenDirector’s creative harness connects the app and CLI to a local Project Ho
 
 ## News 🔥
 
+- [2026/12/21] We're releasing [v0.1.9](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.9) with the **Character Replacement Workshop** for replacing characters in selected shots. It also adds multi-shot editing with HappyWan Edit, 4K HDR video with HappyWan Prime, and editable storyboards from DOCX scripts. Other additions include the DeepSeek Harness sidebar, OpenRouter, automated local model setup on Linux with CUDA, and Docker Compose installation.
 - [2026/12/11] We released [v0.1.8](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.8), adding structure references and video blockouts to guide the motion and camera of a regenerated clip. It also adds local MiniMax H3 Lite deployment, targeted edits in Motion Studio, and Seed Audio 1.5 text-to-audio generation.
 - [2026/12/04] We released [v0.1.7](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.7), introducing **Motion Studio**, a declarative web motion graphics editor with headless MP4 rendering and a CLI. It also adds Chat and Canvas modes, video import from links, version comparison and export, and local video compression.
 - [2026/11/21] We released [v0.1.5](https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v0.1.5), adding desktop installers for macOS (Apple Silicon) and Windows (x64), plus downloadable example canvases.
@@ -131,10 +132,10 @@ If macOS can’t verify OpenDirector or says it’s damaged, follow the [macOS f
 
 ### Install with AI
 
-Send the installation prompt below to your AI assistant.
+Send this prompt to an assistant with terminal access.
 
 ```text
-Install and start OpenDirector for me by following this skill: https://github.com/ThinkFlowLab/OpenDirector/blob/main/.agents/skills/install-opendirector/SKILL.md
+Install and start OpenDirector using https://github.com/ThinkFlowLab/OpenDirector/blob/main/skills/opendirector/SKILL.md
 ```
 
 ### Manual installation
@@ -152,11 +153,9 @@ Open the address printed by `opendirector serve`. For video processing, install 
 
 #### Install the DeepSeek Harness plugin
 
-Start OpenDirector. In DeepSeek Harness Desktop, open **Plugins** and select **Add plugin**. Enter `dsh-opendirector`, choose **Official npm registry**, and select **Install**.
+In DeepSeek Harness Desktop, open **Plugins** and select **Add plugin**. Enter `dsh-opendirector` and select **Install**.
 
 <img src="docs/guides/assets/dsh-plugin-install.jpg" alt="The Add plugin dialog in DeepSeek Harness Desktop with dsh-opendirector entered" width="900" />
-
-*The Add plugin dialog. Select **Official npm registry** as the install source.*
 
 #### Install from source
 
@@ -185,7 +184,7 @@ To use AI chat and generation, configure a service in **Settings → Model conne
 - [User guide](docs/guides/user-guide.md) — Creation modes, model connections, AI collaboration, canvas, media editing, and export.
 - [Troubleshooting](docs/guides/user-guide.md#troubleshooting) — Installation, proxy/network settings, generation, saving, and export issues.
 - [Business CLI (Chinese)](docs/guides/cli.md) — Drive projects and Motion Studio from a terminal or Agent Shell.
-- [DeepSeek Harness plugin](plugins/deepseek-harness/README.md) — Generate media from DSH, track jobs, and continue editing in OpenDirector.
+- [DeepSeek Harness plugin](plugins/deepseek-harness/README.md) — Connect to OpenDirector, find a project in DSH, and open its canvas.
 - [Documentation index (Chinese)](docs/README.md) — Architecture, development, and validation documents.
 
 ## Community

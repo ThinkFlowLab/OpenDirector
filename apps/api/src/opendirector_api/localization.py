@@ -20,6 +20,7 @@ from opendirector.domain.providers.capability_messages import english_capability
 
 from opendirector.domain.creation.plan_guides import GUIDE_MISMATCH
 from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ENGLISH
+from opendirector.agent.skill_resources import SKILL_ENGLISH
 from opendirector.domain.providers.local_models import ERRORS as LOCAL_MODEL_ERRORS
 
 ENGLISH_BY_CODE = {
@@ -67,6 +68,7 @@ ENGLISH_BY_CODE = {
     'video_compression_preset': 'Choose a valid compression preset.',
     'video_compression_source': 'Select one video to compress.',
     **ASSET_DOWNLOAD_ENGLISH,
+    **SKILL_ENGLISH,
     'keyframe_unsupported': 'This model or mode does not support keyframes. Clear the keyframe times or choose another model.',
     'keyframe_mode': 'Keyframes work in Universal reference mode only, not with first/last frames, continuation or structure control.',
     'keyframe_kind': 'A keyframe must be an image.',
@@ -204,6 +206,13 @@ ENGLISH_BY_CODE = {
     'bailian_speech_text': 'Enter Model Studio speech text of at most 600 characters.',
     'bailian_speech_voice': 'Enter a valid Model Studio voice name.',
     'bailian_speech_reference': 'Model Studio speech synthesis does not accept references. Enter speech text and select a voice.',
+    'seedance_frames': 'Use frame mode with one first frame and an optional last frame.',
+    'seedance_count': 'Local and Ark references together allow up to 30 images, 10 videos and 10 audio clips.',
+    'seedance_model': 'These options require Volcano Ark Seedance 2.6.',
+    'seedance_ratio': 'Choose an aspect ratio supported by Seedance 2.6.',
+    'seedance_reference': 'Switch to reference mode and add reference media.',
+    'seedance_video': 'Editing requires a 4–30 second video. Extension requires a 2–30 second video.',
+    'seedance_dimensions': 'Check reference dimensions, pixel count and frame rate against Seedance 2.6 limits.',
     'happywan_options': 'The selected duration, aspect ratio or output options are unavailable for this model and mode.',
     'happywan_source': 'Video editing and extension require a single source video.',
     'happywan_duration': 'Each HappyWan reference video or audio clip must be 2–45 seconds. Each media type is limited to 45 seconds in total.',
