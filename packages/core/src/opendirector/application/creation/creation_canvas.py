@@ -599,6 +599,8 @@ class CreationCanvas:
         if kind == 'reference.add':
             if not reference.active:
                 raise ContractError('invalid_input', '新增参考必须为有效关系。', reference.id)
+            if any((other['role'] == 'continuation') != (ref['role'] == 'continuation') for other in connected):
+                raise ContractError('invalid_input', '续写来源视频不能同时作为参考视频。', reference.id)
             if connected:
                 return None
             if any(r['id'] == ref['id'] for r in data['references']):
