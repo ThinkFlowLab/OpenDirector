@@ -1486,7 +1486,7 @@ test("assistant_turn_timing", async () => {
   }
 });
 
-test("assistant_revision", async () => {
+test("assistant_revision", async (t) => {
   const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
   const headers = {
     "X-OpenDirector-Request": "1",
@@ -1899,26 +1899,38 @@ test("assistant_revision", async () => {
       "the edited request must reach the server");
     assert.notEqual(ordinary[4].id, ordinary[3].id);
     await send.waitFor();
+    await t.test("a rejected retry without a start leaves the submitted draft consumed and preserves new input", async () => {
+      await editor.fill("Result card: timeline");
+      await page.route(turns, failTurns, { times: 1 });
+      await send.click();
+      await panel.getByRole("alert").waitFor();
+      await editor.press("End");
+      await editor.press("x");
+      await editor.press("Backspace");
+      assert.equal(await editorText(), "Result card: timeline");
+      await page.route(assistant, async (route) => {
+        const stale = await route.fetch();
+        await commitTurn(failedAttempt);
+        await route.fulfill({ response: stale });
+      }, { times: 1 });
+      const retry = page.waitForResponse((response) => turns.test(response.url()));
+      await send.click();
+      const events = (await (await retry).text()).trim().split(/\r?\n\r?\n/)
+        .map((frame) => JSON.parse(frame.replace(/^data: /, "")));
+      assert.deepEqual(events.map((event) => event.type), ["end"]);
+      assert.equal(events[0].turnId, failedAttempt.id);
+      assert.equal(events[0].conversation, null);
+      assert.ok(events[0].error);
+      await send.waitFor();
+      assert.equal(ordinary.at(-1).id, failedAttempt.id);
+      await openHistory();
+      assert.equal((await api(path)).draft, "", "a late first commit must not be overwritten by its retry");
+      await editor.fill("A fresh draft after rejection");
+      await openHistory();
+      assert.equal((await api(path)).draft, "A fresh draft after rejection");
+    });
     await editor.fill("Result card: timeline");
-    await page.route(turns, failTurns, { times: 1 });
-    await send.click();
-    await panel.getByRole("alert").waitFor();
-    await editor.press("End");
-    await editor.press("x");
-    await editor.press("Backspace");
-    assert.equal(await editorText(), "Result card: timeline");
-    await page.route(assistant, async (route) => {
-      const stale = await route.fetch();
-      await commitTurn(failedAttempt);
-      await route.fulfill({ response: stale });
-    }, { times: 1 });
-    const retry = page.waitForResponse((response) => turns.test(response.url()));
-    await send.click();
-    await retry;
-    await send.waitFor();
-    assert.equal(ordinary.at(-1).id, failedAttempt.id);
     await openHistory();
-    assert.equal((await api(path)).draft, "", "a late first commit must not be overwritten by its retry");
     await send.click();
     await panel.getByText("Timeline created.", { exact: true }).nth(2).waitFor();
     assert.equal(await editorText(), "");

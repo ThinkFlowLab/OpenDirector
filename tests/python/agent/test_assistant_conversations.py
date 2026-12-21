@@ -1385,8 +1385,6 @@ def check_background_turn_keeps_write_session_and_checks_revisions(assistant, mo
                           (store.agent_session_key(run_session),)).fetchone() is None
 
 
-# --- #502: a failed final write must still end the stream with an accurate result -------------------------------
-
 class FinishProbe:
     """Records what the producer queued and which writes the turn attempted."""
 
