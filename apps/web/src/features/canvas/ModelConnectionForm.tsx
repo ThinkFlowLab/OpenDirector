@@ -5,6 +5,7 @@ import {
   type BackendModels,
   type ConnectionKind,
   type ConnectionSaveReceipt,
+  type ConnectionSaveRequest,
   type ModelOptions,
 } from "../../backend/models.ts";
 import type { ModelConfig, ModelKind } from "../../backend/rules.ts";
@@ -321,7 +322,7 @@ export function ModelConnectionForm({
     initialState?.pending ?? {},
   );
   const discoverySeq = useRef<Partial<Record<ConnectionKind, number>>>({});
-  const saveRequests = useRef(new Map<string, { requestId: string; signature: string }>());
+  const saveRequests = useRef(new Map<string, { signature: string; request: ConnectionSaveRequest }>());
   const receipt = mergeReceipts(receipts);
   const enabled = (Object.keys(kinds) as ConnectionKind[]).filter((kind) => kinds[kind].enabled);
   const retrying = new Set<ConnectionKind>([
@@ -632,17 +633,17 @@ export function ModelConnectionForm({
         };
         const signature = JSON.stringify(draft);
         const submitted = saveRequests.current.get(target);
-        const unchanged = submitted?.signature === signature;
-        const requestId = unchanged ? submitted.requestId : crypto.randomUUID();
-        const previousRequestId = !unchanged && submitted ? submitted.requestId : undefined;
-        saveRequests.current.set(target, { requestId, signature });
+        const request = submitted?.signature === signature
+          ? submitted.request
+          : {
+              ...draft,
+              providerId: previous?.providerId || undefined,
+              requestId: crypto.randomUUID(),
+              previousRequestId: submitted?.request.requestId,
+            };
+        saveRequests.current.set(target, { signature, request });
         try {
-          const result = await catalog.saveConnection({
-            ...draft,
-            providerId: previous?.providerId || undefined,
-            requestId,
-            previousRequestId,
-          });
+          const result = await catalog.saveConnection(request);
           saveRequests.current.delete(target);
           const resent = new Set<ModelKind>(entries.map((entry) => entry.kind));
           saved.push({

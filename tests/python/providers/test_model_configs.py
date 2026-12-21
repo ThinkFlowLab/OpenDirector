@@ -858,6 +858,17 @@ def check_connection_edited_retry_replaces_previous_committed_modalities(api):
     assert replay.json()["kinds"] == ["agent", "image", "video"]
     assert sorted(item["kind"] for item in client.get("/api/model-configs").json()) == [
         "agent", "video"]
+    edited_request = connection_payload(
+        requestId=retry_id, previousRequestId=first_id,
+        entries=[
+            {"kind": "agent", "modelIds": ["chat-a"]},
+            {"kind": "video", "protocol": "minimax_video_v2", "modelIds": ["MiniMax-H3"]},
+        ])
+    replay_edited = client.post("/api/model-configs/connections", json=edited_request)
+    assert replay_edited.status_code == 200, replay_edited.text
+    assert replay_edited.json() == edited.json()
+    assert sorted(item["kind"] for item in client.get("/api/model-configs").json()) == [
+        "agent", "video"]
     raw = json.loads((store.state_dir / "models.json").read_text())
     assert list(raw["services"]) == [provider_id]
 
@@ -883,6 +894,50 @@ def check_connection_request_id_rejects_changed_draft(api):
         ("chat-a", first.json()["providerId"])]
     raw = json.loads((store.state_dir / "models.json").read_text())
     assert list(raw["services"]) == [first.json()["providerId"]]
+
+
+def test_connection_interrupted_write_persists_config_and_receipt_together(tmp_path, monkeypatch):
+    from opendirector.infrastructure import model_configs
+
+    store = ModelConfigs(tmp_path)
+    request_id = str(uuid4())
+    body = connection_payload(requestId=request_id, entries=[
+        {"kind": "agent", "modelIds": ["chat-a"]},
+        {"kind": "image", "protocol": "openai", "modelIds": ["image-a"]},
+    ])
+    original_write = model_configs.write_json
+    calls = []
+
+    def crash_after_commit(path, value):
+        calls.append((path, value))
+        original_write(path, value)
+        raise OSError("simulated interruption after commit")
+
+    monkeypatch.setattr(model_configs, "write_json", crash_after_commit)
+    with pytest.raises(OSError):
+        store.save_connection(
+            body["url"], body["apiKey"], body["entries"], request_id=request_id)
+    assert len(calls) == 1
+    assert calls[0][0] == store.path
+    assert not (store.directory / "connection_requests.json").exists()
+    raw = json.loads(store.path.read_text())
+    assert request_id in raw["connectionRequests"]
+    assert len(raw["models"]) == 2
+    provider_id = raw["connectionRequests"][request_id]["receipt"]["providerId"]
+    assert {item["providerId"] for item in raw["models"]} == {provider_id}
+    before_replay = store.path.read_bytes()
+
+    monkeypatch.setattr(model_configs, "write_json", original_write)
+    replay_calls = []
+    monkeypatch.setattr(
+        model_configs, "write_json",
+        lambda path, value: replay_calls.append((path, value)))
+    replayed = store.save_connection(
+        body["url"], body["apiKey"], body["entries"], request_id=request_id)
+    assert replay_calls == []
+    assert replayed == raw["connectionRequests"][request_id]["receipt"]
+    assert store.path.read_bytes() == before_replay
+    assert len(store.list()) == 2
 
 
 def check_connection_reports_partial_failure_and_a_retry_reuses_the_same_provider_id(api):

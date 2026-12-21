@@ -1685,6 +1685,31 @@ try {
     await firstRun.unroute(connectionPattern);
     await editedForm.getByRole("region", { name: "Image generation" })
       .getByRole("checkbox", { name: "Image generation", exact: true }).uncheck();
+    let editedRetryRequest;
+    let editedRetryReceipt;
+    let resolveEditedRetryLost;
+    const editedRetryLost = new Promise((resolve) => { resolveEditedRetryLost = resolve; });
+    await firstRun.route(connectionPattern, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      editedRetryRequest = route.request().postDataJSON();
+      const response = await route.fetch();
+      editedRetryReceipt = await response.json();
+      await route.abort("failed");
+      resolveEditedRetryLost();
+    });
+    await editedForm.getByRole("button", { name: "Retry failed modalities", exact: true }).click();
+    await editedRetryLost;
+    await firstRun.unroute(connectionPattern);
+    assert.ok(editedRetryRequest.requestId, "an edited retry carries a submission id");
+    assert.notEqual(editedRetryRequest.requestId, editedLostRequest.requestId,
+      "editing the draft before retry starts a new submission id rather than replaying the old one");
+    assert.equal(editedRetryRequest.previousRequestId, editedLostRequest.requestId,
+      "an edited retry links back to the committed submission whose response was lost");
+    assert.equal(editedRetryReceipt.providerId, editedLostReceipt.providerId,
+      "an edited retry updates the connection committed by the lost response");
+    assert.deepEqual(editedRetryReceipt.kinds, ["agent", "audio", "video"],
+      "the edited retry replaces the modality set without Image generation");
+    await editedForm.getByRole("button", { name: "Retry failed modalities", exact: true }).waitFor();
     const editedSave = firstRun.waitForResponse((response) =>
       response.request().method() === "POST"
       && response.url().endsWith("/api/model-configs/connections"));
@@ -1692,12 +1717,15 @@ try {
     const editedResponse = await editedSave;
     assert.ok(editedResponse.ok(), await editedResponse.text());
     const editedBody = editedResponse.request().postDataJSON();
-    assert.ok(editedBody.requestId, "an edited retry carries a submission id");
-    assert.notEqual(editedBody.requestId, editedLostRequest.requestId,
-      "editing the draft before retry starts a new submission id rather than replaying the old one");
+    assert.equal(editedBody.requestId, editedRetryRequest.requestId,
+      "replaying a lost edited response reuses its submission id");
+    assert.equal(editedBody.previousRequestId, editedRetryRequest.previousRequestId,
+      "replaying a lost edited response keeps previousRequestId intact");
     assert.equal(editedBody.previousRequestId, editedLostRequest.requestId,
-      "an edited retry links back to the committed submission whose response was lost");
+      "the replayed edited request still links back to the first lost submission");
     const editedReceipt = await editedResponse.json();
+    assert.deepEqual(editedReceipt, editedRetryReceipt,
+      "unchanged replay after a second lost response returns the first edited receipt");
     assert.equal(editedReceipt.providerId, editedLostReceipt.providerId,
       "an edited retry updates the connection committed by the lost response");
     assert.notEqual(editedReceipt.providerId, lostReceipt.providerId,
