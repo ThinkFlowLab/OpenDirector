@@ -350,7 +350,11 @@ class GenerationRuntime(ABC):
         except asyncio.CancelledError:
             task["status"] = "cancelled" if task["id"] in self.cancelled else "interrupted"
             task['resumeAllowed'] = False
-            task["error"] = "已停止本地生成；已提交任务和费用需在服务控制台核对。" if task["status"] == "cancelled" else "服务中断；有供应商任务 ID 的视频将在重启后查询，其他任务不会自动重复提交。"
+            if (task['status'] == 'cancelled' and mode == 'submit' and task['phase'] == 'submit'
+                    and task['protocol'] == HARNESS_PROTOCOL and not task.get('harnessDispatchAdmitted')):
+                task.update(phase='queued', cancelRequested=True)
+            else:
+                task["error"] = "已停止本地生成；已提交任务和费用需在服务控制台核对。" if task["status"] == "cancelled" else "服务中断；有供应商任务 ID 的视频将在重启后查询，其他任务不会自动重复提交。"
             if task["status"] == "cancelled" and task["externalTaskId"]:
                 try:
                     cancel_config = config or self.configs.resolve(task['modelConfigId'], task['kind'])

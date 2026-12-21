@@ -236,6 +236,7 @@ class CreationGeneration(GenerationRuntime):
         async def before_dispatch(*, reported_model=None):
             current = await self._check_harness_dispatch(task, model)
             record_model(reported_model)
+            task['harnessDispatchAdmitted'] = True
             return current
 
         async with guard_harness_login(self.configs, harness_runtime(model.url)):

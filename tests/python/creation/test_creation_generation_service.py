@@ -1229,6 +1229,80 @@ else:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('source', ['ui', 'agent'])
+@pytest.mark.parametrize('sent', [False, True], ids=['before-dispatch', 'after-dispatch'])
+async def test_local_harness_cancel_preserves_the_dispatch_outcome(project, monkeypatch, source, sent):
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    configs, request = verified_harness_request(project)
+    runner = CreationGeneration(store, configs)
+    paused = asyncio.Event()
+    calls = []
+    turn = uuid4()
+    hold = True
+
+    async def environment(runtime, *, model_id=None):
+        return dict(harnessModelId='fixture', inputModalities=['text'], verificationFingerprint=HARNESS_PROOF)
+
+    async def generate(config, prompt, *, before_dispatch, **kwargs):
+        if hold and not sent:
+            paused.set()
+            await asyncio.Future()
+        await before_dispatch()
+        calls.append(prompt)
+        if hold:
+            paused.set()
+            await asyncio.Future()
+        return GeneratedArtifact('md', b'Text from the new attempt.')
+
+    async def submit(command):
+        origin = (turn, str(command.commandId)) if source == 'agent' else None
+        return await runner.execute(command, session=session, source=source, agent_origin=origin, active_harness='codex')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    try:
+        original = await submit(request)
+        assert original.status == 'accepted'
+        await asyncio.wait_for(paused.wait(), 5)
+        job = runner.get_job(pid, original.jobIds[0])
+        cancel = parse_command(dict(type='job.cancel', projectId=pid, commandId=uuid4(),
+            expectedVersions=[ver('job', job)], payload=dict(jobId=job.id)))
+        assert (await runner.execute(cancel, session=session, source=source)).status == 'applied'
+        cancelled = runner.get_job(pid, job.id)
+        assert cancelled.status == 'cancelled' and cancelled.cancelRequested and not cancelled.resumeAllowed
+        assert len(calls) == int(sent)
+        assert cancelled.harness_submission_unconfirmed == sent
+        assert cancelled.phase == ('submit' if sent else 'queued')
+
+        recover = parse_command(dict(type='job.recover', projectId=pid, commandId=uuid4(),
+            expectedVersions=[ver('job', cancelled)], payload=dict(jobId=job.id)))
+        await runner.execute(recover, session=session, source=source)
+        assert await submit(request) == original
+        assert len(calls) == int(sent)
+
+        hold = False
+        snapshot = store.snapshot(pid)
+        item = next(row for row in snapshot.canvasItems if row.id == request.payload.originItemId)
+        spec = next(row for row in snapshot.generationSpecs if row.id == request.payload.specId)
+        retry = parse_command(dict(type='generation.submit', projectId=pid, commandId=uuid4(),
+            expectedVersions=[ver('canvas_item', item), ver('generation_spec', spec)],
+            payload=dict(specId=spec.id, originItemId=item.id, expectedSpecRevision=spec.revision,
+                         previousJobId=job.id)))
+        receipt = await submit(retry)
+        if sent:
+            assert receipt.status == 'rejected' and receipt.issues[0].code == 'generation_submission_unknown'
+        else:
+            assert receipt.status == 'accepted', receipt.issues
+            completed = await runner.wait_for_job(pid, receipt.jobIds[0])
+            assert completed.status == 'succeeded' and completed.adopted and completed.previousJobId == job.id
+        assert len(calls) == 1
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
 async def test_capability_revoked_during_last_job_read_stops_dispatch(project, monkeypatch):
     from opendirector.agent import harness_generation
 
