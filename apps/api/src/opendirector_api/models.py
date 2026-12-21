@@ -123,6 +123,7 @@ class ConnectionSaveRequest(Model):
     proxyMode: Literal['system', 'direct'] | None = None
     capabilityAutoCheck: bool | None = Field(default=None, strict=True)
     providerId: UUID | None = None
+    requestId: UUID | None = None
     entries: list[ConnectionEntry] = Field(min_length=1, max_length=5)
 
 

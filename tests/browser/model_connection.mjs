@@ -1610,28 +1610,54 @@ try {
       name: "Alibaba Cloud Model Studio (Beijing)", exact: true,
     }).click();
     await repeatedForm.getByLabel("API Key", { exact: true }).fill("fixture-bailian-rotated");
+    let lostRequest;
+    let lostReceipt;
+    let resolveLost;
+    const lost = new Promise((resolve) => { resolveLost = resolve; });
+    const connectionPattern = "**/api/model-configs/connections";
+    await firstRun.route(connectionPattern, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      lostRequest = route.request().postDataJSON();
+      const response = await route.fetch();
+      lostReceipt = await response.json();
+      await route.abort("failed");
+      resolveLost();
+    });
+    await repeatedForm.getByRole("button", { name: "Save service", exact: true }).click();
+    await lost;
+    await firstRun.unroute(connectionPattern);
+    assert.ok(lostRequest.requestId, "a save attempt carries a submission id");
     const repeatedSave = firstRun.waitForResponse((response) =>
       response.request().method() === "POST"
       && response.url().endsWith("/api/model-configs/connections"));
     await repeatedForm.getByRole("button", { name: "Save service", exact: true }).click();
-    const repeatedResponse = await repeatedSave;
-    assert.ok(repeatedResponse.ok(), await repeatedResponse.text());
-    assert.equal((await repeatedResponse.json()).providerId, wizardRows[0].providerId,
-      "reconfiguring the same service updates its existing connection");
+    const repeatedRequest = await repeatedSave;
+    assert.ok(repeatedRequest.ok(), await repeatedRequest.text());
+    assert.equal(repeatedRequest.request().postDataJSON().requestId, lostRequest.requestId,
+      "retrying a lost save response reuses the same submission id");
+    assert.equal((await repeatedRequest.json()).providerId, lostReceipt.providerId,
+      "retrying a lost save response keeps the existing provider connection");
     await repeatedForm.waitFor({ state: "hidden" });
     const repeatedRows = (await (await fetch(base + "/api/model-configs", { headers })).json())
       .filter((item) => item.url === canonicalBailianUrl);
-    assert.equal(new Set(repeatedRows.map((item) => item.providerId)).size, 1,
-      "repeated configuration keeps one provider connection");
-    assert.deepEqual([...new Set(repeatedRows.map((item) => item.kind))].sort(),
+    const retriedRows = repeatedRows.filter((item) => item.providerId === lostReceipt.providerId);
+    assert.equal(retriedRows.length, 4,
+      "retrying a lost save response stores each modality once");
+    assert.deepEqual([...new Set(retriedRows.map((item) => item.kind))].sort(),
       ["agent", "audio", "image", "video"],
-      "repeated configuration still stores all four modalities");
-    createdIds.push(...repeatedRows.map((item) => item.id));
+      "retried configuration keeps all four modalities in one provider connection");
+    const originalWizardRows = repeatedRows.filter((item) => item.providerId === wizardRows[0].providerId);
+    assert.deepEqual(originalWizardRows.map((item) => item.id).sort(),
+      wizardRows.map((item) => item.id).sort(),
+      "a separate saved configuration at the same address keeps its original rows");
+    assert.equal(new Set(repeatedRows.map((item) => item.providerId)).size, 2,
+      "a new submission stays separate from an existing connection with the same address and key");
+    createdIds.push(...retriedRows.map((item) => item.id));
     const repeatedService = reloadedSetup.locator(".cw-model-service")
       .filter({ hasText: "dashscope.aliyuncs.com" });
     await repeatedService.first().waitFor();
-    assert.equal(await repeatedService.count(), 1,
-      "settings shows one service card after configuring the same service twice");
+    assert.equal(await repeatedService.count(), 2,
+      "settings shows the separate saved connection alongside the original");
   } finally {
     await firstRun.close();
   }

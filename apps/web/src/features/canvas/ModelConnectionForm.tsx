@@ -320,6 +320,7 @@ export function ModelConnectionForm({
     initialState?.pending ?? {},
   );
   const discoverySeq = useRef<Partial<Record<ConnectionKind, number>>>({});
+  const saveRequests = useRef(new Map<string, string>());
   const receipt = mergeReceipts(receipts);
   const enabled = (Object.keys(kinds) as ConnectionKind[]).filter((kind) => kinds[kind].enabled);
   const retrying = new Set<ConnectionKind>([
@@ -616,6 +617,8 @@ export function ModelConnectionForm({
     try {
       for (const [target, entries] of groups) {
         const previous = receipts.find((item) => item.url === target)?.receipt;
+        const requestId = saveRequests.current.get(target) ?? crypto.randomUUID();
+        saveRequests.current.set(target, requestId);
         try {
           const result = await catalog.saveConnection({
             url: target,
@@ -625,8 +628,10 @@ export function ModelConnectionForm({
             proxyMode: currentProxyMode,
             capabilityAutoCheck: currentCapabilityAutoCheck,
             providerId: previous?.providerId || undefined,
+            requestId,
             entries,
           });
+          saveRequests.current.delete(target);
           const resent = new Set<ModelKind>(entries.map((entry) => entry.kind));
           saved.push({
             url: target,

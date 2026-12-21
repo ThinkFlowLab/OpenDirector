@@ -15,7 +15,7 @@ from opendirector.domain.creation.models import STORAGE_KEYS, storage_ready
 from opendirector.domain.input_rules import input_rules, model_input_rules
 from opendirector.domain.providers.capabilities import agent_input_modalities
 from opendirector.domain.providers.local_models import local_error
-from opendirector.domain.providers.model_connection import connection_fields, connection_key, connection_url_matches, model_fields
+from opendirector.domain.providers.model_connection import connection_fields, connection_key, model_fields
 from opendirector.domain.providers.video_capabilities import check_video_config
 from opendirector.infrastructure.local_projects import child, read_json, write_json
 from opendirector.installation import legacy_state_file
@@ -428,7 +428,7 @@ class ModelConfigs:
             return [self._public(item) for item in saved]
 
     def save_connection(self, url: str, api_key: str, entries: list[dict], *, connection_type='api', auth_mode=None,
-                         proxy_mode=None, capability_auto_check=None, provider_id=None) -> dict:
+                         proxy_mode=None, capability_auto_check=None, provider_id=None, request_id=None) -> dict:
         if not 1 <= len(entries) <= len(MODEL_KINDS):
             raise ProjectError('请选择 1—5 个模态。')
         if len({entry['kind'] for entry in entries}) != len(entries):
@@ -444,19 +444,12 @@ class ModelConfigs:
             reused = next((item for item in existing if provider_id and item.get('providerId') == str(provider_id)), None)
             if provider_id and reused is None:
                 raise ProjectError('连接已被删除，请重新加载。', 404)
-            duplicates = set()
-            if not provider_id:
-                key = '' if auth_mode == 'none' else api_key
-                matches = [item for item in existing if item.get('providerId')
-                           and connection_url_matches(url, item['url'])
-                           and item.get('apiKey') == key
-                           and item.get('connectionType') == connection_type
-                           and item.get('authMode') == auth_mode
-                           and item.get('proxyMode') == proxy_mode]
-                if matches:
-                    provider_id = matches[0]['providerId']
-                    duplicates = {item['providerId'] for item in matches} - {provider_id}
-            shared = str(provider_id) if provider_id else str(uuid4())
+            if provider_id:
+                shared = str(provider_id)
+            elif request_id:
+                shared = str(uuid5(NAMESPACE_URL, f'opendirector:connection-save:{request_id}'))
+            else:
+                shared = str(uuid4())
             saved, rejected = [], []
             for entry in entries:
                 try:
@@ -470,13 +463,6 @@ class ModelConfigs:
                                      'message': str(error)})
             if not saved:
                 raise ProjectError('这个连接没有保存任何模型。', 400, code='connection_entries_rejected')
-            if duplicates:
-                saved_kinds = {item['kind'] for item in saved}
-                current = self._read()
-                retained = [item for item in current
-                            if not (item.get('providerId') in duplicates and item['kind'] in saved_kinds)]
-                if len(retained) != len(current):
-                    self._write(retained)
             peers = [item for item in self._read() if item.get('providerId') == shared]
         return {'providerId': shared, 'saved': saved, 'rejected': rejected, 'kinds': sorted({item['kind'] for item in peers})}
 
