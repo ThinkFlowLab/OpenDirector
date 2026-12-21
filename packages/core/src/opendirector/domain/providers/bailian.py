@@ -25,7 +25,6 @@ def native_api_base(url):
 
 
 def compatible_api_base(url):
-    """Map a Model Studio URL to its chat-compatible base; other URLs stay unchanged."""
     parts = bailian_url_parts(url)
     return f'https://{parts["host"]}/compatible-mode/v1' if parts else url
 

@@ -108,6 +108,7 @@ export type ConnectionPatch = Partial<
     | "proxyMode"
     | "capabilityAutoCheck"
     | "connectionType"
+    | "protocol"
   >
 >;
 
