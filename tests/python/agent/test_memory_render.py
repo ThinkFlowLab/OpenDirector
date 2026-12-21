@@ -1827,8 +1827,6 @@ def check_idempotent_transition_refreshes_missing_snapshot(tmp_path):
     assert snapshot_data['active'] == 0
 
 
-# Media observations
-
 def _observation(asset_ref, *, purpose='composition', structured=None, confidence=0.8,
                  method='vision-model'):
     return ObservationRecordInput(

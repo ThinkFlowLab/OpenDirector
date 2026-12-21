@@ -417,7 +417,6 @@ export const assistant = {
   "assistant.error.limitExceeded":
     "The combined message would exceed the text, reference count or {max}-image limit; nothing was inserted.",
 
-  // Structured image capability negotiation reasons.
   "assistant.capability.image.ready": "The selected model and runtime accept structured image input.",
   "assistant.capability.image.policyOff": "Image attachments are turned off; no image bytes will be sent.",
   "assistant.capability.image.modelUnsupported": "The selected model does not declare image input; no image bytes will be sent.",

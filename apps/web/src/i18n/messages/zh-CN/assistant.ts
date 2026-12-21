@@ -408,7 +408,6 @@ export const assistant = {
   "assistant.error.limitExceeded":
     "合并后超过正文、参考数量或 {max} 张图片限制，整批未插入。",
 
-  // Structured image capability negotiation reasons.
   "assistant.capability.image.ready": "当前模型与运行时支持结构化图片输入。",
   "assistant.capability.image.policyOff": "图片附件开关已关闭，本次不发送图片。",
   "assistant.capability.image.modelUnsupported": "所选模型未声明图片输入能力，本次不发送图片。",
