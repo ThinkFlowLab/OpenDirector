@@ -127,7 +127,9 @@ export function PipelineDrawer({
               </span>
             </button>
             {step.issue?.message && (
-              <div className="cw-pipeline-step-error">{step.issue.message}</div>
+              <div className="cw-pipeline-step-error">
+                {step.issue.code === "harness_catalog_timeout" ? t("models.harness.catalogTimeout") : step.issue.message}
+              </div>
             )}
           </li>
         ))}
