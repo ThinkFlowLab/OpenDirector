@@ -74,6 +74,8 @@ try {
 
     await page.goto(base);
     await page.locator(".cw-save-status .saved").waitFor({ state: "attached" });
+    headers["X-OpenDirector-Client-Partition"] = await page.evaluate(() =>
+      localStorage.getItem("opendirector.clientPartition.v1") ?? "");
     const panel = page.locator("#canvas-assistant");
     if (!(await panel.isVisible())) await page.locator(".cw-chat-button").click();
     const editor = panel.locator('[contenteditable="true"]').first();
