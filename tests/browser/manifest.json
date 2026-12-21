@@ -185,6 +185,17 @@
       "note": "Needs --assistant-fixture services; stops a reply, edits and resends it, and checks the request identity and the active path."
     },
     {
+      "file": "agent/assistant_sessions.mjs",
+      "scenario": "assistant_rejected_retry_draft",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": [
+        "extendedFixture",
+        "production"
+      ],
+      "note": "Uses assistant fixture services to check rejected retries and draft persistence."
+    },
+    {
       "file": "agent/trace_timing_overview.mjs",
       "fixture": true,
       "lanes": [

@@ -1451,14 +1451,22 @@ def finish_probe(assistant, monkeypatch):
 
 
 def fail_finish_write(monkeypatch):
-    """OSError from the real durable write of the final reply; the begin write goes through."""
     from opendirector.agent import conversations
-    stage = conversations.staged_json
+    append = conversations.append_jsonl
+    failed = []
     def fail(file, value, *args, **kwargs):
-        if value.get('messages') and value['messages'][-1]['status'] != 'streaming':
+        terminal = any(
+            change['message'].get('role') == 'assistant'
+            and change['message'].get('status') != 'streaming'
+            for change in value.get('updates', [])
+        )
+        if terminal and not failed:
+            failed.append(True)
+            append(file, value, *args, **kwargs)
             raise OSError(28, 'No space left on device')
-        return stage(file, value, *args, **kwargs)
-    monkeypatch.setattr(conversations, 'staged_json', fail)
+        return append(file, value, *args, **kwargs)
+    monkeypatch.setattr(conversations, 'append_jsonl', fail)
+    return failed
 
 
 def run_turn(client, path, text='写入', timeout=10):
@@ -1509,8 +1517,9 @@ def test_finish_success_ends_once_with_the_saved_reply(finish_probe, assistant, 
 def test_finish_oserror_ends_with_an_error_and_keeps_the_partial_text(finish_probe, assistant, monkeypatch, tmp_path):
     client, path, _ = assistant
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', streaming_stream(finish_probe))
-    fail_finish_write(monkeypatch)
+    failed = fail_finish_write(monkeypatch)
     events = frames(run_turn(client, path))
+    assert failed == [True]
     assert_one_failed_end(events, finish_probe)
     assert [event['text'] for event in events if event['type'] == 'delta'] == ['已输出的部分回复']
     assert finish_probe.runs == 1
