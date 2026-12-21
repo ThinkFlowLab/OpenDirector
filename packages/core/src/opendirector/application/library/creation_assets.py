@@ -11,7 +11,11 @@ from threading import Lock
 from time import monotonic
 from uuid import UUID, uuid5
 
+from opendirector.media.csv_reader import read_csv
+from opendirector.media.docx import read_docx
+from opendirector.media.xlsx import read_xlsx
 from opendirector.domain.creation.assets import Asset, AssetDownloadFile, AssetDownloadReceipt, AssetInputError, AssetProvenance
+from opendirector.domain.creation.contract_messages import contract_text
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.projects import ProjectError
@@ -256,6 +260,19 @@ class CreationAssets:
             return self._asset(self.projects.snapshot(project_id), asset_id)
         except ContractError:
             raise ProjectError('素材不在当前工程中。', 404) from None
+
+    def read_text(self, project_id, asset_id):
+        stream, asset = self.open_media(project_id, asset_id)
+        with stream:
+            if asset.kind in ('file', 'text') and asset.name.lower().endswith('.csv'):
+                return read_csv(stream, asset.metadata.size)
+            if asset.kind == 'file' and asset.name.lower().endswith('.docx'):
+                return read_docx(stream, asset.metadata.size)
+            if asset.kind == 'file' and asset.name.lower().endswith('.xlsx'):
+                return read_xlsx(stream, asset.metadata.size)
+            if asset.kind != 'text' or asset.metadata.size > 65536:
+                raise ProjectError(contract_text('asset_not_readable'), code='asset_not_readable')
+            return stream.read().decode('utf-8-sig')
 
     def open_media(self, project_id, asset_id, *, snapshot=None, revision=None):
         """Pin and verify bytes against a checked, immutable snapshot.

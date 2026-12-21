@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
 
@@ -129,13 +129,49 @@ export function ownedURL(value) {
   return url?.protocol === 'opendirector:' && url.hostname === 'app' && !url.port && !url.username && !url.password;
 }
 
-export async function proxyRequest(request, host, fetcher) {
+const PLAYBACK_PREFIX = '/_video/';
+const uuid = z.uuid();
+const playableTypes = new Set(['video/mp4', 'video/webm']);
+
+export function videoPlayback() {
+  const key = randomBytes(32);
+  const sign = path => createHmac('sha256', key).update(path).digest();
+  return {
+    issue(project, asset, revision) {
+      if (!uuid.safeParse(project).success || !uuid.safeParse(asset).success ||
+          !Number.isSafeInteger(revision) || revision < 1) return;
+      const path = `${PLAYBACK_PREFIX}${project}/${asset}/${revision}`;
+      return `opendirector://app${path}/${sign(path).toString('hex')}`;
+    },
+    resolve(url) {
+      if (url.search || url.hash) return;
+      const [project, asset, revision, token, extra] = url.pathname.slice(PLAYBACK_PREFIX.length).split('/');
+      if (extra !== undefined || !/^[0-9a-f]{64}$/.test(token ?? '')) return;
+      if (!timingSafeEqual(sign(url.pathname.slice(0, -65)), Buffer.from(token, 'hex'))) return;
+      return `/api/creation/projects/${project}/assets/${asset}/content?revision=${revision}`;
+    },
+  };
+}
+
+export async function proxyRequest(request, host, fetcher, playback) {
   if (!ownedURL(request.url) || !host.url) return new Response(null, { status: 403 });
   const incoming = new URL(request.url);
-  const target = new URL(incoming.pathname + incoming.search, host.url);
+  const video = incoming.pathname.startsWith(PLAYBACK_PREFIX);
+  let path = incoming.pathname + incoming.search;
+  if (video) {
+    const origin = request.headers.get('origin');
+    if (request.method !== 'GET' || (origin && origin !== 'opendirector://app')) return new Response(null, { status: 403 });
+    path = playback?.resolve(incoming);
+    if (!path) return new Response(null, { status: 403 });
+  }
+  const target = new URL(path, host.url);
   if (target.origin !== new URL(host.url).origin) return new Response(null, { status: 403 });
   const headers = new Headers(request.headers);
   for (const name of ['host', 'origin', 'cookie', 'authorization', 'connection', 'content-length']) headers.delete(name);
+  if (video) {
+    headers.set('X-OpenDirector-Request', '1');
+    headers.set('Accept-Encoding', 'identity');
+  }
   const upload = request.method === 'PUT' && /^\/api\/creation\/projects\/[^/]+\/uploads\/[^/]+$/.test(incoming.pathname);
   const sessionRelease = request.method === 'DELETE' && /^\/api\/creation\/sessions\/[^/]+$/.test(incoming.pathname);
   const options = {
@@ -154,6 +190,24 @@ export async function proxyRequest(request, host, fetcher) {
   if (response.status >= 300 && response.status < 400 && response.status !== 304) return new Response(null, { status: 502 });
   const outgoing = new Headers(response.headers);
   for (const name of ['connection', 'transfer-encoding', 'keep-alive', 'set-cookie', 'content-encoding', 'content-length']) outgoing.delete(name);
+  if (video) {
+    const encoded = response.headers.get('content-encoding');
+    const length = response.headers.get('content-length');
+    const media = playableTypes.has(response.headers.get('content-type'));
+    const full = response.status === 200;
+    const partial = response.status === 206 && response.headers.has('content-range');
+    if ((!full && !partial) || !media || (encoded && encoded !== 'identity') || !/^\d+$/.test(length ?? '')) {
+      void response.body?.cancel().catch(() => {});
+      const range = outgoing.get('content-range');
+      return new Response(null, {
+        status: response.ok ? 502 : response.status,
+        headers: response.status === 416 && range ? { 'Content-Range': range } : undefined,
+      });
+    }
+    outgoing.set('Content-Length', length);
+    outgoing.set('Cross-Origin-Resource-Policy', 'same-origin');
+    outgoing.set('X-Content-Type-Options', 'nosniff');
+  }
   outgoing.set('Cache-Control', 'no-store');
   outgoing.set('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-src 'none'");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers: outgoing });

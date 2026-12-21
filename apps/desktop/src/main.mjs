@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { migrationWizard } from './migration-wizard.mjs';
 import { migrationMessages } from './migration-locale.mjs';
 import { createUpdates } from './updates.mjs';
-import { Host, ownedURL, proxyRequest } from './host.mjs';
+import { Host, ownedURL, proxyRequest, videoPlayback } from './host.mjs';
 import { resolveHostEnv } from './environment.mjs';
 import { messages, localeFor } from './locale.mjs';
 import { commandPath } from './command.mjs';
@@ -25,6 +25,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'opendirector', privileges: {
   standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true,
 } }]);
 let host;
+const playback = videoPlayback();
 let window;
 let migration;
 let workspace;
@@ -97,6 +98,9 @@ ipcMain.on('desktop:theme', (event, value) => {
 ipcMain.on('desktop:session', (event, value) => {
   const parsed = z.uuid().safeParse(value);
   if (trusted(event) && parsed.success) host.registerSession(parsed.data);
+});
+ipcMain.handle('desktop:video-playback', (event, project, asset, revision) => {
+  if (trusted(event)) return playback.issue(project, asset, revision);
 });
 ipcMain.on('desktop:legacy-project', (event, value) => {
   const parsed = z.uuid().safeParse(value);
@@ -238,7 +242,7 @@ async function start() {
     const assetMedia = options.method === 'GET' &&
       /^\/api\/creation\/projects\/[^/]+\/assets\/[^/]+\/content$/.test(pathname);
     return options.duplex || assetMedia ? fetch(url, options) : net.fetch(url, options);
-  }));
+  }, playback));
   ownedSession.on('will-download', (_event, item) => item.setSaveDialogOptions({ title: text().save }));
   window = new BrowserWindow({ width: 1440, height: 960, minWidth: 800, minHeight: 600, show: false, title: 'OpenDirector',
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 },

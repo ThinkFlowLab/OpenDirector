@@ -185,6 +185,17 @@ def configure_fixture_runtime(runtime, directory, origin, monkeypatch):
                     'modalities': {'input': ['text', 'image'], 'output': ['text']}}}}},
         }), encoding='utf-8')
         return {'runtimeModel': 'local/vision-fixture'}
+    if runtime == 'workbuddy':
+        config = directory / 'codebuddy'
+        config.mkdir()
+        for name in ('XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME'):
+            monkeypatch.setenv(name, str(directory / name.lower()))
+        monkeypatch.setenv('CODEBUDDY_CONFIG_DIR', str(config))
+        monkeypatch.setenv('CODEBUDDY_BASE_URL', origin)
+        monkeypatch.setenv('CODEBUDDY_API_KEY', 'local-fixture')
+        monkeypatch.setenv('CODEBUDDY_SKIP_GIT_BASH_CHECK', '1')
+        monkeypatch.delenv('CODEBUDDY_AUTH_TOKEN', raising=False)
+        return {'runtimeModel': 'deepseek-v4.1-flash'}
     assert runtime == 'jiuwenswarm'
     home = directory / 'swarm'
     config = home / 'config'
@@ -207,13 +218,14 @@ def visual_steps(runtime, source_still, source_clip, work):
         'opencode': ('read', 'filePath'), 'codex': ('view_image', 'path'),
         'claude': ('Read', 'file_path'), 'deepseek': ('read_image', 'file_path'),
         'jiuwenswarm': ('read_file', 'file_path'),
+        'workbuddy': ('ViewImage', 'image_path'),
     }[runtime]
-    shell = {'codex': 'exec_command', 'claude': 'Bash'}.get(runtime, 'bash')
+    shell = {'codex': 'exec_command', 'claude': 'Bash', 'workbuddy': 'PowerShell' if os.name == 'nt' else 'Bash'}.get(runtime, 'bash')
     def command(args):
         return shell, {'cmd' if runtime == 'codex' else 'command': args, 'description': 'Prepare an inspection frame'}
     output = work / 'gate-frame.png'
     steps = []
-    if runtime == 'jiuwenswarm':
+    if runtime in {'jiuwenswarm', 'workbuddy'}:
         # Jiuwen's read_file requires an image suffix. The project blob has none.
         still = work / 'gate-still.png'
         convert = ['ffmpeg', '-v', 'error', '-nostdin', '-i', str(source_still), '-frames:v', '1', str(still)]
@@ -230,7 +242,7 @@ def visual_steps(runtime, source_still, source_clip, work):
 
 @pytest.mark.merge
 @pytest.mark.skipif(os.getenv('OPENDIRECTOR_HARNESS_CI') != '1',
-                    reason='run with the five pinned Harness CLIs installed')
+                    reason='run with the pinned Harness CLIs installed')
 @pytest.mark.parametrize('runtime', [name for name in RUNTIMES if name not in ('default', 'pi', 'antigravity')])
 def test_harness_native_visual_input(runtime, tmp_path, monkeypatch, bounded_runtime):
     assert installation(runtime), f'Missing CLI for {runtime}'
@@ -288,7 +300,7 @@ def test_harness_native_visual_input(runtime, tmp_path, monkeypatch, bounded_run
                 'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
             base, assets = prepare_project(client, still, clip)
             directory = project_dir(local, base.rsplit('/', 1)[-1])
-            work = directory / 'agent-runs' / turn / 'work'
+            work = local.state_dir / 'agent-work' / base.rsplit('/', 1)[-1] / turn / 'work'
             frame = work / 'gate-frame.png'
             paths = {asset['kind']: directory / asset['path'] for asset in client.get(base).json()['assets']}
             steps = visual_steps(runtime, paths['image'], paths['video'], work)
@@ -388,7 +400,7 @@ def test_real_opencode_native_visual_input(vision, tmp_path, monkeypatch, real_o
             'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
         base, assets = prepare_project(client, still, clip)
         directory = project_dir(local, base.rsplit('/', 1)[-1])
-        frame = directory / 'agent-runs' / turn / 'work' / 'frame.png'
+        frame = local.state_dir / 'agent-work' / base.rsplit('/', 1)[-1] / turn / 'work' / 'frame.png'
         paths = {asset['kind']: directory / asset['path'] for asset in client.get(base).json()['assets']}
         choices = [('read', {'filePath': str(paths['image'])})]
         if vision:
@@ -448,7 +460,7 @@ def test_live_runtime_visual_input(runtime, tmp_path, bounded_runtime, request):
         pattern = r'still\s*=\s*(\w+),\s*(\w+)\s+frame\s*=\s*(\w+),\s*(\w+)'
         results = re.findall(pattern, reply.lower())
         assert results and results[-1] == STILL + FRAME, f'{runtime} did not read both images correctly'
-        frame, = local.root.glob('*/agent-runs/*/work/gate-frame.png')
+        frame, = local.state_dir.glob('agent-work/*/*/work/gate-frame.png')
         with Image.open(frame) as image:
             assert half_colors(image) == FRAME
         snapshot = client.get(base).json()

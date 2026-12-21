@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import quote, urlsplit
 
@@ -25,7 +26,8 @@ from opendirector.integrations.happywan_video import HappyWanVideoGeneration
 from opendirector.integrations.higgsfield_open import HiggsfieldOpenGeneration
 from opendirector.integrations.opendev_magi import OpenDevMagiGeneration
 from opendirector.integrations.bigmodel_video import BigModelVideoGeneration
-from opendirector.integrations.vllm_omni import VllmOmniGeneration, _continuation_failure, _missing_latents, _upload, continuation_rejection, timeline_guide_parts, reference_upload
+from opendirector.integrations.openrouter import OpenRouterGeneration
+from opendirector.integrations.vllm_omni import VllmOmniGeneration, download_omni_video, _continuation_failure, _missing_latents, _upload, continuation_rejection, timeline_guide_parts, reference_upload
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
 from opendirector.integrations.comfyui import ComfyLocalGeneration, ComfyMossGeneration
 from opendirector.integrations.vllm_omni_image import VllmOmniImageGeneration
@@ -38,7 +40,7 @@ from opendirector.media.probe import require_ffprobe
 class GeneratedArtifact(NamedTuple):
 
     suffix: str
-    data: bytes | PendingDownload | None
+    data: bytes | Path | PendingDownload | None
     role: str = 'primary'
     variant: str | None = None
     track: str | None = None
@@ -60,6 +62,7 @@ class GenerationProviders(VolcengineGeneration):
         super().__init__(store, transport, poll_interval, retry_delays)
         self.minimax_video = MinimaxVideoGeneration(store, transport, poll_interval, retry_delays)
         self.bigmodel_video = BigModelVideoGeneration(store, transport, poll_interval, retry_delays)
+        self.openrouter = OpenRouterGeneration(store, transport, poll_interval, retry_delays)
         self.happywan_video = HappyWanVideoGeneration(store, transport, retry_delays=retry_delays)
         self.runninghub = RunningHubGeneration(store, transport, poll_interval, retry_delays)
         self.kling_video = KlingVideoGeneration(store, transport, poll_interval, retry_delays)
@@ -77,6 +80,8 @@ class GenerationProviders(VolcengineGeneration):
         self.zhipu_speech = ZhipuSpeech(transport, poll_interval)
 
     def _profile_adapter(self, config):
+        if config and config.get('protocol') == 'openrouter':
+            return self.openrouter
         if config and config.get('protocol') == 'opendev_magi':
             return self.opendev_magi
         if config and config.get('protocol') == 'comfyui':
@@ -138,7 +143,18 @@ class GenerationProviders(VolcengineGeneration):
                     raise protocol_failure('poll' if method == 'GET' else 'submit')
             return json.loads(data)
 
-    async def resume_result(self, config, suffix, url):
+    async def resume_cached_result(self, config, suffix, url, cache):
+        return await self.resume_result(config, suffix, url, recovery_cache=cache)
+
+    async def resume_result(self, config, suffix, url, *, recovery_cache=None):
+        if (recovery_cache and config and config.get('kind') == 'video' and suffix in {'mp4', 'mov'}
+                and input_rules(config)['profile'] == 'seedance-2.6'):
+            async with download_client(pinned=True, transport=self.transport, trust_env=False,
+                                       timeout=httpx.Timeout(240, connect=15)) as client:
+                return suffix, await self._download(client, url, public_only=True,
+                    video_cache=recovery_cache, suffix=suffix)
+        video_cache = (recovery_cache if suffix == 'mp4' and config
+                       and config.get('protocol') == 'vllm_omni' and config.get('kind') == 'video' else None)
         # Accepted results remain downloadable after a model leaves the catalog.
         if config and is_minimax_speech(config):
             result = await self.minimax_speech.download(config, url)
@@ -146,6 +162,10 @@ class GenerationProviders(VolcengineGeneration):
         if config and input_rules(config)['profile'] == 'bigmodel-glm-image':
             return 'png', await self.bigmodel_image.download(config, url)
         adapter = self._profile_adapter(config)
+        if adapter is self.vllm_omni:
+            return await adapter.resume_result(config, suffix, url, recovery_cache=video_cache)
+        if adapter is self.openrouter:
+            return await adapter.resume_result(config, suffix, url, recovery_cache=recovery_cache)
         if adapter:
             return await adapter.resume_result(config, suffix, url)
         if config and input_rules(config)['profile'] == 'minimax-h3-image':
@@ -164,12 +184,23 @@ class GenerationProviders(VolcengineGeneration):
             async with download_client(pinned=not same_origin, event_hooks=MODEL_HTTP_HOOKS, transport=self.transport, trust_env=trust_environment(url, config=config), timeout=httpx.Timeout(240, connect=15)) as client:
                 if not same_origin:
                     return suffix, await self._download(client, url, secrets=(config.get('apiKey', ''),), public_only=True)
-                async with client.stream('GET', url, headers=auth_headers(config), follow_redirects=False) as response:
-                    return suffix, await bounded(response, stage='download', secrets=(config.get('apiKey', ''),))
-        except httpx.TimeoutException:
-            raise transport_failure('download', timeout=True) from None
-        except httpx.HTTPError:
-            raise transport_failure('download') from None
+                headers = auth_headers(config)
+                if video_cache is not None:
+                    headers['Accept-Encoding'] = 'identity'
+                for attempt in range(len(self.retry_delays) + 1):
+                    try:
+                        async with client.stream('GET', url, headers=headers, follow_redirects=False) as response:
+                            if video_cache is not None:
+                                return suffix, await download_omni_video(response, video_cache, secrets=(config.get('apiKey', ''),))
+                            return suffix, await bounded(response, stage='download', secrets=(config.get('apiKey', ''),))
+                    except httpx.TransportError:
+                        if attempt == len(self.retry_delays):
+                            raise
+                        await asyncio.sleep(self.retry_delays[attempt])
+        except httpx.TimeoutException as failure:
+            raise transport_failure('download', timeout=True, kind=type(failure).__name__) from None
+        except httpx.HTTPError as failure:
+            raise transport_failure('download', kind=type(failure).__name__) from None
         except (httpx.InvalidURL, ValueError, TypeError, KeyError, AttributeError):
             raise protocol_failure('download') from None
 
@@ -182,6 +213,8 @@ class GenerationProviders(VolcengineGeneration):
 
     async def generate(self, config, task, submitted, *, result_ready=None, recovery_cache=None,
                        extra_ready=None):
+        if config.get('protocol') == 'openrouter':
+            return await self.openrouter.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
         if config.get('protocol') == 'happywan_video':
             return await self.happywan_video.generate(config, task, submitted, result_ready=result_ready, extra_ready=extra_ready)
         if config.get('protocol') == 'higgsfield_open':
@@ -197,6 +230,8 @@ class GenerationProviders(VolcengineGeneration):
         adapter = self._profile_adapter(config)
         if task['kind'] == 'video' and (task.get('h3Segment') or task.get('h3Guide')) and input_rules(config)['profile'] == 'fasth3-omni':
             adapter = self.vllm_omni
+        if adapter is self.vllm_omni and task['kind'] == 'video':
+            return await adapter.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
         if adapter and task['kind'] != 'text':
             return await adapter.generate(config, task, submitted, result_ready=result_ready)
         if input_rules(config)['profile'] == 'minimax-h3-image':
@@ -267,8 +302,15 @@ class GenerationProviders(VolcengineGeneration):
                         form.update(guide_fields)
                         files.extend(guide_files)
                         # Force multipart even for an empty reference list.
-                        value = await self._json(client, 'POST', url, config, data=form, files=files or {'_multipart': (None, '1')},
-                                                 continuation=bool(prepared.get('continueFrom')))
+                        for attempt in range(2 if fast else 1):
+                            try:
+                                value = await self._json(client, 'POST', url, config, data=form,
+                                    files=files or {'_multipart': (None, '1')}, continuation=bool(prepared.get('continueFrom')))
+                                break
+                            except (httpx.ConnectTimeout, httpx.ConnectError, httpx.PoolTimeout):
+                                if not fast or attempt:
+                                    raise
+                                await asyncio.sleep(0.5)
                         external_id = value['id']
                         if not isinstance(external_id, str) or not external_id or len(external_id) > 200:
                             raise protocol_failure(stage)
@@ -284,7 +326,7 @@ class GenerationProviders(VolcengineGeneration):
                                 pending = await result_ready('mp4', content_url)
                                 if isinstance(pending, PendingDownload):
                                     return 'mp4', pending
-                            return await self.resume_result(config, 'mp4', content_url)
+                            return await self.resume_result(config, 'mp4', content_url, recovery_cache=recovery_cache)
                         if value.get('status') in {'failed', 'cancelled', 'expired'}:
                             if value.get('status') == 'failed' and task.get('videoMode') == 'continuation' and _missing_latents(value):
                                 raise _continuation_failure('poll')
@@ -311,26 +353,30 @@ class GenerationProviders(VolcengineGeneration):
                     # already freeze the dimensions resolved by this adapter.
                     size = size if 'x' in size else '1024x1024'
                     fields = {'model': config['modelId'], 'prompt': prepared['prompt'], 'size': size}
+                    profile = input_rules(config)['profile']
                     quality = task['parameters'].get('quality', 'auto')
-                    if input_rules(config)['profile'] == 'openai-gpt-image' and quality != 'auto':
+                    if profile == 'openai-gpt-image' and quality != 'auto':
                         fields['quality'] = quality
+                    response_limit = MAX_ASSET_BYTES
+                    if profile == 'vllm-omni-minimax-h3-image':
+                        response_limit = 4 * ((MAX_ASSET_BYTES + 2) // 3) + 64 * 1024
                     if prepared['images']:
                         # Same construction as the capability adapter: leave both the
                         # field name and the declared type to one helper, so a JPEG is
                         # never labelled image/png. gpt-image reads several references
                         # as repeated `image[]` parts; one keeps the plain field.
-                        field = 'image[]' if input_rules(config)['profile'] == 'openai-gpt-image' else 'image'
+                        field = 'image[]' if profile == 'openai-gpt-image' else 'image'
                         images = [data for data, meta, source_kind in references(self.store, task['projectId'], task['referenceIds'])
                                   if source_kind == 'image']
                         files = image_parts(images, field)
                         async with client.stream('POST', endpoint(config['url'], '/images/edits'), headers=auth_headers(config),
                             data=fields, files=files,
                             extensions={'model_parameters': {'fields': fields, 'file_count': len(files)}}) as response:
-                            value = json.loads(await bounded(response, stage=stage, secrets=secrets))
+                            value = json.loads(await bounded(response, stage=stage, secrets=secrets, limit=response_limit))
                     else:
                         async with client.stream('POST', endpoint(config['url'], '/images/generations'), headers=auth_headers(config),
                             json={**fields, 'n': 1}) as response:
-                            value = json.loads(await bounded(response, stage=stage, secrets=secrets))
+                            value = json.loads(await bounded(response, stage=stage, secrets=secrets, limit=response_limit))
                     result = value['data'][0]
                     if result.get('b64_json'):
                         data = base64.b64decode(result['b64_json'], validate=True)
@@ -340,10 +386,10 @@ class GenerationProviders(VolcengineGeneration):
                     if result_ready:
                         await result_ready('png', result['url'])
                     return await self.resume_result(config, 'png', result['url'])
-        except httpx.TimeoutException:
-            raise transport_failure(stage, timeout=True) from None
-        except httpx.HTTPError:
-            raise transport_failure(stage) from None
+        except httpx.TimeoutException as failure:
+            raise transport_failure(stage, timeout=True, kind=type(failure).__name__) from None
+        except httpx.HTTPError as failure:
+            raise transport_failure(stage, kind=type(failure).__name__) from None
         except (ValueError, KeyError, TypeError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 

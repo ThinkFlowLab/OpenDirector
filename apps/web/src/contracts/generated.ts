@@ -2,6 +2,11 @@
 // Names without Input describe normalized JSON output; Input permits declared defaults.
 // Runtime constraints and cross-object validation are enforced by the Python contracts.
 
+export interface ArkMediaInput extends ContractInput {
+  readonly role: "first_frame" | "last_frame" | "reference_image" | "reference_video" | "reference_audio";
+  readonly uri: string;
+}
+
 export interface ArtifactPublishInput extends ContractInput {
   readonly path: string;
   readonly name: string;
@@ -83,7 +88,7 @@ export interface AssetProvenanceInput extends ContractInput {
   readonly sources?: ReadonlyArray<AssetRefInput>;
   readonly inputFingerprint?: string | null;
   readonly agentRunId?: string | null;
-  readonly agentRuntime?: "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity" | null;
+  readonly agentRuntime?: "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity" | "workbuddy" | null;
   readonly modelSnapshot?: ModelSnapshotInput | null;
   readonly prompt?: string | null;
   readonly importedFrom?: "generated" | "edited" | null;
@@ -119,6 +124,13 @@ export interface AssetWriteTextInput extends ContractInput {
 export interface AssetWriteTextCommandInput extends CommandBaseInput {
   readonly type: "asset.writeText";
   readonly payload: AssetWriteTextInput;
+}
+
+export interface AssistantModelInput {
+  readonly runtime: "default" | "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity" | "workbuddy";
+  readonly modelId?: string | null;
+  readonly runtimeModel?: string | null;
+  readonly thinking?: "auto" | "low" | "medium" | "high";
 }
 
 export interface AudioCanvasItemInput extends MediaCanvasItemInput {
@@ -240,7 +252,7 @@ export interface CanvasConfigureCommandOperationInput {
 
 export interface CanvasCreateGenerationInput extends CanvasPlacementInput {
   readonly spec: TextGenerationSpecInput | ImageGenerationSpecInput | VideoGenerationSpecInput | AudioGenerationSpecInput;
-  readonly item: TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | MotionCanvasItemInput | GroupCanvasItemInput;
+  readonly item: TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | CharacterWorkshopCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | MotionCanvasItemInput | GroupCanvasItemInput;
   readonly references?: ReadonlyArray<PinnedReferenceInput | FollowingReferenceInput>;
 }
 
@@ -294,7 +306,7 @@ export interface CanvasHideCommandOperationInput {
 }
 
 export interface CanvasItemBaseInput extends ProjectEntityInput {
-  readonly kind: "text" | "image" | "video" | "audio" | "file" | "group" | "timeline" | "subject" | "stack" | "tool" | "external" | "motion";
+  readonly kind: "text" | "image" | "video" | "audio" | "file" | "group" | "timeline" | "subject" | "stack" | "tool" | "external" | "motion" | "character_workshop";
   readonly title?: string;
   readonly position?: PointInput;
   readonly width?: number;
@@ -395,7 +407,7 @@ export interface CanvasPublishMediaInput extends ContractInput {
   readonly itemId: string;
   readonly source?: AssetRefInput | null;
   readonly sourceEditorId?: string | null;
-  readonly document: TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput | MotionDocumentInput;
+  readonly document: CharacterWorkshopDocumentInput | TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput | MotionDocumentInput;
   readonly outputs: ReadonlyArray<MediaPublicationOutputInput>;
 }
 
@@ -410,7 +422,7 @@ export interface CanvasReferenceSourcesInput extends ContractInput {
 }
 
 export interface CanvasShowInput extends CanvasPlacementInput {
-  readonly item: TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | MotionCanvasItemInput | GroupCanvasItemInput;
+  readonly item: TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | CharacterWorkshopCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | MotionCanvasItemInput | GroupCanvasItemInput;
 }
 
 export interface CanvasShowCommandInput extends CommandBaseInput {
@@ -470,6 +482,83 @@ export interface ChangedObjectInput extends ContractInput {
   readonly change: "created" | "updated" | "hidden" | "deleted";
 }
 
+export interface CharacterAnchorInput extends ContractInput {
+  readonly id: string;
+  readonly time: number;
+  readonly decodedTime: number;
+  readonly frame: AssetRefInput;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface CharacterBindingInput extends ContractInput {
+  readonly id: string;
+  readonly label: string;
+  readonly name?: string;
+  readonly characterId: string;
+  readonly anchors: ReadonlyArray<CharacterAnchorInput>;
+}
+
+export interface CharacterBoxInput extends ContractInput {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface CharacterWorkshopCanvasItemInput extends EditorCanvasItemInput {
+  readonly kind: "character_workshop";
+}
+
+export interface CharacterWorkshopDataInput extends ContractInput {
+  readonly operations?: Readonly<Record<string, string>>;
+  readonly source?: AssetRefInput | null;
+  readonly duration?: number;
+  readonly fps?: number;
+  readonly width?: number;
+  readonly height?: number;
+  readonly characters?: ReadonlyArray<WorkshopCharacterInput>;
+  readonly segments?: ReadonlyArray<WorkshopSegmentInput>;
+  readonly runs?: ReadonlyArray<WorkshopRunInput>;
+  readonly publishedPreviews?: ReadonlyArray<AssetRefInput>;
+  readonly analysisModelId?: string | null;
+  readonly followHarnessModel?: boolean;
+  readonly videoModelId?: string | null;
+  readonly imageModelId?: string | null;
+  readonly resolution?: string;
+  readonly rules?: string;
+  readonly replacementScope?: "whole" | "head" | "face";
+  readonly promptLanguage?: "en" | "zh";
+  readonly promptLanguageOverride?: "en" | "zh" | null;
+}
+
+export interface CharacterWorkshopDocumentInput extends EditorDocumentBaseInput {
+  readonly kind: "character_workshop";
+  readonly data?: CharacterWorkshopDataInput;
+}
+
+export interface ChatCanvasLinkInput extends ContractInput {
+  readonly target: string;
+  readonly turnId?: string | null;
+  readonly status: "focused" | "hidden" | "materialize" | "ambiguous" | "missing" | "cross-project" | "external";
+  readonly nodeId?: string | null;
+  readonly assetId?: string | null;
+  readonly projectId?: string | null;
+  readonly kind?: string | null;
+  readonly action?: "reveal" | "materialize" | null;
+  readonly candidates?: ReadonlyArray<ChatCanvasLinkCandidateInput> | null;
+}
+
+export interface ChatCanvasLinkCandidateInput extends ContractInput {
+  readonly nodeId?: string | null;
+  readonly assetId?: string | null;
+  readonly kind?: string | null;
+  readonly title?: string | null;
+  readonly hidden?: boolean | null;
+}
+
 export interface CommandBaseInput extends ContractInput {
   readonly commandId: string;
   readonly projectId: string;
@@ -520,7 +609,7 @@ export interface ContractInput {
 }
 
 export interface ContractIssueInput extends ContractInput {
-  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "canvas_position_space_required" | "revision_conflict" | "version_required" | "role_restricted" | "canvas_run_layout_group" | "canvas_run_layout_conflict" | "canvas_run_layout_extent" | "canvas_run_layout_shared_object" | "missing_object" | "reference_invalid" | "result_not_adoptable" | "image_quality_unsupported" | "h3_timeline_guides_source_limit" | "keyframe_unsupported" | "keyframe_mode" | "keyframe_kind" | "keyframe_count" | "keyframe_needs_reference" | "keyframe_time" | "keyframe_image" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "runninghub_model" | "runninghub_prompt" | "runninghub_aspect" | "runninghub_output" | "runninghub_frames" | "runninghub_cancel" | "runninghub_draft" | "runninghub_expired" | "runninghub_account" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "higgsfield_model" | "higgsfield_key" | "higgsfield_output" | "higgsfield_parameters" | "higgsfield_mode" | "higgsfield_image" | "higgsfield_format" | "higgsfield_media_size" | "higgsfield_duration" | "higgsfield_reference_count" | "higgsfield_reference_changed" | "higgsfield_frames" | "higgsfield_references" | "higgsfield_prompt" | "opendev_magi_model" | "opendev_magi_key" | "opendev_magi_prompt" | "opendev_magi_url" | "opendev_magi_reference_count" | "opendev_magi_local_reference" | "opendev_magi_reference_model" | "capability_unavailable" | "capability_paused" | "capability_connection_changed" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "audio_music_unsupported" | "audio_mode_required" | "audio_task_unsupported" | "seed_audio_base_url" | "audio_reference_image" | "audio_reference_audio" | "audio_reference_count" | "audio_reference_mix" | "audio_reference_video" | "audio_dubbing_video" | "audio_dubbing_source" | "audio_separation_video" | "audio_subtitle_scope" | "audio_subtitle_asset" | "audio_subtitle_transport" | "audio_subtitle_encoding" | "audio_subtitle_format" | "audio_subtitle_order" | "audio_subtitle_range" | "audio_subtitle_source" | "audio_video_source" | "audio_voice_scope" | "audio_output_video_scope" | "seed_audio_storage" | "seed_audio_storage_rejected" | "seed_audio_storage_timeout" | "seed_audio_storage_unreachable" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota" | "model_storage_invalid" | "model_storage_incomplete";
+  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "canvas_position_space_required" | "revision_conflict" | "version_required" | "role_restricted" | "canvas_run_layout_group" | "canvas_run_layout_conflict" | "canvas_run_layout_extent" | "canvas_run_layout_shared_object" | "missing_object" | "reference_invalid" | "result_not_adoptable" | "image_quality_unsupported" | "h3_timeline_guides_source_limit" | "keyframe_unsupported" | "keyframe_mode" | "keyframe_kind" | "keyframe_count" | "keyframe_needs_reference" | "keyframe_time" | "keyframe_image" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "openrouter_model" | "openrouter_output" | "openrouter_parameters" | "openrouter_image" | "openrouter_frames" | "openrouter_media" | "openrouter_prompt" | "openrouter_video_cancel" | "runninghub_model" | "runninghub_prompt" | "runninghub_aspect" | "runninghub_output" | "runninghub_frames" | "draft_expired" | "draft_final_exists" | "higgsfield_draft_account" | "runninghub_cancel" | "runninghub_draft" | "runninghub_expired" | "runninghub_account" | "kling_preview_mode" | "kling_preview_prompt" | "kling_draft_account" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "higgsfield_kling_output" | "higgsfield_kling_mode" | "higgsfield_kling_parameters" | "higgsfield_kling_prompt" | "higgsfield_model" | "higgsfield_key" | "higgsfield_output" | "higgsfield_parameters" | "higgsfield_mode" | "higgsfield_image" | "higgsfield_format" | "higgsfield_media_size" | "higgsfield_duration" | "higgsfield_reference_count" | "higgsfield_reference_changed" | "higgsfield_frames" | "higgsfield_references" | "higgsfield_prompt" | "opendev_magi_model" | "opendev_magi_key" | "opendev_magi_prompt" | "opendev_magi_url" | "opendev_magi_reference_count" | "opendev_magi_local_reference" | "opendev_magi_reference_model" | "capability_unavailable" | "capability_paused" | "capability_connection_changed" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "audio_music_unsupported" | "audio_mode_required" | "audio_task_unsupported" | "seed_audio_base_url" | "audio_reference_image" | "audio_reference_audio" | "audio_reference_count" | "audio_reference_mix" | "audio_reference_video" | "audio_dubbing_video" | "audio_dubbing_source" | "audio_separation_video" | "audio_subtitle_scope" | "audio_subtitle_asset" | "audio_subtitle_transport" | "audio_subtitle_encoding" | "audio_subtitle_format" | "audio_subtitle_order" | "audio_subtitle_range" | "audio_subtitle_source" | "audio_video_source" | "audio_voice_scope" | "audio_output_video_scope" | "seed_audio_storage" | "seed_audio_storage_rejected" | "seed_audio_storage_timeout" | "seed_audio_storage_unreachable" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota" | "model_storage_invalid" | "model_storage_incomplete";
   readonly message: string;
   readonly objectId?: string | null;
   readonly field?: string | null;
@@ -529,10 +618,10 @@ export interface ContractIssueInput extends ContractInput {
 
 export interface CreationContractsInput extends ContractInput {
   readonly project: ProjectSnapshotInput;
-  readonly canvasItem: TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | MotionCanvasItemInput | GroupCanvasItemInput;
+  readonly canvasItem: TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | CharacterWorkshopCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | MotionCanvasItemInput | GroupCanvasItemInput;
   readonly generationSpec: TextGenerationSpecInput | ImageGenerationSpecInput | VideoGenerationSpecInput | AudioGenerationSpecInput;
   readonly reference: PinnedReferenceInput | FollowingReferenceInput;
-  readonly editorDocument: TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput | MotionDocumentInput;
+  readonly editorDocument: CharacterWorkshopDocumentInput | TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput | MotionDocumentInput;
   readonly command: ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | GroupSavePlanCommandInput | GroupPublishRunCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasLayoutRunsCommandInput | CanvasLayoutPipelinesCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | VideoTrimCommandInput | CanvasPublishMediaCommandInput | TimelineCreateCommandInput | TimelinePublishRenderCommandInput | GroupConfigureAssemblyCommandInput | GroupAssembleCommandInput | PipelineStartCommandInput | PipelinePauseCommandInput | PipelineResumeCommandInput | PipelineCancelCommandInput | PipelineRetryCommandInput | PipelineAdoptCommandInput | NodeVersionApplyCommandInput | NodeVersionExportCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
   readonly receipt: CommandReceiptInput;
   readonly query: ProjectQueryInput | ObjectQueryInput | VersionsQueryInput | AssetSearchQueryInput | AssetUsageQueryInput | CanvasStatusQueryInput | JobStatusQueryInput | AssetPreviewQueryInput | ReceiptQueryInput | PipelinePlanQueryInput | PipelineExecutionQueryInput | PipelineExecutionsQueryInput | GenerationPrecheckQueryInput;
@@ -607,7 +696,7 @@ export interface EditorInputConnectionInput extends ContractInput {
 export interface EditorRefInput extends ContractInput {
   readonly objectType?: "editor_document";
   readonly id: string;
-  readonly kind: "timeline" | "subject" | "stack" | "tool" | "director" | "layers" | "image_crop" | "media_edit" | "motion";
+  readonly kind: "timeline" | "subject" | "stack" | "tool" | "director" | "layers" | "image_crop" | "media_edit" | "motion" | "character_workshop";
 }
 
 export interface EditorSaveCommandInput extends CommandBaseInput {
@@ -621,7 +710,7 @@ export interface EditorSaveCommandOperationInput {
 }
 
 export interface EditorWriteInput extends ContractInput {
-  readonly document: TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput | MotionDocumentInput;
+  readonly document: CharacterWorkshopDocumentInput | TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput | MotionDocumentInput;
 }
 
 export interface EmptyBindingInput extends ContractInput {
@@ -672,6 +761,7 @@ export interface GenerationFailureInput {
   readonly providerCode?: string | null;
   readonly requestId?: string | null;
   readonly httpStatus?: number | null;
+  readonly videoSaveLimit?: VideoSaveLimitInput | null;
   readonly providerStatus?: "failed" | "cancelled" | "expired" | null;
 }
 
@@ -698,9 +788,11 @@ export interface GenerationSubmitInput extends ContractInput {
   readonly expectedSpecRevision: number;
   readonly originItemId?: string | null;
   readonly sourceDraftJobId?: string | null;
+  readonly confirmedUnknownJobId?: string | null;
   readonly previousJobId?: string | null;
   readonly adoptionPolicy?: "if_current" | "candidate_only";
   readonly batchId?: string | null;
+  readonly batchCount?: number | null;
   readonly showAdditionalResult?: boolean;
 }
 
@@ -902,6 +994,8 @@ export interface InputRulesInput extends ContractInput {
   readonly referenceImageResolutions?: ReadonlyArray<string> | null;
   readonly referenceImageEdges?: ReferenceImageEdgesInput | null;
   readonly videoCapabilities?: VideoCapabilitiesInput | null;
+  readonly aspectRatiosByResolution?: Readonly<Record<string, ReadonlyArray<string>>> | null;
+  readonly frameAspectRatiosByResolution?: Readonly<Record<string, ReadonlyArray<string>>> | null;
   readonly aspectRatios?: ReadonlyArray<string> | null;
   readonly frameRoles?: ReadonlyArray<"first_frame" | "last_frame"> | null;
   readonly audioReferenceStandalone?: boolean | null;
@@ -928,6 +1022,7 @@ export interface JobInput extends ProjectEntityInput {
   readonly status?: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
   readonly phase?: "queued" | "prepare" | "submit" | "poll" | "download" | "check" | "save" | "adopt" | "complete";
   readonly externalTaskId?: string | null;
+  readonly klingDraftOutput?: KlingDraftOutputInput | null;
   readonly runningHubSucceededAt?: string | null;
   readonly providerRequestId?: string | null;
   readonly asset?: AssetRefInput | null;
@@ -981,6 +1076,11 @@ export interface JobStatusQueryInput extends QueryBaseInput {
 }
 
 export type JsonValueInput = unknown;
+
+export interface KlingDraftOutputInput extends ContractInput {
+  readonly id: string;
+  readonly expiresAt: number;
+}
 
 export interface LayerContentBaseInput extends ContractInput {
   readonly width: number;
@@ -1082,7 +1182,7 @@ export interface ModelConnectionInput extends ContractInput {
   readonly url: string;
   readonly modelId: string;
   readonly connectionType: "api" | "self_hosted";
-  readonly protocol: "openai" | "volcengine" | "higgsfield_open" | "opendev_magi" | "bigmodel_video" | "happywan_video" | "kling_video" | "runninghub" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score" | "vllm_omni_bodies" | "vllm_omni_asr" | "comfyui";
+  readonly protocol: "openai" | "volcengine" | "openrouter" | "higgsfield_open" | "opendev_magi" | "bigmodel_video" | "happywan_video" | "kling_video" | "runninghub" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score" | "vllm_omni_bodies" | "vllm_omni_asr" | "comfyui";
   readonly authMode: "none" | "bearer";
   readonly proxyMode?: "system" | "direct";
   readonly inputModalities?: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
@@ -1097,7 +1197,7 @@ export interface ModelSnapshotInput extends ContractInput {
   readonly kind: "agent" | "image" | "video" | "audio" | "vision";
   readonly modelId: string;
   readonly url: string;
-  readonly protocol: "openai" | "volcengine" | "higgsfield_open" | "opendev_magi" | "bigmodel_video" | "happywan_video" | "kling_video" | "runninghub" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score" | "vllm_omni_bodies" | "vllm_omni_asr" | "comfyui";
+  readonly protocol: "openai" | "volcengine" | "openrouter" | "higgsfield_open" | "opendev_magi" | "bigmodel_video" | "happywan_video" | "kling_video" | "runninghub" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score" | "vllm_omni_bodies" | "vllm_omni_asr" | "comfyui";
   readonly connectionType: "api" | "self_hosted";
   readonly proxyMode?: "system" | "direct";
   readonly inputModalities?: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
@@ -1459,8 +1559,8 @@ export interface ProjectSnapshotInput extends ContractInput {
   readonly assets?: ReadonlyArray<AssetInput>;
   readonly generationSpecs?: ReadonlyArray<TextGenerationSpecInput | ImageGenerationSpecInput | VideoGenerationSpecInput | AudioGenerationSpecInput>;
   readonly references?: ReadonlyArray<PinnedReferenceInput | FollowingReferenceInput>;
-  readonly canvasItems?: ReadonlyArray<TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | MotionCanvasItemInput | GroupCanvasItemInput>;
-  readonly editorDocuments?: ReadonlyArray<TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput | MotionDocumentInput>;
+  readonly canvasItems?: ReadonlyArray<TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | CharacterWorkshopCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | MotionCanvasItemInput | GroupCanvasItemInput>;
+  readonly editorDocuments?: ReadonlyArray<CharacterWorkshopDocumentInput | TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput | MotionDocumentInput>;
   readonly jobs?: ReadonlyArray<JobInput>;
   readonly results?: ReadonlyArray<ResultVersionInput>;
   readonly eventCursor?: number;
@@ -1602,6 +1702,14 @@ export interface ResultVersionInput extends ProjectEntityInput {
   readonly role?: "primary" | "dubbed_video" | "audio_track" | "subtitle" | "last_frame";
   readonly variant?: string | null;
   readonly track?: string | null;
+}
+
+export interface SeedanceOptionsInput extends ContractInput {
+  readonly arkMedia?: ReadonlyArray<ArkMediaInput>;
+  readonly priority?: number;
+  readonly taskType?: "auto" | "reference" | "edit" | "extend";
+  readonly webSearch?: boolean;
+  readonly expiresAfter?: number;
 }
 
 export interface SegmentRunAnchorInput {
@@ -2054,6 +2162,7 @@ export interface VideoGenerationSpecInput extends GenerationSpecBaseInput {
   readonly promptContent?: ReadonlyArray<VideoPromptTextInput | PromptReferenceInput> | null;
   readonly kind: "video";
   readonly parameters?: VideoParametersInput;
+  readonly arkReferenceAssetIds?: Readonly<Record<string, string>>;
 }
 
 export interface VideoOutputInput {
@@ -2064,12 +2173,14 @@ export interface VideoOutputInput {
 }
 
 export interface VideoParametersInput extends ContractInput {
+  readonly seedance?: SeedanceOptionsInput | null;
   readonly h3Segment?: H3SegmentInput | null;
   readonly seed?: number | null;
   readonly generateAudio?: boolean;
   readonly videoMode?: "first_frame" | "reference" | "continuation" | "control" | "edit" | "extend";
   readonly autoDuration?: boolean;
   readonly outputFormat?: "mp4" | "mov" | null;
+  readonly dynamicRange?: "sdr" | "hdr" | null;
   readonly returnLastFrame?: boolean;
   readonly durationSeconds?: number | null;
   readonly aspectRatio?: string | null;
@@ -2084,6 +2195,12 @@ export interface VideoPromptTextInput extends PromptTextInput {
 export interface VideoReferenceUrlInput extends ContractInput {
   readonly kind: "image" | "video" | "audio";
   readonly url: string;
+}
+
+export interface VideoSaveLimitInput {
+  readonly limitBytes: number;
+  readonly bytes: number;
+  readonly sizeKind: "total" | "received";
 }
 
 export interface VideoTrimInput extends ContractInput {
@@ -2117,6 +2234,7 @@ export interface VoiceLibraryCapabilitiesInput extends ContractInput {
   readonly provider: "vllm_omni" | "moss" | "minimax" | "zhipu" | "seed";
   readonly connectionId: string;
   readonly autoRecordingId?: boolean;
+  readonly legacyConnectionId?: string | null;
   readonly requiresTranscript: boolean;
   readonly acceptsTranscript?: boolean;
   readonly requiresReferenceAudio: boolean;
@@ -2147,13 +2265,134 @@ export interface WorkflowClipInput extends ContractInput {
   readonly frameLimit?: number | null;
 }
 
-export type CanvasItemInput = TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | MotionCanvasItemInput | GroupCanvasItemInput;
+export interface WorkshopArkReferencesInput extends ContractInput {
+  readonly video?: string | null;
+  readonly images?: Readonly<Record<string, string>>;
+}
+
+export interface WorkshopCharacterInput extends ContractInput {
+  readonly id: string;
+  readonly name: string;
+  readonly images: ReadonlyArray<AssetRefInput>;
+  readonly mainImageId: string;
+}
+
+export interface WorkshopRequestInput extends ContractInput {
+  readonly operationId: string;
+  readonly assistantModel?: AssistantModelInput | null;
+  readonly revision: number;
+  readonly action: "save" | "settings" | "detect" | "anchor" | "anchorBox" | "nameAnchor" | "deleteAnchor" | "split" | "merge" | "keep" | "deleteResult" | "deleteRun" | "exportTimeline" | "prompt" | "generate" | "generateBatch" | "frame" | "publishPreview" | "resume" | "cancel" | "selectCandidate" | "adopt" | "download";
+  readonly runIds?: ReadonlyArray<string>;
+  readonly data?: CharacterWorkshopDataInput | null;
+  readonly segment?: WorkshopSegmentInput | null;
+  readonly settings?: WorkshopSettingsPatchInput | null;
+  readonly segmentId?: string | null;
+  readonly characterId?: string | null;
+  readonly bindingId?: string | null;
+  readonly anchorId?: string | null;
+  readonly sourceName?: string | null;
+  readonly sourceLabel?: string | null;
+  readonly runId?: string | null;
+  readonly time?: number | null;
+  readonly box?: CharacterBoxInput | null;
+  readonly threshold?: number;
+  readonly segmentIds?: ReadonlyArray<string>;
+  readonly replaceConfirmed?: boolean;
+  readonly discardRunIds?: ReadonlyArray<string>;
+  readonly language?: "en" | "zh" | null;
+  readonly useKeyframePreviews?: boolean | null;
+  readonly keyframeReuseRunIds?: ReadonlyArray<string> | null;
+  readonly skipFailedKeyframes?: boolean;
+}
+
+export interface WorkshopResultClipInput extends ContractInput {
+  readonly start: number;
+  readonly end: number;
+  readonly runId?: string | null;
+}
+
+export interface WorkshopRunInput extends ContractInput {
+  readonly id: string;
+  readonly segmentId: string;
+  readonly kind: "video" | "frame" | "prompt";
+  readonly status?: "queued" | "analyzing" | "needs_anchor" | "binding_warning" | "generating" | "restoring" | "succeeded" | "failed" | "interrupted" | "cancelled";
+  readonly continueBindingConflict?: boolean;
+  readonly source: AssetRefInput;
+  readonly segment: WorkshopSegmentInput;
+  readonly characters: ReadonlyArray<WorkshopCharacterInput>;
+  readonly modelConfigId: string;
+  readonly analysisModelId?: string | null;
+  readonly analysisHarness?: AssistantModelInput | null;
+  readonly resolution?: string;
+  readonly generationSeconds: number;
+  readonly previewTime?: number | null;
+  readonly previewAnchorId?: string | null;
+  readonly jobId?: string | null;
+  readonly specId?: string | null;
+  readonly prepared?: AssetRefInput | null;
+  readonly raw?: AssetRefInput | null;
+  readonly result?: AssetRefInput | null;
+  readonly rules?: string;
+  readonly replacementScope?: "whole" | "head" | "face";
+  readonly modelFingerprint?: string;
+  readonly analysisFingerprint?: string;
+  readonly requestFingerprint?: string;
+  readonly analysisVersion?: string;
+  readonly analysisCacheRunId?: string | null;
+  readonly frameReferenceRunId?: string | null;
+  readonly frameReferenceRunIds?: ReadonlyArray<string>;
+  readonly keyframeReuseRunIds?: ReadonlyArray<string> | null;
+  readonly continuityRunId?: string | null;
+  readonly continuityFrame?: AssetRefInput | null;
+  readonly useKeyframePreviews?: boolean;
+  readonly keyframeImageModelId?: string | null;
+  readonly keyframeImageFingerprint?: string;
+  readonly keyframeAnalyzer?: AssistantModelInput | null;
+  readonly keyframeParentId?: string | null;
+  readonly keyframeOnly?: boolean;
+  readonly skipFailedKeyframes?: boolean;
+  readonly candidateNumber?: number | null;
+  readonly combinedPreview?: boolean;
+  readonly candidateHidden?: boolean;
+  readonly analysisFrames?: ReadonlyArray<AssetRefInput>;
+  readonly analysis?: string;
+  readonly prompt?: string;
+  readonly promptLanguage?: "en" | "zh";
+  readonly error?: string | null;
+}
+
+export interface WorkshopSegmentInput extends ContractInput {
+  readonly id: string;
+  readonly start: number;
+  readonly end: number;
+  readonly internalCuts?: ReadonlyArray<number>;
+  readonly continuesShot?: boolean | null;
+  readonly intent?: "replace" | "keep";
+  readonly bindings?: ReadonlyArray<CharacterBindingInput>;
+  readonly rules?: string;
+  readonly arkReferences?: WorkshopArkReferencesInput | null;
+  readonly adoptedRunId?: string | null;
+  readonly selectedRunId?: string | null;
+  readonly promptOverride?: string;
+  readonly promptLocked?: boolean;
+  readonly resultClips?: ReadonlyArray<WorkshopResultClipInput> | null;
+}
+
+export interface WorkshopSettingsPatchInput extends ContractInput {
+  readonly analysisModelId?: string | null;
+  readonly followHarnessModel?: boolean;
+  readonly videoModelId?: string | null;
+  readonly imageModelId?: string | null;
+  readonly resolution?: string;
+}
+
+export type CanvasItemInput = TextCanvasItemInput | ImageCanvasItemInput | VideoCanvasItemInput | AudioCanvasItemInput | FileCanvasItemInput | CharacterWorkshopCanvasItemInput | SubjectCanvasItemInput | TimelineCanvasItemInput | StackCanvasItemInput | ToolCanvasItemInput | DirectorCanvasItemInput | MotionCanvasItemInput | GroupCanvasItemInput;
 
 export type GenerationSpecInput = TextGenerationSpecInput | ImageGenerationSpecInput | VideoGenerationSpecInput | AudioGenerationSpecInput;
 
 export type ReferenceInput = PinnedReferenceInput | FollowingReferenceInput;
 
-export type EditorDocumentInput = TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput | MotionDocumentInput;
+export type EditorDocumentInput = CharacterWorkshopDocumentInput | TimelineDocumentInput | SubjectDocumentInput | LayerDocumentInput | ImageCropDocumentInput | StackDocumentInput | ToolDocumentInput | DirectorDocumentInput | MediaEditDocumentInput | MotionDocumentInput;
 
 export type CommandInput = ProjectCreateCommandInput | ProjectRenameCommandInput | ProjectTrashCommandInput | ProjectRestoreCommandInput | AssetImportCommandInput | ArtifactPublishCommandInput | AssetWriteTextCommandInput | AssetMetadataCommandInput | AssetDeleteCommandInput | CanvasCreateGenerationCommandInput | GroupSavePlanCommandInput | GroupPublishRunCommandInput | CanvasShowCommandInput | CanvasMoveCommandInput | CanvasUpdateCommandInput | CanvasLayoutRunsCommandInput | CanvasLayoutPipelinesCommandInput | CanvasHideCommandInput | CanvasMaterializeCommandInput | CanvasApplyEditCommandInput | VideoTrimCommandInput | CanvasPublishMediaCommandInput | TimelineCreateCommandInput | TimelinePublishRenderCommandInput | GroupConfigureAssemblyCommandInput | GroupAssembleCommandInput | PipelineStartCommandInput | PipelinePauseCommandInput | PipelineResumeCommandInput | PipelineCancelCommandInput | PipelineRetryCommandInput | PipelineAdoptCommandInput | NodeVersionApplyCommandInput | NodeVersionExportCommandInput | CanvasConfigureCommandInput | CanvasEditorAttachCommandInput | CanvasEditorDetachCommandInput | SpecCreateCommandInput | SpecUpdateCommandInput | SpecRestoreCommandInput | SpecPromptCommandInput | ReferenceAddCommandInput | ReferenceUpdateCommandInput | ReferenceRestoreCommandInput | ReferenceRemoveCommandInput | GenerationSubmitCommandInput | JobCancelCommandInput | JobRecoverCommandInput | JobCheckpointCommandInput | ResultSelectCommandInput | EditorCreateCommandInput | EditorSaveCommandInput | HistoryUndoCommandInput | HistoryRedoCommandInput | BatchCommandInput;
 
@@ -2168,6 +2407,11 @@ export type RoleActionInput = "configure_generation" | "save_manual_text" | "upl
 export type ModelKindInput = "agent" | "image" | "video" | "audio" | "vision";
 
 export type VideoModeInput = "first_frame" | "reference" | "continuation" | "control" | "edit" | "extend";
+
+export interface ArkMedia extends Contract {
+  readonly role: "first_frame" | "last_frame" | "reference_image" | "reference_video" | "reference_audio";
+  readonly uri: string;
+}
 
 export interface ArtifactPublish extends Contract {
   readonly path: string;
@@ -2250,7 +2494,7 @@ export interface AssetProvenance extends Contract {
   readonly sources: ReadonlyArray<AssetRef>;
   readonly inputFingerprint: string | null;
   readonly agentRunId: string | null;
-  readonly agentRuntime: "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity" | null;
+  readonly agentRuntime: "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity" | "workbuddy" | null;
   readonly modelSnapshot: ModelSnapshot | null;
   readonly prompt: string | null;
   readonly importedFrom: "generated" | "edited" | null;
@@ -2286,6 +2530,13 @@ export interface AssetWriteText extends Contract {
 export interface AssetWriteTextCommand extends CommandBase {
   readonly type: "asset.writeText";
   readonly payload: AssetWriteText;
+}
+
+export interface AssistantModel {
+  readonly runtime: "default" | "opencode" | "codex" | "claude" | "jiuwenswarm" | "deepseek" | "pi" | "antigravity" | "workbuddy";
+  readonly modelId?: string | null;
+  readonly runtimeModel?: string | null;
+  readonly thinking?: "auto" | "low" | "medium" | "high";
 }
 
 export interface AudioCanvasItem extends MediaCanvasItem {
@@ -2407,7 +2658,7 @@ export interface CanvasConfigureCommandOperation {
 
 export interface CanvasCreateGeneration extends CanvasPlacement {
   readonly spec: TextGenerationSpec | ImageGenerationSpec | VideoGenerationSpec | AudioGenerationSpec;
-  readonly item: TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem;
+  readonly item: TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | CharacterWorkshopCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem;
   readonly references: ReadonlyArray<PinnedReference | FollowingReference>;
 }
 
@@ -2461,7 +2712,7 @@ export interface CanvasHideCommandOperation {
 }
 
 export interface CanvasItemBase extends ProjectEntity {
-  readonly kind: "text" | "image" | "video" | "audio" | "file" | "group" | "timeline" | "subject" | "stack" | "tool" | "external" | "motion";
+  readonly kind: "text" | "image" | "video" | "audio" | "file" | "group" | "timeline" | "subject" | "stack" | "tool" | "external" | "motion" | "character_workshop";
   readonly title: string;
   readonly position: Point;
   readonly width: number;
@@ -2562,7 +2813,7 @@ export interface CanvasPublishMedia extends Contract {
   readonly itemId: string;
   readonly source: AssetRef | null;
   readonly sourceEditorId: string | null;
-  readonly document: TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument;
+  readonly document: CharacterWorkshopDocument | TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument;
   readonly outputs: ReadonlyArray<MediaPublicationOutput>;
 }
 
@@ -2577,7 +2828,7 @@ export interface CanvasReferenceSources extends Contract {
 }
 
 export interface CanvasShow extends CanvasPlacement {
-  readonly item: TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem;
+  readonly item: TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | CharacterWorkshopCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem;
 }
 
 export interface CanvasShowCommand extends CommandBase {
@@ -2637,6 +2888,83 @@ export interface ChangedObject extends Contract {
   readonly change: "created" | "updated" | "hidden" | "deleted";
 }
 
+export interface CharacterAnchor extends Contract {
+  readonly id: string;
+  readonly time: number;
+  readonly decodedTime: number;
+  readonly frame: AssetRef;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface CharacterBinding extends Contract {
+  readonly id: string;
+  readonly label: string;
+  readonly name?: string;
+  readonly characterId: string;
+  readonly anchors: ReadonlyArray<CharacterAnchor>;
+}
+
+export interface CharacterBox extends Contract {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface CharacterWorkshopCanvasItem extends EditorCanvasItem {
+  readonly kind: "character_workshop";
+}
+
+export interface CharacterWorkshopData extends Contract {
+  readonly operations: Readonly<Record<string, string>>;
+  readonly source: AssetRef | null;
+  readonly duration: number;
+  readonly fps: number;
+  readonly width: number;
+  readonly height: number;
+  readonly characters: ReadonlyArray<WorkshopCharacter>;
+  readonly segments: ReadonlyArray<WorkshopSegment>;
+  readonly runs: ReadonlyArray<WorkshopRun>;
+  readonly publishedPreviews?: ReadonlyArray<AssetRef>;
+  readonly analysisModelId: string | null;
+  readonly followHarnessModel?: boolean;
+  readonly videoModelId: string | null;
+  readonly imageModelId: string | null;
+  readonly resolution: string;
+  readonly rules: string;
+  readonly replacementScope?: "whole" | "head" | "face";
+  readonly promptLanguage?: "en" | "zh";
+  readonly promptLanguageOverride?: "en" | "zh" | null;
+}
+
+export interface CharacterWorkshopDocument extends EditorDocumentBase {
+  readonly kind: "character_workshop";
+  readonly data: CharacterWorkshopData;
+}
+
+export interface ChatCanvasLink extends Contract {
+  readonly target: string;
+  readonly turnId: string | null;
+  readonly status: "focused" | "hidden" | "materialize" | "ambiguous" | "missing" | "cross-project" | "external";
+  readonly nodeId: string | null;
+  readonly assetId: string | null;
+  readonly projectId: string | null;
+  readonly kind: string | null;
+  readonly action: "reveal" | "materialize" | null;
+  readonly candidates: ReadonlyArray<ChatCanvasLinkCandidate> | null;
+}
+
+export interface ChatCanvasLinkCandidate extends Contract {
+  readonly nodeId: string | null;
+  readonly assetId: string | null;
+  readonly kind: string | null;
+  readonly title: string | null;
+  readonly hidden: boolean | null;
+}
+
 export interface CommandBase extends Contract {
   readonly commandId: string;
   readonly projectId: string;
@@ -2687,7 +3015,7 @@ export interface Contract {
 }
 
 export interface ContractIssue extends Contract {
-  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "canvas_position_space_required" | "revision_conflict" | "version_required" | "role_restricted" | "canvas_run_layout_group" | "canvas_run_layout_conflict" | "canvas_run_layout_extent" | "canvas_run_layout_shared_object" | "missing_object" | "reference_invalid" | "result_not_adoptable" | "image_quality_unsupported" | "h3_timeline_guides_source_limit" | "keyframe_unsupported" | "keyframe_mode" | "keyframe_kind" | "keyframe_count" | "keyframe_needs_reference" | "keyframe_time" | "keyframe_image" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "runninghub_model" | "runninghub_prompt" | "runninghub_aspect" | "runninghub_output" | "runninghub_frames" | "runninghub_cancel" | "runninghub_draft" | "runninghub_expired" | "runninghub_account" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "higgsfield_model" | "higgsfield_key" | "higgsfield_output" | "higgsfield_parameters" | "higgsfield_mode" | "higgsfield_image" | "higgsfield_format" | "higgsfield_media_size" | "higgsfield_duration" | "higgsfield_reference_count" | "higgsfield_reference_changed" | "higgsfield_frames" | "higgsfield_references" | "higgsfield_prompt" | "opendev_magi_model" | "opendev_magi_key" | "opendev_magi_prompt" | "opendev_magi_url" | "opendev_magi_reference_count" | "opendev_magi_local_reference" | "opendev_magi_reference_model" | "capability_unavailable" | "capability_paused" | "capability_connection_changed" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "audio_music_unsupported" | "audio_mode_required" | "audio_task_unsupported" | "seed_audio_base_url" | "audio_reference_image" | "audio_reference_audio" | "audio_reference_count" | "audio_reference_mix" | "audio_reference_video" | "audio_dubbing_video" | "audio_dubbing_source" | "audio_separation_video" | "audio_subtitle_scope" | "audio_subtitle_asset" | "audio_subtitle_transport" | "audio_subtitle_encoding" | "audio_subtitle_format" | "audio_subtitle_order" | "audio_subtitle_range" | "audio_subtitle_source" | "audio_video_source" | "audio_voice_scope" | "audio_output_video_scope" | "seed_audio_storage" | "seed_audio_storage_rejected" | "seed_audio_storage_timeout" | "seed_audio_storage_unreachable" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota" | "model_storage_invalid" | "model_storage_incomplete";
+  readonly code: "timeline_package_invalid" | "timeline_package_too_large" | "timeline_revision_missing" | "timeline_import_missing" | "timeline_import_conflict" | "timeline_registration_rejected" | "timeline_font_too_large" | "timeline_font_unavailable" | "timeline_font_unsupported" | "timeline_font_invalid" | "timeline_font_fingerprint" | "timeline_font_coverage" | "timeline_font_total_bytes" | "timeline_font_unverified" | "timeline_font_mime" | "timeline_bundled_font_fingerprint" | "timeline_bundled_font_unavailable" | "invalid_input" | "canvas_position_space_required" | "revision_conflict" | "version_required" | "role_restricted" | "canvas_run_layout_group" | "canvas_run_layout_conflict" | "canvas_run_layout_extent" | "canvas_run_layout_shared_object" | "missing_object" | "reference_invalid" | "result_not_adoptable" | "image_quality_unsupported" | "h3_timeline_guides_source_limit" | "keyframe_unsupported" | "keyframe_mode" | "keyframe_kind" | "keyframe_count" | "keyframe_needs_reference" | "keyframe_time" | "keyframe_image" | "bigmodel_video_model" | "bigmodel_video_output" | "bigmodel_video_image" | "bigmodel_video_frames" | "bigmodel_video_prompt" | "bigmodel_video_cancel" | "openrouter_model" | "openrouter_output" | "openrouter_parameters" | "openrouter_image" | "openrouter_frames" | "openrouter_media" | "openrouter_prompt" | "openrouter_video_cancel" | "runninghub_model" | "runninghub_prompt" | "runninghub_aspect" | "runninghub_output" | "runninghub_frames" | "draft_expired" | "draft_final_exists" | "higgsfield_draft_account" | "runninghub_cancel" | "runninghub_draft" | "runninghub_expired" | "runninghub_account" | "kling_preview_mode" | "kling_preview_prompt" | "kling_draft_account" | "kling_model" | "kling_mode" | "kling_image" | "kling_frames" | "kling_prompt" | "kling_aspect" | "kling_output" | "kling_cancel" | "higgsfield_kling_output" | "higgsfield_kling_mode" | "higgsfield_kling_parameters" | "higgsfield_kling_prompt" | "higgsfield_model" | "higgsfield_key" | "higgsfield_output" | "higgsfield_parameters" | "higgsfield_mode" | "higgsfield_image" | "higgsfield_format" | "higgsfield_media_size" | "higgsfield_duration" | "higgsfield_reference_count" | "higgsfield_reference_changed" | "higgsfield_frames" | "higgsfield_references" | "higgsfield_prompt" | "opendev_magi_model" | "opendev_magi_key" | "opendev_magi_prompt" | "opendev_magi_url" | "opendev_magi_reference_count" | "opendev_magi_local_reference" | "opendev_magi_reference_model" | "capability_unavailable" | "capability_paused" | "capability_connection_changed" | "capability_unsupported" | "preview_expired" | "storage_unavailable" | "submission_unknown" | "provider_error" | "audio_music_unsupported" | "audio_mode_required" | "audio_task_unsupported" | "seed_audio_base_url" | "audio_reference_image" | "audio_reference_audio" | "audio_reference_count" | "audio_reference_mix" | "audio_reference_video" | "audio_dubbing_video" | "audio_dubbing_source" | "audio_separation_video" | "audio_subtitle_scope" | "audio_subtitle_asset" | "audio_subtitle_transport" | "audio_subtitle_encoding" | "audio_subtitle_format" | "audio_subtitle_order" | "audio_subtitle_range" | "audio_subtitle_source" | "audio_video_source" | "audio_voice_scope" | "audio_output_video_scope" | "seed_audio_storage" | "seed_audio_storage_rejected" | "seed_audio_storage_timeout" | "seed_audio_storage_unreachable" | "moss_speech_text" | "moss_speech_voice" | "moss_speech_reference" | "moss_prompt_limit" | "moss_image_size" | "moss_image_reference" | "moss_layout_reference" | "bigmodel_image_size" | "bigmodel_image_reference" | "bigmodel_image_prompt" | "minimax_image_reference" | "minimax_image_count" | "minimax_image_bytes" | "minimax_speech_text" | "minimax_speech_voice" | "minimax_speech_reference" | "minimax_speech_model" | "zhipu_speech_text" | "zhipu_speech_voice" | "zhipu_speech_reference" | "voice_library_unsupported" | "voice_connection_changed" | "voice_reference_required" | "voice_transcript_required" | "voice_transcript_too_long" | "voice_description_too_long" | "voice_not_found" | "voice_delete_unsupported" | "voice_consent_required" | "voice_name_invalid" | "voice_audio_invalid" | "voice_format" | "voice_size" | "voice_duration" | "voice_provider_protocol" | "voice_provider_error" | "voice_provider_timeout" | "voice_model_unsupported" | "voice_name_taken" | "voice_provider_quota" | "model_storage_invalid" | "model_storage_incomplete";
   readonly message: string;
   readonly objectId: string | null;
   readonly field: string | null;
@@ -2696,10 +3024,10 @@ export interface ContractIssue extends Contract {
 
 export interface CreationContracts extends Contract {
   readonly project: ProjectSnapshot;
-  readonly canvasItem: TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem;
+  readonly canvasItem: TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | CharacterWorkshopCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem;
   readonly generationSpec: TextGenerationSpec | ImageGenerationSpec | VideoGenerationSpec | AudioGenerationSpec;
   readonly reference: PinnedReference | FollowingReference;
-  readonly editorDocument: TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument;
+  readonly editorDocument: CharacterWorkshopDocument | TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument;
   readonly command: ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | GroupSavePlanCommand | GroupPublishRunCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasLayoutRunsCommand | CanvasLayoutPipelinesCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | VideoTrimCommand | CanvasPublishMediaCommand | TimelineCreateCommand | TimelinePublishRenderCommand | GroupConfigureAssemblyCommand | GroupAssembleCommand | PipelineStartCommand | PipelinePauseCommand | PipelineResumeCommand | PipelineCancelCommand | PipelineRetryCommand | PipelineAdoptCommand | NodeVersionApplyCommand | NodeVersionExportCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
   readonly receipt: CommandReceipt;
   readonly query: ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery | CanvasStatusQuery | JobStatusQuery | AssetPreviewQuery | ReceiptQuery | PipelinePlanQuery | PipelineExecutionQuery | PipelineExecutionsQuery | GenerationPrecheckQuery;
@@ -2774,7 +3102,7 @@ export interface EditorInputConnection extends Contract {
 export interface EditorRef extends Contract {
   readonly objectType: "editor_document";
   readonly id: string;
-  readonly kind: "timeline" | "subject" | "stack" | "tool" | "director" | "layers" | "image_crop" | "media_edit" | "motion";
+  readonly kind: "timeline" | "subject" | "stack" | "tool" | "director" | "layers" | "image_crop" | "media_edit" | "motion" | "character_workshop";
 }
 
 export interface EditorSaveCommand extends CommandBase {
@@ -2788,7 +3116,7 @@ export interface EditorSaveCommandOperation {
 }
 
 export interface EditorWrite extends Contract {
-  readonly document: TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument;
+  readonly document: CharacterWorkshopDocument | TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument;
 }
 
 export interface EmptyBinding extends Contract {
@@ -2839,6 +3167,7 @@ export interface GenerationFailure {
   readonly providerCode?: string | null;
   readonly requestId?: string | null;
   readonly httpStatus?: number | null;
+  readonly videoSaveLimit?: VideoSaveLimit | null;
   readonly providerStatus?: "failed" | "cancelled" | "expired" | null;
 }
 
@@ -2865,9 +3194,11 @@ export interface GenerationSubmit extends Contract {
   readonly expectedSpecRevision: number;
   readonly originItemId: string | null;
   readonly sourceDraftJobId?: string | null;
+  readonly confirmedUnknownJobId?: string | null;
   readonly previousJobId: string | null;
   readonly adoptionPolicy: "if_current" | "candidate_only";
   readonly batchId: string | null;
+  readonly batchCount?: number | null;
   readonly showAdditionalResult: boolean;
 }
 
@@ -3069,6 +3400,8 @@ export interface InputRules extends Contract {
   readonly referenceImageResolutions: ReadonlyArray<string> | null;
   readonly referenceImageEdges?: ReferenceImageEdges | null;
   readonly videoCapabilities: VideoCapabilities | null;
+  readonly aspectRatiosByResolution?: Readonly<Record<string, ReadonlyArray<string>>> | null;
+  readonly frameAspectRatiosByResolution?: Readonly<Record<string, ReadonlyArray<string>>> | null;
   readonly aspectRatios?: ReadonlyArray<string> | null;
   readonly frameRoles?: ReadonlyArray<"first_frame" | "last_frame"> | null;
   readonly audioReferenceStandalone?: boolean | null;
@@ -3095,6 +3428,7 @@ export interface Job extends ProjectEntity {
   readonly status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
   readonly phase: "queued" | "prepare" | "submit" | "poll" | "download" | "check" | "save" | "adopt" | "complete";
   readonly externalTaskId: string | null;
+  readonly klingDraftOutput?: KlingDraftOutput | null;
   readonly runningHubSucceededAt?: string | null;
   readonly providerRequestId?: string | null;
   readonly asset: AssetRef | null;
@@ -3148,6 +3482,11 @@ export interface JobStatusQuery extends QueryBase {
 }
 
 export type JsonValue = unknown;
+
+export interface KlingDraftOutput extends Contract {
+  readonly id: string;
+  readonly expiresAt: number;
+}
 
 export interface LayerContentBase extends Contract {
   readonly width: number;
@@ -3248,7 +3587,7 @@ export interface ModelConnection extends Contract {
   readonly url: string;
   readonly modelId: string;
   readonly connectionType: "api" | "self_hosted";
-  readonly protocol: "openai" | "volcengine" | "higgsfield_open" | "opendev_magi" | "bigmodel_video" | "happywan_video" | "kling_video" | "runninghub" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score" | "vllm_omni_bodies" | "vllm_omni_asr" | "comfyui";
+  readonly protocol: "openai" | "volcengine" | "openrouter" | "higgsfield_open" | "opendev_magi" | "bigmodel_video" | "happywan_video" | "kling_video" | "runninghub" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score" | "vllm_omni_bodies" | "vllm_omni_asr" | "comfyui";
   readonly authMode: "none" | "bearer";
   readonly proxyMode: "system" | "direct";
   readonly inputModalities: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
@@ -3263,7 +3602,7 @@ export interface ModelSnapshot extends Contract {
   readonly kind: "agent" | "image" | "video" | "audio" | "vision";
   readonly modelId: string;
   readonly url: string;
-  readonly protocol: "openai" | "volcengine" | "higgsfield_open" | "opendev_magi" | "bigmodel_video" | "happywan_video" | "kling_video" | "runninghub" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score" | "vllm_omni_bodies" | "vllm_omni_asr" | "comfyui";
+  readonly protocol: "openai" | "volcengine" | "openrouter" | "higgsfield_open" | "opendev_magi" | "bigmodel_video" | "happywan_video" | "kling_video" | "runninghub" | "minimax_video_v2" | "vllm_omni" | "vllm_omni_segmentation" | "vllm_omni_music" | "vllm_omni_depth" | "vllm_omni_score" | "vllm_omni_bodies" | "vllm_omni_asr" | "comfyui";
   readonly connectionType: "api" | "self_hosted";
   readonly proxyMode?: "system" | "direct";
   readonly inputModalities?: ReadonlyArray<"text" | "image" | "video" | "audio"> | null;
@@ -3625,8 +3964,8 @@ export interface ProjectSnapshot extends Contract {
   readonly assets: ReadonlyArray<Asset>;
   readonly generationSpecs: ReadonlyArray<TextGenerationSpec | ImageGenerationSpec | VideoGenerationSpec | AudioGenerationSpec>;
   readonly references: ReadonlyArray<PinnedReference | FollowingReference>;
-  readonly canvasItems: ReadonlyArray<TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem>;
-  readonly editorDocuments: ReadonlyArray<TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument>;
+  readonly canvasItems: ReadonlyArray<TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | CharacterWorkshopCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem>;
+  readonly editorDocuments: ReadonlyArray<CharacterWorkshopDocument | TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument>;
   readonly jobs: ReadonlyArray<Job>;
   readonly results: ReadonlyArray<ResultVersion>;
   readonly eventCursor: number;
@@ -3768,6 +4107,14 @@ export interface ResultVersion extends ProjectEntity {
   readonly role: "primary" | "dubbed_video" | "audio_track" | "subtitle" | "last_frame";
   readonly variant?: string | null;
   readonly track?: string | null;
+}
+
+export interface SeedanceOptions extends Contract {
+  readonly arkMedia: ReadonlyArray<ArkMedia>;
+  readonly priority: number;
+  readonly taskType: "auto" | "reference" | "edit" | "extend";
+  readonly webSearch: boolean;
+  readonly expiresAfter: number;
 }
 
 export interface SegmentRunAnchor {
@@ -4220,6 +4567,7 @@ export interface VideoGenerationSpec extends GenerationSpecBase {
   readonly promptContent: ReadonlyArray<VideoPromptText | PromptReference> | null;
   readonly kind: "video";
   readonly parameters: VideoParameters;
+  readonly arkReferenceAssetIds?: Readonly<Record<string, string>>;
 }
 
 export interface VideoOutput {
@@ -4230,12 +4578,14 @@ export interface VideoOutput {
 }
 
 export interface VideoParameters extends Contract {
+  readonly seedance?: SeedanceOptions | null;
   readonly h3Segment?: H3Segment | null;
   readonly seed?: number | null;
   readonly generateAudio: boolean;
   readonly videoMode: "first_frame" | "reference" | "continuation" | "control" | "edit" | "extend";
   readonly autoDuration?: boolean;
   readonly outputFormat?: "mp4" | "mov" | null;
+  readonly dynamicRange?: "sdr" | "hdr" | null;
   readonly returnLastFrame?: boolean;
   readonly durationSeconds: number | null;
   readonly aspectRatio: string | null;
@@ -4250,6 +4600,12 @@ export interface VideoPromptText extends PromptText {
 export interface VideoReferenceUrl extends Contract {
   readonly kind: "image" | "video" | "audio";
   readonly url: string;
+}
+
+export interface VideoSaveLimit {
+  readonly limitBytes: number;
+  readonly bytes: number;
+  readonly sizeKind: "total" | "received";
 }
 
 export interface VideoTrim extends Contract {
@@ -4283,6 +4639,7 @@ export interface VoiceLibraryCapabilities extends Contract {
   readonly provider: "vllm_omni" | "moss" | "minimax" | "zhipu" | "seed";
   readonly connectionId: string;
   readonly autoRecordingId?: boolean;
+  readonly legacyConnectionId?: string | null;
   readonly requiresTranscript: boolean;
   readonly acceptsTranscript: boolean;
   readonly requiresReferenceAudio: boolean;
@@ -4313,13 +4670,134 @@ export interface WorkflowClip extends Contract {
   readonly frameLimit: number | null;
 }
 
-export type CanvasItem = TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem;
+export interface WorkshopArkReferences extends Contract {
+  readonly video: string | null;
+  readonly images: Readonly<Record<string, string>>;
+}
+
+export interface WorkshopCharacter extends Contract {
+  readonly id: string;
+  readonly name: string;
+  readonly images: ReadonlyArray<AssetRef>;
+  readonly mainImageId: string;
+}
+
+export interface WorkshopRequest extends Contract {
+  readonly operationId: string;
+  readonly assistantModel?: AssistantModel | null;
+  readonly revision: number;
+  readonly action: "save" | "settings" | "detect" | "anchor" | "anchorBox" | "nameAnchor" | "deleteAnchor" | "split" | "merge" | "keep" | "deleteResult" | "deleteRun" | "exportTimeline" | "prompt" | "generate" | "generateBatch" | "frame" | "publishPreview" | "resume" | "cancel" | "selectCandidate" | "adopt" | "download";
+  readonly runIds: ReadonlyArray<string>;
+  readonly data: CharacterWorkshopData | null;
+  readonly segment?: WorkshopSegment | null;
+  readonly settings: WorkshopSettingsPatch | null;
+  readonly segmentId: string | null;
+  readonly characterId: string | null;
+  readonly bindingId: string | null;
+  readonly anchorId: string | null;
+  readonly sourceName: string | null;
+  readonly sourceLabel: string | null;
+  readonly runId: string | null;
+  readonly time: number | null;
+  readonly box: CharacterBox | null;
+  readonly threshold: number;
+  readonly segmentIds: ReadonlyArray<string>;
+  readonly replaceConfirmed: boolean;
+  readonly discardRunIds?: ReadonlyArray<string>;
+  readonly language: "en" | "zh" | null;
+  readonly useKeyframePreviews: boolean | null;
+  readonly keyframeReuseRunIds?: ReadonlyArray<string> | null;
+  readonly skipFailedKeyframes: boolean;
+}
+
+export interface WorkshopResultClip extends Contract {
+  readonly start: number;
+  readonly end: number;
+  readonly runId: string | null;
+}
+
+export interface WorkshopRun extends Contract {
+  readonly id: string;
+  readonly segmentId: string;
+  readonly kind: "video" | "frame" | "prompt";
+  readonly status: "queued" | "analyzing" | "needs_anchor" | "binding_warning" | "generating" | "restoring" | "succeeded" | "failed" | "interrupted" | "cancelled";
+  readonly continueBindingConflict?: boolean;
+  readonly source: AssetRef;
+  readonly segment: WorkshopSegment;
+  readonly characters: ReadonlyArray<WorkshopCharacter>;
+  readonly modelConfigId: string;
+  readonly analysisModelId?: string | null;
+  readonly analysisHarness?: AssistantModel | null;
+  readonly resolution: string;
+  readonly generationSeconds: number;
+  readonly previewTime: number | null;
+  readonly previewAnchorId?: string | null;
+  readonly jobId: string | null;
+  readonly specId: string | null;
+  readonly prepared: AssetRef | null;
+  readonly raw: AssetRef | null;
+  readonly result: AssetRef | null;
+  readonly rules: string;
+  readonly replacementScope?: "whole" | "head" | "face";
+  readonly modelFingerprint: string;
+  readonly analysisFingerprint: string;
+  readonly requestFingerprint: string;
+  readonly analysisVersion?: string;
+  readonly analysisCacheRunId?: string | null;
+  readonly frameReferenceRunId?: string | null;
+  readonly frameReferenceRunIds?: ReadonlyArray<string>;
+  readonly keyframeReuseRunIds?: ReadonlyArray<string> | null;
+  readonly continuityRunId?: string | null;
+  readonly continuityFrame?: AssetRef | null;
+  readonly useKeyframePreviews?: boolean;
+  readonly keyframeImageModelId?: string | null;
+  readonly keyframeImageFingerprint?: string;
+  readonly keyframeAnalyzer?: AssistantModel | null;
+  readonly keyframeParentId?: string | null;
+  readonly keyframeOnly?: boolean;
+  readonly skipFailedKeyframes?: boolean;
+  readonly candidateNumber?: number | null;
+  readonly combinedPreview?: boolean;
+  readonly candidateHidden?: boolean;
+  readonly analysisFrames: ReadonlyArray<AssetRef>;
+  readonly analysis: string;
+  readonly prompt: string;
+  readonly promptLanguage?: "en" | "zh";
+  readonly error: string | null;
+}
+
+export interface WorkshopSegment extends Contract {
+  readonly id: string;
+  readonly start: number;
+  readonly end: number;
+  readonly internalCuts: ReadonlyArray<number>;
+  readonly continuesShot?: boolean | null;
+  readonly intent: "replace" | "keep";
+  readonly bindings: ReadonlyArray<CharacterBinding>;
+  readonly rules?: string;
+  readonly arkReferences?: WorkshopArkReferences | null;
+  readonly adoptedRunId: string | null;
+  readonly selectedRunId?: string | null;
+  readonly promptOverride?: string;
+  readonly promptLocked?: boolean;
+  readonly resultClips?: ReadonlyArray<WorkshopResultClip> | null;
+}
+
+export interface WorkshopSettingsPatch extends Contract {
+  readonly analysisModelId: string | null;
+  readonly followHarnessModel: boolean;
+  readonly videoModelId: string | null;
+  readonly imageModelId: string | null;
+  readonly resolution: string;
+}
+
+export type CanvasItem = TextCanvasItem | ImageCanvasItem | VideoCanvasItem | AudioCanvasItem | FileCanvasItem | CharacterWorkshopCanvasItem | SubjectCanvasItem | TimelineCanvasItem | StackCanvasItem | ToolCanvasItem | DirectorCanvasItem | MotionCanvasItem | GroupCanvasItem;
 
 export type GenerationSpec = TextGenerationSpec | ImageGenerationSpec | VideoGenerationSpec | AudioGenerationSpec;
 
 export type Reference = PinnedReference | FollowingReference;
 
-export type EditorDocument = TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument;
+export type EditorDocument = CharacterWorkshopDocument | TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument | ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument;
 
 export type Command = ProjectCreateCommand | ProjectRenameCommand | ProjectTrashCommand | ProjectRestoreCommand | AssetImportCommand | ArtifactPublishCommand | AssetWriteTextCommand | AssetMetadataCommand | AssetDeleteCommand | CanvasCreateGenerationCommand | GroupSavePlanCommand | GroupPublishRunCommand | CanvasShowCommand | CanvasMoveCommand | CanvasUpdateCommand | CanvasLayoutRunsCommand | CanvasLayoutPipelinesCommand | CanvasHideCommand | CanvasMaterializeCommand | CanvasApplyEditCommand | VideoTrimCommand | CanvasPublishMediaCommand | TimelineCreateCommand | TimelinePublishRenderCommand | GroupConfigureAssemblyCommand | GroupAssembleCommand | PipelineStartCommand | PipelinePauseCommand | PipelineResumeCommand | PipelineCancelCommand | PipelineRetryCommand | PipelineAdoptCommand | NodeVersionApplyCommand | NodeVersionExportCommand | CanvasConfigureCommand | CanvasEditorAttachCommand | CanvasEditorDetachCommand | SpecCreateCommand | SpecUpdateCommand | SpecRestoreCommand | SpecPromptCommand | ReferenceAddCommand | ReferenceUpdateCommand | ReferenceRestoreCommand | ReferenceRemoveCommand | GenerationSubmitCommand | JobCancelCommand | JobRecoverCommand | JobCheckpointCommand | ResultSelectCommand | EditorCreateCommand | EditorSaveCommand | HistoryUndoCommand | HistoryRedoCommand | BatchCommand;
 
