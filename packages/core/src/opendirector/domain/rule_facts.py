@@ -79,7 +79,6 @@ BAILIAN_WORKSPACE_URL_PATTERN = (
 
 
 def bailian_url_parts(url):
-    """Return the normalized Model Studio endpoint or None when untrusted."""
     if not isinstance(url, str):
         return None
     text = url.strip()
