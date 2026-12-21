@@ -18,6 +18,7 @@ from opendirector.application.creation.creation_generation import CreationGenera
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.generation import PromptText
 from opendirector.domain.media.image_presets import FOUR_VIEW_FACE_EMPHASIS, FOUR_VIEW_FACE_TEXT, FOUR_VIEW_TEXT, PRESETS
+from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
@@ -835,7 +836,8 @@ async def test_assistant_cannot_submit_a_node_outside_its_harness_catalog(projec
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('change', ['none', 'account', 'switch_back', 'model', 'inputs', 'disabled', 'reverifying', 'reenabled', 'login_expired'])
+@pytest.mark.parametrize('change', ['none', 'account', 'switch_back', 'model', 'inputs', 'disabled', 'reverifying', 'reenabled',
+                                    'login_expired', 'catalog_timeout', 'catalog_unavailable'])
 async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(project, monkeypatch, change):
     from opendirector.agent import harness_generation
     from opendirector.application.creation import generation_runtime
@@ -844,11 +846,13 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
     configs, submit = verified_harness_request(project)
     observed = {'harnessModelId': 'same-cli-model', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
     sent = []
+    probe_timeouts = 0
     slot = generation_runtime.provider_slot
     original_environment = harness_generation.generation_environment
 
     @asynccontextmanager
     async def acquire(*args, **kwargs):
+        nonlocal probe_timeouts
         async with slot(*args, **kwargs):
             assert store.snapshot(pid).jobs[0].phase == 'queued'
             if change == 'account':
@@ -884,9 +888,15 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
                 assert not reopened.harness_sources()
                 _, revision = reopened.harness_for_verification('codex', 'agent', fingerprint=HARNESS_PROOF)
                 reopened.mark_harness_verified('codex', 'agent', revision, HARNESS_PROOF)
+            elif change in {'catalog_timeout', 'catalog_unavailable'}:
+                probe_timeouts = 1 if change == 'catalog_timeout' else 2
             yield
 
     async def environment(runtime):
+        nonlocal probe_timeouts
+        if probe_timeouts:
+            probe_timeouts -= 1
+            raise ProjectError('读取 CLI 模型列表失败，请重试或检查 CLI 配置。', 503) from TimeoutError()
         return observed.copy()
 
     async def generate(source, prompt, **kwargs):
@@ -902,13 +912,14 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
         receipt = await runner.execute(submit, session=session)
         assert receipt.status == 'accepted', receipt
         job = await runner.wait_for_job(pid, receipt.jobIds[0])
-        if change in {'none', 'model', 'inputs'}:
+        if change in {'none', 'model', 'inputs', 'catalog_timeout'}:
             assert sent == [observed['harnessModelId']] and job.status == 'succeeded' and job.adopted
             assert job.inputSnapshot.model.harnessModelId == 'same-cli-model'
             assert job.harnessExecutionModelId is None
         else:
             assert not sent and job.status == 'failed' and job.asset is None
-            assert job.errorDetails.providerCode == 'harness_settings_changed'
+            expected_error = 'harness_request_failed' if change == 'catalog_unavailable' else 'harness_settings_changed'
+            assert job.errorDetails.providerCode == expected_error
     finally:
         await runner.close()
 

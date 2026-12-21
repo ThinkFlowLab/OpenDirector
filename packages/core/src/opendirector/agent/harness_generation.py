@@ -64,11 +64,15 @@ async def generation_environment(runtime: str, *, model_id=None) -> dict:
 
 
 async def checked_generation_environment(configs, runtime: str, *, observe=False, verifying=None, model_id=None) -> dict:
+    selection = {'model_id': model_id} if model_id is not None else {}
     try:
         async with guard_harness_login(configs, runtime, verifying=verifying):
-            if model_id is not None:
-                return await generation_environment(runtime, model_id=model_id)
-            return await generation_environment(runtime)
+            try:
+                return await generation_environment(runtime, **selection)
+            except ProjectError as error:
+                if runtime != 'codex' or not isinstance(error.__cause__, TimeoutError):
+                    raise
+            return await generation_environment(runtime, **selection)
     except ProjectError:
         if observe:
             return {}

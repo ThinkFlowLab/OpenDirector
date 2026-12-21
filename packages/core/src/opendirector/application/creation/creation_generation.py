@@ -211,6 +211,10 @@ class CreationGeneration(GenerationRuntime):
                 raise ProjectError(_HARNESS_REVERIFY, 409)
         except ProjectError as error:
             await retry_storage_lock(self._check_job_before_dispatch, task)
+            if isinstance(error.__cause__, TimeoutError):
+                raise GenerationError(GenerationFailure(category='provider', stage='submit',
+                    providerCode='harness_request_failed', providerStatus='failed',
+                    message='读取 Harness 模型列表超时，尚未发送生成请求。', suggestion='请稍后手动重试。')) from error
             if error.code == 'harness_model_unavailable':
                 raise GenerationError(GenerationFailure(category='provider', stage='submit',
                     providerCode=error.code, providerStatus='failed', message=str(error),
