@@ -7,6 +7,7 @@ from hashlib import sha256
 from json.encoder import encode_basestring
 import json
 import logging
+import math
 import os
 from operator import itemgetter
 from pathlib import Path
@@ -19,7 +20,9 @@ from filelock import Timeout as FileLockTimeout
 
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.memory import (
+    MEDIA_CARD_ROLES,
     MEMORY_SECTION_NAMES,
+    RENDERER_VERSION,
     MemoryConversationState,
     MemoryCounts,
     MemoryEvidence,
@@ -44,7 +47,6 @@ ENVELOPE_HARD_BYTES = 4096
 EXTRACTION_TIMEOUT_SECONDS = 8
 RECORD_COMPACT_BYTES = 4 * 1024 * 1024
 RECORD_VERSION_RATIO = 8
-RENDERER_VERSION = 'opendirector:memory-render:v1'
 REMEMBER_PATTERN = re.compile(r'^(?:记住|remember(?![A-Za-z]))[:：]?\s*', re.IGNORECASE)
 KIND_PRIORITY = {
     'constraint': 0,
@@ -70,6 +72,7 @@ class MemoryIndex:
     seq: int
     version: str | None = field(default=None, compare=False, repr=False)
     _sections: tuple | None = field(default=None, compare=False, repr=False)
+    _media: dict | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -670,26 +673,347 @@ def config_mismatch(record: MemoryRecord, current_fingerprint: str | None) -> bo
     return record.evidence[-1].configFingerprint != current_fingerprint
 
 
-def _reference_line(reference) -> str:
+CARD_MAX_BYTES = 400
+MEDIA_SNAPSHOT_MAX_ENTRIES = 256
+ROLE_PRIORITY = {'first_frame': 0, 'adopted': 1, 'rejected': 2, 'output': 3, 'reference': 4}
+STATUS_PRIORITY = {'current': 0, 'stale': 1, 'missing': 2, 'tombstone': 3}
+
+
+def _media_key(asset_id, fingerprint) -> str:
+    return f'{asset_id}|{fingerprint or ""}'
+
+
+def _normalize_role(raw) -> str | None:
+    text = str(raw or '').strip().lower().replace('-', '_')
+    if not text:
+        return None
+    if text in MEDIA_CARD_ROLES:
+        return text
+    if text in {'input', 'uploaded', 'attachment', 'attached', 'reference_image', 'source'}:
+        return 'reference'
+    if text in {'first_frame', 'firstframe', 'start_frame'} or text.startswith('first_frame:'):
+        return 'first_frame'
+    if text in {'last_frame', 'lastframe', 'end_frame'} or text.startswith('last_frame:'):
+        return 'reference'
+    return None
+
+
+def _explicit_role(value: Mapping) -> str | None:
+    for key in ('role', 'assetRole', 'sourceRole'):
+        role = _normalize_role(value.get(key))
+        if role:
+            return role
+    pinned = value.get('pinned')
+    if isinstance(pinned, Mapping):
+        return _normalize_role(pinned.get('subjectRole'))
+    return None
+
+
+def _reference_parts(reference) -> dict | None:
     if hasattr(reference, 'model_dump'):
         value = reference.model_dump(mode='json')
     elif isinstance(reference, Mapping):
         value = dict(reference)
     else:
-        value = {'value': str(reference)}
-    if isinstance(value, Mapping) and isinstance(value.get('asset'), Mapping):
-        asset = dict(value['asset'])
-        merged = {**asset, **{key: item for key, item in value.items() if key != 'asset' and item is not None}}
-        value = merged
-    payload = {}
-    for key in sorted(value):
-        item = value[key]
-        if item is None:
+        return None
+    if not isinstance(value, Mapping):
+        return None
+    asset = value.get('asset')
+    if isinstance(asset, Mapping):
+        fields = dict(asset)
+        name = value.get('name', fields.get('name'))
+    else:
+        fields = value
+        name = value.get('name')
+    asset_id = fields.get('assetId', fields.get('id'))
+    if asset_id is None:
+        return None
+    return {
+        'assetId': str(asset_id),
+        'revision': fields.get('revision'),
+        'fingerprint': str(fields['fingerprint']) if fields.get('fingerprint') is not None else '',
+        'kind': fields.get('kind'),
+        'name': _clean_line(str(name or '')),
+        'role': _explicit_role(value),
+    }
+
+
+def _asset_field(asset, key, default=None):
+    if asset is None:
+        return default
+    if isinstance(asset, Mapping):
+        return asset.get(key, default)
+    return getattr(asset, key, default)
+
+
+def _asset_index(assets) -> dict[str, object]:
+    if assets is None:
+        return {}
+    if isinstance(assets, Mapping):
+        return {str(key): value for key, value in assets.items()}
+    rows = getattr(assets, 'assets', None)
+    if rows is None:
+        if isinstance(assets, Iterable) and not isinstance(assets, (str, bytes)):
+            rows = assets
+        else:
+            rows = ()
+    index: dict[str, object] = {}
+    for row in rows or ():
+        asset_id = _asset_field(row, 'id')
+        if asset_id is not None:
+            index[str(asset_id)] = row
+    return index
+
+
+def _format_number(value) -> str:
+    if value is None or isinstance(value, bool):
+        return ''
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return _clean_line(str(value))
+    if not math.isfinite(number):
+        return ''
+    text = format(number, '.3f').rstrip('0').rstrip('.')
+    return text if text not in {'', '-0'} else '0'
+
+
+def _media_facts(asset) -> str:
+    metadata = _asset_field(asset, 'metadata')
+    if metadata is None:
+        return ''
+
+    def item(key):
+        return _asset_field(metadata, key)
+
+    parts: list[str] = []
+    mime = item('mimeType')
+    if mime:
+        parts.append(_clean_line(str(mime)))
+    width, height = item('width'), item('height')
+    if width and height:
+        parts.append(f'{width}x{height}')
+    size = item('size')
+    if isinstance(size, int) and not isinstance(size, bool) and size >= 0:
+        parts.append(f'{size}B')
+    duration = _format_number(item('durationSeconds'))
+    if duration:
+        parts.append(f'{duration}s')
+    frame_rate = _format_number(item('frameRate'))
+    if frame_rate:
+        parts.append(f'{frame_rate}fps')
+    has_audio = item('hasAudio')
+    if has_audio is True:
+        parts.append('audio')
+    elif has_audio is False:
+        parts.append('no-audio')
+    sample_rate = item('sampleRate')
+    if sample_rate:
+        parts.append(f'{sample_rate}Hz')
+    channels = item('channels')
+    if channels:
+        parts.append(f'{channels}ch')
+    video_codec = item('videoCodec')
+    if video_codec:
+        parts.append(_clean_line(str(video_codec)))
+    audio_codecs = item('audioCodecs')
+    if isinstance(audio_codecs, (list, tuple)) and audio_codecs:
+        codecs = [_clean_line(str(codec)) for codec in audio_codecs if codec]
+        if codecs:
+            parts.append('+'.join(codecs))
+    return ' '.join(part for part in parts if part)
+
+
+def _media_projection(index: MemoryIndex) -> dict:
+    cached = index._media
+    if cached is not None:
+        return cached
+    observations: dict[str, tuple[tuple, str]] = {}
+    tombstones: set[str] = set()
+    roles: dict[str, str] = {}
+    for record in index.records.values():
+        if record.status == 'tombstone':
+            for evidence in record.evidence:
+                ref = evidence.assetRef
+                if ref is not None:
+                    tombstones.add(str(ref.assetId))
             continue
-        if isinstance(item, UUID):
-            item = str(item)
-        payload[key] = item
-    return '- ' + json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+        if record.status != 'active':
+            continue
+        if record.kind == 'observation':
+            summary = _clean_line(record.summary or record.text)
+            if summary:
+                order = (record.updatedAt, record.seq, str(record.id))
+                for evidence in record.evidence:
+                    ref = evidence.assetRef
+                    if ref is None:
+                        continue
+                    key = _media_key(ref.assetId, ref.fingerprint)
+                    existing = observations.get(key)
+                    if existing is None or order > existing[0]:
+                        observations[key] = (order, summary)
+        for evidence in record.evidence:
+            ref = evidence.assetRef
+            role = evidence.assetRole
+            if ref is None or role not in ROLE_PRIORITY:
+                continue
+            key = _media_key(ref.assetId, ref.fingerprint)
+            existing = roles.get(key)
+            if existing is None or ROLE_PRIORITY[role] < ROLE_PRIORITY[existing]:
+                roles[key] = role
+    result = {
+        'observations': {
+            key: _truncate(_clean_line(value), 240)
+            for key, (_, value) in sorted(observations.items())
+        },
+        'roles': dict(sorted(roles.items())),
+        'tombstones': sorted(tombstones),
+    }
+    object.__setattr__(index, '_media', result)
+    return result
+
+
+def _snapshot_media(index: MemoryIndex) -> dict:
+    projection = _media_projection(index)
+    count = (
+        len(projection['observations'])
+        + len(projection['roles'])
+        + len(projection['tombstones'])
+    )
+    if count > MEDIA_SNAPSHOT_MAX_ENTRIES:
+        return {'observations': {}, 'roles': {}, 'tombstones': [], 'complete': False}
+    return {**projection, 'complete': True}
+
+
+def _encode_card(payload: dict) -> str:
+    return '- [card] ' + json.dumps(
+        payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False,
+    )
+
+
+def _bounded_card_line(payload: dict) -> str:
+    payload = {
+        key: value for key, value in payload.items()
+        if value is not None and value != ''
+    }
+
+    def size() -> int:
+        return len(_encode_card(payload).encode('utf-8'))
+
+    if size() > CARD_MAX_BYTES:
+        for field in ('observation', 'media', 'name'):
+            if size() <= CARD_MAX_BYTES:
+                break
+            if field not in payload:
+                continue
+            original = str(payload[field])
+            low, high = 0, len(original)
+            while low < high:
+                mid = (low + high + 1) // 2
+                candidate = original[:mid].rstrip()
+                if mid < len(original) and candidate:
+                    candidate += '…'
+                payload[field] = candidate
+                if size() <= CARD_MAX_BYTES:
+                    low = mid
+                else:
+                    high = mid - 1
+            if low == 0:
+                payload.pop(field, None)
+            else:
+                value = original[:low].rstrip()
+                if low < len(original) and value:
+                    value += '…'
+                payload[field] = value
+        if size() > CARD_MAX_BYTES:
+            for field in ('observation', 'media', 'name'):
+                payload.pop(field, None)
+                if size() <= CARD_MAX_BYTES:
+                    break
+    return _encode_card(payload)
+
+
+def _reference_lines(
+    references,
+    assets,
+    observations: Mapping,
+    roles: Mapping,
+    tombstones,
+) -> list[str]:
+    if not references:
+        return []
+    asset_index = _asset_index(assets)
+    tombstone_ids = {str(item) for item in tombstones or ()}
+    cards: dict[str, tuple[tuple, str]] = {}
+    fallbacks: set[str] = set()
+    for reference in references or ():
+        parts = _reference_parts(reference)
+        if parts is None:
+            if hasattr(reference, 'model_dump'):
+                value = reference.model_dump(mode='json')
+            elif isinstance(reference, Mapping):
+                value = dict(reference)
+            else:
+                value = {'value': str(reference)}
+            payload = {
+                key: str(item) if isinstance(item, UUID) else item
+                for key, item in sorted(value.items())
+                if item is not None
+            }
+            fallbacks.add('- ' + json.dumps(
+                payload, sort_keys=True, ensure_ascii=False, separators=(',', ':'),
+            ))
+            continue
+        asset_id = parts['assetId']
+        asset = asset_index.get(asset_id)
+        fingerprint = parts['fingerprint']
+        if asset is None:
+            status = 'tombstone' if asset_id in tombstone_ids else 'missing'
+        elif not fingerprint or str(_asset_field(asset, 'fingerprint', '')) == fingerprint:
+            status = 'current'
+        else:
+            status = 'stale'
+        name = parts['name'] or _clean_line(str(_asset_field(asset, 'name', '') or ''))
+        revision = parts['revision']
+        if revision is None:
+            revision = _asset_field(asset, 'revision')
+        kind = parts['kind'] or _asset_field(asset, 'kind')
+        key = _media_key(asset_id, fingerprint)
+        inferred_role = roles.get(key)
+        if inferred_role is None and asset is not None:
+            provenance = _asset_field(asset, 'provenance')
+            if _asset_field(provenance, 'source') == 'agent_written':
+                inferred_role = 'output'
+        role = parts['role'] or inferred_role or 'reference'
+        observation = ''
+        if status == 'current' and fingerprint:
+            observation = _clean_line(str(observations.get(key, '') or ''))
+        payload = {
+            'assetId': asset_id,
+            'revision': revision,
+            'fingerprint': fingerprint,
+            'kind': kind,
+            'name': name,
+            'role': role,
+            'status': status,
+            'media': _media_facts(asset) if asset is not None else '',
+            'observation': observation,
+        }
+        line = _bounded_card_line(payload)
+        priority = (
+            STATUS_PRIORITY[status],
+            ROLE_PRIORITY.get(role, 99),
+            asset_id,
+            fingerprint,
+            str(revision),
+            line,
+        )
+        existing = cards.get(asset_id)
+        if existing is None or priority < existing[0]:
+            cards[asset_id] = (priority, line)
+    ordered = [item for _, item in sorted(cards.values(), key=lambda entry: entry[0])]
+    ordered.extend(sorted(fallbacks))
+    return ordered
 
 
 def _assemble_envelope(version: str, items: list[tuple[str, str]]) -> tuple[str, tuple[str, ...]]:
@@ -804,11 +1128,22 @@ def render_envelope(
     *,
     max_bytes: int = ENVELOPE_HARD_BYTES,
     index: MemoryIndex | None = None,
+    assets=None,
 ) -> RenderedEnvelope:
     folded = index if index is not None else fold(records)
     version = memory_version(folded)
     rules, observations, decisions = _render_sections(folded)
-    reference_lines = sorted({_reference_line(reference) for reference in references or ()})
+    if references:
+        media = _media_projection(folded)
+        reference_lines = _reference_lines(
+            references,
+            assets,
+            media['observations'],
+            media['roles'],
+            media['tombstones'],
+        )
+    else:
+        reference_lines = []
     total_items = len(rules) + len(reference_lines) + len(observations) + len(decisions)
     rendered = _render_sectioned_envelope(
         version,
@@ -850,6 +1185,8 @@ def build_context_snapshot(index: MemoryIndex, *, version: str | None = None) ->
         'version': resolved_version,
         'active': active,
         'sections': {name: section_payload(name, grouped[name]) for name in MEMORY_SECTION_NAMES},
+        'renderer': RENDERER_VERSION,
+        'media': _snapshot_media(index),
     }
 
 
@@ -858,10 +1195,28 @@ def render_context_snapshot(
     references=(),
     *,
     max_bytes: int = ENVELOPE_HARD_BYTES,
+    assets=None,
 ) -> RenderedEnvelope | None:
+    if not isinstance(snapshot, Mapping) or snapshot.get('renderer') != RENDERER_VERSION:
+        return None
+    media = snapshot.get('media')
+    if (
+        not isinstance(media, Mapping)
+        or media.get('complete') is not True
+        or not isinstance(media.get('observations'), Mapping)
+        or not isinstance(media.get('roles'), Mapping)
+        or not isinstance(media.get('tombstones'), list)
+    ):
+        return None
     version = snapshot['version']
     sections = snapshot['sections']
-    reference_lines = sorted({_reference_line(reference) for reference in references or ()})
+    reference_lines = _reference_lines(
+        references,
+        assets,
+        media['observations'],
+        media['roles'],
+        media['tombstones'],
+    )
     total_items = sum(sections[name]['total'] for name in MEMORY_SECTION_NAMES) + len(reference_lines)
     return _render_sectioned_envelope(
         version,
@@ -1018,6 +1373,7 @@ def prepare_memory_context(
     mode: str,
     *,
     references=(),
+    assets=None,
     conversation_id: UUID | str | None = None,
     turn_id: UUID | str | None = None,
 ) -> MemoryContext:
@@ -1033,6 +1389,7 @@ def prepare_memory_context(
                 snapshot,
                 references,
                 max_bytes=ENVELOPE_HARD_BYTES - len(MEMORY_SEPARATOR.encode('utf-8')),
+                assets=assets,
             )
         except (KeyError, TypeError, ValueError):
             rendered = None
@@ -1050,6 +1407,7 @@ def prepare_memory_context(
         references,
         max_bytes=ENVELOPE_HARD_BYTES - len(MEMORY_SEPARATOR.encode('utf-8')),
         index=index,
+        assets=assets,
     )
     active = sum(1 for record in index.records.values() if record.status == 'active')
     return _memory_context_from_rendered(rendered, active, mode, conversation_id, turn_id)

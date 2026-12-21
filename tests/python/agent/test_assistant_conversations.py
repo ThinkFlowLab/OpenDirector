@@ -2655,6 +2655,76 @@ def check_memory_auto_injects_envelope_before_user_text_and_does_not_persist_it(
     assert auto_events and auto_events[-1]['injected'] is True
 
 
+def test_memory_media_cards_render_from_live_references_with_snapshot_parity(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_media_cards_render_from_live_references_with_snapshot_parity(
+                assistant, monkeypatch, tmp_path)
+
+
+def check_memory_media_cards_render_from_live_references_with_snapshot_parity(
+        assistant, monkeypatch, tmp_path):
+    from io import BytesIO
+    from PIL import Image
+
+    client, _, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = _memory_project(client, f'Memory Cards {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    store = _memory_store(directory)
+    _seed_preference(directory, pid)
+    base = root.removesuffix('/assistant')
+    handle = str(uuid4())
+    image = BytesIO()
+    Image.new('RGB', (13, 7), 'purple').save(image, format='PNG')
+    uploaded = client.put(base + '/uploads/' + handle, content=image.getvalue(),
+        headers={'X-Asset-Name': 'portrait.png'})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = client.post(base + '/commands', json={'type': 'asset.import',
+        'commandId': str(uuid4()), 'projectId': base.rsplit('/', 1)[-1],
+        'payload': {'uploadHandle': handle, 'name': 'portrait.png', 'expectedKind': 'image'}})
+    assert imported.status_code == 200, imported.text
+    asset_id = imported.json()['changed'][0]['id']
+    conversation_id = client.get(path).json()['conversationId']
+
+    def memory_block(prompt):
+        start = prompt.index('<memory')
+        end = prompt.index('</memory>') + len('</memory>')
+        return prompt[start:end]
+
+    first = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'conversationId': conversation_id,
+        'text': 'use this portrait', 'assets': [asset_id],
+    })
+    assert first.status_code == 200, first.text
+    assert frames(first)[-1]['error'] is None
+    first_prompt = contexts[-1][-1]['content']
+    first_block = memory_block(first_prompt)
+    assert '- [card]' in first_block
+    assert f'"assetId":"{asset_id}"' in first_block
+    assert '"media":"image/png 13x7' in first_block
+    assert '"status":"current"' in first_block
+    assert 'portrait.png' in first_block
+    assert 'assets/' not in first_block
+    assert first_prompt.index('</memory>') < first_prompt.index('use this portrait')
+    assert _memory_wait(lambda: store.context_index_path.is_file() and
+                        store.read_context_index() is not None)
+
+    second = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'conversationId': conversation_id,
+        'text': 'again', 'assets': [asset_id],
+    })
+    assert second.status_code == 200, second.text
+    assert frames(second)[-1]['error'] is None
+    second_block = memory_block(contexts[-1][-1]['content'])
+    first_cards = [line for line in first_block.splitlines() if line.startswith('- [card] ')]
+    second_cards = [line for line in second_block.splitlines() if line.startswith('- [card] ')]
+    assert first_cards and first_cards == second_cards
+    assert store.read_context_index() is not None
+
+
 def check_memory_auto_does_not_schedule_injected_event_when_context_budget_fails(
         assistant, monkeypatch, tmp_path):
     client, _, contexts = assistant

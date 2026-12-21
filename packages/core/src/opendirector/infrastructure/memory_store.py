@@ -12,7 +12,12 @@ from filelock import FileLock
 from pydantic import ValidationError
 
 from opendirector.domain.memory import (
-    MEMORY_SECTION_NAMES, MemoryJournalEntry, MemoryRecord, MemoryState,
+    MEDIA_CARD_ROLES,
+    MEMORY_SECTION_NAMES,
+    RENDERER_VERSION,
+    MemoryJournalEntry,
+    MemoryRecord,
+    MemoryState,
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_records import durable_json
@@ -24,7 +29,7 @@ JOURNAL_MAX_ENTRIES = 200
 JOURNAL_MAX_BYTES = 512 * 1024
 EVENTS_MAX_BYTES = 1024 * 1024
 EVENTS_KEEP_ENTRIES = 500
-CONTEXT_INDEX_VERSION = 1
+CONTEXT_INDEX_VERSION = 2
 CONTEXT_INDEX_MAX_BYTES = 256 * 1024
 
 
@@ -185,8 +190,12 @@ class MemoryStore:
             return None
         if (
             not isinstance(value, dict)
-            or set(value) != {'v', 'signature', 'checksum', 'seq', 'version', 'active', 'sections'}
+            or set(value) != {
+                'v', 'signature', 'checksum', 'seq', 'version', 'active',
+                'sections', 'renderer', 'media',
+            }
             or value.get('v') != CONTEXT_INDEX_VERSION
+            or value.get('renderer') != RENDERER_VERSION
         ):
             return None
         signature = value.get('signature')
@@ -245,6 +254,29 @@ class MemoryStore:
                 return None
             total_active += total
         if total_active != active:
+            return None
+        media = value.get('media')
+        if not isinstance(media, dict) or set(media) != {
+            'observations', 'roles', 'tombstones', 'complete',
+        }:
+            return None
+        if type(media.get('complete')) is not bool:
+            return None
+        observations = media.get('observations')
+        roles = media.get('roles')
+        tombstones = media.get('tombstones')
+        if (
+            not isinstance(observations, dict)
+            or any(not isinstance(key, str) or not isinstance(summary, str)
+                   for key, summary in observations.items())
+            or not isinstance(roles, dict)
+            or any(
+                not isinstance(key, str) or role not in MEDIA_CARD_ROLES
+                for key, role in roles.items()
+            )
+            or not isinstance(tombstones, list)
+            or any(not isinstance(asset_id, str) for asset_id in tombstones)
+        ):
             return None
         return value
 

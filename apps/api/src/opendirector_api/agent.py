@@ -1877,6 +1877,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         memory_store,
                         memory_mode_value,
                         references=references,
+                        assets=assets,
                         conversation_id=chain.conversation_id,
                         turn_id=turn_id,
                     )
