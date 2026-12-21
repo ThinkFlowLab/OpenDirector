@@ -62,12 +62,13 @@ if scenario.startswith('text-'):
     assert turn['params']['effort'] == 'low'
     assert 'approximately 18 tokens' in start['params']['developerInstructions']
     Path(trace).write_text(str(reference))
-    if scenario != 'text-before-reply':
+    if scenario not in ('text-before-reply', 'text-dropped-reply'):
         send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
     send(method='item/completed', params={'threadId': 'fixture-thread', 'turnId': 'fixture-turn',
         'item': {'type': 'agentMessage', 'phase': 'commentary', 'text': 'I will examine the tram.'}})
-    send(method='item/completed', params={'threadId': 'fixture-thread', 'turnId': 'other-turn',
-        'item': {'type': 'agentMessage', 'phase': 'final_answer', 'text': 'An unrelated result.'}})
+    if scenario != 'text-dropped-reply':
+        send(method='item/completed', params={'threadId': 'fixture-thread', 'turnId': 'other-turn',
+            'item': {'type': 'agentMessage', 'phase': 'final_answer', 'text': 'An unrelated result.'}})
     if scenario == 'text-disconnected':
         sys.exit()
     send(method='item/completed', params={'threadId': 'fixture-thread', 'turnId': 'fixture-turn',
@@ -77,9 +78,10 @@ if scenario.startswith('text-'):
     if scenario == 'text-before-reply':
         send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
     sys.exit()
-if scenario == 'failed-turn-no-ack':
+if scenario in ('failed-turn-no-ack', 'bad-request-no-ack'):
+    reason = 'badRequest' if scenario == 'bad-request-no-ack' else 'unauthorized'
     send(method='turn/completed', params={'threadId': 'fixture-thread', 'turn': {
-        'id': 'fixture-turn', 'status': 'failed', 'error': {'codexErrorInfo': 'unauthorized'}}})
+        'id': 'fixture-turn', 'status': 'failed', 'error': {'codexErrorInfo': reason}}})
     sys.exit()
 if scenario.endswith(('-before-ack', '-no-ack')):
     send(method='error', params={
@@ -94,9 +96,13 @@ if scenario.endswith(('-before-ack', '-no-ack')):
 if scenario.startswith('image-before-reply'):
     item = {'type': 'imageGeneration', 'status': 'completed', **json.loads(Path(result_path).read_bytes())}
     early_turn = 'other-turn' if scenario.endswith('other-turn') else 'fixture-turn'
+    if scenario == 'image-before-reply-ambiguous':
+        send(method='turn/started', params={'threadId': 'fixture-thread', 'turn': {'id': 'competing-turn'}})
     send(method='item/completed', params={'threadId': 'fixture-thread', 'turnId': early_turn, 'item': item})
-    send(method='turn/completed', params={'threadId': 'fixture-thread', 'turn': {'id': early_turn, 'status': 'completed'}})
-    send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
+    if scenario != 'image-before-reply-incomplete':
+        send(method='turn/completed', params={'threadId': 'fixture-thread', 'turn': {'id': early_turn, 'status': 'completed'}})
+    if scenario in ('image-before-reply', 'image-before-reply-other-turn'):
+        send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
     Path(trace).write_text(str(reference))
     sys.exit()
 send(id=turn['id'], result={'turn': {'id': 'fixture-turn'}})
@@ -150,7 +156,7 @@ def image_bytes(format_='PNG', size=(4, 3)):
     return output.getvalue()
 
 
-@pytest.mark.parametrize('scenario', ['text-after-reply', 'text-before-reply', 'text-disconnected'])
+@pytest.mark.parametrize('scenario', ['text-after-reply', 'text-before-reply', 'text-dropped-reply', 'text-disconnected'])
 def test_codex_text_with_reference_uses_the_session_turn(tmp_path, monkeypatch, scenario):
     script, trace = (tmp_path / name for name in ('app_server.py', 'reference.txt'))
     script.write_text(APP_SERVER, encoding='utf-8')
@@ -187,6 +193,9 @@ def test_codex_text_with_reference_uses_the_session_turn(tmp_path, monkeypatch, 
     ('base64', None),
     ('image-before-reply', None),
     ('image-before-reply-other-turn', 'harness_connection_lost'),
+    ('image-before-reply-dropped', None),
+    ('image-before-reply-incomplete', 'harness_connection_lost'),
+    ('image-before-reply-ambiguous', 'harness_connection_lost'),
     ('saved-jpeg', None),
     ('webp', None),
     ('animated', None),
@@ -200,6 +209,7 @@ def test_codex_text_with_reference_uses_the_session_turn(tmp_path, monkeypatch, 
     ('auth-before-ack', 'harness_authentication'),
     ('auth-no-ack', 'harness_authentication'),
     ('failed-turn-no-ack', 'harness_authentication'),
+    ('bad-request-no-ack', 'harness_generation_failed'),
     ('timeout-no-ack', 'harness_authentication'),
     ('retry-no-ack', 'harness_connection_lost'),
     ('blank-turn-no-ack', 'harness_connection_lost'),
@@ -284,7 +294,7 @@ def test_codex_image_app_server_exchange(tmp_path, monkeypatch, result_source, f
         assert 'private account' not in str(issue.value)
         if failure in ('harness_connection_lost', 'harness_timeout'):
             assert issue.value.details.category == 'submission_unknown' and issue.value.details.providerStatus is None
-        if result_source == 'initialize-timeout':
+        if result_source in ('initialize-timeout', 'bad-request-no-ack'):
             assert issue.value.details.category == 'provider' and issue.value.details.providerStatus == 'failed'
         if failure in ('harness_authentication', 'harness_quota'):
             assert issue.value.details.category == ('quota' if failure == 'harness_quota' else 'authentication')

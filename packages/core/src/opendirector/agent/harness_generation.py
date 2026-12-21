@@ -201,19 +201,19 @@ async def _codex_turn(parts, model, *, kind, instructions, before_dispatch, thin
                 if (method == 'turn/start' and isinstance(notice, dict)
                         and notice.get('threadId') == params['threadId']):
                     kind = event.get('method')
-                    turn = notice.get('turn') if kind == 'turn/completed' else None
+                    turn = notice.get('turn') if kind in {'turn/started', 'turn/completed'} else None
                     initial_id = turn.get('id') if isinstance(turn, dict) else notice.get('turnId')
                     if isinstance(initial_id, str) and initial_id.strip():
                         if kind == 'error' and notice.get('willRetry') is False:
                             error = notice.get('error')
-                        elif isinstance(turn, dict) and turn.get('status') == 'failed':
+                        elif kind == 'turn/completed' and isinstance(turn, dict) and turn.get('status') == 'failed':
                             error = turn.get('error')
                         else:
                             error = None
                         if code := native.codex_failure_code(error):
                             rejections[initial_id] = code
                         item = notice.get('item')
-                        if (kind in {'turn/completed', 'error'} or
+                        if (kind in {'turn/started', 'turn/completed', 'error'} or
                                 kind == 'item/completed' and isinstance(item, dict) and item.get('type') == item_type):
                             early_bytes += size
                             if early_bytes > IMAGE_LIMIT * 2:
@@ -257,8 +257,18 @@ async def _codex_turn(parts, model, *, kind, instructions, before_dispatch, thin
                 if before_dispatch is not None:
                     await before_dispatch(reported_model=reported)
                 dispatched = True
-                turn = (await request(3, 'turn/start', {'threadId': thread, 'input': inputs,
-                    **({'effort': thinking} if thinking != 'auto' else {})}))['turn']['id']
+                try:
+                    turn = (await request(3, 'turn/start', {'threadId': thread, 'input': inputs,
+                        **({'effort': thinking} if thinking != 'auto' else {})}))['turn']['id']
+                except EOFError:
+                    observed_turns = {turn_id for turn_id, _ in early_events}
+                    if len(observed_turns) != 1 or not any(
+                        notice.get('method') == 'turn/completed'
+                        and notice['params']['turn'].get('status') in ('completed', 'failed', 'interrupted')
+                        for _, notice in early_events if isinstance(notice['params'].get('turn'), dict)
+                    ):
+                        raise
+                    turn, = observed_turns
                 if turn in rejections:
                     raise _generation_error(rejections[turn], terminal=True)
                 rejections.clear()
@@ -307,8 +317,8 @@ async def _codex_turn(parts, model, *, kind, instructions, before_dispatch, thin
                             return artifact
                         raise failure or _generation_error('harness_image_missing', terminal=True)
         except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
-            if rejections:
-                code = 'harness_authentication' if 'harness_authentication' in rejections.values() else 'harness_quota'
+            if rejections and len({turn_id for turn_id, _ in early_events}) == 1:
+                code = next(iter(rejections.values()))
                 raise _generation_error(code, terminal=True) from error
             if not dispatched:
                 raise _generation_error('harness_request_failed', terminal=True) from error
