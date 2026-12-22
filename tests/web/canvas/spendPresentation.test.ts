@@ -1,8 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PriceLine, SpendQuote } from "../../../apps/web/src/contracts/generated.ts";
-import { generationOutput, money, uniformOutputPrice, usageDetails } from "../../../apps/web/src/features/canvas/spendPresentation.ts";
+import { generationOutput, money, pendingGenerationReviews, uniformOutputPrice, usageDetails } from "../../../apps/web/src/features/canvas/spendPresentation.ts";
 import { translate } from "../../../apps/web/src/i18n/messages.ts";
+
+test("workshop segments open their own pending cost decision even with another request first", () => {
+  const reviews = pendingGenerationReviews([
+    {id: "other", specId: "earlier", status: "pending"},
+    {id: "cancelled", specId: "clip", status: "cancelled"},
+    {id: "current", specId: "clip", status: "pending"},
+    {id: "done", specId: "finished", status: "accepted"},
+    {id: "tool", status: "pending"},
+  ]);
+  assert.equal(reviews.get("clip"), "current");
+  assert.equal(reviews.get("earlier"), "other");
+  assert.equal(reviews.size, 2);
+  assert.equal(pendingGenerationReviews().size, 0);
+});
 
 test("transcription has a readable name on quotes and cost history", () => {
   assert.equal(translate("zh-CN", "spend.operation.audio.transcribe"), "语音转录");

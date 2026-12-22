@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
 import type {
   CharacterWorkshopDocument,
   TimelineDocument,
@@ -22,6 +22,7 @@ import { CanvasIcon } from "./CanvasIcon";
 import { TooltipButton, TooltipProvider, TooltipRegion } from "./TooltipButton";
 import { EditorModal } from "../media-tools/EditorModal";
 import { useWorkshopAutosave } from "./useWorkshopAutosave";
+import { pendingGenerationReviews } from "./spendPresentation";
 import { WorkshopTextDialog } from "./WorkshopTextDialog";
 import {
   workshopResultAt,
@@ -177,6 +178,11 @@ export function CharacterWorkshopEditor({
   const t = useT(),
     client = creationClient(projectId);
   const [doc, setDoc] = useState(() => client.workshopDocument(nodeId));
+  const subscribe = useCallback((notify: () => void) => client.listen(notify), [client]);
+  const spendRequests = useSyncExternalStore(subscribe, () => client.snapshot?.spendRequests);
+  const reviews = useMemo(() => pendingGenerationReviews(spendRequests), [spendRequests]);
+  const pendingReview = (run?: WorkshopRun) =>
+    run?.status === "generating" && run.specId ? reviews.get(run.specId) : undefined;
   const [useKeyframePreviews, setUseKeyframePreviews] = useState(() => readPreference(keyframePreference) === "true");
   const [confirmation, setConfirmation] = useState<{
     kind: "generation" | "adoption" | "detect" | "retry";
@@ -449,6 +455,7 @@ export function CharacterWorkshopEditor({
   const stageRun = standaloneFrame && (standaloneFrame.keyframeOnly || !activeVideo)
     ? standaloneFrame
     : previewSelection ? (active(previewSelection) ? previewSelection : undefined) : activeVideo;
+  const reviewId = pendingReview(stageRun);
   const preparingKeyframes = !!activeVideo?.useKeyframePreviews && !activeVideo.jobId;
   const pendingVideo = !!segment && !activeVideo && pendingGenerationSegments.includes(segment.id);
   const awaitingResume = !!candidate && candidate.id === pendingResumeRunId && !active(candidate);
@@ -1543,6 +1550,7 @@ export function CharacterWorkshopEditor({
     }
   };
   const status = (r: WorkshopRun) => {
+    if (pendingReview(r)) return t("workshop.awaitingSpend");
     if (r.id === pendingResumeRunId && !active(r)) return t("workshop.resuming");
     if (bindingWarning(r)) return t("workshop.status.binding_warning");
     const phase = !active(r) && incompleteAnalysis(r) ? "failed" : r.status;
@@ -2425,7 +2433,7 @@ export function CharacterWorkshopEditor({
                       role="status"
                       aria-live="polite"
                     >
-                      <div className="cw-ws-tick-spinner" aria-hidden="true" />
+                      {!reviewId && <div className="cw-ws-tick-spinner" aria-hidden="true" />}
                       <span>
                         {awaitingResume
                           ? t("workshop.resuming")
@@ -2441,6 +2449,14 @@ export function CharacterWorkshopEditor({
                             ? status(stageRun)
                             : t("workshop.preparing")}
                       </span>
+                      {reviewId && !cancelling && (
+                        <button type="button" className="cw-domain-primary"
+                          onClick={() => window.dispatchEvent(new CustomEvent("opendirector:spend-review", {
+                            detail: { projectId, requestId: reviewId },
+                          }))}>
+                          {t("workshop.reviewSpend")}
+                        </button>
+                      )}
                     </div>
                   )}
                   {visibleKeyframes.length > 0 && (

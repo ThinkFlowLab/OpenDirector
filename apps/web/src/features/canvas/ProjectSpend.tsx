@@ -315,7 +315,12 @@ export function ProjectSpend({ projectId, onSettings, onNotify }: {
   };
   useEffect(() => {
     const reveal = (event: Event) => {
-      if ((event as CustomEvent).detail === projectId && pendingCount) setView([...pendingIds][0]);
+      const target = (event as CustomEvent<string | { projectId: string; requestId: string }>).detail;
+      if (typeof target === "string") {
+        if (target === projectId && pendingCount) setView([...pendingIds][0]);
+      } else if (target?.projectId === projectId && pendingIds.has(target.requestId)) {
+        setView(target.requestId);
+      }
     };
     window.addEventListener("opendirector:spend-review", reveal);
     return () => window.removeEventListener("opendirector:spend-review", reveal);

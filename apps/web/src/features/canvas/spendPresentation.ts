@@ -1,7 +1,17 @@
 /// <reference lib="es2023.intl" />
-import type { ProviderUsage, SpendCall, SpendQuote } from "../../contracts/generated.ts";
+import type { ProviderUsage, SpendCall, SpendQuote, SpendRequest } from "../../contracts/generated.ts";
 import { translate } from "../../i18n/messages.ts";
 import type { Locale } from "../../i18n/types.ts";
+
+export function pendingGenerationReviews(
+  requests: readonly Pick<SpendRequest, "id" | "specId" | "status">[] = [],
+) {
+  const reviews = new Map<string, string>();
+  for (const request of requests) {
+    if (request.status === "pending" && request.specId) reviews.set(request.specId, request.id);
+  }
+  return reviews;
+}
 
 export function money(value: string, currency: string, locale: Locale): string {
   const parts = new Intl.NumberFormat(locale, { style: "currency", currency,

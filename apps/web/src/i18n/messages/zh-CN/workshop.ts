@@ -116,6 +116,8 @@ export const workshop = {
   "workshop.adopted": "已采用",
   "workshop.resume": "继续此任务",
   "workshop.resuming": "正在继续此任务…",
+  "workshop.awaitingSpend": "费用待确认",
+  "workshop.reviewSpend": "查看费用",
   "workshop.binding": "目标角色绑定",
   "workshop.bindingFor": "目标角色绑定（{label}）",
   "workshop.removeBinding": "删除人物绑定",

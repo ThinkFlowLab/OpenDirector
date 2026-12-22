@@ -115,6 +115,8 @@ export const workshop = {
   "workshop.adopted": "Adopted",
   "workshop.resume": "Continue this task",
   "workshop.resuming": "Resuming this task…",
+  "workshop.awaitingSpend": "Awaiting approval",
+  "workshop.reviewSpend": "Review cost",
   "workshop.binding": "Target character binding",
   "workshop.bindingFor": "Target character binding ({label})",
   "workshop.removeBinding": "Remove binding",
