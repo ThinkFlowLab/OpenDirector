@@ -443,6 +443,7 @@ try {
   const folderLocation = (current) => ({
     source: "default", nextSource: "default", current, next: current,
     custom: false, restartRequired: false, change: null,
+    disk: { freeBytes: 50_000_000_000, totalBytes: 100_000_000_000 },
   });
   await page.route("**/settings/folders", (route) =>
     route.fulfill({
@@ -461,7 +462,7 @@ try {
     .click();
   await folderDialog.getByRole("group", { name: "مجلد بيانات المشاريع" }).waitFor();
   await folderDialog.getByRole("group", { name: "مجلد النماذج المحلية" }).waitFor();
-  await folderDialog.getByRole("group", { name: "بيئة تشغيل ComfyUI" }).waitFor();
+  await folderDialog.getByText(/متاحة من|مساحة القرص غير متاحة/).first().waitFor();
   await folderDialog.getByText("الافتراضي", { exact: true }).first().waitFor();
   await folderDialog.locator(".cw-settings-close").click();
   await folderDialog.waitFor({ state: "hidden" });
