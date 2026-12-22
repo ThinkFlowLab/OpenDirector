@@ -167,6 +167,10 @@ Canvas batches use one `generation.submit` with `batchId` and `batchCount`. The 
 
 Result registration saves the successful job and its charge in the same project update. A result URL establishes that generation completed even if the download fails. Recovery can read that result again. Output-duration pricing uses the saved media duration when the provider has supplied no more authoritative usage.
 
+服务报告的用量和单位保存在 `SpendCall.providerUsage` 中。计价用量 `usage` 沿用报价单位。按次计费的语音请求即使收到字符数，也只按一次请求计价。单价未知时保留字符数，金额仍为未知。恢复下载沿用已保存的记录。
+
+`SpendCall.providerUsage` keeps the quantity and unit returned by the provider. Settlement uses `usage` in the quoted unit. Speech priced per request costs one request even when the service reports a character count. An unpriced call keeps that count with no inferred charge. Download recovery reuses the saved record.
+
 视频编辑按每段实际需要的调用次数报价。FastH3 对框选区域和字幕区域先生成初稿，再用初稿的画面作为参考生成最终结果。适配器向报价和执行提供相同的次数，每段预留两次费用，分别记录调用。时间区间补拍和普通 H3 每段只调用一次。
 
 Video editing quotes each call per clip. For a selected region or subtitle band, FastH3 produces a draft and uses a frame from it as the reference for the final pass. The adapter supplies the pass count to both planning and execution. Both calls are reserved and recorded individually. Temporal reshoots and standard H3 use one call per clip.

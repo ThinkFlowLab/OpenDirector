@@ -1657,6 +1657,11 @@ export interface PromptTextInput extends ContractInput {
   readonly text: string;
 }
 
+export interface ProviderUsageInput extends ContractInput {
+  readonly unit: "request" | "input_character" | "input_second" | "requested_second" | "output_second";
+  readonly quantity: number | string;
+}
+
 export interface QueryBaseInput extends ContractInput {
   readonly queryId: string;
   readonly projectId: string;
@@ -1887,6 +1892,7 @@ export interface SpendCallInput extends ProjectEntityInput {
   readonly line: PriceLineInput;
   readonly createdAt: string;
   readonly state?: "reserved" | "submitted" | "completed" | "released";
+  readonly providerUsage?: ProviderUsageInput | null;
   readonly usage?: number | string | null;
   readonly usageSource?: "execution" | "provider" | "media" | null;
   readonly calculated?: number | string | null;
@@ -4228,6 +4234,11 @@ export interface PromptText extends Contract {
   readonly text: string;
 }
 
+export interface ProviderUsage extends Contract {
+  readonly unit: "request" | "input_character" | "input_second" | "requested_second" | "output_second";
+  readonly quantity: string;
+}
+
 export interface QueryBase extends Contract {
   readonly queryId: string;
   readonly projectId: string;
@@ -4458,6 +4469,7 @@ export interface SpendCall extends ProjectEntity {
   readonly line: PriceLine;
   readonly createdAt: string;
   readonly state: "reserved" | "submitted" | "completed" | "released";
+  readonly providerUsage?: ProviderUsage | null;
   readonly usage: string | null;
   readonly usageSource: "execution" | "provider" | "media" | null;
   readonly calculated: string | null;

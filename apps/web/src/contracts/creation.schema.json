@@ -16676,6 +16676,42 @@
         "title": "PromptText",
         "type": "object"
       },
+      "ProviderUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "unit": {
+            "description": "Unit reported by the provider, independent of the price.",
+            "enum": [
+              "request",
+              "input_character",
+              "input_second",
+              "requested_second",
+              "output_second"
+            ],
+            "title": "Unit",
+            "type": "string"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Quantity reported for this call.",
+            "title": "Quantity"
+          }
+        },
+        "required": [
+          "unit",
+          "quantity"
+        ],
+        "title": "ProviderUsage",
+        "type": "object"
+      },
       "QueryBase": {
         "additionalProperties": false,
         "properties": {
@@ -18403,6 +18439,18 @@
             "title": "State",
             "type": "string"
           },
+          "providerUsage": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ProviderUsage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Provider measurement, even when the price uses a different unit or is unknown."
+          },
           "usage": {
             "anyOf": [
               {
@@ -18417,7 +18465,7 @@
               }
             ],
             "default": null,
-            "description": "Metered units reported for the call.",
+            "description": "Quantity used for settlement in the quoted unit.",
             "title": "Usage"
           },
           "usageSource": {
@@ -42316,6 +42364,34 @@
         "title": "PromptText",
         "type": "object"
       },
+      "ProviderUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "unit": {
+            "description": "Unit reported by the provider, independent of the price.",
+            "enum": [
+              "request",
+              "input_character",
+              "input_second",
+              "requested_second",
+              "output_second"
+            ],
+            "title": "Unit",
+            "type": "string"
+          },
+          "quantity": {
+            "description": "Quantity reported for this call.",
+            "title": "Quantity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "unit",
+          "quantity"
+        ],
+        "title": "ProviderUsage",
+        "type": "object"
+      },
       "QueryBase": {
         "additionalProperties": false,
         "properties": {
@@ -44082,6 +44158,18 @@
             "title": "State",
             "type": "string"
           },
+          "providerUsage": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ProviderUsage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Provider measurement, even when the price uses a different unit or is unknown."
+          },
           "usage": {
             "anyOf": [
               {
@@ -44092,7 +44180,7 @@
               }
             ],
             "default": null,
-            "description": "Metered units reported for the call.",
+            "description": "Quantity used for settlement in the quoted unit.",
             "title": "Usage"
           },
           "usageSource": {

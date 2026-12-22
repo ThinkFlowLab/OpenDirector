@@ -95,12 +95,19 @@ class SpendRequest(ProjectEntity):
     decisionId: UUID | None = Field(default=None, description='Durable command that resolved this request.')
 
 
+class ProviderUsage(Contract):
+    unit: Unit = Field(description='Unit reported by the provider, independent of the price.')
+    quantity: Money = Field(description='Quantity reported for this call.')
+
+
 class SpendCall(ProjectEntity):
     ownerId: UUID = Field(description='Generation job or media tool task that owns this call.')
     line: PriceLine = Field(description='Original native-currency estimate for this physical call.')
     createdAt: datetime = Field(description='Time the reservation was created.')
     state: Literal['reserved', 'submitted', 'completed', 'released'] = Field(default='reserved', description='State of the provider call.')
-    usage: Money | None = Field(default=None, description='Metered units reported for the call.')
+    providerUsage: ProviderUsage | None = Field(default=None, exclude_if=lambda v: v is None,
+        description='Provider measurement, even when the price uses a different unit or is unknown.')
+    usage: Money | None = Field(default=None, description='Quantity used for settlement in the quoted unit.')
     usageSource: Literal['execution', 'provider', 'media'] | None = Field(default=None, description='Origin of the quantity used for settlement.')
     calculated: Amount | None = Field(default=None, description='Amount calculated from confirmed usage and the agreed rate.')
     reported: Money | None = Field(default=None, description='Charge explicitly reported by the provider in the line currency.')
@@ -146,6 +153,8 @@ def observed_call(call, observation):
         changes['releaseReason'] = observation.releaseReason
     elif state == 'completed':
         changes['releaseReason'] = None
+        if observation.evidence == 'provider' and observation.unit is not None and observation.usage is not None:
+            changes['providerUsage'] = ProviderUsage(unit=observation.unit, quantity=observation.usage)
     price = call.line.price
     if state == 'completed' and price is not None:
         if observation.reported is not None:

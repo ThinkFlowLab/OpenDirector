@@ -372,6 +372,7 @@ export function ProjectSpend({ projectId, onSettings, onNotify }: {
               <small>{t("spend.estimateAmount")} {call.line.amount ?? t("spend.unknown")} {call.line.price?.currency}
                 {call.calculated != null && <> · {t("spend.calculated")} {call.calculated}</>}
                 {call.usage != null && call.usageSource && call.line.price && <> · {t(`spend.usage.${call.usageSource}`)} {call.usage} {t(`spend.unit.${call.line.price.unit}`)}</>}
+                {call.providerUsage && call.usageSource !== "provider" && <> · {t("spend.usage.provider")} {call.providerUsage.quantity} {t(`spend.unit.${call.providerUsage.unit}`)}</>}
                 {call.reported != null && <> · {t("spend.reported")} {call.reported}</>}
               </small>
             </li>)}</ul>

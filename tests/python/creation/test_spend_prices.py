@@ -24,11 +24,24 @@ def test_connection_price_takes_precedence_and_an_alias_is_unpriced():
     assert price_line(dict(mirror, connectionType='self_hosted'), 'image', {}).amount is None
 
 
+def test_zero_provider_usage_is_preserved_without_changing_request_pricing():
+    line = price_line(dict(id=uuid4(), modelId='speech', price=dict(unit='request', rate='.01', currency='USD')), 'speech', {})
+    call = SpendCall(id=uuid4(), projectId=uuid4(), ownerId=uuid4(), line=line,
+                     createdAt=datetime.now(timezone.utc), state='submitted')
+    report = SpendObservation(callId=call.id, state='completed', evidence='provider', unit='input_character', usage=0)
+    completed = observed_call(call, report)
+    assert completed.providerUsage.quantity == 0 and completed.usage == 1
+    assert completed.calculated == Decimal('.01')
+    assert observed_call(completed, report) == completed
+    assert observed_call(completed, SpendObservation(callId=call.id, state='completed')) == completed
+
+
 def test_release_evidence_never_discards_recorded_usage_and_preserves_legacy_serialization():
     line = price_line(dict(id=uuid4(), modelId='image', price=dict(unit='request', rate='.40', currency='USD')), 'image', {})
     call = SpendCall(id=uuid4(), projectId=uuid4(), ownerId=uuid4(), line=line,
                      createdAt=datetime.now(timezone.utc), state='submitted')
     assert 'releaseReason' not in call.model_dump(mode='json')
+    assert 'providerUsage' not in call.model_dump(mode='json')
     release = SpendObservation(callId=call.id, state='released', releaseReason='not_sent')
     released = observed_call(call, release)
     assert released.state == 'released' and released.releaseReason == 'not_sent'
