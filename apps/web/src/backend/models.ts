@@ -162,6 +162,8 @@ export interface ConnectionSaveRequest {
   capabilityAutoCheck?: boolean | null;
   selfHostedOptIn?: boolean;
   providerId?: string;
+  requestId?: string;
+  previousRequestId?: string;
   entries: {
     kind: ConnectionKind;
     protocol: NonNullable<ModelConfig["protocol"]>;
