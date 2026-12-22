@@ -737,6 +737,8 @@ test("control_theme", async () => {
     await page.getByRole("button", { name: "关闭资产库", exact: true }).click();
     await page.getByRole("button", { name: "设置", exact: true }).click();
     const settings = await light(".cw-settings-dialog", "settings dialog");
+    assert.equal(await settings.getByRole("button", { name: "模型接入", exact: true }).getAttribute("aria-current"), "page");
+    await settings.getByRole("button", { name: "通用", exact: true }).click();
     await settings.getByLabel("主题", { exact: true }).selectOption("dark");
     await page.getByRole("button", { name: "关闭设置", exact: true }).click();
     await select(fixture.target);
@@ -773,6 +775,8 @@ test("control_theme", async () => {
       });
     await page.getByRole("button", { name: "关闭时长修剪", exact: true }).click();
     await page.getByRole("button", { name: "设置", exact: true }).click();
+    assert.equal(await settings.getByRole("button", { name: "模型接入", exact: true }).getAttribute("aria-current"), "page");
+    await settings.getByRole("button", { name: "通用", exact: true }).click();
     await settings.getByLabel("主题", { exact: true }).selectOption("light");
     await page.getByRole("button", { name: "关闭设置", exact: true }).click();
     await page.reload();
