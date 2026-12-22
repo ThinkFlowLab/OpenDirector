@@ -67,17 +67,5 @@ def prepare(runtime, command, *, review=None, session=None, agent_origin=None):
 
 
 def cancel(runtime, command):
-    before = runtime.projects.snapshot(command.projectId)
-    pending = next((r for r in before.spendRequests if r.id == command.commandId and r.status == 'pending'), None)
-    if pending is None:
-        return
-    decision = parse_command(dict(type='spend.review', projectId=command.projectId,
-        commandId=uuid5(command.commandId, 'pipeline-cancel'),
-        expectedVersions=[dict(objectType='spend_request', id=pending.id, revision=pending.revision)],
-        payload=dict(requestId=pending.id, fingerprint=pending.quote.fingerprint(), decision='cancel')))
-    def apply(snapshot):
-        current = creation_spend.get_request(snapshot, pending.id)
-        if current.status != 'pending':
-            return snapshot
-        return creation_spend.resolve(snapshot, current, decision.commandId, 'cancelled')
-    return runtime.projects.commit(decision, apply, source='background')
+    return creation_spend.cancel_pending(runtime.projects, command.projectId, command.commandId,
+                                         uuid5(command.commandId, 'pipeline-cancel'))

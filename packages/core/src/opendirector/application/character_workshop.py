@@ -12,7 +12,7 @@ import math
 import re
 from subprocess import SubprocessError
 from collections import OrderedDict
-from contextlib import nullcontext
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from dataclasses import replace
 from functools import partial
@@ -25,6 +25,7 @@ from filelock import Timeout as StorageLockTimeout
 from PIL import Image, ImageDraw, ImageEnhance
 
 from opendirector.application.library.creation_assets import CreationAssets
+from opendirector.application.creation import creation_spend
 from opendirector.application.creation.generation_runtime import retry_storage_lock
 from opendirector.application.prompt_optimization import (
     MEDIA_FILE_LIMIT, MEDIA_PAYLOAD_LIMIT, InvalidWorkshopDirections, PromptOptimization, VisualReviewConflict,
@@ -1461,7 +1462,10 @@ class CharacterWorkshop:
                 if row.status == 'succeeded':
                     continue
                 if row.jobId:
-                    await self.generation.settle_submission(pid,uuid5(row.id,'submit'))
+                    submit_id = uuid5(row.id, 'submit')
+                    await self.generation.settle_submission(pid, submit_id)
+                    await retry_storage_lock(creation_spend.cancel_pending, self.projects, pid, submit_id,
+                                             uuid5(submit_id, 'workshop-cancel'))
                     for attempt in range(4):
                         job=self.generation.get_job(pid,row.jobId)
                         if not job:
@@ -2985,6 +2989,16 @@ class CharacterWorkshop:
         return await retry_storage_lock(self.update_run, doc.projectId, doc.id, row.id,
             continuityFrame=ref)
 
+    async def _wait_for_approval(self, pid, submit_id):
+        head = None
+        while True:
+            head, snapshot = await retry_storage_lock(self.projects.snapshot_if_changed, pid, head)
+            if snapshot is not None:
+                request = creation_spend.get_request(snapshot, submit_id)
+                if request.status != 'pending':
+                    return request.status == 'accepted'
+            await asyncio.sleep(1)
+
     async def run(self, pid, eid, rid, *, source_context=None):
         try:
             doc = await retry_storage_lock(self.get, pid, eid)
@@ -2995,13 +3009,16 @@ class CharacterWorkshop:
                 predecessor = self.workers.get((str(pid), str(eid), str(row.continuityRunId)))
                 if predecessor:
                     await asyncio.gather(asyncio.shield(predecessor), return_exceptions=True)
-            async with nullcontext() if source_context else self.limit:
+            async with AsyncExitStack() as stack:
+                if source_context:
+                    source, info, slot = source_context
+                else:
+                    slot = stack
+                    await slot.enter_async_context(self.limit)
                 doc = await retry_storage_lock(self.get, pid, eid)
                 row = next(r for r in doc.data.runs if str(r.id) == rid)
                 with media.workspace() as folder:
-                    if source_context:
-                        source, info = source_context
-                    else:
+                    if not source_context:
                         source = folder/'source.mp4'
                         await retry_storage_lock(self.copy, pid, row.source, source)
                         info = await asyncio.to_thread(self.source_facts, row.source, source)
@@ -3026,7 +3043,7 @@ class CharacterWorkshop:
                     snapshot = await retry_storage_lock(self.projects.snapshot, pid)
                     spec = next((s for s in snapshot.generationSpecs if s.id == spec_id), None)
                     if row.kind == 'video' and row.useKeyframePreviews and not row.prepared and spec is None:
-                        doc = await self.prepare_keyframes(doc, row, (source, info), folder)
+                        doc = await self.prepare_keyframes(doc, row, (source, info, slot), folder)
                         row = next(r for r in doc.data.runs if str(r.id) == rid)
                     if not row.prepared:
                         path = folder/('prepared.mp4' if row.kind == 'video' else 'preview.png')
@@ -3094,7 +3111,14 @@ class CharacterWorkshop:
                     if job is None:
                         command = self.command(pid, 'generation.submit', dict(specId=spec_id, expectedSpecRevision=spec.revision, adoptionPolicy='candidate_only'),
                             identity=submit_id, versions=[dict(objectType='generation_spec', id=spec_id, revision=spec.revision)])
-                        self.checked(await self.generation.execute(command, source='background'))
+                        receipt = self.checked(await self.generation.execute(command, source='background'))
+                        if receipt.status == 'awaiting_confirmation':
+                            await slot.aclose()
+                            approved = await self._wait_for_approval(pid, submit_id)
+                            await slot.enter_async_context(self.limit)
+                            if not approved:
+                                await retry_storage_lock(self.update_run, pid, eid, rid, status='cancelled', error=None)
+                                return
                     elif job.resumeAllowed:
                         await self.generation.recover(pid, str(job_id), explicit=True, wait=True)
                         recovered = True

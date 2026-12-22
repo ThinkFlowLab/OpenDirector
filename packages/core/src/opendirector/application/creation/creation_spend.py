@@ -157,6 +157,26 @@ def resolve(before, request, decision_id, status):
     return before.model_copy(update={'spendRequests': tuple(updated if r.id == request.id else r for r in before.spendRequests)})
 
 
+def cancel_pending(projects, project_id, request_id, decision_id):
+    before = projects.snapshot(project_id)
+    pending = next((r for r in before.spendRequests if r.id == request_id and r.status == 'pending'), None)
+    if pending is None:
+        return
+    decision = parse_command(dict(type='spend.review', projectId=project_id, commandId=decision_id,
+        expectedVersions=[dict(objectType='spend_request', id=pending.id, revision=pending.revision)],
+        payload=dict(requestId=pending.id, fingerprint=pending.quote.fingerprint(), decision='cancel')))
+    def apply(snapshot):
+        current = get_request(snapshot, pending.id)
+        if current.status != 'pending':
+            return snapshot
+        return resolve(snapshot, current, decision.commandId, 'cancelled')
+    receipt = projects.commit(decision, apply, source='background')
+    if receipt.status == 'rejected' and get_request(projects.snapshot(project_id), request_id).status == 'pending':
+        issue = receipt.issues[0]
+        raise ProjectError(issue.message, 409, code=issue.code)
+    return receipt
+
+
 def _apply_observation(calls, observation):
     return tuple(observed_call(c, observation) if c.id == observation.callId else c for c in calls)
 
