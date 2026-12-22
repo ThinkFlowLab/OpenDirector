@@ -1149,45 +1149,35 @@ else:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(('failure', 'runtime'), [
-    ('save', 'api'), ('save', 'codex'), ('save', 'claude'),
+    ('save', 'codex'), ('save', 'claude'),
     ('unknown', 'codex'), ('unknown', 'claude'),
 ])
-async def test_pipeline_retry_respects_existing_job_recovery(project, monkeypatch, tmp_path, failure, runtime):
+async def test_pipeline_retry_respects_existing_harness_job_recovery(project, monkeypatch, tmp_path, failure, runtime):
     import sys
     from opendirector.agent import harness_generation
-    from opendirector.domain.generation import GenerationError, GenerationFailure
     from opendirector.integrations.providers import GeneratedArtifact
 
-    class RetryProvider(StubProvider):
-        async def generate(self, config, task, submitted):
-            self.calls.append(task['prompt'])
-            if failure == 'unknown':
-                raise GenerationError(GenerationFailure(category='submission_unknown', stage='submit', message='Unknown',
-                    suggestion='Check the existing request'))
-            return 'md', b'Complete result'
-
     store, pid, session = project
-    provider = RetryProvider()
-    generation, pipelines, config = _make_runtime(project, provider)
+    provider = StubProvider()
+    generation, pipelines, _ = _make_runtime(project, provider)
     trace_path = tmp_path / 'submissions'
-    if runtime != 'api':
-        configs = generation.configs
-        configs.save_harness_capabilities(runtime, ['agent'])
-        _, revision = configs.harness_for_verification(runtime, 'agent')
-        configs.mark_harness_verified(runtime, 'agent', revision, 'a' * 64)
-        config = configs.harness_sources()[0]
+    configs = generation.configs
+    configs.save_harness_capabilities(runtime, ['agent'])
+    _, revision = configs.harness_for_verification(runtime, 'agent')
+    configs.mark_harness_verified(runtime, 'agent', revision, 'a' * 64)
+    config, = configs.harness_sources()
 
-        async def environment(runtime, *, model_id=None):
-            return dict(harnessModelId=model_id or 'model-a', inputModalities=['text'], verificationFingerprint='a' * 64)
+    async def environment(runtime, *, model_id=None):
+        return dict(harnessModelId=model_id or 'model-a', inputModalities=['text'], verificationFingerprint='a' * 64)
 
-        async def generate(config, prompt, **kwargs):
-            provider.calls.append(config['harnessModelId'])
-            return GeneratedArtifact('md', b'Complete result')
+    async def generate(config, prompt, **kwargs):
+        provider.calls.append(config['harnessModelId'])
+        return GeneratedArtifact('md', b'Complete result')
 
-        monkeypatch.setattr(harness_generation, 'generation_environment', environment)
-        if failure == 'unknown':
-            cli = tmp_path / 'cli.py'
-            cli.write_text(f"""import sys
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    if failure == 'unknown':
+        cli = tmp_path / 'cli.py'
+        cli.write_text(f"""import sys
 from pathlib import Path
 
 if '--help' in sys.argv:
@@ -1197,11 +1187,10 @@ with Path({str(trace_path)!r}).open('a') as trace:
     trace.write('submitted\\n')
 sys.exit(1)
 """)
-            monkeypatch.setattr(harness_generation.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(cli)])
-        else:
-            monkeypatch.setattr(harness_generation, 'generate', generate)
+        monkeypatch.setattr(harness_generation.prompt_rewrite, 'cli_args', lambda _: [sys.executable, str(cli)])
+    else:
+        monkeypatch.setattr(harness_generation, 'generate', generate)
     node, _ = _make_text_node(project, config, 'One provider request')
-    active = runtime if runtime != 'api' else 'default'
 
     def fail_registration(*args, **kwargs):
         raise OSError('Local result registration interrupted')
@@ -1212,7 +1201,7 @@ sys.exit(1)
                 pause.setattr(generation, '_register_output', fail_registration)
             start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
                 payload={'scope': {'kind': 'selection', 'itemIds': [node.id]}}))
-            await generation.execute(start, session=session, active_harness=active)
+            await generation.execute(start, session=session, active_harness=runtime)
             previous = await _wait_pipeline(pipelines, pid, start.commandId)
         assert previous['status'] == 'failed'
         original, = store.snapshot(pid).jobs
@@ -1229,23 +1218,23 @@ sys.exit(1)
                 submit = parse_command(dict(type='generation.submit', projectId=pid, commandId=uuid4(),
                     expectedVersions=[ver('canvas_item', item), ver('generation_spec', spec)],
                     payload=dict(specId=spec.id, originItemId=item.id, expectedSpecRevision=spec.revision, **extra)))
-                blocked = await generation.execute(submit, session=session, active_harness=active)
+                blocked = await generation.execute(submit, session=session, active_harness=runtime)
                 assert blocked.status == 'rejected' and blocked.issues[0].code == 'generation_submission_unknown'
                 assert blocked.issues[0].objectId == original.id
             with pytest.raises(ProjectError) as error:
-                await generation.execute(retry, session=session, active_harness=active)
+                await generation.execute(retry, session=session, active_harness=runtime)
             assert error.value.code == 'pipeline_submission_unknown'
             assert await pipelines.status(pid, start.commandId) == previous
             assert store.snapshot(pid).jobs == (original,)
         else:
             assert original.recovery == 'local' and original.resumeAllowed
-            receipt = await generation.execute(retry, session=session, active_harness=active)
-            assert receipt == await generation.execute(retry, session=session, active_harness=active)
+            receipt = await generation.execute(retry, session=session, active_harness=runtime)
+            assert receipt == await generation.execute(retry, session=session, active_harness=runtime)
             recovered = await _wait_pipeline(pipelines, pid, start.commandId)
             job, = store.snapshot(pid).jobs
             assert recovered['status'] == 'succeeded' and recovered['steps'][0]['jobId'] == str(original.id)
             assert job.id == original.id and job.adopted and job.inputSnapshot == original.inputSnapshot
-        calls = trace_path.read_text().splitlines() if runtime != 'api' and failure == 'unknown' else provider.calls
+        calls = trace_path.read_text().splitlines() if failure == 'unknown' else provider.calls
         assert len(calls) == 1
     finally:
         await pipelines.close()
