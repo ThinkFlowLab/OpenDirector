@@ -93,6 +93,7 @@ class CommitPublication:
                session=None, source='ui', files=(), deletes=(), with_history=False):
         if source not in {'ui', 'agent', 'background', 'external'}:
             raise ProjectError('无效的命令来源。')
+        self._await_current_warm(command.projectId)
         if command.type == 'project.rename':
             with self._publication_lock(command.projectId):
                 return self._commit(command, apply, session, source, files, deletes, with_history, catalog_lock=True)
@@ -378,12 +379,13 @@ class CommitPublication:
             self._check_name_conflict(record.snapshot.project.name, self._scan(), exclude_project_id=record.command.projectId)
         path = self._location(intent)
         manifest_path = child(path, 'project.json')
+        previous = None
         if manifest_path.exists():
             manifest = self._manifest(path)
             if manifest.head == record.previousHead:
                 # Normal commits already verified ancestry under this lock.
                 # Recovery still checks the full chain before publishing.
-                previous = (self._record(path, manifest.head) if validated_history
+                previous = (self._current(None, manifest.id, path, manifest) if validated_history
                             else self._history(path, manifest)[0])
                 current = previous.snapshot
                 if (previous.command.commandId != manifest.head or current.project.id != manifest.id
@@ -430,6 +432,7 @@ class CommitPublication:
         delete_files(path, intent.deletes)
         if intent.deletes:
             self._checkpoint('files_deleted')
+        self._update_history_index(path, record, previous)
         self._journal(record.command.projectId).unlink()
         sync_directory(self.intents)
         self._checkpoint('finished')

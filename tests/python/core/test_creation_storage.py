@@ -85,6 +85,10 @@ def restarted(projects):
     return CreationProjects(LocalProjects(projects.local.repository))
 
 
+def drop_history_index(store, project_id):
+    (project_dir(store, project_id) / '.opendirector-history-index.json').unlink(missing_ok=True)
+
+
 def assert_committed(store, command, *, name, cursor):
     snapshot = store.snapshot(command.projectId)
     receipt = store.receipt(command.projectId, command.commandId)
@@ -124,6 +128,9 @@ def test_creation_recovers_from_each_file_commit_checkpoint(projects, stage):
         projects.execute(command)
     restored = restarted(projects)
     receipt = assert_committed(restored, command, name='Recover me', cursor=1)
+    index = read_json(project_dir(restored, command.projectId) / '.opendirector-history-index.json')
+    assert index['head'] == str(command.commandId)
+    assert [entry['commandId'] for entry in index['records']] == [str(command.commandId)]
     assert restored.execute(command) == receipt
     assert len(restored.list_projects()['projects']) == 1
     assert list(restored.intents.glob('*.json')) == []
@@ -144,6 +151,10 @@ def test_rename_recovers_with_snapshot_receipt_and_outbox_together(tmp_path_fact
                 projects.execute(command)
             restored = restarted(projects)
             receipt = assert_committed(restored, command, name=name, cursor=2)
+            index = read_json(project_dir(restored, original.projectId) / '.opendirector-history-index.json')
+            assert index['name'] == name and index['head'] == str(command.commandId)
+            assert [entry['commandId'] for entry in index['records']] == [
+                str(command.commandId), str(original.commandId)]
             assert restored.execute(command) == receipt
             assert restored.receipt(original.projectId, original.commandId).eventCursor == 1
             assert (project_dir(restored, original.projectId) / 'keep.txt').read_text() == 'user-owned data'
@@ -1443,8 +1454,80 @@ def check_first_autosave_after_a_cold_open_reuses_the_warmed_chain(projects, mon
 
 
 @pytest.mark.cpu
+def test_history_sidecar_tracks_commits_renames_and_rejections(projects):
+    from opendirector.infrastructure.creation_commit_log import HISTORY_INDEX_NAME
+    created = create(projects)
+    index_path = project_dir(projects, created.projectId) / HISTORY_INDEX_NAME
+    payload = read_json(index_path)
+    assert payload['format'] == 'opendirector-history-index'
+    assert payload['projectId'] == str(created.projectId)
+    assert payload['name'] == 'Example' and payload['head'] == str(created.commandId)
+    assert [entry['commandId'] for entry in payload['records']] == [str(created.commandId)]
+    renamed = rename(created, 'Renamed')
+    assert projects.execute(renamed).status == 'applied'
+    payload = read_json(index_path)
+    assert payload['name'] == 'Renamed' and payload['head'] == str(renamed.commandId)
+    assert [entry['commandId'] for entry in payload['records']] == [
+        str(renamed.commandId), str(created.commandId)]
+    assert payload['records'][0]['previousHead'] == str(created.commandId)
+    assert [entry['cursor'] for entry in payload['records']] == [2, 1]
+    rejected = projects.execute(rename(created, 'Rejected', revision=99))
+    assert rejected.status == 'rejected'
+    payload = read_json(index_path)
+    assert payload['name'] == 'Renamed' and payload['head'] == str(rejected.commandId)
+    assert payload['records'][0]['commandId'] == str(rejected.commandId)
+    assert payload['records'][0]['visible'] is False
+    assert payload['records'][0]['cursor'] == 2
+    assert payload['records'][0]['previousHead'] == str(renamed.commandId)
+    final = projects.execute(rename(created, 'Final', revision=2))
+    assert final.status == 'applied'
+    payload = read_json(index_path)
+    assert payload['name'] == 'Final' and payload['head'] == str(final.commandId)
+    assert [entry['cursor'] for entry in payload['records'][:3]] == [3, 2, 2]
+
+
+@pytest.mark.cpu
+def test_history_sidecar_rebuilds_for_legacy_histories_and_skips_stale_writes(projects, monkeypatch):
+    from opendirector.infrastructure.creation_commit_log import HISTORY_INDEX_NAME
+    created = create(projects)
+    for revision in range(1, 4):
+        assert projects.execute(rename(created, f'Renamed {revision}', revision)).status == 'applied'
+    index_path = project_dir(projects, created.projectId) / HISTORY_INDEX_NAME
+    payload = read_json(index_path)
+    assert len(payload['records']) == 4
+    index_path.unlink()
+    cold = restarted(projects)
+    scanned = []
+    original = cold._history
+    monkeypatch.setattr(cold, '_history', lambda *args: (scanned.append(1), original(*args))[1])
+    basis = cold.history_basis(created.projectId)
+    assert basis.index is None and len(basis.records) == 4
+    assert scanned == [1]
+    rebuilt = read_json(index_path)
+    assert rebuilt['head'] == payload['head']
+    assert len(rebuilt['records']) == 4
+    assert len(cold.history_basis(created.projectId).index.entries) == 4
+    assert scanned == [1]
+    full = cold.records(created.projectId)
+    assert scanned == [1, 1]
+    index_path.unlink()
+    cold._rebuild_history_index(project_dir(cold, created.projectId), full)
+    assert index_path.exists()
+    assert cold.history_basis(created.projectId).index is not None
+    assert scanned == [1, 1]
+    final = projects.execute(rename(created, 'Final', 4))
+    assert final.status == 'applied'
+    current = read_json(index_path)
+    assert current['head'] == str(cold.head(created.projectId)) == str(final.commandId)
+    cold._rebuild_history_index(project_dir(cold, created.projectId), full)
+    assert read_json(index_path)['head'] == current['head']
+    assert len(read_json(index_path)['records']) == 5
+
+
+@pytest.mark.cpu
 def test_write_replays_outside_catalog_lock_and_rechecks_changed_head(projects, monkeypatch):
     created = create(projects)
+    drop_history_index(projects, created.projectId)
     planned = rename(created, 'Final', revision=2)
     intervening = rename(created, 'Intervening', revision=1)
     history = projects._history
@@ -1543,6 +1626,7 @@ def check_caught_up_changes_joins_the_open_warm(projects, monkeypatch):
     created = create(projects)
     for revision in range(1, 12):
         assert projects.execute(rename(created, f'Renamed {revision}', revision)).status == 'applied'
+    drop_history_index(projects, created.projectId)
     cold = restarted(projects)
     started, release, waited = threading.Event(), threading.Event(), threading.Event()
     calls = []
@@ -1600,6 +1684,7 @@ def check_failed_warm_is_retried_and_a_start_failure_does_not_stick(projects, mo
     import threading
     created = create(projects)
     assert projects.execute(rename(created)).status == 'applied'
+    drop_history_index(projects, created.projectId)
     cold = restarted(projects)
     head = str(cold.head(created.projectId))
     key = (str(created.projectId), head)
@@ -1684,6 +1769,7 @@ def check_autosave_racing_the_warm_joins_it_instead_of_replaying_in_parallel(pro
     created = create(projects)
     for revision in range(1, 25):
         assert projects.execute(rename(created, f'Renamed {revision}', revision)).status == 'applied'
+    drop_history_index(projects, created.projectId)
     cold = restarted(projects)
     started, release = threading.Event(), threading.Event()
     replay_after_release = []
@@ -1706,9 +1792,9 @@ def check_autosave_racing_the_warm_joins_it_instead_of_replaying_in_parallel(pro
         assert not save.done()  # It waits for the warm instead of replaying the chain itself.
         release.set()
         assert save.result(timeout=10).status == 'applied'
-    # First replay is the warm; the save only replays after it was released and
-    # therefore hits the warmed record cache.
-    assert replay_after_release == [False, True]
+    # The warm replays once and persists the sidecar; the save joins it and
+    # reads the index instead of replaying again.
+    assert replay_after_release == [False]
 
 
 @pytest.mark.cpu

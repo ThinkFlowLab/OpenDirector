@@ -21,6 +21,7 @@ from opendirector.domain.creation.generation import FollowingSource, ResolvedRef
 from opendirector.domain.creation.harness_sources import HARNESS_CONFIG_KINDS
 from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_origin, FollowingReferenceSource, PinnedReferenceSource, media_card_size, node_capabilities, TimelineCanvasItem, VideoCanvasItem
 from opendirector.domain.creation.models import ModelConfigPublic
+from opendirector.domain.creation.history import owned_assets
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.index import object_index
 from opendirector.domain.creation.validation import ContractError
@@ -98,27 +99,6 @@ def current_asset(snapshot, item):
         result = next((r for r in snapshot.results if r.id == spec.currentResultId), None)
         return next((a for a in snapshot.assets if result and a.id == result.asset.assetId), None)
     return None
-
-
-def owned_assets(snapshot):
-    assets = {asset.id: asset for asset in snapshot.assets}
-    specs = {spec.id: spec for spec in snapshot.generationSpecs}
-    results = {result.id: result for result in snapshot.results}
-    for item in snapshot.canvasItems:
-        binding = item.binding
-        if binding.role == 'material':
-            asset = assets.get(binding.objectRef.assetId)
-        elif binding.role == 'generation':
-            if binding.materialOverride is not None:
-                asset = assets.get(binding.materialOverride.assetId)
-            else:
-                spec = specs.get(binding.objectRef.id)
-                result = results.get(spec.currentResultId) if spec is not None else None
-                asset = assets.get(result.asset.assetId) if result is not None else None
-        else:
-            asset = None
-        if asset is not None:
-            yield item, asset
 
 
 def asset_agent_run_id(snapshot, asset):
