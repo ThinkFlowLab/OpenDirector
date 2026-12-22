@@ -139,6 +139,63 @@ async def test_assistant_apply_image_version_confirms_its_unchanged_source(proje
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('verified_with_images', [False, True])
+@pytest.mark.parametrize('source', ['ui', 'agent'])
+async def test_text_version_keeps_verified_harness_after_model_input_change(project, monkeypatch, verified_with_images, source):
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+    from test_creation_generation_service import HARNESS_PROOF, verified_harness_request
+
+    store, pid, session = project
+    configs, submit = verified_harness_request(project)
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, HARNESS_PROOF,
+                                 input_modalities=['text', 'image'] if verified_with_images else ['text'])
+    input_modalities = ['text'] if verified_with_images else ['text', 'image']
+    selected_model = 'fixture-selected-model'
+    submit = submit.model_copy(update={'payload': submit.payload.model_copy(update={'harnessModelId': selected_model})})
+
+    async def environment(runtime, *, model_id):
+        assert (runtime, model_id) == ('codex', selected_model)
+        return {'harnessModelId': model_id, 'inputModalities': input_modalities, 'verificationFingerprint': HARNESS_PROOF}
+
+    async def generate(config, prompt, *, before_dispatch, **kwargs):
+        await before_dispatch(reported_model=selected_model)
+        return GeneratedArtifact('md', b'The historical scene')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    runner = CreationGeneration(store, configs)
+    try:
+        accepted = await runner.execute(submit, session=session, active_harness='codex')
+        assert accepted.status == 'accepted', accepted
+        job = await runner.wait_for_job(pid, accepted.jobIds[0])
+        assert job.adopted
+        spec, = store.snapshot(pid).generationSpecs
+        assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                    spec=spec.model_copy(update={'prompt': 'Current prompt'})).status == 'applied'
+        before = store.snapshot(pid)
+        command = parse_command(dict(commandId=uuid4(), projectId=pid, type='canvas.applyVersion',
+            expectedVersions=versions(before), payload=dict(itemId=job.originItemId, asset=job.asset,
+                                                            restoreModel=True if source == 'agent' else None)))
+        receipt = CreationHistory(store).execute(command, session=session, source=source)
+        assert receipt.status == 'applied', receipt
+        after = store.snapshot(pid)
+        restored, = after.generationSpecs
+        assert restored.prompt == job.inputSnapshot.spec.prompt
+        assert restored.modelConfigId == spec.modelConfigId
+        follow_up = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+            expectedVersions=versions(after), payload=dict(specId=restored.id, originItemId=job.originItemId,
+                expectedSpecRevision=restored.revision, harnessModelId=selected_model)))
+        accepted = await runner.execute(follow_up, session=session, active_harness='codex')
+        assert accepted.status == 'accepted', accepted
+        regenerated = await runner.wait_for_job(pid, accepted.jobIds[0])
+        assert regenerated.adopted and regenerated.inputSnapshot.model.modelConfigId == spec.modelConfigId
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
 async def test_stopping_unknown_submission_unblocks_apply_without_discarding_results(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('case')
     project = make_project_case(tmp_path)
