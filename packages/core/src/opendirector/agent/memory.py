@@ -422,9 +422,28 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
     if not inputs.config_fingerprint:
         return []
     assets = asset_entries(inputs.snapshot)
+    journal_entries = tuple(inputs.journal_entries or ())
+    complete_turns = {
+        str(item.turnId)
+        for item in journal_entries
+        if isinstance(item, MemoryJournalEntry) and item.status == 'complete'
+    }
+    incomplete_turns = {
+        str(item.turnId)
+        for item in journal_entries
+        if isinstance(item, MemoryJournalEntry) and item.status != 'complete'
+    }
+    current_turn = str(inputs.turn_id)
+
+    def eligible_observation(item: MemoryObservationEntry) -> bool:
+        turn_id = str(item.turnId)
+        if turn_id in incomplete_turns:
+            return False
+        return turn_id == current_turn or turn_id in complete_turns
+
     entries = [
-        item for item in inputs.journal_entries or ()
-        if isinstance(item, MemoryObservationEntry)
+        item for item in journal_entries
+        if isinstance(item, MemoryObservationEntry) and eligible_observation(item)
     ]
     reference_turns: dict[tuple[str, str], set[str]] = {}
     explicit_reference_turns: dict[tuple[str, str], set[str]] = {}
@@ -435,14 +454,17 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
             if explicit:
                 explicit_reference_turns.setdefault(key, set()).add(str(turn_id))
 
-    for item in inputs.journal_entries or ():
+    for item in journal_entries:
         if isinstance(item, MemoryJournalEntry):
-            completed = item.status == 'complete'
+            if item.status != 'complete':
+                continue
             for reference in item.refs:
-                mark(_reference_asset_key(reference, assets), item.turnId, explicit=completed)
+                mark(_reference_asset_key(reference, assets), item.turnId, explicit=True)
             for published in item.publishedAssets:
-                mark(_published_asset_key(published, assets), item.turnId, explicit=completed)
+                mark(_published_asset_key(published, assets), item.turnId, explicit=True)
         elif isinstance(item, MemoryObservationEntry):
+            if not eligible_observation(item):
+                continue
             mark(
                 (str(item.assetRef.assetId), item.assetRef.fingerprint),
                 item.turnId,
