@@ -378,7 +378,7 @@ def tools() -> list[dict]:
         'observation_record',
         'Record one explicit, bounded media observation for an exact current project asset revision. '
         'The server validates the AssetRef against project state and stores the raw observation in the project memory journal. '
-        'It becomes an active memory record only after deterministic promotion (repeated across turns or the asset is referenced across at least two turns). '
+        'It becomes an active memory record after deterministic promotion: in the same complete turn when that turn explicitly references or publishes the exact asset, or across turns when the observation repeats or the asset is referenced, published, or observed in at least two turns. '
         'Use only structured facts you actually observed; never include bytes, base64 or data URIs. '
         'asset.preview remains side-effect free and this tool writes no project asset.',
         ObservationRecordInput.model_json_schema(),

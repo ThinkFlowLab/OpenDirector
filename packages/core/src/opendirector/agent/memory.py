@@ -422,28 +422,45 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
     if not inputs.config_fingerprint:
         return []
     assets = asset_entries(inputs.snapshot)
+    journal = tuple(inputs.journal_entries or ())
+    incomplete_turns = {
+        str(item.turnId) for item in journal
+        if isinstance(item, MemoryJournalEntry) and item.status != 'complete'
+    }
     entries = [
-        item for item in inputs.journal_entries or ()
-        if isinstance(item, MemoryObservationEntry)
+        item for item in journal
+        if isinstance(item, MemoryObservationEntry) and str(item.turnId) not in incomplete_turns
     ]
     reference_turns: dict[tuple[str, str], set[str]] = {}
+    explicit_turns: dict[tuple[str, str], set[str]] = {}
 
-    def mark(key, turn_id) -> None:
+    def mark(key, turn_id, target) -> None:
         if key is not None and turn_id is not None:
-            reference_turns.setdefault(key, set()).add(str(turn_id))
+            target.setdefault(key, set()).add(str(turn_id))
 
-    for item in inputs.journal_entries or ():
+    for item in journal:
         if isinstance(item, MemoryJournalEntry):
+            complete = item.status == 'complete'
             for reference in item.refs:
-                mark(_reference_asset_key(reference, assets), item.turnId)
+                key = _reference_asset_key(reference, assets)
+                mark(key, item.turnId, reference_turns)
+                if complete:
+                    mark(key, item.turnId, explicit_turns)
             for published in item.publishedAssets:
-                mark(_published_asset_key(published, assets), item.turnId)
+                key = _published_asset_key(published, assets)
+                mark(key, item.turnId, reference_turns)
+                if complete:
+                    mark(key, item.turnId, explicit_turns)
         elif isinstance(item, MemoryObservationEntry):
-            mark((str(item.assetRef.assetId), item.assetRef.fingerprint), item.turnId)
+            mark((str(item.assetRef.assetId), item.assetRef.fingerprint), item.turnId, reference_turns)
     for reference in inputs.refs or ():
-        mark(_reference_asset_key(reference, assets), inputs.turn_id)
+        key = _reference_asset_key(reference, assets)
+        mark(key, inputs.turn_id, reference_turns)
+        mark(key, inputs.turn_id, explicit_turns)
     for published in inputs.published_assets or ():
-        mark(_published_asset_key(published, assets), inputs.turn_id)
+        key = _published_asset_key(published, assets)
+        mark(key, inputs.turn_id, reference_turns)
+        mark(key, inputs.turn_id, explicit_turns)
 
     groups: dict[tuple, list[MemoryObservationEntry]] = {}
     for entry in sorted(entries, key=lambda item: (item.seq, str(item.id))):
@@ -461,7 +478,11 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
         first = group[0]
         key = (str(first.assetRef.assetId), first.assetRef.fingerprint)
         turns = {str(entry.turnId) for entry in group}
-        if len(turns) < 2 and len(reference_turns.get(key, ())) < 2:
+        single_turn = (
+            inputs.snapshot is not None
+            and bool(turns & explicit_turns.get(key, set()))
+        )
+        if not single_turn and len(turns) < 2 and len(reference_turns.get(key, ())) < 2:
             continue
         for entry in group:
             purpose = _clean_line(entry.purpose)
