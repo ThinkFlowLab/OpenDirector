@@ -31,7 +31,7 @@
       "lanes": [
         "manual"
       ],
-      "note": "Run with higgsfield_server.py and Vite. Bilingual provider setup, actual MAGI-2 HTTP adapter with mocked transport, all three routes, mixed media, format rejection, adoption and reload. No real service calls."
+      "note": "Run with higgsfield_server.py and Vite. Bilingual provider setup, Higgsfield adapter with mocked HTTP, all four Muse Video 2.0 operations, MAGI-2 references, Kling drafts, format rejection, adoption and reload. No real service calls."
     },
     {
       "file": "fasth3_capability_flow.mjs",
@@ -306,6 +306,12 @@
         "gate"
       ],
       "note": "First launch: a ready CLI harness starts without an OpenDirector language model when no text model is configured."
+    },
+    {
+      "file": "canvas/first_run_added_models.mjs",
+      "previewSafe": true,
+      "lanes": ["gate"],
+      "note": "First launch: several saved language models continue with the chosen current model, and editing an existing service returns to the neutral language list."
     },
     {
       "file": "node_media_upload.mjs",

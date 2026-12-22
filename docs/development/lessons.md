@@ -369,6 +369,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## GUI-launched desktop apps do not inherit the user's shell PATH
 
+- **#553 / #1193** A service can outlive a CLI installation. Recheck the selected executable even when the inventory cached a miss. Exercise installation and removal in one service process with an unchanged inherited PATH. / 服务启动后用户仍可能安装命令。即使列表缓存了未安装状态，重新检测也要查找实际命令。保持进程 PATH 不变，在同一服务进程中验证安装与移除。
+
 - **Trigger:** Launching the packaged desktop app from macOS Finder/Dock or a desktop launcher and probing an external CLI harness whose entry point uses `#!/usr/bin/env <interpreter>`.
 - **Lesson:** Finder launches OpenDirector with `launchd`'s minimal `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`). Even when fallback discovery finds `~/.pi/agent/bin/pi`, the npm entry script invokes `/usr/bin/env node` while `node` lives in `/opt/homebrew/bin`, causing `pi --version` to exit 127. Terminal-launched smoke tests inherited the CI shell's full `PATH` and missed the failure, and discarding probe `stderr` hid the exit-127 root cause.
 - **Check:** Resolve the user's login shell `PATH` once when starting the desktop Host (keeping bundled `runtime/bin` first and falling back cleanly on timeout/failure), log non-zero probe `stderr`, and run POSIX packaged desktop smoke under a stripped `/usr/bin:/bin:/usr/sbin:/sbin` `PATH` with a split-directory `#!/usr/bin/env` harness fixture.
@@ -507,4 +509,5 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 - **Trigger / 触发** — Offering local installation on Windows. / 在 Windows 上提供本地服务安装。
 - **Evidence / 证据** — The local installer in 0.2.1 used POSIX virtual environment paths and macOS launchctl even when Desktop used a Windows installer. A failed install could leave a CLI file behind. / 0.2.1 的本地服务安装流程仍使用 POSIX 虚拟环境路径和 macOS 的 launchctl。安装失败后可能留下命令行文件。
-- **Check / 检查** — Start with a clean Windows profile. Check a missing dependency, reopen the panel, retry installation and confirm that the local workspace connects and stops independently of Desktop. / 使用全新 Windows 配置，检查缺少依赖时的提示，重新打开面板后重试安装，确认独立工作区可以在不影响桌面版的情况下连接和停止。
+- **Check / 检查** — Start with a clean Windows profile. Check a missing dependency, reopen the panel, retry installation and confirm that a second profile reads the same projects without taking control of the running process. / 使用全新 Windows 配置，检查缺少依赖时的提示，重新打开面板后重试安装，确认第二个配置能读取相同工程，且不能关闭原进程。
+- **First installation / 首次安装** — A service pinned to 0.1.8 passed the lifecycle smoke even after PyPI offered 0.1.9. Compare the installed distribution and running version with an independent stable wheel resolution, then wait for the first update check. / 即使 PyPI 已提供 0.1.9，固定安装 0.1.8 仍能通过启停测试。应独立解析兼容稳定版，对照安装版本和运行版本，再等待首次更新检查完成。

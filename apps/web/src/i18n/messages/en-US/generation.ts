@@ -323,6 +323,7 @@ export const generation = {
   "generation.frame.missingOriginal":
     "The original media is not connected. Choose it again.",
   "generation.frame.unavailableTag": " (media unavailable)",
+  "generation.frame.projectImages": "Project images",
   "generation.frame.addImage": "Add image reference…",
   "generation.reference.add": "Add reference",
   "generation.reference.addMusic": "Add reference music",
@@ -529,6 +530,9 @@ export const generation = {
   "generation.role.subject": "Subject reference",
   "generation.role.tool": "Tool parameter context",
   "generation.role.unsupported": "Unsupported reference",
+  "generation.mode.museReference": "Text / references",
+  "generation.muse.edit": "Connect one source video and optional images. Duration sets the length of the edited video.",
+  "generation.muse.extend": "Extend the first video at its original aspect ratio. Duration sets the length of the new footage. Other inputs are references.",
   "generation.mode.edit": "Edit video",
   "generation.mode.extend": "Extend video",
   "generation.duration.autoVideo": "Automatic duration",

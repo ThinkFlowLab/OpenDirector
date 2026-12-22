@@ -14,6 +14,7 @@ import {
   presetOnlyContent,
   type ReferenceContent,
 } from "../assistant/chatReferenceContent.ts";
+import { referenceCandidates } from "./referenceCandidates.ts";
 import { generationContent } from "./generationReferenceContent.ts";
 import {
   presetImageTitles,
@@ -57,6 +58,7 @@ import {
   serviceGenerationSettings,
   backendAspectRatios,
   happywan4K,
+  isMuseVideo,
   backendReferenceIssue,
   backendReferences,
   modelLabel,
@@ -104,6 +106,7 @@ import type { GenerationJob } from "./generationHistory.ts";
 import {
   frameImageLimitIssue,
   frameImageLimitMessage,
+  frameSelection,
 } from "./frameReferences.ts";
 import { composerReferenceVisibility } from "./composerReferenceVisibility.ts";
 import {
@@ -131,7 +134,7 @@ export interface NodeComposerProps {
     signal: AbortSignal,
   ) => Promise<PromptOptimizationResult>;
   onCancel: () => void;
-  onPickReference: () => void;
+  onPickReference: (field: "firstFrameNodeId" | "lastFrameNodeId") => void;
   /** Failures and warnings worth a canvas toast instead of an inline note. */
   onOptimizationNotice?: (message: string, error: boolean) => void;
   running?: boolean;
@@ -599,7 +602,8 @@ export function NodeComposer({
   const resolutions = backend
     ? backendResolutions(settings, config, incomingNodes)
     : (model?.resolutions ?? []);
-  const firstLast = mode === "video" && settings.videoMode === "first-last";
+  const muse = isMuseVideo(config);
+  const firstLast = !muse && mode === "video" && settings.videoMode === "first-last";
   const klingPreview = config?.inputRules.profile === "higgsfield-kling-4.5-preview";
   const officialPreview = config?.protocol === "kling_video" && config.modelId === "kling-4.5-preview";
   const supportsDraft = klingPreview || officialPreview || config?.protocol === "runninghub";
@@ -664,6 +668,13 @@ export function NodeComposer({
   const frameCandidates = incomingNodes.filter(
     (node) => node.data.kind === "image",
   );
+  const projectFrames = firstLast && referenceControls?.onFrame
+    ? referenceCandidates(
+        referenceControls.nodes.filter((source) => source.type === "image"),
+        referenceControls.assets.filter((asset) => asset.kind === "image"),
+        referenceControls.issue,
+      ).filter((item) => !frameCandidates.some((source) => item.id === `node:${source.id}`))
+    : [];
   const pinnableFrames =
     mode === "video" &&
     backend &&
@@ -709,8 +720,8 @@ export function NodeComposer({
         : [];
   const hasDurationPicker = supportsControl || happywan || durationValues.length > 0;
   const videoModes = [
-    ["reference", t("generation.mode.reference")],
-    ["first-last", t("generation.mode.firstLast")],
+    ["reference", t(muse ? "generation.mode.museReference" : "generation.mode.reference")],
+    ...(!muse ? [["first-last", t("generation.mode.firstLast")] as const] : []),
     ...(serviceModes.includes("edit") ? [["edit", t("generation.mode.edit")] as const] : []),
     ...(serviceModes.includes("extend") ? [["extend", t("generation.mode.extend")] as const] : []),
     ...(serviceModes.includes("continuation")
@@ -911,7 +922,6 @@ export function NodeComposer({
               ] as const
             ).map(([field, label], index) => {
               const id = settings[field];
-              const other = field === "firstFrameNodeId" ? "lastFrameNodeId" : "firstFrameNodeId";
               const node = frameCandidates.find((item) => item.id === id);
               const blocked =
                 backend &&
@@ -962,18 +972,14 @@ export function NodeComposer({
                               })
                             : t("generation.frame.chooseImage", { label })
                     }
-                    onChange={(event) =>
-                      event.target.value === "__add_reference__"
-                        ? onPickReference()
-                        : updateSettings({
-                            [field]: event.target.value || undefined,
-                            ...(config?.protocol === "runninghub" && event.target.value === settings[other]
-                              ? { [other]: undefined }
-                              : {}),
-                          })
-                    }
+                    onChange={(event) => {
+                      const option = projectFrames.find((item) => item.id === event.target.value);
+                      if (option) return mentions.current?.addFrame(option, field);
+                      if (event.target.value === "__add_reference__") return onPickReference(field);
+                      updateSettings(frameSelection(settings, field, event.target.value || undefined, config?.protocol));
+                    }}
                   >
-                    <option value="">{t("generation.frame.noUse")}</option>
+                    <option value="">{t("generation.frame.noUse", { label })}</option>
                     {id && !node && (
                       <option value={id}>
                         {t("generation.frame.missingOriginal")}
@@ -995,6 +1001,15 @@ export function NodeComposer({
                           : ""}
                       </option>
                     ))}
+                    {projectFrames.length > 0 && (
+                      <optgroup label={t("generation.frame.projectImages")}>
+                        {projectFrames.map((item) => (
+                          <option key={item.id} value={item.id} disabled={blocked || !!item.disabledReason}>
+                            {item.title}{item.disabledReason ? ` · ${item.disabledReason}` : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                     <option value="__add_reference__" disabled={blocked}>
                       {t("generation.frame.addImage")}
                     </option>
@@ -1405,6 +1420,11 @@ export function NodeComposer({
             {t("generation.bigmodel.watermarkWaiver")}
           </p>
         )}
+      {muse && adaptiveVideo && (
+        <p className="cw-composer-provider-note" role="note">
+          {t(videoEdit ? "generation.muse.edit" : "generation.muse.extend")}
+        </p>
+      )}
       {dubbingAudioConflict && (
         <p
           className="cw-composer-provider-note cw-dubbing-conflict"
@@ -2012,7 +2032,7 @@ export function NodeComposer({
                       key={ratio}
                       disabled={
                         (backend && !availableRatios?.includes(ratio)) ||
-                        ((adaptiveVideo || frameRatio) && ratio !== "auto") ||
+                        ((happywan && adaptiveVideo || frameRatio) && ratio !== "auto") ||
                         (settings.imagePreset === "product-views" &&
                           ratio !== "16:9")
                       }
