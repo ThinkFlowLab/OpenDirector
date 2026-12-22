@@ -1857,7 +1857,8 @@ def test_segment_rechecks_inputs_before_dispatch(configured_agent, monkeypatch, 
         assert not dispatched
 
 
-def test_confirm_plan_merges_updated_draft_models_and_falls_back_when_original_agent_removed(tmp_path, monkeypatch):
+@pytest.mark.parametrize('partitioned', [False, True])
+def test_confirm_plan_merges_updated_draft_models_and_falls_back_when_original_agent_removed(tmp_path, monkeypatch, partitioned):
     local = LocalProjects(tmp_path)
     old_agent = dict(id=str(uuid4()), modelId='gpt-old', kind='agent', url='http://models.test/v1',
                      connectionType='api', protocol='openai', authMode='none', apiKey='')
@@ -1901,6 +1902,8 @@ def test_confirm_plan_merges_updated_draft_models_and_falls_back_when_original_a
 
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', capture_stream)
     with TestClient(create_app(local), headers=session_headers()) as client:
+        if partitioned:
+            client.headers['X-OpenDirector-Client-Partition'] = str(uuid4())
         _, root = open_project(client, 'Draft Model Merge')
         tid = str(uuid4())
         conv = frames(client.post(root + '/assistant/turns', json={
@@ -1917,10 +1920,17 @@ def test_confirm_plan_merges_updated_draft_models_and_falls_back_when_original_a
             'modelSelections': {'agent': new_agent['id'], 'video': video_cfg['id']},
         }).status_code == 200
 
-        done = frames(client.post(root + f'/assistant/tasks/{tid}/confirm-plan', json={'planRevision': task['planRevision']}))
+        path = root + f'/assistant/tasks/{tid}/confirm-plan'
+        body = {'planRevision': task['planRevision']}
+        done = frames(client.post(path, json=body))
         assert done[-1]['error'] is None
         assert done[-1]['conversation']['tasks'][0]['stage'] == 'completed'
-        assert seen_runs[-1] == (new_agent['id'], {'agent': new_agent['id'], 'video': video_cfg['id']})
+        expected = {'agent': new_agent['id'], 'video': video_cfg['id']}
+        assert seen_runs[-1] == (new_agent['id'], expected)
+        assert done[-1]['conversation']['modelSelections'] == expected
+        replay = frames(client.post(path, json=body))
+        assert replay[-1]['conversation']['modelSelections'] == expected
+        assert len(seen_runs) == 2
 
 
 @pytest.mark.parametrize('runtime', ['default', 'opencode', 'claude', 'codex', 'deepseek', 'pi'])

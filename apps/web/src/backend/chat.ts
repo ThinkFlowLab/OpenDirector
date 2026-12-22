@@ -2,8 +2,32 @@ import { assistant as chineseAssistant } from "../i18n/messages/zh-CN/assistant.
 import type { ReferenceContent } from "../features/assistant/chatReferenceContent.ts";
 import { defaultTranslate } from "../features/assistant/assistantTranslate.ts";
 import type { Translate } from "../i18n/I18nProvider.tsx";
-import { headers, json, request, responseError, storageRequest } from "./api.ts";
 import type { ChatCanvasLink, ChatCanvasLinkCandidate } from "../contracts/generated.ts";
+import { json, request, responseError, sessionFetch, storageRequest } from "./api.ts";
+
+import type {
+  DecisionRecord,
+  PlanAdjustment,
+  DecisionStatus,
+  DecisionTask as LogicalTaskRecord,
+  DecisionAnswerSubmissionItem,
+  InteractionMode,
+} from "../features/assistant/decisionTypes.ts";
+export type {
+  AnswerSource,
+  DecisionOption,
+  DecisionQuestion,
+  DecisionRecord,
+  PlanAdjustment,
+  DecisionStatus,
+  DecisionAnswer as QuestionAnswerItem,
+  DecisionTask as LogicalTaskRecord,
+  DecisionAnswerSubmissionItem,
+  InteractionMode,
+  PlanStep as VersionedPlanStep,
+  PlanRecord as VersionedPlan,
+  TaskStage as LogicalTaskStage,
+} from "../features/assistant/decisionTypes.ts";
 
 export type AgentRuntime =
   | "default"
@@ -31,6 +55,7 @@ export interface RuntimeInfo {
     | "unsupported_version"
     | "unknown";
   supportsSkills?: boolean;
+  supportsAsk?: boolean;
 }
 export interface ChatSkill {
   source?: "builtin" | "workspace" | "project";
@@ -118,6 +143,12 @@ export interface ChatMessage {
   runtimeModel?: string | null;
   thinking?: Thinking;
   source?: "preview" | "model";
+  mode?: InteractionMode;
+  turnId?: string;
+  taskId?: string;
+  segmentKind?: "continuation" | "execution";
+  parentRequestId?: string;
+  decisionRequestId?: string;
   startedAt?: string | null;
   finishedAt?: string | null;
   durationMs?: number | null;
@@ -158,6 +189,8 @@ export interface ChatDraft {
 }
 export interface Conversation extends ChatDraft {
   messages: ChatMessage[];
+  decisions?: DecisionRecord[];
+  tasks?: LogicalTaskRecord[];
   revision?: number;
 }
 
@@ -184,7 +217,8 @@ export function conversationIsEmpty(value: Conversation) {
 }
 
 export type ChatEvent =
-  | { type: "start"; conversation: Conversation }
+  | { type: "start"; turnId?: string; conversation: Conversation }
+  | { type: "queued"; message: ChatMessage }
   | { type: "thinking" }
   | { type: "plan"; entries: ChatPlanEntry[] }
   | ({ type: "tool" } & ChatTool)
@@ -192,7 +226,9 @@ export type ChatEvent =
   | { type: "replace"; text: string }
   | { type: "sources"; sources: ChatSource[] }
   | { type: "compaction"; active: boolean; reason?: string }
-  | { type: "end"; nextTurnId?: string | null; conversation: Conversation | null; error: string | null };
+  | { type: "decision"; decision: DecisionRecord; task?: LogicalTaskRecord | null }
+  | { type: "task"; task: LogicalTaskRecord }
+  | { type: "end"; turnId?: string; nextTurnId?: string | null; conversation: Conversation | null; error: string | null };
 
 export const streamedText = (
   text: string,
@@ -213,6 +249,8 @@ export interface ChatRequest {
   runtime?: AgentRuntime;
   runtimeModel?: string | null;
   skills?: string[];
+  mode?: InteractionMode;
+  planOnly?: boolean;
 }
 
 function normalizeConversation<T extends Conversation>(value: T): T {
@@ -321,9 +359,8 @@ export async function streamChat(
   onEvent: (event: ChatEvent) => void,
   t: Translate = defaultTranslate,
 ) {
-  const response = await fetch("/api" + path(id) + "/turns", {
+  const response = await sessionFetch(path(id) + "/turns", {
     ...json("POST", value),
-    headers: { ...headers, "Content-Type": "application/json" },
     signal,
   });
   await readChatEvents(response, onEvent, t);
@@ -345,8 +382,7 @@ export async function attachChat(
   t: Translate = defaultTranslate,
   conversationId?: string,
 ) {
-  const response = await fetch("/api" + path(id) + `/turns/${turn}/events` + threadQuery(conversationId), {
-    headers,
+  const response = await sessionFetch(path(id) + `/turns/${turn}/events` + threadQuery(conversationId), {
     signal,
   });
   if (response.status === 404) throw new ChatTurnEnded();
@@ -375,7 +411,8 @@ async function readChatEvents(
         buffer = buffer.slice(boundary + 2);
         if (frame.startsWith("data: ")) {
           const event = JSON.parse(frame.slice(6)) as ChatEvent;
-          ended = event.type === "end" && !event.nextTurnId;
+          if (event.type === "start") ended = false;
+          if (event.type === "end" && !event.nextTurnId) ended = true;
           if ((event.type === "start" || event.type === "end") && event.conversation) {
             event.conversation = normalizeConversation(event.conversation);
           }
@@ -404,4 +441,85 @@ export async function runtimeModels(projectId: string, runtime: AgentRuntime, se
     (selected ? `?selected=${encodeURIComponent(selected)}` : ""), { signal });
   if (!selected) runtimeModelCatalogs.set(runtime, { value, expires: Date.now() + discoveryTtlMs });
   return value;
+}
+
+export interface DecisionAnswerReceipt {
+  replayed: boolean;
+  requestId: string;
+  status: DecisionStatus;
+  continuationId: string;
+  busy: boolean;
+  decision: DecisionRecord;
+  task: LogicalTaskRecord;
+}
+
+async function streamSegmentPost(
+  endpoint: string,
+  body: Record<string, unknown>,
+  signal: AbortSignal,
+  onEvent: (event: ChatEvent) => void,
+  t: Translate,
+) {
+  const response = await sessionFetch(endpoint, {
+    ...json("POST", body),
+    signal,
+  });
+  await readChatEvents(response, onEvent, t);
+}
+
+export function submitDecisionAnswer(
+  projectId: string,
+  requestId: string,
+  answers: DecisionAnswerSubmissionItem[],
+): Promise<DecisionAnswerReceipt> {
+  return request<DecisionAnswerReceipt>(
+    path(projectId) + `/decisions/${requestId}/answers`,
+    json("POST", { answers }),
+  );
+}
+
+export const streamDecisionContinuation = (
+  projectId: string,
+  continuationId: string,
+  signal: AbortSignal,
+  onEvent: (event: ChatEvent) => void,
+  t: Translate = defaultTranslate,
+) =>
+  streamSegmentPost(
+    path(projectId) + `/continuations/${continuationId}`,
+    {},
+    signal,
+    onEvent,
+    t,
+  );
+
+export const streamPlanConfirmation = (
+  projectId: string,
+  taskId: string,
+  planRevision: number,
+  signal: AbortSignal,
+  onEvent: (event: ChatEvent) => void,
+  t: Translate = defaultTranslate,
+) =>
+  streamSegmentPost(
+    path(projectId) + `/tasks/${taskId}/confirm-plan`,
+    { planRevision },
+    signal,
+    onEvent,
+    t,
+  );
+
+export function adjustTaskPlan(
+  projectId: string,
+  taskId: string,
+  planRevision: number,
+  adjustment?: PlanAdjustment | string | null,
+) {
+  return request<{ task: LogicalTaskRecord }>(
+    path(projectId) + `/tasks/${taskId}/adjust-plan`,
+    json("POST", {
+      ...(typeof adjustment === "object" && adjustment ? adjustment : { prompt: adjustment ?? null }),
+      planRevision,
+    }),
+  );
 }
