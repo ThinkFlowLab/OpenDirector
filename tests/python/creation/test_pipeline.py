@@ -6,6 +6,7 @@ from uuid import UUID, uuid4, uuid5
 
 import pytest
 
+from opendirector.application.creation.creation_canvas import asset_ref
 from opendirector.application.creation.creation_generation import CreationGeneration
 from opendirector.application.creation.creation_pipeline import PipelineExecutor
 from opendirector.domain.creation.commands import parse_command
@@ -17,7 +18,7 @@ from opendirector.domain.creation.pipeline import (
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
-from test_creation_canvas_service import media, project, send, ver
+from test_creation_canvas_service import image_material, media, project, send, text_material, ver, video_material
 
 
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
@@ -114,6 +115,44 @@ async def _wait_pipeline(pipelines, project_id, execution_id, *, targets=('succe
             return status
         await asyncio.sleep(0.02)
     raise AssertionError(f'Pipeline {execution_id} did not reach {targets}: {status}')
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('material', ['text', 'image', 'video'])
+async def test_a_step_following_a_material_node_is_planned_from_its_asset(project, material):
+    store, pid, session = project
+    generation, pipelines, config = _make_runtime(project, StubProvider())
+    placed = {'image': image_material, 'video': video_material}
+    source, _ = text_material(project) if material == 'text' else placed[material](project, 'Keeper')
+    node, spec = _make_text_node(project, config, 'summarize the source')
+    _link(project, source, node, spec)
+    scope = SelectionPipelineScope(kind='selection', itemIds=[node.id])
+    planned = await pipelines.plan(pid, scope)
+    assert not planned['issues'] and [step['itemId'] for step in planned['steps']] == [str(node.id)]
+    await generation.start()
+    await pipelines.start()
+    try:
+        start = parse_command({
+            'type': 'pipeline.start', 'projectId': str(pid), 'commandId': str(uuid4()),
+            'payload': {'scope': scope.model_dump(mode='json')},
+        })
+        await generation.execute(start, session=session)
+        assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'succeeded'
+        assert (await pipelines.plan(pid, scope))['steps'][0]['cached']
+        if material == 'text':
+            assert send(store, pid, 'asset.writeText', session=session, name='Other.md', text='v2').status == 'applied'
+            changed = store.snapshot(pid).assets[-1]
+        else:
+            _, changed = placed[material](project, 'Other', 'red')
+        source = next(item for item in store.snapshot(pid).canvasItems if item.id == source.id)
+        assert send(store, pid, 'canvas.materialize', session=session, versions=[ver('canvas_item', source)],
+                    itemId=source.id, asset=asset_ref(changed)).status == 'applied'
+        replanned = await pipelines.plan(pid, scope)
+        assert not replanned['steps'][0]['cached']
+        assert replanned['steps'][0]['inputFingerprint'] != planned['steps'][0]['inputFingerprint']
+    finally:
+        await pipelines.close()
+        await generation.close()
 
 
 @pytest.mark.anyio

@@ -1,6 +1,9 @@
 """Real committed commands: no alternate graph and no visible execution nodes."""
 from io import BytesIO
 import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from PIL import Image
@@ -70,20 +73,31 @@ def text_material(project, title='Source', text='v1'):
     return store.snapshot(project_id).canvasItems[-1], asset
 
 
-def image_material(project, title):
-    store, project_id, session = project
+def image_material(project, title, color='blue'):
     image = BytesIO()
-    Image.new('RGB', (16, 16), 'blue').save(image, 'PNG')
+    Image.new('RGB', (16, 16), color).save(image, 'PNG')
+    return placed_material(project, title, 'image', f'{title}.png', image.getvalue())
+
+
+def video_material(project, title, color='blue'):
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / f'{title}.mp4'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=c={color}:s=64x64:r=24',
+                        '-frames:v', '24', '-c:v', 'mpeg4', str(path)], check=True)
+        return placed_material(project, title, 'video', path.name, path.read_bytes())
+
+
+def placed_material(project, title, kind, name, data):
+    store, project_id, session = project
     handle = uuid4()
-    name = f'{title}.png'
-    writer = CreationAssets(store).uploads.begin(project_id, handle, session, name, expected_kind='image')
-    writer.write(image.getvalue())
+    writer = CreationAssets(store).uploads.begin(project_id, handle, session, name, expected_kind=kind)
+    writer.write(data)
     writer.finish()
     assert send(store, project_id, 'asset.import', session=session, uploadHandle=handle,
-        name=name, expectedKind='image').status == 'applied'
+        name=name, expectedKind=kind).status == 'applied'
     asset = store.snapshot(project_id).assets[-1]
     assert send(store, project_id, 'canvas.show', session=session, item=dict(id=uuid4(),
-        projectId=project_id, kind='image', title=title,
+        projectId=project_id, kind=kind, title=title,
         binding=dict(role='material', objectRef=asset_ref(asset)))).status == 'applied'
     return store.snapshot(project_id).canvasItems[-1], asset
 
