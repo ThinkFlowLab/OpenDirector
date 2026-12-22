@@ -111,7 +111,12 @@ try {
     await page.getByTestId("workspace-mode-agent").click();
     const assistant = page.locator("#canvas-assistant");
     const editor = assistant.getByRole("textbox", {name: en ? "Message content" : "消息内容", exact: true});
-    await until(() => call(path + "/assistant"), c => !!c.modelSelections.agent);
+    // Drafts and model selections belong to the browser's client partition.
+    const readConversation = () => page.evaluate(async projectId => {
+      const {conversation} = await import("/src/backend/chat.ts");
+      return (await conversation(projectId)).conversation;
+    }, pid);
+    await until(readConversation, c => !!c.modelSelections.agent);
     const before = requests.length;
     const send = assistant.getByRole("button", {name: en ? "Send message" : "发送消息", exact: true});
     const dialog = page.locator("dialog.cw-spend-dialog[open]");
@@ -123,7 +128,7 @@ try {
       await dialog.waitFor();
       const pending = await call(path);
       const review = pending.spendRequests.find(r => r.status === "pending");
-      const conversation = await until(() => call(path + "/assistant"), c => c.messages.at(-1)?.status === "complete");
+      const conversation = await until(readConversation, c => c.messages.at(-1)?.status === "complete");
       assert.equal(review.agentRunId, conversation.messages.at(-2).id);
       assert.equal(pending.jobs.length, 0);
       assert.equal(pending.spendCalls?.length ?? 0, 0);
@@ -178,7 +183,7 @@ try {
     }
     await checkSettlement();
     assert.equal(await editor.innerText(), draft);
-    await until(() => call(path + "/assistant"), value => value.draft === draft);
+    await until(readConversation, value => value.draft === draft);
     if (evidence) await page.screenshot({path: `${evidence}/spend-agent-${operation}-${locale}.png`});
     await page.reload();
     await page.locator('.cw-workspace[aria-busy="false"]').waitFor();

@@ -68,7 +68,7 @@ async function checkToolEstimate(page, locale, evidence) {
   await page.locator(".cw-workspace").focus();
   await page.keyboard.press("Shift+Digit1");
   await page.locator(`.react-flow__node[data-id="${sourceId}"]`).click();
-  await page.getByRole("button", {name: en ? "Marketing tools" : "营销工具", exact: true}).click();
+  await page.getByRole("button", {name: en ? "Tools" : "工具", exact: true}).click();
   await page.getByRole("menuitem", {name: en ? "Motion poster" : "动态海报", exact: true}).click();
   const panel = page.locator(".cw-node-task-panel"), estimate = page.locator(".cw-node-action-dock .cw-spend-estimate");
   const save = async prompt => {
