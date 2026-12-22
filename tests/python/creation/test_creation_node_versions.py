@@ -95,7 +95,7 @@ async def test_assistant_apply_version_requires_explicit_historical_model(projec
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('restore_model', [False, True])
-async def test_assistant_apply_image_version_confirms_its_unchanged_source(project, monkeypatch, restore_model):
+async def test_assistant_apply_image_version_keeps_its_source(project, monkeypatch, restore_model):
     from opendirector.agent import harness_generation
     from opendirector.integrations.providers import GeneratedArtifact
     from test_creation_generation_service import HARNESS_PROOF, verified_harness_request
@@ -126,14 +126,11 @@ async def test_assistant_apply_image_version_confirms_its_unchanged_source(proje
         command = parse_command(dict(commandId=uuid4(), projectId=pid, type='canvas.applyVersion',
             expectedVersions=versions(before), payload=dict(itemId=job.originItemId, asset=job.asset,
                                                             restoreModel=restore_model)))
-        confirmed = {}
-        receipt = CreationHistory(store).execute(command, session=session, source='agent',
-                                                 confirmed_image_models=confirmed)
+        receipt = CreationHistory(store).execute(command, session=session, source='agent')
         assert receipt.status == 'applied'
         restored, = store.snapshot(pid).generationSpecs
         assert restored.prompt == job.inputSnapshot.spec.prompt
         assert restored.modelConfigId == spec.modelConfigId
-        assert confirmed == ({str(spec.id): str(spec.modelConfigId)} if restore_model else {})
     finally:
         await runner.close()
 

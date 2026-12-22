@@ -2875,8 +2875,8 @@ def check_image_capability_renegotiates_per_turn_and_get_stays_read_only(assista
     vision = {**base, 'id': vision_id, 'modelId': 'vision-model',
               'inputModalities': ['text', 'image']}
     text = {**base, 'id': text_id, 'modelId': 'text-model', 'inputModalities': ['text']}
-    monkeypatch.setattr(ModelConfigs, 'resolve',
-                        lambda self, config_id, kind: dict(vision if str(config_id) == vision_id else text))
+    monkeypatch.setattr(ModelConfigs, 'resolve', lambda self, config_id, kind, *, include_harness=True:
+                        dict(vision if str(config_id) == vision_id else text))
     runs = []
 
     async def capture_stream(self, run):
@@ -2955,7 +2955,7 @@ def check_image_capability_renegotiates_per_turn_and_get_stays_read_only(assista
     from opendirector.domain.projects import ProjectError
     missing_id = str(uuid4())
 
-    def reject_missing(self, config_id, kind):
+    def reject_missing(self, config_id, kind, *, include_harness=True):
         if str(config_id) == missing_id:
             raise ProjectError('所选模型不存在或类别不符。', 409)
         return dict(vision if str(config_id) == vision_id else text)
@@ -3444,7 +3444,7 @@ def test_attachment_turn_audits_metadata_without_persisting_image_bytes(tmp_path
         plain = {**base_config, 'id': text_id, 'modelId': 'text-model',
                  'inputModalities': ['text']}
         monkeypatch.setattr(ModelConfigs, 'resolve',
-                            lambda self, config_id, kind: dict(
+                            lambda self, config_id, kind, *, include_harness=True: dict(
                                 vision if str(config_id) == vision_id else plain))
         captured = []
 
@@ -3543,7 +3543,7 @@ def test_attachment_content_verification_failure_emits_no_image_part(tmp_path, m
                   'url': 'http://models.test/v1', 'connectionType': 'api', 'protocol': 'openai',
                   'authMode': 'none', 'apiKey': '', 'inputModalities': ['text', 'image']}
         monkeypatch.setattr(ModelConfigs, 'resolve',
-                            lambda self, config_id, kind: dict(vision))
+                            lambda self, config_id, kind, *, include_harness=True: dict(vision))
         captured = []
 
         async def capture_stream(self, run):
@@ -3595,7 +3595,8 @@ def test_attachment_budget_omits_deterministically_and_off_keeps_baseline(tmp_pa
         vision = {'id': vision_id, 'kind': 'agent', 'modelId': 'vision-model',
                   'url': 'http://models.test/v1', 'connectionType': 'api', 'protocol': 'openai',
                   'authMode': 'none', 'apiKey': '', 'inputModalities': ['text', 'image']}
-        monkeypatch.setattr(ModelConfigs, 'resolve', lambda self, config_id, kind: dict(vision))
+        monkeypatch.setattr(ModelConfigs, 'resolve',
+                            lambda self, config_id, kind, *, include_harness=True: dict(vision))
         captured = []
 
         async def capture_stream(self, run):
