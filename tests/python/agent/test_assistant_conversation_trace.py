@@ -155,7 +155,6 @@ def test_turn_audit_endpoint_returns_only_audit_sections_without_writing(assista
 def test_interrupted_streaming_turn_is_not_reported_as_running(assistant, tmp_path):
     client, path, _ = assistant
     conversation = client.get(path).json()['conversationId']
-    conversation = client.get(path).json()['conversationId']
     send(client, path, conversation, '中断')
     file = conversation_file(tmp_path)
     saved = stream_messages(file)

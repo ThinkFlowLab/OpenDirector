@@ -71,7 +71,7 @@ export const trace = {
   "trace.overview.noData": "No timing data",
   "trace.overview.slowest": "Slowest turn",
   "trace.overview.zero": "Zero duration",
-  "trace.audit.title": "Memory audit",
+  "trace.audit.title": "Memory and attachments audit",
   "trace.audit.memory.title": "Memory",
   "trace.audit.memory.mode": "Mode: {mode}",
   "trace.audit.memory.envelope": "Envelope {version} · {bytes} B · {dropped} dropped",

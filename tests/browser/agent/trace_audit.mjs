@@ -148,7 +148,7 @@ assert.equal(truncated.attachment.reason, "image_attachment_limit");
 
 const copy = {
   "en-US": {
-    title: "Memory audit",
+    title: "Memory and attachments audit",
     lines: [
       "Memory", "Mode: Shadow", "Envelope v2 · 812 B · 1 dropped", "Model: vision-agent", "Runtime: default",
       "Capability: Image input ready · model yes · runtime yes · policy yes",
@@ -164,7 +164,7 @@ const copy = {
     truncated: ["Mode: Auto", "Reason: Attachment count limit reached · Selected 1 · 1800 B · 5 candidates", "Audit lists were truncated."],
   },
   "zh-CN": {
-    title: "记忆审计",
+    title: "记忆与附件审计",
     lines: [
       "记忆", "模式：影子", "信封 v2 · 812 字节 · 丢弃 1", "模型：vision-agent", "运行时：default",
       "能力协商：图片输入已就绪 · 模型 是 · 运行时 是 · 策略 是",

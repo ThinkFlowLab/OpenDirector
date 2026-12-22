@@ -71,7 +71,7 @@ export const trace = {
   "trace.overview.noData": "暂无耗时数据",
   "trace.overview.slowest": "最慢的一轮",
   "trace.overview.zero": "耗时为零",
-  "trace.audit.title": "记忆审计",
+  "trace.audit.title": "记忆与附件审计",
   "trace.audit.memory.title": "记忆",
   "trace.audit.memory.mode": "模式：{mode}",
   "trace.audit.memory.envelope": "信封 {version} · {bytes} 字节 · 丢弃 {dropped}",
