@@ -109,6 +109,11 @@ try {
   verification.resolve();
   await page.getByRole("option", { name: "Codex · Image generation", selected: true }).waitFor();
 
+  const addImage = page.getByRole("toolbar", { name: "Canvas creation tools" })
+    .getByRole("button", { name: "Add Image", exact: true });
+  const imageSources = async () => (await api(path + "/canvas")).generationSpecs
+    .filter(spec => spec.kind === "image").map(spec => spec.modelConfigId);
+  const expectedSources = [];
   for (const afterRefresh of [true, false]) {
     verified = afterRefresh;
     statusPause = Promise.withResolvers();
@@ -127,8 +132,13 @@ try {
     await pendingCatalog;
     assert.equal(await codexOption.count(), 0, "The pending scoped catalog cannot expose a stale Codex choice");
     assert.equal(await apiOption.getAttribute("aria-selected"), "false");
-    catalogPause.resolve();
+    await page.keyboard.press("Escape");
+    await addImage.click();
+    await page.locator(".cw-toast").getByText("Checking…", { exact: true }).waitFor();
+    assert.deepEqual((await imageSources()).sort(), [...expectedSources].sort(), "Do not persist a fallback while the source is being checked");
 
+    catalogPause.resolve();
+    await picker.click();
     if (verified) {
       await page.getByRole("option", { name: "Codex · Image generation", selected: true }).waitFor();
     } else {
@@ -137,8 +147,16 @@ try {
       assert.equal(await apiOption.getAttribute("aria-selected"), "false");
     }
     assert.equal((await readAssistant()).modelSelections.image, harnessModel.id);
+    await page.keyboard.press("Escape");
+    await addImage.click();
+    expectedSources.push(verified ? harnessModel.id : apiModel.id);
+    for (let retry = 0; retry < 80 && (await imageSources()).length < expectedSources.length; retry++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.deepEqual((await imageSources()).sort(), [...expectedSources].sort());
   }
 
+  await picker.click();
   await apiOption.click();
   await expectSaved(apiModel.id);
   assert.equal((await readAssistant()).automaticImageSelection, false);

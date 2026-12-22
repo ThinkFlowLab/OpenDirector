@@ -344,12 +344,12 @@ class CreationCanvas:
     def _available(self, asset):
         return self.assets.reference_available(asset.projectId, asset.id)
 
-    def execute(self, command, *, session=None, source='ui', preferred_image_model=None, available_image_models=None):
+    def execute(self, command, *, session=None, source='ui', preferred_image_model=None, assignment_models=None):
         apply = partial(self.apply, command=command, source=source, preferred_image_model=preferred_image_model,
-                        available_image_models=available_image_models)
+                        assignment_models=assignment_models)
         return self.projects.commit(command, apply, session=session, source=source)
 
-    def apply(self, before, command, *, source='ui', preferred_image_model=None, available_image_models=None):
+    def apply(self, before, command, *, source='ui', preferred_image_model=None, assignment_models=None):
         data = before.model_dump(mode='json')
         operations = command.payload.operations if command.type == 'creation.batch' else [command]
         for operation in operations:
@@ -370,11 +370,12 @@ class CreationCanvas:
                 current_model = previous['modelConfigId'] if previous else None
                 if current_model:
                     validate_agent_source_change(spec['kind'], current_model, spec['modelConfigId'], UUID(spec['id']))
-                elif available_image_models is not None and spec['kind'] == 'image' and spec['modelConfigId']:
+                elif assignment_models is not None and spec['modelConfigId']:
                     requested = spec['modelConfigId']
-                    if requested in HARNESS_CONFIG_KINDS and requested not in available_image_models:
+                    kind = 'agent' if spec['kind'] == 'text' else spec['kind']
+                    if requested in HARNESS_CONFIG_KINDS and assignment_models.get(requested) != kind:
                         raise ContractError('harness_settings_changed', 'Harness 环境已变化，请在设置中重新验证。', UUID(spec['id']))
-                    if preferred_image_model in available_image_models:
+                    if kind == 'image' and assignment_models.get(preferred_image_model) == 'image':
                         validate_agent_source_change('image', preferred_image_model, requested, UUID(spec['id']))
             if spec['promptContent'] is not None and (previous is None or any(spec[key] != previous[key] for key in ('prompt', 'promptContent'))):
                 spec['prompt'] = prompt_projection(data, spec)
@@ -1127,23 +1128,24 @@ class CreationCanvas:
             models.extend(configs.harness_sources(runtime=active_harness, environment=environment))
         return models
 
-    def image_models_for_assignment(self, command, preferred_image_model, availability, active_harness, *, harness_model=None):
+    def models_for_assignment(self, command, preferred_image_model, availability, active_harness, *, harness_model=None):
         operations = command.payload.operations if command.type == 'creation.batch' else (command,)
-        image_writes = [
+        assignments = [
             operation for operation in operations
             if isinstance(operation.payload, (CanvasCreateGeneration, SpecWrite))
-            and operation.payload.spec.kind == 'image' and operation.payload.spec.modelConfigId
-            and (preferred_image_model in HARNESS_CONFIG_KINDS or str(operation.payload.spec.modelConfigId) in HARNESS_CONFIG_KINDS)
+            and operation.payload.spec.modelConfigId
+            and (str(operation.payload.spec.modelConfigId) in HARNESS_CONFIG_KINDS
+                 or (operation.payload.spec.kind == 'image' and preferred_image_model in HARNESS_CONFIG_KINDS))
         ]
-        if not image_writes:
+        if not assignments:
             return None
-        if all(operation.type == 'generationSpec.update' for operation in image_writes):
+        if all(operation.type == 'generationSpec.update' for operation in assignments):
             snapshot = self.projects.snapshot(command.projectId)
             configured = {spec.id for spec in snapshot.generationSpecs if spec.modelConfigId}
-            if all(operation.payload.spec.id in configured for operation in image_writes):
+            if all(operation.payload.spec.id in configured for operation in assignments):
                 return None
         models = self.model_catalog(availability, active_harness, harness_model=harness_model)
-        return {model['id'] for model in models if model['kind'] == 'image'}
+        return {model['id']: model['kind'] for model in models}
 
     def projection(self, project_id, snapshot=None, *, active_harness=None, harness_model=None):
         from opendirector.application.creation.creation_generation import CreationGeneration

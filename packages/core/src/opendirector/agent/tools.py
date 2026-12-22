@@ -1600,13 +1600,13 @@ class AgentTools:
                 'generationSpec.create', 'generationSpec.update', 'canvas.createGeneration', 'creation.batch',
             }:
                 canvas = CreationCanvas(self.projects)
-                image_models = await asyncio.to_thread(canvas.image_models_for_assignment, command, preferred_image_model,
-                                                       self.availability, native_runtime, harness_model=runtime_model)
-                if image_models is None:
+                assignment_models = await asyncio.to_thread(canvas.models_for_assignment, command, preferred_image_model,
+                                                            self.availability, native_runtime, harness_model=runtime_model)
+                if assignment_models is None:
                     receipt = await asyncio.to_thread(self.projects.execute, command, session=session, source='agent')
                 else:
                     receipt = await asyncio.to_thread(canvas.execute, command, session=session, source='agent',
-                                                      preferred_image_model=preferred_image_model, available_image_models=image_models)
+                                                      preferred_image_model=preferred_image_model, assignment_models=assignment_models)
             elif command.type in {'asset.writeText', 'artifact.publish'}:
                 if config is not None:
                     provenance = AssetProvenance(source='agent_written', agentRunId=turn_id,

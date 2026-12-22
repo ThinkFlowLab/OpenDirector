@@ -2376,7 +2376,8 @@ async def test_assistant_checks_only_available_image_preferences_for_new_nodes(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('batch', [False, True])
-async def test_assistant_uses_the_current_catalog_when_assigning_an_image_source(project, tmp_path, monkeypatch, batch):
+@pytest.mark.parametrize('kind', ['image', 'text'])
+async def test_assistant_uses_the_current_catalog_when_assigning_a_harness_source(project, tmp_path, monkeypatch, batch, kind):
     from opendirector.agent.context import RunContext
     from opendirector.agent.gateway import ToolGateway
     from opendirector.agent.tools import AgentTools
@@ -2384,31 +2385,32 @@ async def test_assistant_uses_the_current_catalog_when_assigning_an_image_source
 
     store, pid, session = project
     configs = ModelConfigs(store.local.repository)
-    api = configs.save('image', 'http://127.0.0.1:9/v1', 'available-image', '', connection_type='self_hosted',
+    model_kind = 'agent' if kind == 'text' else kind
+    api = configs.save(model_kind, 'http://127.0.0.1:9/v1', 'available-model', '', connection_type='self_hosted',
                        protocol='openai', auth_mode='none', capability_auto_check=False)
-    configs.save_harness_capabilities('codex', ['image'])
-    _, revision = configs.harness_for_verification('codex', 'image')
-    configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF)
+    configs.save_harness_capabilities('codex', [model_kind])
+    _, revision = configs.harness_for_verification('codex', model_kind)
+    configs.mark_harness_verified('codex', model_kind, revision, HARNESS_PROOF)
     codex, = configs.harness_sources(runtime='codex')
     probes = []
 
     def current_environment(_configs, runtime, *, model_id=None):
         probes.append((runtime, model_id))
-        return {'verificationFingerprint': HARNESS_PROOF, 'imageVerificationFingerprint': 'b' * 64}
+        return {'verificationFingerprint': 'b' * 64, 'imageVerificationFingerprint': 'b' * 64}
 
     monkeypatch.setattr(CreationCanvas, '_harness_environment', staticmethod(current_environment))
     run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session, directory=tmp_path,
                      config=None, messages=[], selected_skills=[], runtime_model='selected-image-model',
-                     model_selections={'image': codex['id']})
+                     model_selections={'image': codex['id']} if kind == 'image' else {})
     gateway = ToolGateway(AgentTools(store, None, configs), run)
     try:
         discovery = await gateway.call('discover', 'read_project', {})
-        assert [model['id'] for model in discovery.value['models'] if model['kind'] == 'image'] == [api['id']]
+        assert [model['id'] for model in discovery.value['models'] if model['kind'] == model_kind] == [api['id']]
         for name, source in [('stale', codex), ('available', api)]:
-            spec = dict(id=str(uuid4()), projectId=str(pid), kind='image', purpose='generation', modelConfigId=source['id'])
+            spec = dict(id=str(uuid4()), projectId=str(pid), kind=kind, purpose='generation', modelConfigId=source['id'])
             command = dict(type='generationSpec.create', payload=dict(spec=spec))
             if batch:
-                item = dict(id=str(uuid4()), projectId=str(pid), kind='image', title='Station',
+                item = dict(id=str(uuid4()), projectId=str(pid), kind=kind, title='Station',
                             binding=dict(role='generation', objectRef=dict(id=spec['id'])))
                 command = dict(type='creation.batch', payload=dict(operations=[
                     dict(type='canvas.createGeneration', payload=dict(spec=spec, item=item))]))
@@ -2421,7 +2423,7 @@ async def test_assistant_uses_the_current_catalog_when_assigning_an_image_source
                 assert result.value.get('status') == 'applied', result.value
         persisted, = store.snapshot(pid).generationSpecs
         assert str(persisted.modelConfigId) == api['id']
-        assert probes == [('codex', 'selected-image-model')] * 3
+        assert probes == [('codex', 'selected-image-model')] * (3 if kind == 'image' else 2)
     finally:
         await gateway.close()
 
