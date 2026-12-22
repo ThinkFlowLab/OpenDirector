@@ -550,7 +550,8 @@ _UNAVAILABLE_MODEL = '所选模型不存在或类别不符，请在设置中配�
 
 def localized_pipeline_issue(language, issue):
     if not issue or not (issue['code'].startswith(('harness_', 'image_input_')) or issue['code'] in {
-                         'reference_invalid', 'revision_conflict', 'pipeline_submission_unknown', 'pipeline_source_changed'}
+                         'reference_invalid', 'revision_conflict', 'pipeline_submission_unknown',
+                         'generation_submission_unknown', 'pipeline_source_changed'}
                          or issue['message'] == _UNAVAILABLE_MODEL):
         return issue
     messages = {locale: localized_error_for_language(locale, chinese=issue['message'], status=422, code=issue['code'])
