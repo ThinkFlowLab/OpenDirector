@@ -1,4 +1,5 @@
 import asyncio
+import json
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -17,10 +18,68 @@ from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from test_creation_generation_service import anyio_backend
-from test_tool_tasks import edit_server, mask_part, mask_part_raw, project, sound_mp4, upload, video_frame
+from test_tool_tasks import (
+    CHAT, configure_structure_reference, edit_server, mask_part, mask_part_raw, output_frames, project,
+    sound_mp4, structure_reference_server, upload, video_frame,
+)
 from test_video_blockout import BODIES, configure_blockout, services
 
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
+
+
+@pytest.mark.anyio
+async def test_structure_reference_reserves_only_the_translation_it_sends(project, tmp_path):
+    store, pid, session = project
+    configs = configure_structure_reference(store)
+    configs.save(*CHAT, '', connection_type='self_hosted', protocol='openai', auth_mode='none', capability_auto_check=False)
+    for model in configs.list():
+        rate = '0.40' if model['kind'] == 'agent' else '0'
+        configs.set_price(model['id'], dict(unit='request', rate=rate, currency='USD'))
+    source = upload(store, pid, session, 'clip.mp4', sound_mp4(1))
+    posts, prompts, depths = [], [], []
+    video = structure_reference_server(prompts, depths, tmp_path)
+
+    def handle(request):
+        posts.append(request.url.path)
+        if request.url.path == '/v1/chat/completions':
+            assert json.loads(request.content)['messages'][-1]['content'] == '白色帆船 /no_think'
+            return httpx.Response(200, json={'choices': [{'message': {'content': 'white sailboat'}}]})
+        return video(request)
+
+    service = ToolTasks(store.local, configs, CreationToolAssets(store), projects=store,
+                        transport=httpx.MockTransport(handle), poll_interval=0)
+    runner = CreationGeneration(store, configs)
+    runner.tool_tasks = service
+    turn, task_id = uuid4(), str(uuid4())
+    try:
+        await runner.execute(policy(store, UUID(pid), threshold='0.30', currency='USD'), session=session)
+        for prompt in ('person', '人物', ''):
+            estimate = service.quote(pid, dict(id=str(uuid4()), tool='video-structure-reference',
+                sourceAssetIds=[source], parameters=dict(prompt=prompt)), session)
+            assert estimate['amount'] == 0
+            assert all(line.operation != 'text.chat' for line in estimate['quote'].lines)
+        result = await AgentTools(store, runner, configs).execute(UUID(pid), turn, session, 'reference',
+            'video_structure_reference', dict(taskId=task_id, sourceAssetId=source, resolution='480P',
+            subjects='白色帆船，白色帆船', output='subject-depth'), [], None)
+        assert result['status'] == 'awaiting_confirmation'
+        assert not posts and not service.list(pid) and not store.snapshot(pid).spendCalls
+        pending = store.snapshot(pid).spendRequests[-1]
+        assert pending.quote.total('USD') == Decimal('0.40')
+        await runner.execute(review(UUID(pid), pending), session=session)
+        await asyncio.gather(*list(service.jobs.values()))
+        task = service.get(pid, task_id)
+        assert task['status'] == 'succeeded', task['error']
+        assert posts == ['/v1/chat/completions', '/v1/videos/segmentations', '/v1/videos/depth']
+        assert prompts == ['white sailboat'] and depths[0]['frames'] == 24
+        frames, stream = output_frames(store, pid, task, tmp_path)
+        assert len(frames) == 24 and stream['codec_name'] == 'h264'
+        saved = CreationProjects(LocalProjects(tmp_path)).snapshot(UUID(pid))
+        assert len(saved.spendCalls) == 3 and all(c.state == 'completed' for c in saved.spendCalls)
+        assert [c.calculated for c in saved.spendCalls if c.line.operation == 'text.chat'] == [Decimal('0.40')]
+        assert review_status(saved, turn)['turn']['settled'] == Decimal('0.40')
+    finally:
+        await service.close()
+        await runner.close()
 
 
 def fasth3_editor(store):

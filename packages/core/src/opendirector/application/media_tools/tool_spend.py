@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import UUID, uuid5
 
 from opendirector.application.creation import creation_spend
-from opendirector.application.media_tools.tool_context import CONCEPTS, concept_parts
+from opendirector.application.media_tools.tool_context import concept_parts, local_concept
 from opendirector.application.media_tools.tool_image_edits import PRESETS
 from opendirector.application.media_tools.tool_image_segments import SMART_LAYERS
 from opendirector.domain.creation.base import digest
@@ -21,19 +21,20 @@ def tool_quote(task, records):
     parts = concept_parts(prompt)
     boxes = task.get('boxes') or []
     counts = {capability: 1 for capability in models}
-    if 'text.chat' in counts:
-        counts['text.chat'] = 0
-    if tool in {'cutout', 'layer-decompose', 'video-matting', 'selection-preview'}:
+    if 'image.segment' in counts:
         if tool == 'layer-decompose':
             mode = parameters.get('mode', 'smart')
             parts = parts if mode == 'description' else []
             boxes = boxes if mode == 'boxes' else []
-        if 'image.segment' in counts:
-            counts['image.segment'] = len(boxes) or len(parts) or len(SMART_LAYERS)
-        if 'text.chat' in counts and not boxes:
-            counts['text.chat'] = sum(not part.isascii() and part not in CONCEPTS for part in parts)
-    elif tool in {'video-edit', 'video-partial-reshoot', 'video-subtitle-erasure', 'dynamic-poster'} and 'text.chat' in counts:
-        counts['text.chat'] = int(bool(prompt) and not prompt.isascii())
+        counts['image.segment'] = len(boxes) or len(parts) or len(SMART_LAYERS)
+        if boxes:
+            parts = []
+    if 'text.chat' in counts:
+        counts['text.chat'] = 0
+        if 'image.segment' in counts or tool in {'video-matting', 'video-structure-reference'}:
+            counts['text.chat'] = sum(local_concept(part) is None for part in parts)
+        elif tool in {'video-edit', 'video-partial-reshoot', 'video-subtitle-erasure', 'dynamic-poster'}:
+            counts['text.chat'] = int(bool(prompt) and not prompt.isascii())
     if tool == 'image-presets' and 'image.edit' in counts:
         preset = PRESETS.get(parameters.get('preset', 'three-view'))
         if preset is not None:
