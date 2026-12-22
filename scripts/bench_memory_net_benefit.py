@@ -542,13 +542,13 @@ def run_calibration(*, runs=1):
                     'off': {'OPENDIRECTOR_MEMORY': 'off'},
                     'auto': {'OPENDIRECTOR_MEMORY': 'auto'},
                 },
-                'note': 'Only OPENDIRECTOR_MEMORY differs between off and auto; each run uses a fresh copy of the same seeded isolated project.',
+                'note': 'Only OPENDIRECTOR_MEMORY differs between off and auto; each run uses a fresh copy of the same seeded isolated project and an opaque client session id.',
             },
             'fixture': {
                 'kind': 'deterministic loopback AgentRuntimes.stream fixture',
                 'providerCalls': 0,
                 'hotPathExtraModelCalls': summary_auto['extraModelCalls'],
-                'note': 'Memory envelope bytes, prompt bytes, reply bytes, tool/observation calls, failed turns and wall-clock latency are measured from the real app, persistence and timing files while the model response is a deterministic in-process fixture.',
+                'note': 'Memory envelope bytes, prompt bytes, reply bytes and wall-clock latency come from the real app, persistence and timing files; tool/observation calls, repeated calls and failed turns come from the deterministic in-process fixture script events.',
             },
             'measurement': {
                 'measured': [
@@ -557,8 +557,8 @@ def run_calibration(*, runs=1):
                     'outputBytes (UTF-8 bytes of persisted assistant reply text)',
                     'memoryEnvelopeBytes (timing audit memory.envelope.bytes)',
                     'turnLatencyMs (wall-clock around POST /assistant/turns)',
-                    'toolCalls/repeatedToolCalls/observationCalls/repeatedObservationCalls',
-                    'userCorrectionTurns/failedTurns/correctionOrFailedTurns',
+                    'toolCalls/repeatedToolCalls/observationCalls/repeatedObservationCalls (fixture-scripted tool events)',
+                    'userCorrectionTurns/failedTurns/correctionOrFailedTurns (prompts, persisted user texts and fixture tool/reply status)',
                     'modelCalls/extraModelCalls',
                 ],
                 'estimated': [],
