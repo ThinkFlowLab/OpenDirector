@@ -253,6 +253,9 @@ def test_audit_only_write_and_read_do_not_create_or_modify_files(tmp_path):
     broken = tmp_path / 'agent-runs' / 'timing' / f'{uuid4()}.json'
     broken.write_text('{not json', encoding='utf-8')
     assert timing.read(tmp_path, UUID(broken.stem)) is None
+    unreadable = tmp_path / 'agent-runs' / 'timing' / f'{uuid4()}.json'
+    unreadable.write_bytes(b'\xff\xfe\x00')
+    assert timing.read(tmp_path, UUID(unreadable.stem)) is None
     empty = tmp_path / 'empty-project'
     empty.mkdir()
     assert timing.read(empty, uuid4()) is None
@@ -318,6 +321,9 @@ def test_read_audit_returns_only_bounded_audit_sections(tmp_path):
     broken = tmp_path / 'agent-runs' / 'timing' / f'{uuid4()}.json'
     broken.write_text('{not json', encoding='utf-8')
     assert timing.read_audit(tmp_path, UUID(broken.stem)) == {}
+    unreadable = tmp_path / 'agent-runs' / 'timing' / f'{uuid4()}.json'
+    unreadable.write_bytes(b'\xff\xfe\x00')
+    assert timing.read_audit(tmp_path, UUID(unreadable.stem)) == {}
     outside = tmp_path / 'agent-runs' / 'outside.json'
     outside.write_text(json.dumps({'memory': {'mode': 'shadow'}}), encoding='utf-8')
     assert timing.read_audit(tmp_path, '../outside') == {}

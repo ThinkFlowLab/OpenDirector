@@ -163,7 +163,7 @@ def read(directory, turn_id):
     path = Path(target)
     try:
         raw = path.read_text(encoding='utf-8')
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     try:
         value = json.loads(raw)

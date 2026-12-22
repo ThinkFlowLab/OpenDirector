@@ -193,6 +193,8 @@ def test_turn_audit_endpoint_returns_only_audit_sections_without_writing(assista
     assert not (conversation_dir(tmp_path).parent / 'timing' / f'{missing}.json').exists()
     timing_file.write_text('{not json', encoding='utf-8')
     assert client.get(f'{path}/turns/{turn_id}/audit').json() == {}
+    timing_file.write_bytes(b'\xff\xfe\x00')
+    assert client.get(f'{path}/turns/{turn_id}/audit').json() == {}
 
 
 def test_interrupted_streaming_turn_is_not_reported_as_running(assistant, tmp_path):
