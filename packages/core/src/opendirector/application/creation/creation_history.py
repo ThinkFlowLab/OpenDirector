@@ -72,15 +72,14 @@ class CreationHistory:
         self._history_indexes = OrderedDict()
         self._history_index_lock = threading.Lock()
 
-    def _history_index(self, records):
+    def _history_index(self, records, version):
         head = records[0]
         project_id = str(head.snapshot.project.id)
-        command_id = str(head.command.commandId)
-        generation = getattr(self.projects, '_records_generation', 0)
-        key = (project_id, command_id)
+        digest, loaded_at = version
+        key = project_id
         with self._history_index_lock:
             cached = self._history_indexes.get(key)
-            if cached is not None and cached[0] == generation and cached[1] is head:
+            if cached is not None and cached[0] == digest and cached[1] is head:
                 self._history_indexes.move_to_end(key)
                 return cached[2]
         historical = set()
@@ -115,9 +114,11 @@ class CreationHistory:
         summary = (frozenset(historical),
                    {key: frozenset(value) for key, value in pins.items()},
                    {key: tuple(value) for key, value in undo.items()})
-        if getattr(self.projects, '_records_generation', 0) == generation:
-            with self._history_index_lock:
-                self._history_indexes[key] = (generation, head, summary)
+        with self._history_index_lock:
+            current = self._history_indexes.get(key)
+            if current is None or current[0] == digest or current[3] < loaded_at:
+                stamp = max(loaded_at, current[3]) if current is not None else loaded_at
+                self._history_indexes[key] = (digest, head, summary, stamp)
                 self._history_indexes.move_to_end(key)
                 while len(self._history_indexes) > HISTORY_INDEX_ENTRIES:
                     self._history_indexes.popitem(last=False)
@@ -170,9 +171,9 @@ class CreationHistory:
         node-scoped read needs neither the commit history nor the other files.
         """
         if node_ids is None:
-            records, path = self.projects.records_with_path(project_id)
+            records, path, version = self.projects.records_snapshot(project_id)
             snapshot = records[0].snapshot
-            current, _, historical = self._inventory(snapshot, records=records)
+            current, _, historical = self._inventory(snapshot, records=records, records_version=version)
             listed = {a.id for a in snapshot.assets if a.id not in historical or a.id in current}
         else:
             snapshot, path, listed = self.projects.snapshot(project_id), None, set()
@@ -451,7 +452,7 @@ class CreationHistory:
         asset_id = UUID(str(asset_id))
         return self._usage_many(snapshot, [asset_id], include_history=include_history)[asset_id]
 
-    def _usage_many(self, snapshot, asset_ids, *, include_history=True, records=None):
+    def _usage_many(self, snapshot, asset_ids, *, include_history=True, records=None, records_version=None):
         """Build dependencies once per query; never cache mutable usage across requests."""
         statuses = {key: dict(assetId=str(key), used=False, reasons=[], hiddenItemIds=[]) for key in asset_ids}
         if not statuses:
@@ -503,8 +504,9 @@ class CreationHistory:
                            *(output['id'] for output in task.get('outputs', []))}
                     for key in ids & asset_keys.keys():
                         statuses[asset_keys[key]]['reasons'].append(dict(type='tool_task', id=task['id']))
-        records = self.projects.records(snapshot.project.id) if records is None else records
-        _, historical_pins, undo_history = self._history_index(records)
+        if records is None:
+            records, _, records_version = self.projects.records_snapshot(snapshot.project.id)
+        _, historical_pins, undo_history = self._history_index(records, records_version)
         current_pins = {(ref.id, ref.source.assetId) for ref in snapshot.references if ref.binding == 'pinned'}
         for key, ref_ids in historical_pins.items():
             if key not in statuses:
@@ -565,7 +567,7 @@ class CreationHistory:
         with self.projects._tool_lock(command.projectId):
             return self.projects.commit(command, apply, session=session, source=source, deletes=files)
 
-    def _inventory(self, snapshot, *, records=None):
+    def _inventory(self, snapshot, *, records=None, records_version=None):
         current = {asset.id for _, asset in owned_assets(snapshot)}
         current_results = {result.asset.assetId: spec.id for spec in snapshot.generationSpecs for result in snapshot.results if spec.currentResultId == result.id}
         current.update(current_results)
@@ -573,8 +575,9 @@ class CreationHistory:
         historical.update(source.assetId for asset in snapshot.assets for source in asset.provenance.sources)
         # Every adopted manual/uploaded sibling is a version, including a newer
         # sibling after applying an older version. Hidden current owners stay live.
-        records = self.projects.records(snapshot.project.id) if records is None else records
-        historical.update(self._history_index(records)[0])
+        if records is None:
+            records, _, records_version = self.projects.records_snapshot(snapshot.project.id)
+        historical.update(self._history_index(records, records_version)[0])
         for doc in snapshot.editorDocuments:
             if doc.kind == 'subject':
                 current.update(ref.assetId for ref in asset_references(doc))
@@ -584,9 +587,9 @@ class CreationHistory:
         return current, current_results, historical
 
     def asset_list(self, project_id, *, text='', usage='all', visibility='all', category='all', offset=0, limit=100):
-        records = self.projects.records(project_id)
+        records, _, version = self.projects.records_snapshot(project_id)
         snapshot = records[0].snapshot
-        current, current_results, historical = self._inventory(snapshot, records=records)
+        current, current_results, historical = self._inventory(snapshot, records=records, records_version=version)
         visible = visible_item_ids(snapshot)
         owners = {}
         for item, asset in owned_assets(snapshot):
@@ -596,7 +599,7 @@ class CreationHistory:
                       if (asset.id not in historical or asset.id in current)
                       and (visibility == 'all' or any(owner['visible'] for owner in owners.get(asset.id, [])) == (visibility == 'visible'))
                       and (query in asset.name.casefold() or any(query in owner['title'].casefold() for owner in owners.get(asset.id, [])))]
-        statuses = self._usage_many(snapshot, [asset.id for _, asset in candidates], records=records)
+        statuses = self._usage_many(snapshot, [asset.id for _, asset in candidates], records=records, records_version=version)
         listed = []
         for order, asset in candidates:
             status = statuses[asset.id]

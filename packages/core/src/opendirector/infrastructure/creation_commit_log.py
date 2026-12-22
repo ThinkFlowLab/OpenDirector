@@ -135,6 +135,9 @@ class CommitLog:
                     if self._verify_record_bytes and signature is not None and known[0][:-1] == signature[:-1]:
                         raise ValueError('Commit content changed')
             before = _file_signature(file)
+            signatures = getattr(self._history_collector, 'signatures', None)
+            if signatures is not None and not self._verify_record_bytes:
+                signatures.append((str(head), before))
             with self._cache_lock:
                 cached = self._records_cache.get(file)
                 if cached is not None:
@@ -151,8 +154,11 @@ class CommitLog:
                 return self._remember_history_fact(file, before, cached[1]) if facts_only else cached[1]
             raw = file.read_bytes()
             content = sha256(raw).digest() if self._verify_record_bytes else None
-            if self._verify_record_bytes and _file_signature(file) != before:
-                raise ValueError('Commit changed during read')
+            if self._verify_record_bytes:
+                if _file_signature(file) != before:
+                    raise ValueError('Commit changed during read')
+                if signatures is not None:
+                    signatures.append((str(head), before, content))
             if cached and cached[0] == before and cached[2] is not None:
                 if content != cached[2]:
                     raise ValueError('Commit content changed')
@@ -165,8 +171,6 @@ class CommitLog:
             record = CommitRecord.model_validate_json(raw)
             if _file_signature(file) != before:
                 raise ValueError('Commit changed during read')
-            with self._cache_lock:
-                self._records_generation += 1
             signature = (*before, content) if self._verify_record_bytes else before
             fact = self._remember_history_fact(file, signature, record)
             if facts_only:
@@ -470,6 +474,10 @@ class CommitLog:
 
     def records_with_path(self, project_id):
         """Private commit records plus the resolved project directory for read-only scans."""
+        records, path, _ = self.records_snapshot(project_id)
+        return records, path
+
+    def records_snapshot(self, project_id):
         path, manifest = self._published_manifest(project_id)
         return self._read_history_with_path(project_id, path, manifest)
 
@@ -496,7 +504,16 @@ class CommitLog:
             if not leader:
                 inflight.wait(30)
             try:
-                return tuple(self._history(path, manifest)), path
+                signatures = []
+                previous = getattr(self._history_collector, 'signatures', None)
+                self._history_collector.signatures = signatures
+                loaded_at = time.monotonic_ns()
+                try:
+                    records = tuple(self._history(path, manifest))
+                finally:
+                    self._history_collector.signatures = previous
+                version = (sha256(repr(signatures).encode()).hexdigest(), loaded_at)
+                return records, path, version
             except (OSError, ProjectError):
                 # The immutable files can move together when a project is renamed.
                 current = self._published_manifest(project_id)

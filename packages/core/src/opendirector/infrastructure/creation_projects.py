@@ -83,7 +83,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         self._records_cache = OrderedDict()
         self._history_facts_cache = OrderedDict()
         self._records_cache_bytes = 0
-        self._records_generation = 0
+        self._history_collector = threading.local()
         # Windows ctime is creation time. Verify bytes there before reusing a
         # parsed record, including when an external writer restores its mtime.
         self._verify_record_bytes = os.name == 'nt'
