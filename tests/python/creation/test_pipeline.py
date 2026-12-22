@@ -1468,6 +1468,65 @@ async def test_pending_assistant_selection_defers_harness_pipeline_admission(pro
 
 
 @pytest.mark.anyio
+async def test_retry_keeps_the_harness_bound_to_a_pending_step(project, monkeypatch):
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    gate = asyncio.Event()
+    provider = StubProvider(gate=gate)
+    generation, pipelines, api = _make_runtime(project, provider)
+    configs = generation.configs
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+    codex, = configs.harness_sources(runtime='codex')
+    first, _ = _make_text_node(project, api, 'Write the setup')
+    second, second_spec = _make_text_node(project, codex, 'Write the ending')
+    _link(project, first, second, second_spec)
+    sent = []
+
+    async def environment(runtime, *, model_id=None):
+        assert runtime == 'codex'
+        return dict(harnessModelId=model_id or 'default-model', inputModalities=['text'],
+                    verificationFingerprint='a' * 64)
+
+    async def generate(config, prompt, *, before_dispatch, **kwargs):
+        await before_dispatch()
+        sent.append(config['harnessModelId'])
+        return GeneratedArtifact('md', b'A letter changes hands.')
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+
+    def command(kind, **payload):
+        return parse_command(dict(type=kind, commandId=uuid4(), projectId=pid, payload=payload))
+
+    try:
+        start = await generation.execute(command('pipeline.start',
+            scope=dict(kind='from_node', itemId=first.id), harnessModelId='first-model'),
+            session=session, active_harness='codex')
+        execution_id = start.pipelineExecutionId
+        async with asyncio.timeout(5):
+            while not provider.calls:
+                await asyncio.sleep(.01)
+        await generation.execute(command('pipeline.pause', executionId=execution_id), session=session)
+        gate.set()
+        paused = await _wait_pipeline(pipelines, pid, execution_id)
+        assert paused['status'] == 'paused' and not sent
+        await generation.execute(command('pipeline.retry', executionId=execution_id), session=session,
+                                 active_harness='default')
+        completed = await _wait_pipeline(pipelines, pid, execution_id)
+        assert completed['status'] == 'succeeded', completed
+        assert provider.calls == ['Write the setup']
+        assert sent == ['first-model']
+        assert len(store.snapshot(pid).jobs) == 2
+    finally:
+        gate.set()
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(('assistant_model', 'retry_model'), [('selected-b', 'selected-b'), (None, 'cli-default')])
 async def test_pipeline_retry_uses_current_assistant_model(project, monkeypatch, assistant_model, retry_model):
     from opendirector.agent import harness_generation

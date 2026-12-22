@@ -228,6 +228,8 @@ class PipelineExecutor:
                                    409, code='pipeline_source_changed')
             step['source'] = {'specId': str(spec.id), 'modelConfigId': model_id,
                               'harnessVerificationFingerprint': proofs.get(model_id)}
+            if model_id in HARNESS_CONFIG_KINDS:
+                step['source']['activeHarness'] = active_harness or 'default'
             if model_id in proofs and harness_model_id:
                 step['source']['harnessModelId'] = harness_model_id
 
@@ -358,7 +360,6 @@ class PipelineExecutor:
                             raise ProjectError('仅失败、暂停或已取消的流水线可以重试。', 409, code='pipeline_invalid_state')
                         record['pauseRequested'] = False
                         record['cancelRequested'] = False
-                        record['activeHarness'] = 'default' if active_harness in (None, 'pending') else active_harness
                         record['issue'] = None
                         if payload is not None:
                             record['stopOnFailure'] = bool(payload.stopOnFailure)
@@ -658,9 +659,10 @@ class PipelineExecutor:
                 command = parse_command(step['command'])
                 receipt = await self._replay_or_check_cancelled(record, command)
                 if receipt is None:
+                    source = step.get('source', {})
                     receipt = await self.generation.execute(
-                        command, source='background', active_harness=record.get('activeHarness'),
-                        pipeline_source=step.get('source', {}),
+                        command, source='background', active_harness=source.get('activeHarness', record.get('activeHarness')),
+                        pipeline_source=source,
                     )
                 if receipt.status == 'rejected':
                     issue = receipt.issues[0]
