@@ -312,8 +312,6 @@ class ModelConfigs:
 
     @staticmethod
     def _update_peer_connection(peer, connection):
-        # A shared connection can change through another modality. Rates belong
-        # to individual models and only survive edits on the same service.
         if peer['url'] != connection['url'] or peer['connectionType'] != connection['connectionType']:
             peer.pop('price', None)
         for key in ('url', 'apiKey', 'connectionType', 'authMode', 'proxyMode'):

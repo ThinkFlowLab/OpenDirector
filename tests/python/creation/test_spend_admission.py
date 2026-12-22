@@ -220,7 +220,6 @@ async def test_shared_connection_cannot_carry_a_free_image_rate_to_another_servi
     configs.save_connection(original, 'rotated', [chat], provider_id=saved['providerId'])
     assert configs.resolve(model['id'], 'image')['price']['rate'] == '0'
 
-    # Editing only the chat entry also changes the image model's service.
     configs.save_connection('https://second.invalid/v1', 'other', [chat], provider_id=saved['providerId'])
     runner = CreationGeneration(store, ModelConfigs(store.local.repository))
     calls = []

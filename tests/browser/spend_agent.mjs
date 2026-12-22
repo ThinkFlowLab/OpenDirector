@@ -111,7 +111,6 @@ try {
     await page.getByTestId("workspace-mode-agent").click();
     const assistant = page.locator("#canvas-assistant");
     const editor = assistant.getByRole("textbox", {name: en ? "Message content" : "消息内容", exact: true});
-    // Drafts and model selections belong to the browser's client partition.
     const readConversation = () => page.evaluate(async projectId => {
       const {conversation} = await import("/src/backend/chat.ts");
       return (await conversation(projectId)).conversation;
