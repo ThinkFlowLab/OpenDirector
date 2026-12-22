@@ -1385,6 +1385,14 @@
   padding-block: 0;
   line-height: normal;
 }
+.cw-composer-options .cw-generation-mode-controls select.cw-continuation-source {
+  max-width: min(220px, 100%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.cw-composer-options .cw-generation-mode-controls select.cw-continuation-source::picker(select) {
+  justify-self: normal;
+}
 .cw-generation-mode-controls select::picker-icon {
   color: var(--cw-control-muted, #a3a5b0);
 }

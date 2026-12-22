@@ -1225,7 +1225,7 @@ class CharacterWorkshop:
             if 'image' not in rules['allowedKinds']:
                 error('workshop_image_model')
             return config, 1., data.resolution
-        if 'reference' not in rules['videoModes'] or rules['maxVideos'] < 1 or 'image' not in rules['allowedKinds']:
+        if not rules.get('workshopVideo'):
             error('workshop_model')
         caps = rules.get('videoCapabilities')
         if not caps:

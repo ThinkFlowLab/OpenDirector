@@ -60,6 +60,7 @@ import {
   happywan4K,
   backendReferenceIssue,
   backendReferences,
+  continuationSourceOptions,
   modelLabel,
   isGenerationModel,
   isMusicModel,
@@ -665,6 +666,19 @@ export function NodeComposer({
     followsReference && (settings.durationFromReference ?? true);
   const frameCandidates = incomingNodes.filter(
     (node) => node.data.kind === "image",
+  );
+  const continuationOptions = backend
+    ? continuationSourceOptions(settings, config?.inputRules, [...incomingNodes, ...(pinnedPrecheck ?? [])])
+    : null;
+  const continuationLabels = new Map(
+    (continuationOptions ?? []).map((option) => [
+      option.key,
+      option.pinned
+        ? option.title
+          ? t("generation.continuationSource.pinned", { title: option.title })
+          : t("generation.continuationSource.pinnedClip")
+        : t("generation.continuationSource.option", { title: option.title ?? "" }),
+    ]),
   );
   const projectFrames = firstLast && referenceControls?.onFrame
     ? referenceCandidates(
@@ -1638,6 +1652,25 @@ export function NodeComposer({
                     )
                       ? t("generation.frame.limitTwo", { label })
                       : label}
+                  </option>
+                ))}
+              </select>
+            )}
+            {continuationOptions && (
+              <select
+                className="cw-continuation-source"
+                aria-label={t("generation.continuationSource")}
+                title={continuationLabels.get(settings.continuationNodeId ?? "") ?? t("generation.continuationSource.choose")}
+                value={settings.continuationNodeId ?? ""}
+                disabled={running || optimizing}
+                onChange={(event) =>
+                  updateSettings({ continuationNodeId: event.target.value || undefined })
+                }
+              >
+                <option value="">{t("generation.continuationSource.choose")}</option>
+                {continuationOptions.map((option) => (
+                  <option key={option.key} value={option.key}>
+                    {continuationLabels.get(option.key)}
                   </option>
                 ))}
               </select>

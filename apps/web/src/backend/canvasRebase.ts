@@ -10,7 +10,7 @@ const groups = {
     "voiceName", "voiceSelection", "targetLanguage", "sourceLanguage", "generateSubtitles",
     "videoUrl", "lyrics", "scoreMode", "durationFromReference"],
   video_references: ["videoMode", "references", "frameRoles", "referenceIds", "referenceMediaUrls",
-    "firstFrameNodeId", "lastFrameNodeId", "pinnedFrames", "frameSlotsInitialized",
+    "firstFrameNodeId", "lastFrameNodeId", "continuationNodeId", "pinnedFrames", "frameSlotsInitialized",
     "videoAutoDuration", "videoOutputFormat", "dynamicRange", "returnLastFrame"],
   geometry_hierarchy: ["parentId", "position", "extent", "width", "height", "autoLayout"],
   prompt: ["prompt", "promptContent", "promptMentions"],

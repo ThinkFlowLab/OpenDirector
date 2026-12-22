@@ -21,6 +21,7 @@ from opendirector.application.creation.creation_generation import CreationGenera
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.workshop_prompt_writer import h3_required_times
 from opendirector.installation import h3_image_prompt_guidance
+from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
 from test_creation_canvas_service import project, send, ver
 
@@ -2370,6 +2371,29 @@ async def test_conflicts_locks_and_unsupported_model_are_preflight(project,tmp_p
         doc=await service.action(doc.projectId,doc.id,dict(action='detect',operationId=str(uuid4()),revision=doc.revision),project[2])
         with pytest.raises(ProjectError,match='框选'):
             service.plan(doc.data,doc.data.segments[0])
+        assert not provider.calls
+    finally:
+        await service.close();await generation.close()
+
+
+@pytest.mark.anyio
+async def test_native_h3_reference_videos_do_not_open_the_workshop(project,tmp_path):
+    service,generation,provider,doc,cid=setup(project,tmp_path)
+    native=generation.configs.save('video','http://127.0.0.1:12346/v1','MiniMaxAI/MiniMax-H3','',connection_type='self_hosted',
+                                   protocol='vllm_omni',auth_mode='none')
+    try:
+        async def action(name,**extra):
+            d=service.get(doc.projectId,doc.id)
+            return await service.action(doc.projectId,doc.id,dict(action=name,operationId=str(uuid4()),revision=d.revision,**extra),project[2])
+        doc=await action('detect')
+        doc=await action('anchor',segmentId=str(doc.data.segments[0].id),characterId=str(cid),time=.1,box=dict(x=.1,y=.1,width=.5,height=.5))
+        assert service.plan(doc.data,doc.data.segments[0])
+        rules=input_rules(native)
+        assert rules['profile']=='vllm-omni-h3' and rules['maxVideos']>0 and 'workshopVideo' not in rules
+        assert native['inputRules'].get('workshopVideo') is None
+        with pytest.raises(ProjectError) as failure:
+            service.plan(doc.data.model_copy(update={'videoModelId':UUID(native['id'])}),doc.data.segments[0])
+        assert failure.value.code=='workshop_model'
         assert not provider.calls
     finally:
         await service.close();await generation.close()

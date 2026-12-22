@@ -810,6 +810,13 @@
       ]
     },
     {
+      "file": "canvas/continuation_source.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "Bilingual native H3 continuation source picker: blocked until chosen, the choice saved as reference roles and kept after reload, an agent-pinned clip listed and kept selected, its open list beside the picker. Fixture generation; no model service."
+    },
+    {
       "file": "media-tools/structured_editors.mjs",
       "lanes": [
         "gate"

@@ -723,12 +723,16 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
             raise ValueError('参照音乐最多连接 1 个音频节点。')
     if any(kind not in rules.allowedKinds for kind in kinds):
         raise ValueError('当前模型不支持这种参考素材类型。')
-    for kind, limit in [('image', rules.maxImages), ('video', 1 if h3_segment is not None else rules.maxVideos), ('audio', rules.maxAudios)] if spec.kind != 'text' else []:
+    continuing = spec.kind == 'video' and spec.parameters.videoMode == 'continuation'
+    videos = 1 if h3_segment is not None else rules.maxContinuationVideos if continuing else rules.maxVideos
+    for kind, limit in [('image', rules.maxImages), ('video', videos), ('audio', rules.maxAudios)] if spec.kind != 'text' else []:
         count = sum(ref.asset.kind == kind for ref in transmitted)
         if count > limit:
             label = {'image': '图片', 'video': '视频', 'audio': '音频'}[kind]
             if kind == 'image':
                 raise ProjectError(f'最多支持 {limit} 张图片，当前为 {count} 张。', code='image_input_count')
+            if kind == 'video' and continuing and not limit:
+                raise ValueError('视频续写需要且只能连接一个原视频。')
             raise ValueError(f'{label}参考素材数量超过上限。')
     if spec.kind == 'image':
         from opendirector.domain.media.image_output import resolve_image_output
@@ -828,8 +832,10 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
             raise ValueError('FastH3 首尾帧需要同时提供首帧和尾帧，请补齐两个槽位后再生成。')
     if params.videoMode == 'continuation':
         continuation = [ref for ref in references if ref.role == 'continuation']
-        if len(continuation) != 1 or continuation[0].asset.kind != 'video' or kinds.count('video') != 1:
+        if len(continuation) != 1 or continuation[0].asset.kind != 'video':
             raise ValueError('视频续写需要且只能连接一个原视频。')
+        if any(ref.asset.assetId == continuation[0].asset.assetId for ref in transmitted):
+            raise ValueError('续写来源视频不能同时作为参考视频。')
         if params.resolution != 'auto':
             raise ValueError('视频续写会沿用原视频尺寸，不能修改分辨率。')
     elif any(ref.role == 'continuation' for ref in references):
@@ -869,6 +875,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
             label = '视频' if kind == 'video' else '音频'
             if rules.profile == 'happywan':
                 raise ProjectError('HappyWan 参考视频和音频每段须为 2–45 秒，同类素材总时长最多 45 秒。', 422, code='happywan_duration')
+            if rules.profile == 'vllm-omni-h3':
+                raise ValueError(f'参考视频和音频每段须为 {minimum:g}–{maximum:g} 秒，同类素材总时长不能超过 {maximum:g} 秒。')
             if rules.referenceMediaSeconds is not None:
                 raise ProjectError('参考视频和音频每段须为 2–30 秒，同类素材总时长不能超过 30 秒。', 422, code='higgsfield_duration')
             raise ValueError(f'{label}参考的时长必须已知，且总时长不能超过 {REFERENCE_MEDIA_SECONDS} 秒。')

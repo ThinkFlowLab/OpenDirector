@@ -2,7 +2,7 @@
 from urllib.parse import urlsplit
 from typing import Literal
 from opendirector.domain.rule_facts import (AGENT_IMAGE_BYTES, DEFAULT_VIDEO_BYTES,
-    REFERENCE_CONTENT_PARTS, SEED_AUDIO_MODEL_PREFIX)
+    REFERENCE_CONTENT_PARTS, REFERENCE_MEDIA_SECONDS, SEED_AUDIO_MODEL_PREFIX)
 from opendirector.domain.providers.video_capabilities import capability_fields, seedance_20_variant, seedance_25_variant
 from .providers import happywan, openrouter
 from .providers.moss_image import MOSS_IMAGE_PROMPT_CHARACTERS, is_moss_image
@@ -194,10 +194,9 @@ def _adapter_rules(config):
                    'fasth3' if name in {'fasth3', 'fasth3-omni'} or name.startswith('fasth3-omni-') else 'standard')
     if kind == 'video' and config.get('protocol') == 'vllm_omni' and adapter == 'minimax_h3':
         # Self-hosted vLLM-Omni has no fixed host; the served model name selects it.
-        # continuation continues one earlier H3 clip of the same server from its
-        # cached latents: the source video is never uploaded, so maxVideos (video
-        # references) stays zero.
-        rules.update(profile='vllm-omni-h3', allowedKinds=['text', 'image', 'video', 'audio'], maxImages=9, maxAudios=3,
+        rules.update(profile='vllm-omni-h3', allowedKinds=['text', 'image', 'video', 'audio'], maxImages=9, maxVideos=3,
+                     maxContinuationVideos=3, maxAudios=3, referenceMediaMinSeconds=2,
+                     referenceMediaSeconds=REFERENCE_MEDIA_SECONDS,
                      imageBytes=30 * 1024 * 1024, requestBytes=64 * 1024 * 1024, videoModes=['first_frame', 'reference', 'continuation'],
                      outputResolutions=['480P', '768P'], maxKeyframes=H3_KEYFRAMES,
                      referenceImageEdges=H3_REFERENCE_IMAGE_EDGES)
@@ -299,7 +298,12 @@ def model_input_rules(config):
     if config['kind'] == 'image' and rules['profile'] != 'vllm-omni-segmentation':
         from .media.image_output import image_outputs
         rules['imageOutputs'] = image_outputs(config, rules['profile'])
-    return capability_fields(config, rules) if config['kind'] == 'video' else rules
+    if config['kind'] != 'video':
+        return rules
+    rules = capability_fields(config, rules)
+    if workshop_video_model(rules):
+        rules['workshopVideo'] = True
+    return rules
 
 
 def input_rules(config):
@@ -310,3 +314,8 @@ def input_rules(config):
         if library is not None:
             rules['voiceLibrary'] = library
     return rules
+
+
+def workshop_video_model(rules):
+    return ('reference' in rules['videoModes'] and rules['maxVideos'] >= 1 and 'image' in rules['allowedKinds']
+            and rules['profile'] != 'vllm-omni-h3')

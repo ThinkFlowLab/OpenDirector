@@ -981,6 +981,7 @@ export interface InputRulesInput extends ContractInput {
   readonly maxVideos: number;
   readonly maxAudios: number;
   readonly maxKeyframes?: number;
+  readonly maxContinuationVideos?: number;
   readonly imageBytes: number;
   readonly videoBytes: number;
   readonly audioBytes?: number | null;
@@ -1002,6 +1003,7 @@ export interface InputRulesInput extends ContractInput {
   readonly audioTasks?: ReadonlyArray<"text2audio" | "reference" | "separation" | "dubbing">;
   readonly outputFormats?: ReadonlyArray<"mp3" | "wav">;
   readonly sampleRates?: ReadonlyArray<number>;
+  readonly workshopVideo?: boolean;
   readonly generateAudioOptions?: ReadonlyArray<boolean> | null;
 }
 
@@ -3387,6 +3389,7 @@ export interface InputRules extends Contract {
   readonly maxVideos: number;
   readonly maxAudios: number;
   readonly maxKeyframes?: number;
+  readonly maxContinuationVideos?: number;
   readonly imageBytes: number;
   readonly videoBytes: number;
   readonly audioBytes?: number | null;
@@ -3408,6 +3411,7 @@ export interface InputRules extends Contract {
   readonly audioTasks?: ReadonlyArray<"text2audio" | "reference" | "separation" | "dubbing">;
   readonly outputFormats?: ReadonlyArray<"mp3" | "wav">;
   readonly sampleRates?: ReadonlyArray<number>;
+  readonly workshopVideo?: boolean;
   readonly generateAudioOptions?: ReadonlyArray<boolean> | null;
 }
 

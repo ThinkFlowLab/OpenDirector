@@ -117,7 +117,7 @@ def test_native_h3_request_size_includes_its_guides():
                 'parameters': {'seconds': 5},
                 'referenceRoles': [{'assetId': costume['id'], 'role': 'reference'},
                                    *[{'assetId': pose['id'], 'role': 'keyframe', 'frameTimeMs': 1000 * (n + 1)} for n, pose in enumerate(poses)]]}
-        return SimpleNamespace(asset=lambda owner, key: assets[key]), task
+        return SimpleNamespace(asset=lambda owner, key: assets[key], asset_metadata=lambda owner, key: assets[key][1]), task
     store, task = task_with(megabyte)
     assert len(generation_references(store, task, native)['guides']) == 2
     store, task = task_with(15 * megabyte)
@@ -230,7 +230,7 @@ def fixture(times=(1250, 4583)):
     poses = [{'id': str(uuid4()), 'name': f'pose-{index}.png', 'kind': 'image', 'type': 'image/png', 'fingerprint': 'fixture', 'width': 320, 'height': 320}
              for index in range(len(times))]
     assets = {costume['id']: (png((320, 320), color='blue'), costume), **{pose['id']: (png((320, 320), color='red'), pose) for pose in poses}}
-    store = SimpleNamespace(asset=lambda owner, key: assets[key])
+    store = SimpleNamespace(asset=lambda owner, key: assets[key], asset_metadata=lambda owner, key: assets[key][1])
     task = {'kind': 'video', 'projectId': 'owner', 'prompt': '飞天起舞', 'referenceIds': list(assets), 'videoMode': 'reference',
             'referenceRoles': [{'assetId': costume['id'], 'role': 'reference'},
                                *[{'assetId': pose['id'], 'role': 'keyframe', 'frameTimeMs': time} for pose, time in zip(poses, times)]]}

@@ -26,6 +26,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GenerationProviders
+from opendirector.integrations.reference_inputs import generation_references
 from opendirector.integrations.capability_probe import CapabilityProbe
 from opendirector.integrations.vllm_omni import VllmOmniGeneration, generation_fields, video_frame_parameters
 from opendirector.integrations.volcengine import VolcengineGeneration
@@ -67,8 +68,7 @@ def multipart(request):
 def test_h3_profile_follows_the_served_model_on_any_host():
     rules = input_rules(H3)
     assert rules['profile'] == 'vllm-omni-h3' and rules['videoModes'] == ['first_frame', 'reference', 'continuation']
-    # The continuation source is cached server-side, never uploaded: no video references.
-    assert rules['maxVideos'] == 0 and 'video' in rules['allowedKinds']
+    assert rules['maxVideos'] == rules['maxContinuationVideos'] == 3 and 'video' in rules['allowedKinds']
     assert input_rules({**H3, 'url': 'https://example.test/omni/v1', 'modelId': 'MiniMax-H3'})['profile'] == 'vllm-omni-h3'
     assert input_rules({**H3, 'modelId': 'MiniMaxAI/MiniMax-H3-Turbo'})['profile'] == 'standard-video'
     assert input_rules({**H3, 'protocol': 'volcengine'})['profile'] == 'compatible'
@@ -87,8 +87,9 @@ def test_seconds_convert_to_requested_frames():
         assert video_frame_parameters(seconds) == {'fps': 24, 'num_frames': frames}
 
 
-def prepared(images=(), audios=(), continue_from=None, size=None):
-    return {'prompt': '画面', 'images': list(images), 'audios': list(audios), 'continueFrom': continue_from, 'continueSize': size}
+def prepared(images=(), audios=(), continue_from=None, size=None, videos=()):
+    return {'prompt': '画面', 'images': list(images), 'audios': list(audios), 'videos': list(videos),
+            'continueFrom': continue_from, 'continueSize': size}
 
 
 def test_request_form_per_mode():
@@ -96,9 +97,16 @@ def test_request_form_per_mode():
         ('first_frame', prepared(), {'task': 't2va', 'aspect_ratio': '9:16'}, []),
         ('first_frame', prepared([data_uri(png(), 'image/png')]), {'task': 'fl2va'}, [('input_reference', 'first_frame.png', 'image/png')]),
         ('reference', prepared([data_uri(png(), 'image/png')], [data_uri(b'ID3', 'audio/mpeg')]), {'task': 'ref2va'},
-         [('input_references', 'image_1.png', 'image/png'), ('input_references', 'audio_1.mp3', 'audio/mpeg')]),
+         [('input_references', 'audio_1.mp3', 'audio/mpeg'), ('input_references', 'image_1.png', 'image/png')]),
+        ('reference', prepared([data_uri(png(), 'image/png')] * 2, [data_uri(b'ID3', 'audio/mpeg')],
+                               videos=[data_uri(b'mp4', 'video/mp4')] * 2), {'task': 'ref2va'},
+         [('input_references', 'video_1.mp4', 'video/mp4'), ('input_references', 'video_2.mp4', 'video/mp4'),
+          ('input_references', 'audio_1.mp3', 'audio/mpeg'), ('input_references', 'image_1.png', 'image/png'),
+          ('input_references', 'image_2.png', 'image/png')]),
         ('continuation', prepared([data_uri(png(), 'image/png')], continue_from='video_gen_a', size=(1344, 768)),
          {'task': 'ref2va', 'continue_from': 'video_gen_a'}, [('input_references', 'image_1.png', 'image/png')]),
+        ('continuation', prepared(videos=[data_uri(b'mp4', 'video/mp4')], continue_from='video_gen_a', size=(1344, 768)),
+         {'task': 'ref2va', 'continue_from': 'video_gen_a'}, [('input_references', 'video_1.mp4', 'video/mp4')]),
     ]:
         task = {'videoMode': mode, 'parameters': {'duration': 5, 'ratio': '9:16'}}
         fields, uploads = VllmOmniGeneration(None).form(H3, task, refs)
@@ -234,6 +242,161 @@ def test_canvas_continues_a_previous_h3_clip_by_its_job_id(project, tmp_path):
         asyncio.run(run())
     finally:
         probe.close()
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='media fixtures require ffmpeg')
+def test_native_h3_uploads_reference_videos_while_the_continuation_source_stays_latent(project, tmp_path):
+    store, value, session, canvas = project
+    clip, motion_clip, short_clip, voice = (tmp_path / name for name in ('clip.mp4', 'motion.mp4', 'short.mp4', 'voice.wav'))
+    for path, seconds in ((clip, 0.5), (motion_clip, 2), (short_clip, 1)):
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'color=c=blue:s=64x48:d={seconds}', '-f', 'lavfi',
+                        '-i', f'sine=d={seconds}', '-shortest', '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(path)], check=True)
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=d=2.5', str(voice)], check=True)
+    server = FakeOmni(clip.read_bytes())
+    configs = ModelConfigs(store.local.repository)
+    config = configs.save('video', H3['url'], H3['modelId'], 'token', connection_type='self_hosted', protocol='vllm_omni', auth_mode='bearer')
+
+    async def generate(prompt, mode, references=(), roles=None):
+        task, pinned, private = prepare_command(manager, (store, value['id'], session), config, prompt=prompt,
+            parameters={'videoMode': mode}, references=references, roles=roles)
+        manager._launch(task, pinned, private)
+        await asyncio.gather(*(job.future for job in manager.jobs.values()))
+        done = tasks(manager, value['id'])[-1]
+        assert done['status'] == 'succeeded', (done['error'], done['errorDetails'])
+        return done
+
+    async def run():
+        nonlocal manager
+        manager = CreationGeneration(store, configs)
+        manager.provider = GenerationProviders(manager.store, httpx.MockTransport(server), poll_interval=0)
+        first = await generate('灯塔在黄昏亮起', 'first_frame')
+        motion = canvas.import_file(value['id'], str(uuid4()), 'motion.mp4', motion_clip.read_bytes(), session)
+        speech = canvas.import_file(value['id'], str(uuid4()), 'voice.wav', voice.read_bytes(), session)
+        short = canvas.import_file(value['id'], str(uuid4()), 'short.mp4', short_clip.read_bytes(), session)
+
+        await generate('沿视频 1 的路线走向灯塔', 'reference', [speech['id'], motion['id']])
+        fields, files = server.posts[1]
+        assert json.loads(fields['extra_params']) == {'task': 'ref2va'}
+        assert files == [('input_references', 'video_1.mp4', 'video/mp4'), ('input_references', 'audio_1.wav', 'audio/wav')]
+        assert '<Audio 2>' in fields['prompt'] and '<Audio 1>' not in fields['prompt'] and '<Video 1>' in fields['prompt']
+        with pytest.raises(ProjectError, match='每段须为 2–15 秒'):
+            await generate('沿视频 1 的路线走向灯塔', 'reference', [short['id']])
+
+        read, content = [], manager.store.asset
+        manager.store.asset = lambda project_id, asset_id: read.append(asset_id) or content(project_id, asset_id)
+        await generate('沿视频 1 的路线登上灯塔', 'continuation', [first['assetId'], motion['id']], {1: 'reference'})
+        assert motion['id'] in read and first['assetId'] not in read
+        fields, files = server.posts[2]
+        assert json.loads(fields['extra_params']) == {'task': 'ref2va', 'continue_from': 'video_gen_1'}
+        assert files == [('input_references', 'video_1.mp4', 'video/mp4')] and '<Video 1>' in fields['prompt']
+        assert fields['size'] == '64x48'
+        references = store.snapshot(value['id']).jobs[-1].inputSnapshot.references
+        assert [(str(ref.asset.assetId), ref.role, ref.transmission) for ref in references] == [
+            (first['assetId'], 'continuation', 'latent'), (motion['id'], 'reference', 'content')]
+
+        with pytest.raises(ProjectError, match='视频续写'):
+            await generate('两段都当作上一段', 'continuation', [first['assetId'], motion['id']])
+        assert len(server.posts) == 3
+        await manager.close()
+
+    manager = None
+    asyncio.run(run())
+
+
+def test_native_h3_reads_reference_metadata_first_and_only_the_bytes_it_uploads():
+    assets = {
+        'voice': {'name': 'voice.wav', 'kind': 'audio', 'type': 'audio/wav', 'durationMs': 3000},
+        'previous': {'name': 'previous.mp4', 'kind': 'video', 'type': 'video/mp4', 'durationMs': 5000,
+                     'width': 64, 'height': 48, 'hasAudio': True, 'generationTaskId': 'job-1'},
+        'motion': {'name': 'motion.mp4', 'kind': 'video', 'type': 'video/mp4', 'durationMs': 3000, 'hasAudio': True},
+        'still': {'name': 'still.png', 'kind': 'image', 'type': 'image/png', 'width': 320, 'height': 320},
+    }
+    still, reads = io.BytesIO(), []
+    Image.new('RGB', (320, 320)).save(still, 'PNG')
+
+    class Store:
+        def asset_metadata(self, owner, key):
+            reads.append(('metadata', key))
+            return {'id': key, 'fingerprint': '', **assets[key]}
+
+        def asset(self, owner, key):
+            reads.append(('content', key))
+            return still.getvalue() if key == 'still' else key.encode(), {'id': key, 'fingerprint': '', **assets[key]}
+
+        def generation_task(self, owner, key):
+            assert key == 'job-1'
+            return {'kind': 'video', 'status': 'succeeded', 'externalTaskId': 'video_gen_1',
+                    'baseURL': H3['url'], 'model': H3['modelId']}
+
+    task = {'kind': 'video', 'projectId': 'project', 'prompt': '沿视频 1 的路线登上灯塔', 'videoMode': 'continuation',
+            'referenceIds': ['voice', 'previous', 'motion', 'still'], 'parameters': {},
+            'referenceRoles': [{'assetId': 'previous', 'role': 'continuation'},
+                               *[{'assetId': key, 'role': 'reference'} for key in ('voice', 'motion', 'still')]]}
+    result = generation_references(Store(), task, H3)
+    metadata = [('metadata', key) for key in task['referenceIds']]
+    assert reads == [*metadata, ('content', 'voice'), ('content', 'motion'), ('content', 'still')]
+    assert result['continueFrom'] == 'video_gen_1'
+    assert [upload['assetId'] for upload in result['uploads']] == ['voice', 'motion', 'still']
+    assert '对应音频2（<Audio 2>）' in result['prompt']
+    reads.clear()
+    assets['voice']['type'] = 'audio/ogg'
+    with pytest.raises(ProjectError, match='WAV 或 MP3'):
+        generation_references(Store(), task, H3)
+    assert reads == [*metadata, ('content', 'voice')]
+
+
+def test_native_h3_stops_reading_references_once_they_pass_100_mb():
+    assets = {
+        'first': {'name': 'first.mp4', 'kind': 'video', 'type': 'video/mp4', 'durationMs': 3000},
+        'second': {'name': 'second.mp4', 'kind': 'video', 'type': 'video/mp4', 'durationMs': 3000},
+        'voice': {'name': 'voice.wav', 'kind': 'audio', 'type': 'audio/wav', 'durationMs': 3000},
+        'still': {'name': 'still.png', 'kind': 'image', 'type': 'image/png', 'width': 320, 'height': 320},
+    }
+    still, reads = io.BytesIO(), []
+    Image.new('RGB', (320, 320)).save(still, 'PNG')
+    contents = {'first': bytes(50 * 1024 * 1024), 'second': bytes(50 * 1024 * 1024), 'voice': bytes(1024),
+                'still': still.getvalue()}
+
+    class Store:
+        def asset_metadata(self, owner, key):
+            return {'id': key, 'fingerprint': '', **assets[key]}
+
+        def asset(self, owner, key):
+            reads.append(key)
+            return contents[key], {'id': key, 'fingerprint': '', **assets[key]}
+
+    task = {'kind': 'video', 'projectId': 'project', 'prompt': '沿视频 1 的路线登上灯塔', 'videoMode': 'reference',
+            'referenceIds': list(assets), 'parameters': {}}
+    with pytest.raises(ProjectError, match='100 MB') as failure:
+        generation_references(Store(), task, H3)
+    assert failure.value.status == 413
+    assert reads == ['first', 'second', 'voice']
+
+
+def test_native_h3_refuses_a_reference_larger_than_the_remaining_budget_before_reading_it():
+    clip = {'kind': 'video', 'type': 'video/mp4', 'durationMs': 3000}
+    for sizes, expected in [
+        ({'huge': 101 * 1024 * 1024}, []),
+        ({'first': 50 * 1024 * 1024, 'second': 50 * 1024 * 1024, 'voice': 1024}, ['first', 'second']),
+    ]:
+        assets = {key: {'name': f'{key}.wav', 'kind': 'audio', 'type': 'audio/wav', 'durationMs': 3000} if key == 'voice'
+                  else {'name': f'{key}.mp4', **clip} for key in sizes}
+        reads = []
+
+        class Store:
+            def asset_metadata(self, owner, key):
+                return {'id': key, 'fingerprint': '', 'size': sizes[key], **assets[key]}
+
+            def asset(self, owner, key):
+                reads.append(key)
+                return bytes(sizes[key]), {'id': key, 'fingerprint': '', 'size': sizes[key], **assets[key]}
+
+        task = {'kind': 'video', 'projectId': 'project', 'prompt': '沿视频 1 的路线登上灯塔', 'videoMode': 'reference',
+                'referenceIds': list(sizes), 'parameters': {}}
+        with pytest.raises(ProjectError, match='100 MB') as failure:
+            generation_references(Store(), task, H3)
+        assert failure.value.status == 413
+        assert reads == expected
 
 
 def test_fasth3_preflight_checks_imported_reference_image_geometry(tmp_path_factory):
@@ -436,6 +599,45 @@ def test_fasth3_guided_job_uses_native_multipart_only_with_deployment_opt_in(tmp
     ]
     assert files == [('input_references', 'video_1.mp4', 'video/mp4'), ('guide_files', 'guide_0.png', 'image/png'),
                      ('guide_files', 'guide_1.png', 'image/png')]
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='media fixtures require ffmpeg')
+def test_guided_fasth3_requests_upload_the_reference_video_before_the_image(tmp_path):
+    clip, picture = tmp_path / 'source.mp4', io.BytesIO()
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=64x48:r=24',
+                    '-frames:v', '24', '-pix_fmt', 'yuv420p', str(clip)], check=True)
+    Image.new('RGB', (320, 320)).save(picture, 'PNG')
+    raw = clip.read_bytes()
+    assets = {'upstream': (raw, {'name': 'upstream.mp4', 'type': 'video/mp4', 'durationMs': 1000}),
+              'source': (raw, {'name': 'source.mp4', 'type': 'video/mp4', 'durationMs': 1000}),
+              'costume': (picture.getvalue(), {'name': 'costume.png', 'type': 'image/png', 'width': 320, 'height': 320})}
+
+    class Store:
+        def asset(self, owner, asset_id):
+            assert owner == 'project'
+            data, meta = assets[asset_id]
+            return data, {'id': asset_id, 'fingerprint': '', **meta}
+
+    server = FakeOmni(raw)
+    providers = GenerationProviders(Store(), transport=httpx.MockTransport(server), poll_interval=0)
+    fast = {**H3, 'modelId': 'FastH3-Omni'}
+    config = {**fast, 'videoCapabilities': {**input_rules(fast)['videoCapabilities'], 'timelineGuides': True}}
+    task = {'projectId': 'project', 'kind': 'video', 'videoMode': 'reference', 'referenceIds': ['costume', 'source'],
+            'prompt': 'Dress the subject in the costume.', 'parameters': {'duration': 5},
+            'h3Guide': {'assetId': 'upstream', 'frames': (0, 21)}}
+
+    async def submitted(external_id):
+        assert external_id == 'video_gen_1'
+
+    plain = {key: value for key, value in task.items() if key != 'h3Guide'}
+    assert asyncio.run(providers.generate(config, plain, submitted)) == ('mp4', raw)
+    assert server.posts.pop()[1] == [('input_references', 'costume.png', 'image/png'),
+                                     ('input_references', 'video_2.mp4', 'video/mp4')]
+    assert asyncio.run(providers.generate(config, task, submitted)) == ('mp4', raw)
+    [(fields, files)] = server.posts
+    assert 'timeline_guides' in fields
+    assert files == [('input_references', 'video_1.mp4', 'video/mp4'), ('input_references', 'image_1.png', 'image/png'),
+                     ('guide_files', 'guide_0.png', 'image/png'), ('guide_files', 'guide_1.png', 'image/png')]
 
 
 def test_slow_h3_guide_extraction_keeps_peer_generation_and_cancel_responsive(monkeypatch):

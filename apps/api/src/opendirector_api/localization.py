@@ -558,6 +558,12 @@ def localized_error_for_language(
         return 'Select a video canvas node as the source for this trim.'
     if code == 'invalid_input' and chinese == '裁切结束时间超出来源视频时长。':
         return 'The trim ends after the source video. Choose an end time within the source duration.'
+    if code == 'invalid_input' and chinese == '续写来源视频不能同时作为参考视频。':
+        return 'The clip being continued cannot also be a reference video. Remove one of the two references.'
+    if code == 'invalid_input' and (duration := re.fullmatch(
+            r'参考视频和音频每段须为 ([0-9.]+)–([0-9.]+) 秒，同类素材总时长不能超过 ([0-9.]+) 秒。', chinese)):
+        return (f'Each reference video or audio clip must be {duration[1]}–{duration[2]} seconds. '
+                f'The total for each media type cannot exceed {duration[3]} seconds.')
     if status == 409 and chinese == '此视频裁切正在进行，请等待结果。':
         return 'This trim is already running. Wait for its result.'
     if status == 409 and chinese == '此动效发布正在进行，请等待结果。':

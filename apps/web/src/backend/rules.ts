@@ -1,7 +1,7 @@
 import { availabilityBlocker, availabilityInputLimit } from "./availability.ts";
 import { voiceIssue, type VoiceCapabilities } from "./voices.ts";
 import { nodeByteSize } from "../features/library/uploadPolicy.ts";
-import type { CanvasNode, GenerationSettings } from "../features/providers/model.ts";
+import { PINNED_SOURCE, type CanvasNode, type GenerationSettings } from "../features/providers/model.ts";
 import type { InputRules as CreationInputRules } from "../contracts/generated.ts";
 import {
   RULE_FACTS,
@@ -61,6 +61,8 @@ export interface InputRules {
   referenceMediaMinSeconds?: number | null;
   referenceMediaSeconds?: number | null;
   maxKeyframes?: number;
+  maxContinuationVideos?: number;
+  workshopVideo?: boolean;
   requestBytes?: number;
   maxPromptCharacters?: number | null;
   voiceRequired?: boolean | null;
@@ -401,12 +403,48 @@ export function backendReferences(
       node,
       role:
         settings.videoMode === "continuation" && node.data.kind === "video"
-          ? ("continuation" as const)
+          ? continuationRole(settings, continuationSourceKey(node))
           : settings.videoMode === "control" && node.data.kind === "video"
             ? ("control" as const)
             : ("reference" as const),
     };
   });
+}
+
+export const pinnedContinuationSource = (assetId: string) => `${PINNED_SOURCE}${assetId}`;
+
+export const continuationSourceKey = (node: CanvasNode) =>
+  node.data.src?.startsWith(PINNED_SOURCE) ? node.data.src : node.id;
+
+export interface ContinuationSourceOption {
+  key: string;
+  title?: string;
+  pinned: boolean;
+}
+
+export function continuationSourceOptions(
+  settings: GenerationSettings,
+  rules: Pick<InputRules, "maxContinuationVideos"> | undefined,
+  sources: readonly CanvasNode[],
+): ContinuationSourceOption[] | null {
+  if (settings.mode !== "video" || settings.videoMode !== "continuation" || !(rules?.maxContinuationVideos ?? 0))
+    return null;
+  const options: ContinuationSourceOption[] = sources
+    .filter((node) => node.data.kind === "video")
+    .map((node) => ({ key: continuationSourceKey(node), title: node.data.title, pinned: continuationSourceKey(node) !== node.id }));
+  const chosen = settings.continuationNodeId;
+  if (chosen && !options.some((option) => option.key === chosen))
+    options.unshift({ key: chosen, pinned: chosen.startsWith(PINNED_SOURCE) });
+  return options.length > 1 || chosen ? options : null;
+}
+
+function continuationRole(
+  settings: Pick<GenerationSettings, "continuationNodeId">,
+  sourceKey: string | undefined,
+) {
+  return settings.continuationNodeId && sourceKey !== settings.continuationNodeId
+    ? ("reference" as const)
+    : ("continuation" as const);
 }
 
 export function pinnedFrameSeconds(
@@ -447,7 +485,7 @@ export function canvasReferenceRole(
   settings:
     | Pick<
         GenerationSettings,
-        "videoMode" | "firstFrameNodeId" | "lastFrameNodeId" | "pinnedFrames"
+        "videoMode" | "firstFrameNodeId" | "lastFrameNodeId" | "pinnedFrames" | "continuationNodeId"
       >
     | undefined,
   sourceKind: string | undefined,
@@ -460,7 +498,8 @@ export function canvasReferenceRole(
   const sourceId = "id" in ref.source ? ref.source.id : undefined;
   if (canvasReferenceFrameTime(settings, sourceKind, ref) !== undefined) return "keyframe";
   if (settings?.videoMode === "continuation" && sourceKind === "video") {
-    return "continuation";
+    return continuationRole(settings, ref.binding === "follow_current" ? sourceId
+      : "assetId" in ref.source ? pinnedContinuationSource(ref.source.assetId) : undefined);
   }
   if (settings?.videoMode === "control" && sourceKind === "video") {
     return "control";
@@ -663,6 +702,7 @@ export function serviceVideoSettings(
   modelChanged = false,
 ): GenerationSettings {
   let next = normalizeVideoFrameMode({ ...settings }, config.inputRules);
+  if (!config.inputRules.maxContinuationVideos) next.continuationNodeId = undefined;
   if (config.protocol === "opendev_magi") next.videoMode = "reference";
   else if (modelChanged) next.referenceMediaUrls = undefined;
   const caps = config.inputRules.videoCapabilities;
@@ -946,11 +986,11 @@ export function backendBlocker(
       )
         return tNow("errors.rules.firstFrameMissing");
     }
-    if (
-      settings.videoMode === "continuation" &&
-      references.filter((item) => item.role === "continuation").length !== 1
-    )
-      return tNow("errors.rules.continuationSource");
+    if (settings.videoMode === "continuation") {
+      const sources = references.filter((item) => item.role === "continuation").length;
+      if (sources > 1 && (rules.maxContinuationVideos ?? 0) > 0) return tNow("errors.rules.continuationChoose");
+      if (sources !== 1) return tNow("errors.rules.continuationSource");
+    }
     if ((settings.videoMode === "edit" || settings.videoMode === "extend") &&
         references.filter((item) => item.node.data.kind === "video").length !== 1)
       return tNow("errors.rules.happywanSource");
@@ -990,7 +1030,7 @@ export function backendBlocker(
   }
   for (const [kind, limit] of [
     ["image", rules.maxImages],
-    ["video", rules.maxVideos],
+    ["video", continuationVideoLimit(settings, rules)],
     ["audio", rules.maxAudios],
   ] as const)
     if (count(kind) > limit)
@@ -1000,6 +1040,11 @@ export function backendBlocker(
       });
   return null;
 }
+
+const continuationVideoLimit = (settings: GenerationSettings | undefined, rules: InputRules) =>
+  settings?.mode === "video" && settings.videoMode === "continuation"
+    ? (rules.maxContinuationVideos ?? 0)
+    : rules.maxVideos;
 
 export const keyframeFrame = (seconds: number) =>
   Math.round((Math.round(seconds * 1000) * RULE_FACTS.keyframeFps) / 1000);
@@ -1049,7 +1094,7 @@ export function referenceBudgetIssue(
   }
   for (const [kind, maximum] of [
     ["image", config.inputRules.maxImages],
-    ["video", config.inputRules.maxVideos],
+    ["video", continuationVideoLimit(settings, config.inputRules)],
     ["audio", config.inputRules.maxAudios],
   ] as const)
     if (

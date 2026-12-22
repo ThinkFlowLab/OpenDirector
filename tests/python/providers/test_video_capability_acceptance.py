@@ -405,7 +405,7 @@ def check_video_edits_check_actual_uploads_before_acceptance(project, clip, entr
 @pytest.mark.parametrize('mode,kind,role,accepted', [
     ('first_frame', 'image', 'first_frame', False),
     ('reference', 'image', 'reference_image', True),
-    ('reference', 'video', 'reference_video', False),  # H3 adapter prohibits uploaded reference videos.
+    ('reference', 'video', 'reference_video', True),
 ])
 def test_generation_entries_distinguish_references_from_fixed_or_editing_inputs(
         generation_project, clip, entry, mode, kind, role, accepted):
@@ -469,8 +469,6 @@ def test_generation_entries_distinguish_references_from_fixed_or_editing_inputs(
         else:
             assert not posts and not snapshot.jobs
             assert role in str(route['request'])
-            if kind == 'video':
-                assert receipt['issues'][0]['code'] != 'capability_unavailable'
     finally:
         probe.close()
 

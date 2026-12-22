@@ -1669,12 +1669,7 @@ export function CharacterWorkshopEditor({
   const analysisModels = models.filter(
     (m) => m.kind === "agent" && m.inputModalities?.includes("image"),
   );
-  const videoModels = models.filter(
-    (m) =>
-      m.kind === "video" &&
-      m.inputRules.videoModes.includes("reference") &&
-      m.inputRules.maxVideos > 0,
-  );
+  const videoModels = models.filter((m) => m.kind === "video" && m.inputRules.workshopVideo);
   const draftSettings = autosave.drafts.settings;
   const followHarness = draftSettings.followHarnessModel ?? data?.followHarnessModel;
   const currentVideoModel = videoModels.find(

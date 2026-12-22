@@ -487,6 +487,96 @@ def check_video_capabilities_and_reference_rules_reuse_existing_profiles():
         validate_generation(video_spec(), config, (image,))
 
 
+def test_native_h3_takes_reference_videos_beside_a_latent_continuation_source():
+    from opendirector.domain.creation.generation import ResolvedReference
+
+    def video(number, role='reference', transmission='content', source=None):
+        value = asset(number, 'video')
+        return ResolvedReference(referenceId=uid(number + 100), role=role, asset=asset_ref(source or value),
+                                 metadata=value.metadata, transmission=transmission)
+
+    native = model('video', videoAdapter='minimax_h3')
+    source = video(81, 'continuation', 'latent')
+    tracks = tuple(video(number) for number in (82, 83, 84))
+    validate_generation(video_spec(videoMode='reference'), native, tracks)
+    validate_generation(video_spec(videoMode='continuation'), native, (source, *tracks))
+    with pytest.raises(ValueError, match='数量超过上限'):
+        validate_generation(video_spec(videoMode='continuation'), native, (source, *tracks, video(85)))
+    with pytest.raises(ValueError, match='视频续写'):
+        validate_generation(video_spec(videoMode='continuation'), native, tracks)
+    with pytest.raises(ValueError, match='视频续写'):
+        validate_generation(video_spec(videoMode='continuation'), native, (source, video(85, 'continuation', 'latent')))
+    with pytest.raises(ValueError, match='续写来源'):
+        validate_generation(video_spec(videoMode='continuation'), native, (source, video(85, source=asset(81, 'video'))))
+    fasth3 = model('video', modelId='FastH3-Omni')
+    validate_generation(video_spec(videoMode='continuation'), fasth3, (source,))
+    with pytest.raises(ValueError, match='视频续写需要且只能连接一个原视频'):
+        validate_generation(video_spec(videoMode='continuation'), fasth3, (source, tracks[0]))
+
+
+@pytest.mark.parametrize('seconds,accepted', [((1.0,), False), ((2.0,), True), ((5.0, 5.0, 5.0), True),
+                                              ((5.0, 5.0, 5.5), False)])
+def test_native_h3_reference_videos_last_two_to_fifteen_seconds_in_total(seconds, accepted):
+    from opendirector.domain.creation.generation import ResolvedReference
+    from opendirector_api.localization import localized_error_for_language
+    references = tuple(ResolvedReference(referenceId=uid(186 + index), role='reference', asset=asset_ref(asset(86 + index, 'video')),
+                                         metadata=asset(86 + index, 'video').metadata.model_copy(update={'durationSeconds': value}))
+                       for index, value in enumerate(seconds))
+    native = model('video', videoAdapter='minimax_h3')
+    assert (native.inputRules.referenceMediaMinSeconds, native.inputRules.referenceMediaSeconds) == (2, 15)
+    if accepted:
+        validate_generation(video_spec(videoMode='reference'), native, references)
+        return
+    with pytest.raises(ValueError, match='每段须为 2–15 秒') as failure:
+        validate_generation(video_spec(videoMode='reference'), native, references)
+    assert localized_error_for_language('zh-CN', chinese=str(failure.value), status=422, code='invalid_input') == str(failure.value)
+    assert localized_error_for_language('en-US', chinese=str(failure.value), status=422, code='invalid_input') == (
+        'Each reference video or audio clip must be 2–15 seconds. The total for each media type cannot exceed 15 seconds.')
+
+
+def test_continuation_source_used_as_a_reference_has_an_english_text():
+    from opendirector_api.localization import localized_error_for_language
+    message = '续写来源视频不能同时作为参考视频。'
+    assert localized_error_for_language('zh-CN', chinese=message, status=422, code='invalid_input') == message
+    assert localized_error_for_language('en-US', chinese=message, status=422, code='invalid_input') == (
+        'The clip being continued cannot also be a reference video. Remove one of the two references.')
+
+
+@pytest.mark.parametrize('mode,transmission', [('reference', 'content'), ('continuation', 'context_only')])
+def test_native_h3_sends_a_subject_clip_only_in_reference_mode(mode, transmission):
+    from opendirector.application.creation.creation_canvas import reference_policy
+    from opendirector.domain.creation.generation import ResolvedReference
+    clip = asset(87, 'video')
+    subject = ResolvedReference(referenceId=uid(187), role='reference', asset=asset_ref(clip), metadata=clip.metadata,
+                                subjectRole='auxiliary')
+    rules = model('video', videoAdapter='minimax_h3').inputRules
+    assert [value.transmission for value in reference_policy(video_spec(videoMode=mode), [subject], rules)] == [transmission]
+
+
+def test_saved_native_h3_jobs_keep_their_fingerprints_beside_continuation_video_limits():
+    def stored_digest(data):
+        return sha256(json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+    native = model('video', videoAdapter='minimax_h3')
+    snapshot = InputSnapshot(spec=video_spec(videoMode='reference'), model=model_snapshot(native).model_copy(
+        update={'inputRules': native.inputRules}))
+    raw = snapshot.model_dump(mode='json')
+    assert raw['model']['inputRules'].pop('maxContinuationVideos') == 3
+    assert (raw['model']['inputRules'].pop('referenceMediaMinSeconds'), raw['model']['inputRules'].pop('referenceMediaSeconds')) == (2, 15)
+    raw['model']['inputRules']['maxVideos'] = 0
+    canonical = json.loads(json.dumps(raw))
+    del canonical['spec']['revision'], canonical['spec']['currentResultId']
+    fingerprint = stored_digest(canonical)
+    saved = dict(entity(71, inputSnapshot=raw, inputFingerprint=fingerprint, execution=dict(kind='video', durationSeconds=5)))
+    job = Job.model_validate_json(json.dumps(saved, default=str))
+    assert job.inputFingerprint == job.inputSnapshot.fingerprint() == fingerprint
+    checkpoint = command('job.checkpoint', {'job': saved}).model_dump(mode='json')
+    assert command_fingerprint(parse_command(checkpoint)) == stored_digest(checkpoint)
+    saved['inputSnapshot']['model']['inputRules']['maxContinuationVideos'] = 3
+    with pytest.raises(ValidationError, match='fingerprint'):
+        Job.model_validate_json(json.dumps(saved, default=str))
+
+
 def check_transmitted_text_reference_implicitly_supplies_a_blank_prompt():
     from opendirector.domain.creation.generation import ResolvedReference
     config = model('video', videoAdapter='minimax_h3')

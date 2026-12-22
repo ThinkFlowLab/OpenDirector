@@ -40,6 +40,7 @@ const workflows = [
   { name: "cross canvas paste", script: "tests/browser/canvas/cross_canvas_paste.mjs" },
   { name: "system clipboard", script: "tests/browser/canvas/canvas_system_clipboard.mjs" },
   { name: "reference reconnect", script: "tests/browser/canvas/reference_reconnect.mjs" },
+  { name: "continuation source", script: "tests/browser/canvas/continuation_source.mjs" },
   {
     name: "context menu dismissal",
     script: "tests/browser/canvas/context_menu_dismissal.mjs",

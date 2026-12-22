@@ -106,6 +106,7 @@ Pika、LightX2V Turbo、PAI Acc 都要求每个请求带 `lora` 字段，并使�
 - **潜空间接续（4.1）**：`fasth3-omni` 档案声明 `continuation`；请求发送 `continue_from` 并沿用来源画幅，不上传源视频；服务端已无缓存时给出专门的说明。
 - **局部重绘（4.2）**：`FastH3VideoEdit` 适配器为 `fasth3-omni` 提供 `video.edit`，按 Ref2VA 发请求。框选重绘跑两遍，第二遍以第一遍结果的最后一帧作参考图，让修改尽量从片头就出现（多数情况有效，并不可靠，见 4.2）。请求附带的参考图已计入三个编辑工具的准入检查。
 - **指定帧（4.4）**：引用新增角色 `keyframe` 和字段 `frameTimeMs`，输入规则新增 `maxKeyframes`（两个 H3 档案均为 8）；画布设置为 `pinnedFrames`；两条 H3 请求路径都发送 `timeline_guides`。目前只在素材参考模式下提供；规格没有时长时拒绝关键帧，因为时间点无从比较。
+- **原版 H3 的参考视频**：`vllm-omni-h3` 档案在素材参考模式下接受最多 3 段参考视频（`maxVideos`），接续时在上一段之外也接受最多 3 段（输入规则新增 `maxContinuationVideos`）。上一段由引用角色 `continuation` 指定，按缓存的潜变量接续、不上传；其余视频引用为 `reference`，作为 `<Video N>` 上传，请求使用 `task=ref2va`。画布设置为 `continuationNodeId`：连接多段视频时在“接续来源”中选择上一段，重新从工程加载时按后端引用恢复。FastH3 接续仍不接受参考视频。
 
 未实现：
 
