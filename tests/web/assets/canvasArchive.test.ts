@@ -1079,6 +1079,113 @@ test("an archived audio node uploads its adopted video by media kind and restore
   assert.ok(operations.indexOf(created) < operations.indexOf(shown));
 });
 
+test("an archived imported audio result keeps its archive provenance on another export", async () => {
+  const { client, batches, snapshot } = emptyProject();
+  const projection = new CreationProjection(client);
+  const baseline = await projection.read();
+  projection.baseline = baseline;
+  projection.basis = snapshot;
+  const document = createDocument("视频重配音再次导出");
+  const video = createNode(
+    "video",
+    { x: 0, y: 0 },
+    {
+      src: "data:video/mp4;base64,c291cmNl",
+      mimeType: "video/mp4",
+      title: "原视频.mp4",
+      mediaRole: "asset",
+    },
+  );
+  const dubbed = createNode(
+    "audio",
+    { x: 400, y: 0 },
+    {
+      src: "data:video/mp4;base64,ZHVibGVk",
+      mimeType: "video/mp4",
+      title: "翻配结果.mp4",
+      mediaRole: "generation",
+      generationProvenance: {
+        source: "imported",
+        importedFrom: "generated",
+      },
+    },
+  );
+  document.nodes = [video, dubbed];
+  document.edges = [
+    {
+      id: "dubbing-reference",
+      source: video.id,
+      target: dubbed.id,
+      intent: "generation_input",
+    },
+  ];
+  const archive = await buildCanvasArchive(document, {
+    read: async (src) =>
+      new Blob(
+        [Uint8Array.from(atob(src.split(",")[1]!), (c) => c.charCodeAt(0))],
+        { type: /^data:([^;]+)/.exec(src)![1] },
+      ),
+  });
+  const files = await readZip(archive.blob);
+  const manifest = JSON.parse(
+    new TextDecoder().decode(files.get("manifest.json")!),
+  ) as {
+    assets: { mimeType: string; path: string; provenance?: unknown }[];
+  };
+  const dubbedArchive = manifest.assets.find(
+    (asset) => asset.mimeType === "video/mp4" && asset.path.includes("翻配"),
+  );
+  assert.deepEqual(dubbedArchive?.provenance, {
+    source: "imported",
+    importedFrom: "generated",
+  });
+  const restored = (await readCanvasArchive(archive.blob)).document;
+  restored.id = client.id;
+  const uploads: {
+    name: string;
+    kind: Asset["kind"];
+    importedFrom?: "generated" | "edited";
+  }[] = [];
+  let nextAsset = 1;
+  client.importBlob = async (_blob, name, kind, _handle, importedFrom) => {
+    uploads.push({ name, kind, importedFrom });
+    return {
+      assetId: `00000000-0000-4000-8000-${String(nextAsset++).padStart(12, "0")}`,
+      revision: 1,
+      fingerprint: `sha256:${"a".repeat(64)}`,
+      kind,
+    };
+  };
+  await projection.save(restored);
+  assert.deepEqual(
+    uploads.find((entry) => entry.name === "翻配结果.mp4"),
+    { name: "翻配结果.mp4", kind: "video", importedFrom: "generated" },
+  );
+  const operations = batches[0]!.operations;
+  const shown = operations.find(
+    (op): op is Extract<CreationOperation, { type: "canvas.show" }> =>
+      op.type === "canvas.show" && op.payload.item.id === dubbed.id,
+  );
+  assert.ok(shown, "the audio node is shown");
+  assert.equal(shown.payload.item.kind, "audio");
+  const binding = shown.payload.item.binding;
+  assert.equal(binding.role, "generation");
+  if (binding.role !== "generation") throw new Error("missing generation binding");
+  assert.equal(binding.materialOverride?.kind, "video");
+  const created = operations.find(
+    (op): op is Extract<CreationOperation, { type: "generationSpec.create" }> =>
+      op.type === "generationSpec.create",
+  );
+  assert.ok(created, "the generation spec is created");
+  assert.equal(created.payload.spec.kind, "audio");
+  const reference = operations.find(
+    (op): op is Extract<CreationOperation, { type: "reference.add" }> =>
+      op.type === "reference.add",
+  );
+  assert.ok(reference, "the source reference is restored");
+  assert.equal(reference.payload.reference.targetSpecId, created.payload.spec.id);
+});
+
 test("an imported group is created before the members that name it", async () => {
   // Documents list nodes in visual order, so a group can come after its own
   // members. A batch applies in sequence: the member would then name a parent

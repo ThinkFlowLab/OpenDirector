@@ -283,6 +283,7 @@ export class CreationProjection {
     if (evidence.source === "generated") return "generated";
     if (evidence.source === "edited" || evidence.source === "rendered")
       return "edited";
+    if (evidence.source === "imported") return evidence.importedFrom;
     return undefined;
   }
 
@@ -780,6 +781,9 @@ export class CreationProjection {
           const evidence = asset.provenance;
           node.data.generationProvenance = {
             source: evidence.source,
+            ...(evidence.importedFrom
+              ? { importedFrom: evidence.importedFrom }
+              : {}),
             ...(evidence.jobId ? { jobId: evidence.jobId } : {}),
             ...(evidence.inputFingerprint
               ? { inputFingerprint: evidence.inputFingerprint }

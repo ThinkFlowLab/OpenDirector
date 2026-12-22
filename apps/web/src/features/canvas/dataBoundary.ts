@@ -94,6 +94,12 @@ export function isGenerationProvenance(
     ].includes(String(value.source))
   )
     return false;
+  if (value.source === "imported") {
+    if (value.importedFrom !== "generated" && value.importedFrom !== "edited")
+      return false;
+  } else if (value.importedFrom !== undefined) {
+    return false;
+  }
   return (
     optionalString(value.jobId) &&
     optionalString(value.inputFingerprint) &&

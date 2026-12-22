@@ -133,11 +133,12 @@ interface Asset {
  * `jobId` and `inputFingerprint` are the original execution identity; the
  * importer records them as an imported generation rather than a live job. */
 export interface ArchiveProvenance {
-  source: "generated" | "edited" | "rendered" | "upload" | "manual";
+  source: "generated" | "edited" | "rendered" | "upload" | "manual" | "imported";
   jobId?: string;
   inputFingerprint?: string;
   editorDocumentId?: string;
   editorRevision?: number;
+  importedFrom?: "generated" | "edited";
 }
 
 /** Narrows an untrusted node field into archive provenance, if it fits. */
@@ -150,10 +151,16 @@ function asProvenance(value: unknown): ArchiveProvenance | undefined {
     source !== "edited" &&
     source !== "rendered" &&
     source !== "upload" &&
-    source !== "manual"
+    source !== "manual" &&
+    source !== "imported"
   )
     return undefined;
   const provenance: ArchiveProvenance = { source };
+  if (source === "imported") {
+    if (record.importedFrom !== "generated" && record.importedFrom !== "edited")
+      return undefined;
+    provenance.importedFrom = record.importedFrom;
+  }
   if (typeof record.jobId === "string") provenance.jobId = record.jobId;
   if (typeof record.inputFingerprint === "string")
     provenance.inputFingerprint = record.inputFingerprint;

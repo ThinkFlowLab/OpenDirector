@@ -261,6 +261,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
     inputFingerprint?: string;
     editorDocumentId?: string;
     editorRevision?: number;
+    importedFrom?: "generated" | "edited";
   };
   settings?: GenerationSettings;
   agentSettings?: AgentNodeSettings;

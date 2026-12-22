@@ -174,6 +174,41 @@ test("a node keeps its archive provenance through a document round trip", () => 
   });
 });
 
+test("an imported provenance keeps its archive source and rejects a missing one", () => {
+  const document = createDocument("导入来源往返");
+  document.nodes = [
+    createNode(
+      "audio",
+      { x: 0, y: 0 },
+      {
+        src: "data:video/mp4;base64,aGVsbG8=",
+        mimeType: "video/mp4",
+        title: "翻配结果.mp4",
+        mediaRole: "generation",
+        generationProvenance: {
+          source: "imported",
+          importedFrom: "generated",
+        },
+      },
+    ),
+  ];
+  const serialized = serializeDocument(document);
+  assert.equal(serialized.ok, true);
+  if (!serialized.ok) return;
+  const parsed = parseDocument(serialized.value);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.deepEqual(parsed.value.nodes[0]!.data.generationProvenance, {
+    source: "imported",
+    importedFrom: "generated",
+  });
+  const raw = JSON.parse(serialized.value) as {
+    nodes: { data: Record<string, unknown> }[];
+  };
+  raw.nodes[0]!.data.generationProvenance = { source: "imported" };
+  assert.equal(parseDocument(raw).ok, false);
+});
+
 test("an unknown provenance source is rejected rather than trusted", () => {
   const document = createDocument("非法来源");
   document.nodes = [
