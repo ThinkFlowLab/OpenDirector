@@ -1936,6 +1936,63 @@ def test_confirm_plan_merges_updated_draft_models_and_falls_back_when_original_a
         )
 
 
+@pytest.mark.parametrize('segment', ['continuation', 'execution'])
+def test_task_segment_uses_requesting_clients_image_selection(configured_agent, monkeypatch, segment):
+    seen = []
+
+    async def stream(runtimes, run):
+        gateway = ToolGateway(runtimes.business, run)
+        try:
+            if run.task_stage != 'planning':
+                seen.append((run.model_selections.get('image'), run.automatic_image_selection))
+            if run.task_stage == 'planning' and segment == 'continuation':
+                yield await ask_event(gateway, 'cli:ask')
+            elif run.task_stage == 'executing':
+                step = run.current_plan['steps'][0]
+                outcome = await gateway.call(f"cli:{step['operationId']}", 'complete_step', {
+                    'stepId': step['id'], 'summary': 'Inspected',
+                })
+                assert outcome.error is None
+            else:
+                saved = await gateway.call('cli:plan', 'update_plan', {
+                    'summary': 'Inspect', 'steps': [{'content': 'Inspect source', 'kind': 'inspection'}],
+                })
+                assert saved.error is None
+                yield {'type': 'task', 'task': saved.value['task']}
+            yield {'type': 'delta', 'text': 'Done'}
+        finally:
+            await gateway.close()
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    with TestClient(create_app(configured_agent), headers=session_headers()) as client:
+        _, root = open_project(client, 'Partitioned image selection')
+        named = {'X-OpenDirector-Client-Partition': 'named-browser'}
+        client.headers.update(named)
+        planned = ask_turn(client, root, 'Inspect the source', automaticImageSelection=True)
+        selected = str(uuid4())
+        draft = {
+            'conversationId': planned['conversationId'],
+            'modelSelections': {'image': selected},
+            'automaticImageSelection': False,
+        }
+        assert client.put(root + '/assistant/draft', json=draft).status_code == 200
+        assert client.get(root + '/assistant', headers={'X-OpenDirector-Client-Partition': ''}).json()['modelSelections'] == {}
+
+        if segment == 'continuation':
+            answered = submit_answer(client, root, planned['decisions'][0], 'duration', 'options', selectedOptionIds=['8s'])
+            response = client.post(root + f"/assistant/continuations/{answered['continuationId']}")
+        else:
+            task = planned['tasks'][0]
+            response = client.post(root + f"/assistant/tasks/{task['taskId']}/confirm-plan",
+                                   json={'planRevision': task['planRevision']})
+        assert response.status_code == 200, response.text
+        completed = frames(response)[-1]
+        assert completed['error'] is None
+        assert seen == [(selected, False)]
+        assert completed['conversation']['modelSelections']['image'] == selected
+        assert completed['conversation']['automaticImageSelection'] is False
+
+
 @pytest.mark.parametrize('runtime', ['default', 'opencode', 'claude', 'codex', 'deepseek', 'pi'])
 def test_supported_ask_runtimes_stream_decisions(fake_default_agent, runtime):
     with TestClient(create_app(fake_default_agent), headers=session_headers()) as client:

@@ -2345,8 +2345,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             'modelId': model_id,
         }
 
-    async def _completed_sse(project_id, cid, turn_id, language) -> StreamingResponse:
-        value = await asyncio.to_thread(conversations.update, project_id, conversation_id=cid)
+    async def _completed_sse(project_id, cid, turn_id, language, client_id) -> StreamingResponse:
+        value = await asyncio.to_thread(conversations.update, project_id, conversation_id=cid, client_id=client_id)
         saved_conv = await asyncio.to_thread(_enrich_conversation, project_id, value, decisions, replay=True)
         events = RunEvents()
         events.put({'type': 'end', 'turnId': str(turn_id), 'nextTurnId': None, 'conversation': saved_conv, 'error': None})
@@ -2358,6 +2358,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         accept_language: str | None,
         *,
         ownership: FileLock,
+        client_id: str | None,
         segment_turn_id: UUID,
         task: dict,
         task_stage: str,
@@ -2365,9 +2366,12 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         current_segment_meta: dict,
         claim_execution=None,
     ) -> StreamingResponse:
-        if running(project_id, UUID(task['conversationId'])):
+        conversation_id = UUID(task['conversationId'])
+        if running(project_id, conversation_id):
             raise ProjectError('当前工程已有回复正在执行。', 409, code='project_assistant_busy')
-        current_conv = await asyncio.to_thread(conversations.update, project_id, session)
+        current_conv = await asyncio.to_thread(
+            conversations.update, project_id, session, conversation_id=conversation_id, client_id=client_id,
+        )
         params = await asyncio.to_thread(_resolve_task_turn_parameters, current_conv, task)
         mode: InteractionMode = task.get('mode', 'ask')
         plan = await _prepare_runtime_and_assets(
@@ -2407,11 +2411,13 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             project_id,
             session,
             begin_segment=seg,
-            conversation_id=UUID(task['conversationId']),
+            conversation_id=conversation_id,
             before_begin=check,
             agent_session=run_session,
+            client_id=client_id,
         )
         plan['run_session'] = run_session
+        plan['client_id'] = client_id
         plan['task_id'] = UUID(task['taskId'])
         plan['task_stage'] = task_stage
         plan['mode'] = mode
@@ -2434,8 +2440,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         continuation_id: UUID,
         x_opendirector_session: UUID = Header(),
         accept_language: AcceptLanguage = None,
+        x_opendirector_client_partition: str = Header(default=''),
     ):
         session = str(x_opendirector_session)
+        client_id = client_partition(x_opendirector_client_partition)
         async with admit_turn(project_id, session) as (cid, ownership):
             chain = running(project_id, cid)
             if chain is not None and chain.task is not None and not chain.task.done():
@@ -2455,7 +2463,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         decisions.claim_continuation, project_id, session, continuation_id, conversation_id=cid,
                     )
                 if claimed['state'] == 'already_completed':
-                    return await _completed_sse(project_id, cid, continuation_id, accept_language)
+                    return await _completed_sse(project_id, cid, continuation_id, accept_language, client_id)
                 if claimed['state'] == 'already_resuming':
                     if claimed['task'].get('pendingModelTurnId') == str(continuation_id):
                         raise ProjectError('项目存储正忙，请稍后重试。', 409, code='storage_busy')
@@ -2472,6 +2480,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         session,
                         accept_language,
                         ownership=ownership,
+                        client_id=client_id,
                         segment_turn_id=continuation_id,
                         task=task,
                         task_stage='resuming',
@@ -2503,8 +2512,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         value: PlanConfirmInput,
         x_opendirector_session: UUID = Header(),
         accept_language: AcceptLanguage = None,
+        x_opendirector_client_partition: str = Header(default=''),
     ):
         session = str(x_opendirector_session)
+        client_id = client_partition(x_opendirector_client_partition)
         async with admit_turn(project_id, session) as (cid, ownership):
             tentative_exec_cid = uuid5(task_id, f'execute:{value.planRevision}')
             launching[project_id, cid] = tentative_exec_cid
@@ -2529,13 +2540,13 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     await asyncio.to_thread(decisions.public_state, project_id, cid)
                     reconciled_task = await asyncio.to_thread(decisions.get_task, project_id, task_id)
                     if reconciled_task and reconciled_task.get('stage') in {'completed', 'waiting_jobs', 'execution_failed'}:
-                        return await _completed_sse(project_id, cid, exec_cid, accept_language)
+                        return await _completed_sse(project_id, cid, exec_cid, accept_language, client_id)
                     claimed = await asyncio.to_thread(
                         decisions.claim_plan_execution, project_id, session, task_id, value,
                         inspect_only=True, conversation_id=cid,
                     )
                 if claimed['state'] == 'already_completed':
-                    return await _completed_sse(project_id, cid, exec_cid, accept_language)
+                    return await _completed_sse(project_id, cid, exec_cid, accept_language, client_id)
                 if claimed['state'] == 'already_executing':
                     if claimed['task'].get('pendingModelTurnId') == str(exec_cid):
                         raise ProjectError('项目存储正忙，请稍后重试。', 409, code='storage_busy')
@@ -2561,6 +2572,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         session,
                         accept_language,
                         ownership=ownership,
+                        client_id=client_id,
                         segment_turn_id=exec_cid,
                         task=claimed['task'],
                         task_stage='executing',
