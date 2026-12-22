@@ -2109,7 +2109,8 @@ async def test_automatic_image_choice_yields_to_a_codex_request(project, monkeyp
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('to_codex', [True, False])
-@pytest.mark.parametrize('edit', ['direct', 'batch', 'restore', 'restore-prompt-edit', 'restore-settings', 'undo', 'redo'])
+@pytest.mark.parametrize('edit', ['direct', 'batch', 'restore', 'restore-current', 'restore-prompt-edit',
+                                  'restore-settings', 'undo', 'redo'])
 @pytest.mark.parametrize('selection', ['explicit', 'automatic', 'original', 'none'])
 async def test_existing_image_node_source_across_turns(project, tmp_path, monkeypatch, to_codex, edit, selection):
     from opendirector.agent import harness_generation
@@ -2131,8 +2132,9 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
                        connection_type='self_hosted', protocol='openai', auth_mode='none', capability_auto_check=False)
     initial, chosen = (api, codex) if to_codex else (codex, api)
     target, spec = configure(project, initial, kind='image')
-    changed = spec.model_copy(update={'modelConfigId': UUID(chosen['id']), 'prompt': 'A rainy station'})
-    restores_model = edit in {'restore', 'restore-prompt-edit'}
+    historical = initial if edit == 'restore-current' else chosen
+    changed = spec.model_copy(update={'modelConfigId': UUID(historical['id']), 'prompt': 'A rainy station'})
+    restores_model = edit in {'restore', 'restore-current', 'restore-prompt-edit'}
     restores_settings = restores_model or edit == 'restore-settings'
     if restores_settings or edit in {'undo', 'redo'}:
         saved = send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)], spec=changed)
@@ -2212,7 +2214,7 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
         if restores_settings:
             assert update.value['status'] == 'applied', update.value
             spec = snapshot.generationSpecs[-1]
-            assert str(spec.modelConfigId) == (chosen if restores_model else initial)['id']
+            assert str(spec.modelConfigId) == (historical if restores_model else initial)['id']
             assert spec.prompt == expected_prompt
         elif edit in {'undo', 'redo'}:
             assert update.value['status'] == 'rejected', update.value
@@ -2231,7 +2233,9 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
                              spec=spec.model_copy(update={'modelConfigId': UUID(chosen['id'])}))
             assert confirmed.status == 'applied'
             snapshot = store.snapshot(pid)
-        if restores_model and selection == 'original':
+        if restores_model and (
+                (selection == 'original' and historical != initial) or
+                (selection == 'explicit' and historical != chosen)):
             next_turn = start_turn()
             try:
                 unconfirmed = await next_turn.call('unconfirmed', 'execute_command', dict(type='generation.submit',
@@ -2251,7 +2255,7 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
         assert response.value.get('status') == 'accepted', response.value
         await asyncio.gather(*(job.future for job in runner.jobs.values()))
         job, = store.snapshot(pid).jobs
-        expected = chosen if selection == 'explicit' or restores_model else initial
+        expected = historical if restores_model else chosen if selection == 'explicit' else initial
         assert job.status == 'succeeded' and job.adopted and calls == [expected['id']]
         assert str(job.inputSnapshot.model.modelConfigId) == expected['id']
     finally:

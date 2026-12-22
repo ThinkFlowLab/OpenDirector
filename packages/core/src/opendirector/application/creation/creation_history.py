@@ -270,9 +270,19 @@ class CreationHistory:
             return self._revisions(before, data)
         def checked_apply(before, records):
             restored = apply(before, records)
+            confirmed_spec_id = None
+            if restore_model is True and confirmed_image_models is not None:
+                if command.type == 'generationSpec.restore':
+                    confirmed_spec_id = command.payload.specId
+                elif command.type == 'canvas.applyVersion' and command.payload.asset.kind == 'image':
+                    item = next(item for item in restored.canvasItems if item.id == command.payload.itemId)
+                    if item.binding.role == 'generation' and item.binding.materialOverride is None:
+                        confirmed_spec_id = item.binding.objectRef.id
             previous = {spec.id: spec.modelConfigId for spec in before.generationSpecs}
             for spec in restored.generationSpecs:
                 original_model = previous.get(spec.id)
+                if spec.kind == 'image' and spec.id == confirmed_spec_id:
+                    restored_image_models[str(spec.id)] = spec.modelConfigId
                 if original_model == spec.modelConfigId:
                     continue
                 if (command.type == 'canvas.applyVersion' and preserve_model and spec.kind in {'text', 'image'}
@@ -281,11 +291,8 @@ class CreationHistory:
                                         '完整恢复该版本会更换模型。请确认使用历史模型，或仅采用结果。', spec.id)
                 if agent_replay and spec.kind == 'text' and spec.id in previous:
                     validate_agent_text_source_change(original_model, spec.modelConfigId, spec.id)
-                if spec.kind == 'image':
-                    if restore_model is True and confirmed_image_models is not None:
-                        restored_image_models[str(spec.id)] = spec.modelConfigId
-                    elif image_models_for and restore_model is not True:
-                        validate_image_source(spec, image_models_for(spec.id))
+                if spec.kind == 'image' and image_models_for and restore_model is not True:
+                    validate_image_source(spec, image_models_for(spec.id))
             return restored
 
         uses_video_history = command.type == 'canvas.exportVersion' or (

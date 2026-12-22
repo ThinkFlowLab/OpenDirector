@@ -94,6 +94,51 @@ async def test_assistant_apply_version_requires_explicit_historical_model(projec
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('restore_model', [False, True])
+async def test_assistant_apply_image_version_confirms_its_unchanged_source(project, monkeypatch, restore_model):
+    from opendirector.agent import harness_generation
+    from opendirector.integrations.providers import GeneratedArtifact
+    from test_creation_generation_service import HARNESS_PROOF, verified_harness_request
+
+    store, pid, session = project
+    configs, submit = verified_harness_request(project, kind='image')
+
+    async def environment(runtime):
+        return {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+
+    async def generate(config, prompt, **kwargs):
+        image = BytesIO()
+        Image.new('RGB', (32, 32)).save(image, 'PNG')
+        return GeneratedArtifact('png', image.getvalue())
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    runner = CreationGeneration(store, configs)
+    try:
+        receipt = await runner.execute(submit, session=session, active_harness='codex')
+        assert receipt.status == 'accepted'
+        job = await runner.wait_for_job(pid, receipt.jobIds[0])
+        assert job.adopted
+        spec, = store.snapshot(pid).generationSpecs
+        assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                    spec=spec.model_copy(update={'prompt': 'Current prompt'})).status == 'applied'
+        before = store.snapshot(pid)
+        command = parse_command(dict(commandId=uuid4(), projectId=pid, type='canvas.applyVersion',
+            expectedVersions=versions(before), payload=dict(itemId=job.originItemId, asset=job.asset,
+                                                            restoreModel=restore_model)))
+        confirmed = {}
+        receipt = CreationHistory(store).execute(command, session=session, source='agent',
+                                                 confirmed_image_models=confirmed)
+        assert receipt.status == 'applied'
+        restored, = store.snapshot(pid).generationSpecs
+        assert restored.prompt == job.inputSnapshot.spec.prompt
+        assert restored.modelConfigId == spec.modelConfigId
+        assert confirmed == ({str(spec.id): str(spec.modelConfigId)} if restore_model else {})
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
 async def test_stopping_unknown_submission_unblocks_apply_without_discarding_results(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('case')
     project = make_project_case(tmp_path)
