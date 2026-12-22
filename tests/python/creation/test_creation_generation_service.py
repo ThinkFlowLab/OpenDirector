@@ -734,14 +734,16 @@ def test_harness_reference_rules_follow_current_default(project, monkeypatch, ki
 
 
 @pytest.mark.parametrize('kind', ['image', 'text'])
-def test_canvas_projection_observes_active_harness_verification(project, monkeypatch, kind):
+def test_canvas_projection_uses_saved_capabilities_when_harness_header_is_absent(project, monkeypatch, kind):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
     from opendirector.agent import harness_generation
-    from opendirector.application.creation.creation_canvas import CreationCanvas
+    from opendirector_api.creation import creation_routes
 
     store, pid, _ = project
-    _, submit = verified_harness_request(project, kind)
-    canvas = CreationCanvas(store)
-    observed = {'harnessModelId': 'fixture', 'inputModalities': ['text'], 'verificationFingerprint': HARNESS_PROOF}
+    _, reference = image_material(project, 'Reference')
+    _, submit = verified_harness_request(project, kind, reference=reference)
+    observed = {'harnessModelId': 'fixture', 'inputModalities': ['text', 'image'], 'verificationFingerprint': HARNESS_PROOF}
     probes = []
 
     async def environment(runtime):
@@ -749,11 +751,22 @@ def test_canvas_projection_observes_active_harness_verification(project, monkeyp
         return observed
 
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
-    for runtime, proof, expected in [('claude', HARNESS_PROOF, False), ('codex', HARNESS_PROOF, True),
-                                     ('codex', 'b' * 64, False)]:
-        observed['verificationFingerprint'] = proof
-        view = canvas.projection(pid, active_harness=runtime)
-        assert view['capabilities'][str(submit.payload.originItemId)].canGenerate is expected
+    app = FastAPI()
+    app.include_router(creation_routes(store))
+    with TestClient(app) as client:
+        for runtime, proof, expected in [
+            (None, 'b' * 64, True),
+            ('default', HARNESS_PROOF, False),
+            ('claude', HARNESS_PROOF, False),
+            ('codex', HARNESS_PROOF, True),
+            ('codex', 'b' * 64, False),
+        ]:
+            observed['verificationFingerprint'] = proof
+            headers = {'X-OpenDirector-Harness': runtime} if runtime is not None else {}
+            response = client.get(f'/api/creation/projects/{pid}/canvas', headers=headers).raise_for_status()
+            capabilities = response.json()['capabilities'][str(submit.payload.originItemId)]
+            assert capabilities['canGenerate'] is expected
+            assert capabilities['canAcceptReferences'] is expected
     assert probes == ['codex', 'codex']
 
 

@@ -46,7 +46,7 @@ from opendirector_api.localization import localized_receipt
 from opendirector_api.localization import localized_error_for_language, localized_pipeline_issue
 
 
-CanvasHarness = Annotated[HarnessRuntime | Literal['default'], Header(alias='X-OpenDirector-Harness')]
+CanvasHarness = Annotated[HarnessRuntime | Literal['default'] | None, Header(alias='X-OpenDirector-Harness')]
 CommandHarness = Annotated[HarnessRuntime | Literal['default', 'pending'], Header(alias='X-OpenDirector-Harness')]
 CanvasHarnessModel = Annotated[str | None, Header(alias='X-OpenDirector-Harness-Model', max_length=200)]
 
@@ -371,7 +371,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         return await canvas.wait_item_status(project_id, item_id, wait_seconds)
 
     @router.get('/projects/{project_id}/canvas')
-    def projection(project_id: UUID, active_harness: CanvasHarness = 'default',
+    def projection(project_id: UUID, active_harness: CanvasHarness = None,
                    harness_model: CanvasHarnessModel = None):
         return canvas.projection(project_id, active_harness=active_harness, harness_model=harness_model)
 
