@@ -129,6 +129,9 @@ class GenerationRuntime(ABC):
         if metadata and metadata.get('url'):
             return 'download'
         if details.get('stage') == 'submit' and details.get('submissionOutcome'):
+            if (details['submissionOutcome'] == 'not_sent' and task['kind'] != 'text'
+                    and not task.get('parameters', {}).get('score_model')):
+                return 'submit'
             return 'retry'
         if task.get('phase') == 'queued' or (details.get('stage') == 'submit' and details.get('providerCode') == 'submission_not_sent'):
             return 'submit'

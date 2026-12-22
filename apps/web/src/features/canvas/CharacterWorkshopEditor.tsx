@@ -1557,7 +1557,7 @@ export function CharacterWorkshopEditor({
       (job.phase === "submit" || job.errorDetails?.category === "submission_unknown");
   };
   const videoSubmissionNotSent = (r: WorkshopRun) => {
-    if (r.kind !== "video" || r.status !== "failed") return false;
+    if (r.kind !== "video" || r.status !== "failed" || r.error === "workshop_spend_changed") return false;
     if (r.error === "workshop_video_not_sent") return true;
     const job = r.jobId ? client.snapshot?.jobs.find((item) => item.id === r.jobId) : undefined;
     return job?.recovery === "submit" && !job.externalTaskId &&

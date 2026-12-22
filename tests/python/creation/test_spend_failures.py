@@ -1,18 +1,21 @@
 import asyncio
+import base64
 from decimal import Decimal
 
 import httpx
 import pytest
 
-from generation_helpers import command, policy
+from generation_helpers import command, policy, review
+from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.projects import ProjectError
 from opendirector.application.creation.creation_generation import CreationGeneration
-from opendirector.application.creation.creation_spend import observe, review_status
+from opendirector.application.creation.creation_spend import observe, review_status, save_policy
 from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
 from opendirector.application.media_tools.tool_tasks import ToolTasks
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GenerationProviders
 from opendirector.integrations.generation_errors import provider_failure, transport_failure
-from test_creation_canvas_service import project
+from test_creation_canvas_service import project, ver
 from test_creation_generation_service import anyio_backend
 from test_creation_parameters import done, png
 from test_tool_tasks import ZIMAGE, configure, upload
@@ -95,9 +98,87 @@ async def test_failed_generation_releases_only_proven_unaccepted_calls(project, 
             observe(store, pid, call.id, 'submitted')
             observe(store, pid, call.id, 'released', releaseReason=reason)
             assert store.snapshot(pid).spendCalls == snapshot.spendCalls
+        if reason == 'not_sent':
+            await runner.execute(policy(store, pid, threshold='.30'), session=session)
+            with pytest.raises(ProjectError) as changed:
+                await runner.recover(pid, str(job.id), explicit=True, wait=True)
+            assert changed.value.code == 'spend_quote_changed'
+            assert requests == previous and store.snapshot(pid).spendCalls == snapshot.spendCalls
+            await runner.execute(policy(store, pid, cap='.40'), session=session)
         second = await runner.execute(command(project, model, prompt='second'), session=session)
         assert len(second.jobIds) == (1 if reason else 0)
         await done(runner)
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_unsent_job_recovers_only_with_its_original_price_and_available_budget(project, monkeypatch):
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    model = configs.save('image', 'http://fixture.invalid/v1', 'image', '', connection_type='self_hosted', auth_mode='none')
+    price = dict(rate='.40', unit='request', currency='USD')
+    configs.set_price(model['id'], price)
+    runner = CreationGeneration(store, configs)
+    attempts = []
+    async def provider(request):
+        attempts.append(request.method)
+        if len(attempts) == 1:
+            raise httpx.ConnectError('before send', request=request)
+        assert review_status(store.snapshot(pid))['held'] == Decimal('.40')
+        return httpx.Response(200, json={'data': [dict(b64_json=base64.b64encode(png()).decode())]})
+    runner.provider = GenerationProviders(runner.store, transport=httpx.MockTransport(provider))
+    try:
+        async def limits(cap):
+            await runner.execute(policy(store, pid, threshold='.30', cap=cap), session=session)
+        await limits('.40')
+        submission = await runner.execute(command(project, model), session=session)
+        assert submission.status == 'awaiting_confirmation'
+        approval = review(pid, store.snapshot(pid).spendRequests[-1])
+        await runner.execute(approval, session=session)
+        await done(runner)
+        failed = store.snapshot(pid)
+        job, = failed.jobs
+        original, = failed.spendCalls
+        assert job.recovery == 'submit' and job.resumeAllowed and original.releaseReason == 'not_sent'
+        def resume():
+            return parse_command(dict(commandId=uuid4(), projectId=pid, type='job.recover',
+                expectedVersions=[ver('job', job)], payload=dict(jobId=job.id)))
+        await limits('.30')
+        blocked = await runner.execute(resume(), session=session)
+        assert blocked.status == 'rejected' and blocked.issues[0].code == 'spend_cap'
+        await limits('.40')
+        configs.set_price(model['id'], dict(price, rate='.50'))
+        changed = await runner.execute(resume(), session=session)
+        assert changed.status == 'rejected' and changed.issues[0].code == 'spend_quote_changed'
+        assert attempts == ['POST'] and store.snapshot(pid).spendCalls == (original,)
+        configs.set_price(model['id'], price)
+        commit = store.commit
+        def reduce_cap(cmd, *args, **kwargs):
+            if cmd.type == 'job.checkpoint' and cmd.payload.job.status == 'queued':
+                change = policy(store, pid, threshold='.30', cap='.30')
+                receipt = commit(change, lambda before: save_policy(before, change.payload), session=session)
+                assert receipt.status == 'applied'
+            return commit(cmd, *args, **kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr(store, 'commit', reduce_cap)
+            with pytest.raises(ProjectError) as raced:
+                await runner.execute(resume(), session=session)
+            assert raced.value.code == 'spend_cap'
+        assert attempts == ['POST'] and store.snapshot(pid).spendCalls == (original,)
+        await limits('.40')
+        retry = resume()
+        receipt = await runner.execute(retry, session=session)
+        assert receipt.status != 'rejected', receipt.issues
+        await done(runner)
+        assert await runner.execute(retry, session=session) == receipt
+        result = store.snapshot(pid)
+        current, = result.jobs
+        paid, = result.spendCalls
+        assert current.id == job.id and current.status == 'succeeded' and current.asset
+        assert attempts == ['POST', 'POST'] and len(result.spendRequests) == 1
+        assert paid.id == original.id and paid.releaseReason is None and paid.state == 'completed'
+        assert review_status(result)['settled'] == Decimal('.40') and review_status(result)['held'] == 0
     finally:
         await runner.close()
 

@@ -30,7 +30,7 @@ from opendirector.domain.creation.commands import CommandReceipt, command_finger
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.generation import (
     resolve_h3_timeline_guide, DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec, is_kling_draft,
-                                                     reference_music_seconds, validate_generation)
+    reference_music_seconds, submission_job_id, validate_generation)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.plan_guides import GUIDE_MISMATCH, submission_matches
@@ -552,7 +552,7 @@ class CreationGeneration(GenerationRuntime):
         token = None
         try:
             latest = await retry_storage_lock(self.get_job, task['projectId'], task['id'])
-            if latest is None or latest.status == 'succeeded':
+            if latest is None or latest.status == 'succeeded' or self._unsent(latest):
                 return
             requested_mode = mode
             task = await retry_storage_lock(self.task, latest)
@@ -921,7 +921,7 @@ class CreationGeneration(GenerationRuntime):
             parameters.update(operation='draft', watermark=not self.settings.get()['removeWatermark'])
         else:
             parameters.update(operation='finalize-draft', draft=False)
-        job = Job(id=uuid5(command.commandId, 'job'), projectId=snapshot.project.id, createdAt=now,
+        job = Job(id=submission_job_id(command.commandId), projectId=snapshot.project.id, createdAt=now,
                    inputSnapshot=inputs, inputFingerprint=inputs.fingerprint(), adapterParameters=parameters,
                    execution=self._execution('video', parameters, config), adoptionPolicy='candidate_only',
                    originItemId=payload.originItemId, previousJobId=unknown or payload.previousJobId,
@@ -973,7 +973,7 @@ class CreationGeneration(GenerationRuntime):
         for slot in range(count):
             config, _, effective_spec, resolved, stub, parameters, _ = self._validate_spec_submission(
                 intermediate, spec, records=records,
-                job_id=uuid5(command.commandId, 'job' if slot == 0 else f'job:{slot}'),
+                job_id=submission_job_id(command.commandId, slot),
                 origin_item_id=origin, previous_job_id=command.payload.previousJobId, agent_origin=agent_origin,
                 adoption_policy='candidate_only' if slot else command.payload.adoptionPolicy,
                 adoption_result_id=old.currentResultId, adoption_material=material, batch_id=command.payload.batchId,
@@ -1208,10 +1208,14 @@ class CreationGeneration(GenerationRuntime):
             job = next((item for item in before.jobs if item.id == command.payload.jobId), None)
             if job is None:
                 raise ContractError('missing_object', '任务不存在。', command.payload.jobId)
-            if command.type == 'job.recover' and job.phase == 'queued' and job.recovery == 'submit':
+            if command.type == 'job.recover' and job.recovery == 'submit' and (job.phase == 'queued' or self._unsent(job)):
                 pipelines = getattr(self, 'pipelines', None)
                 if pipelines is not None and pipelines.owns_job(job, before):
                     raise ContractError('role_restricted', '该任务正在流水线中排队，不能单独恢复。请查看流水线状态。', job.id)
+                if self._unsent(job) and not job.cancelRequested and job.resumeAllowed:
+                    model = job.inputSnapshot.model
+                    config = self.configs.resolve(str(model.modelConfigId), job.inputSnapshot.spec.kind, require_running=True)
+                    creation_spend.check_unsent(before, job, config)
             if (command.type == 'job.cancel' and not job.cancelRequested and job.status != 'succeeded'
                     and (job.status != 'cancelled' or job.resumeAllowed or job.recovery == 'review')):
                 job = job.model_copy(update={'cancelRequested': True, 'revision': job.revision + 1})
@@ -1227,6 +1231,10 @@ class CreationGeneration(GenerationRuntime):
             else:
                 await self.recover(str(command.projectId), str(command.payload.jobId), explicit=True)
         return receipt
+
+    @staticmethod
+    def _unsent(job):
+        return job.errorDetails is not None and job.errorDetails.submissionOutcome == 'not_sent'
 
     @staticmethod
     def _undispatched(job):
@@ -1543,6 +1551,8 @@ class CreationGeneration(GenerationRuntime):
         if mode == 'submit':
             if not allow_submit or queued_only and not self._undispatched(job):
                 return job
+            if self._unsent(job) and not explicit:
+                return job
             if not explicit and not queued_only and await retry_storage_lock(self._dispatch_requires_explicit_recovery, job):
                 return job
         if job.cancelRequested and (job.remoteCancellation == 'confirmed' or mode not in {'remote', 'download', 'local'}):
@@ -1597,6 +1607,9 @@ class CreationGeneration(GenerationRuntime):
             config = {**config, 'proxyMode': job.inputSnapshot.model.proxyMode}
         launch_mode = mode
         if mode == 'submit':
+            if self._unsent(job):
+                job = await retry_storage_lock(creation_spend.requeue_unsent, self.projects, job, config)
+                task = self.task(job)
             launch_mode = 'submit-explicit' if explicit else 'submit-queued' if queued_only else mode
         self._launch(task, pinned, config, launch_mode)
         if wait:

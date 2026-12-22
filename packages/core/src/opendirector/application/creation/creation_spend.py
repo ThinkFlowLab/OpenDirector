@@ -4,7 +4,8 @@ from decimal import Decimal
 from uuid import UUID, uuid4, uuid5
 
 from opendirector.domain.creation.index import object_index
-from opendirector.domain.creation.spend import SpendCall, SpendPolicy, SpendRequest, call_totals, cap_adjustment, spend_decision, spend_math, spend_summary
+from opendirector.domain.creation.generation import submission_job_id
+from opendirector.domain.creation.spend import SpendCall, SpendPolicy, SpendQuote, SpendRequest, call_totals, cap_adjustment, price_line, spend_decision, spend_math, spend_summary
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.spend import SpendObservation, observed_call
@@ -175,6 +176,59 @@ def cancel_pending(projects, project_id, request_id, decision_id):
         issue = receipt.issues[0]
         raise ProjectError(issue.message, 409, code=issue.code)
     return receipt
+
+
+def _approved_for(request, job):
+    if request.status != 'accepted' or not request.decisionId:
+        return False
+    if request.workflowId:
+        return request.workflowId == job.batchId and job.originItemId in request.groupItems
+    return request.specId == job.inputSnapshot.spec.id and any(
+        submission_job_id(request.id, slot) == job.id for slot in range(request.quote.count))
+
+
+def check_unsent(before, job, config):
+    calls = [c for c in before.spendCalls if c.ownerId == job.id]
+    if len(calls) != 1 or calls[0].state != 'released' or calls[0].releaseReason != 'not_sent':
+        raise ContractError('spend_quote_changed', 'The original call cannot be safely resubmitted.')
+    call, = calls
+    line = call.line
+    current = price_line(config, line.operation, {})
+    if (current.price, current.modelId, current.providerUrl) != (line.price, line.modelId, line.providerUrl):
+        raise ContractError('spend_quote_changed', 'The connection or price changed. Request a new estimate.')
+    quote = SpendQuote(count=1, inputFingerprint=job.inputFingerprint, lines=[line])
+    reason = spend_decision(spend_summary(before), quote)
+    if reason in {'unpriced', 'prior_unknown'}:
+        raise ContractError('spend_unknown', 'A bounded price in the project currency is required.')
+    if reason == 'over_cap':
+        raise ContractError('spend_cap', 'The original request exceeds the available project budget.')
+    if reason != 'ready' and not any(_approved_for(request, job) for request in before.spendRequests):
+        raise ContractError('spend_quote_changed', 'The current spending policy requires a new approval.')
+    return call
+
+
+def requeue_unsent(projects, job, config):
+    snapshot = projects.snapshot(job.projectId)
+    charge = output_call(snapshot.spendCalls, job)
+    if charge is None:
+        raise ProjectError('原任务缺少费用记录，请重新估价。', 409, code='spend_quote_changed')
+    queued = job.model_copy(update=dict(status='queued', phase='queued', errorDetails=None,
+                                        revision=job.revision + 1, resumeAllowed=False))
+    command = parse_command(dict(commandId=uuid4(), projectId=job.projectId, type='job.checkpoint',
+        expectedVersions=[dict(objectType='job', id=job.id, revision=job.revision),
+                          dict(objectType='spend_call', id=charge.id, revision=charge.revision)],
+        payload=dict(job=queued)))
+    def apply(before):
+        call = check_unsent(before, job, config)
+        restored = call.model_copy(update=dict(state='reserved', releaseReason=None, revision=call.revision + 1))
+        return before.model_copy(update=dict(
+            spendCalls=tuple(restored if c.id == call.id else c for c in before.spendCalls),
+            jobs=tuple(queued if j.id == job.id else j for j in before.jobs)))
+    receipt = projects.commit(command, apply, source='background')
+    if receipt.status == 'rejected':
+        issue = receipt.issues[0]
+        raise ProjectError(issue.message, 409, code=issue.code)
+    return queued
 
 
 def _apply_observation(calls, observation):
