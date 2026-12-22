@@ -129,8 +129,36 @@ def test_turn_audit_endpoint_returns_only_audit_sections_without_writing(assista
     turn_id = client.get(f'{path}/conversations/{conversation}/trace').json()['turns'][0]['id']
     root = conversation_dir(tmp_path).parent.parent
     written = agent_timing.write(root, turn_id, {}, 1.0, audit={
-        'memory': {'mode': 'shadow', 'envelope': {'version': 'v2', 'bytes': 120, 'dropped': 1}},
-        'attachment': {'enabled': True, 'reason': 'image_input_ready', 'selectedCount': 1, 'totalBytes': 1917},
+        'memory': {
+            'mode': 'shadow',
+            'envelope': {'version': 'v2', 'bytes': 120, 'dropped': 1},
+            'cards': [{'assetId': 'asset-1', 'title': 'SENTINEL_USER_TEXT'}],
+            'observations': [{
+                'status': 'accepted',
+                'reason': 'observation_accepted',
+                'assetRef': {'assetId': 'asset-1'},
+                'text': 'SENTINEL_USER_TEXT',
+                'dataUri': 'data:image/png;base64,AAAA',
+            }],
+            'secret': 'SENTINEL_USER_TEXT',
+        },
+        'attachment': {
+            'enabled': True,
+            'reason': 'image_input_ready',
+            'selectedCount': 1,
+            'totalBytes': 1917,
+            'candidates': [{
+                'assetId': 'asset-1',
+                'status': 'selected',
+                'mimeType': 'image/png',
+                'bytes': 1917,
+                'dataUri': 'data:image/png;base64,AAAA',
+                'title': 'SENTINEL_USER_TEXT',
+            }],
+            'selected': [{'dataUri': 'data:image/png;base64,AAAA'}],
+            'capability': {'reason': 'image_input_ready', 'secret': 'SENTINEL_USER_TEXT'},
+            'extra': 'SENTINEL_USER_TEXT',
+        },
         'ignored': {'userText': 'must not be exposed'},
     })
     timing_file = conversation_dir(tmp_path).parent / 'timing' / f'{turn_id}.json'
@@ -141,8 +169,23 @@ def test_turn_audit_endpoint_returns_only_audit_sections_without_writing(assista
     body = result.json()
     assert set(body) == {'memory', 'attachment'}
     assert body['memory']['mode'] == 'shadow'
+    assert body['memory']['observations'] == [{
+        'status': 'accepted',
+        'reason': 'observation_accepted',
+        'assetRef': {'assetId': 'asset-1'},
+    }]
+    assert 'cards' not in body['memory'] and 'secret' not in body['memory']
     assert body['attachment']['reason'] == 'image_input_ready'
+    assert body['attachment']['candidates'] == [{
+        'assetId': 'asset-1',
+        'status': 'selected',
+        'mimeType': 'image/png',
+        'bytes': 1917,
+    }]
+    assert 'selected' not in body['attachment'] and 'capability' not in body['attachment']
     assert 'summary' not in body and 'calls' not in body and 'ignored' not in body
+    response_text = json.dumps(body, ensure_ascii=False)
+    assert 'SENTINEL_USER_TEXT' not in response_text and 'data:image' not in response_text
     assert (timing_file.read_bytes(), timing_file.stat().st_mtime_ns) == before
 
     missing = str(uuid4())

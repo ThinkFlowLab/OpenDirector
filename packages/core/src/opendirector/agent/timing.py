@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import time
 
 TERMINAL = frozenset({'complete', 'failed', 'interrupted'})
@@ -149,18 +150,10 @@ def write(directory, turn_id, ledger, turn_seconds, *, details=None, audit=None)
 
 def read(directory, turn_id):
     """Read one turn's stored measurement and audit without writing or locking."""
-    timing_dir = Path(directory) / 'agent-runs' / 'timing'
-    name = f'{turn_id}.json'
-    path = None
-    try:
-        for entry in timing_dir.iterdir():
-            if entry.name == name:
-                path = entry
-                break
-    except OSError:
+    raw_id = str(turn_id)
+    if re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', raw_id) is None:
         return None
-    if path is None:
-        return None
+    path = Path(directory) / 'agent-runs' / 'timing' / f'{raw_id}.json'
     try:
         raw = path.read_text(encoding='utf-8')
     except OSError:
@@ -172,8 +165,177 @@ def read(directory, turn_id):
     return value if isinstance(value, dict) else None
 
 
+def _audit_text(value):
+    return value if isinstance(value, str) else None
+
+
+def _audit_flag(value):
+    return value if isinstance(value, bool) else None
+
+
+def _audit_count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _project_observation(item):
+    if not isinstance(item, dict):
+        return None
+    status = _audit_text(item.get('status'))
+    reason = _audit_text(item.get('reason'))
+    if status is None and reason is None:
+        return None
+    projected = {'status': status or '', 'reason': reason or ''}
+    asset_ref = item.get('assetRef') if isinstance(item.get('assetRef'), dict) else {}
+    asset_id = _audit_text(asset_ref.get('assetId')) or _audit_text(item.get('assetId'))
+    if asset_id is not None:
+        projected['assetRef'] = {'assetId': asset_id}
+    return projected
+
+
+def _project_candidate(item):
+    if not isinstance(item, dict):
+        return None
+    status = _audit_text(item.get('status'))
+    if status is None:
+        return None
+    projected = {'status': status}
+    asset_ref = item.get('assetRef') if isinstance(item.get('assetRef'), dict) else {}
+    asset_id = _audit_text(item.get('assetId')) or _audit_text(asset_ref.get('assetId'))
+    if asset_id is not None:
+        projected['assetId'] = asset_id
+    reason = _audit_text(item.get('reason'))
+    if reason is not None:
+        projected['reason'] = reason
+    mime_type = _audit_text(item.get('mimeType'))
+    if mime_type is not None:
+        projected['mimeType'] = mime_type
+    for key in ('bytes', 'width', 'height'):
+        count = _audit_count(item.get(key))
+        if count is not None:
+            projected[key] = count
+    return projected
+
+
+def _project_capability(value):
+    if not isinstance(value, dict):
+        return None
+    projected = {}
+    reason = _audit_text(value.get('reason'))
+    if reason is not None:
+        projected['reason'] = reason
+    for key in ('modelSupportsImage', 'runtimeSupportsImage', 'policyEnabled'):
+        flag = _audit_flag(value.get(key))
+        if flag is not None:
+            projected[key] = flag
+    return projected or None
+
+
+def _project_memory(value):
+    if not isinstance(value, dict):
+        return None
+    projected = {}
+    mode = _audit_text(value.get('mode'))
+    if mode is not None:
+        projected['mode'] = mode
+    envelope = value.get('envelope')
+    if isinstance(envelope, dict):
+        projected_envelope = {}
+        version = _audit_text(envelope.get('version'))
+        if version is not None:
+            projected_envelope['version'] = version
+        for key in ('bytes', 'dropped'):
+            count = _audit_count(envelope.get(key))
+            if count is not None:
+                projected_envelope[key] = count
+        injected = _audit_flag(envelope.get('injected'))
+        if injected is not None:
+            projected_envelope['injected'] = injected
+        sections = envelope.get('sections')
+        if isinstance(sections, list):
+            projected_envelope['sections'] = [entry for entry in sections if isinstance(entry, str)]
+        if projected_envelope:
+            projected['envelope'] = projected_envelope
+    capability = _project_capability(value.get('capability'))
+    if capability is not None:
+        projected['capability'] = capability
+    for key in ('model', 'runtime', 'snapshotSource'):
+        text = _audit_text(value.get(key))
+        if text is not None:
+            projected[key] = text
+    fallback = value.get('fallback')
+    if isinstance(fallback, dict):
+        memory = _audit_text(fallback.get('memory'))
+        if memory is not None:
+            projected['fallback'] = {'memory': memory}
+    cards = value.get('cards')
+    card_count = _audit_count(value.get('cardCount'))
+    if card_count is None and isinstance(cards, list):
+        card_count = len(cards)
+    if card_count is not None:
+        projected['cardCount'] = card_count
+    active = _audit_count(value.get('activeObservations'))
+    if active is not None:
+        projected['activeObservations'] = active
+    counts = value.get('observationCounts')
+    if isinstance(counts, dict):
+        projected_counts = {}
+        for key in ('accepted', 'rejected'):
+            count = _audit_count(counts.get(key))
+            if count is not None:
+                projected_counts[key] = count
+        if projected_counts:
+            projected['observationCounts'] = projected_counts
+    observations = value.get('observations')
+    if isinstance(observations, list):
+        projected['observations'] = [
+            entry for entry in (_project_observation(item) for item in observations)
+            if entry is not None
+        ]
+    for key in ('observationsTruncated', 'truncated'):
+        flag = _audit_flag(value.get(key))
+        if flag is not None:
+            projected[key] = flag
+    return projected or None
+
+
+def _project_attachment(value):
+    if not isinstance(value, dict):
+        return None
+    projected = {}
+    enabled = _audit_flag(value.get('enabled'))
+    if enabled is not None:
+        projected['enabled'] = enabled
+    reason = _audit_text(value.get('reason'))
+    if reason is not None:
+        projected['reason'] = reason
+    for key in ('selectedCount', 'totalBytes', 'candidateCount'):
+        count = _audit_count(value.get(key))
+        if count is not None:
+            projected[key] = count
+    if 'candidateCount' not in projected and isinstance(value.get('candidates'), list):
+        projected['candidateCount'] = len(value['candidates'])
+    for key in ('candidates', 'omitted'):
+        entries = value.get(key)
+        if isinstance(entries, list):
+            projected[key] = [
+                entry for entry in (_project_candidate(item) for item in entries)
+                if entry is not None
+            ]
+    truncated = _audit_flag(value.get('truncated'))
+    if truncated is not None:
+        projected['truncated'] = truncated
+    return projected or None
+
+
 def read_audit(directory, turn_id):
     stored = read(directory, turn_id)
     if stored is None:
         return {}
-    return _bounded_audit({key: stored[key] for key in _AUDIT_SECTIONS if key in stored})
+    projected = {}
+    memory = _project_memory(stored.get('memory'))
+    if memory is not None:
+        projected['memory'] = memory
+    attachment = _project_attachment(stored.get('attachment'))
+    if attachment is not None:
+        projected['attachment'] = attachment
+    return _bounded_audit(projected)

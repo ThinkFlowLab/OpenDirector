@@ -107,19 +107,19 @@ const SNAPSHOT_KEYS: Record<string, MessageKey> = {
 };
 
 export function auditReasonText(reason: string | null | undefined, t: Translate): string {
-  return t(reason && reason in REASON_KEYS ? REASON_KEYS[reason] : "trace.audit.reason.unknown");
+  return t(reason && Object.hasOwn(REASON_KEYS, reason) ? REASON_KEYS[reason] : "trace.audit.reason.unknown");
 }
 
 export function auditModeText(mode: string, t: Translate): string {
-  return t(mode in MODE_KEYS ? MODE_KEYS[mode] : "trace.audit.mode.unknown");
+  return t(Object.hasOwn(MODE_KEYS, mode) ? MODE_KEYS[mode] : "trace.audit.mode.unknown");
 }
 
 export function auditStatusText(status: string, t: Translate): string {
-  return t(status in STATUS_KEYS ? STATUS_KEYS[status] : "trace.audit.status.unknown");
+  return t(Object.hasOwn(STATUS_KEYS, status) ? STATUS_KEYS[status] : "trace.audit.status.unknown");
 }
 
 export function auditSnapshotText(source: string, t: Translate): string {
-  return t(source in SNAPSHOT_KEYS ? SNAPSHOT_KEYS[source] : "trace.audit.snapshot.unknown");
+  return t(Object.hasOwn(SNAPSHOT_KEYS, source) ? SNAPSHOT_KEYS[source] : "trace.audit.snapshot.unknown");
 }
 
 export function auditFlagText(value: boolean | null, t: Translate): string {

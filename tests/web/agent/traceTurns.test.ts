@@ -416,6 +416,12 @@ import { parseZip } from "./traceZip.ts";
       assert.equal(auditStatusText("future", t), "未知");
       assert.equal(auditSnapshotText("full-render", t), "完整渲染");
       assert.equal(auditSnapshotText("future", t), "未知");
+      for (const key of ["__proto__", "constructor", "toString"]) {
+        assert.equal(auditReasonText(key, t), "未知原因");
+        assert.equal(auditModeText(key, t), "未知");
+        assert.equal(auditStatusText(key, t), "未知");
+        assert.equal(auditSnapshotText(key, t), "未知");
+      }
       assert.equal(auditFlagText(true, t), "是");
       assert.equal(auditFlagText(false, t), "否");
       assert.equal(auditFlagText(null, t), "未知");
@@ -426,6 +432,12 @@ import { parseZip } from "./traceZip.ts";
     assert.equal(auditReasonText("unknown_future_code", t), "Unknown reason");
     assert.equal(auditModeText("shadow", t), "Shadow");
     assert.equal(auditStatusText("omitted", t), "Omitted");
+    for (const key of ["__proto__", "constructor", "toString"]) {
+      assert.equal(auditReasonText(key, t), "Unknown reason");
+      assert.equal(auditModeText(key, t), "Unknown");
+      assert.equal(auditStatusText(key, t), "Unknown");
+      assert.equal(auditSnapshotText(key, t), "unknown");
+    }
     assert.equal(auditFlagText(false, t), "no");
   });
 }
