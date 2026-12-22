@@ -55,7 +55,7 @@ def changed_paths(event, base, *, head=None, repository=None):
                                     cwd=repository, stderr=subprocess.DEVNULL, timeout=30)
         # PRs use the merge base; queues use the event's base through the entire
         # synthetic head, including preceding PRs. Keep both sides of renames.
-        comparison = base + ('...HEAD' if event == 'pull_request' else '..HEAD')
+        comparison = base + ('...HEAD' if event in {'pull_request', 'pull_request_review'} else '..HEAD')
         diff = subprocess.check_output(
             ['git', 'diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', comparison, '--'],
             cwd=repository, stderr=subprocess.DEVNULL, timeout=30,
@@ -70,7 +70,7 @@ def changed_paths(event, base, *, head=None, repository=None):
 def select(event, base, *, head=None, repository=None):
     result = {'run-heavy': 'true', 'run-desktop': 'true',
               'scope-reason': 'event_requires_full', 'changed-files': '0'}
-    if event not in {'pull_request', 'merge_group', 'push'}:
+    if event not in {'pull_request', 'pull_request_review', 'merge_group', 'push'}:
         return result
     result['scope-reason'] = 'comparison_unavailable'
     paths = changed_paths(event, base, head=head, repository=repository)
@@ -91,7 +91,7 @@ def select(event, base, *, head=None, repository=None):
 
 def select_dsh(event, base, *, head=None, repository=None):
     result = {'run-dsh': 'true', 'scope-reason': 'event_requires_full', 'changed-files': '0'}
-    if event not in {'pull_request', 'merge_group', 'push'}:
+    if event not in {'pull_request', 'pull_request_review', 'merge_group', 'push'}:
         return result
     paths = changed_paths(event, base, head=head, repository=repository)
     if paths is None:
