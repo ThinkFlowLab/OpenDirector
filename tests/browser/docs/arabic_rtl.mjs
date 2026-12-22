@@ -462,8 +462,26 @@ try {
     .click();
   await folderDialog.getByRole("group", { name: "مجلد بيانات المشاريع" }).waitFor();
   await folderDialog.getByRole("group", { name: "مجلد النماذج المحلية" }).waitFor();
-  await folderDialog.getByText(/متاحة من|مساحة القرص غير متاحة/).first().waitFor();
+  await folderDialog.getByText(/50 GB.*متاحة من.*100 GB/).first().waitFor();
+  await folderDialog.getByText(/50.*مستخدمة/).first().waitFor();
   await folderDialog.getByText("الافتراضي", { exact: true }).first().waitFor();
+  await folderDialog.locator(".cw-settings-close").click();
+  await folderDialog.waitFor({ state: "hidden" });
+  await page.unroute("**/settings/folders");
+  await page.route("**/settings/folders", (route) =>
+    route.fulfill({
+      json: {
+        OPENDIRECTOR_ROOT: { ...folderLocation("/fixture/projects"), disk: null },
+        HF_HOME: { ...folderLocation("/fixture/models"), disk: null },
+      },
+    }));
+  await page
+    .getByRole("button", { name: settingsLabels["ar-EG"].settings, exact: true })
+    .click();
+  await folderDialog
+    .getByRole("button", { name: settingsLabels["ar-EG"].general, exact: true })
+    .click();
+  await folderDialog.getByText("مساحة القرص غير متاحة").first().waitFor();
   await folderDialog.locator(".cw-settings-close").click();
   await folderDialog.waitFor({ state: "hidden" });
   await page.unroute("**/settings/folders");
