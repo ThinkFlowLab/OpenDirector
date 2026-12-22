@@ -231,6 +231,14 @@ export const assistant = {
   "assistant.reply.toolUnknown": "أداة أعمال غير معروفة.",
   "assistant.reply.toolForbidden":
     "يحتوي الأمر المجمّع على عملية وكيل غير مفتوحة.",
+  "assistant.reply.observationContextMissing":
+    "سياق المحادثة الحالي غير متاح، فلم تُسجَّل ملاحظة الوسائط.",
+  "assistant.reply.observationContextInvalid":
+    "هوية المحادثة الحالية غير صالحة، فلم تُسجَّل ملاحظة الوسائط.",
+  "assistant.reply.observationConfigUnavailable":
+    "بصمة إعدادات النموذج الحالية غير متاحة، فلم تُسجَّل ملاحظة الوسائط.",
+  "assistant.reply.observationAssetMismatch":
+    "يجب أن تشير الملاحظة إلى إصدار الأصل الدقيق في هذا المشروع. مرجع الأصل قديم أو مفقود أو من نوع خاطئ.",
 
   "assistant.media.preview": "معاينة {name}",
   "assistant.media.collapse": "إخفاء المرفقات",

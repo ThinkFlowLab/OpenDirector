@@ -12,6 +12,7 @@ from opendirector.domain.creation.assets import ASSET_DOWNLOAD_ARABIC
 from opendirector.agent.skill_resources import SKILL_ARABIC
 
 
+from opendirector.domain.memory_errors import observation_error_message
 from opendirector.domain.timeline_errors import timeline_error_message
 from opendirector.domain.library.url_import import url_import_message
 
@@ -230,6 +231,11 @@ ENGLISH_BY_CODE = {
     'happywan_media': 'Check the reference file format, dimensions, length and the model reference limits.',
     'happywan_prompt': 'Enter a HappyWan prompt or reference. Editing and extension require an instruction of up to 25,000 characters.',
     'kling_cancel': 'Remote Kling cancellation is not connected. The task may continue running and incur charges.',
+    'image_input_ready': 'The selected model and runtime accept structured image input.',
+    'image_input_policy_off': 'Image attachments are turned off; no image bytes will be sent.',
+    'image_input_model_unsupported': 'The selected model does not declare image input; no image bytes will be sent.',
+    'image_input_transport_unsupported': 'The selected runtime or transport does not support structured image input.',
+    'image_input_runtime_unknown': 'Unknown runtime; treated as not supporting image input.',
     'capability_unavailable': 'This request is not supported.',
     'capability_paused': 'Service paused. Resume it and try again.',
     'image_input_count': 'Too many input images.',
@@ -591,6 +597,11 @@ ARABIC_BY_CODE = {
     'video_decode': 'تعذّر فك ترميز الفيديو. تحقق من صيغته الفعلية وسلامة الملف.',
     'video_thumbnail_runtime_unavailable': 'تفتقر بيئة التشغيل المحلية إلى FFmpeg أو قدرة ترميز الصور اللازمة لتوليد مصغّرات الفيديو. ثبّت بناء FFmpeg كاملًا وحاول مجددًا.',
     'video_thumbnail_timeout': 'انتهت مهلة توليد مصغّرة الفيديو. حاول لاحقًا.',
+    'image_input_ready': 'يقبل النموذج وبيئة التشغيل المحددان إدخال الصور المنظم.',
+    'image_input_policy_off': 'مرفقات الصور متوقفة؛ لن تُرسَل أي بايتات صورة.',
+    'image_input_model_unsupported': 'لا يعلن النموذج المحدد دعم إدخال الصور؛ لن تُرسَل أي بايتات صورة.',
+    'image_input_transport_unsupported': 'بيئة التشغيل أو وسيلة النقل المحددة لا تدعم إدخال الصور المنظم.',
+    'image_input_runtime_unknown': 'بيئة تشغيل غير معروفة؛ تُعامَل على أنها لا تدعم إدخال الصور.',
     'higgsfield_reference_count': 'يقبل MAGI-2 حتى 10 صور و5 مقاطع فيديو و5 مراجع صوتية.',
     'higgsfield_reference_changed': 'تغيّر أصل مرجعي. راجع المدخلات قبل الإرسال مرة أخرى.',
     'higgsfield_frames': 'تقبل كل خانة إطار صورة واحدة. ويتطلب الإطار الأخير إطاراً أول.',
@@ -1062,7 +1073,8 @@ def localized_error_for_language(
             return 'يحتاج الوكيل المدمج إلى Git. ثبّت Git وتأكد من وجود git في PATH، ثم أعد تشغيل الخدمة.'
         return (chinese if not wants_english_language(language) else
                 'Bundled Agent requires Git. Install Git and ensure git is on PATH, then restart the service.')
-    specific = (timeline_error_message(code, language) or url_import_message(code, language, chinese)
+    specific = (timeline_error_message(code, language) or observation_error_message(code, language)
+                or url_import_message(code, language, chinese)
                 or contract_message(code, language, chinese))
     if specific is not None:
         return specific
