@@ -24,6 +24,25 @@ async function until(read, matches) {
     await new Promise(resolve => setTimeout(resolve, 100));
   }
 }
+async function confirmPipelinePlan(page, path) {
+  await page.evaluate(async path => {
+    const {headers, json, responseError} = await import("/src/backend/api.ts");
+    const post = async (route, value) => {
+      const response = await fetch(path + "/assistant/" + route, {
+        ...json("POST", value), headers: {...headers, "Content-Type": "application/json"}});
+      if (!response.ok) throw await responseError(response);
+      await response.text();
+    };
+    const current = async () => (await fetch(path + "/assistant", {headers})).json();
+    const {conversationId, modelSelections} = await current();
+    await post("turns", {id: crypto.randomUUID(), conversationId, modelSelections, runtime: "default",
+      mode: "ask", text: "Plan a paid pipeline"});
+    const {tasks} = await current();
+    const task = tasks.at(-1);
+    if (!task?.taskId) throw new Error("The assistant did not save a plan");
+    await post(`tasks/${task.taskId}/confirm-plan`, {planRevision: task.planRevision});
+  }, path);
+}
 const health = await call("/api/creation-test-health");
 assert.ok(health.isolated && health.httpGenerationFixture && health.assistantFixture);
 const picture = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=1024x1024",
@@ -121,20 +140,35 @@ try {
     const dialog = page.locator("dialog.cw-spend-dialog[open]");
     const quote = assistant.getByText(en ? /Awaiting cost approval/ : /费用待确认/);
     const preview = operation === "pipeline" ? (en ? "USD 0.80" : "0.80 美元") : (en ? "Unknown price" : "价格未知");
-    async function requestReview() {
-      await editor.fill(`Spend review: ${operation}`);
-      await send.click();
+    const reply = assistant.locator("article.cw-assistant-message.is-assistant").last();
+    async function requestReview(afterPlan = false) {
+      if (afterPlan) {
+        await confirmPipelinePlan(page, path);
+      } else {
+        await editor.fill(`Spend review: ${operation}`);
+        await send.click();
+      }
       await dialog.waitFor();
       const pending = await call(path);
       const review = pending.spendRequests.find(r => r.status === "pending");
       const conversation = await until(readConversation, c => c.messages.at(-1)?.status === "complete");
-      assert.equal(review.agentRunId, conversation.messages.at(-2).id);
+      if (afterPlan) {
+        assert.deepEqual(conversation.messages.slice(-3).map(m => m.role), ["user", "assistant", "assistant"]);
+        assert.equal(review.agentRunId, conversation.messages.at(-1).turnId);
+        assert.notEqual(review.agentRunId, conversation.messages.at(-3).id);
+      } else {
+        assert.equal(review.agentRunId, conversation.messages.at(-2).id);
+      }
       assert.equal(pending.jobs.length, 0);
       assert.equal(pending.spendCalls?.length ?? 0, 0);
       assert.equal(requests.length, before);
       await page.keyboard.press("Escape");
       await dialog.waitFor({state: "hidden"});
-      await quote.filter({hasText: preview}).waitFor();
+      if (afterPlan) {
+        await page.reload();
+        await page.locator('.cw-workspace[aria-busy="false"]').waitFor();
+      }
+      await reply.getByText(en ? /Awaiting cost approval/ : /费用待确认/).filter({hasText: preview}).waitFor();
       assert.equal(await quote.count(), 1);
       return review.agentRunId;
     }
@@ -149,7 +183,7 @@ try {
       assert.equal(cancelled.spendCalls?.length ?? 0, 0);
       assert.equal(requests.length, before);
     }
-    const turnId = await requestReview();
+    const turnId = await requestReview(operation === "pipeline");
     if (evidence) await page.screenshot({path: `${evidence}/spend-agent-pending-${operation}-${locale}.png`});
     const draft = en ? "Keep this draft" : "保留此草稿";
     await editor.fill(draft);
@@ -171,7 +205,7 @@ try {
     } else {
       assert.ok(final.jobs.every(j => j.status === "succeeded" && j.asset));
     }
-    const turnSpend = assistant.locator(".cw-spend-estimate");
+    const turnSpend = reply.locator(".cw-spend-estimate");
     const amount = operation === "pipeline" ? "0.80" : "0.40";
     const settled = en ? `Spent so far USD ${amount} · Reserved for tasks USD 0.00`
       : `已用金额 ${amount} 美元 · 任务占用 0.00 美元`;
@@ -179,6 +213,7 @@ try {
       await quote.waitFor({state: "hidden"});
       await turnSpend.locator("summary").click();
       await until(() => turnSpend.innerText(), text => text.replace(/\s+/g, " ").includes(settled));
+      assert.equal(await assistant.locator(".cw-spend-estimate").count(), 1);
     }
     await checkSettlement();
     assert.equal(await editor.innerText(), draft);

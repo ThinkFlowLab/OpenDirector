@@ -84,6 +84,7 @@ export interface InheritedJob {
 }
 export type { ChatCanvasLink, ChatCanvasLinkCandidate };
 export interface ChatMessage {
+  turnId?: string;
   traceEngine?: "pi";
   canvasLinks?: ChatCanvasLink[];
   revisionOf?: string;

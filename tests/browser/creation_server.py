@@ -277,6 +277,20 @@ if args.assistant_fixture:
         if run.runtime == 'codex' and not run.runtime_model:
             yield {'type': 'model', 'model': 'gpt-fixture'}
         prompt = run.messages[-1]['content'].partition('\n')[0]
+        if run.task_stage == 'planning' and prompt == 'Plan a paid pipeline':
+            gateway = ToolGateway(self.business, run)
+            try:
+                saved = await gateway.call('plan', 'update_plan',
+                    {'summary': 'Generate the approved group', 'steps': ['Run the pipeline']})
+                if saved.error:
+                    raise ProjectError(saved.error)
+                yield {'type': 'task', 'task': saved.value['task']}
+                yield {'type': 'delta', 'text': 'Plan ready.'}
+            finally:
+                await gateway.close()
+            return
+        if run.task_stage == 'executing' and (run.current_plan or {}).get('summary') == 'Generate the approved group':
+            prompt = 'Spend review: pipeline'
         if prompt in {'Spend review: pipeline', 'Spend review: tool'}:
             snapshot = self.business.projects.snapshot(run.project_id)
             gateway = ToolGateway(self.business, run)
