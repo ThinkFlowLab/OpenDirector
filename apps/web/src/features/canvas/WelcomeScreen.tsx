@@ -268,6 +268,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
     if (savingNow.current || taskRunning.current || lockedEditor) return;
     const previous = trail[trail.length - 1];
     if (!previous) return;
+    if (screen === "harness") setHarnessTarget(null);
     setDirection("back");
     setAssistantError("");
     setTaskError("");

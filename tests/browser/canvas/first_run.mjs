@@ -210,7 +210,14 @@ try {
   await page.goto(url + "?setup=welcome&from=onboarding");
   await getStarted.click();
   await assistantTitle.waitFor();
+  const back = welcome.getByRole("button", { name: "Back", exact: true });
+  await welcome.getByRole("button", { name: "Use an existing harness", exact: true }).click();
+  await welcome.getByRole("button", { name: /^OpenCode/ }).click();
+  await welcome.getByText("Choose the language model to use with OpenCode.").waitFor();
+  await back.click();
+  await back.click();
   await configureLanguage.click();
+  await welcome.getByText("Choose a saved chat model or add a new one.").waitFor();
   const modelSearch = welcome.getByRole("searchbox", { name: "Search language models" });
   await modelSearch.waitFor();
   const modelOptions = welcome.locator(".cw-welcome-model-list .cw-welcome-option");

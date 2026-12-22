@@ -2109,7 +2109,7 @@ async def test_automatic_image_choice_yields_to_a_codex_request(project, monkeyp
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('to_codex', [True, False])
-@pytest.mark.parametrize('edit', ['direct', 'batch', 'restore', 'undo', 'redo'])
+@pytest.mark.parametrize('edit', ['direct', 'batch', 'restore', 'restore-settings', 'undo', 'redo'])
 @pytest.mark.parametrize('selection', ['explicit', 'automatic', 'original', 'none'])
 async def test_existing_image_node_source_across_turns(project, tmp_path, monkeypatch, to_codex, edit, selection):
     from opendirector.agent import harness_generation
@@ -2131,7 +2131,7 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
     initial, chosen = (api, codex) if to_codex else (codex, api)
     target, spec = configure(project, initial, kind='image')
     changed = spec.model_copy(update={'modelConfigId': UUID(chosen['id']), 'prompt': 'A rainy station'})
-    if edit in {'restore', 'undo', 'redo'}:
+    if edit in {'restore', 'restore-settings', 'undo', 'redo'}:
         saved = send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)], spec=changed)
         assert saved.status == 'applied'
         previous = store.snapshot(pid).generationSpecs[-1]
@@ -2177,8 +2177,10 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
     try:
         operation = dict(type='generationSpec.update', payload=dict(spec=changed.model_dump(mode='json')))
         versions = [version('generation_spec', spec)]
-        if edit == 'restore':
-            operation = dict(type='generationSpec.restore', payload=dict(specId=str(spec.id), commandId=str(saved.commandId), restoreModel=True))
+        if edit in {'restore', 'restore-settings'}:
+            operation = dict(type='generationSpec.restore', payload=dict(specId=str(spec.id), commandId=str(saved.commandId)))
+            if edit == 'restore':
+                operation['payload']['restoreModel'] = True
         elif edit in {'undo', 'redo'}:
             command_id = reset.commandId if edit == 'undo' else saved.commandId
             operation = dict(type=f'history.{edit}', payload=dict(targetCommandId=str(command_id)))
@@ -2188,14 +2190,19 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
             versions.append(version('canvas_item', target))
         update = await gateway.call('switch', 'execute_command', dict(**operation, expectedVersions=versions))
         snapshot = store.snapshot(pid)
-        if edit in {'restore', 'undo', 'redo'}:
+        if edit in {'restore', 'restore-settings'}:
+            assert update.value['status'] == 'applied', update.value
+            spec = snapshot.generationSpecs[-1]
+            assert str(spec.modelConfigId) == (chosen if edit == 'restore' else initial)['id']
+            assert spec.prompt == changed.prompt
+        elif edit in {'undo', 'redo'}:
             assert update.value['status'] == 'rejected', update.value
             assert update.value['issues'][0]['code'] == 'harness_image_selection_changed'
         else:
             assert update.value.get('code') == 'harness_image_selection_changed', update.value
         assert snapshot.generationSpecs[-1] == spec and snapshot.canvasItems[-1] == target
         assert not snapshot.jobs and not calls
-        if selection == 'explicit':
+        if selection == 'explicit' and edit != 'restore':
             unconfirmed = await gateway.call('unconfirmed', 'execute_command', dict(type='generation.submit',
                 expectedVersions=[version('canvas_item', target), version('generation_spec', spec)],
                 payload=dict(specId=str(spec.id), originItemId=str(target.id), expectedSpecRevision=spec.revision)))
@@ -2205,6 +2212,13 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
                              spec=spec.model_copy(update={'modelConfigId': UUID(chosen['id'])}))
             assert confirmed.status == 'applied'
             snapshot = store.snapshot(pid)
+        if edit == 'restore' and selection == 'original':
+            unconfirmed = await gateway.call('unconfirmed', 'execute_command', dict(type='generation.submit',
+                expectedVersions=[version('canvas_item', target), version('generation_spec', spec)],
+                payload=dict(specId=str(spec.id), originItemId=str(target.id), expectedSpecRevision=spec.revision)))
+            assert unconfirmed.value.get('code') == 'harness_image_selection_changed', unconfirmed.value
+            assert not store.snapshot(pid).jobs and not calls
+            return
         await gateway.close()
         gateway = start_turn()
         target, spec = snapshot.canvasItems[-1], snapshot.generationSpecs[-1]
@@ -2214,7 +2228,7 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
         assert response.value.get('status') == 'accepted', response.value
         await asyncio.gather(*(job.future for job in runner.jobs.values()))
         job, = store.snapshot(pid).jobs
-        expected = chosen if selection == 'explicit' else initial
+        expected = chosen if selection == 'explicit' or edit == 'restore' else initial
         assert job.status == 'succeeded' and job.adopted and calls == [expected['id']]
         assert str(job.inputSnapshot.model.modelConfigId) == expected['id']
     finally:

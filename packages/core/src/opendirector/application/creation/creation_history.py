@@ -187,8 +187,9 @@ class CreationHistory:
     def execute(self, command, *, session=None, source='ui', image_models_for=None):
         if command.type == 'asset.delete':
             return self._delete(command, session=session, source=source)
-        preserve_model = command.type in {'generationSpec.restore', 'canvas.applyVersion'} and (
-            command.payload.restoreModel is False or (source == 'agent' and command.payload.restoreModel is None))
+        restores_settings = command.type in {'generationSpec.restore', 'canvas.applyVersion'}
+        restore_model = command.payload.restoreModel if restores_settings else None
+        preserve_model = restores_settings and (restore_model is False or (source == 'agent' and restore_model is None))
         agent_replay = source == 'agent' and command.type in {'history.undo', 'history.redo'}
         def apply(before, records):
             if command.type == 'canvas.applyVersion':
@@ -279,7 +280,7 @@ class CreationHistory:
                                         '完整恢复该版本会更换模型。请确认使用历史模型，或仅采用结果。', spec.id)
                 if agent_replay and spec.kind == 'text' and spec.id in previous:
                     validate_agent_text_source_change(original_model, spec.modelConfigId, spec.id)
-                if image_models_for and spec.kind == 'image':
+                if image_models_for and spec.kind == 'image' and restore_model is not True:
                     validate_image_source(spec, image_models_for(spec.id))
             return restored
 
