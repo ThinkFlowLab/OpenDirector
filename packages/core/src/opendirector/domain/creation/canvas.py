@@ -137,7 +137,9 @@ class MediaCanvasItem(CanvasItemBase):
 
     @model_validator(mode='after')
     def media_role(self):
-        if self.binding.role == 'generation' and self.binding.materialOverride is not None and self.binding.materialOverride.kind != self.kind:
+        if (self.binding.role == 'generation' and self.binding.materialOverride is not None
+                and self.binding.materialOverride.kind != self.kind
+                and not (self.kind == 'audio' and self.binding.materialOverride.kind == 'video')):
             raise ValueError('A generation node can only retain an explicit output of the same kind')
         if self.binding.role == 'material' and self.binding.objectRef.kind != self.kind:
             raise ValueError('Material asset kind differs from canvas item kind')

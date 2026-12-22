@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { CreationClient, type CreationOperation } from "../../../apps/web/src/backend/creationClient.ts";
 import { CreationProjection } from "../../../apps/web/src/backend/creationProjection.ts";
 import { assembleNode } from "../../../apps/web/src/features/media-tools/editorAssembly.ts";
-import type { ObjectVersion, ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
+import type { Asset, ObjectVersion, ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
 import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
 
 // Canvas Archive
@@ -976,6 +976,108 @@ for (const withProvenance of [true, false]) {
     );
   });
 }
+
+test("an archived audio node uploads its adopted video by media kind and restores the override", async () => {
+  const { client, batches, snapshot } = emptyProject();
+  const projection = new CreationProjection(client);
+  const baseline = await projection.read();
+  projection.baseline = baseline;
+  projection.basis = snapshot;
+  const document = createDocument("视频重配音");
+  const video = createNode(
+    "video",
+    { x: 0, y: 0 },
+    {
+      src: "data:video/mp4;base64,c291cmNl",
+      mimeType: "video/mp4",
+      title: "原视频.mp4",
+      mediaRole: "asset",
+    },
+  );
+  const dubbed = createNode(
+    "audio",
+    { x: 400, y: 0 },
+    {
+      src: "data:video/mp4;base64,ZHVibGVk",
+      mimeType: "video/mp4",
+      title: "翻配结果.mp4",
+      mediaRole: "generation",
+      generationProvenance: {
+        source: "generated",
+        jobId: "6f1d1f3e-0000-4000-8000-000000000000",
+        inputFingerprint: "a".repeat(64),
+      },
+    },
+  );
+  document.nodes = [video, dubbed];
+  document.edges = [
+    {
+      id: "dubbing-reference",
+      source: video.id,
+      target: dubbed.id,
+      intent: "generation_input",
+    },
+  ];
+  const archive = await buildCanvasArchive(document, {
+    read: async (src) =>
+      new Blob(
+        [Uint8Array.from(atob(src.split(",")[1]!), (c) => c.charCodeAt(0))],
+        { type: /^data:([^;]+)/.exec(src)![1] },
+      ),
+  });
+  const restored = (await readCanvasArchive(archive.blob)).document;
+  restored.id = client.id;
+  const uploads: {
+    name: string;
+    kind: Asset["kind"];
+    importedFrom?: "generated" | "edited";
+  }[] = [];
+  let nextAsset = 1;
+  client.importBlob = async (_blob, name, kind, _handle, importedFrom) => {
+    uploads.push({ name, kind, importedFrom });
+    return {
+      assetId: `00000000-0000-4000-8000-${String(nextAsset++).padStart(12, "0")}`,
+      revision: 1,
+      fingerprint: `sha256:${"a".repeat(64)}`,
+      kind,
+    };
+  };
+  await projection.save(restored);
+  assert.deepEqual(
+    uploads.find((entry) => entry.name === "翻配结果.mp4"),
+    { name: "翻配结果.mp4", kind: "video", importedFrom: "generated" },
+  );
+  assert.ok(uploads.every((entry) => entry.kind === "video"));
+  const operations = batches[0]!.operations;
+  const shown = operations.find(
+    (op): op is Extract<CreationOperation, { type: "canvas.show" }> =>
+      op.type === "canvas.show" && op.payload.item.id === dubbed.id,
+  );
+  assert.ok(shown, "the audio node is shown");
+  assert.equal(shown.payload.item.kind, "audio");
+  const binding = shown.payload.item.binding;
+  assert.equal(binding.role, "generation");
+  if (binding.role !== "generation") throw new Error("missing generation binding");
+  assert.equal(binding.materialOverride?.kind, "video");
+  const created = operations.find(
+    (op): op is Extract<CreationOperation, { type: "generationSpec.create" }> =>
+      op.type === "generationSpec.create",
+  );
+  assert.ok(created, "the generation spec is created");
+  assert.equal(created.payload.spec.kind, "audio");
+  assert.equal(binding.objectRef.id, created.payload.spec.id);
+  const reference = operations.find(
+    (op): op is Extract<CreationOperation, { type: "reference.add" }> =>
+      op.type === "reference.add",
+  );
+  assert.ok(reference, "the source reference is restored");
+  assert.equal(reference.payload.reference.targetSpecId, created.payload.spec.id);
+  assert.equal(reference.payload.reference.binding, "follow_current");
+  if (reference.payload.reference.binding !== "follow_current")
+    throw new Error("missing following reference");
+  assert.equal(reference.payload.reference.source.id, video.id);
+  assert.ok(operations.indexOf(created) < operations.indexOf(shown));
+});
 
 test("an imported group is created before the members that name it", async () => {
   // Documents list nodes in visual order, so a group can come after its own

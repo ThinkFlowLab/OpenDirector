@@ -35,6 +35,12 @@ def asset_references(value):
             yield from asset_references(item)
 
 
+def retained_override(provenance):
+    return (provenance.source in {'generated', 'edited', 'imported'}
+            and (provenance.source != 'imported' or provenance.importedFrom in {'generated', 'edited'})
+            and (provenance.source != 'edited' or bool(provenance.sources)))
+
+
 def acyclic(edges, label):
     visiting, visited = set(), set()
     def visit(key):
@@ -109,11 +115,13 @@ class ProjectSnapshot(Contract):
                 # Retained images are verified generation outputs, published
                 # edits, or outputs a canvas archive carried in with their own
                 # recorded source. A bare upload still cannot claim to be one.
-                if item.kind == 'image' and item.binding.materialOverride:
+                if item.binding.materialOverride and (
+                        item.kind == 'image'
+                        or (item.kind == 'audio' and item.binding.materialOverride.kind == 'video')):
                     output = assets[item.binding.materialOverride.assetId]
-                    retained = output.provenance.source in {'generated', 'edited', 'imported'}
-                    if not retained or (output.provenance.source == 'edited' and not output.provenance.sources):
-                        raise ValueError('Image overrides require recorded generation or edit provenance')
+                    if not retained_override(output.provenance):
+                        kind = 'Audio video' if item.kind == 'audio' else 'Image'
+                        raise ValueError(f'{kind} overrides require recorded generation or edit provenance')
             elif item.binding.role == 'empty' and item.binding.draftSpec:
                 spec_id = item.binding.draftSpec.id
                 spec = specs.get(spec_id)

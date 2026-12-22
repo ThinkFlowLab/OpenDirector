@@ -271,6 +271,57 @@ def test_wrong_kind_names_and_invalid_media_never_publish(storage):
     assert projects.snapshot(project_id).assets == ()
 
 
+@pytest.mark.skipif(not shutil.which('ffprobe'), reason='requires local FFmpeg')
+def test_audio_video_override_accepts_archive_provenance_and_keeps_upload_kind_strict(storage):
+    projects, project_id, session = storage
+    video = (Path(__file__).resolve().parents[2] / 'fixtures' / 'timeline-text' / 'visual-a.mp4').read_bytes()
+    wrong_handle = uuid4()
+    wrong = CreationUploads(projects).begin(project_id, wrong_handle, session, 'dubbing.mp4', expected_kind='audio')
+    wrong.write(video)
+    with pytest.raises(ProjectError, match='实际类型'):
+        wrong.finish()
+    wrong.abort()
+    assert projects.snapshot(project_id).assets == ()
+
+    def import_video(name, imported_from=None):
+        handle = uuid4()
+        writer = CreationUploads(projects).begin(project_id, handle, session, name, expected_kind='video')
+        writer.write(video)
+        info = writer.finish()
+        assert info.kind == 'video'
+        receipt = projects.execute(
+            command(project_id, 'asset.import', uploadHandle=info.id, name=info.name, expectedKind='video'),
+            session=session, imported_from=imported_from)
+        assert receipt.status == 'applied', receipt
+        return projects.snapshot(project_id).assets[-1]
+
+    def show_audio_override(asset):
+        spec_id, item_id = uuid4(), uuid4()
+        operations = [
+            dict(type='generationSpec.create', payload=dict(spec=dict(
+                id=spec_id, projectId=project_id, kind='audio', purpose='generation', prompt='dub'))),
+            dict(type='canvas.show', payload=dict(item=dict(
+                id=item_id, projectId=project_id, kind='audio', title='Dubbing',
+                binding=dict(role='generation', objectRef=dict(objectType='generation_spec', id=spec_id),
+                             materialOverride=ref(asset).model_dump(mode='json'))))),
+        ]
+        return projects.execute(command(project_id, 'creation.batch', operations=operations), session=session)
+
+    archived = import_video('dubbing.mp4', 'generated')
+    assert archived.provenance.source == 'imported' and archived.provenance.importedFrom == 'generated'
+    accepted = show_audio_override(archived)
+    assert accepted.status == 'applied', accepted
+    item = next(item for item in projects.snapshot(project_id).canvasItems if item.kind == 'audio')
+    assert item.binding.role == 'generation' and item.binding.materialOverride.kind == 'video'
+
+    ordinary = import_video('ordinary.mp4')
+    before = projects.snapshot(project_id)
+    rejected = show_audio_override(ordinary)
+    assert rejected.status == 'rejected'
+    assert any('provenance' in issue.message for issue in rejected.issues)
+    assert projects.snapshot(project_id) == before
+
+
 def test_text_limits_use_utf8(storage):
     projects, project_id, session = storage
     large_text = command(project_id, 'asset.writeText', name='large.txt', text='字' * 400_000)

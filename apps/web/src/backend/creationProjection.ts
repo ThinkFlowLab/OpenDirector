@@ -97,6 +97,21 @@ const extension: Record<string, string> = {
   "audio/wav": "wav",
 };
 
+function uploadMediaKind(node: CanvasNode): Asset["kind"] {
+  const candidates = [
+    node.data.mimeType,
+    /^data:([^;,]+)/i.exec(node.data.src ?? "")?.[1],
+  ];
+  for (const candidate of candidates) {
+    const mime = candidate?.trim().toLowerCase();
+    if (!mime) continue;
+    if (mime.startsWith("video/")) return "video";
+    if (mime.startsWith("audio/")) return "audio";
+    if (mime.startsWith("image/")) return "image";
+  }
+  return node.type as Asset["kind"];
+}
+
 export function projectAssetMetadata(asset: Asset, title = asset.name): CanvasResource {
   return {
     id: asset.id, assetId: asset.id, kind: asset.kind, title,
@@ -1780,7 +1795,7 @@ export class CreationProjection {
           const ref = copiedAsset
             ? assetReference(copiedAsset)
             : await this.importResource({
-                kind: node.type as Asset["kind"],
+                kind: uploadMediaKind(node),
                 title: node.data.title,
                 src: node.data.src,
                 text: node.data.text,

@@ -14,7 +14,7 @@ from opendirector.domain.creation import (
     validate_command, validate_generation,
 )
 from opendirector.domain.creation.assets import Asset, AssetRef
-from opendirector.domain.creation.canvas import CanvasItemBase, VideoCanvasItem
+from opendirector.domain.creation.canvas import AudioCanvasItem, CanvasItemBase, VideoCanvasItem
 from opendirector.domain.creation.commands import CommandReceipt, command_fingerprint
 from opendirector.domain.creation.generation import InputSnapshot, Job, ResultVersion
 from opendirector.domain.creation.models import ModelConfigPublic, ModelConfigWrite, ModelSnapshot
@@ -207,6 +207,62 @@ def test_generation_nodes_retain_only_a_matching_explicit_output():
     item['binding']['materialOverride']['kind'] = 'image'
     with pytest.raises(ValidationError, match='same kind'):
         VideoCanvasItem.model_validate(item)
+    audio = {**item, 'kind': 'audio',
+             'binding': {**item['binding'], 'materialOverride': {**item['binding']['materialOverride'], 'kind': 'video'}}}
+    assert AudioCanvasItem.model_validate(audio).binding.materialOverride.kind == 'video'
+    audio['binding']['materialOverride']['kind'] = 'image'
+    with pytest.raises(ValidationError, match='same kind'):
+        AudioCanvasItem.model_validate(audio)
+    item['kind'] = 'video'
+    item['binding']['materialOverride']['kind'] = 'audio'
+    with pytest.raises(ValidationError, match='same kind'):
+        VideoCanvasItem.model_validate(item)
+
+
+def test_audio_generation_video_override_requires_retained_provenance():
+    base = wire()
+    job = base['jobs'][0]
+    image = base['assets'][1]
+    image_ref = dict(assetId=image['id'], revision=image['revision'],
+                     fingerprint=image['fingerprint'], kind=image['kind'])
+
+    def candidate(provenance, *, extra_result=False):
+        data = wire()
+        video = data['assets'][2]
+        video['provenance'] = provenance
+        if extra_result:
+            data['results'].append(entity(
+                72, specId=job['inputSnapshot']['spec']['id'], jobId=job['id'],
+                asset=dict(assetId=video['id'], revision=video['revision'],
+                           fingerprint=video['fingerprint'], kind='video'),
+                inputFingerprint=job['inputFingerprint'], role='audio_track'))
+        data['generationSpecs'].append(entity(62, kind='audio', purpose='generation', prompt='dub'))
+        data['canvasItems'][3]['binding'] = dict(
+            role='generation',
+            objectRef=dict(objectType='generation_spec', id=uid(62)),
+            materialOverride=dict(assetId=video['id'], revision=video['revision'],
+                                  fingerprint=video['fingerprint'], kind='video'))
+        return ProjectSnapshot.model_validate(data)
+
+    for provenance, extra in [
+        ({'source': 'imported', 'importedFrom': 'generated'}, False),
+        ({'source': 'imported', 'importedFrom': 'edited'}, False),
+        ({'source': 'edited', 'editorDocumentId': str(uid(35)), 'editorRevision': 1,
+          'sources': [image_ref]}, False),
+        ({'source': 'generated', 'jobId': job['id'],
+          'inputFingerprint': job['inputFingerprint']}, True),
+    ]:
+        accepted = candidate(provenance, extra_result=extra)
+        assert accepted.canvasItems[3].binding.materialOverride.kind == 'video'
+    for provenance in [
+        {'source': 'upload'},
+        {'source': 'edited', 'editorDocumentId': str(uid(35)), 'editorRevision': 1},
+        {'source': 'rendered', 'editorDocumentId': str(uid(35)), 'editorRevision': 1},
+    ]:
+        with pytest.raises(ValidationError, match='overrides require'):
+            candidate(provenance)
+    with pytest.raises(ValidationError, match='record the source'):
+        candidate({'source': 'imported'})
 
 
 def test_undo_can_restore_empty_display_without_removing_accepted_history():
