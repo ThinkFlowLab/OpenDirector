@@ -437,10 +437,11 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
 
     for item in inputs.journal_entries or ():
         if isinstance(item, MemoryJournalEntry):
+            completed = item.status == 'complete'
             for reference in item.refs:
-                mark(_reference_asset_key(reference, assets), item.turnId, explicit=True)
+                mark(_reference_asset_key(reference, assets), item.turnId, explicit=completed)
             for published in item.publishedAssets:
-                mark(_published_asset_key(published, assets), item.turnId, explicit=True)
+                mark(_published_asset_key(published, assets), item.turnId, explicit=completed)
         elif isinstance(item, MemoryObservationEntry):
             mark(
                 (str(item.assetRef.assetId), item.assetRef.fingerprint),

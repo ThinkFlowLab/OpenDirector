@@ -2083,6 +2083,42 @@ def test_single_turn_observation_with_current_reference_promotes_and_injects_nex
     }]
 
 
+def test_failed_turn_reference_does_not_promote_single_turn_observation(tmp_path, monkeypatch):
+    from opendirector.domain.creation.assets import AssetRef
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = tmp_path / 'failed-turn'
+    root.mkdir()
+    store = MemoryStore(root)
+    asset_id = uuid4()
+    fingerprint = 'sha256:' + 'd' * 64
+    ref = AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint, kind='image')
+    observation = _observation(ref)
+    assets = snapshot(asset(asset_id, fingerprint))
+    reference = _reference('Hero', asset_id, fingerprint)
+    failed_turn = uuid4()
+    record_observation(
+        store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=failed_turn,
+        observation=observation, asset_name='shot.png', config_fingerprint=FINGERPRINT,
+        now='2026-01-01T00:00:00Z',
+    )
+    record_turn(
+        store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=failed_turn,
+        message={'id': str(failed_turn), 'role': 'user', 'text': 'look closely'},
+        reply={'status': 'failed'}, snapshot=assets, refs=(reference,),
+        config_fingerprint=FINGERPRINT, now='2026-01-01T00:00:01Z',
+    )
+    next_turn = uuid4()
+    result = record_turn(
+        store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=next_turn,
+        message={'id': str(next_turn), 'role': 'user', 'text': 'continue'},
+        reply={'status': 'complete'}, snapshot=assets, refs=(),
+        config_fingerprint=FINGERPRINT, now='2026-01-01T00:01:00Z',
+    )
+    assert result['records'] == 0
+    assert store.read_versions()[0] == []
+
+
 def test_observation_promotion_requires_repeat_reference_and_current_fingerprint(tmp_path, monkeypatch):
     from opendirector.domain.creation.assets import AssetRef
 
