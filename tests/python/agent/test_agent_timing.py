@@ -282,6 +282,9 @@ def test_read_audit_returns_only_bounded_audit_sections(tmp_path):
     broken = tmp_path / 'agent-runs' / 'timing' / f'{uuid4()}.json'
     broken.write_text('{not json', encoding='utf-8')
     assert timing.read_audit(tmp_path, UUID(broken.stem)) == {}
+    outside = tmp_path / 'agent-runs' / 'outside.json'
+    outside.write_text(json.dumps({'memory': {'mode': 'shadow'}}), encoding='utf-8')
+    assert timing.read_audit(tmp_path, '../outside') == {}
 
     big = tmp_path / 'big'
     big.mkdir()

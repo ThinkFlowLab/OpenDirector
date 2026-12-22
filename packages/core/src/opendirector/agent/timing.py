@@ -149,7 +149,18 @@ def write(directory, turn_id, ledger, turn_seconds, *, details=None, audit=None)
 
 def read(directory, turn_id):
     """Read one turn's stored measurement and audit without writing or locking."""
-    path = Path(directory) / 'agent-runs' / 'timing' / f'{turn_id}.json'
+    timing_dir = Path(directory) / 'agent-runs' / 'timing'
+    name = f'{turn_id}.json'
+    path = None
+    try:
+        for entry in timing_dir.iterdir():
+            if entry.name == name:
+                path = entry
+                break
+    except OSError:
+        return None
+    if path is None:
+        return None
     try:
         raw = path.read_text(encoding='utf-8')
     except OSError:
