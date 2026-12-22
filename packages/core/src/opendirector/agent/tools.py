@@ -39,7 +39,6 @@ from opendirector.domain.creation.assets import AssetDownloadFile, AssetInputErr
 from opendirector.domain.creation.base import ObjectVersion
 from opendirector.domain.creation.commands import (
     Query, COMMAND_MODELS, CommandReceipt, command_fingerprint, parse_command)
-from opendirector.domain.creation.harness_sources import HARNESS_CONFIG_KINDS
 from opendirector.domain.creation.models import ModelSnapshot
 from opendirector.domain.memory_errors import observation_error
 from opendirector.domain.projects import ProjectError
@@ -1559,12 +1558,12 @@ class AgentTools:
         return await self._journal_project_write(
             project_id, turn_id, session, call_id, command,
             config=config, native_runtime=native_runtime, execution_directory=execution_directory,
-            preferred_image_model=preferred_image_model,
+            preferred_image_model=preferred_image_model, runtime_model=runtime_model,
         )
 
     async def _journal_project_write(self, project_id, turn_id, session, call_id, command, *,
                                      config=None, native_runtime=None, execution_directory=None, preserve_dispatch_error=False,
-                                     preferred_image_model=None):
+                                     preferred_image_model=None, runtime_model=None):
         command_dict = command.model_dump(mode='json')
         input_fp = command_fingerprint(command)
         replayed = await asyncio.to_thread(
@@ -1582,12 +1581,12 @@ class AgentTools:
             return await self._execute_project_write(
                 project_id, turn_id, session, call_id, command, command_dict, input_fp, config, native_runtime,
                 execution_directory, preserve_dispatch_error=preserve_dispatch_error,
-                preferred_image_model=preferred_image_model,
+                preferred_image_model=preferred_image_model, runtime_model=runtime_model,
             )
 
     async def _execute_project_write(
         self, project_id, turn_id, session, call_id, command, command_dict, input_fp, config, native_runtime,
-        execution_directory, *, preserve_dispatch_error=False, preferred_image_model=None,
+        execution_directory, *, preserve_dispatch_error=False, preferred_image_model=None, runtime_model=None,
     ):
         try:
             if command.type == 'generation.submit':
@@ -1597,17 +1596,14 @@ class AgentTools:
                                   'pipeline.resume', 'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
                 receipt = await self.generation.execute(command, session=session, source='agent',
                     active_harness=native_runtime or 'default')
-            elif preferred_image_model and command.type in {
+            elif command.type in {
                 'generationSpec.create', 'generationSpec.update', 'canvas.createGeneration', 'creation.batch',
             }:
-                if preferred_image_model in HARNESS_CONFIG_KINDS:
-                    models = await asyncio.to_thread(self.configs.harness_sources, runtime=native_runtime or 'default')
-                else:
-                    models = await asyncio.to_thread(self.configs.list)
-                if not any(model['kind'] == 'image' and model['id'] == preferred_image_model for model in models):
-                    preferred_image_model = None
-                receipt = await asyncio.to_thread(CreationCanvas(self.projects).execute, command, session=session,
-                                                  source='agent', preferred_image_model=preferred_image_model)
+                canvas = CreationCanvas(self.projects)
+                image_models = await asyncio.to_thread(canvas.image_models_for_assignment, command, preferred_image_model,
+                                                       self.availability, native_runtime, harness_model=runtime_model)
+                receipt = await asyncio.to_thread(canvas.execute, command, session=session, source='agent',
+                                                  preferred_image_model=preferred_image_model, available_image_models=image_models)
             elif command.type in {'asset.writeText', 'artifact.publish'}:
                 if config is not None:
                     provenance = AssetProvenance(source='agent_written', agentRunId=turn_id,

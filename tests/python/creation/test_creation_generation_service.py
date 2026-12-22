@@ -2290,7 +2290,8 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
 @pytest.mark.anyio
 @pytest.mark.parametrize('command', ['generationSpec.create', 'canvas.createGeneration'])
 @pytest.mark.parametrize('draft', [True, False])
-async def test_assistant_checks_new_image_source_before_saving(project, tmp_path, command, draft):
+async def test_assistant_checks_new_image_source_before_saving(project, tmp_path, monkeypatch, command, draft):
+    from opendirector.application.creation.creation_canvas import CreationCanvas
     from opendirector.agent.context import RunContext
     from opendirector.agent.gateway import ToolGateway
     from opendirector.agent.tools import AgentTools
@@ -2302,6 +2303,8 @@ async def test_assistant_checks_new_image_source_before_saving(project, tmp_path
     configs.save_harness_capabilities('codex', ['image'])
     _, revision = configs.harness_for_verification('codex', 'image')
     configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF)
+    monkeypatch.setattr(CreationCanvas, '_harness_environment', staticmethod(
+        lambda *_args, **_kwargs: {'verificationFingerprint': HARNESS_PROOF}))
     run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
         directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': selected})
     gateway = ToolGateway(AgentTools(store, None, configs), run)
@@ -2327,7 +2330,10 @@ async def test_assistant_checks_new_image_source_before_saving(project, tmp_path
 @pytest.mark.anyio
 @pytest.mark.parametrize('retired', [True, False])
 @pytest.mark.parametrize('prefer_harness', [True, False])
-async def test_assistant_checks_only_available_image_preferences_for_new_nodes(project, tmp_path, retired, prefer_harness):
+async def test_assistant_checks_only_available_image_preferences_for_new_nodes(
+    project, tmp_path, monkeypatch, retired, prefer_harness,
+):
+    from opendirector.application.creation.creation_canvas import CreationCanvas
     from opendirector.agent.context import RunContext
     from opendirector.agent.gateway import ToolGateway
     from opendirector.agent.tools import AgentTools
@@ -2339,6 +2345,8 @@ async def test_assistant_checks_only_available_image_preferences_for_new_nodes(p
     configs.save_harness_capabilities('codex', ['image'])
     _, revision = configs.harness_for_verification('codex', 'image')
     configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF)
+    monkeypatch.setattr(CreationCanvas, '_harness_environment', staticmethod(
+        lambda *_args, **_kwargs: {'verificationFingerprint': HARNESS_PROOF}))
     codex, = configs.harness_sources(runtime='codex')
     preferred, available = (codex, api) if prefer_harness else (api, codex)
     run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
@@ -2367,13 +2375,70 @@ async def test_assistant_checks_only_available_image_preferences_for_new_nodes(p
 
 
 @pytest.mark.anyio
-async def test_assistant_uses_a_source_saved_on_canvas_during_the_turn(project, tmp_path):
+@pytest.mark.parametrize('batch', [False, True])
+async def test_assistant_uses_the_current_catalog_when_assigning_an_image_source(project, tmp_path, monkeypatch, batch):
     from opendirector.agent.context import RunContext
     from opendirector.agent.gateway import ToolGateway
     from opendirector.agent.tools import AgentTools
+    from opendirector.application.creation.creation_canvas import CreationCanvas
+
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    api = configs.save('image', 'http://127.0.0.1:9/v1', 'available-image', '', connection_type='self_hosted',
+                       protocol='openai', auth_mode='none', capability_auto_check=False)
+    configs.save_harness_capabilities('codex', ['image'])
+    _, revision = configs.harness_for_verification('codex', 'image')
+    configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF)
+    codex, = configs.harness_sources(runtime='codex')
+    probes = []
+
+    def current_environment(_configs, runtime, *, model_id=None):
+        probes.append((runtime, model_id))
+        return {'verificationFingerprint': HARNESS_PROOF, 'imageVerificationFingerprint': 'b' * 64}
+
+    monkeypatch.setattr(CreationCanvas, '_harness_environment', staticmethod(current_environment))
+    run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session, directory=tmp_path,
+                     config=None, messages=[], selected_skills=[], runtime_model='selected-image-model',
+                     model_selections={'image': codex['id']})
+    gateway = ToolGateway(AgentTools(store, None, configs), run)
+    try:
+        discovery = await gateway.call('discover', 'read_project', {})
+        assert [model['id'] for model in discovery.value['models'] if model['kind'] == 'image'] == [api['id']]
+        for name, source in [('stale', codex), ('available', api)]:
+            spec = dict(id=str(uuid4()), projectId=str(pid), kind='image', purpose='generation', modelConfigId=source['id'])
+            command = dict(type='generationSpec.create', payload=dict(spec=spec))
+            if batch:
+                item = dict(id=str(uuid4()), projectId=str(pid), kind='image', title='Station',
+                            binding=dict(role='generation', objectRef=dict(id=spec['id'])))
+                command = dict(type='creation.batch', payload=dict(operations=[
+                    dict(type='canvas.createGeneration', payload=dict(spec=spec, item=item))]))
+            result = await gateway.call(name, 'execute_command', command)
+            if name == 'stale':
+                assert result.value.get('status') == 'rejected', result.value
+                assert result.value['issues'][0]['code'] == 'harness_settings_changed'
+                assert not store.snapshot(pid).generationSpecs
+            else:
+                assert result.value.get('status') == 'applied', result.value
+        persisted, = store.snapshot(pid).generationSpecs
+        assert str(persisted.modelConfigId) == api['id']
+        assert probes == [('codex', 'selected-image-model')] * 3
+    finally:
+        await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_assistant_uses_a_source_saved_on_canvas_during_the_turn(project, tmp_path, monkeypatch):
+    from opendirector.agent.context import RunContext
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+    from opendirector.application.creation.creation_canvas import CreationCanvas
     from opendirector.domain.creation.harness_sources import harness_config_id
 
     store, pid, session = project
+    def unexpected_catalog(*args, **kwargs):
+        pytest.fail('Regenerating or attempting to edit a configured node must not reload the Harness catalog')
+
+    monkeypatch.setattr(CreationCanvas, 'model_catalog', unexpected_catalog)
     configs = ModelConfigs(store.local.repository)
     api = configs.save('image', 'http://127.0.0.1:9/v1', 'configured-image', '',
                        connection_type='self_hosted', protocol='openai', auth_mode='none', capability_auto_check=False)
