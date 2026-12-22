@@ -1947,8 +1947,6 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 model_selections=plan['model_selections'],
                 runtime_model=message.get('runtimeModel'),
                 automatic_image_selection=automatic_image_selection,
-                initial_image_models={str(spec.id): str(spec.modelConfigId) for spec in snapshot.generationSpecs
-                                      if spec.kind == 'image' and spec.modelConfigId},
                 skills=plan['available'],
                 conversation_id=chain.conversation_id,
                 edited_documents=edited_documents,

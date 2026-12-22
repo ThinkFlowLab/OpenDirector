@@ -30,7 +30,6 @@ from opendirector.application.media_tools.tool_task_lifecycle import ToolTaskWri
 from opendirector.application.media_tools.tool_video_compression import compression_preset
 from opendirector.domain.creation.timeline_packages import TimelinePackageExportFile, TimelinePackageImportFile
 from opendirector.application.creation.creation_canvas import CreationCanvas
-from opendirector.application.creation.creation_history import CreationHistory, RESTORE_COMMANDS
 from opendirector.application.prompt_optimization import (
     AssistantModel, PromptOptimization, PromptOptimizationInput, PromptOptimizationInputError,
 )
@@ -39,8 +38,7 @@ from opendirector.application.library.voice_library import VoiceInputError, Voic
 from opendirector.domain.creation.assets import AssetDownloadFile, AssetInputError, AssetProvenance
 from opendirector.domain.creation.base import ObjectVersion
 from opendirector.domain.creation.commands import (
-    CanvasCreateGeneration, Query, COMMAND_MODELS, CommandReceipt, SpecWrite, command_fingerprint, parse_command)
-from opendirector.domain.creation.generation import validate_image_source
+    Query, COMMAND_MODELS, CommandReceipt, command_fingerprint, parse_command)
 from opendirector.domain.creation.models import ModelSnapshot
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.local_models import local_error
@@ -540,11 +538,9 @@ class AgentTools:
                       name: str, arguments: dict, roots: list[Path], config: dict | None, native_runtime: str | None = None,
                       execution_directory: Path | None = None, *, runtime_model=None, thinking='auto',
                       motion_inspect_session=None, stop_event=None,
-                      preferred_image_model=None, initial_image_models=None, restored_image_models=None,
-                      skill_catalog=None) -> JsonValue:
+                      preferred_image_model=None, skill_catalog=None) -> JsonValue:
         args = (project_id, turn_id, session, call_id, name, arguments, roots, config, native_runtime,
-                execution_directory, motion_inspect_session, stop_event, preferred_image_model, initial_image_models,
-                restored_image_models, skill_catalog)
+                execution_directory, motion_inspect_session, stop_event, preferred_image_model, skill_catalog)
         task_read = name in TASK_TOOLS and arguments.get('action') == 'get'
         workshop_read = name == 'workshop' and 'request' not in arguments
         if not call_id.startswith('cli:') or not (task_read or workshop_read or name in {
@@ -592,8 +588,8 @@ class AgentTools:
             return result
 
     async def _dispatch(self, project_id, turn_id, session, call_id, name, arguments, roots, config, native_runtime,
-                        execution_directory, motion_inspect_session, stop_event, preferred_image_model, initial_image_models,
-                        restored_image_models, skill_catalog, *, runtime_model=None, thinking='auto'):
+                        execution_directory, motion_inspect_session, stop_event, preferred_image_model,
+                        skill_catalog, *, runtime_model=None, thinking='auto'):
         if name == 'skill_content':
             query = TypeAdapter(dict[str, str]).validate_python(arguments, strict=True)
             snapshots = {root.name: root for root in reversed(roots)}
@@ -731,9 +727,9 @@ class AgentTools:
                 err._invalid_tool_input = True
                 raise
         args = (project_id, turn_id, session, call_id, name, arguments, roots, config, native_runtime,
-                execution_directory, motion_inspect_session, stop_event, preferred_image_model, initial_image_models)
+                execution_directory, motion_inspect_session, stop_event, preferred_image_model)
         if name not in {'timeline_package_import', 'voice_create', 'voice_delete'}:
-            return await self._execute(*args, runtime_model=runtime_model, restored_image_models=restored_image_models)
+            return await self._execute(*args, runtime_model=runtime_model)
         import_request = _tool_input(TimelinePackageImportFile, arguments) if name == 'timeline_package_import' else None
         command_id = await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)
         command = {'commandId': str(command_id), 'type': name, 'payload': arguments}
@@ -815,8 +811,7 @@ class AgentTools:
     async def _execute(self, project_id: UUID, turn_id: UUID, session: str, call_id: str,
                        name: str, arguments: dict, roots: list[Path], config: dict | None, native_runtime: str | None,
                        execution_directory: Path | None, motion_inspect_session=None, stop_event=None,
-                       preferred_image_model=None, initial_image_models=None, *, runtime_model=None,
-                       restored_image_models=None) -> JsonValue:
+                       preferred_image_model=None, *, runtime_model=None) -> JsonValue:
         if name == 'ask_user':
             payload = _tool_input(AskUserInput, arguments)
             recorded = await asyncio.to_thread(self.decisions.record_question, project_id, turn_id, call_id, payload)
@@ -1474,35 +1469,19 @@ class AgentTools:
             err._invalid_tool_input = True
             raise
 
-        if initial_image_models is None:
-            initial_image_models = {}
-        if restored_image_models is None:
-            restored_image_models = {}
-
-        def image_models_for(spec_id: UUID) -> tuple[str, ...]:
-            key = str(spec_id)
-            saved_model = restored_image_models.get(key, initial_image_models.get(key))
-            model = saved_model or preferred_image_model
-            return (model,) if model else ()
-
         operations = command.payload.operations if command.type == 'creation.batch' else (command,)
         for operation in operations:
             if operation.type not in COMMANDS:
                 raise ProjectError('批量命令包含未开放的 Agent 操作。', 403)
-            if isinstance(operation.payload, (SpecWrite, CanvasCreateGeneration)):
-                spec = operation.payload.spec
-                if spec.modelConfigId or str(spec.id) in initial_image_models:
-                    validate_image_source(spec, image_models_for(spec.id))
         return await self._journal_project_write(
             project_id, turn_id, session, call_id, command,
             config=config, native_runtime=native_runtime, execution_directory=execution_directory,
-            image_models_for=image_models_for,
-            confirmed_image_models=restored_image_models if command.type in {'generationSpec.restore', 'canvas.applyVersion'} else None,
+            preferred_image_model=preferred_image_model,
         )
 
     async def _journal_project_write(self, project_id, turn_id, session, call_id, command, *,
                                      config=None, native_runtime=None, execution_directory=None, preserve_dispatch_error=False,
-                                     image_models_for=None, confirmed_image_models=None):
+                                     preferred_image_model=None):
         command_dict = command.model_dump(mode='json')
         input_fp = command_fingerprint(command)
         replayed = await asyncio.to_thread(
@@ -1519,29 +1498,27 @@ class AgentTools:
         async with self._dispatch_write(project_id, turn_id, str(command.commandId), session):
             return await self._execute_project_write(
                 project_id, turn_id, session, call_id, command, command_dict, input_fp, config, native_runtime,
-                execution_directory, preserve_dispatch_error=preserve_dispatch_error, image_models_for=image_models_for,
-                confirmed_image_models=confirmed_image_models,
+                execution_directory, preserve_dispatch_error=preserve_dispatch_error,
+                preferred_image_model=preferred_image_model,
             )
 
     async def _execute_project_write(
         self, project_id, turn_id, session, call_id, command, command_dict, input_fp, config, native_runtime,
-        execution_directory, *, preserve_dispatch_error=False, image_models_for=None, confirmed_image_models=None,
+        execution_directory, *, preserve_dispatch_error=False, preferred_image_model=None,
     ):
         try:
             if command.type == 'generation.submit':
-                allowed_image_models = image_models_for(command.payload.specId) if image_models_for else ()
                 receipt = await self.generation.execute(command, session=session, source='agent', agent_origin=(turn_id, call_id),
-                    active_harness=native_runtime or 'default',
-                    **({'allowed_image_models': allowed_image_models} if allowed_image_models else {}))
+                    active_harness=native_runtime or 'default')
             elif command.type in {'job.cancel', 'job.recover', 'pipeline.start', 'pipeline.pause',
                                   'pipeline.resume', 'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
                 receipt = await self.generation.execute(command, session=session, source='agent',
-                    active_harness=native_runtime or 'default',
-                    **({'image_models_for': image_models_for} if command.type in {'pipeline.start', 'pipeline.retry'} else {}))
-            elif command.type in RESTORE_COMMANDS:
-                receipt = await asyncio.to_thread(CreationHistory(self.projects).execute, command, session=session,
-                                                  source='agent', image_models_for=image_models_for,
-                                                  confirmed_image_models=confirmed_image_models)
+                    active_harness=native_runtime or 'default')
+            elif preferred_image_model and command.type in {
+                'generationSpec.create', 'generationSpec.update', 'canvas.createGeneration', 'creation.batch',
+            }:
+                receipt = await asyncio.to_thread(CreationCanvas(self.projects).execute, command, session=session,
+                                                  source='agent', preferred_image_model=preferred_image_model)
             elif command.type in {'asset.writeText', 'artifact.publish'}:
                 if config is not None:
                     provenance = AssetProvenance(source='agent_written', agentRunId=turn_id,

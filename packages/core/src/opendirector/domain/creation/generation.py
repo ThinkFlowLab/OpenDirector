@@ -22,7 +22,7 @@ from opendirector.domain.rule_facts import (
 from opendirector.domain.providers.video_capabilities import mixed_h3_guide_error, supports_h3_segments, unsupported_h3_segment
 from .assets import AssetRef, MediaMetadata
 from .base import CanvasItemVersion, Contract, Digest, GenerationKind, NonNegative, ObjectVersion, PositiveInt, ProjectEntity, Revision, digest, unique
-from .harness_sources import HARNESS_PROTOCOL, harness_config_id
+from .harness_sources import HARNESS_PROTOCOL
 from .models import ImageQuality, ModelConfigPublic, ModelSnapshot, VideoMode
 
 
@@ -641,16 +641,6 @@ def validate_keyframes(spec, rules, keyframes, *, has_reference):
         raise ProjectError(f'关键帧的时间点必须早于视频结束（{seconds:g} 秒）。', 422, code='keyframe_time')
     if len(set(frames)) != len(frames):
         raise ProjectError('两个关键帧不能落在同一帧上，请把时间点至少错开 1/24 秒。', 422, code='keyframe_time')
-
-
-def validate_image_source(spec: GenerationSpec, allowed: tuple[str, ...], *, submitting: bool = False) -> None:
-    if spec.kind != 'image' or not allowed:
-        return
-    requested = str(spec.modelConfigId)
-    choices = allowed[-1:] if submitting else allowed
-    if requested not in choices and harness_config_id('codex', 'image') in (*allowed, requested):
-        raise ProjectError('图片来源与节点或助手的选择不一致。已有节点请在画布确认来源。使用助手生成时，请在「媒体模型」中选择相同来源后重试。', 409,
-                           code='harness_image_selection_changed')
 
 
 def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, references: tuple[ResolvedReference, ...] = (),

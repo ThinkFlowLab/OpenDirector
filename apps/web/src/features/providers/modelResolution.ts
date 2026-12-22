@@ -104,8 +104,6 @@ export function newNodeGenerationSettings(
   preferred?: PreferredModels,
 ): GenerationSettings {
   const defaults = generationDefaults(mode);
-  if (mode === "image" && preferred?.image)
-    defaults.modelConfigId = preferred.image;
   const settings = applyModelResolution(defaults, resolveGenerationModel(defaults, mode, models, preferred));
   const config = backendModel(settings, [...models]);
   if (

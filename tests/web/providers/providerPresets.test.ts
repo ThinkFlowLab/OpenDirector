@@ -1090,14 +1090,17 @@ const alpha = config("video", "alpha-video");
 const image = config("image", "alpha-image");
 const vision: ModelConfig = config("vision", "sam", { protocol: "openai" });
 
-test("a new image node keeps the selected source regardless of the other providers", () => {
+test("a new image node uses an available source when its preference is unavailable", () => {
   const codex = { ...image, id: "codex-image", connectionType: "harness" as const };
-  for (const models of [[image], [codex], [image, codex]]) {
+  for (const [models, expected] of [[[image], image], [[codex], codex], [[image, codex], image]] as const) {
     const settings = newNodeGenerationSettings("image", models, { image: "deleted-api" });
-    assert.equal(settings.modelConfigId, "deleted-api");
-    assert.equal(resolveGenerationModel(settings, "image", models).status, "orphaned");
+    assert.equal(settings.modelConfigId, expected.id);
+    assert.equal(resolveGenerationModel(settings, "image", models).status, "current");
+    assert.equal(backendBlocker({ ...settings, prompt: "Rainy station" }, [], [...models]), null);
   }
-  assert.equal(newNodeGenerationSettings("image", [image], { image: codex.id }).modelConfigId, codex.id);
+  assert.equal(newNodeGenerationSettings("image", [image], { image: codex.id }).modelConfigId, image.id);
+  assert.equal(newNodeGenerationSettings("image", [image, codex], { image: codex.id }).modelConfigId, codex.id);
+  assert.equal(resolveGenerationModel({ modelConfigId: "deleted-api" }, "image", [image]).status, "orphaned");
   assert.equal(newNodeGenerationSettings("image", [image]).modelConfigId, image.id);
   assert.equal(newNodeGenerationSettings("video", [alpha], { video: "deleted" }).modelConfigId, alpha.id);
 });

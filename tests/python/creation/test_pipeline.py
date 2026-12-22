@@ -842,12 +842,24 @@ def check_delivery_files(tmp_path, baseline, snapshot, group, soundtrack, eviden
 
 
 @pytest.mark.anyio
-async def test_assistant_pipeline_checks_restored_image_source(project):
+async def test_assistant_pipeline_uses_saved_image_source_after_restore(project):
+    from io import BytesIO
+
+    from PIL import Image
+
     from opendirector.agent.tools import AgentTools
     from opendirector.domain.creation.harness_sources import harness_config_id
 
     store, pid, session = project
-    provider = StubProvider()
+    output = BytesIO()
+    Image.new('RGB', (32, 32)).save(output, 'PNG')
+
+    class ImageProvider(StubProvider):
+        async def generate(self, config, task, submitted):
+            self.calls.append(config['id'])
+            return 'png', output.getvalue()
+
+    provider = ImageProvider()
     generation, pipelines, _ = _make_runtime(project, provider)
     configs = generation.configs
     api = configs.save('image', 'http://127.0.0.1:9/v1', 'fixture-api', '',
@@ -870,10 +882,11 @@ async def test_assistant_pipeline_checks_restored_image_source(project):
         assert str(store.snapshot(pid).generationSpecs[0].modelConfigId) == api['id']
         command = dict(type='pipeline.start', payload=dict(scope=dict(kind='selection', itemIds=[str(item.id)])))
         receipt = await tools.execute(pid, uuid4(), session, 'run', 'execute_command', command, [], None, 'codex',
-                                      initial_image_models={str(spec.id): codex}, preferred_image_model=codex)
+                                      preferred_image_model=codex)
         status = await _wait_pipeline(pipelines, pid, receipt['pipelineExecutionId'])
-        assert status['status'] == 'failed' and status['issue']['code'] == 'harness_image_selection_changed'
-        assert not provider.calls and not store.snapshot(pid).jobs
+        assert status['status'] == 'succeeded', status
+        job, = store.snapshot(pid).jobs
+        assert job.adopted and provider.calls == [api['id']]
     finally:
         await pipelines.close()
         await generation.close()

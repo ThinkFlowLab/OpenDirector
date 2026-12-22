@@ -319,9 +319,16 @@ def bind_unique_timeline_sources(data, document, *, new_slot_ids):
     document['inputConnections'] = connections
 
 
-def validate_agent_text_source_change(current_model, requested_model, spec_id):
+def validate_agent_source_change(kind, current_model, requested_model, spec_id):
     current, requested = str(current_model), str(requested_model)
-    if current != requested and 'agent' in (HARNESS_CONFIG_KINDS.get(current), HARNESS_CONFIG_KINDS.get(requested)):
+    harness_kinds = (HARNESS_CONFIG_KINDS.get(current), HARNESS_CONFIG_KINDS.get(requested))
+    if current == requested:
+        return
+    if kind == 'image' and 'image' in harness_kinds:
+        raise ContractError('harness_image_selection_changed',
+                            '图片来源与节点或助手的选择不一致。已有节点请在画布确认来源。使用助手生成时，请在「媒体模型」中选择相同来源后重试。',
+                            spec_id)
+    if kind == 'text' and 'agent' in harness_kinds:
         raise ContractError('harness_text_selection_changed',
             '文本来源与节点当前选择不一致。请沿用原来源，或在画布节点上手动选择新的文本来源后重试。',
             spec_id)
@@ -336,11 +343,11 @@ class CreationCanvas:
     def _available(self, asset):
         return self.assets.reference_available(asset.projectId, asset.id)
 
-    def execute(self, command, *, session=None, source='ui'):
-        return self.projects.commit(command, lambda before: self.apply(before, command, source=source),
-                                    session=session, source=source)
+    def execute(self, command, *, session=None, source='ui', preferred_image_model=None):
+        apply = partial(self.apply, command=command, source=source, preferred_image_model=preferred_image_model)
+        return self.projects.commit(command, apply, session=session, source=source)
 
-    def apply(self, before, command, *, source='ui'):
+    def apply(self, before, command, *, source='ui', preferred_image_model=None):
         data = before.model_dump(mode='json')
         operations = command.payload.operations if command.type == 'creation.batch' else [command]
         for operation in operations:
@@ -357,8 +364,12 @@ class CreationCanvas:
         previous_specs = {str(spec.id): spec.model_dump(mode='json') for spec in before.generationSpecs}
         for spec in data['generationSpecs']:
             previous = previous_specs.get(spec['id'])
-            if source == 'agent' and spec['kind'] == 'text' and previous and previous['modelConfigId']:
-                validate_agent_text_source_change(previous['modelConfigId'], spec['modelConfigId'], UUID(spec['id']))
+            if source == 'agent':
+                current_model = previous['modelConfigId'] if previous else None
+                if current_model:
+                    validate_agent_source_change(spec['kind'], current_model, spec['modelConfigId'], UUID(spec['id']))
+                elif spec['kind'] == 'image' and preferred_image_model and spec['modelConfigId']:
+                    validate_agent_source_change('image', preferred_image_model, spec['modelConfigId'], UUID(spec['id']))
             if spec['promptContent'] is not None and (previous is None or any(spec[key] != previous[key] for key in ('prompt', 'promptContent'))):
                 spec['prompt'] = prompt_projection(data, spec)
         # Bind after every mutation in this transaction so a later canvas.show

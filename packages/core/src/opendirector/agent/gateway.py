@@ -293,7 +293,6 @@ class ToolGateway:
         self.selected_harness_model = None if follows_cli_default else run.runtime_model
         self.model_selections = dict(run.model_selections)
         self.preferred_image_model = None if run.automatic_image_selection else self.model_selections.get('image')
-        self.restored_image_models: dict[str, str | None] = {}
         self.execution_directory: Path | None = None
         self.roots: list[Path] = []
         self.closed = False
@@ -441,12 +440,8 @@ class ToolGateway:
                        and self.run.runtime in {'codex', 'claude'} and self.selected_harness_model else {}),
                     **({'skill_catalog': self.run.skills} if name == 'skill_content' else {}),
                     **({'stop_event': self.stop_event} if name in {'motion_inspect', 'motion_render'} else {}),
-                    **({'preferred_image_model': self.preferred_image_model,
-                        'initial_image_models': self.run.initial_image_models,
-                        'restored_image_models': self.restored_image_models}
-                       if name == 'execute_command'
-                       and (self.preferred_image_model or self.run.initial_image_models or self.restored_image_models
-                            or forwarded.get('type') in {'generationSpec.restore', 'canvas.applyVersion'}) else {}),
+                    **({'preferred_image_model': self.preferred_image_model}
+                       if name == 'execute_command' and self.preferred_image_model else {}),
                     **({'motion_inspect_session': self.motion_inspect_session} if name == 'motion_inspect' else {}))
                 if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):
                     receipt = value.get('receipt') if name == 'timeline_package_import' else value

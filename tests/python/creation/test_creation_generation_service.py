@@ -825,8 +825,7 @@ async def test_assistant_cannot_submit_a_node_outside_its_harness_catalog(projec
     monkeypatch.setattr(harness_generation, 'generate', generate)
     runner = CreationGeneration(store, configs)
     run = RunContext(runtime=runtime, project_id=pid, turn_id=uuid4(), session=session, directory=tmp_path,
-                     config=None, messages=[], selected_skills=[],
-                     initial_image_models={str(spec.id): str(spec.modelConfigId)} if kind == 'image' else {})
+                     config=None, messages=[], selected_skills=[])
     gateway = ToolGateway(AgentTools(store, runner, configs), run)
     try:
         project_read = await gateway.call('catalog', 'read_project', {})
@@ -2142,7 +2141,6 @@ async def test_existing_codex_image_source_takes_precedence(project, monkeypatch
     run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
         directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': api['id']},
         automatic_image_selection=automatic)
-    run.initial_image_models = {str(submit.payload.specId): configs.harness_sources()[0]['id']}
     gateway = ToolGateway(AgentTools(store, runner, configs), run)
     try:
         arguments = submit.model_dump(mode='json', exclude={'commandId', 'projectId'})
@@ -2235,13 +2233,11 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
     runner = CreationGeneration(store, configs, ImageProvider())
 
     def start_turn():
-        models = {str(s.id): str(s.modelConfigId) for s in store.snapshot(pid).generationSpecs
-                  if s.kind == 'image' and s.modelConfigId}
         preference = initial if selection == 'original' else chosen
         run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session, directory=tmp_path,
             config=None, messages=[], selected_skills=[],
             model_selections={} if selection == 'none' else {'image': preference['id']},
-            initial_image_models=models, automatic_image_selection=selection == 'automatic')
+            automatic_image_selection=selection == 'automatic')
         return ToolGateway(AgentTools(store, runner, configs), run)
 
     gateway = start_turn()
@@ -2266,11 +2262,9 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
             spec = snapshot.generationSpecs[-1]
             assert str(spec.modelConfigId) == (historical if restores_model else initial)['id']
             assert spec.prompt == expected_prompt
-        elif edit in {'undo', 'redo'}:
+        else:
             assert update.value['status'] == 'rejected', update.value
             assert update.value['issues'][0]['code'] == 'harness_image_selection_changed'
-        else:
-            assert update.value.get('code') == 'harness_image_selection_changed', update.value
         assert snapshot.generationSpecs[-1] == spec and snapshot.canvasItems[-1] == target
         assert not snapshot.jobs and not calls
         if edit != 'restore-prompt-edit':
@@ -2314,7 +2308,8 @@ async def test_assistant_checks_new_image_source_before_saving(project, tmp_path
                                binding=dict(role='generation', objectRef=dict(id=spec['id'])))
     try:
         rejected = await gateway.call('wrong', 'execute_command', dict(type=command, payload=payload))
-        assert rejected.value.get('code') == 'harness_image_selection_changed', rejected.value
+        assert rejected.value.get('status') == 'rejected', rejected.value
+        assert rejected.value['issues'][0]['code'] == 'harness_image_selection_changed'
         snapshot = store.snapshot(pid)
         assert not snapshot.generationSpecs and not snapshot.canvasItems and not snapshot.jobs
         spec['modelConfigId'] = None if draft else selected
@@ -2326,8 +2321,7 @@ async def test_assistant_checks_new_image_source_before_saving(project, tmp_path
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('existing', [False, True])
-async def test_assistant_applies_codex_preference_only_without_a_saved_source(project, tmp_path, existing):
+async def test_assistant_uses_a_source_saved_on_canvas_during_the_turn(project, tmp_path):
     from opendirector.agent.context import RunContext
     from opendirector.agent.gateway import ToolGateway
     from opendirector.agent.tools import AgentTools
@@ -2337,11 +2331,7 @@ async def test_assistant_applies_codex_preference_only_without_a_saved_source(pr
     configs = ModelConfigs(store.local.repository)
     api = configs.save('image', 'http://127.0.0.1:9/v1', 'configured-image', '',
                        connection_type='self_hosted', protocol='openai', auth_mode='none', capability_auto_check=False)
-    target, spec = configure(project, api, kind='image')
-    arguments = dict(type='generation.submit',
-        expectedVersions=[{'objectType': type_, 'id': str(entity.id), 'revision': entity.revision}
-                          for type_, entity in [('canvas_item', target), ('generation_spec', spec)]],
-        payload=dict(specId=str(spec.id), originItemId=str(target.id), expectedSpecRevision=spec.revision))
+    target, spec = configure(project, {'id': harness_config_id('codex', 'image')}, kind='image')
     output = BytesIO()
     Image.new('RGB', (64, 64)).save(output, 'PNG')
     calls = []
@@ -2352,17 +2342,23 @@ async def test_assistant_applies_codex_preference_only_without_a_saved_source(pr
             return 'png', output.getvalue()
 
     runner = CreationGeneration(store, configs, ImageProvider())
-    harness_id = harness_config_id('codex', 'image')
     run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
-        directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': harness_id},
-        initial_image_models={str(spec.id): api['id']} if existing else {})
+        directory=tmp_path, config=None, messages=[], selected_skills=[])
     gateway = ToolGateway(AgentTools(store, runner, configs), run)
     try:
-        response = await gateway.call('image', 'execute_command', arguments)
-        if not existing:
-            assert response.value['code'] == 'harness_image_selection_changed'
-            assert calls == [] and not store.snapshot(pid).jobs
-            return
+        saved = send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                     spec=spec.model_copy(update={'modelConfigId': UUID(api['id'])}))
+        assert saved.status == 'applied'
+        current, = store.snapshot(pid).generationSpecs
+        stale = spec.model_copy(update={'revision': current.revision})
+        current_version = {**ver('generation_spec', current), 'id': str(current.id)}
+        rejected = await gateway.call('change', 'execute_command', dict(type='generationSpec.update',
+            expectedVersions=[current_version], payload=dict(spec=stale.model_dump(mode='json'))))
+        assert rejected.value['status'] == 'rejected', rejected.value
+        assert rejected.value['issues'][0]['code'] == 'harness_image_selection_changed'
+        response = await gateway.call('image', 'execute_command', dict(type='generation.submit',
+            expectedVersions=[{**ver('canvas_item', target), 'id': str(target.id)}, current_version],
+            payload=dict(specId=str(current.id), originItemId=str(target.id), expectedSpecRevision=current.revision)))
         assert response.value['status'] == 'accepted', response.value
         await asyncio.gather(*(job.future for job in runner.jobs.values()))
         assert calls == [api['id']]

@@ -29,7 +29,7 @@ from opendirector.domain.creation.commands import CommandReceipt, command_finger
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.generation import (
     resolve_h3_timeline_guide, DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
-    is_kling_draft, reference_music_seconds, validate_generation, validate_image_source)
+    is_kling_draft, reference_music_seconds, validate_generation)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
 from opendirector.domain.creation.harness_sources import (
     HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, HARNESS_PROTOCOL, capability_fingerprint, harness_config_id, harness_runtime,
@@ -1059,7 +1059,7 @@ class CreationGeneration(GenerationRuntime):
                    **({'agentRunId': agent_origin[0], 'agentCallId': agent_origin[1]} if agent_origin else {}))
 
     def prepare(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None,
-                allowed_image_models=(), active_harness=None, pipeline_source=None):
+                active_harness=None, pipeline_source=None):
         replay = self.projects.replay(command)
         if replay is not None:
             return replay
@@ -1068,10 +1068,8 @@ class CreationGeneration(GenerationRuntime):
         # again under commit so a slow/offline provider cannot freeze editing.
         initial = self.projects.snapshot(command.projectId)
         voice_spec = next((spec for spec in initial.generationSpecs if spec.id == command.payload.specId), None)
-        if voice_spec is not None:
-            validate_image_source(voice_spec, allowed_image_models, submitting=True)
-            if pipeline_harness_source_changed(pipeline_source, voice_spec.id, voice_spec.modelConfigId):
-                raise ProjectError('生成来源已变化，请重新提交。', 409, code='revision_conflict')
+        if voice_spec is not None and pipeline_harness_source_changed(pipeline_source, voice_spec.id, voice_spec.modelConfigId):
+            raise ProjectError('生成来源已变化，请重新提交。', 409, code='revision_conflict')
         capability_identity = None
         capability_failure = None
         harness_model = None
@@ -1188,7 +1186,7 @@ class CreationGeneration(GenerationRuntime):
         return self.projects.commit(command, accept, session=session, source=source)
 
     async def execute(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None,
-                      allowed_image_models=(), active_harness=None, pipeline_source=None, image_models_for=None):
+                      active_harness=None, pipeline_source=None):
         if command.type in {'pipeline.start', 'pipeline.pause', 'pipeline.resume',
                             'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             executor = getattr(self, 'pipelines', None)
@@ -1198,7 +1196,7 @@ class CreationGeneration(GenerationRuntime):
             if command.type == 'pipeline.start':
                 execution = await executor.submit(
                     command.projectId, command.payload, command.commandId, session, input_fingerprint=fingerprint,
-                    active_harness=active_harness, image_models_for=image_models_for,
+                    active_harness=active_harness,
                 )
             else:
                 method = {
@@ -1211,7 +1209,7 @@ class CreationGeneration(GenerationRuntime):
                 execution = await getattr(executor, method)(
                     command.projectId, command.payload, session,
                     operation_id=command.commandId, input_fingerprint=fingerprint,
-                    **({'active_harness': active_harness, 'image_models_for': image_models_for} if command.type == 'pipeline.retry' else {}),
+                    **({'active_harness': active_harness} if command.type == 'pipeline.retry' else {}),
                 )
             return CommandReceipt(commandId=command.commandId, projectId=command.projectId,
                                   inputFingerprint=fingerprint, status='applied',
@@ -1228,7 +1226,7 @@ class CreationGeneration(GenerationRuntime):
                 await asyncio.gather(asyncio.shield(previous[1]), return_exceptions=True)
             pending = asyncio.create_task(retry_storage_lock(
                 self.prepare, command, session=session, source=source, agent_origin=agent_origin,
-                consent_job_id=consent_job_id, allowed_image_models=allowed_image_models, active_harness=active_harness,
+                consent_job_id=consent_job_id, active_harness=active_harness,
                 pipeline_source=pipeline_source))
 
             async def finish():
