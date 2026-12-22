@@ -418,6 +418,23 @@ def _published_asset_key(item, assets: Mapping[str, dict]) -> tuple[str, str] | 
     return asset_id, fingerprint
 
 
+def _strict_reference_asset_key(reference) -> tuple[str, str] | None:
+    parts = _reference_parts(reference)
+    if parts is None or not parts['fingerprint']:
+        return None
+    return parts['assetId'], parts['fingerprint']
+
+
+def _strict_published_asset_key(item) -> tuple[str, str] | None:
+    if not isinstance(item, Mapping):
+        return None
+    raw_id = item.get('id', item.get('assetId'))
+    fingerprint = str(item.get('fingerprint') or '')
+    if raw_id is None or not fingerprint:
+        return None
+    return str(raw_id), fingerprint
+
+
 def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
     if not inputs.config_fingerprint:
         return []
@@ -448,32 +465,44 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
     reference_turns: dict[tuple[str, str], set[str]] = {}
     explicit_reference_turns: dict[tuple[str, str], set[str]] = {}
 
-    def mark(key, turn_id, *, explicit: bool) -> None:
+    def mark(key, turn_id, *, explicit_key=None) -> None:
         if key is not None and turn_id is not None:
             reference_turns.setdefault(key, set()).add(str(turn_id))
-            if explicit:
-                explicit_reference_turns.setdefault(key, set()).add(str(turn_id))
+            if explicit_key is not None:
+                explicit_reference_turns.setdefault(explicit_key, set()).add(str(turn_id))
 
     for item in journal_entries:
         if isinstance(item, MemoryJournalEntry):
             if item.status != 'complete':
                 continue
             for reference in item.refs:
-                mark(_reference_asset_key(reference, assets), item.turnId, explicit=True)
+                mark(
+                    _reference_asset_key(reference, assets),
+                    item.turnId,
+                    explicit_key=_strict_reference_asset_key(reference),
+                )
             for published in item.publishedAssets:
-                mark(_published_asset_key(published, assets), item.turnId, explicit=True)
+                mark(
+                    _published_asset_key(published, assets),
+                    item.turnId,
+                    explicit_key=_strict_published_asset_key(published),
+                )
         elif isinstance(item, MemoryObservationEntry):
             if not eligible_observation(item):
                 continue
-            mark(
-                (str(item.assetRef.assetId), item.assetRef.fingerprint),
-                item.turnId,
-                explicit=False,
-            )
+            mark((str(item.assetRef.assetId), item.assetRef.fingerprint), item.turnId)
     for reference in inputs.refs or ():
-        mark(_reference_asset_key(reference, assets), inputs.turn_id, explicit=True)
+        mark(
+            _reference_asset_key(reference, assets),
+            inputs.turn_id,
+            explicit_key=_strict_reference_asset_key(reference),
+        )
     for published in inputs.published_assets or ():
-        mark(_published_asset_key(published, assets), inputs.turn_id, explicit=True)
+        mark(
+            _published_asset_key(published, assets),
+            inputs.turn_id,
+            explicit_key=_strict_published_asset_key(published),
+        )
 
     groups: dict[tuple, list[MemoryObservationEntry]] = {}
     for entry in sorted(entries, key=lambda item: (item.seq, str(item.id))):

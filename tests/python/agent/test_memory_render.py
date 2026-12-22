@@ -2301,6 +2301,89 @@ def test_observation_without_complete_turn_entry_does_not_promote(tmp_path, monk
     assert repeat_store.read_versions()[0] == []
 
 
+@pytest.mark.parametrize('field', ('refs', 'published_assets'))
+def test_id_only_current_reference_or_publish_does_not_promote_single_turn_observation(
+    tmp_path, monkeypatch, field,
+):
+    from opendirector.domain.creation.assets import AssetRef
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = tmp_path / f'current-id-only-{field}'
+    root.mkdir()
+    store = MemoryStore(root)
+    asset_id = uuid4()
+    fingerprint = 'sha256:' + '1' * 64
+    ref = AssetRef(assetId=asset_id, revision=2, fingerprint=fingerprint, kind='image')
+    observation = _observation(ref)
+    assets = snapshot(asset(asset_id, fingerprint, revision=2))
+    turn = uuid4()
+    record_observation(
+        store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+        observation=observation, asset_name='shot.png', config_fingerprint=FINGERPRINT,
+        now='2026-01-01T00:00:00Z',
+    )
+    result = record_turn(
+        store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+        message={'id': str(turn), 'role': 'user', 'text': 'look closely'},
+        reply={'status': 'complete'}, snapshot=assets,
+        refs=({'assetId': str(asset_id), 'revision': 1},) if field == 'refs' else (),
+        published_assets=(
+            ({'id': str(asset_id), 'name': 'shot.png'},)
+            if field == 'published_assets' else ()
+        ),
+        config_fingerprint=FINGERPRINT, now='2026-01-01T00:00:01Z',
+    )
+    records = store.read_versions()[0]
+    assert all(item.kind != 'observation' for item in records)
+    if field == 'refs':
+        assert result['records'] == 0 and records == []
+
+
+@pytest.mark.parametrize('field', ('refs', 'published_assets'))
+def test_id_only_historical_complete_reference_or_publish_does_not_promote_single_turn_observation(
+    tmp_path, field,
+):
+    from opendirector.domain.creation.assets import AssetRef
+
+    root = tmp_path / f'historical-id-only-{field}'
+    root.mkdir()
+    store = MemoryStore(root)
+    asset_id = uuid4()
+    fingerprint = 'sha256:' + '2' * 64
+    ref = AssetRef(assetId=asset_id, revision=2, fingerprint=fingerprint, kind='image')
+    observation = _observation(ref)
+    assets = snapshot(asset(asset_id, fingerprint, revision=2))
+    history = uuid4()
+    record_observation(
+        store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=history,
+        observation=observation, asset_name='shot.png', config_fingerprint=FINGERPRINT,
+        now='2026-01-01T00:00:00Z',
+    )
+    entries, corrupt = store.read_journal(CONVERSATION)
+    assert not corrupt and len(entries) == 1
+    turn_entry = MemoryJournalEntry(
+        id=journal_id(history, 'turn', 'turn', 2, f'{history}:2'),
+        seq=2,
+        at='2026-01-01T00:00:01Z',
+        conversationId=CONVERSATION,
+        turnId=history,
+        status='complete',
+        refs=({'assetId': str(asset_id), 'revision': 1},) if field == 'refs' else (),
+        publishedAssets=(
+            ({'id': str(asset_id), 'name': 'shot.png'},)
+            if field == 'published_assets' else ()
+        ),
+    )
+    drafts = extract_turn(inputs(
+        turn_id=uuid4(),
+        message={'id': str(uuid4()), 'role': 'user', 'text': 'continue'},
+        reply={'status': 'complete'},
+        snapshot=assets,
+        journal_entries=(*entries, turn_entry),
+    ))
+    assert drafts == []
+
+
 def test_observation_promotion_requires_repeat_reference_and_current_fingerprint(tmp_path, monkeypatch):
     from opendirector.domain.creation.assets import AssetRef
 
