@@ -23,6 +23,7 @@ from opendirector.agent.memory import (
     MemoryDraft,
     MemoryIndex,
     MemoryTurnInput,
+    build_turn_audit,
     config_mismatch,
     extract_turn,
     fold,
@@ -2004,6 +2005,84 @@ def test_record_observation_writes_journal_only_and_advances_cursor(tmp_path, mo
     assert [entry.seq for entry in mixed] == [1, 2, 3]
 
 
+def test_single_turn_observation_with_current_reference_promotes_and_injects_next_turn(
+    tmp_path, monkeypatch,
+):
+    from opendirector.domain.creation.assets import AssetRef
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = tmp_path / 'single-turn'
+    root.mkdir()
+    store = MemoryStore(root)
+    asset_id = uuid4()
+    fingerprint = 'sha256:' + 'c' * 64
+    ref = AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint, kind='image')
+    observation = _observation(ref)
+    assets = snapshot(asset(asset_id, fingerprint))
+    reference = _reference('Hero', asset_id, fingerprint)
+    turn = uuid4()
+    record_observation(
+        store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+        observation=observation, asset_name='shot.png', config_fingerprint=FINGERPRINT,
+        now='2026-01-01T00:00:00Z',
+    )
+    result = record_turn(
+        store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+        message={'id': str(turn), 'role': 'user', 'text': 'look closely'},
+        reply={'status': 'complete'}, snapshot=assets, refs=(reference,),
+        config_fingerprint=FINGERPRINT, now='2026-01-01T00:00:01Z',
+    )
+    assert result['records'] == 1
+    versions, corrupt = store.read_versions()
+    assert not corrupt and len(versions) == 1
+    promoted = versions[0]
+    assert promoted.kind == 'observation' and promoted.status == 'active'
+    assert promoted.source == 'deterministic:v1:observation:vision-model'
+    assert promoted.subject.startswith(f'observation.{asset_id}.')
+    assert promoted.summary == 'composition: centered portrait'
+    assert len(promoted.evidence) == 1
+    assert promoted.evidence[0].source == 'observation-record'
+    assert promoted.evidence[0].assetRef == ref
+    assert promoted.evidence[0].turnId == turn
+
+    next_turn = uuid4()
+    follow = record_turn(
+        store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=next_turn,
+        message={'id': str(next_turn), 'role': 'user', 'text': 'continue'},
+        reply={'status': 'complete'}, snapshot=assets, refs=(),
+        config_fingerprint=FINGERPRINT, now='2026-01-01T00:01:00Z',
+    )
+    assert follow['records'] == 0
+    assert len(store.read_versions()[0]) == 1
+    context = prepare_memory_context(
+        MemoryStore(root), 'auto', references=[reference, reference], assets=assets.assets,
+    )
+    cards = _card_payloads(context.prefix)
+    assert len(cards) == 1
+    assert cards[0]['assetId'] == str(asset_id)
+    assert cards[0]['fingerprint'] == fingerprint
+    assert cards[0]['status'] == 'current'
+    assert cards[0]['observation'] == 'composition: centered portrait'
+    assert context.prefix.count('"observation":"composition: centered portrait"') == 1
+    assert context.active_observations == 1
+    audit = build_turn_audit(
+        memory_mode='auto',
+        memory_context=context,
+        capability=None,
+        runtime='default',
+        model='vision-model',
+        config_fingerprint=FINGERPRINT,
+    )
+    assert audit['memory']['activeObservations'] == 1
+    assert audit['memory']['envelope']['injected'] is True
+    assert audit['memory']['cards'] == [{
+        'assetId': str(asset_id),
+        'fingerprint': fingerprint,
+        'status': 'current',
+        'role': 'reference',
+    }]
+
+
 def test_observation_promotion_requires_repeat_reference_and_current_fingerprint(tmp_path, monkeypatch):
     from opendirector.domain.creation.assets import AssetRef
 
@@ -2027,7 +2106,7 @@ def test_observation_promotion_requires_repeat_reference_and_current_fingerprint
     result = record_turn(
         store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=first_turn,
         message={'id': str(first_turn), 'role': 'user', 'text': 'look'},
-        reply={'status': 'complete'}, snapshot=assets, refs=(reference,),
+        reply={'status': 'complete'}, snapshot=assets, refs=(),
         config_fingerprint=FINGERPRINT, now='2026-01-01T00:00:01Z',
     )
     assert result['records'] == 0

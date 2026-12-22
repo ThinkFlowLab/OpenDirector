@@ -427,23 +427,30 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
         if isinstance(item, MemoryObservationEntry)
     ]
     reference_turns: dict[tuple[str, str], set[str]] = {}
+    explicit_reference_turns: dict[tuple[str, str], set[str]] = {}
 
-    def mark(key, turn_id) -> None:
+    def mark(key, turn_id, *, explicit: bool) -> None:
         if key is not None and turn_id is not None:
             reference_turns.setdefault(key, set()).add(str(turn_id))
+            if explicit:
+                explicit_reference_turns.setdefault(key, set()).add(str(turn_id))
 
     for item in inputs.journal_entries or ():
         if isinstance(item, MemoryJournalEntry):
             for reference in item.refs:
-                mark(_reference_asset_key(reference, assets), item.turnId)
+                mark(_reference_asset_key(reference, assets), item.turnId, explicit=True)
             for published in item.publishedAssets:
-                mark(_published_asset_key(published, assets), item.turnId)
+                mark(_published_asset_key(published, assets), item.turnId, explicit=True)
         elif isinstance(item, MemoryObservationEntry):
-            mark((str(item.assetRef.assetId), item.assetRef.fingerprint), item.turnId)
+            mark(
+                (str(item.assetRef.assetId), item.assetRef.fingerprint),
+                item.turnId,
+                explicit=False,
+            )
     for reference in inputs.refs or ():
-        mark(_reference_asset_key(reference, assets), inputs.turn_id)
+        mark(_reference_asset_key(reference, assets), inputs.turn_id, explicit=True)
     for published in inputs.published_assets or ():
-        mark(_published_asset_key(published, assets), inputs.turn_id)
+        mark(_published_asset_key(published, assets), inputs.turn_id, explicit=True)
 
     groups: dict[tuple, list[MemoryObservationEntry]] = {}
     for entry in sorted(entries, key=lambda item: (item.seq, str(item.id))):
@@ -461,7 +468,15 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
         first = group[0]
         key = (str(first.assetRef.assetId), first.assetRef.fingerprint)
         turns = {str(entry.turnId) for entry in group}
-        if len(turns) < 2 and len(reference_turns.get(key, ())) < 2:
+        same_turn_reference = (
+            inputs.snapshot is not None
+            and bool(turns & explicit_reference_turns.get(key, set()))
+        )
+        if (
+            len(turns) < 2
+            and len(reference_turns.get(key, ())) < 2
+            and not same_turn_reference
+        ):
             continue
         for entry in group:
             purpose = _clean_line(entry.purpose)
