@@ -423,10 +423,7 @@ export class CreationClient {
     const projection = await storageRequest<{
       snapshot: ProjectSnapshot;
       edges: ReferenceEdgeEvidence[];
-    }>(`${creationPath(this.id)}/canvas`, { headers: {
-      "X-OpenDirector-Harness": this.activeHarness ?? "default",
-      ...(this.activeHarnessModel ? { "X-OpenDirector-Harness-Model": this.activeHarnessModel } : {}),
-    } });
+    }>(`${creationPath(this.id)}/canvas`);
     if (
       !this.snapshot ||
       projection.snapshot.eventCursor >= this.snapshot.eventCursor

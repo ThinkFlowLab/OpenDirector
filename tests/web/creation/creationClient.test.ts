@@ -2841,6 +2841,44 @@ test("canvas submissions and group retries use the current project Harness", asy
   }
 });
 
+test("ordinary edits refresh the canvas without probing the selected Harness", async (t) => {
+  const snapshot = empty();
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  client.activeHarness = "codex";
+  client.activeHarnessModel = "picked";
+  let cursor = snapshot.eventCursor;
+  const requests: { method: string; runtime: string | null; model: string | null }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    const headers = new Headers(options.headers);
+    requests.push({
+      method: options.method ?? "GET",
+      runtime: headers.get("X-OpenDirector-Harness"),
+      model: headers.get("X-OpenDirector-Harness-Model"),
+    });
+    if (url.endsWith("/canvas")) {
+      return Response.json({ snapshot: { ...snapshot, eventCursor: cursor }, edges: [] });
+    }
+    return Response.json({ status: "applied", changed: [], eventCursor: ++cursor });
+  });
+
+  try {
+    const receipts = await Promise.all([
+      client.command("canvas.update", { itemId: crypto.randomUUID(), title: "First edit" }),
+      client.command("canvas.update", { itemId: crypto.randomUUID(), title: "Second edit" }),
+    ]);
+    assert.deepEqual(receipts.map((receipt) => receipt.eventCursor), [2, 3]);
+    assert.deepEqual(requests, [
+      { method: "POST", runtime: null, model: null },
+      { method: "GET", runtime: null, model: null },
+      { method: "POST", runtime: null, model: null },
+      { method: "GET", runtime: null, model: null },
+    ]);
+  } finally {
+    client.close();
+  }
+});
+
 test("new generation attempts use the current assistant model", async (t) => {
   const snapshot = empty();
   const client = new CreationClient(snapshot.project.id);
