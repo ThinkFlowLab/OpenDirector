@@ -100,6 +100,27 @@ def current_asset(snapshot, item):
     return None
 
 
+def owned_assets(snapshot):
+    assets = {asset.id: asset for asset in snapshot.assets}
+    specs = {spec.id: spec for spec in snapshot.generationSpecs}
+    results = {result.id: result for result in snapshot.results}
+    for item in snapshot.canvasItems:
+        binding = item.binding
+        if binding.role == 'material':
+            asset = assets.get(binding.objectRef.assetId)
+        elif binding.role == 'generation':
+            if binding.materialOverride is not None:
+                asset = assets.get(binding.materialOverride.assetId)
+            else:
+                spec = specs.get(binding.objectRef.id)
+                result = results.get(spec.currentResultId) if spec is not None else None
+                asset = assets.get(result.asset.assetId) if result is not None else None
+        else:
+            asset = None
+        if asset is not None:
+            yield item, asset
+
+
 def asset_agent_run_id(snapshot, asset):
     provenance = asset.provenance
     run_id = getattr(provenance, 'agentRunId', None)

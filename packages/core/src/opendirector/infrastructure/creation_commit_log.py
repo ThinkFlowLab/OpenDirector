@@ -165,6 +165,8 @@ class CommitLog:
             record = CommitRecord.model_validate_json(raw)
             if _file_signature(file) != before:
                 raise ValueError('Commit changed during read')
+            with self._cache_lock:
+                self._records_generation += 1
             signature = (*before, content) if self._verify_record_bytes else before
             fact = self._remember_history_fact(file, signature, record)
             if facts_only:

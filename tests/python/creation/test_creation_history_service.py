@@ -380,6 +380,80 @@ def check_asset_list_uses_hidden_current_and_history_usage_is_authoritative(proj
     assert listing['items'][0]['usage']['used']
 
 
+def test_reference_catalog_and_asset_list_reuse_history_index_across_reads(project, monkeypatch):
+    from opendirector.application.creation import creation_history as module
+    store, pid, session = project
+    item, _ = text_material(project)
+    for x in range(1, 8):
+        latest = send(store, pid, 'canvas.move', session=session, versions=[ver('canvas_item', item)],
+            items=[dict(itemId=item.id, position=dict(x=x, y=0))])
+        assert latest.status == 'applied'
+        item = store.snapshot(pid).canvasItems[0]
+    records = store.records(pid)
+    head_snapshot_id = id(records[0].snapshot)
+    record_snapshots = {id(record.snapshot) for record in records} - {head_snapshot_id}
+    seen = []
+    original = module.owned_assets
+    def owned(snapshot):
+        seen.append(snapshot)
+        return original(snapshot)
+    monkeypatch.setattr(module, 'owned_assets', owned)
+    service = CreationHistory(store)
+    catalog = service.reference_catalog(pid)
+    listing = service.asset_list(pid)
+    assert any(id(snapshot) in record_snapshots for snapshot in seen)
+    seen.clear()
+    assert service.reference_catalog(pid) == catalog
+    assert service.asset_list(pid) == listing
+    assert not any(id(snapshot) in record_snapshots for snapshot in seen)
+    assert send(store, pid, 'canvas.update', session=session, versions=[ver('canvas_item', item)],
+                itemId=item.id, title='Renamed').status == 'applied'
+    renamed = service.asset_list(pid)
+    assert renamed['items'][0]['owners'][0]['title'] == 'Renamed'
+    assert service.reference_catalog(pid)[0]['nodeTitle'] == 'Renamed'
+
+
+def test_history_index_recomputes_when_ancestor_record_is_rewritten(project):
+    import json
+    from opendirector.application.creation.creation_canvas import asset_ref
+    store, pid, session = project
+    item, first = text_material(project)
+    assert send(store, pid, 'asset.writeText', session=session, name='second.md', text='second').status == 'applied'
+    second = store.snapshot(pid).assets[-1]
+    assert send(store, pid, 'canvas.materialize', session=session, versions=[ver('canvas_item', item)],
+                itemId=item.id, asset=asset_ref(second)).status == 'applied'
+    service = CreationHistory(store)
+    first_row = next(row for row in service.reference_catalog(pid) if row['id'] == str(first.id))
+    assert not first_row['available']
+    assert all(entry['asset'].id != first.id for entry in service.asset_list(pid)['items'])
+    head = store.records(pid)[0]
+    for record in store.records(pid):
+        if not any(canvas_item.binding.role == 'material' and canvas_item.binding.objectRef.assetId == first.id
+                   for canvas_item in record.snapshot.canvasItems):
+            continue
+        path = project_dir(store, pid) / 'commits' / f'{record.command.commandId}.json'
+        value = json.loads(path.read_text())
+        value['snapshot']['canvasItems'] = []
+        path.write_text(json.dumps(value))
+    assert store.records(pid)[0] is head
+    first_row = next(row for row in service.reference_catalog(pid) if row['id'] == str(first.id))
+    assert first_row['available']
+    assert any(entry['asset'].id == first.id for entry in service.asset_list(pid)['items'])
+
+
+def test_asset_usage_keeps_undo_dependency_for_replaced_material_binding(project):
+    from opendirector.application.creation.creation_canvas import asset_ref
+    store, pid, session = project
+    item, first = text_material(project)
+    assert send(store, pid, 'asset.writeText', session=session, name='second.md', text='second').status == 'applied'
+    second = store.snapshot(pid).assets[-1]
+    receipt = send(store, pid, 'canvas.materialize', session=session, versions=[ver('canvas_item', item)],
+                   itemId=item.id, asset=asset_ref(second))
+    assert receipt.status == 'applied'
+    usage = CreationHistory(store).usage(store.snapshot(pid), first.id)
+    assert any(reason == dict(type='undo_history', id=str(receipt.commandId)) for reason in usage['reasons'])
+
+
 def test_undo_material_binding_restores_empty_without_deleting_immutable_asset(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('case')
     project = make_project_case(tmp_path)
