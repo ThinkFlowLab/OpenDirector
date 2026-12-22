@@ -1364,6 +1364,7 @@ export interface MotionWebDocInput extends ContractInput {
   readonly css?: string;
   readonly script?: string;
   readonly overrides?: Readonly<Record<string, MotionWebClipOverrideInput>>;
+  readonly transparentBackground?: boolean;
 }
 
 export interface MotionWebThemeInput extends ContractInput {
@@ -3941,6 +3942,7 @@ export interface MotionWebDoc extends Contract {
   readonly css: string;
   readonly script: string;
   readonly overrides: Readonly<Record<string, MotionWebClipOverride>>;
+  readonly transparentBackground?: boolean;
 }
 
 export interface MotionWebTheme extends Contract {
