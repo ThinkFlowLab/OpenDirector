@@ -1419,7 +1419,8 @@ class AgentTools:
                 config_id = _model_config_id(arguments)
                 config = next((value for value in self.configs.list() if value['id'] == config_id), None)
                 if config is None and native_runtime:
-                    models = await asyncio.to_thread(CreationCanvas(self.projects).model_catalog, None, native_runtime)
+                    models = await asyncio.to_thread(CreationCanvas(self.projects).model_catalog, None, native_runtime,
+                                                     harness_model=runtime_model)
                     config = next((value for value in models if value['id'] == config_id), None)
                 if config is None:
                     raise ProjectError('所选模型不可用。')

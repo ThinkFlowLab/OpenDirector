@@ -954,6 +954,47 @@ async def test_harness_dispatch_rechecks_verification_after_waiting_for_a_slot(p
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('selected_model', [None, 'selected-model'])
+async def test_assistant_command_schema_uses_current_harness_model(project, monkeypatch, tmp_path, selected_model):
+    from opendirector.agent import harness_generation
+    from opendirector.agent.context import RunContext
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+
+    store, pid, session = project
+    configs, submit = verified_harness_request(project, kind='image')
+    source, = configs.harness_sources(runtime='codex')
+    probes = []
+
+    async def environment(runtime, *, model_id=None):
+        probes.append((runtime, model_id))
+        if model_id != selected_model:
+            raise ProjectError('Fixture model is unavailable.', 409, code='harness_model_unavailable')
+        return {'harnessModelId': model_id or 'fixture-default', 'inputModalities': ['text', 'image'],
+                'verificationFingerprint': HARNESS_PROOF, 'imageVerificationFingerprint': HARNESS_PROOF}
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    runner = CreationGeneration(store, configs)
+    context = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session, directory=tmp_path,
+                         config=None, messages=[], selected_skills=[], runtime_model=selected_model)
+    gateway = ToolGateway(AgentTools(store, runner, configs), context)
+    try:
+        precheck = await gateway.call('precheck', 'query', {
+            'type': 'generation.precheck', 'specIds': [str(submit.payload.specId)],
+        })
+        assert not precheck.error and precheck.value['allReady'], precheck.value
+        result = await gateway.call('schema', 'command_schema', {
+            'type': 'generationSpec.update', 'modelConfigId': str(source['id']),
+        })
+        assert not result.error, result.value
+        assert probes == [('codex', selected_model), ('codex', selected_model)]
+        assert not store.snapshot(pid).jobs
+    finally:
+        await gateway.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('entry', ['canvas', 'assistant', 'restart'])
 @pytest.mark.parametrize('available', [True, False])
 @pytest.mark.parametrize('engine', ['codex', 'claude'])

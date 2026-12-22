@@ -436,7 +436,8 @@ class ToolGateway:
                     self.run.runtime if self.run.config is None else None,
                     self.execution_directory, **({'runtime_model': self.run.runtime_model, 'thinking': self.run.thinking}
                         if name in {'prompt_optimize', 'workshop'} else {}),
-                    **({'runtime_model': self.selected_harness_model} if name in {'execute_command', 'read_project', 'query'}
+                    **({'runtime_model': self.selected_harness_model}
+                       if name in {'execute_command', 'read_project', 'query', 'command_schema'}
                        and self.run.runtime in {'codex', 'claude'} and self.selected_harness_model else {}),
                     **({'skill_catalog': self.run.skills} if name == 'skill_content' else {}),
                     **({'stop_event': self.stop_event} if name in {'motion_inspect', 'motion_render'} else {}),
