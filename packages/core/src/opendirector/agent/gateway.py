@@ -447,9 +447,23 @@ class ToolGateway:
                 if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):
                     receipt = value.get('receipt') if name == 'timeline_package_import' else value
                     if receipt and receipt.get('status') == 'applied':
-                        for changed in receipt.get('changed', ()):
+                        changes = receipt.get('changed', ())
+                        for changed in changes:
                             if changed['objectType'] == 'editor_document':
                                 self.run.edited_documents[changed['id']] = changed['revision']
+                        if (name == 'execute_command' and forwarded.get('type') in {'generationSpec.restore', 'canvas.applyVersion'}
+                                and forwarded.get('payload', {}).get('restoreModel') is True):
+                            restored = {change['id']: change['revision'] for change in changes
+                                        if change['objectType'] == 'generation_spec'}
+                            if restored:
+                                snapshot = await asyncio.to_thread(self.business.projects.snapshot, self.run.project_id)
+                                for spec in snapshot.generationSpecs:
+                                    spec_id = str(spec.id)
+                                    if spec.kind == 'image' and restored.get(spec_id) == spec.revision:
+                                        if spec.modelConfigId is None:
+                                            self.run.initial_image_models.pop(spec_id, None)
+                                        else:
+                                            self.run.initial_image_models[spec_id] = str(spec.modelConfigId)
                 if name == 'read_project':
                     value['modelSelections'] = dict(self.model_selections)
                     if self.run.automatic_image_selection:

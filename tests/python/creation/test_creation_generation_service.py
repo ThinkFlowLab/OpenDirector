@@ -2219,8 +2219,9 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
             assert unconfirmed.value.get('code') == 'harness_image_selection_changed', unconfirmed.value
             assert not store.snapshot(pid).jobs and not calls
             return
-        await gateway.close()
-        gateway = start_turn()
+        if edit != 'restore':
+            await gateway.close()
+            gateway = start_turn()
         target, spec = snapshot.canvasItems[-1], snapshot.generationSpecs[-1]
         response = await gateway.call('submit', 'execute_command', dict(type='generation.submit',
             expectedVersions=[version('canvas_item', target), version('generation_spec', spec)],
