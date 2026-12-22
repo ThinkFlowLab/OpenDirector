@@ -208,6 +208,49 @@ async def test_unknown_approval_and_explicit_free_save_the_original_price(projec
 
 
 @pytest.mark.anyio
+async def test_shared_connection_cannot_carry_a_free_image_rate_to_another_service(project):
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    chat = dict(kind='agent', modelIds=['chat'])
+    image = dict(kind='image', protocol='openai', modelIds=['fixture'])
+    original = 'https://first.invalid/v1'
+    saved = configs.save_connection(original, 'key', [chat, image])
+    model = next(item for item in saved['saved'] if item['kind'] == 'image')
+    configs.set_price(model['id'], dict(rate='0', unit='request', currency='USD'))
+    configs.save_connection(original, 'rotated', [chat], provider_id=saved['providerId'])
+    assert configs.resolve(model['id'], 'image')['price']['rate'] == '0'
+
+    # Editing only the chat entry also changes the image model's service.
+    configs.save_connection('https://second.invalid/v1', 'other', [chat], provider_id=saved['providerId'])
+    runner = CreationGeneration(store, ModelConfigs(store.local.repository))
+    calls = []
+
+    def provider(request):
+        calls.append(str(request.url))
+        return httpx.Response(200, json={'data': [dict(b64_json=base64.b64encode(png((1024, 1024))).decode())]})
+
+    runner.provider = GenerationProviders(runner.store, transport=httpx.MockTransport(provider))
+    try:
+        await runner.execute(policy(store, pid, threshold='1'), session=session)
+        draft = command(project, model, parameters=dict(size='1024x1024'))
+        assert (await runner.execute(draft, session=session)).status == 'awaiting_confirmation'
+        pending = store.snapshot(pid)
+        assert not pending.jobs and not pending.spendCalls and not calls
+        request = pending.spendRequests[-1]
+        assert request.quote.total('USD') is None
+        approval = review(pid, request, acceptUnknown=True)
+        accepted = await runner.execute(approval, session=session)
+        assert accepted.status == 'accepted'
+        await done(runner)
+        assert (await runner.execute(approval, session=session)).jobIds == accepted.jobIds
+        assert calls == ['https://second.invalid/v1/images/generations']
+        call, = store.snapshot(pid).spendCalls
+        assert call.state == 'completed' and call.line.price is None and call.calculated is None
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
 async def test_changed_review_inputs_require_a_new_quote_but_still_allow_cancellation(project):
     store, pid, session = project
     configs = ModelConfigs(store.local.repository)

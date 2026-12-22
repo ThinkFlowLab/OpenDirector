@@ -282,12 +282,9 @@ class ModelConfigs:
                 item['providerId'] = existing['providerId']
                 for peer in models:
                     if peer is not item and peer.get('providerId') == item['providerId']:
-                        updated = {**peer, **{key: item[key] for key in ('url', 'apiKey', 'connectionType', 'authMode', 'proxyMode')}}
-                        updated['videoCapabilities'] = _deployment_capabilities(peer, updated, peer['videoCapabilities'])
-                        changed = (peer['url'], peer['connectionType']) != (updated['url'], updated['connectionType'])
-                        peer.update(updated)
-                        if changed:
-                            peer.pop('price', None)
+                        previous = peer.copy()
+                        self._update_peer_connection(peer, item)
+                        peer['videoCapabilities'] = _deployment_capabilities(previous, peer, previous['videoCapabilities'])
                         if 'storage' in item:
                             peer['storage'] = item['storage']
                         if auto_check is not None:
@@ -312,6 +309,15 @@ class ModelConfigs:
     def _retain_price(item, old):
         if old and 'price' in old and all(item[key] == old[key] for key in ('kind', 'url', 'modelId', 'protocol', 'connectionType')):
             item['price'] = old['price']
+
+    @staticmethod
+    def _update_peer_connection(peer, connection):
+        # A shared connection can change through another modality. Rates belong
+        # to individual models and only survive edits on the same service.
+        if peer['url'] != connection['url'] or peer['connectionType'] != connection['connectionType']:
+            peer.pop('price', None)
+        for key in ('url', 'apiKey', 'connectionType', 'authMode', 'proxyMode'):
+            peer[key] = connection[key]
 
     def storage(self, config_id: str) -> dict:
         with self.lock:
@@ -474,7 +480,7 @@ class ModelConfigs:
         remaining = [item for item in models if item not in previous]
         for item in remaining:
             if item.get('providerId') == provider_id:
-                item.update(url=fields[0]['url'], apiKey=key, connectionType=connection['connectionType'], authMode=connection['authMode'], proxyMode=connection['proxyMode'])
+                self._update_peer_connection(item, saved[0])
                 if auto_check is not None:
                     item['capabilityAutoCheck'] = auto_check
                 if storage_values is not None:
