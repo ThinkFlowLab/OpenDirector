@@ -2,8 +2,6 @@ name: Release checks
 
 on:
   pull_request:
-  pull_request_review:
-    types: [submitted]
   merge_group:
     types: [checks_requested]
     branches: [main]
@@ -20,7 +18,7 @@ concurrency:
 
 jobs:
   review-first:
-    if: github.event_name == 'pull_request_review' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'ci-review-first/')
+    if: github.event_name == 'pull_request' && github.run_attempt > 1 && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'ci-review-first/')
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     permissions:
@@ -36,7 +34,7 @@ jobs:
       - id: admit
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/ci/review_first.py
+        run: python scripts/ci/review_first.py admit
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.admit.outputs.admitted == 'true'
         with:
@@ -48,10 +46,10 @@ jobs:
 
   checks:
     needs: review-first
-    if: ${{ !cancelled() && (github.event_name != 'pull_request_review' || (needs.review-first.result == 'success' && needs.review-first.outputs.admitted == 'true')) }}
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
     uses: ./.github/workflows/release-checks.yml
     with:
       static-checks: true
-      review-first-wait: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'ci-review-first/') }}
+      review-first-wait: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && startsWith(github.event.pull_request.head.ref, 'ci-review-first/') && !(needs.review-first.result == 'success' && needs.review-first.outputs.admitted == 'true') }}

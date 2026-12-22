@@ -24,13 +24,13 @@ def main():
                   and str(scope.get('changed-files', '')).isdigit()
                   and int(scope['changed-files']) > 0)
     if docs_only and not (
-        comparable and event in {'pull_request', 'pull_request_review', 'merge_group'}
+        comparable and event in {'pull_request', 'merge_group'}
         and scope.get('scope-reason') == 'docs_only'
     ):
         raise SystemExit('Unproven documentation-only skip / 无法证明纯文档跳过依据')
     if skip_desktop and not (
         comparable and (
-            (event in {'pull_request', 'pull_request_review', 'merge_group'} and scope.get('scope-reason') in {'docs_only', 'non_documentation'})
+            (event in {'pull_request', 'merge_group'} and scope.get('scope-reason') in {'docs_only', 'non_documentation'})
             or (event == 'push' and scope.get('scope-reason') == 'event_requires_full')
         )
     ):

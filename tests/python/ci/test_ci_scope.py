@@ -197,7 +197,7 @@ def check_unparseable_diff_keeps_full_checks(repository, monkeypatch, output):
 
 
 def test_real_selector_outputs_drive_real_aggregate(tmp_path_factory):
-    for event in ['pull_request', 'pull_request_review', 'merge_group']:
+    for event in ['pull_request', 'merge_group']:
         tmp_path = tmp_path_factory.mktemp('case')
         repository = make_repository_case(tmp_path)
         repo, base = repository

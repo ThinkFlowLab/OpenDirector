@@ -1,0 +1,30 @@
+name: Review-first dispatcher
+
+on:
+  workflow_run:
+    workflows: [Review-first signal, Release checks]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+concurrency:
+  group: review-first-dispatch-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    if: startsWith(github.event.workflow_run.head_branch, 'ci-review-first/') && (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_review')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Revalidate precheck and retry the original Release checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/ci/review_first.py dispatch
