@@ -5,6 +5,7 @@ import type {
   BatchPayloadInput,
   CanvasItem,
   CharacterWorkshopDocument,
+  CommandBaseInput,
   CommandInput,
   CommandReceipt,
   GenerationSpec,
@@ -23,6 +24,7 @@ import {
   reloadedTab,
   request,
   responseError,
+  sessionId,
   storageRequest,
 } from "./api.ts";
 import { tNow } from "../i18n/messages.ts";
@@ -55,6 +57,10 @@ export const assetReference = (asset: Asset): AssetRef => ({
   kind: asset.kind,
 });
 export const creationPath = (id: string) => `/creation/projects/${id}`;
+const commandIntent = (type: CommandInput["type"], payload: CommandInput["payload"]) =>
+  JSON.stringify({ type, payload });
+const uploadPayload = (uploadHandle: string, name: string, expectedKind: Asset["kind"]) =>
+  ({ uploadHandle, name, expectedKind });
 
 /** Leaves browser connections free for saves, opening a canvas and live events. */
 export const MEDIA_PRIORITY = { action: 0, visible: 1 } as const;
@@ -140,7 +146,7 @@ export class CreationClient {
     this.activity.add(listener);
     return () => this.activity.delete(listener);
   }
-  private deliveries = new Map<string, Record<string, unknown>>();
+  private deliveries = new Map<string, CommandBaseInput>();
   private viewState: ViewState | undefined;
   private viewPersisted = false;
   private viewRead: Promise<ViewState> | undefined;
@@ -184,7 +190,7 @@ export class CreationClient {
     // This is a transport outbox, not a second job store. A page reload must
     // retain the original command ID when a paid submission's reply is lost.
     try {
-      const pending: [string, Record<string, unknown>][] = JSON.parse(
+      const pending: [string, CommandBaseInput][] = JSON.parse(
         sessionStorage.getItem(this.deliveryKey()) ?? "[]",
       );
       for (const [intent, body] of pending)
@@ -474,7 +480,7 @@ export class CreationClient {
               ? `${type}:${p.specId}:${p.batchId ?? ""}:${p.adoptionPolicy ?? ""}${slot}`
               : `${type}:${p.specId}`;
           })()
-        : JSON.stringify({ type, payload });
+        : commandIntent(type, payload);
     // Archive provenance is delivered as a header, not a payload field: the
     // backend only accepts it on asset.import from a trusted entrypoint.
     const extra: Record<string, string> = importedFrom
@@ -505,9 +511,7 @@ export class CreationClient {
       } catch (error) {
         // A lost HTTP response is not permission to mint another paid request.
         try {
-          receipt = await storageRequest<CommandReceipt>(
-            `${creationPath(this.id)}/receipts/${body.commandId}`,
-          );
+          receipt = await this.readReceipt(body.commandId);
         } catch {
           if (
             error instanceof ApiError &&
@@ -526,19 +530,25 @@ export class CreationClient {
         await this.refresh().catch(() => {});
         throw new CreationCommandError(receipt);
       }
-      const cursor = committedEventCursor(receipt);
-      if ((type === "asset.writeText" || type === "asset.import") && cursor != null &&
-          receipt.changed.every((change) => change.objectType === "asset")) {
-        const previous = this.assetEvents;
-        if (!previous || cursor > previous.last)
-          this.assetEvents = { first: previous?.last === cursor - 1 ? previous.first : cursor, last: cursor };
-      }
-      await this.refresh(receipt.eventCursor ?? undefined,
-        receipt.eventCursor != null && deferredCommands.has(type));
+      await this.refreshAfterCommand(type, receipt);
       clearDelivery();
       return receipt;
     };
     return perform;
+  }
+  private readReceipt(commandId: string) {
+    return storageRequest<CommandReceipt>(`${creationPath(this.id)}/receipts/${commandId}`);
+  }
+  private async refreshAfterCommand(type: CommandInput["type"], receipt: CommandReceipt) {
+    const cursor = committedEventCursor(receipt);
+    if ((type === "asset.writeText" || type === "asset.import") && cursor != null &&
+        receipt.changed.every((change) => change.objectType === "asset")) {
+      const previous = this.assetEvents;
+      if (!previous || cursor > previous.last)
+        this.assetEvents = { first: previous?.last === cursor - 1 ? previous.first : cursor, last: cursor };
+    }
+    await this.refresh(receipt.eventCursor ?? undefined,
+      receipt.eventCursor != null && deferredCommands.has(type));
   }
   batch(operations: CreationOperation[], versions: readonly ObjectVersion[]) {
     return operations.length
@@ -912,8 +922,21 @@ export class CreationClient {
     signal?: AbortSignal,
     purpose?: "chat-document",
   ) {
+    const upload = await this.stageBlob(blob, name, kind, signal, handle, purpose);
+    return upload.register(importedFrom);
+  }
+  async stageBlob(
+    blob: Blob,
+    name: string,
+    kind: Asset["kind"],
+    signal?: AbortSignal,
+    handle: string = crypto.randomUUID(),
+    purpose?: "chat-document",
+  ) {
     signal?.throwIfAborted();
+    const owner = sessionId;
     const path = `${creationPath(this.id)}/uploads/${handle}`;
+    const cancel = () => storageRequest(path, { method: "DELETE" }).catch(() => undefined);
     try {
       // Through request(): an upload after a long local render can meet a
       // lease that lapsed while the page was busy; it is renewed and resent.
@@ -929,13 +952,16 @@ export class CreationClient {
       });
       signal?.throwIfAborted();
     } catch (error) {
-      if (signal?.aborted) {
-        // A cancelled client may race a completed staging write.
-        await storageRequest(path, { method: "DELETE" }).catch(() => undefined);
-      }
+      if (signal?.aborted) await cancel();
       throw error;
     }
-    return this.registerUpload(handle, name, kind, importedFrom);
+    return {
+      name,
+      isCurrent: () => owner === sessionId,
+      recover: () => this.recoverUpload(handle, name, kind),
+      cancel,
+      register: (origin?: "generated" | "edited") => this.registerUpload(handle, name, kind, origin),
+    };
   }
   /** Copies another project's asset on the server; no bytes pass through the page. */
   async copyAsset(
@@ -978,6 +1004,21 @@ export class CreationClient {
     );
     return this.registerUpload(handle, info.name || name, info.kind || "video");
   }
+  // Takeover invalidates an upload handle, but not a committed import. Only
+  // a missing receipt allows a new upload when the original delivery is pending.
+  private async recoverUpload(handle: string, name: string, kind: Asset["kind"]) {
+    const intent = commandIntent("asset.import", uploadPayload(handle, name, kind));
+    const body = this.deliveries.get(intent);
+    if (!body) return;
+    const receipt = await this.readReceipt(body.commandId).catch((error) => {
+      if (error instanceof ApiError && error.status === 404 && error.code === "missing_receipt") return;
+      throw error;
+    });
+    if (receipt) await this.refreshAfterCommand("asset.import", receipt);
+    const asset = receipt && this.uploadedAsset(receipt);
+    if (this.deliveries.get(intent) === body) this.deliveries.delete(intent);
+    return asset;
+  }
   private async registerUpload(
     handle: string,
     name: string,
@@ -986,16 +1027,15 @@ export class CreationClient {
   ) {
     const receipt = await this.command(
       "asset.import",
-      {
-        uploadHandle: handle,
-        name,
-        expectedKind: kind,
-      },
+      uploadPayload(handle, name, kind),
       [],
       undefined,
       undefined,
       importedFrom,
     );
+    return this.uploadedAsset(receipt);
+  }
+  private uploadedAsset(receipt: CommandReceipt) {
     const asset = this.snapshot.assets.find((asset) =>
       receipt.changed.some(
         (v) => v.objectType === "asset" && v.id === asset.id,

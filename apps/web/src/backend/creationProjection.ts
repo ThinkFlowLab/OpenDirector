@@ -131,11 +131,17 @@ function targetSubtitle(
   return undefined;
 }
 
+type StagedUpload = Awaited<ReturnType<CreationClient["stageBlob"]>>;
+
+function importKey(kind: Asset["kind"], content: string, identity = "", previous = "") {
+  return `${identity}:${previous}:${kind}:${content}`;
+}
+
 export class CreationProjection {
   baseline!: CanvasDocument;
   basis!: ProjectSnapshot;
   private hydrated?: { snapshot: ProjectSnapshot; document: CanvasDocument };
-  private imported = new Map<string, Promise<AssetRef>>();
+  private imported = new Map<string, Promise<AssetRef> | StagedUpload>();
   private importHandles = new Map<string, string>();
   private timelineImportSources = new Map<string, string>();
   private masks = new Map<string, Promise<string>>();
@@ -157,6 +163,25 @@ export class CreationProjection {
     // Failed previews must not be saved as empty generation nodes.
     await this.client.mediaUrl(ref.assetId, { signal });
     return this.resource(ref);
+  }
+
+  async stageCanvasFile(file: File, resource: CanvasResource, signal: AbortSignal) {
+    if (resource.assetId || !resource.src || (resource.kind !== "image" && resource.kind !== "file")) return;
+    const key = importKey(resource.kind, resource.src);
+    if (this.imported.has(key) || this.client.assetForSource(resource.src)) return;
+    const upload = await this.client.stageBlob(file, file.name, resource.kind, signal);
+    if (signal.aborted || this.imported.has(key)) {
+      await upload.cancel();
+      signal.throwIfAborted();
+      return;
+    }
+    this.imported.set(key, upload);
+    const discard = () => {
+      if (this.imported.get(key) !== upload) return;
+      this.imported.delete(key);
+      void upload.cancel();
+    };
+    signal.addEventListener("abort", discard, { once: true });
   }
 
   async resource(ref: AssetRef, title?: string): Promise<CanvasResource> {
@@ -199,13 +224,25 @@ export class CreationProjection {
       return assetReference(retained);
     // The archive source only widens the key when set: `editorData` seeds this
     // cache with `::<kind>:<src>`, so the plain form must stay byte-identical.
-    const base = `${resource.identity ?? ""}:${resource.previous?.assetId ?? ""}:${resource.kind}:${resource.motionRenderJobId ?? resource.src ?? resource.text ?? ""}`;
+    const base = importKey(
+      resource.kind,
+      resource.motionRenderJobId ?? resource.src ?? resource.text ?? "",
+      resource.identity,
+      resource.previous?.assetId,
+    );
     const key = resource.importedFrom
       ? `${base}:${resource.importedFrom}`
       : base;
     let pending = this.imported.get(key);
-    if (!pending) {
+    if (!pending || "register" in pending) {
+      let upload = pending;
       pending = (async () => {
+        if (upload && !upload.isCurrent() && resource.src) {
+          const recovered = await upload.recover();
+          if (recovered) return recovered;
+          upload = await this.client.stageBlob(dataUrlToBlob(resource.src), upload.name, resource.kind);
+        }
+        if (upload) return upload.register();
         if (resource.motionRenderJobId) {
           const name = /\.mp4$/i.test(resource.title)
             ? resource.title
@@ -248,7 +285,8 @@ export class CreationProjection {
           resource.importedFrom,
         );
       })().catch((error) => {
-        this.imported.delete(key);
+        if (upload) this.imported.set(key, upload);
+        else this.imported.delete(key);
         throw error;
       });
       this.imported.set(key, pending);
@@ -562,7 +600,7 @@ export class CreationProjection {
           : undefined;
         if (selection?.mask && maskDataUrl)
           this.imported.set(
-            `::image:${maskDataUrl}`,
+            importKey("image", maskDataUrl),
             Promise.resolve(selection.mask),
           );
         return {
