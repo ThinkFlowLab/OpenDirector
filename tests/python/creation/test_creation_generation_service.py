@@ -2321,6 +2321,44 @@ async def test_assistant_checks_new_image_source_before_saving(project, tmp_path
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('retired', [True, False])
+async def test_assistant_checks_only_available_api_preferences_for_new_nodes(project, tmp_path, retired):
+    from opendirector.agent.context import RunContext
+    from opendirector.agent.gateway import ToolGateway
+    from opendirector.agent.tools import AgentTools
+
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    api = configs.save('image', 'http://127.0.0.1:9/v1', 'former-image', '', connection_type='self_hosted',
+                       protocol='openai', auth_mode='none', capability_auto_check=False)
+    configs.save_harness_capabilities('codex', ['image'])
+    _, revision = configs.harness_for_verification('codex', 'image')
+    configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF)
+    codex, = configs.harness_sources(runtime='codex')
+    run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
+        directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': api['id']})
+    gateway = ToolGateway(AgentTools(store, None, configs), run)
+    try:
+        if retired:
+            configs.delete(api['id'])
+        spec = dict(id=str(uuid4()), projectId=str(pid), kind='image', purpose='generation', modelConfigId=codex['id'])
+        item = dict(id=str(uuid4()), projectId=str(pid), kind='image', title='Station',
+                    binding=dict(role='generation', objectRef=dict(id=spec['id'])))
+        result = await gateway.call('new-image', 'execute_command',
+                                    dict(type='canvas.createGeneration', payload=dict(spec=spec, item=item)))
+        snapshot = store.snapshot(pid)
+        if retired:
+            assert result.value.get('status') == 'applied', result.value
+            assert str(snapshot.generationSpecs[0].modelConfigId) == codex['id']
+        else:
+            assert result.value['status'] == 'rejected', result.value
+            assert result.value['issues'][0]['code'] == 'harness_image_selection_changed'
+            assert not snapshot.generationSpecs and not snapshot.canvasItems
+    finally:
+        await gateway.close()
+
+
+@pytest.mark.anyio
 async def test_assistant_uses_a_source_saved_on_canvas_during_the_turn(project, tmp_path):
     from opendirector.agent.context import RunContext
     from opendirector.agent.gateway import ToolGateway

@@ -39,6 +39,7 @@ from opendirector.domain.creation.assets import AssetDownloadFile, AssetInputErr
 from opendirector.domain.creation.base import ObjectVersion
 from opendirector.domain.creation.commands import (
     Query, COMMAND_MODELS, CommandReceipt, command_fingerprint, parse_command)
+from opendirector.domain.creation.harness_sources import HARNESS_CONFIG_KINDS
 from opendirector.domain.creation.models import ModelSnapshot
 from opendirector.domain.memory_errors import observation_error
 from opendirector.domain.projects import ProjectError
@@ -1599,6 +1600,10 @@ class AgentTools:
             elif preferred_image_model and command.type in {
                 'generationSpec.create', 'generationSpec.update', 'canvas.createGeneration', 'creation.batch',
             }:
+                if preferred_image_model not in HARNESS_CONFIG_KINDS:
+                    models = await asyncio.to_thread(self.configs.list)
+                    if not any(model['kind'] == 'image' and model['id'] == preferred_image_model for model in models):
+                        preferred_image_model = None
                 receipt = await asyncio.to_thread(CreationCanvas(self.projects).execute, command, session=session,
                                                   source='agent', preferred_image_model=preferred_image_model)
             elif command.type in {'asset.writeText', 'artifact.publish'}:
