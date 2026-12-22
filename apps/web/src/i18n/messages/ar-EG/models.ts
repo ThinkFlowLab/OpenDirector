@@ -400,4 +400,6 @@ export const models = {
   "models.service.runninghubGetKey": "الحصول على مفتاح RunningHub API",
   "models.service.runninghubSummary": "نص / إطار أول أو أخير / الإطاران معًا / من مسودة إلى نهائي",
   "models.service.runninghubReferences": "JPEG أو PNG، حتى 30 MB لكل ملف. استخدم الحساب نفسه في سجل الإنشاء لعمل نسخة نهائية 1080p خلال 14 يومًا من مسودة 480p ناجحة.",
+  "models.service.museSummary": "Muse Video 2.0 · نص ومراجع وتحرير وتمديد",
+  "models.service.museReferences": "يلزم موجّه (حتى 32,000 حرف). الإخراج 720p لمدة 4–30 ثانية. استخدم حتى 20 صورة و5 فيديوهات و5 مقاطع صوتية مراجع. يتطلب التحرير والتمديد فيديو مصدر. يقبل التحرير صورًا إضافية فقط. يقبل التمديد كل أنواع المراجع.",
 } satisfies Record<string, string | { one: string; other: string; zero?: string; two?: string; few?: string; many?: string }>;

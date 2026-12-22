@@ -1036,4 +1036,5 @@ export const errors = {
   "errors.rules.videoAspectRatio":
     "اختر «تلقائي» أو نسبة أبعاد تدعمها الدقة وإطارات الإدخال.",
   "errors.tools.error.serviceUnavailable": "خدمة النموذج غير متاحة مؤقتًا. تحقق من حالة النموذج والمهام القائمة. لن تعيد هذه المهمة المحاولة تلقائيًا.",
+  "errors.rules.museEditAudio": "أزل المراجع الصوتية قبل تحرير فيديو بـ Muse.",
 } as const;

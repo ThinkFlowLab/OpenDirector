@@ -514,4 +514,7 @@ export const generation = {
   "generation.history.finalizeDraft": "إنشاء نهائي 1080p",
   "generation.history.draftDeadline": "مسودة 480p · استخدم الحساب الأصلي قبل {date}. يحتفظ المرشح الجديد بإعدادات المسودة.",
   "generation.history.draftExpired": "انتهت مهلة 14 يومًا لإنشاء النسخة النهائية. يبقى الفيديو المحفوظ متاحًا.",
+  "generation.mode.museReference": "نص / مراجع",
+  "generation.muse.edit": "صِل فيديو مصدر واحدًا وصورًا اختيارية. تحدد المدة طول الفيديو المحرَّر.",
+  "generation.muse.extend": "مدّد الفيديو الأول بنسبة عرضه الأصلية. تحدد المدة طول اللقطات الجديدة. المدخلات الأخرى مراجع.",
 } as const;

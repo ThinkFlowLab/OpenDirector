@@ -505,3 +505,9 @@ test("assistant question labels resolve to Arabic values", () => {
   assertArabic(translate("ar-EG", "assistant.question.conflictNotice"));
   assertArabic(translate("ar-EG", "assistant.question.continuationPlanMissing"));
 });
+
+test("Muse labels resolve to Arabic values", () => {
+  assert.equal(translate("ar-EG", "generation.mode.museReference"), "نص / مراجع");
+  assertArabic(translate("ar-EG", "errors.rules.museEditAudio"));
+  assertArabic(translate("ar-EG", "models.service.museReferences"));
+});
