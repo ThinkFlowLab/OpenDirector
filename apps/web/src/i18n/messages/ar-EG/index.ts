@@ -1,6 +1,7 @@
 import { updates } from "./updates.ts";
 import { api } from "./api.ts";
 import { assistant } from "./assistant.ts";
+import { assistantQuestion } from "./assistantQuestion.ts";
 import { availability } from "./availability.ts";
 import { canvas } from "./canvas.ts";
 import { canvasNodes } from "./canvasNodes.ts";
@@ -32,6 +33,7 @@ export const arEG: Record<keyof ZhCatalog, MessageEntry> = {
   ...updates,
   ...api,
   ...assistant,
+  ...assistantQuestion,
   ...availability,
   ...canvas,
   ...canvasNodes,

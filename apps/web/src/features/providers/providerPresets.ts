@@ -103,9 +103,9 @@ function providerName(value: string): string {
 
 function bailianProviderName(region: BailianRegion): string {
   const regionLabel = tNow(`models.service.bailianRegion.${region}` as MessageKey);
-  return getActiveLocale() === "en-US"
-    ? `Alibaba Cloud Model Studio (${regionLabel})`
-    : `阿里云百炼（${regionLabel}）`;
+  return getActiveLocale() === "zh-CN"
+    ? `阿里云百炼（${regionLabel}）`
+    : `Alibaba Cloud Model Studio (${regionLabel})`;
 }
 
 export function providerNameForBailian(input: string): string {

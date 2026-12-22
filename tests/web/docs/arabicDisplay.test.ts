@@ -10,7 +10,7 @@ import { toolTaskError, toolTaskPhase } from "../../../apps/web/src/features/med
 import { translateToolText } from "../../../apps/web/src/features/media-tools/toolText.ts";
 import { capabilityErrorText } from "../../../apps/web/src/features/providers/capabilityErrorText.ts";
 import { modelDescription } from "../../../apps/web/src/features/providers/modelDescriptions.ts";
-import { providerLabel, providerOptions } from "../../../apps/web/src/features/providers/providerPresets.ts";
+import { providerLabel, providerNameForBailian, providerOptions } from "../../../apps/web/src/features/providers/providerPresets.ts";
 import { getActiveLocale, setActiveLocale, translate } from "../../../apps/web/src/i18n/messages.ts";
 
 const CJK = /[\u3400-\u9fff]/;
@@ -466,4 +466,42 @@ test("Model Studio multi-modal labels resolve to Arabic values", () => {
       region: "بكين",
     }),
   );
+});
+
+
+test("Model Studio provider display name carries no Chinese under Arabic", () => {
+  const previous = getActiveLocale();
+  setActiveLocale("ar-EG");
+  try {
+    for (const [url, expected] of [
+      [
+        "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "Alibaba Cloud Model Studio (بكين)",
+      ],
+      [
+        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        "Alibaba Cloud Model Studio (سنغافورة)",
+      ],
+      [
+        "https://ws-example.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+        "Alibaba Cloud Model Studio (سنغافورة)",
+      ],
+    ] as const) {
+      const name = providerNameForBailian(url);
+      assert.equal(name, expected, url);
+      assert.doesNotMatch(name, CJK, url);
+    }
+  } finally {
+    setActiveLocale(previous);
+  }
+});
+
+test("assistant question labels resolve to Arabic values", () => {
+  assert.equal(translate("ar-EG", "assistant.question.submit"), "إرسال الإجابة");
+  assert.equal(
+    translate("ar-EG", "assistant.question.stepOf", { current: 2, total: 5 }),
+    "\u20682\u2069 من \u20685\u2069",
+  );
+  assertArabic(translate("ar-EG", "assistant.question.conflictNotice"));
+  assertArabic(translate("ar-EG", "assistant.question.continuationPlanMissing"));
 });
