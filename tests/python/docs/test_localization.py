@@ -684,5 +684,7 @@ def test_observation_errors_arabic_primary_subtag_only():
     for code, (chinese, _english) in OBSERVATION_MESSAGES.items():
         for language in ('ar', 'ar-EG', 'ar_EG'):
             assert localized_error(request(language), chinese=chinese, status=409, code=code) == OBSERVATION_ARABIC[code]
-        for language in ('arn', 'arn-CL'):
+        for language in ('arn', 'arn-CL', 'fr-FR', 'en-US'):
+            assert localized_error(request(language), chinese=chinese, status=409, code=code) == _english
+        for language in ('zh-CN', ''):
             assert localized_error(request(language), chinese=chinese, status=409, code=code) == chinese

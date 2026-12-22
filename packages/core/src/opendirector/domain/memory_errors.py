@@ -33,10 +33,10 @@ def observation_error_message(code: str, language: str | None) -> str | None:
     messages = OBSERVATION_MESSAGES.get(code)
     if messages is None:
         return None
-    if (language or '').lower().replace('_', '-').split('-')[0] == 'ar':
+    primary = (language or '').lower().replace('_', '-').split('-')[0]
+    if primary == 'ar':
         return OBSERVATION_ARABIC[code]
-    english = (language or '').lower().startswith('en')
-    return messages[1 if english else 0]
+    return messages[0 if primary in ('', 'zh') else 1]
 
 
 def observation_error(code: str, status: int = 409) -> ProjectError:
