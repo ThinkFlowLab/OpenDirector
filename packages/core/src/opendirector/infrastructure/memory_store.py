@@ -328,6 +328,8 @@ class MemoryStore:
             ).encode('utf-8')
         except (TypeError, ValueError):
             return False
+        if len(encoded) > CONTEXT_INDEX_MAX_BYTES:
+            return False
         temporary = None
         try:
             fd, name = tempfile.mkstemp(

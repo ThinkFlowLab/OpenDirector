@@ -39,7 +39,11 @@ from opendirector.domain.memory import (
     record_id,
 )
 from opendirector.domain.projects import ProjectError
-from opendirector.infrastructure.memory_store import MemoryCorrupt, MemoryStore
+from opendirector.infrastructure.memory_store import (
+    CONTEXT_INDEX_MAX_BYTES,
+    MemoryCorrupt,
+    MemoryStore,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -837,6 +841,7 @@ def config_mismatch(record: MemoryRecord, current_fingerprint: str | None) -> bo
 
 CARD_MAX_BYTES = 400
 MEDIA_SNAPSHOT_MAX_ENTRIES = 256
+MEDIA_SNAPSHOT_MAX_BYTES = CONTEXT_INDEX_MAX_BYTES // 2
 ROLE_PRIORITY = {'first_frame': 0, 'adopted': 1, 'rejected': 2, 'output': 3, 'reference': 4}
 STATUS_PRIORITY = {'current': 0, 'stale': 1, 'missing': 2, 'tombstone': 3}
 
@@ -1043,6 +1048,11 @@ def _snapshot_media(index: MemoryIndex) -> dict:
         + len(projection['tombstones'])
     )
     if count > MEDIA_SNAPSHOT_MAX_ENTRIES:
+        return {'observations': {}, 'roles': {}, 'tombstones': [], 'complete': False}
+    encoded = json.dumps(
+        projection, sort_keys=True, separators=(',', ':'), ensure_ascii=False,
+    ).encode('utf-8')
+    if len(encoded) > MEDIA_SNAPSHOT_MAX_BYTES:
         return {'observations': {}, 'roles': {}, 'tombstones': [], 'complete': False}
     return {**projection, 'complete': True}
 

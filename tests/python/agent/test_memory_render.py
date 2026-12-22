@@ -611,6 +611,50 @@ def check_text_only_turns_keep_snapshot_fast_path_above_media_cap(tmp_path, monk
     assert fallback.snapshot_source == 'full-render'
 
 
+def test_media_snapshot_serialized_byte_cap_marks_incomplete(tmp_path):
+    from opendirector.domain.creation.assets import AssetRef
+
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    summary = '😀' * 240
+    records = []
+    for index in range(200):
+        asset_id = uuid4()
+        fingerprint = 'sha256:' + f'{index:064x}'
+        records.append(_asset_evidence(
+            index + 1, text='observation',
+            asset_ref=AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint, kind='image'),
+        ).model_copy(update={'summary': summary}))
+    store.replace_records(records)
+    versions, _ = store.read_versions()
+    index = fold(versions)
+    snapshot = agent_memory.build_context_snapshot(index)
+    assert snapshot['media']['complete'] is False
+    assert len(agent_memory._media_projection(index)['observations']) == 200
+    assert store.write_context_index(snapshot) is True
+    cached = store.read_context_index()
+    assert cached is not None
+    assert cached['media']['complete'] is False
+
+
+def test_write_context_index_rejects_oversized_payload(tmp_path):
+    from opendirector.infrastructure.memory_store import CONTEXT_INDEX_MAX_BYTES
+
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    store.append_record(record(1, kind='preference', text='rule'))
+    versions, _ = store.read_versions()
+    snapshot = agent_memory.build_context_snapshot(fold(versions))
+    assert store.write_context_index(snapshot) is True
+    before = store.context_index_path.read_bytes()
+    oversized = json.loads(json.dumps(snapshot))
+    oversized['sections']['rules']['lines'] = ['x' * (CONTEXT_INDEX_MAX_BYTES + 1)]
+    assert store.write_context_index(oversized) is False
+    assert store.context_index_path.read_bytes() == before
+
+
 def test_prepare_memory_context_shadow_records_metrics_without_prefix(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('case')
     check_prepare_memory_context_shadow_records_metrics_without_prefix(tmp_path)
