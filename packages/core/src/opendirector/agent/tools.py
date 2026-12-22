@@ -1600,10 +1600,12 @@ class AgentTools:
             elif preferred_image_model and command.type in {
                 'generationSpec.create', 'generationSpec.update', 'canvas.createGeneration', 'creation.batch',
             }:
-                if preferred_image_model not in HARNESS_CONFIG_KINDS:
+                if preferred_image_model in HARNESS_CONFIG_KINDS:
+                    models = await asyncio.to_thread(self.configs.harness_sources, runtime=native_runtime or 'default')
+                else:
                     models = await asyncio.to_thread(self.configs.list)
-                    if not any(model['kind'] == 'image' and model['id'] == preferred_image_model for model in models):
-                        preferred_image_model = None
+                if not any(model['kind'] == 'image' and model['id'] == preferred_image_model for model in models):
+                    preferred_image_model = None
                 receipt = await asyncio.to_thread(CreationCanvas(self.projects).execute, command, session=session,
                                                   source='agent', preferred_image_model=preferred_image_model)
             elif command.type in {'asset.writeText', 'artifact.publish'}:

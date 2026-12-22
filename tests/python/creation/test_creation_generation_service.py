@@ -2298,9 +2298,13 @@ async def test_assistant_checks_new_image_source_before_saving(project, tmp_path
 
     store, pid, session = project
     selected = harness_config_id('codex', 'image')
+    configs = ModelConfigs(store.local.repository)
+    configs.save_harness_capabilities('codex', ['image'])
+    _, revision = configs.harness_for_verification('codex', 'image')
+    configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF)
     run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
         directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': selected})
-    gateway = ToolGateway(AgentTools(store, None, ModelConfigs(store.local.repository)), run)
+    gateway = ToolGateway(AgentTools(store, None, configs), run)
     spec = dict(id=str(uuid4()), projectId=str(pid), kind='image', purpose='generation', modelConfigId=str(uuid4()))
     payload = dict(spec=spec)
     if command == 'canvas.createGeneration':
@@ -2322,7 +2326,8 @@ async def test_assistant_checks_new_image_source_before_saving(project, tmp_path
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('retired', [True, False])
-async def test_assistant_checks_only_available_api_preferences_for_new_nodes(project, tmp_path, retired):
+@pytest.mark.parametrize('prefer_harness', [True, False])
+async def test_assistant_checks_only_available_image_preferences_for_new_nodes(project, tmp_path, retired, prefer_harness):
     from opendirector.agent.context import RunContext
     from opendirector.agent.gateway import ToolGateway
     from opendirector.agent.tools import AgentTools
@@ -2335,13 +2340,16 @@ async def test_assistant_checks_only_available_api_preferences_for_new_nodes(pro
     _, revision = configs.harness_for_verification('codex', 'image')
     configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF)
     codex, = configs.harness_sources(runtime='codex')
+    preferred, available = (codex, api) if prefer_harness else (api, codex)
     run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
-        directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': api['id']})
+        directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': preferred['id']})
     gateway = ToolGateway(AgentTools(store, None, configs), run)
     try:
-        if retired:
+        if retired and prefer_harness:
+            configs.save_harness_capabilities('codex', [])
+        elif retired:
             configs.delete(api['id'])
-        spec = dict(id=str(uuid4()), projectId=str(pid), kind='image', purpose='generation', modelConfigId=codex['id'])
+        spec = dict(id=str(uuid4()), projectId=str(pid), kind='image', purpose='generation', modelConfigId=available['id'])
         item = dict(id=str(uuid4()), projectId=str(pid), kind='image', title='Station',
                     binding=dict(role='generation', objectRef=dict(id=spec['id'])))
         result = await gateway.call('new-image', 'execute_command',
@@ -2349,7 +2357,7 @@ async def test_assistant_checks_only_available_api_preferences_for_new_nodes(pro
         snapshot = store.snapshot(pid)
         if retired:
             assert result.value.get('status') == 'applied', result.value
-            assert str(snapshot.generationSpecs[0].modelConfigId) == codex['id']
+            assert str(snapshot.generationSpecs[0].modelConfigId) == available['id']
         else:
             assert result.value['status'] == 'rejected', result.value
             assert result.value['issues'][0]['code'] == 'harness_image_selection_changed'
