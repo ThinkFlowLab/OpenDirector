@@ -368,6 +368,7 @@ ENGLISH_BY_CODE = {
     "motion_inspect_failed": "Frame inspection failed. Please try again.",
     "motion_inspect_cancelled": "Frame inspection was cancelled.",
     "motion_inspect_timeout": "Frame inspection timed out. Please try again.",
+    "motion_inspect_busy": "Frame inspection could not get a browser in time. Wait for the running exports to finish, then try again.",
     "motion_skill_not_found": "The requested Motion Director skill or reference file was not found.",
     "motion_skill_invalid": "The Motion Director skill file request is invalid.",
     "motion_edit_failed": "The Motion edit did not pass validation. Check the clip, stylesheet, or script input.",

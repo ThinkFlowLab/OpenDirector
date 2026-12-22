@@ -46,6 +46,7 @@ _SAFE_EXACT_STATIC_PATHS = frozenset(
     }
 )
 _CHROME_CONCURRENCY_SEMAPHORE = threading.BoundedSemaphore(value=3)
+_INSPECT_QUEUE_WAIT_SECONDS = 10.0
 
 _MOTION_RENDER_ERROR_MESSAGES: dict[str, str] = {
     "motion_media_missing": "动效引用的媒体资产缺失或无法读取，请重新连接素材节点后重试。",
@@ -56,6 +57,7 @@ _MOTION_RENDER_ERROR_MESSAGES: dict[str, str] = {
     "motion_inspect_failed": "动效帧检查失败，请稍后重试。",
     "motion_inspect_cancelled": "动效帧检查已取消。",
     "motion_inspect_timeout": "动效帧检查超时，请重试。",
+    "motion_inspect_busy": "动效帧检查未能在排队期限内拿到浏览器，请等导出结束后重试。",
     "invalid_input": "请求参数无效，请检查字段后重试。",
 }
 
@@ -3312,7 +3314,9 @@ def inspect_web_motion_frames(
 
     request_headers = {"X-OpenDirector-Request": "1", **(extra_headers or {})}
     start_mono = time.monotonic()
-    deadline = start_mono + max(3.0, min(30.0, float(deadline_seconds)))
+    work_budget = max(3.0, min(30.0, float(deadline_seconds)))
+    queue_deadline = start_mono + _INSPECT_QUEUE_WAIT_SECONDS
+    deadline = start_mono + work_budget
     sem_acquired = False
 
     oneshot_page_token: str | None = None
@@ -3740,14 +3744,17 @@ def inspect_web_motion_frames(
                     "error": "动效帧检查已取消。",
                     "inputHash": input_hash,
                 }
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= queue_deadline:
                 return {
                     "ok": False,
-                    "errorCode": "motion_inspect_timeout",
-                    "error": "动效帧检查超时，请重试。",
+                    "errorCode": "motion_inspect_busy",
+                    "error": _MOTION_RENDER_ERROR_MESSAGES["motion_inspect_busy"],
                     "inputHash": input_hash,
                 }
             sem_acquired = _CHROME_CONCURRENCY_SEMAPHORE.acquire(timeout=0.1)
+
+        start_mono = time.monotonic()
+        deadline = start_mono + work_budget
 
         if chrome_session is not None:
             with chrome_session._lock:

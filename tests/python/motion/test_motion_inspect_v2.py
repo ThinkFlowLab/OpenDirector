@@ -651,8 +651,10 @@ def check_chrome_inspect_visible_clip_under_hidden_ancestor():
         ),
         "script": "",
     }
-    result = inspect_web_motion_frames(web=web, width=640, height=360, duration=2, times=[1])
-    assert result["ok"]
+    result = inspect_web_motion_frames(
+        web=web, width=640, height=360, duration=2, times=[1], deadline_seconds=30.0
+    )
+    assert result["ok"], result
     active, = result["frames"][0]["activeClips"]
     assert (active["id"], active["status"]) == ("visible", "ok")
     assert result["legibility"]["minStageFontPx"] == pytest.approx(32, abs=0.5)
