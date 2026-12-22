@@ -2232,12 +2232,15 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
             assert confirmed.status == 'applied'
             snapshot = store.snapshot(pid)
         if restores_model and selection == 'original':
-            unconfirmed = await gateway.call('unconfirmed', 'execute_command', dict(type='generation.submit',
-                expectedVersions=[version('canvas_item', target), version('generation_spec', spec)],
-                payload=dict(specId=str(spec.id), originItemId=str(target.id), expectedSpecRevision=spec.revision)))
+            next_turn = start_turn()
+            try:
+                unconfirmed = await next_turn.call('unconfirmed', 'execute_command', dict(type='generation.submit',
+                    expectedVersions=[version('canvas_item', target), version('generation_spec', spec)],
+                    payload=dict(specId=str(spec.id), originItemId=str(target.id), expectedSpecRevision=spec.revision)))
+            finally:
+                await next_turn.close()
             assert unconfirmed.value.get('code') == 'harness_image_selection_changed', unconfirmed.value
             assert not store.snapshot(pid).jobs and not calls
-            return
         if not restores_model:
             await gateway.close()
             gateway = start_turn()

@@ -128,6 +128,28 @@ def test_enabled_harness_rewrites_video_prompt_without_an_api_language_model(pro
         assert store.snapshot(project_id) == before
 
 
+@pytest.mark.merge
+def test_native_prompt_optimization_disconnect_keeps_existing_error(project, monkeypatch):
+    store, project_id, session = project
+    item, _ = media(project, kind='video')
+
+    async def spawn(*args, **kwargs):
+        return cli_process(b'', returncode=1)
+
+    monkeypatch.setattr(prompt_rewrite, 'cli_args', lambda _: ['fixture-cli'])
+    monkeypatch.setattr(prompt_rewrite.asyncio, 'create_subprocess_exec', spawn)
+    before = store.snapshot(project_id)
+    with TestClient(create_app(store.local), headers={
+            'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': session}) as client:
+        for locale in ('en-US', 'zh-CN'):
+            response = client.post(f'/api/creation/projects/{project_id}/items/{item.id}/optimize-prompt',
+                json={'prompt': 'A quiet story', 'assistantModel': {'runtime': 'claude', 'runtimeModel': 'fixture'}},
+                headers={'Accept-Language': locale})
+            assert response.status_code == 502
+            assert response.json()['code'] == 'prompt_optimization_cli'
+    assert store.snapshot(project_id) == before
+
+
 @pytest.mark.anyio
 async def test_configured_reply_ignores_non_delta_stream_events():
     for events, expected in [

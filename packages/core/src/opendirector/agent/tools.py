@@ -540,9 +540,11 @@ class AgentTools:
                       name: str, arguments: dict, roots: list[Path], config: dict | None, native_runtime: str | None = None,
                       execution_directory: Path | None = None, *, runtime_model=None, thinking='auto',
                       motion_inspect_session=None, stop_event=None,
-                      preferred_image_model=None, initial_image_models=None, skill_catalog=None) -> JsonValue:
+                      preferred_image_model=None, initial_image_models=None, restored_image_models=None,
+                      skill_catalog=None) -> JsonValue:
         args = (project_id, turn_id, session, call_id, name, arguments, roots, config, native_runtime,
-                execution_directory, motion_inspect_session, stop_event, preferred_image_model, initial_image_models, skill_catalog)
+                execution_directory, motion_inspect_session, stop_event, preferred_image_model, initial_image_models,
+                restored_image_models, skill_catalog)
         task_read = name in TASK_TOOLS and arguments.get('action') == 'get'
         workshop_read = name == 'workshop' and 'request' not in arguments
         if not call_id.startswith('cli:') or not (task_read or workshop_read or name in {
@@ -590,8 +592,8 @@ class AgentTools:
             return result
 
     async def _dispatch(self, project_id, turn_id, session, call_id, name, arguments, roots, config, native_runtime,
-                        execution_directory, motion_inspect_session, stop_event, preferred_image_model, initial_image_models, skill_catalog,
-                        *, runtime_model=None, thinking='auto'):
+                        execution_directory, motion_inspect_session, stop_event, preferred_image_model, initial_image_models,
+                        restored_image_models, skill_catalog, *, runtime_model=None, thinking='auto'):
         if name == 'skill_content':
             query = TypeAdapter(dict[str, str]).validate_python(arguments, strict=True)
             snapshots = {root.name: root for root in reversed(roots)}
@@ -731,7 +733,7 @@ class AgentTools:
         args = (project_id, turn_id, session, call_id, name, arguments, roots, config, native_runtime,
                 execution_directory, motion_inspect_session, stop_event, preferred_image_model, initial_image_models)
         if name not in {'timeline_package_import', 'voice_create', 'voice_delete'}:
-            return await self._execute(*args, runtime_model=runtime_model)
+            return await self._execute(*args, runtime_model=runtime_model, restored_image_models=restored_image_models)
         import_request = _tool_input(TimelinePackageImportFile, arguments) if name == 'timeline_package_import' else None
         command_id = await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)
         command = {'commandId': str(command_id), 'type': name, 'payload': arguments}
@@ -813,7 +815,8 @@ class AgentTools:
     async def _execute(self, project_id: UUID, turn_id: UUID, session: str, call_id: str,
                        name: str, arguments: dict, roots: list[Path], config: dict | None, native_runtime: str | None,
                        execution_directory: Path | None, motion_inspect_session=None, stop_event=None,
-                       preferred_image_model=None, initial_image_models=None, *, runtime_model=None) -> JsonValue:
+                       preferred_image_model=None, initial_image_models=None, *, runtime_model=None,
+                       restored_image_models=None) -> JsonValue:
         if name == 'ask_user':
             payload = _tool_input(AskUserInput, arguments)
             recorded = await asyncio.to_thread(self.decisions.record_question, project_id, turn_id, call_id, payload)
@@ -1472,14 +1475,18 @@ class AgentTools:
 
         if initial_image_models is None:
             initial_image_models = {}
+        if restored_image_models is None:
+            restored_image_models = {}
 
         def image_models_for(spec_id: UUID) -> tuple[str, ...]:
+            if str(spec_id) in restored_image_models:
+                model = restored_image_models[str(spec_id)] or preferred_image_model
+                return (model,) if model else ()
             initial = initial_image_models.get(str(spec_id))
             return tuple(model for model in (initial, preferred_image_model) if model)
 
         def image_edit_models_for(spec_id: UUID) -> tuple[str, ...]:
-            initial = initial_image_models.get(str(spec_id))
-            return (initial,) if initial else image_models_for(spec_id)
+            return image_models_for(spec_id)[:1]
 
         operations = command.payload.operations if command.type == 'creation.batch' else (command,)
         for operation in operations:
@@ -1493,7 +1500,7 @@ class AgentTools:
             project_id, turn_id, session, call_id, command,
             config=config, native_runtime=native_runtime, execution_directory=execution_directory,
             image_models_for=image_edit_models_for if command.type in RESTORE_COMMANDS else image_models_for,
-            confirmed_image_models=initial_image_models if command.type in {'generationSpec.restore', 'canvas.applyVersion'} else None,
+            confirmed_image_models=restored_image_models if command.type in {'generationSpec.restore', 'canvas.applyVersion'} else None,
         )
 
     async def _journal_project_write(self, project_id, turn_id, session, call_id, command, *,

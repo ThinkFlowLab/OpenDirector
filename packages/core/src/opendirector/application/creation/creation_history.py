@@ -296,10 +296,7 @@ class CreationHistory:
                                        session=session, source=source, with_history=history)
         if receipt.status == 'applied' and confirmed_image_models is not None:
             for spec_id, model_id in restored_image_models.items():
-                if model_id is None:
-                    confirmed_image_models.pop(spec_id, None)
-                else:
-                    confirmed_image_models[spec_id] = str(model_id)
+                confirmed_image_models[spec_id] = str(model_id) if model_id else None
         return receipt
 
     @staticmethod

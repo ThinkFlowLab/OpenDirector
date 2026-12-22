@@ -21,7 +21,6 @@ from opendirector.domain.agent_runtime import AssistantModel, IMAGE_PROMPT_HARNE
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.input_rules import H3_IMAGE_PROFILES
 from opendirector.domain.projects import ProjectError
-from opendirector.domain.creation.harness_sources import HARNESS_TURN_TIMEOUT_SECONDS
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH, TEXT_REFERENCE_BYTES
 from opendirector.installation import (
     H3_IMAGE_PROMPT_SKILL, H3_OFFICIAL_PROMPT_SKILL, builtin_skills, h3_image_prompt_guidance,
@@ -300,7 +299,7 @@ class PromptOptimization:
             self._prepare, project_id, item_id, draft, inline, model_id, native, native_video)
         thinking = assistant_model.thinking if assistant_model else 'auto'
         try:
-            async with asyncio.timeout(HARNESS_TURN_TIMEOUT_SECONDS if native else 110):
+            async with asyncio.timeout(110):
                 if native:
                     async with guard_harness_login(self.configs, assistant_model.runtime):
                         result = await self.cli_rewrite(assistant_model.runtime, assistant_model.runtimeModel,
@@ -313,7 +312,10 @@ class PromptOptimization:
         except GenerationError:
             raise ProjectError('文本模型优化失败，原提示词已保留。请检查文本模型配置后重试。',
                                502, code='prompt_optimization_provider') from None
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, ProjectError) as error:
+            if isinstance(error, ProjectError) and (
+                    not native or error.code not in {'harness_connection_lost', 'harness_request_failed'}):
+                raise
             raise ProjectError('右侧 Agent 的 CLI 未完成提示词优化，请检查模型和登录。', 502,
                                code='prompt_optimization_cli') from None
         result = result.strip()
