@@ -14,6 +14,10 @@ WORKFLOW = '.github/workflows/ci.yml'
 SIGNAL = '.github/workflows/review-first-signal.yml'
 
 
+def workflow_path(run):
+    return (run.get('path') or '').partition('@')[0]
+
+
 def pilot(pr):
     return pr['base']['ref'] == 'main' and pr['head']['ref'].casefold().startswith(PREFIX)
 
@@ -62,7 +66,7 @@ def eligible_runs(repo, pr, prefix, *, read=api):
             continue
         run_id = artifact['workflow_run']['id']
         run = read(f'repos/{repo}/actions/runs/{run_id}')
-        if (run.get('path') == WORKFLOW and run.get('event') == 'pull_request'
+        if (workflow_path(run) == WORKFLOW and run.get('event') == 'pull_request'
                 and run.get('head_sha') == head):
             yield run
 
@@ -132,7 +136,7 @@ def dispatch_target(event, repo, *, read=api):
     """Revalidate live PR and select only its untouched static-only Release run."""
     signal = event['workflow_run']
     head = signal.get('head_sha', '')
-    if ((signal.get('path'), signal.get('event')) not in {
+    if ((workflow_path(signal), signal.get('event')) not in {
             (SIGNAL, 'pull_request_review'), (WORKFLOW, 'pull_request')}
             or not SHA.fullmatch(head)):
         return None, 'not a pilot wake'

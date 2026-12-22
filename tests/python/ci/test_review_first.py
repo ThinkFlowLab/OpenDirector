@@ -1,7 +1,11 @@
 """Verify review-first admission, stable check identity and trusted dispatch."""
 import copy
 import importlib.util
+import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 from urllib.parse import quote
 
 import pytest
@@ -243,9 +247,21 @@ def test_only_trusted_dispatcher_can_request_retry():
     dispatcher = workflow('review-first-dispatch')
     assert dispatcher[True] == {'workflow_run': {
         'workflows': ['Review-first signal', 'Release checks'], 'types': ['completed']}}
-    assert dispatcher['permissions'] == {'contents': 'read', 'actions': 'write', 'pull-requests': 'read'}
+    assert dispatcher['permissions'] == {}
+    assert 'concurrency' not in dispatcher
+    identity = dispatcher['jobs']['identity']
+    assert 'ci-review-first/' in identity['if']
+    assert identity['permissions'] == {}
+    assert all('uses' not in step for step in identity['steps'])
+    assert identity['outputs'] == {'key': '${{ steps.key.outputs.key }}'}
     job = dispatcher['jobs']['dispatch']
-    assert 'ci-review-first/' in job['if']
+    assert job['permissions'] == {'contents': 'read', 'actions': 'write', 'pull-requests': 'read'}
+    assert job['needs'] == 'identity'
+    assert job['if'] == "needs.identity.outputs.key != ''"
+    assert job['concurrency'] == {
+        'group': 'review-first-dispatch-${{ needs.identity.outputs.key }}',
+        'cancel-in-progress': False,
+    }
     assert job['steps'][0]['with'] == {'ref': '${{ github.sha }}', 'persist-credentials': False}
     assert job['steps'][1]['run'] == 'python scripts/ci/review_first.py dispatch'
 
@@ -261,3 +277,82 @@ def test_coalesced_ordinary_review_wake_reconciles_pass_and_dispatches_once(case
     routes[RUN_PATH]['run_attempt'] = 2
     routes[RUN_PATH]['status'] = 'in_progress'
     assert dispatch(case) is None
+
+
+def dispatcher_key(signal, tmp_path):
+    step = workflow('review-first-dispatch')['jobs']['identity']['steps'][0]
+    assert step['shell'] == 'python'
+    event_file, output_file = tmp_path / 'event.json', tmp_path / 'output.txt'
+    event_file.write_text(json.dumps(signal), encoding='utf-8')
+    output_file.write_text('', encoding='utf-8')
+    subprocess.run([sys.executable, '-c', step['run']], check=True, env={
+        **os.environ, 'GITHUB_EVENT_PATH': str(event_file), 'GITHUB_OUTPUT': str(output_file),
+    })
+    return output_file.read_text(encoding='utf-8').strip().removeprefix('key=')
+
+
+def test_dispatcher_same_sha_different_sources_do_not_replace_pending(case, tmp_path):
+    _, signal, _, _, _ = case
+    original = dispatcher_key(signal, tmp_path)
+    assert len(original) == 64
+    other_fork = copy.deepcopy(signal)
+    other_fork['workflow_run']['head_repository']['id'] = 456
+    other_branch = copy.deepcopy(signal)
+    other_branch['workflow_run']['head_branch'] = 'ci-review-first/another'
+    case_variant = copy.deepcopy(signal)
+    case_variant['workflow_run']['head_branch'] = 'ci-review-first/Example'
+    keys = [original] + [dispatcher_key(event, tmp_path)
+                         for event in (other_fork, other_branch, case_variant)]
+    assert len({key.casefold() for key in keys}) == len(keys)
+    release = copy.deepcopy(signal)
+    release['workflow_run'].update(path=gate.WORKFLOW, event='pull_request')
+    assert dispatcher_key(release, tmp_path) == original
+
+
+def test_dispatcher_refuses_missing_source_identity(case, tmp_path):
+    _, signal, _, _, _ = case
+    signal['workflow_run']['head_repository'] = None
+    assert dispatcher_key(signal, tmp_path) == ''
+
+
+def test_dispatcher_recognizes_ref_qualified_workflow_paths(case):
+    _, signal, routes, _, _ = case
+    signal['workflow_run']['path'] = gate.SIGNAL + '@refs/pull/17/merge'
+    routes[RUN_PATH]['path'] = gate.WORKFLOW + '@refs/pull/17/merge'
+    assert dispatch(case) == 100
+    assert admit(case)
+    signal['workflow_run']['path'] = '.github/workflows/other.yml@refs/pull/17/merge'
+    assert dispatch(case) is None
+
+
+@pytest.mark.parametrize('source,branch', [
+    ({'id': 456, 'owner': {'login': 'another-author'}}, PR['head']['ref']),
+    (SOURCE, 'ci-review-first/another'),
+])
+def test_same_sha_candidates_dispatch_their_own_original_runs(case, tmp_path, source, branch):
+    _, signal, routes, _, _ = case
+    second = copy.deepcopy(PR)
+    second.update(number=18, merge_commit_sha='c' * 40)
+    second['head'].update(ref=branch, repo=source)
+    second_signal = copy.deepcopy(signal)
+    second_signal['workflow_run'].update(head_branch=branch, head_repository=source)
+    query = quote(f'{source["owner"]["login"]}:{branch}', safe='')
+    static_name = f'review-first-static-18-{second["merge_commit_sha"]}'
+    started_name = f'review-first-started-18-{second["merge_commit_sha"]}'
+    routes.update({
+        f'{ROOT_API}/pulls?state=open&base=main&head={query}&per_page=100&page=1': [second],
+        f'{ROOT_API}/pulls/18': second,
+        f'{ROOT_API}/pulls/18/reviews?per_page=100&page=1': [copy.deepcopy(REVIEW)],
+        f'{ROOT_API}/actions/artifacts?name={static_name}&per_page=100&page=1': {
+            'artifacts': [{'name': static_name, 'expired': False, 'workflow_run': {'id': 101}}]},
+        f'{ROOT_API}/actions/artifacts?name={started_name}&per_page=100&page=1': {'artifacts': []},
+        f'{ROOT_API}/actions/runs/101': {**routes[RUN_PATH], 'id': 101},
+        f'{ROOT_API}/actions/runs/101/attempts/1/jobs?per_page=100&page=1': copy.deepcopy(routes[JOBS_PATH]),
+    })
+    assert dispatcher_key(signal, tmp_path) != dispatcher_key(second_signal, tmp_path)
+    assert dispatch(case) == 100
+    routes[RUN_PATH]['run_attempt'] = 2
+    assert gate.dispatch_target(second_signal, REPO, read=routes.__getitem__)[0] == 101
+    assert dispatch(case) is None
+    routes[f'{ROOT_API}/actions/runs/101']['run_attempt'] = 2
+    assert gate.dispatch_target(second_signal, REPO, read=routes.__getitem__)[0] is None
