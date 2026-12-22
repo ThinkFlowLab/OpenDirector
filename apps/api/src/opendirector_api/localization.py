@@ -1026,6 +1026,8 @@ def localized_error_for_language(
     if code == 'reference_invalid' and chinese == PICTURE_MISMATCH and wants_english_language(language):
         return 'The picture numbers in the prompt do not match this segment’s image references.'
     if code == 'agent_dependency_unavailable' and 'git' in chinese.lower():
+        if wants_arabic_language(language):
+            return 'يحتاج الوكيل المدمج إلى Git. ثبّت Git وتأكد من وجود git في PATH، ثم أعد تشغيل الخدمة.'
         return (chinese if not wants_english_language(language) else
                 'Bundled Agent requires Git. Install Git and ensure git is on PATH, then restart the service.')
     specific = (timeline_error_message(code, language) or url_import_message(code, language, chinese)

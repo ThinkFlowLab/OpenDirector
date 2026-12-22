@@ -1,6 +1,8 @@
 import { translate } from "../../i18n/messages.ts";
 
 export const AR: Record<string, string> = {
+  [translate("zh-CN", "localModels.transcribeTitle")]: translate("ar-EG", "localModels.transcribeTitle"),
+  [translate("zh-CN", "localModels.transcribeDescription")]: translate("ar-EG", "localModels.transcribeDescription"),
   [translate("zh-CN", "tools.blockout.title")]: translate("ar-EG", "tools.blockout.title"),
   [translate("zh-CN", "tools.blockout.description")]: translate("ar-EG", "tools.blockout.description"),
   "视频压缩": "ضغط الفيديو",

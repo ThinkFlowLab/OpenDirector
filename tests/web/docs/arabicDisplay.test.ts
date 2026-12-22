@@ -392,3 +392,28 @@ test("Arabic display tables do not leak Chinese", () => {
     setActiveLocale(previous);
   }
 });
+
+test("every canvas tool title and description is Arabic in ar-EG", async () => {
+  const { CANVAS_TOOLS } = await import(
+    "../../../apps/web/src/features/media-tools/toolCatalog.ts"
+  );
+  const { translateTool } = await import(
+    "../../../apps/web/src/features/media-tools/toolText.ts"
+  );
+  for (const tool of CANVAS_TOOLS) {
+    const arabic = translateTool("ar-EG", tool);
+    const english = translateTool("en-US", tool);
+    assertArabic(arabic.title);
+    assertArabic(arabic.description);
+    assert.notEqual(arabic.title, english.title, tool.id);
+    assert.notEqual(arabic.description, english.description, tool.id);
+  }
+  const transcribe = CANVAS_TOOLS.find((tool) => tool.id === "audio-transcribe");
+  assert.ok(transcribe);
+  const arabicTranscribe = translateTool("ar-EG", transcribe);
+  assert.equal(arabicTranscribe.title, "تفريغ الكلام");
+  assert.equal(
+    arabicTranscribe.description,
+    "تفريغ الصوت أو الفيديو إلى نص. يحفظ MOSS-Transcribe-Diarize أيضًا الطوابع الزمنية وتسميات المتحدثين.",
+  );
+});

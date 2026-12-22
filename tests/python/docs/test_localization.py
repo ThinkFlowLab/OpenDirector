@@ -630,3 +630,23 @@ def test_underscore_locale_tags_route_like_hyphenated_ones():
     assert timeline_error_message('timeline_package_invalid', 'ar_EG') == \
         timeline_error_message('timeline_package_invalid', 'ar-EG')
     assert wants_arabic(SimpleNamespace(headers={'accept-language': 'ar_EG'}))
+
+
+def test_git_dependency_error_is_arabic_for_arabic_requests():
+    chinese = '内置 Agent 需要 Git：请安装 Git 并确保 git 在 PATH 中，然后重启服务。'
+    for language in ('ar-EG', 'ar', 'ar_EG'):
+        arabic = localized_error_for_language(
+            language, chinese=chinese, status=503,
+            code='agent_dependency_unavailable')
+        assert arabic == ('يحتاج الوكيل المدمج إلى Git. ثبّت Git وتأكد من '
+                          'وجود git في PATH، ثم أعد تشغيل الخدمة.')
+        assert not any('\u3400' <= char <= '\u9fff' for char in arabic)
+    for language in ('zh-CN', 'zh', None, ''):
+        assert localized_error_for_language(
+            language, chinese=chinese, status=503,
+            code='agent_dependency_unavailable') == chinese
+    for language in ('en-US', 'en'):
+        assert localized_error_for_language(
+            language, chinese=chinese, status=503,
+            code='agent_dependency_unavailable').startswith(
+                'Bundled Agent requires Git.')
