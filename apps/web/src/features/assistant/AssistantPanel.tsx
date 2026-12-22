@@ -6,10 +6,12 @@ import {
   type AgentRuntime,
   type AssistantModelSelection,
   type ChatAsset,
+  type ChatCanvasLink,
   type ChatMessage,
   type ModelSelections,
 } from "../../backend/chat";
 import { assistantModelSelection } from "./agentPreferences";
+import type { CanvasNodeState } from "./assistantCanvasLink";
 import { assistantFailureText } from "./assistantFailure";
 import { creationClient } from "../../backend/creationClient.ts";
 import { fingerprint } from "../../backend/generation.ts";
@@ -114,6 +116,12 @@ export function AssistantPanel({
   onViewResultOnCanvas,
   onLocateCanvasItem,
   onEditResult,
+  onFocusCanvasNode,
+  onRevealCanvasNode,
+  onMaterializeCanvasAsset,
+  onOpenProject,
+  onResolveCanvasLink,
+  onFocusLiveCanvasNode,
 }: {
   documentId: string;
   readOnly?: boolean;
@@ -140,8 +148,15 @@ export function AssistantPanel({
   onEditResult: (target: ProjectEditorTarget, signal?: AbortSignal) => Promise<void>;
   onLocateCanvasItem: (itemId: string) => void;
   onViewResultOnCanvas: (asset: Asset, itemId?: string | null) => Promise<void>;
+  onFocusCanvasNode?: (nodeId: string) => CanvasNodeState | void;
+  onRevealCanvasNode?: (nodeId: string) => void;
+  onMaterializeCanvasAsset?: (assetId: string) => void;
+  onOpenProject?: (projectId: string, nodeId?: string) => void;
+  onResolveCanvasLink?: (link: ChatCanvasLink) => Promise<ChatCanvasLink>;
+  onFocusLiveCanvasNode?: (nodeId: string, isCurrent: () => boolean) => Promise<CanvasNodeState>;
 }) {
   const t = useT();
+  const navigationSequence = useRef(0);
   const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly);
   const { value } = chat;
   const browsing = chat.browsingWhileRunning;
@@ -644,7 +659,15 @@ export function AssistantPanel({
                   canvas={message.text.includes(canvasMarker) ? {
                     projectId: documentId, visibleNodes, locate: onLocateCanvasItem,
                   } : undefined}
+                  compacting={!browsing && chat.compactingNow}
                   t={t}
+                  onFocusCanvasNode={onFocusCanvasNode}
+                  onRevealCanvasNode={onRevealCanvasNode}
+                  onMaterializeCanvasAsset={onMaterializeCanvasAsset}
+                  onOpenProject={onOpenProject}
+                  onResolveCanvasLink={onResolveCanvasLink}
+                  onFocusLiveCanvasNode={onFocusLiveCanvasNode}
+                  navigationSequence={navigationSequence}
                   onSuggestion={showSuggestions && message === latestReply ? (text) => {
                     if (!latest.current.showSuggestions || latest.current.value !== value) return;
                     editor.current?.replaceText(text);
@@ -688,9 +711,11 @@ export function AssistantPanel({
               ) : (
                 (masked ? maskSecrets(message.text) : message.text) ||
                 (message.status === "streaming"
-                  ? !browsing && chat.thinkingNow
-                    ? t("assistant.activity.thinking")
-                    : t("assistant.activity.replying")
+                  ? !browsing && chat.compactingNow
+                    ? t("assistant.activity.compacting")
+                    : !browsing && chat.thinkingNow
+                      ? t("assistant.activity.thinking")
+                      : t("assistant.activity.replying")
                   : assistantFailureText(message, t) || t("assistant.reply.empty"))
               )}
             </div>

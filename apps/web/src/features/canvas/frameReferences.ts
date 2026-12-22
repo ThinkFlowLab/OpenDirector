@@ -7,6 +7,19 @@ import { tNow } from "../../i18n/messages.ts";
 import type { InputRules, ModelConfig } from "../../backend/rules.ts";
 import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
 
+export function frameSelection(
+  settings: GenerationSettings,
+  field: "firstFrameNodeId" | "lastFrameNodeId",
+  id: string | undefined,
+  protocol?: ModelConfig["protocol"],
+) {
+  const other = field === "firstFrameNodeId" ? "lastFrameNodeId" : "firstFrameNodeId";
+  return {
+    [field]: id,
+    ...(protocol === "runninghub" && id && id === settings[other] ? { [other]: undefined } : {}),
+  };
+}
+
 export function effectiveResolution(settings: { resolution?: string }, rules?: InputRules) {
   return settings.resolution === "auto" ? rules?.videoCapabilities?.defaultResolution : settings.resolution;
 }
@@ -27,6 +40,24 @@ export function normalizeFrameRatio(settings: GenerationSettings, rules?: InputR
   return ratios && settings.aspectRatio !== "auto" && !ratios.includes(settings.aspectRatio)
     ? { ...settings, aspectRatio: "auto" }
     : settings;
+}
+
+export function normalizeVideoFrameMode(
+  settings: GenerationSettings,
+  rules?: Pick<InputRules, "frameRoles">,
+): GenerationSettings {
+  if (
+    settings.mode === "video" &&
+    settings.videoMode === "first-last" &&
+    rules?.frameRoles?.length === 0
+  )
+    return {
+      ...settings,
+      videoMode: "reference",
+      firstFrameNodeId: undefined,
+      lastFrameNodeId: undefined,
+    };
+  return settings;
 }
 
 export const FRAME_IMAGE_LIMIT = RULE_FACTS.frameImageLimit;
@@ -87,6 +118,11 @@ export function fillConnectedFrames(
   incoming: readonly CanvasNode[],
   capabilities?: FrameCapabilities,
 ): GenerationSettings {
+  const normalized = normalizeVideoFrameMode(
+    settings,
+    capabilities?.rulesFor(settings),
+  );
+  if (normalized !== settings) return normalized;
   if (
     settings.mode !== "video" ||
     settings.videoMode !== "first-last" ||

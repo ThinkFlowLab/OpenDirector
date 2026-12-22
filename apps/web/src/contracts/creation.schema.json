@@ -63,6 +63,36 @@
         "title": "AdvanceGroupCommand",
         "type": "object"
       },
+      "ArkMedia": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "description": "Ark input role.",
+            "enum": [
+              "first_frame",
+              "last_frame",
+              "reference_image",
+              "reference_video",
+              "reference_audio"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "uri": {
+            "description": "Approved Ark library asset URI, not a local project asset ID.",
+            "maxLength": 256,
+            "pattern": "^asset://[A-Za-z0-9_-]+$",
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "uri"
+        ],
+        "title": "ArkMedia",
+        "type": "object"
+      },
       "ArtifactPublish": {
         "additionalProperties": false,
         "description": "Publish a file from a server-owned execution context without generating media.",
@@ -5085,6 +5115,212 @@
         "title": "CharacterWorkshopDocument",
         "type": "object"
       },
+      "ChatCanvasLink": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "description": "Original Markdown destination.",
+            "title": "Target",
+            "type": "string"
+          },
+          "turnId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Originating Agent turn for live re-resolution.",
+            "title": "Turnid"
+          },
+          "status": {
+            "description": "Typed link resolution outcome.",
+            "enum": [
+              "focused",
+              "hidden",
+              "materialize",
+              "ambiguous",
+              "missing",
+              "cross-project",
+              "external"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "nodeId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Resolved canvas item identity.",
+            "title": "Nodeid"
+          },
+          "assetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Resolved project asset identity.",
+            "title": "Assetid"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Destination project identity.",
+            "title": "Projectid"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Resolved business kind.",
+            "title": "Kind"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reveal",
+                  "materialize"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required presentation action.",
+            "title": "Action"
+          },
+          "candidates": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/ChatCanvasLinkCandidate"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Candidates requiring user choice.",
+            "title": "Candidates"
+          }
+        },
+        "required": [
+          "target",
+          "status"
+        ],
+        "title": "ChatCanvasLink",
+        "type": "object"
+      },
+      "ChatCanvasLinkCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "nodeId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Canvas item candidate identity.",
+            "title": "Nodeid"
+          },
+          "assetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project asset candidate identity.",
+            "title": "Assetid"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Candidate business kind.",
+            "title": "Kind"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Candidate display title.",
+            "title": "Title"
+          },
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether the candidate is hidden.",
+            "title": "Hidden"
+          }
+        },
+        "title": "ChatCanvasLinkCandidate",
+        "type": "object"
+      },
       "CommandBase": {
         "additionalProperties": false,
         "properties": {
@@ -5552,6 +5788,14 @@
               "bigmodel_video_frames",
               "bigmodel_video_prompt",
               "bigmodel_video_cancel",
+              "openrouter_model",
+              "openrouter_output",
+              "openrouter_parameters",
+              "openrouter_image",
+              "openrouter_frames",
+              "openrouter_media",
+              "openrouter_prompt",
+              "openrouter_video_cancel",
               "runninghub_model",
               "runninghub_prompt",
               "runninghub_aspect",
@@ -5655,6 +5899,13 @@
               "zhipu_speech_text",
               "zhipu_speech_voice",
               "zhipu_speech_reference",
+              "bailian_connection",
+              "bailian_model",
+              "bailian_image_prompt",
+              "bailian_image_reference",
+              "bailian_speech_text",
+              "bailian_speech_voice",
+              "bailian_speech_reference",
               "voice_library_unsupported",
               "voice_connection_changed",
               "voice_reference_required",
@@ -9922,8 +10173,8 @@
             "type": "string"
           },
           "size": {
-            "description": "Supported image dimensions or size preset.",
-            "pattern": "^(?:2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
+            "description": "Supported image dimensions, size preset, or auto when the provider chooses dimensions.",
+            "pattern": "^(?:auto|2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
             "title": "Size",
             "type": "string"
           }
@@ -12054,10 +12305,13 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
               "happywan_video",
+              "bailian_image",
+              "bailian_audio",
               "kling_video",
               "runninghub",
               "minimax_video_v2",
@@ -12264,10 +12518,13 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
               "happywan_video",
+              "bailian_image",
+              "bailian_audio",
               "kling_video",
               "runninghub",
               "minimax_video_v2",
@@ -12449,10 +12706,13 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
               "happywan_video",
+              "bailian_image",
+              "bailian_audio",
               "kling_video",
               "runninghub",
               "minimax_video_v2",
@@ -12616,10 +12876,13 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
               "happywan_video",
+              "bailian_image",
+              "bailian_audio",
               "kling_video",
               "runninghub",
               "minimax_video_v2",
@@ -17336,6 +17599,57 @@
           "inputFingerprint"
         ],
         "title": "ResultVersion",
+        "type": "object"
+      },
+      "SeedanceOptions": {
+        "additionalProperties": false,
+        "properties": {
+          "arkMedia": {
+            "default": [],
+            "description": "Existing Ark library references, appended after local references.",
+            "items": {
+              "$ref": "#/$defs/ArkMedia"
+            },
+            "maxItems": 50,
+            "title": "Arkmedia",
+            "type": "array"
+          },
+          "priority": {
+            "default": 0,
+            "description": "Remote queue priority within the endpoint.",
+            "maximum": 9,
+            "minimum": 0,
+            "title": "Priority",
+            "type": "integer"
+          },
+          "taskType": {
+            "default": "auto",
+            "description": "Reference intent. Edit and extend require a video and follow its ratio. Edit also follows its duration.",
+            "enum": [
+              "auto",
+              "reference",
+              "edit",
+              "extend"
+            ],
+            "title": "Tasktype",
+            "type": "string"
+          },
+          "webSearch": {
+            "default": false,
+            "description": "Allow Ark to search the web.",
+            "title": "Websearch",
+            "type": "boolean"
+          },
+          "expiresAfter": {
+            "default": 172800,
+            "description": "Remote task lifetime in seconds.",
+            "maximum": 259200,
+            "minimum": 3600,
+            "title": "Expiresafter",
+            "type": "integer"
+          }
+        },
+        "title": "SeedanceOptions",
         "type": "object"
       },
       "SegmentRunAnchor": {
@@ -22343,6 +22657,18 @@
       "VideoParameters": {
         "additionalProperties": false,
         "properties": {
+          "seedance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SeedanceOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Volcano Ark Seedance 2.6 only. Use reference mode for explicit reference, edit or extend."
+          },
           "h3Segment": {
             "anyOf": [
               {
@@ -22809,6 +23135,19 @@
             "description": "Allows an editable local recording ID when consent is omitted.",
             "title": "Autorecordingid",
             "type": "boolean"
+          },
+          "legacyConnectionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exact id released before the KDF change, for keyless connections only; older selections may carry it.",
+            "title": "Legacyconnectionid"
           },
           "requiresTranscript": {
             "description": "Registered voice must have a reference transcript.",
@@ -24845,6 +25184,36 @@
           "payload"
         ],
         "title": "AdvanceGroupCommand",
+        "type": "object"
+      },
+      "ArkMedia": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "description": "Ark input role.",
+            "enum": [
+              "first_frame",
+              "last_frame",
+              "reference_image",
+              "reference_video",
+              "reference_audio"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "uri": {
+            "description": "Approved Ark library asset URI, not a local project asset ID.",
+            "maxLength": 256,
+            "pattern": "^asset://[A-Za-z0-9_-]+$",
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "uri"
+        ],
+        "title": "ArkMedia",
         "type": "object"
       },
       "ArtifactPublish": {
@@ -30016,6 +30385,226 @@
         "title": "CharacterWorkshopDocument",
         "type": "object"
       },
+      "ChatCanvasLink": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "description": "Original Markdown destination.",
+            "title": "Target",
+            "type": "string"
+          },
+          "turnId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Originating Agent turn for live re-resolution.",
+            "title": "Turnid"
+          },
+          "status": {
+            "description": "Typed link resolution outcome.",
+            "enum": [
+              "focused",
+              "hidden",
+              "materialize",
+              "ambiguous",
+              "missing",
+              "cross-project",
+              "external"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "nodeId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Resolved canvas item identity.",
+            "title": "Nodeid"
+          },
+          "assetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Resolved project asset identity.",
+            "title": "Assetid"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Destination project identity.",
+            "title": "Projectid"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Resolved business kind.",
+            "title": "Kind"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reveal",
+                  "materialize"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Required presentation action.",
+            "title": "Action"
+          },
+          "candidates": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/ChatCanvasLinkCandidate"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Candidates requiring user choice.",
+            "title": "Candidates"
+          }
+        },
+        "required": [
+          "target",
+          "turnId",
+          "status",
+          "nodeId",
+          "assetId",
+          "projectId",
+          "kind",
+          "action",
+          "candidates"
+        ],
+        "title": "ChatCanvasLink",
+        "type": "object"
+      },
+      "ChatCanvasLinkCandidate": {
+        "additionalProperties": false,
+        "properties": {
+          "nodeId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Canvas item candidate identity.",
+            "title": "Nodeid"
+          },
+          "assetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project asset candidate identity.",
+            "title": "Assetid"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Candidate business kind.",
+            "title": "Kind"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Candidate display title.",
+            "title": "Title"
+          },
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether the candidate is hidden.",
+            "title": "Hidden"
+          }
+        },
+        "required": [
+          "nodeId",
+          "assetId",
+          "kind",
+          "title",
+          "hidden"
+        ],
+        "title": "ChatCanvasLinkCandidate",
+        "type": "object"
+      },
       "CommandBase": {
         "additionalProperties": false,
         "properties": {
@@ -30488,6 +31077,14 @@
               "bigmodel_video_frames",
               "bigmodel_video_prompt",
               "bigmodel_video_cancel",
+              "openrouter_model",
+              "openrouter_output",
+              "openrouter_parameters",
+              "openrouter_image",
+              "openrouter_frames",
+              "openrouter_media",
+              "openrouter_prompt",
+              "openrouter_video_cancel",
               "runninghub_model",
               "runninghub_prompt",
               "runninghub_aspect",
@@ -30591,6 +31188,13 @@
               "zhipu_speech_text",
               "zhipu_speech_voice",
               "zhipu_speech_reference",
+              "bailian_connection",
+              "bailian_model",
+              "bailian_image_prompt",
+              "bailian_image_reference",
+              "bailian_speech_text",
+              "bailian_speech_voice",
+              "bailian_speech_reference",
               "voice_library_unsupported",
               "voice_connection_changed",
               "voice_reference_required",
@@ -35012,8 +35616,8 @@
             "type": "string"
           },
           "size": {
-            "description": "Supported image dimensions or size preset.",
-            "pattern": "^(?:2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
+            "description": "Supported image dimensions, size preset, or auto when the provider chooses dimensions.",
+            "pattern": "^(?:auto|2K|[1-9]\\d{2,3}x[1-9]\\d{2,3})$",
             "title": "Size",
             "type": "string"
           }
@@ -37220,10 +37824,13 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
               "happywan_video",
+              "bailian_image",
+              "bailian_audio",
               "kling_video",
               "runninghub",
               "minimax_video_v2",
@@ -37421,10 +38028,13 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
               "happywan_video",
+              "bailian_image",
+              "bailian_audio",
               "kling_video",
               "runninghub",
               "minimax_video_v2",
@@ -37612,10 +38222,13 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
               "happywan_video",
+              "bailian_image",
+              "bailian_audio",
               "kling_video",
               "runninghub",
               "minimax_video_v2",
@@ -37783,10 +38396,13 @@
             "enum": [
               "openai",
               "volcengine",
+              "openrouter",
               "higgsfield_open",
               "opendev_magi",
               "bigmodel_video",
               "happywan_video",
+              "bailian_image",
+              "bailian_audio",
               "kling_video",
               "runninghub",
               "minimax_video_v2",
@@ -42640,6 +43256,64 @@
           "role"
         ],
         "title": "ResultVersion",
+        "type": "object"
+      },
+      "SeedanceOptions": {
+        "additionalProperties": false,
+        "properties": {
+          "arkMedia": {
+            "default": [],
+            "description": "Existing Ark library references, appended after local references.",
+            "items": {
+              "$ref": "#/$defs/ArkMedia"
+            },
+            "maxItems": 50,
+            "title": "Arkmedia",
+            "type": "array"
+          },
+          "priority": {
+            "default": 0,
+            "description": "Remote queue priority within the endpoint.",
+            "maximum": 9,
+            "minimum": 0,
+            "title": "Priority",
+            "type": "integer"
+          },
+          "taskType": {
+            "default": "auto",
+            "description": "Reference intent. Edit and extend require a video and follow its ratio. Edit also follows its duration.",
+            "enum": [
+              "auto",
+              "reference",
+              "edit",
+              "extend"
+            ],
+            "title": "Tasktype",
+            "type": "string"
+          },
+          "webSearch": {
+            "default": false,
+            "description": "Allow Ark to search the web.",
+            "title": "Websearch",
+            "type": "boolean"
+          },
+          "expiresAfter": {
+            "default": 172800,
+            "description": "Remote task lifetime in seconds.",
+            "maximum": 259200,
+            "minimum": 3600,
+            "title": "Expiresafter",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "arkMedia",
+          "priority",
+          "taskType",
+          "webSearch",
+          "expiresAfter"
+        ],
+        "title": "SeedanceOptions",
         "type": "object"
       },
       "SegmentRunAnchor": {
@@ -47815,6 +48489,18 @@
       "VideoParameters": {
         "additionalProperties": false,
         "properties": {
+          "seedance": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SeedanceOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Volcano Ark Seedance 2.6 only. Use reference mode for explicit reference, edit or extend."
+          },
           "h3Segment": {
             "anyOf": [
               {
@@ -48300,6 +48986,19 @@
             "description": "Allows an editable local recording ID when consent is omitted.",
             "title": "Autorecordingid",
             "type": "boolean"
+          },
+          "legacyConnectionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exact id released before the KDF change, for keyless connections only; older selections may carry it.",
+            "title": "Legacyconnectionid"
           },
           "requiresTranscript": {
             "description": "Registered voice must have a reference transcript.",

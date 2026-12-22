@@ -295,6 +295,9 @@ if args.assistant_fixture:
             finally:
                 await gateway.close()
             return
+        if prompt == '工作区拒绝测试':
+            from opendirector.agent.deepseek import access_failure
+            raise access_failure(run.work_directory(), 'dsh_workspace_denied')
         if '读取本轮附件' in run.messages[-1]['content']:
             gateway = ToolGateway(self.business, run)
             try:
@@ -310,6 +313,11 @@ if args.assistant_fixture:
                 yield {'type': 'delta', 'text': '\n'.join(documents)}
             finally:
                 await gateway.close()
+            return
+        if prompt.startswith('Canvas link: '):
+            target = prompt.partition('Canvas link: ')[2].strip()
+            yield {'type': 'delta', 'text': f'Here it is: [Linked item]({target})'}
+            await assistant_gate.wait()
             return
         if prompt == 'Result card: timeline':
             # A timeline-only delivery uses the same command and run ledger as an Agent turn.
