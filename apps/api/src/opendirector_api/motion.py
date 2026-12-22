@@ -711,7 +711,7 @@ def motion_routes(
 
     @router.delete("/render-jobs/{job_id}")
     async def cancel_motion_render_job(job_id: str):
-        await run_in_threadpool(motion_web_render_manager.cancel_job, job_id)
-        return {"ok": True}
+        status = await run_in_threadpool(motion_web_render_manager.cancel_job, job_id)
+        return {"ok": True, "status": status["status"]}
 
     return router
