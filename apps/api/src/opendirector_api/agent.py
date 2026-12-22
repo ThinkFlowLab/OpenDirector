@@ -43,6 +43,7 @@ from opendirector.agent.skills import skills
 from opendirector.agent.skill_resources import present as present_skills
 from opendirector.application.providers.model_availability import requests_for
 from opendirector.domain.creation.base import agent_call_command_id, agent_command_id
+from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH, REFERENCE_CONTENT_PARTS
 from opendirector.infrastructure.agent_work import prune_work
@@ -2345,7 +2346,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             'modelId': model_id,
         }
 
-    async def _completed_sse(project_id, cid, turn_id, language, client_id) -> StreamingResponse:
+    def _task_client_id(task, client_id):
+        return client_id if HARNESS_CAPABILITIES.get(task.get('runtime')) else None
+
+    async def _completed_sse(project_id, cid, turn_id, language, task, client_id) -> StreamingResponse:
+        client_id = _task_client_id(task, client_id)
         value = await asyncio.to_thread(conversations.update, project_id, conversation_id=cid, client_id=client_id)
         saved_conv = await asyncio.to_thread(_enrich_conversation, project_id, value, decisions, replay=True)
         events = RunEvents()
@@ -2369,9 +2374,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         conversation_id = UUID(task['conversationId'])
         if running(project_id, conversation_id):
             raise ProjectError('当前工程已有回复正在执行。', 409, code='project_assistant_busy')
-        current_conv = await asyncio.to_thread(
-            conversations.update, project_id, session, conversation_id=conversation_id, client_id=client_id,
-        )
+        client_id = _task_client_id(task, client_id)
+        draft = {'conversation_id': conversation_id, 'client_id': client_id} if client_id else {}
+        current_conv = await asyncio.to_thread(conversations.update, project_id, session, **draft)
         params = await asyncio.to_thread(_resolve_task_turn_parameters, current_conv, task)
         mode: InteractionMode = task.get('mode', 'ask')
         plan = await _prepare_runtime_and_assets(
@@ -2463,7 +2468,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         decisions.claim_continuation, project_id, session, continuation_id, conversation_id=cid,
                     )
                 if claimed['state'] == 'already_completed':
-                    return await _completed_sse(project_id, cid, continuation_id, accept_language, client_id)
+                    return await _completed_sse(project_id, cid, continuation_id, accept_language, claimed['task'], client_id)
                 if claimed['state'] == 'already_resuming':
                     if claimed['task'].get('pendingModelTurnId') == str(continuation_id):
                         raise ProjectError('项目存储正忙，请稍后重试。', 409, code='storage_busy')
@@ -2540,13 +2545,13 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     await asyncio.to_thread(decisions.public_state, project_id, cid)
                     reconciled_task = await asyncio.to_thread(decisions.get_task, project_id, task_id)
                     if reconciled_task and reconciled_task.get('stage') in {'completed', 'waiting_jobs', 'execution_failed'}:
-                        return await _completed_sse(project_id, cid, exec_cid, accept_language, client_id)
+                        return await _completed_sse(project_id, cid, exec_cid, accept_language, reconciled_task, client_id)
                     claimed = await asyncio.to_thread(
                         decisions.claim_plan_execution, project_id, session, task_id, value,
                         inspect_only=True, conversation_id=cid,
                     )
                 if claimed['state'] == 'already_completed':
-                    return await _completed_sse(project_id, cid, exec_cid, accept_language, client_id)
+                    return await _completed_sse(project_id, cid, exec_cid, accept_language, claimed['task'], client_id)
                 if claimed['state'] == 'already_executing':
                     if claimed['task'].get('pendingModelTurnId') == str(exec_cid):
                         raise ProjectError('项目存储正忙，请稍后重试。', 409, code='storage_busy')

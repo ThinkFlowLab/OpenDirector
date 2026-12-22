@@ -1937,7 +1937,8 @@ def test_confirm_plan_merges_updated_draft_models_and_falls_back_when_original_a
 
 
 @pytest.mark.parametrize('segment', ['continuation', 'execution'])
-def test_task_segment_uses_requesting_clients_image_selection(configured_agent, monkeypatch, segment):
+@pytest.mark.parametrize('runtime', ['codex', 'default'])
+def test_harness_task_segment_uses_requesting_clients_image_selection(configured_agent, monkeypatch, segment, runtime):
     seen = []
 
     async def stream(runtimes, run):
@@ -1968,10 +1969,11 @@ def test_task_segment_uses_requesting_clients_image_selection(configured_agent, 
         _, root = open_project(client, 'Partitioned image selection')
         named = {'X-OpenDirector-Client-Partition': 'named-browser'}
         client.headers.update(named)
-        planned = ask_turn(client, root, 'Inspect the source', automaticImageSelection=True)
+        planned = ask_turn(client, root, 'Inspect the source', runtime=runtime, automaticImageSelection=True)
         selected = str(uuid4())
         draft = {
             'conversationId': planned['conversationId'],
+            'runtime': runtime,
             'modelSelections': {'image': selected},
             'automaticImageSelection': False,
         }
@@ -1988,9 +1990,13 @@ def test_task_segment_uses_requesting_clients_image_selection(configured_agent, 
         assert response.status_code == 200, response.text
         completed = frames(response)[-1]
         assert completed['error'] is None
-        assert seen == [(selected, False)]
-        assert completed['conversation']['modelSelections']['image'] == selected
-        assert completed['conversation']['automaticImageSelection'] is False
+        if runtime == 'codex':
+            assert seen == [(selected, False)]
+            assert completed['conversation']['modelSelections']['image'] == selected
+            assert completed['conversation']['automaticImageSelection'] is False
+        else:
+            assert seen == [(None, True)]
+            assert completed['conversation']['modelSelections'].get('image') is None
 
 
 @pytest.mark.parametrize('runtime', ['default', 'opencode', 'claude', 'codex', 'deepseek', 'pi'])

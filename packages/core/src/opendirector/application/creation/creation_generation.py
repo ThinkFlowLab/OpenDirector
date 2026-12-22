@@ -32,7 +32,7 @@ from opendirector.domain.creation.generation import (
     is_kling_draft, reference_music_seconds, validate_generation, validate_image_source)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
 from opendirector.domain.creation.harness_sources import (
-    HARNESS_CAPABILITIES, HARNESS_PROTOCOL, capability_fingerprint, harness_config_id, harness_runtime,
+    HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, HARNESS_PROTOCOL, capability_fingerprint, harness_config_id, harness_runtime,
     pipeline_harness_source_changed,
 )
 from opendirector.domain.creation.project import ProjectSnapshot
@@ -224,8 +224,6 @@ class CreationGeneration(GenerationRuntime):
 
     async def _produce(self, config, task, submitted, result_ready, cache):
         if task['protocol'] != HARNESS_PROTOCOL:
-            if not task.get('externalTaskId'):
-                await retry_storage_lock(self._check_job_before_dispatch, task)
             return await super()._produce(config, task, submitted, result_ready, cache)
         assets = [{'id': ident} for ident in task['referenceIds']]
         prompt = await asyncio.to_thread(reference_content, self.store, task['projectId'],
@@ -1103,7 +1101,8 @@ class CreationGeneration(GenerationRuntime):
             except (ValueError, ProjectError) as error:
                 voice_failure = error
         def accept(before):
-            if pipeline_source is not None and self._pipeline_cancelled(command.projectId, command.payload.batchId):
+            if (pipeline_source and pipeline_source['modelConfigId'] in HARNESS_CONFIG_KINDS
+                    and self._pipeline_cancelled(command.projectId, command.payload.batchId)):
                 raise ContractError('role_restricted', '流水线已取消。', command.payload.specId)
             data = before.model_dump(mode='json')
             spec_data = CreationCanvas._get(data, 'generation_spec', command.payload.specId)
@@ -1459,8 +1458,9 @@ class CreationGeneration(GenerationRuntime):
         def apply(current, asset):
             current_job = next(j for j in current.jobs if j.id == job.id)
             current_spec = next(s for s in current.generationSpecs if s.id == spec.id)
-            eligible = not current_job.cancelRequested and not self._pipeline_cancelled(
-                current_job.projectId, current_job.batchId)
+            eligible = not current_job.cancelRequested and (
+                current_job.inputSnapshot.model.protocol != HARNESS_PROTOCOL
+                or not self._pipeline_cancelled(current_job.projectId, current_job.batchId))
             same_selection = current_spec.currentResultId == current_job.adoptionResultId
             try:
                 projected_spec, references = current_generation_inputs(current, current_spec, current_job.inputSnapshot.model.inputRules)

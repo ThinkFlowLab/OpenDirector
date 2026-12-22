@@ -30,6 +30,10 @@ def _version(kind: str, obj) -> dict:
     return {'objectType': kind, 'id': str(obj.id), 'revision': obj.revision}
 
 
+def _harness_step(step: dict) -> bool:
+    return step.get('source', {}).get('modelConfigId') in HARNESS_CONFIG_KINDS
+
+
 def _step_record(step) -> dict:
     if step.cached:
         return {
@@ -367,8 +371,9 @@ class PipelineExecutor:
                             step['status'] = 'pending'
                             step['issue'] = None
                             job_id = step.get('jobId')
-                            job = self.generation.get_job(project_id, job_id) if job_id else None
-                            if job_id and job is None:
+                            harness = _harness_step(step)
+                            job = self.generation.get_job(project_id, job_id) if job_id and harness else None
+                            if job_id and harness and job is None:
                                 raise ProjectError('找不到流水线步骤对应的生成任务。', 409, code='pipeline_job_missing')
                             if job and (job.status in {'queued', 'running', 'succeeded'} or
                                         (job.resumeAllowed and not job.cancelRequested
@@ -430,8 +435,21 @@ class PipelineExecutor:
         if path.is_file():
             record = await asyncio.to_thread(self._read, path)
             for step in record['steps']:
-                if step['status'] == 'running' and step.get('jobId'):
+                if step['status'] != 'running' or not step.get('jobId'):
+                    continue
+                if _harness_step(step):
                     await self._cancel_step_job(project_id, payload.executionId, step['jobId'])
+                    continue
+                cancel_cmd = parse_command({
+                    'type': 'job.cancel',
+                    'projectId': str(project_id),
+                    'commandId': str(uuid5(UUID(str(operation_id)), f"cancel:{step['jobId']}")),
+                    'payload': {'jobId': step['jobId']},
+                })
+                try:
+                    await self.generation.execute(cancel_cmd, source='background')
+                except ProjectError:
+                    pass
         return result
 
     async def _cancel_step_job(self, project_id, execution_id, job_id):
@@ -655,10 +673,11 @@ class PipelineExecutor:
                 record['updatedAt'] = time_ns()
                 await self._persist(record)
 
-            await asyncio.to_thread(self._reload_flags, record)
-            if record.get('cancelRequested'):
-                await self._cancel_step_job(project_id, execution_id, step['jobId'])
-                raise ProjectError('任务已取消。', 409, code='pipeline_job_cancelled')
+            if _harness_step(step):
+                await asyncio.to_thread(self._reload_flags, record)
+                if record.get('cancelRequested'):
+                    await self._cancel_step_job(project_id, execution_id, step['jobId'])
+                    raise ProjectError('任务已取消。', 409, code='pipeline_job_cancelled')
             job = await self._wait_job(project_id, step['jobId'], recover_only=step.get('recoverOnly', False))
             step['assetId'] = str(job.asset.assetId) if job.asset else None
             if (job.inputSnapshot.model.protocol == HARNESS_PROTOCOL and not job.adopted
@@ -746,7 +765,8 @@ class PipelineExecutor:
                     try:
                         await task
                     except ProjectError as error:
-                        await asyncio.to_thread(self._reload_flags, record)
+                        if _harness_step(step):
+                            await asyncio.to_thread(self._reload_flags, record)
                         if error.code == 'pipeline_job_cancelled' or record.get('cancelRequested'):
                             step['status'] = 'cancelled'
                         else:
@@ -776,8 +796,9 @@ class PipelineExecutor:
                         await self._persist(record)
         finally:
             try:
-                for task in in_flight.values():
+                harness_tasks = [task for item_id, task in in_flight.items() if _harness_step(steps_by_id[item_id])]
+                for task in harness_tasks:
                     task.cancel()
-                await asyncio.gather(*in_flight.values(), return_exceptions=True)
+                await asyncio.gather(*harness_tasks, return_exceptions=True)
             finally:
                 lock.release()
