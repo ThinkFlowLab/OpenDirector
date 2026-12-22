@@ -162,7 +162,6 @@ def read(directory, turn_id):
 
 
 def read_audit(directory, turn_id):
-    """Return only the bounded memory and attachment audit sections for a turn."""
     stored = read(directory, turn_id)
     if stored is None:
         return {}
