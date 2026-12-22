@@ -1470,7 +1470,8 @@ class AgentTools:
             err._invalid_tool_input = True
             raise
 
-        initial_image_models = initial_image_models or {}
+        if initial_image_models is None:
+            initial_image_models = {}
 
         def image_models_for(spec_id: UUID) -> tuple[str, ...]:
             initial = initial_image_models.get(str(spec_id))
@@ -1492,11 +1493,12 @@ class AgentTools:
             project_id, turn_id, session, call_id, command,
             config=config, native_runtime=native_runtime, execution_directory=execution_directory,
             image_models_for=image_edit_models_for if command.type in RESTORE_COMMANDS else image_models_for,
+            confirmed_image_models=initial_image_models if command.type in {'generationSpec.restore', 'canvas.applyVersion'} else None,
         )
 
     async def _journal_project_write(self, project_id, turn_id, session, call_id, command, *,
                                      config=None, native_runtime=None, execution_directory=None, preserve_dispatch_error=False,
-                                     image_models_for=None):
+                                     image_models_for=None, confirmed_image_models=None):
         command_dict = command.model_dump(mode='json')
         input_fp = command_fingerprint(command)
         replayed = await asyncio.to_thread(
@@ -1514,11 +1516,12 @@ class AgentTools:
             return await self._execute_project_write(
                 project_id, turn_id, session, call_id, command, command_dict, input_fp, config, native_runtime,
                 execution_directory, preserve_dispatch_error=preserve_dispatch_error, image_models_for=image_models_for,
+                confirmed_image_models=confirmed_image_models,
             )
 
     async def _execute_project_write(
         self, project_id, turn_id, session, call_id, command, command_dict, input_fp, config, native_runtime,
-        execution_directory, *, preserve_dispatch_error=False, image_models_for=None,
+        execution_directory, *, preserve_dispatch_error=False, image_models_for=None, confirmed_image_models=None,
     ):
         try:
             if command.type == 'generation.submit':
@@ -1533,7 +1536,8 @@ class AgentTools:
                     **({'image_models_for': image_models_for} if command.type in {'pipeline.start', 'pipeline.retry'} else {}))
             elif command.type in RESTORE_COMMANDS:
                 receipt = await asyncio.to_thread(CreationHistory(self.projects).execute, command, session=session,
-                                                  source='agent', image_models_for=image_models_for)
+                                                  source='agent', image_models_for=image_models_for,
+                                                  confirmed_image_models=confirmed_image_models)
             elif command.type in {'asset.writeText', 'artifact.publish'}:
                 if config is not None:
                     provenance = AssetProvenance(source='agent_written', agentRunId=turn_id,

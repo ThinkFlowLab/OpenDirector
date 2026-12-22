@@ -184,12 +184,13 @@ class CreationHistory:
             results=[dict(result=r.model_copy(deep=True), job=next(j for j in snapshot.jobs if j.id == r.jobId).model_copy(deep=True), configurationCommandId=accepted.get(r.jobId))
                      for r in reversed(snapshot.results) if r.specId == spec.id])
 
-    def execute(self, command, *, session=None, source='ui', image_models_for=None):
+    def execute(self, command, *, session=None, source='ui', image_models_for=None, confirmed_image_models=None):
         if command.type == 'asset.delete':
             return self._delete(command, session=session, source=source)
         restores_settings = command.type in {'generationSpec.restore', 'canvas.applyVersion'}
         restore_model = command.payload.restoreModel if restores_settings else None
         preserve_model = restores_settings and (restore_model is False or (source == 'agent' and restore_model is None))
+        restored_image_models = {}
         agent_replay = source == 'agent' and command.type in {'history.undo', 'history.redo'}
         def apply(before, records):
             if command.type == 'canvas.applyVersion':
@@ -280,15 +281,26 @@ class CreationHistory:
                                         '完整恢复该版本会更换模型。请确认使用历史模型，或仅采用结果。', spec.id)
                 if agent_replay and spec.kind == 'text' and spec.id in previous:
                     validate_agent_text_source_change(original_model, spec.modelConfigId, spec.id)
-                if image_models_for and spec.kind == 'image' and restore_model is not True:
-                    validate_image_source(spec, image_models_for(spec.id))
+                if spec.kind == 'image':
+                    if restore_model is True and confirmed_image_models is not None:
+                        restored_image_models[str(spec.id)] = spec.modelConfigId
+                    elif image_models_for and restore_model is not True:
+                        validate_image_source(spec, image_models_for(spec.id))
             return restored
 
         uses_video_history = command.type == 'canvas.exportVersion' or (
             command.type == 'canvas.applyVersion' and command.payload.asset.kind == 'video')
         history = 'facts' if uses_video_history else True
-        return self.projects.commit(command, checked_apply if image_models_for or preserve_model or agent_replay else apply,
-                                    session=session, source=source, with_history=history)
+        check_changes = image_models_for or preserve_model or agent_replay or confirmed_image_models is not None
+        receipt = self.projects.commit(command, checked_apply if check_changes else apply,
+                                       session=session, source=source, with_history=history)
+        if receipt.status == 'applied' and confirmed_image_models is not None:
+            for spec_id, model_id in restored_image_models.items():
+                if model_id is None:
+                    confirmed_image_models.pop(spec_id, None)
+                else:
+                    confirmed_image_models[spec_id] = str(model_id)
+        return receipt
 
     @staticmethod
     def _validate_editor_locks(before, data):
