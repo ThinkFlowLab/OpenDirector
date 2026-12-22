@@ -20,7 +20,7 @@ def tool_quote(task, records):
     prompt = prompt.strip() if isinstance(prompt, str) else ''
     parts = concept_parts(prompt)
     boxes = task.get('boxes') or []
-    counts = {capability: 1 for capability in models}
+    counts = {capability: 1 for capability in models if capability != 'text.chat'}
     if 'image.segment' in counts:
         if tool == 'layer-decompose':
             mode = parameters.get('mode', 'smart')
@@ -29,12 +29,15 @@ def tool_quote(task, records):
         counts['image.segment'] = len(boxes) or len(parts) or len(SMART_LAYERS)
         if boxes:
             parts = []
-    if 'text.chat' in counts:
-        counts['text.chat'] = 0
+    lines = []
+    if 'text.chat' in models:
+        translations = 0
         if 'image.segment' in counts or tool in {'video-matting', 'video-structure-reference'}:
-            counts['text.chat'] = sum(local_concept(part) is None for part in parts)
+            translations = sum(local_concept(part) is None for part in parts)
         elif tool in {'video-edit', 'video-partial-reshoot', 'video-subtitle-erasure', 'dynamic-poster'}:
-            counts['text.chat'] = int(bool(prompt) and not prompt.isascii())
+            translations = int(bool(prompt) and not prompt.isascii())
+        if translations:
+            lines.extend([price_line(models['text.chat'], 'text.chat', {})] * translations)
     if tool == 'image-presets' and 'image.edit' in counts:
         preset = PRESETS.get(parameters.get('preset', 'three-view'))
         if preset is not None:
@@ -47,7 +50,6 @@ def tool_quote(task, records):
     if pieces and 'video.edit' in counts:
         counts['video.edit'] = len(pieces)
     source = records[task['sourceAssetIds'][0]]
-    lines = []
     for capability, count in counts.items():
         for index in range(count):
             units = {}

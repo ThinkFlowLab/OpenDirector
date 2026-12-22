@@ -250,13 +250,16 @@ async def test_selection_review_reuses_masks_and_accounts_physical_calls(project
         rate = '.03' if model['kind'] == 'agent' else '.40'
         configs.set_price(model['id'], dict(unit='request', rate=rate, currency='USD'))
     asset = upload(store, str(pid), session, 'source.png', png())
-    requests, translations = [], []
+    requests, translations, operations = [], [], []
     segment = segmentation_server(requests, {'person': [(.9, (0, 0, 12, 16))]})
 
     def provider(request):
         if request.url.path == '/v1/chat/completions':
+            operations.append('text.chat')
             translations.append(json.loads(request.content)['messages'][-1]['content'])
             return httpx.Response(200, json={'choices': [{'message': {'content': 'guitar'}}]})
+        if request.method == 'POST':
+            operations.append('image.segment')
         return segment(request)
 
     service = ToolTasks(store.local, configs, CreationToolAssets(store), projects=store,
@@ -276,8 +279,10 @@ async def test_selection_review_reuses_masks_and_accounts_physical_calls(project
         assert result['instances'] and requests == ['person', 'guitar'] and not service.list(str(pid))
         assert len(translations) == 1 and '吉他' in translations[0]
         calls = store.snapshot(pid).spendCalls
-        assert [(call.line.operation, call.calculated) for call in calls] == [
-            ('image.segment', Decimal('.40')), ('image.segment', Decimal('.40')), ('text.chat', Decimal('.03'))]
+        assert operations == ['text.chat', 'image.segment', 'image.segment']
+        assert [line.operation for line in waiting.quote.lines] == operations
+        assert [call.line.operation for call in calls] == operations
+        assert [call.calculated for call in calls] == [Decimal('.03'), Decimal('.40'), Decimal('.40')]
         assert review_status(store.snapshot(pid))['settled'] == Decimal('.83')
     finally:
         await service.close()

@@ -65,6 +65,8 @@ async def test_structure_reference_reserves_only_the_translation_it_sends(projec
         assert not posts and not service.list(pid) and not store.snapshot(pid).spendCalls
         pending = store.snapshot(pid).spendRequests[-1]
         assert pending.quote.total('USD') == Decimal('0.40')
+        steps = ['text.chat', 'video.matting', 'video.motion_capture']
+        assert [line.operation for line in pending.quote.lines] == steps
         await runner.execute(review(UUID(pid), pending), session=session)
         await asyncio.gather(*list(service.jobs.values()))
         task = service.get(pid, task_id)
@@ -74,7 +76,8 @@ async def test_structure_reference_reserves_only_the_translation_it_sends(projec
         frames, stream = output_frames(store, pid, task, tmp_path)
         assert len(frames) == 24 and stream['codec_name'] == 'h264'
         saved = CreationProjects(LocalProjects(tmp_path)).snapshot(UUID(pid))
-        assert len(saved.spendCalls) == 3 and all(c.state == 'completed' for c in saved.spendCalls)
+        assert [c.line.operation for c in saved.spendCalls] == steps
+        assert all(c.state == 'completed' for c in saved.spendCalls)
         assert [c.calculated for c in saved.spendCalls if c.line.operation == 'text.chat'] == [Decimal('0.40')]
         assert review_status(saved, turn)['turn']['settled'] == Decimal('0.40')
     finally:
