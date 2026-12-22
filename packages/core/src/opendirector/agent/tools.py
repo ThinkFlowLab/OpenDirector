@@ -1480,14 +1480,10 @@ class AgentTools:
             restored_image_models = {}
 
         def image_models_for(spec_id: UUID) -> tuple[str, ...]:
-            if str(spec_id) in restored_image_models:
-                model = restored_image_models[str(spec_id)] or preferred_image_model
-                return (model,) if model else ()
-            initial = initial_image_models.get(str(spec_id))
-            return tuple(model for model in (initial, preferred_image_model) if model)
-
-        def image_edit_models_for(spec_id: UUID) -> tuple[str, ...]:
-            return image_models_for(spec_id)[:1]
+            key = str(spec_id)
+            saved_model = restored_image_models.get(key, initial_image_models.get(key))
+            model = saved_model or preferred_image_model
+            return (model,) if model else ()
 
         operations = command.payload.operations if command.type == 'creation.batch' else (command,)
         for operation in operations:
@@ -1496,11 +1492,11 @@ class AgentTools:
             if isinstance(operation.payload, (SpecWrite, CanvasCreateGeneration)):
                 spec = operation.payload.spec
                 if spec.modelConfigId or str(spec.id) in initial_image_models:
-                    validate_image_source(spec, image_edit_models_for(spec.id))
+                    validate_image_source(spec, image_models_for(spec.id))
         return await self._journal_project_write(
             project_id, turn_id, session, call_id, command,
             config=config, native_runtime=native_runtime, execution_directory=execution_directory,
-            image_models_for=image_edit_models_for if command.type in RESTORE_COMMANDS else image_models_for,
+            image_models_for=image_models_for,
             confirmed_image_models=restored_image_models if command.type in {'generationSpec.restore', 'canvas.applyVersion'} else None,
         )
 

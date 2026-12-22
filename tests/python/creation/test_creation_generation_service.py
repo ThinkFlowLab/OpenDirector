@@ -2115,7 +2115,7 @@ print(json.dumps(dict(type='result', subtype='success', result=result, is_error=
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('automatic', [True, False])
-async def test_automatic_image_choice_yields_to_a_codex_request(project, monkeypatch, tmp_path, automatic):
+async def test_existing_codex_image_source_takes_precedence(project, monkeypatch, tmp_path, automatic):
     from opendirector.agent import harness_generation
     from opendirector.agent.context import RunContext
     from opendirector.agent.gateway import ToolGateway
@@ -2147,10 +2147,6 @@ async def test_automatic_image_choice_yields_to_a_codex_request(project, monkeyp
     try:
         arguments = submit.model_dump(mode='json', exclude={'commandId', 'projectId'})
         response = await gateway.call('image', 'execute_command', arguments)
-        if not automatic:
-            assert response.value['code'] == 'harness_image_selection_changed'
-            assert not calls and not store.snapshot(pid).jobs
-            return
         assert response.value['status'] == 'accepted', response.value
         await asyncio.gather(*(job.future for job in runner.jobs.values()))
         job, = store.snapshot(pid).jobs
@@ -2277,29 +2273,7 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
             assert update.value.get('code') == 'harness_image_selection_changed', update.value
         assert snapshot.generationSpecs[-1] == spec and snapshot.canvasItems[-1] == target
         assert not snapshot.jobs and not calls
-        if selection == 'explicit' and not restores_model:
-            unconfirmed = await gateway.call('unconfirmed', 'execute_command', dict(type='generation.submit',
-                expectedVersions=[version('canvas_item', target), version('generation_spec', spec)],
-                payload=dict(specId=str(spec.id), originItemId=str(target.id), expectedSpecRevision=spec.revision)))
-            assert unconfirmed.value.get('code') == 'harness_image_selection_changed', unconfirmed.value
-            assert not store.snapshot(pid).jobs and not calls
-            confirmed = send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
-                             spec=spec.model_copy(update={'modelConfigId': UUID(chosen['id'])}))
-            assert confirmed.status == 'applied'
-            snapshot = store.snapshot(pid)
-        if restores_model and (
-                (selection == 'original' and historical != initial) or
-                (selection == 'explicit' and historical != chosen)):
-            next_turn = start_turn()
-            try:
-                unconfirmed = await next_turn.call('unconfirmed', 'execute_command', dict(type='generation.submit',
-                    expectedVersions=[version('canvas_item', target), version('generation_spec', spec)],
-                    payload=dict(specId=str(spec.id), originItemId=str(target.id), expectedSpecRevision=spec.revision)))
-            finally:
-                await next_turn.close()
-            assert unconfirmed.value.get('code') == 'harness_image_selection_changed', unconfirmed.value
-            assert not store.snapshot(pid).jobs and not calls
-        if not restores_model:
+        if edit != 'restore-prompt-edit':
             await gateway.close()
             gateway = start_turn()
         target, spec = snapshot.canvasItems[-1], snapshot.generationSpecs[-1]
@@ -2308,9 +2282,11 @@ async def test_existing_image_node_source_across_turns(project, tmp_path, monkey
             payload=dict(specId=str(spec.id), originItemId=str(target.id), expectedSpecRevision=spec.revision)))
         assert response.value.get('status') == 'accepted', response.value
         await asyncio.gather(*(job.future for job in runner.jobs.values()))
-        job, = store.snapshot(pid).jobs
-        expected = historical if restores_model else chosen if selection == 'explicit' else initial
+        published = store.snapshot(pid)
+        job, = published.jobs
+        expected = historical if restores_model else initial
         assert job.status == 'succeeded' and job.adopted and calls == [expected['id']]
+        assert str(published.generationSpecs[-1].modelConfigId) == expected['id']
         assert str(job.inputSnapshot.model.modelConfigId) == expected['id']
     finally:
         await gateway.close()
@@ -2351,7 +2327,7 @@ async def test_assistant_checks_new_image_source_before_saving(project, tmp_path
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('existing', [False, True])
-async def test_assistant_cannot_replace_a_selected_codex_image_source(project, tmp_path, existing):
+async def test_assistant_applies_codex_preference_only_without_a_saved_source(project, tmp_path, existing):
     from opendirector.agent.context import RunContext
     from opendirector.agent.gateway import ToolGateway
     from opendirector.agent.tools import AgentTools
@@ -2376,29 +2352,23 @@ async def test_assistant_cannot_replace_a_selected_codex_image_source(project, t
             return 'png', output.getvalue()
 
     runner = CreationGeneration(store, configs, ImageProvider())
-    tools = AgentTools(store, runner, configs)
     harness_id = harness_config_id('codex', 'image')
+    run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
+        directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': harness_id},
+        initial_image_models={str(spec.id): api['id']} if existing else {})
+    gateway = ToolGateway(AgentTools(store, runner, configs), run)
     try:
-        for selected in (harness_id, api['id']):
-            run = RunContext(runtime='codex', project_id=pid, turn_id=uuid4(), session=session,
-                directory=tmp_path, config=None, messages=[], selected_skills=[], model_selections={'image': selected})
-            if existing:
-                run.initial_image_models = {str(spec.id): api['id']}
-            gateway = ToolGateway(tools, run)
-            try:
-                response = await gateway.call('image', 'execute_command', arguments)
-            finally:
-                await gateway.close()
-            if selected == harness_id:
-                assert response.value['code'] == 'harness_image_selection_changed'
-                assert calls == [] and not store.snapshot(pid).jobs
-            else:
-                assert not response.error, response.value
-                assert response.value['status'] == 'accepted'
+        response = await gateway.call('image', 'execute_command', arguments)
+        if not existing:
+            assert response.value['code'] == 'harness_image_selection_changed'
+            assert calls == [] and not store.snapshot(pid).jobs
+            return
+        assert response.value['status'] == 'accepted', response.value
         await asyncio.gather(*(job.future for job in runner.jobs.values()))
         assert calls == [api['id']]
         assert store.snapshot(pid).jobs[0].status == 'succeeded'
     finally:
+        await gateway.close()
         await runner.close()
 
 
