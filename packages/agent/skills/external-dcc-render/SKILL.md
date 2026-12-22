@@ -9,15 +9,12 @@ Use this workflow when the user wants an agent-generated scene rendered by a
 user-installed Blender and brought into OpenDirector as editable project media.
 Reply in the user's language. Do not bundle, install, or upgrade Blender.
 
-Project chat agents discover skills under the project's `.opendirector/skills/`
-directory and the workspace's `.opendirector/skills/` directory, in addition
-to built-in skills. A repository checkout stores this file at
-`.agents/skills/external-dcc-render/SKILL.md`; to make this workflow selectable
-in an OpenDirector project chat, place a copy at
-`.opendirector/skills/external-dcc-render/SKILL.md` inside the project or
-workspace directory. The skills list reads `name` and `description` from
-`SKILL.md`, and the chat composer's skills menu then offers
-`external-dcc-render`.
+This skill ships as a built-in OpenDirector skill, so the chat composer's
+skills menu offers `external-dcc-render` in every project without a copy
+step. Project chat agents discover built-in skills in addition to the
+project's `.opendirector/skills/` directory and the workspace's
+`.opendirector/skills/` directory. The skills list reads `name` and
+`description` from `SKILL.md`.
 
 This workflow has two layers:
 
