@@ -1,5 +1,5 @@
 {
-  "headCommit": "a07596f200c4de08d67e63c779d87cdad2b9b1cc",
+  "headCommit": "fba7fb623ac3b2727482704aa8f27917c2e22a68",
   "config": {
     "projectId": "22222222-2222-4222-8222-222222222222",
     "projectName": "M12 Net Benefit Calibration",
@@ -161,24 +161,24 @@
         },
         "turnLatencyMs": {
           "samples": [
-            233.381,
-            228.626,
-            246.5,
-            237.772,
-            237.322,
-            226.67,
-            235.85,
-            313.839,
-            236.098,
-            231.393,
-            242.694,
-            240.752
+            88.701,
+            98.68,
+            83.341,
+            81.478,
+            85.696,
+            75.626,
+            83.877,
+            78.213,
+            246.604,
+            99.607,
+            83.957,
+            83.993
           ],
           "count": 12,
-          "median": 236.71,
-          "mean": 242.575,
-          "min": 226.67,
-          "max": 313.839
+          "median": 83.975,
+          "mean": 99.148,
+          "min": 75.626,
+          "max": 246.604
         },
         "toolCalls": 24,
         "observationCalls": 6,
@@ -276,24 +276,24 @@
         },
         "turnLatencyMs": {
           "samples": [
-            266.726,
-            234.806,
-            306.707,
-            242.941,
-            259.076,
-            279.684,
-            290.179,
-            280.189,
-            255.286,
-            239.542,
-            280.33,
-            279.162
+            95.567,
+            102.556,
+            122.995,
+            120.905,
+            242.828,
+            255.073,
+            287.613,
+            271.46,
+            106.235,
+            115.688,
+            117.166,
+            128.813
           ],
           "count": 12,
-          "median": 272.944,
-          "mean": 267.886,
-          "min": 234.806,
-          "max": 306.707
+          "median": 121.95,
+          "mean": 163.908,
+          "min": 95.567,
+          "max": 287.613
         },
         "toolCalls": 0,
         "observationCalls": 0,
@@ -318,7 +318,7 @@
       "inputMessagesBytes": 1476,
       "outputBytes": -171,
       "memoryEnvelopeBytes": 1692,
-      "medianTurnLatencyMs": 36.234,
+      "medianTurnLatencyMs": 37.975,
       "repeatedToolCalls": -9,
       "repeatedObservationCalls": -3,
       "failedTurns": -6,
@@ -349,7 +349,7 @@
             "memoryAuditPresent": false,
             "memoryEnvelopeBytes": 0,
             "memoryEnvelopeInjected": false,
-            "turnLatencyMs": 233.381,
+            "turnLatencyMs": 88.701,
             "tools": [
               {
                 "id": "read-12a36d7d-a522-5cdd-879f-bc0331ef4f39-1",
@@ -396,7 +396,7 @@
             "memoryAuditPresent": false,
             "memoryEnvelopeBytes": 0,
             "memoryEnvelopeInjected": false,
-            "turnLatencyMs": 228.626,
+            "turnLatencyMs": 98.68,
             "tools": [
               {
                 "id": "read-2fb79167-567e-5ab5-9943-34ab4d746e22-1",
@@ -451,7 +451,7 @@
             "memoryAuditPresent": false,
             "memoryEnvelopeBytes": 0,
             "memoryEnvelopeInjected": false,
-            "turnLatencyMs": 246.5,
+            "turnLatencyMs": 83.341,
             "tools": [
               {
                 "id": "verify-da63730d-1b84-5ec5-9405-e27993426289",
@@ -479,7 +479,7 @@
             "memoryAuditPresent": false,
             "memoryEnvelopeBytes": 0,
             "memoryEnvelopeInjected": false,
-            "turnLatencyMs": 237.772,
+            "turnLatencyMs": 81.478,
             "tools": [],
             "failed": false
           }
@@ -495,10 +495,10 @@
         "memoryEnvelopeInjectedTurns": 0,
         "memoryAuditTurns": 0,
         "turnLatencyMs": [
-          233.381,
-          228.626,
-          246.5,
-          237.772
+          88.701,
+          98.68,
+          83.341,
+          81.478
         ],
         "toolCalls": 8,
         "observationCalls": 2,
@@ -539,7 +539,7 @@
             "memoryAuditPresent": true,
             "memoryEnvelopeBytes": 141,
             "memoryEnvelopeInjected": true,
-            "turnLatencyMs": 266.726,
+            "turnLatencyMs": 95.567,
             "tools": [],
             "failed": false
           },
@@ -558,7 +558,7 @@
             "memoryAuditPresent": true,
             "memoryEnvelopeBytes": 141,
             "memoryEnvelopeInjected": true,
-            "turnLatencyMs": 234.806,
+            "turnLatencyMs": 102.556,
             "tools": [],
             "failed": false
           },
@@ -577,7 +577,7 @@
             "memoryAuditPresent": true,
             "memoryEnvelopeBytes": 141,
             "memoryEnvelopeInjected": true,
-            "turnLatencyMs": 306.707,
+            "turnLatencyMs": 122.995,
             "tools": [],
             "failed": false
           },
@@ -596,7 +596,7 @@
             "memoryAuditPresent": true,
             "memoryEnvelopeBytes": 141,
             "memoryEnvelopeInjected": true,
-            "turnLatencyMs": 242.941,
+            "turnLatencyMs": 120.905,
             "tools": [],
             "failed": false
           }
@@ -612,10 +612,10 @@
         "memoryEnvelopeInjectedTurns": 4,
         "memoryAuditTurns": 4,
         "turnLatencyMs": [
-          266.726,
-          234.806,
-          306.707,
-          242.941
+          95.567,
+          102.556,
+          122.995,
+          120.905
         ],
         "toolCalls": 0,
         "observationCalls": 0,
@@ -658,7 +658,7 @@
             "memoryAuditPresent": false,
             "memoryEnvelopeBytes": 0,
             "memoryEnvelopeInjected": false,
-            "turnLatencyMs": 237.322,
+            "turnLatencyMs": 85.696,
             "tools": [
               {
                 "id": "read-12a36d7d-a522-5cdd-879f-bc0331ef4f39-1",
@@ -705,7 +705,7 @@
             "memoryAuditPresent": false,
             "memoryEnvelopeBytes": 0,
             "memoryEnvelopeInjected": false,
-            "turnLatencyMs": 226.67,
+            "turnLatencyMs": 75.626,
             "tools": [
               {
                 "id": "read-2fb79167-567e-5ab5-9943-34ab4d746e22-1",
@@ -760,7 +760,7 @@
             "memoryAuditPresent": false,
             "memoryEnvelopeBytes": 0,
             "memoryEnvelopeInjected": false,
-            "turnLatencyMs": 235.85,
+            "turnLatencyMs": 83.877,
             "tools": [
               {
                 "id": "verify-da63730d-1b84-5ec5-9405-e27993426289",
@@ -788,7 +788,7 @@
             "memoryAuditPresent": false,
             "memoryEnvelopeBytes": 0,
             "memoryEnvelopeInjected": false,
-            "turnLatencyMs": 313.839,
+            "turnLatencyMs": 78.213,
             "tools": [],
             "failed": false
           }
@@ -804,10 +804,10 @@
         "memoryEnvelopeInjectedTurns": 0,
         "memoryAuditTurns": 0,
         "turnLatencyMs": [
-          237.322,
-          226.67,
-          235.85,
-          313.839
+          85.696,
+          75.626,
+          83.877,
+          78.213
         ],
         "toolCalls": 8,
         "observationCalls": 2,
@@ -848,7 +848,7 @@
             "memoryAuditPresent": true,
             "memoryEnvelopeBytes": 141,
             "memoryEnvelopeInjected": true,
-            "turnLatencyMs": 259.076,
+            "turnLatencyMs": 242.828,
             "tools": [],
             "failed": false
           },
@@ -867,7 +867,7 @@
             "memoryAuditPresent": true,
             "memoryEnvelopeBytes": 141,
             "memoryEnvelopeInjected": true,
-            "turnLatencyMs": 279.684,
+            "turnLatencyMs": 255.073,
             "tools": [],
             "failed": false
           },
@@ -886,7 +886,7 @@
             "memoryAuditPresent": true,
             "memoryEnvelopeBytes": 141,
             "memoryEnvelopeInjected": true,
-            "turnLatencyMs": 290.179,
+            "turnLatencyMs": 287.613,
             "tools": [],
             "failed": false
           },
@@ -905,7 +905,7 @@
             "memoryAuditPresent": true,
             "memoryEnvelopeBytes": 141,
             "memoryEnvelopeInjected": true,
-            "turnLatencyMs": 280.189,
+            "turnLatencyMs": 271.46,
             "tools": [],
             "failed": false
           }
@@ -921,10 +921,10 @@
         "memoryEnvelopeInjectedTurns": 4,
         "memoryAuditTurns": 4,
         "turnLatencyMs": [
-          259.076,
-          279.684,
-          290.179,
-          280.189
+          242.828,
+          255.073,
+          287.613,
+          271.46
         ],
         "toolCalls": 0,
         "observationCalls": 0,
@@ -967,7 +967,7 @@
             "memoryAuditPresent": false,
             "memoryEnvelopeBytes": 0,
             "memoryEnvelopeInjected": false,
-            "turnLatencyMs": 236.098,
+            "turnLatencyMs": 246.604,
             "tools": [
               {
                 "id": "read-12a36d7d-a522-5cdd-879f-bc0331ef4f39-1",
@@ -1014,7 +1014,7 @@
             "memoryAuditPresent": false,
             "memoryEnvelopeBytes": 0,
             "memoryEnvelopeInjected": false,
-            "turnLatencyMs": 231.393,
+            "turnLatencyMs": 99.607,
             "tools": [
               {
                 "id": "read-2fb79167-567e-5ab5-9943-34ab4d746e22-1",
@@ -1069,7 +1069,7 @@
             "memoryAuditPresent": false,
             "memoryEnvelopeBytes": 0,
             "memoryEnvelopeInjected": false,
-            "turnLatencyMs": 242.694,
+            "turnLatencyMs": 83.957,
             "tools": [
               {
                 "id": "verify-da63730d-1b84-5ec5-9405-e27993426289",
@@ -1097,7 +1097,7 @@
             "memoryAuditPresent": false,
             "memoryEnvelopeBytes": 0,
             "memoryEnvelopeInjected": false,
-            "turnLatencyMs": 240.752,
+            "turnLatencyMs": 83.993,
             "tools": [],
             "failed": false
           }
@@ -1113,10 +1113,10 @@
         "memoryEnvelopeInjectedTurns": 0,
         "memoryAuditTurns": 0,
         "turnLatencyMs": [
-          236.098,
-          231.393,
-          242.694,
-          240.752
+          246.604,
+          99.607,
+          83.957,
+          83.993
         ],
         "toolCalls": 8,
         "observationCalls": 2,
@@ -1157,7 +1157,7 @@
             "memoryAuditPresent": true,
             "memoryEnvelopeBytes": 141,
             "memoryEnvelopeInjected": true,
-            "turnLatencyMs": 255.286,
+            "turnLatencyMs": 106.235,
             "tools": [],
             "failed": false
           },
@@ -1176,7 +1176,7 @@
             "memoryAuditPresent": true,
             "memoryEnvelopeBytes": 141,
             "memoryEnvelopeInjected": true,
-            "turnLatencyMs": 239.542,
+            "turnLatencyMs": 115.688,
             "tools": [],
             "failed": false
           },
@@ -1195,7 +1195,7 @@
             "memoryAuditPresent": true,
             "memoryEnvelopeBytes": 141,
             "memoryEnvelopeInjected": true,
-            "turnLatencyMs": 280.33,
+            "turnLatencyMs": 117.166,
             "tools": [],
             "failed": false
           },
@@ -1214,7 +1214,7 @@
             "memoryAuditPresent": true,
             "memoryEnvelopeBytes": 141,
             "memoryEnvelopeInjected": true,
-            "turnLatencyMs": 279.162,
+            "turnLatencyMs": 128.813,
             "tools": [],
             "failed": false
           }
@@ -1230,10 +1230,10 @@
         "memoryEnvelopeInjectedTurns": 4,
         "memoryAuditTurns": 4,
         "turnLatencyMs": [
-          255.286,
-          239.542,
-          280.33,
-          279.162
+          106.235,
+          115.688,
+          117.166,
+          128.813
         ],
         "toolCalls": 0,
         "observationCalls": 0,
@@ -1255,5 +1255,5 @@
       }
     }
   ],
-  "rawResultPath": "/home/ubuntu/projects/OpenDirector/.claude/worktrees/memory-m12-calibration/docs/development/agent-memory-m12-a07596f20.json"
+  "rawResultPath": "/home/ubuntu/projects/OpenDirector/.claude/worktrees/memory-m12-calibration/docs/development/agent-memory-m12-fba7fb623.json"
 }

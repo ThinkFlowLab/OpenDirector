@@ -137,10 +137,10 @@ memory/
 
 - 入口：`scripts/bench_memory_net_benefit.py --runs N --raw-out PATH`；测试 `tests/python/agent/test_bench_memory_net_benefit.py` 覆盖 off/auto 指标、原始报告路径与环境恢复，重复运行确定性字段不一致时直接失败。脚本先创建一个固定工程 ID、固定种子记录与固定 4 个任务/模型配置的隔离工程模板，再为每次运行分别复制出 `off` 与 `auto` 副本，仅切换 `OPENDIRECTOR_MEMORY`（客户端会话 ID 为每次运行独立的不透明标识）；其余开关、模型配置、任务序列与工程初始字节相同。
 - 测量口径：脚本驱动真实 API、持久化、timing 与后台抽取路径，模型回复由进程内确定性 `AgentRuntimes.stream` loopback fixture 提供（`providerCalls=0`，`hotPathExtraModelCalls=0`，不调用付费 provider）。`inputBytes` 为运行时最后一条 user message 的 UTF-8 字节，`outputBytes` 为持久化助手回复 UTF-8 字节，`memoryEnvelopeBytes` 取自 timing `memory.envelope.bytes`，`turnLatencyMs` 为 `POST /assistant/turns` 墙钟耗时；工具/观察调用、重复调用（相同 name+arguments）与失败回合统计自 fixture 脚本事件，用户纠正回合按任务提示词与持久化用户消息识别。报告将以上列在 `measurement.measured`；`estimated` 为空；provider token 数与本机 fixture 延迟不代表付费 provider（列在 `notMeasured`）。
-- 本地实测（2026-12-22，Python 3.12.3，`Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39`，测量代码 head `a07596f200c4de08d67e63c779d87cdad2b9b1cc`，原始报告 [`agent-memory-m12-a07596f20.json`](agent-memory-m12-a07596f20.json)，`--runs 3`，每模式 12 回合样本、共 24 回合）：
-  - `off`：`inputBytes=615`，`outputBytes=621`，`memoryEnvelopeBytes=0`（无 memory 审计段、无注入），延迟样本中位数 236.710ms / 均值 242.575ms / 范围 226.670–313.839ms，工具调用 24（重复 9）、观察调用 6（重复 3）、用户纠正回合 3、失败回合 6、纠正或失败回合 6、`modelCalls=12`、`extraModelCalls=0`。
-  - `auto`：`inputBytes=2331`，`outputBytes=450`，`memoryEnvelopeBytes=1692`（每回合 141 字节、12 回合均注入），延迟样本中位数 272.944ms / 均值 267.886ms / 范围 234.806–306.707ms，工具调用 0、观察调用 0、用户纠正回合 3、失败回合 0、纠正或失败回合 3、`modelCalls=12`、`extraModelCalls=0`。
-  - `auto - off`：输入 +1716 字节（含信封与分隔符），序列化消息 +1476 字节，输出 -171 字节，信封 +1692 字节，延迟中位数 +36.234ms（仅记录该次样本，不作性能结论）；重复工具调用 -9，重复观察调用 -3，失败回合 -6，用户纠正回合 0，纠正或失败回合 -3。3 次运行的字节与计数完全一致（脚本重复校验通过），延迟逐样本保留在原始报告。
+- 本地实测（2026-12-22，Python 3.12.3，`Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39`，测量代码 head `fba7fb623ac3b2727482704aa8f27917c2e22a68`，原始报告 [`agent-memory-m12-fba7fb623.json`](agent-memory-m12-fba7fb623.json)，`--runs 3`，每模式 12 回合样本、共 24 回合）：
+  - `off`：`inputBytes=615`，`outputBytes=621`，`memoryEnvelopeBytes=0`（无 memory 审计段、无注入），延迟样本中位数 83.975ms / 均值 99.148ms / 范围 75.626–246.604ms，工具调用 24（重复 9）、观察调用 6（重复 3）、用户纠正回合 3、失败回合 6、纠正或失败回合 6、`modelCalls=12`、`extraModelCalls=0`。
+  - `auto`：`inputBytes=2331`，`outputBytes=450`，`memoryEnvelopeBytes=1692`（每回合 141 字节、12 回合均注入），延迟样本中位数 121.950ms / 均值 163.908ms / 范围 95.567–287.613ms，工具调用 0、观察调用 0、用户纠正回合 3、失败回合 0、纠正或失败回合 3、`modelCalls=12`、`extraModelCalls=0`。
+  - `auto - off`：输入 +1716 字节（含信封与分隔符），序列化消息 +1476 字节，输出 -171 字节，信封 +1692 字节，延迟中位数 +37.975ms（仅记录该次样本，不作性能结论）；重复工具调用 -9，重复观察调用 -3，失败回合 -6，用户纠正回合 0，纠正或失败回合 -3。3 次运行的字节与计数完全一致（脚本重复校验通过），延迟逐样本保留在原始报告。
 - 结论：在该确定性 fixture 场景中，`auto` 以每回合 141 字节信封与输入字节增加（+1716）消除了重复工具调用、重复观察与失败回合，并把“纠正或失败回合”从 6 降到 3；墙钟延迟受冷启动与测试客户端噪声影响，仅作样本记录，不用于性能结论；这验证了可复跑对照入口与指标采集，不构成真实模型/付费 provider 的净收益结论，也不据此修改默认策略（默认仍为 `off`，配置未变）。
 
 ## 已知边界
