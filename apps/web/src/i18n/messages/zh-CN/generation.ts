@@ -110,6 +110,7 @@ export const generation = {
   "spend.noRate": "此连接和模型尚无适用的价格。",
   "spend.missingUnits": "调用前无法确定计费用量。",
   "spend.usage.provider": "服务报告用量",
+  "spend.reportedCharacters": "服务报告 {count} 个输入字符",
   "spend.usage.execution": "已完成请求用量",
   "spend.usage.media": "保存媒体的实测时长",
   "spend.turnPending": "费用待确认 · {amount}",

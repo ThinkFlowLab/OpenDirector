@@ -1,5 +1,6 @@
 /// <reference lib="es2023.intl" />
-import type { SpendQuote } from "../../contracts/generated.ts";
+import type { ProviderUsage, SpendCall, SpendQuote } from "../../contracts/generated.ts";
+import { translate } from "../../i18n/messages.ts";
 import type { Locale } from "../../i18n/types.ts";
 
 export function money(value: string, currency: string, locale: Locale): string {
@@ -7,6 +8,22 @@ export function money(value: string, currency: string, locale: Locale): string {
     currencyDisplay: locale === "zh-CN" ? "name" : "code", maximumFractionDigits: 24,
   }).formatToParts(value as `${number}`);
   return parts.map(part => locale === "zh-CN" && part.type === "currency" ? " " + part.value : part.value).join("");
+}
+
+export function usageDetails(
+  { line, usage, usageSource, providerUsage }: Pick<SpendCall, "line" | "usage" | "usageSource" | "providerUsage">,
+  locale: Locale,
+) {
+  const rows: (ProviderUsage & { source: NonNullable<SpendCall["usageSource"]> })[] = [];
+  if (line.price && usage != null && usageSource && (usageSource !== "provider" || !providerUsage)) {
+    rows.push({ source: usageSource, quantity: usage, unit: line.price.unit });
+  }
+  if (providerUsage) rows.push({ source: "provider", ...providerUsage });
+  return rows.map(({ source, unit, quantity }) =>
+    source === "provider" && unit === "input_character"
+      ? translate(locale, "spend.reportedCharacters", { count: quantity })
+      : `${translate(locale, `spend.usage.${source}`)} ${quantity} ${translate(locale, `spend.unit.${unit}`)}`,
+  );
 }
 
 export function generationOutput(quote: SpendQuote) {

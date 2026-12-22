@@ -1,4 +1,4 @@
-import { generationOutput, money, uniformOutputPrice } from "./spendPresentation.ts";
+import { generationOutput, money, uniformOutputPrice, usageDetails } from "./spendPresentation.ts";
 import { TooltipButton } from "./TooltipButton.tsx";
 import { CANVAS_TOOLS } from "../media-tools/toolCatalog.ts";
 import { translateToolText } from "../media-tools/toolText.ts";
@@ -371,8 +371,7 @@ export function ProjectSpend({ projectId, onSettings, onNotify }: {
               <span>{t(`spend.operation.${call.line.operation}` as "spend.operation.image")} · {call.line.modelId} · {t(`spend.state.${call.state}`)}</span>
               <small>{t("spend.estimateAmount")} {call.line.amount ?? t("spend.unknown")} {call.line.price?.currency}
                 {call.calculated != null && <> · {t("spend.calculated")} {call.calculated}</>}
-                {call.usage != null && call.usageSource && call.line.price && <> · {t(`spend.usage.${call.usageSource}`)} {call.usage} {t(`spend.unit.${call.line.price.unit}`)}</>}
-                {call.providerUsage && call.usageSource !== "provider" && <> · {t("spend.usage.provider")} {call.providerUsage.quantity} {t(`spend.unit.${call.providerUsage.unit}`)}</>}
+                {usageDetails(call, locale).map(detail => ` · ${detail}`)}
                 {call.reported != null && <> · {t("spend.reported")} {call.reported}</>}
               </small>
             </li>)}</ul>

@@ -1,12 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PriceLine, SpendQuote } from "../../../apps/web/src/contracts/generated.ts";
-import { generationOutput, money, uniformOutputPrice } from "../../../apps/web/src/features/canvas/spendPresentation.ts";
+import { generationOutput, money, uniformOutputPrice, usageDetails } from "../../../apps/web/src/features/canvas/spendPresentation.ts";
 import { translate } from "../../../apps/web/src/i18n/messages.ts";
 
 test("transcription has a readable name on quotes and cost history", () => {
   assert.equal(translate("zh-CN", "spend.operation.audio.transcribe"), "语音转录");
   assert.equal(translate("en-US", "spend.operation.audio.transcribe"), "Speech transcription");
+});
+
+test("history shows provider characters once, independently of the billed quantity", () => {
+  const [line] = quote(["speech"], 1).lines;
+  const price = {unit: "input_character", currency: "USD", rate: "0.01"} as const;
+  const providerUsage = {unit: price.unit, quantity: "7"};
+  const old = {line: {...line, price}, usage: "7", usageSource: "provider" as const};
+  const reported = "Provider reported 7 input characters";
+  assert.deepEqual(usageDetails(old, "en-US"), [reported]);
+  assert.deepEqual(usageDetails({...old, providerUsage}, "en-US"), [reported]);
+  assert.deepEqual(usageDetails({...old, usage: "1"}, "en-US"), ["Provider reported 1 input character"]);
+  const unpriced = {line, usage: null, usageSource: null, providerUsage};
+  assert.deepEqual(usageDetails(unpriced, "zh-CN"), ["服务报告 7 个输入字符"]);
+  const perRequest = {line: {...line, price: {...price, unit: "request" as const}}, usage: "1",
+    usageSource: "execution" as const, providerUsage};
+  assert.deepEqual(usageDetails(perRequest, "en-US"), ["Confirmed request units 1 request", reported]);
 });
 
 function quote(operations: string[], count: number, candidates?: number): SpendQuote {

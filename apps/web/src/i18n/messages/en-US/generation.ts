@@ -110,6 +110,10 @@ export const generation = {
   "spend.noRate": "No applicable price for this connection and model.",
   "spend.missingUnits": "Billable units cannot be determined before this call.",
   "spend.usage.provider": "Provider usage",
+  "spend.reportedCharacters": {
+    one: "Provider reported {count} input character",
+    other: "Provider reported {count} input characters",
+  },
   "spend.usage.execution": "Confirmed request units",
   "spend.usage.media": "Measured output duration",
   "spend.turnPending": "Awaiting cost approval · {amount}",
