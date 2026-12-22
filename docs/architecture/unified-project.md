@@ -167,6 +167,10 @@ Canvas batches use one `generation.submit` with `batchId` and `batchCount`. The 
 
 Result registration saves the successful job and its charge in the same project update. A result URL establishes that generation completed even if the download fails. Recovery can read that result again. Output-duration pricing uses the saved media duration when the provider has supplied no more authoritative usage.
 
+视频编辑按每段实际需要的调用次数报价。FastH3 对框选区域和字幕区域先生成初稿，再用初稿的画面作为参考生成最终结果。适配器向报价和执行提供相同的次数，每段预留两次费用，分别记录调用。时间区间补拍和普通 H3 每段只调用一次。
+
+Video editing quotes each call per clip. For a selected region or subtitle band, FastH3 produces a draft and uses a frame from it as the reference for the final pass. The adapter supplies the pass count to both planning and execution. Both calls are reserved and recorded individually. Temporal reshoots and standard H3 use one call per clip.
+
 普通工具与选区预览通过同一个明确字段清单保存模型快照。费用申请和工具任务记录保留模型身份、执行选项、价格与对象存储位置，不保存 API 密钥、上传令牌或对象存储密钥。执行和远端控制从私有模型设置读取当前凭据，核对原模型连接，继续使用已接受的价格和参数。新的调用还会核对存储位置；已经提交的远端任务查询和取消不再上传素材，不受存储位置变化影响。更换密钥不改变报价或任务身份。
 
 Tools and selection previews persist model snapshots through the same explicit field list. Spend requests and tool records retain model identity, execution options, prices and object-storage location, without API keys, upload tokens or storage credentials. Execution and remote control resolve current credentials from private model settings, verify the accepted connection, and retain the accepted price and parameters. New calls also verify the storage location; querying or cancelling an existing remote task uploads no inputs and remains available after that location changes. Credential rotation does not change the quote or task identity.

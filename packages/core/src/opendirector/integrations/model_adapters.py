@@ -798,6 +798,10 @@ class VllmOmniVideo(ModelAdapter):
             'task': 't2va', 'aspect_ratio': aspect_ratio if aspect_ratio in cls.RATIOS else '16:9'}
         return fields, extra
 
+    @staticmethod
+    def edit_pass_count(*, regional: bool) -> int:
+        return 1
+
     @classmethod
     def edit_parameters(cls, seconds, width, height):
         if not 4 <= seconds <= cls.MAX_SECONDS + 0.05:
@@ -871,6 +875,10 @@ class FastH3VideoEdit(VllmOmniVideo):
 
     capabilities = frozenset({'video.edit'})
 
+    @staticmethod
+    def edit_pass_count(*, regional: bool) -> int:
+        return 2 if regional else 1
+
     @classmethod
     def edit_parameters(cls, seconds, width, height):
         values, _ = super().edit_parameters(seconds, width, height)
@@ -911,7 +919,8 @@ class FastH3VideoEdit(VllmOmniVideo):
 
         still = await blocking(self._source_still, source, request.picture)
         mask = request.picture
-        if mask is not None and mask.region is not None:
+        passes = self.edit_pass_count(regional=mask is not None and mask.region is not None)
+        for _ in range(passes - 1):
             draft = await redraw(still)
             still = await blocking(self._last_edited_frame, draft.data, mask.end)
         return await redraw(still)

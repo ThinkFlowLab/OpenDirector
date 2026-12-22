@@ -13,11 +13,105 @@ from opendirector.application.media_tools.creation_tool_assets import CreationTo
 from opendirector.application.media_tools.tool_tasks import ToolTasks
 from opendirector.domain.creation.spend import SpendQuote, price_line, spend_decision, spend_summary
 from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure.creation_projects import CreationProjects
+from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.infrastructure.model_configs import ModelConfigs
 from test_creation_generation_service import anyio_backend
-from test_tool_tasks import project, sound_mp4, upload
+from test_tool_tasks import edit_server, mask_part, mask_part_raw, project, sound_mp4, upload, video_frame
 from test_video_blockout import BODIES, configure_blockout, services
 
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
+
+
+def fasth3_editor(store):
+    configs = ModelConfigs(store.local.repository)
+    model = configs.save('video', 'http://gpu:8010/v1', 'FastH3-Omni', '', connection_type='self_hosted',
+                         protocol='vllm_omni', video_adapter='fasth3', auth_mode='none', capability_auto_check=False)
+    return configs, model['id']
+
+
+@pytest.mark.anyio
+async def test_fasth3_prices_both_passes_of_each_piece_and_cancels_before_dispatch(project):
+    store, pid, session = project
+    configs, editor = fasth3_editor(store)
+    source = upload(store, pid, session, 'long.mp4', sound_mp4(20))
+    value = dict(id=str(uuid4()), tool='video-subtitle-erasure', sourceAssetIds=[source], parameters={})
+    posts = []
+    service = ToolTasks(store.local, configs, CreationToolAssets(store), projects=store,
+                        transport=httpx.MockTransport(edit_server(posts)), poll_interval=0)
+    runner = CreationGeneration(store, configs)
+    runner.tool_tasks = service
+    try:
+        await runner.execute(policy(store, UUID(pid), cap='3', currency='USD'), session=session)
+        assert service.quote(pid, value, session)['amount'] is None
+        configs.set_price(editor, dict(unit='input_second', rate='0', currency='USD'))
+        assert service.quote(pid, value, session)['amount'] == 0
+        configs.set_price(editor, dict(unit='input_second', rate='0.10', currency='USD'))
+        quote = service.quote(pid, value, session)
+        duration_ms = CreationToolAssets.record(store.snapshot(pid).assets[0])['durationMs']
+        assert [line.quantity for line in quote['quote'].lines] == [Decimal(duration_ms) / 2000] * 4
+        assert quote['amount'] == Decimal(duration_ms) / 1000 * Decimal('0.10') * 2
+        assert (await service.submit(pid, value, session))['status'] == 'awaiting_confirmation'
+        pending = store.snapshot(pid).spendRequests[-1]
+        await runner.execute(review(UUID(pid), pending, decision='cancel'), session=session)
+        assert store.snapshot(pid).spendRequests[-1].status == 'cancelled'
+        assert not posts and not service.list(pid) and not store.snapshot(pid).spendCalls
+    finally:
+        await service.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('tool,passes', [
+    ('video-edit', 2), ('video-subtitle-erasure', 2), ('video-partial-reshoot', 1),
+])
+async def test_fasth3_charges_each_redraw_before_publishing_one_result(project, tmp_path, tool, passes):
+    store, pid, session = project
+    configs, editor = fasth3_editor(store)
+    configs.set_price(editor, dict(unit='request', rate='0.40', currency='USD'))
+    source = upload(store, pid, session, 'clip.mp4', sound_mp4(5))
+    value = dict(id=str(uuid4()), tool=tool, sourceAssetIds=[source], parameters={})
+    if tool == 'video-edit':
+        value.update(boxes=[dict(x=32, y=0, width=32, height=36)], parameters=dict(prompt='Replace with a tree'))
+    elif tool == 'video-partial-reshoot':
+        value['parameters'] = dict(prompt='Rain', startMs=2000, endMs=3000)
+    posts = []
+    service = ToolTasks(store.local, configs, CreationToolAssets(store), projects=store,
+                        transport=httpx.MockTransport(edit_server(posts)), poll_interval=0)
+    runner = CreationGeneration(store, configs)
+    runner.tool_tasks = service
+    try:
+        await runner.execute(policy(store, UUID(pid), threshold='0.60', currency='USD'), session=session)
+        estimate = service.quote(pid, value, session)
+        assert estimate['amount'] == Decimal('0.40') * passes
+        task = await service.submit(pid, value, session)
+        if passes == 2:
+            assert task['status'] == 'awaiting_confirmation'
+            assert not posts and not service.list(pid) and not store.snapshot(pid).spendCalls
+            pending = store.snapshot(pid).spendRequests[-1]
+            assert pending.quote.lines == estimate['quote'].lines
+            await runner.execute(review(UUID(pid), pending), session=session)
+        await asyncio.gather(*list(service.jobs.values()))
+        task = service.get(pid, value['id'])
+        assert task['status'] == 'succeeded', task['error']
+        assert len(task['outputs']) == 1 and abs(task['outputs'][0]['durationMs'] - 5000) < 300
+        assert video_frame(store, pid, task, tmp_path).size == (64, 36)
+        assert len(posts) == passes
+        checked = task['videoExecution']['requests'][0]
+        for body in posts:
+            assert mask_part(body, 'extra_params')['task'] == checked['task'] == 'ref2va'
+            assert mask_part(body, 'num_frames') == checked['num_frames']
+            assert mask_part_raw(body, 'input_references').startswith(b'\x89PNG')
+        assert (await service.submit(pid, value, session))['id'] == value['id']
+        saved = CreationProjects(LocalProjects(tmp_path)).snapshot(UUID(pid))
+        assert len(posts) == len({call.id for call in saved.spendCalls}) == passes
+        assert [call['spendCallId'] for call in task['modelCalls']] == [str(call.id) for call in saved.spendCalls]
+        assert tuple(call.line for call in saved.spendCalls) == estimate['quote'].lines
+        assert all(call.state == 'completed' and call.calculated == Decimal('0.40') for call in saved.spendCalls)
+        assert review_status(saved)['settled'] == estimate['amount']
+    finally:
+        await service.close()
+        await runner.close()
 
 
 @pytest.mark.anyio

@@ -60,7 +60,9 @@ def tool_quote(task, records):
                 units.update(video_units(wire_requests[index], units['input_second']))
             elif capability == 'video.first_frame' and tool == 'dynamic-poster':
                 units.update(video_units(wire_requests[0] if wire_requests else {}, 5))
-            lines.append(price_line(models[capability], capability, units))
+            passes = execution.get('passesPerPiece', 1) if capability == 'video.edit' else 1
+            line = price_line(models[capability], capability, units)
+            lines.extend([line] * passes)
     inputs = {key: value for key, value in task.items() if key in {
         'id', 'tool', 'sourceAssetIds', 'maskAssetId', 'annotationAssetId', 'boxes', 'parameters', 'modelConfigIds',
         'modelSnapshots', 'imageExecution', 'videoExecution', 'inputSnapshot', 'draftBinding', 'canvas'}}

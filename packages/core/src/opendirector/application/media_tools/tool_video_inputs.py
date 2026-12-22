@@ -13,6 +13,12 @@ def video_execution(tool, parameters, source, *, adapter, capability):
     duration = source['durationMs'] / 1000
     window = reshoot_window(parameters) if tool == 'video-partial-reshoot' else None
     pieces = redraw_intervals(duration, 4.0, float(getattr(adapter, 'MAX_SECONDS', 15)), window)
-    requests = ([capability_parameters(*adapter.edit_parameters(last - first, source['width'], source['height']))
-                 for first, last in pieces] if isinstance(adapter, VllmOmniVideo) else [{} for _ in pieces])
-    return {'pieces': pieces, 'requests': requests}
+    if not isinstance(adapter, VllmOmniVideo):
+        return {'pieces': pieces, 'requests': [{} for _ in pieces]}
+    requests = [capability_parameters(*adapter.edit_parameters(last - first, source['width'], source['height']))
+                for first, last in pieces]
+    plan = {'pieces': pieces, 'requests': requests}
+    passes = adapter.edit_pass_count(regional=tool in {'video-edit', 'video-subtitle-erasure'})
+    if passes > 1:
+        plan['passesPerPiece'] = passes
+    return plan
