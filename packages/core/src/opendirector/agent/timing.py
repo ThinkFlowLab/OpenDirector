@@ -14,6 +14,7 @@ measurement can at most lose one file and never a turn.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -153,7 +154,13 @@ def read(directory, turn_id):
     raw_id = str(turn_id)
     if re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', raw_id) is None:
         return None
-    path = Path(directory) / 'agent-runs' / 'timing' / f'{raw_id}.json'
+    name = f'{raw_id}.json'
+    base = os.path.basename(name)
+    root = Path(os.path.abspath(Path(directory) / 'agent-runs' / 'timing'))
+    target = os.path.abspath(root / base)
+    if base != name or not target.startswith(os.path.join(str(root), '')):
+        return None
+    path = Path(target)
     try:
         raw = path.read_text(encoding='utf-8')
     except OSError:
