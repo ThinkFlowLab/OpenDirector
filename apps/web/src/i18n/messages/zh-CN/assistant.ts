@@ -192,6 +192,8 @@ export const assistant = {
     "Agent 命令行在本轮结束前退出：请检查其登录与配置，原始输出见本轮轨迹。",
   "assistant.failure.output":
     "Agent 命令行返回了无法识别的内容，本轮没有回复：请检查其版本与本轮轨迹，或改用其他运行时。",
+  "assistant.failure.outputLimit":
+    "模型输出达到最大长度上限，未能生成回复，请调低思考程度或更换模型后重试。",
   "assistant.failure.budget":
     "本轮上下文超过请求预算：请先精简当前消息，或移除部分附件或引用；也可新建对话或清理已归档对话后重试。",
   "assistant.failure.compaction":

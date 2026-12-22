@@ -199,6 +199,10 @@ export const models = {
   "models.service.connectionInfo": "Connection details",
   "models.service.protocol": "API protocol",
   "models.service.connectionType": "Connection type",
+  "models.service.connectionTypeNote":
+    "Self-hosted is for a service you run yourself. Saving that choice asks the assistant gateway for the larger output budget, reaches its own address without the system proxy and turns on automatic capability checks; a known hosted provider address keeps the budget it already has. A connection saved before this choice keeps the standard output budget until you select Self-hosted here and save.",
+  "models.service.connectionTypeUnchosen":
+    "This connection was saved as self-hosted before the connection type became a choice made here, so the assistant gateway still asks it for the standard output budget. Select Self-hosted (vLLM / vLLM-Omni) and save to request the larger budget.",
   "models.service.selfHosted": "Self-hosted (vLLM / vLLM-Omni)",
   "models.service.providerApi": "Provider API",
   "models.service.provider": "Provider",

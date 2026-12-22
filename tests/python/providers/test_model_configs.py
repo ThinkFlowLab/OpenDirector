@@ -120,6 +120,23 @@ def check_direct_proxy_mode_survives_restart_and_edits_without_changing_credenti
     assert (store.state_dir / 'models.json').read_bytes() == before
 
 
+def test_switching_back_to_provider_api_clears_the_saved_self_hosted_choice(api):
+    from opendirector.integrations.chat_completions import CHAT_MAX_TOKENS, gateway_max_tokens, gateway_wait_seconds
+
+    client, store = api
+    saved = client.post('/api/model-configs', json=payload(connectionType='self_hosted', selfHostedOptIn=True)).json()
+    assert saved['connectionType'] == 'self_hosted' and saved['selfHostedOptIn'] is True
+    assert gateway_wait_seconds(ModelConfigs(store.repository).resolve(saved['id'], 'agent')) == 720
+
+    switched = client.patch(f"/api/model-configs/{saved['id']}", json=payload(connectionType='api')).json()
+    assert switched['connectionType'] == 'api' and 'selfHostedOptIn' not in switched
+    assert 'selfHostedOptIn' not in client.get('/api/model-configs').json()[0]
+    stored = ModelConfigs(store.repository).resolve(saved['id'], 'agent')
+    assert stored['connectionType'] == 'api' and 'selfHostedOptIn' not in stored
+    assert gateway_max_tokens(stored) == CHAT_MAX_TOKENS
+    assert gateway_wait_seconds(stored) == 180
+
+
 def check_batch_service_applies_and_preserves_proxy_mode_for_its_models(api):
     client, store = api
     data = {**payload('image', proxyMode='direct'), 'modelIds': ['image-a', 'image-b']}

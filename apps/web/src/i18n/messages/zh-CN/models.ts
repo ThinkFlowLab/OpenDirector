@@ -187,6 +187,10 @@ export const models = {
   "models.service.connectionInfo": "连接信息",
   "models.service.protocol": "接口协议",
   "models.service.connectionType": "接入方式",
+  "models.service.connectionTypeNote":
+    "自部署服务仅用于自己部署的服务：保存这一选择后，对话网关会为它申请更大的输出预算，直连自身地址而不走系统代理，并开启自动检查服务能力；已知的托管服务商地址保持原有预算。在此之前保存的连接保持标准输出预算，直到在这里选择「自部署服务」并保存。",
+  "models.service.connectionTypeUnchosen":
+    "此连接在接入方式成为需要主动选择之前保存为自部署，对话网关仍按标准输出预算请求它。选择「自部署服务（vLLM / vLLM-Omni）」并保存后才会申请更大的预算。",
   "models.service.selfHosted": "自部署服务（vLLM / vLLM-Omni）",
   "models.service.providerApi": "服务商 API",
   "models.service.provider": "提供商",

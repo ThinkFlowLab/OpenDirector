@@ -348,6 +348,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                                  video_capabilities=video_capabilities(value), input_modalities=value.inputModalities,
                                  model_options=model_options(value), append_only=value.appendOnly,
                                  capabilities_supplied='videoCapabilities' in value.model_fields_set, capability_auto_check=value.capabilityAutoCheck,
+                                 self_hosted_opt_in=value.selfHostedOptIn,
                                  next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
                                  storage=value.storage.model_dump() if value.storage is not None else None)
 
@@ -383,6 +384,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
             value.url, value.apiKey.get_secret_value(), connection_type=value.connectionType,
             auth_mode=value.authMode, proxy_mode=value.proxyMode,
             capability_auto_check=value.capabilityAutoCheck,
+            self_hosted_opt_in=value.selfHostedOptIn,
             provider_id=str(value.providerId) if value.providerId else None,
             request_id=str(value.requestId) if value.requestId else None,
             previous_request_id=str(value.previousRequestId) if value.previousRequestId else None)
@@ -400,7 +402,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         return catalog.save(value.kind, value.url, value.modelId, value.apiKey.get_secret_value(), connection_type=value.connectionType, protocol=value.protocol, auth_mode=value.authMode, proxy_mode=value.proxyMode,
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
-                            capability_auto_check=value.capabilityAutoCheck,
+                            capability_auto_check=value.capabilityAutoCheck, self_hosted_opt_in=value.selfHostedOptIn,
                             next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
 
     @app.post('/api/model-configs/capabilities')
@@ -417,7 +419,7 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
         return catalog.save(value.kind, value.url, value.modelId, value.apiKey.get_secret_value(), str(config_id), connection_type=value.connectionType, protocol=value.protocol, auth_mode=value.authMode, proxy_mode=value.proxyMode,
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
-                            capability_auto_check=value.capabilityAutoCheck,
+                            capability_auto_check=value.capabilityAutoCheck, self_hosted_opt_in=value.selfHostedOptIn,
                             next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
 
     @app.delete("/api/model-configs/{config_id}", status_code=204)

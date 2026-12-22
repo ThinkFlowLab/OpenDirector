@@ -36,6 +36,7 @@ class ModelConnection(Model):
     authMode: Literal['none', 'bearer'] | None = None
     proxyMode: Literal['system', 'direct'] | None = None
     capabilityAutoCheck: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
+    selfHostedOptIn: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
 
 
 class AvailabilityRefresh(Model):
@@ -122,6 +123,7 @@ class ConnectionSaveRequest(Model):
     authMode: Literal['none', 'bearer'] | None = None
     proxyMode: Literal['system', 'direct'] | None = None
     capabilityAutoCheck: bool | None = Field(default=None, strict=True)
+    selfHostedOptIn: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
     providerId: UUID | None = None
     requestId: UUID | None = None
     previousRequestId: UUID | None = None

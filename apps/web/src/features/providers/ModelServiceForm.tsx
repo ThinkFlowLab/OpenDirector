@@ -40,6 +40,14 @@ import { bailianBaseUrl, bailianCanonicalRegion, bailianUrlRegion, isBailianProt
 import { CanvasIcon } from "../canvas/CanvasIcon";
 import { ModelPicker, type ModelTestResult } from "./ModelPicker";
 import { mergeLoadedStorage } from "./modelStorage.ts";
+import {
+  initialConnectionType,
+  initialSelfHostedOptIn,
+  presetConnectionType,
+  presetSelfHostedOptIn,
+  savedConnectionType,
+  savedSelfHostedOptIn,
+} from "./connectionType.ts";
 import { useT } from "../../i18n/I18nProvider";
 import {
   ConnectionFields,
@@ -112,7 +120,8 @@ export function ModelServiceForm({
     url: existing?.url ?? "",
     modelId: existing?.modelId ?? "",
     apiKey: "",
-    connectionType: existing?.connectionType ?? "self_hosted",
+    connectionType: initialConnectionType(existing, presetId),
+    selfHostedOptIn: initialSelfHostedOptIn(existing, presetId),
     capabilityAutoCheck: existing?.capabilityAutoCheck,
     protocol:
       existing && isSegmentationModel(existing)
@@ -423,7 +432,7 @@ export function ModelServiceForm({
       const { inputModalities, videoAdapter, videoCapabilities, ...shared } =
         value;
       const saved = await catalog.saveMany(
-        shared,
+        { ...shared, connectionType: savedConnectionType(value) },
         selectedModels,
         connection?.id,
         Object.fromEntries(
@@ -483,7 +492,8 @@ export function ModelServiceForm({
       videoAdapter: "auto",
       url: preset?.url ?? "",
       protocol: preset ? presetProtocol(preset, kind) : defaultProtocol,
-      connectionType: preset?.connectionType ?? "self_hosted",
+      connectionType: presetConnectionType(id),
+      selfHostedOptIn: presetSelfHostedOptIn(id),
       authMode: preset?.authMode ?? "none",
       proxyMode: "direct",
     });
@@ -497,6 +507,7 @@ export function ModelServiceForm({
       url: model.url,
       modelId: model.modelId,
       connectionType: model.connectionType,
+      selfHostedOptIn: savedSelfHostedOptIn(model),
       capabilityAutoCheck: model.capabilityAutoCheck,
       inputModalities: model.inputModalities,
       videoAdapter: model.videoAdapter,

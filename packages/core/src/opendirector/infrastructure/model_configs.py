@@ -129,9 +129,11 @@ class ModelConfigs:
                     item.update(services[item['providerId']])
             seen = set()
             for item in value["models"]:
-                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken'}:
+                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken', 'selfHostedOptIn'}:
                     raise ValueError()
                 if 'capabilityAutoCheck' in item and type(item['capabilityAutoCheck']) is not bool:
+                    raise ValueError()
+                if 'selfHostedOptIn' in item and type(item['selfHostedOptIn']) is not bool:
                     raise ValueError()
                 identifier(item["id"])
                 if 'storage' in item:
@@ -165,6 +167,7 @@ class ModelConfigs:
         storage = item.get('storage') or {}
         return {**({'providerId': item['providerId']} if 'providerId' in item else {}),
                 **({'capabilityAutoCheck': item['capabilityAutoCheck']} if 'capabilityAutoCheck' in item else {}),
+                **({'selfHostedOptIn': True} if item.get('selfHostedOptIn') else {}),
                 **{key: item[key] for key in ("id", "kind", "url", "modelId", "connectionType", "protocol", "authMode", "proxyMode", "videoAdapter", "videoCapabilities", "inputModalities")},
                 **({'localCapabilities': item['localCapabilities']} if 'localCapabilities' in item else {}),
                 'storageReady': storage_ready(storage),
@@ -207,6 +210,14 @@ class ModelConfigs:
         if token:
             item['nextLabsToken'] = token
 
+    @staticmethod
+    def _opt_in(item, supplied, previous=None):
+        chosen = bool(supplied) if supplied is not None else bool((previous or {}).get('selfHostedOptIn'))
+        if chosen and item.get('connectionType') == 'self_hosted':
+            item['selfHostedOptIn'] = True
+        else:
+            item.pop('selfHostedOptIn', None)
+
     def add_checked(self, config: dict, source: dict | None) -> dict:
         with self.lock:
             models = self._read()
@@ -217,11 +228,14 @@ class ModelConfigs:
                                   service['id'] if service else None, append_only=True,
                                   connection_type=config['connectionType'], protocol=config['protocol'],
                                   auth_mode=config['authMode'], proxy_mode=config['proxyMode'],
+                                  self_hosted_opt_in=config['connectionType'] == 'self_hosted',
                                   capability_auto_check=source.get('capabilityAutoCheck') if source else None)[0]
 
-    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, next_labs_token=None, local_capabilities=None, _create=False) -> dict:
+    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, next_labs_token=None, local_capabilities=None, self_hosted_opt_in=None, _create=False) -> dict:
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
+        if self_hosted_opt_in is not None and type(self_hosted_opt_in) is not bool:
+            raise ProjectError('自部署主动启用设置必须为布尔值。')
         if kind not in MODEL_KINDS:
             raise ProjectError("无效的模型类别。")
         fields = model_fields(url, model_id, api_key)
@@ -244,6 +258,7 @@ class ModelConfigs:
                 raise ProjectError("不能修改模型所属类别。")
             fields['apiKey'] = connection_key(fields['url'], fields['apiKey'], connection['authMode'], existing)
             item = {'id': config_id or str(uuid4()), 'kind': kind, **fields, **connection}
+            self._opt_in(item, self_hosted_opt_in, existing)
             self._upload_token(item, existing, next_labs_token)
             auto_check = capability_auto_check if capability_auto_check is not None else (existing or {}).get('capabilityAutoCheck')
             if auto_check is not None:
@@ -272,6 +287,7 @@ class ModelConfigs:
                         updated = {**peer, **{key: item[key] for key in ('url', 'apiKey', 'connectionType', 'authMode', 'proxyMode')}}
                         updated['videoCapabilities'] = _deployment_capabilities(peer, updated, peer['videoCapabilities'])
                         peer.update(updated)
+                        self._opt_in(peer, self_hosted_opt_in, existing)
                         if 'storage' in item:
                             peer['storage'] = item['storage']
                         if auto_check is not None:
@@ -350,9 +366,11 @@ class ModelConfigs:
                     auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None,
                     input_modalities=None, model_options=None, capabilities_supplied=False,
                     capability_auto_check=None, provider_id=None, storage=None, next_labs_token=None,
-                    append_only=False) -> tuple[list[dict], list[dict]]:
+                    self_hosted_opt_in=None, append_only=False) -> tuple[list[dict], list[dict]]:
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
+        if self_hosted_opt_in is not None and type(self_hosted_opt_in) is not bool:
+            raise ProjectError('自部署主动启用设置必须为布尔值。')
         if kind not in MODEL_KINDS or not 1 <= len(model_ids) <= 200:
             raise ProjectError('请选择 1—200 个模型。')
         if len(model_ids) > 1 and isinstance(video_capabilities, dict) and video_capabilities.get('timelineGuides'):
@@ -395,6 +413,10 @@ class ModelConfigs:
         previous = [item for item in models
                     if (item.get('providerId') == provider_id and (item['kind'] == kind or (legacy_segmentation and item['id'] == config_id)))
                     or item['id'] == config_id]
+        account = [item for item in models if item.get('providerId', item['id']) == provider_id]
+        inherited_opt_in = any(item.get('selfHostedOptIn') for item in account)
+        opt_in = inherited_opt_in if append_only and account else (
+            self_hosted_opt_in if self_hosted_opt_in is not None else inherited_opt_in)
         # Storage belongs to the provider account, so rebuilding the model
         # rows must carry it forward. A partial update (the UI never reads
         # the keys back) merges into the stored account in this same write.
@@ -415,6 +437,7 @@ class ModelConfigs:
                 old = existing
             item = {'id': old['id'] if old else str(uuid4()), 'kind': kind, **field, **connection,
                     'apiKey': key, 'providerId': provider_id, 'videoAdapter': video_adapter or 'auto'}
+            self._opt_in(item, opt_in)
             self._upload_token(item, old or existing, next_labs_token)
             if auto_check is not None:
                 item['capabilityAutoCheck'] = auto_check
@@ -440,6 +463,7 @@ class ModelConfigs:
         for item in remaining:
             if item.get('providerId') == provider_id:
                 item.update(url=fields[0]['url'], apiKey=key, connectionType=connection['connectionType'], authMode=connection['authMode'], proxyMode=connection['proxyMode'])
+                self._opt_in(item, opt_in)
                 if auto_check is not None:
                     item['capabilityAutoCheck'] = auto_check
                 if storage_values is not None:
@@ -451,7 +475,7 @@ class ModelConfigs:
                   auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None,
                   input_modalities=None, model_options=None, capabilities_supplied=False,
                   capability_auto_check=None, provider_id=None, storage=None, next_labs_token=None,
-                  append_only=False) -> list[dict]:
+                  self_hosted_opt_in=None, append_only=False) -> list[dict]:
         with self.lock:
             models = self._read()
             updated, saved = self._apply_many(
@@ -461,20 +485,23 @@ class ModelConfigs:
                 video_capabilities=video_capabilities, input_modalities=input_modalities,
                 model_options=model_options, capabilities_supplied=capabilities_supplied,
                 capability_auto_check=capability_auto_check, provider_id=provider_id,
+                self_hosted_opt_in=self_hosted_opt_in,
                 storage=storage, next_labs_token=next_labs_token, append_only=append_only)
             if updated is not models:
                 self._write(updated)
             return saved
 
     def save_connection(self, url: str, api_key: str, entries: list[dict], *, connection_type='api', auth_mode=None,
-                         proxy_mode=None, capability_auto_check=None, provider_id=None, request_id=None,
-                         previous_request_id=None) -> dict:
+                         proxy_mode=None, capability_auto_check=None, provider_id=None, self_hosted_opt_in=None,
+                         request_id=None, previous_request_id=None) -> dict:
         if not 1 <= len(entries) <= len(MODEL_KINDS):
             raise ProjectError('请选择 1—5 个模态。')
         if len({entry['kind'] for entry in entries}) != len(entries):
             raise ProjectError('同一连接中每个模态只能出现一次。')
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
+        if self_hosted_opt_in is not None and type(self_hosted_opt_in) is not bool:
+            raise ProjectError('自部署主动启用设置必须为布尔值。')
         fields = model_fields(url, 'connection', api_key)
         url, api_key = fields['url'], fields['apiKey']
         auth_mode = auth_mode or ('none' if connection_type == 'self_hosted' else 'bearer')
@@ -521,7 +548,8 @@ class ModelConfigs:
                         connection_type=connection_type, protocol=entry.get('protocol'),
                         auth_mode=auth_mode, proxy_mode=proxy_mode,
                         model_options=entry.get('modelOptions'),
-                        capability_auto_check=capability_auto_check)
+                        capability_auto_check=capability_auto_check,
+                        self_hosted_opt_in=self_hosted_opt_in)
                     saved.extend(entry_saved)
                 except ProjectError as error:
                     rejected.append({'kind': entry['kind'], 'code': getattr(error, 'code', None) or 'connection_entry_invalid',

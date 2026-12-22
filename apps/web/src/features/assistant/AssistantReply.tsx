@@ -13,7 +13,7 @@ import { ExecutionHistory, ToolIcon, useDisclosure } from "./AssistantExecutionH
 import type { ToolDisplayStatus } from "./assistantActivity.ts";
 import { assistantToolText } from "./assistantToolText.ts";
 import { assistantCitationFormatter } from "./assistantCitations.ts";
-import { assistantFailureText } from "./assistantFailure";
+import { assistantFailureText, assistantFailureVisible } from "./assistantFailure";
 import { beginCanvasNavigation, canvasCandidateAction, canvasLabel, canvasLinkAction, canvasLinkHintKey, type CanvasLinkAction, type CanvasNavigationSequence, type CanvasNodeState } from "./assistantCanvasLink";
 import { prepareCanvasReferences, renderCanvasReferences } from "./canvasReferences.ts";
 import { defaultTranslate } from "./assistantTranslate.ts";
@@ -374,13 +374,11 @@ export const AssistantReply = memo(function AssistantReply({
         </div>
       )}
       {timing && <small className="cw-assistant-message-status cw-assistant-turn-timing">{timing}</small>}
-      {(!message.text || message.errorCode === "agent_cli_cleanup_failed" || !!message.error) &&
-        (!message.tools?.length || !!message.error) &&
-        message.status !== "streaming" && (
-          <p className={message.error ? "cw-chat-progress is-failed" : "cw-chat-progress"}>
-            {assistantFailureText(message, t) || t("assistant.reply.empty")}
-          </p>
-        )}
+      {assistantFailureVisible(message) && (
+        <p className={message.error ? "cw-chat-progress is-failed" : "cw-chat-progress"}>
+          {assistantFailureText(message, t) || t("assistant.reply.empty")}
+        </p>
+      )}
       {!!message.text && message.status !== "streaming" && (
         <div className="cw-chat-message-actions">
           <button

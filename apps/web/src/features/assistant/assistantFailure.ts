@@ -11,6 +11,7 @@ const BY_CODE: Record<string, MessageKey> = {
   agent_cli_cleanup_failed: "assistant.failure.cleanup",
   agent_cli_exit: "assistant.failure.exit",
   agent_cli_output_invalid: "assistant.failure.output",
+  agent_output_limit: "assistant.failure.outputLimit",
   context_budget_exceeded: "assistant.failure.budget",
   pi_compaction_failed: "assistant.failure.compaction",
 };
@@ -22,4 +23,13 @@ export function assistantFailureText(
   const key = message.errorCode ? BY_CODE[message.errorCode] : undefined;
   if (key) return [t(key), message.errorWorkspace].filter(Boolean).join(" ");
   return message.error ?? "";
+}
+
+export function assistantFailureVisible(
+  message: Pick<ChatMessage, "error" | "errorCode" | "status" | "text" | "tools">,
+): boolean {
+  if (message.status === "streaming") return false;
+  if (message.status === "interrupted" && (message.error || message.errorCode)) return true;
+  return (!message.text || message.errorCode === "agent_cli_cleanup_failed" || !!message.error) &&
+    (!message.tools?.length || !!message.error);
 }

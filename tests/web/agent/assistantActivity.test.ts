@@ -39,7 +39,7 @@ import type { CreationClient } from "../../../apps/web/src/backend/creationClien
 import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
 import projectFixture from "../../fixtures/creation-project.json" with { type: "json" };
 import { getActiveLocale, setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
-import { assistantFailureText } from "../../../apps/web/src/features/assistant/assistantFailure.ts";
+import { assistantFailureText, assistantFailureVisible } from "../../../apps/web/src/features/assistant/assistantFailure.ts";
 import { defaultTranslate as tNow } from "../../../apps/web/src/features/assistant/assistantTranslate.ts";
 import { turnRequest } from "../../../apps/web/src/features/assistant/chatTurnRequest.ts";
 import { assistantCitationFormatter } from "../../../apps/web/src/features/assistant/assistantCitations.ts";
@@ -644,6 +644,17 @@ test("Assistant Failure — translates a stored failure code in the language sho
     assert.equal(english, inLocale("en-US", () => tNow("assistant.failure.login")));
     assert.notEqual(chinese, english);
   }
+  // translates the output limit failure code in the language shown now
+  {
+    const message = { error: "模型输出达到最大长度上限，未能生成回复，请调低思考程度或更换模型后重试。",
+      errorCode: "agent_output_limit" };
+    const chinese = inLocale("zh-CN", () => assistantFailureText(message, tNow));
+    const english = inLocale("en-US", () => assistantFailureText(message, tNow));
+    assert.equal(chinese, inLocale("zh-CN", () => tNow("assistant.failure.outputLimit")));
+    assert.equal(english, inLocale("en-US", () => tNow("assistant.failure.outputLimit")));
+    assert.match(chinese, /模型输出达到最大长度上限/);
+    assert.match(english, /output length limit/);
+  }
   // translates the context budget failure in the language shown now
   {
     const message = { error: "本轮上下文超过请求预算。", errorCode: "context_budget_exceeded" };
@@ -681,6 +692,38 @@ test("Assistant Failure — translates a stored failure code in the language sho
   // a turn without a stored failure has nothing to say
   {
     assert.equal(assistantFailureText({}, tNow), "");
+  }
+});
+
+test("Assistant Failure — shows an interrupted error even when an earlier step produced text", () => {
+  // shows an interrupted error even when an earlier step produced text
+  {
+    assert.equal(assistantFailureVisible({
+      status: "interrupted", text: "Partial answer", error: "模型输出达到最大长度上限。",
+      errorCode: "agent_output_limit",
+    }), true);
+    assert.equal(assistantFailureVisible({
+      status: "interrupted", text: "Partial answer", error: "Agent 执行失败，请检查后端日志。",
+    }), true);
+    assert.equal(assistantFailureVisible({
+      status: "interrupted", text: "Partial answer", errorCode: "agent_output_limit",
+    }), true);
+  }
+  // keeps partial text visible without a failure line when it has no error
+  {
+    assert.equal(assistantFailureVisible({ status: "interrupted", text: "Partial answer" }), false);
+    assert.equal(assistantFailureVisible({ status: "complete", text: "Answer" }), false);
+    assert.equal(assistantFailureVisible({ status: "streaming", text: "", error: "…" }), false);
+    assert.equal(assistantFailureVisible({ status: "complete", text: "" }), true);
+    assert.equal(assistantFailureVisible({
+      status: "complete", text: "Answer", error: "cleanup failed", errorCode: "agent_cli_cleanup_failed",
+    }), true);
+  }
+  // shows a stored error next to the reply text
+  {
+    assert.equal(assistantFailureVisible({
+      status: "complete", text: "Answer", error: "Agent 执行失败，请检查后端日志。",
+    }), true);
   }
 });
 

@@ -342,7 +342,8 @@ class ComfyEngine:
         existing = next(iter(self.connections()), None)
         saved = self.configs.save(value['kind'], value['url'], value['modelId'], '',
                                  existing['id'] if existing else None, connection_type='self_hosted',
-                                 protocol='comfyui', auth_mode='none', local_capabilities=value['localCapabilities'])
+                                 protocol='comfyui', auth_mode='none', self_hosted_opt_in=True,
+                                 local_capabilities=value['localCapabilities'])
         self.catalog_revision += 1
         return saved
 

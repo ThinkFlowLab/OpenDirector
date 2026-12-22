@@ -21,6 +21,7 @@ from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.capability_probe import CapabilityProbe
+from opendirector.integrations.chat_completions import GATEWAY_MAX_TOKENS
 from opendirector_api import agent
 from opendirector_api import agent as agent_api
 from opendirector_api.agent import Conversations
@@ -762,10 +763,11 @@ async def test_lineage_reads_never_write_or_start_work(project):
 def test_assistant_parameters_at_admission_and_gateway(tmp_path, monkeypatch, locale, scenario):
     configs = ModelConfigs(tmp_path)
     saved = configs.save('agent', 'http://assistant.test/v1', 'demo', '',
-                         connection_type='self_hosted', auth_mode='none')
+                         connection_type='self_hosted', auth_mode='none', self_hosted_opt_in=True)
     queries, checked, posts, turns = [], [], [], []
     state = {'maximum': 8192 if scenario in {'boundary', 'changed', 'narrowed'} else
              8193 if scenario == 'above' else 1024}
+    posted = {'boundary': 8192, 'above': 8193}
 
     def discover(request):
         queries.append(request)
@@ -795,7 +797,8 @@ def test_assistant_parameters_at_admission_and_gateway(tmp_path, monkeypatch, lo
             yield {'type': 'delta', 'text': 'Native fixture response'}
             return
         gateway = ModelGateway(context.config, context.thinking, 'fixture-token',
-                               str(context.project_id), str(context.turn_id), httpx.MockTransport(respond))
+                               str(context.project_id), str(context.turn_id), httpx.MockTransport(respond),
+                               ceiling=self.adapter.output_ceiling(context.config))
         server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
         try:
             port = server.sockets[0].getsockname()[1]
@@ -812,7 +815,8 @@ def test_assistant_parameters_at_admission_and_gateway(tmp_path, monkeypatch, lo
 
     async def skills(*args):
         if scenario == 'changed':
-            configs.save('agent', 'http://changed.test/v1', 'demo', '', saved['id'], connection_type='self_hosted')
+            configs.save('agent', 'http://changed.test/v1', 'demo', '', saved['id'], connection_type='self_hosted',
+                         self_hosted_opt_in=True)
         elif scenario == 'narrowed':
             state['maximum'] = 1024
             await asyncio.to_thread(probe.query, configs.resolve(saved['id'], 'agent'), manual=True)
@@ -850,7 +854,7 @@ def test_assistant_parameters_at_admission_and_gateway(tmp_path, monkeypatch, lo
             assert messages[0]['text'] == 'Keep this prompt'
             assert messages[-1]['status'] == 'complete'
             if scenario != 'native':
-                assert len(posts) == 1 and posts[0]['max_tokens'] == 8192
+                assert len(posts) == 1 and posts[0]['max_tokens'] == posted.get(scenario, GATEWAY_MAX_TOKENS)
         if scenario == 'native':
             assert not queries and not checked and not posts
         else:

@@ -57,6 +57,7 @@ export type ModelOptions = Pick<
 export interface ModelConfigInput {
   nextLabsToken?: string;
   capabilityAutoCheck?: boolean | null;
+  selfHostedOptIn?: boolean;
   kind: ModelKind;
   url: string;
   modelId: string;
@@ -159,6 +160,7 @@ export interface ConnectionSaveRequest {
   authMode: "none" | "bearer";
   proxyMode: "system" | "direct";
   capabilityAutoCheck?: boolean | null;
+  selfHostedOptIn?: boolean;
   providerId?: string;
   requestId?: string;
   previousRequestId?: string;
