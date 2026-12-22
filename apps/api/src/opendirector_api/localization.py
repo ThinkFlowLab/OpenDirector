@@ -9,6 +9,7 @@ import re
 from fastapi import Request
 
 
+from opendirector.domain.memory_errors import observation_error_message
 from opendirector.domain.timeline_errors import timeline_error_message
 from opendirector.domain.library.url_import import url_import_message
 
@@ -106,6 +107,11 @@ ENGLISH_BY_CODE = {
     'higgsfield_reference_changed': 'A reference asset changed. Review the inputs before submitting again.',
     'higgsfield_frames': 'Each frame slot accepts one image. A last frame requires a first frame.',
     'higgsfield_references': 'Reference mode requires at least one image, video, or audio clip. Check the reference roles.',
+    'higgsfield_muse_duration': 'Each Muse reference clip must be at least 4 seconds. Videos including the source may total up to 30 seconds. Audio may total up to 30 seconds.',
+    'higgsfield_muse_media': 'Use Muse reference mode for up to 20 images, 5 videos and 5 audio clips. The extension source video is separate.',
+    'higgsfield_muse_edit': 'Muse editing requires one source video and accepts optional images. Remove audio references.',
+    'higgsfield_muse_extend': 'Muse extension requires a source video. The first video in reference order is the source.',
+    'higgsfield_muse': 'Muse Video 2.0 requires a prompt (1–32,000 characters), a supported aspect ratio, 720p and 4–30 whole seconds. Audio controls are unavailable.',
     'higgsfield_kling_output': 'Kling 4.5 Preview supports 480p drafts, 1080p finals and whole seconds from 3 to 45.',
     'higgsfield_kling_mode': 'Kling 4.5 Preview supports text or first/last frames only.',
     'higgsfield_kling_parameters': 'Choose a supported aspect ratio. Kling 4.5 Preview has no audio switch.',
@@ -230,6 +236,11 @@ ENGLISH_BY_CODE = {
     'happywan_media': 'Check the reference file format, dimensions, length and the model reference limits.',
     'happywan_prompt': 'Enter a HappyWan prompt or reference. Editing and extension require an instruction of up to 25,000 characters.',
     'kling_cancel': 'Remote Kling cancellation is not connected. The task may continue running and incur charges.',
+    'image_input_ready': 'The selected model and runtime accept structured image input.',
+    'image_input_policy_off': 'Image attachments are turned off; no image bytes will be sent.',
+    'image_input_model_unsupported': 'The selected model does not declare image input; no image bytes will be sent.',
+    'image_input_transport_unsupported': 'The selected runtime or transport does not support structured image input.',
+    'image_input_runtime_unknown': 'Unknown runtime; treated as not supporting image input.',
     'capability_unavailable': 'This request is not supported.',
     'capability_paused': 'Service paused. Resume it and try again.',
     'image_input_count': 'Too many input images.',
@@ -327,6 +338,9 @@ ENGLISH_BY_CODE = {
     "zhipu_speech_reference": "GLM-TTS does not accept references. Enter speech text and select a voice.",
     "moss_prompt_limit": "MOSS requires a nonempty prompt of at most 4,000 characters, including text references.",
     "image_decode": "The image could not be decoded. Check its actual format and file integrity.",
+    "video_decode": "The video could not be decoded. Check its actual format and file integrity.",
+    "video_thumbnail_runtime_unavailable": "The local runtime lacks the FFmpeg or image encoding capability required to generate video thumbnails. Install a full FFmpeg build and retry.",
+    "video_thumbnail_timeout": "Video thumbnail generation timed out. Retry later.",
     "asset_preview_unsupported": "This asset type does not support this preview format.",
     "video_compat_ffmpeg_missing": "Compatible video conversion requires FFmpeg. Install FFmpeg, ensure ffmpeg and ffprobe are in PATH, and restart the server.",
     "video_compat_missing_item": "This video node no longer exists.",
@@ -557,7 +571,8 @@ def localized_error_for_language(
     if code == 'agent_dependency_unavailable' and 'git' in chinese.lower():
         return (chinese if not wants_english_language(language) else
                 'Bundled Agent requires Git. Install Git and ensure git is on PATH, then restart the service.')
-    specific = (timeline_error_message(code, language) or url_import_message(code, language, chinese)
+    specific = (timeline_error_message(code, language) or observation_error_message(code, language)
+                or url_import_message(code, language, chinese)
                 or contract_message(code, language, chinese))
     if specific is not None:
         return specific
