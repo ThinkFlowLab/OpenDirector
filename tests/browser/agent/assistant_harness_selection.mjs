@@ -111,7 +111,7 @@ try {
 
   const addImage = page.getByRole("toolbar", { name: "Canvas creation tools" })
     .getByRole("button", { name: "Add Image", exact: true });
-  const imageSources = async () => (await api(path + "/canvas")).generationSpecs
+  const imageSources = async () => (await api(path)).generationSpecs
     .filter(spec => spec.kind === "image").map(spec => spec.modelConfigId);
   const expectedSources = [];
   for (const afterRefresh of [true, false]) {
