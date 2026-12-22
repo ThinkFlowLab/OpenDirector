@@ -676,3 +676,13 @@ def test_bailian_error_codes_are_arabic():
     for code, arabic in expected.items():
         assert code in ENGLISH_BY_CODE
         assert ARABIC_BY_CODE[code] == arabic
+
+
+def test_observation_errors_arabic_primary_subtag_only():
+    from opendirector.domain.memory_errors import OBSERVATION_ARABIC, OBSERVATION_MESSAGES
+
+    for code, (chinese, _english) in OBSERVATION_MESSAGES.items():
+        for language in ('ar', 'ar-EG', 'ar_EG'):
+            assert localized_error(request(language), chinese=chinese, status=409, code=code) == OBSERVATION_ARABIC[code]
+        for language in ('arn', 'arn-CL'):
+            assert localized_error(request(language), chinese=chinese, status=409, code=code) == chinese

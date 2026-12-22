@@ -33,7 +33,7 @@ def observation_error_message(code: str, language: str | None) -> str | None:
     messages = OBSERVATION_MESSAGES.get(code)
     if messages is None:
         return None
-    if (language or '').lower().startswith('ar'):
+    if (language or '').lower().replace('_', '-').split('-')[0] == 'ar':
         return OBSERVATION_ARABIC[code]
     english = (language or '').lower().startswith('en')
     return messages[1 if english else 0]

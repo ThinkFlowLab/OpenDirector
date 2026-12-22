@@ -76,7 +76,7 @@ test("Arabic plurals use zero one two few many and other forms", () => {
   assert.equal(translate("ar-EG", "settings.workspace"), "مجلد بيانات المشاريع");
   assert.equal(
     translate("ar-EG", "settings.workspaceHint"),
-    "تعيش المشاريع في المجلد الفرعي projects. أعد التشغيل لتبديل المشاريع. تبقى بيانات اعتماد النماذج والإعدادات في مساحة العمل الأصلية. تبقى الملفات الحالية في مكانها.",
+    "تعيش المشاريع والأصول وبيانات المشروع هنا. تقع بيئات الاستدلال افتراضيًا في المجلد الفرعي .opendirector/local-inference. اختر مجلدًا خاصًا موثوقًا. أعد التشغيل لتبديل المشاريع. تبقى إعدادات التطبيق وبيانات الاعتماد في مكانها.",
   );
   assert.equal(
     translate("ar-EG", "settings.folderUnavailable"),
@@ -100,7 +100,7 @@ test("Arabic plurals use zero one two few many and other forms", () => {
   assert.equal(translate("ar-EG", "settings.folderHidden"), "إظهار المجلدات المخفية");
   assert.equal(translate("ar-EG", "settings.folderSelect"), "اختيار هذا المجلد");
   assert.equal(translate("ar-EG", "settings.hfHome"), "مجلد النماذج المحلية");
-  assert.equal(translate("ar-EG", "settings.comfyRuntime"), "بيئة تشغيل ComfyUI");
+  assert.equal(translate("ar-EG", "settings.diskUnavailable"), "مساحة القرص غير متاحة");
   assert.equal(
     translate("ar-EG", "settings.storageChange"),
     "تغيير مواقع التخزين",
@@ -108,7 +108,7 @@ test("Arabic plurals use zero one two few many and other forms", () => {
   assert.equal(translate("ar-EG", "settings.storageBack"), "العودة إلى الإعداد");
   assert.equal(
     translate("ar-EG", "settings.storageExplain"),
-    "مجلد المشروع لا يتحكم في تخزين النماذج. اختر موقعين منفصلين للأوزان وبيئة الاستدلال. الملفات الحالية تبقى في مكانها. أعد تشغيل تطبيق سطح المكتب أو الخدمة الخلفية، ثم عُد إلى هذا النموذج لإعادة التحقق من المساحة.",
+    "لتغيير ذاكرة التخزين المؤقت اختر النماذج المحلية. تبدّل بيانات المشروع قائمة المشاريع وبيئة الاستدلال الافتراضية. تبقى الملفات الحالية في مكانها. أعد التشغيل وأعد التحقق من المساحة.",
   );
   assert.equal(translate("ar-EG", "firstRun.harnessHint"), "اختر مساعدًا لاستخدام إعداده الحالي.");
   assert.equal(translate("ar-EG", "firstRun.checkAgain"), "تحقق مرة أخرى");
