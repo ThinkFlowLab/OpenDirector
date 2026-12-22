@@ -442,3 +442,28 @@ test("converged toolbar group labels resolve to Arabic values", () => {
     "التخطيط والمظهر",
   );
 });
+
+test("Model Studio multi-modal labels resolve to Arabic values", () => {
+  assert.equal(
+    translate("ar-EG", "models.protocolOption.bailianImage"),
+    "واجهة توليد صور Alibaba Cloud Model Studio",
+  );
+  assert.equal(
+    translate("ar-EG", "models.protocolOption.bailianAudio"),
+    "واجهة تركيب كلام Alibaba Cloud Model Studio",
+  );
+  assertArabic(
+    translate("ar-EG", "models.connection.rejectReason.bailianConnection"),
+  );
+  assertArabic(
+    translate("ar-EG", "models.service.bailianWorkspaceUrl", {
+      region: "بكين",
+      regionCode: "cn-beijing",
+    }),
+  );
+  assertArabic(
+    translate("ar-EG", "models.service.bailianCanonicalDetected", {
+      region: "بكين",
+    }),
+  );
+});

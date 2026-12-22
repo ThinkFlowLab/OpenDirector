@@ -97,6 +97,13 @@ const copy = {
     willEnableOne: model => `Will enable 1 model; continue with ${model}`,
     saveAndContinue: "Save and continue", chooseHarness: "Choose an existing harness",
   },
+  "ar-EG": {
+    provider: "المزوّد", zhipu: "Zhipu BigModel", fetch: "جلب النماذج", apiKey: "مفتاح API",
+    startSetup: "ابدأ الآن", configureLanguage: "أعدّ نموذج لغة", addLanguage: "إضافة نموذج لغة",
+    current: "الحالي", currentAria: id => `استخدام \u2068${id}\u2069 كنموذج حالي`,
+    willEnableOne: model => `سيتم تفعيل \u20681\u2069 نموذج؛ المتابعة باستخدام \u2068${model}\u2069`,
+    saveAndContinue: "حفظ ومتابعة", chooseHarness: "اختر بيئة مساعد موجودة",
+  },
 };
 
 const browser = await launchBrowser();
@@ -721,12 +728,12 @@ try {
     await englishWizard.close();
   }
 
-  for (const locale of ["zh-CN", "en-US"]) {
+  for (const locale of ["zh-CN", "en-US", "ar-EG"]) {
     const soloWizard = await browser.newPage({ locale, viewport: { width: 1440, height: 1000 } });
     try {
       soloWizard.setDefaultTimeout(15000);
       await soloWizard.addInitScript((value) => localStorage.setItem("opendirector.locale.v1", value), locale);
-      const soloModel = `solo-model-${locale === "zh-CN" ? "zh" : "en"}`;
+      const soloModel = `solo-model-${locale === "zh-CN" ? "zh" : locale === "ar-EG" ? "ar" : "en"}`;
       await soloWizard.route("**/api/model-configs/discover", (route) =>
         route.fulfill({ json: { models: [soloModel] } }));
       const soloProjectId = crypto.randomUUID();
@@ -741,15 +748,16 @@ try {
       await button(labels.startSetup, soloDialog).click();
       await button(labels.configureLanguage, soloDialog).click();
       await button(labels.addLanguage, soloDialog).click();
-      await soloWizard.getByRole("combobox", { name: locale === "zh-CN" ? "提供商" : "Provider", exact: true }).click();
+      await soloWizard.getByRole("combobox", { name: labels.provider, exact: true }).click();
       await soloWizard.getByRole("option", { name: labels.zhipu, exact: true }).click();
-      await soloWizard.getByLabel("API Key", { exact: true }).fill(fixtureKey);
+      await soloWizard.getByLabel(labels.apiKey ?? "API Key", { exact: true }).fill(fixtureKey);
       await button(labels.fetch, soloDialog).click();
       const soloPicker = soloDialog.locator(".cw-model-picker");
       const soloRadio = soloPicker.getByRole("radio", { name: labels.currentAria(soloModel), exact: true });
       await soloRadio.waitFor();
       assert.equal(await soloRadio.isChecked(), true,
         `${locale}: the single selected model is the current model`);
+      await soloPicker.getByText(labels.current, { exact: true }).waitFor();
       await soloDialog.locator(".cw-model-save-status").getByText(
         labels.willEnableOne(soloModel), { exact: true }).waitFor();
       const soloSave = soloWizard.waitForResponse((response) =>
@@ -787,8 +795,8 @@ try {
       "the chosen current model stays primary through multi-modal Bailian save",
       "international Bailian agent setup shows the regional key link, workspace note, and clears keys across canonical regions",
       "editing a saved out-of-preset Bailian model keeps it visible and selected across key and proxy edits",
-      "the first-run wizard current-model controls are localized in both languages",
-      "a single selected language model is current and named in the footer in both languages",
+      "the first-run wizard current-model controls are localized in Chinese, English, and Arabic",
+      "a single selected language model is current and named in the footer in Chinese, English, and Arabic",
       "each selected model exposes its service capability toggle and editable input modality controls",
       "the first-run wizard exposes the labelled capability toggle and modality controls",
       "an edited selection survives refresh",

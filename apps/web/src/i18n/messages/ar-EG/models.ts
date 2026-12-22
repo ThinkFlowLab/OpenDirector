@@ -180,6 +180,13 @@ export const models = {
   "models.connection.rejectReason.serviceRejected":
     "رفضت الخدمة المصادقة أو أنها غير متاحة",
   "models.connection.rejectReason.generic": "رفضت الخدمة الإعداد",
+  "models.connection.rejectReason.bailianConnection": "عنوان Model Studio أو مصادقة مفتاح API غير صالحة",
+  "models.connection.rejectReason.bailianModel": "نموذج Model Studio لا يدعم هذا النوع",
+  "models.connection.rejectReason.bailianImagePrompt": "مطالبة صورة Model Studio فارغة أو تتجاوز 8,000 حرف",
+  "models.connection.rejectReason.bailianImageReference": "توليد صور Model Studio يقبل مطالبات نصية فقط",
+  "models.connection.rejectReason.bailianSpeechText": "نص كلام Model Studio فارغ أو يتجاوز 600 حرف",
+  "models.connection.rejectReason.bailianSpeechVoice": "اسم صوت Model Studio غير صالح",
+  "models.connection.rejectReason.bailianSpeechReference": "تركيب كلام Model Studio لا يقبل المراجع",
   "models.services.empty": "لا توجد خدمات مُعدّة",
   "models.services.support":
     "يدعم واجهات المزوّدين وخدمات vLLM / vLLM-Omni المستضافة ذاتيًا.",
@@ -244,8 +251,8 @@ export const models = {
   "models.service.storageIncomplete":
     "املأ مفتاح الوصول والمفتاح السري والحاوية والمنطقة معًا، أو اترك الحقول الأربعة كلها فارغة.",
   "models.service.urlNote": "أدخل رابط API الأساسي الذي توفره خدمتك.",
-  "models.service.beijingWorkspaceUrl":
-    "استخدم مفتاح API لبكين. لاستخدام نقطة نهاية مساحة العمل، أدخل https://<workspace-id>.cn-beijing.maas.aliyuncs.com/compatible-mode/v1 مع معرّف مساحة العمل.",
+  "models.service.bailianWorkspaceUrl":
+    "استخدم مفتاح API لـ Model Studio لمنطقة {region}. لنقطة نهاية مساحة العمل، أدخل https://<workspace-id>.{regionCode}.maas.aliyuncs.com/compatible-mode/v1 مع معرّف مساحة العمل.",
   "models.service.capabilities": "إمكانيات الخدمة",
   "models.service.referenceOutput": "المراجع والإخراج",
   "models.service.textInput": "نص",
@@ -356,16 +363,22 @@ export const models = {
   "models.protocolOption.asr": "واجهة التعرف على الكلام vLLM-Omni",
   "models.protocolOption.happywanVideo":
     "واجهة فيديو Alibaba Cloud Model Studio",
+  "models.protocolOption.bailianImage":
+    "واجهة توليد صور Alibaba Cloud Model Studio",
+  "models.protocolOption.bailianAudio":
+    "واجهة تركيب كلام Alibaba Cloud Model Studio",
   "models.service.bailianGetKey": "الحصول على مفتاح Model Studio API ‏({region})",
   "models.service.bailianBaseUrl": "عنوان الأساس (Base URL)",
   "models.service.bailianGetConnection":
     "الحصول على عنوان أساس Model Studio ومفتاح API ‏({region})",
   "models.service.bailianWorkspaceNote":
-    "انسخ عنوان الأساس بنظام الدفع حسب الاستخدام ومفتاح API من مساحة عمل Model Studio نفسها.",
+    "الافتراضي هو عنوان وضع التوافق لـ Alibaba Cloud Model Studio (بكين)؛ ويُدعم أيضًا عنوان وضع التوافق الدولي (سنغافورة). يمكنك لصق عنوان أساس مساحة عمل واستخدام مفتاح API لمساحة العمل نفسها.",
   "models.service.bailianWorkspaceDetected":
     "مساحة العمل المكتشفة {id} · {region}",
+  "models.service.bailianCanonicalDetected":
+    "يُستخدم العنوان الافتراضي لـ Alibaba Cloud Model Studio ({region})",
   "models.service.bailianWorkspaceRequired":
-    "الصق عنوان الأساس بصيغة HTTPS لمساحة عمل Model Studio الخاصة بك. يجب أن ينتهي النطاق بـ .maas.aliyuncs.com.",
+    "أدخل عنوان الأساس بصيغة HTTPS لوضع توافق Alibaba Cloud Model Studio أو لمساحة عملك.",
   "models.service.bailianEndpoint": "عنوان الطلب",
   "models.service.bailianRegion.cn-beijing": "بكين",
   "models.service.bailianRegion.ap-southeast-1": "سنغافورة",

@@ -650,3 +650,20 @@ def test_git_dependency_error_is_arabic_for_arabic_requests():
             language, chinese=chinese, status=503,
             code='agent_dependency_unavailable').startswith(
                 'Bundled Agent requires Git.')
+
+
+def test_bailian_error_codes_are_arabic():
+    from opendirector_api.localization import ARABIC_BY_CODE, ENGLISH_BY_CODE
+    expected = {
+        'bailian_connection': 'استخدم عنوان أساس وضع توافق Model Studio مع مصادقة مفتاح API.',
+        'bailian_model': 'اختر نموذج Model Studio يدعم هذا النوع.',
+        'bailian_image_prompt': 'أدخل مطالبة صورة Model Studio لا تتجاوز 8,000 حرف.',
+        'bailian_image_reference': 'توليد صور Model Studio يقبل مطالبات نصية فقط. أزل الصور المرجعية.',
+        'bailian_speech_text': 'أدخل نص كلام Model Studio لا يتجاوز 600 حرف.',
+        'bailian_speech_voice': 'أدخل اسم صوت Model Studio صالحًا.',
+        'bailian_speech_reference': 'تركيب كلام Model Studio لا يقبل المراجع. أدخل نص الكلام واختر صوتًا.',
+        'connection_request_conflict': 'تغيّر محتوى الإرسال. أرسل الاتصال المحدّث مرة أخرى.',
+    }
+    for code, arabic in expected.items():
+        assert code in ENGLISH_BY_CODE
+        assert ARABIC_BY_CODE[code] == arabic
