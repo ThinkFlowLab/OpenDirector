@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from io import BytesIO
 import json
 import os
 import platform
@@ -17,6 +18,7 @@ HERE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(HERE / 'packages' / 'core' / 'src'), str(HERE / 'apps' / 'api' / 'src')]
 
 from fastapi.testclient import TestClient
+from PIL import Image
 from opendirector.agent import memory as agent_memory
 from opendirector.domain.memory import MemoryEvidence, MemoryRecord, MemoryScope
 from opendirector.infrastructure.local_projects import LocalProjects
@@ -28,11 +30,15 @@ from opendirector_api.main import create_app
 PROJECT_ID = UUID('22222222-2222-4222-8222-222222222222')
 PROJECT_NAME = 'M12 Net Benefit Calibration'
 MEMORY_MARKER = 'image → Model X'
+IMAGE_NAME = 'm12-shot.png'
+IMAGE_SIZE = (64, 48)
+IMAGE_COLOR = (200, 30, 30)
 TASKS = (
     {'prompt': 'Plan the storyboard using the saved image preference.', 'correction': False},
     {'prompt': 'Confirm the image model for the next shot.', 'correction': False},
     {'prompt': 'That is wrong; use the saved image model for the final render.', 'correction': True},
     {'prompt': 'Summarize what the saved preference contributed.', 'correction': False},
+    {'prompt': 'Attach the referenced shot image and confirm the model.', 'correction': False, 'image': True},
 )
 CORRECTION_PATTERN = re.compile(r'^\s*(that is wrong|wrong|incorrect|不对|错了|纠正)\b', re.IGNORECASE)
 MODEL_CONFIG = {
@@ -44,6 +50,7 @@ MODEL_CONFIG = {
     'protocol': 'openai',
     'authMode': 'none',
     'apiKey': '',
+    'inputModalities': ['text', 'image'],
 }
 
 
@@ -61,7 +68,8 @@ def _seed_record(project_id):
         evidence=(MemoryEvidence(
             turnId=UUID('44444444-4444-4444-8444-444444444444'),
             conversationId=uuid5(project_id, 'assistant'),
-            configFingerprint=agent_memory.turn_config_fingerprint('default', MODEL_CONFIG),
+            configFingerprint=agent_memory.turn_config_fingerprint(
+                'default', MODEL_CONFIG, policy_enabled=True),
             source='preference-change',
         ),),
         confidence=0.9,
@@ -102,6 +110,7 @@ async def _fixture_stream(self, run):
     task = next((item for item in TASKS if item['prompt'] in content), None)
     if task is None:
         raise AssertionError('fixture received an unknown prompt')
+    images = tuple(getattr(run, 'image_attachments', ()) or ())
     state = {
         'turnId': str(run.turn_id),
         'prompt': task['prompt'],
@@ -111,6 +120,8 @@ async def _fixture_stream(self, run):
             run.messages, ensure_ascii=False, sort_keys=True).encode('utf-8')),
         'memoryInjected': injected,
         'memoryContainsPreference': memory_ok,
+        'imageAttachments': len(images),
+        'imageAttachmentBytes': sum(item.bytes for item in images),
         'tools': [],
     }
     capture['turns'].append(state)
@@ -204,9 +215,15 @@ async def _fixture_stream(self, run):
             ):
                 yield event
             text = 'Correction could not be applied without the saved image model.'
-    else:
+    elif index == 3:
         text = ('Final summary: Model X applied from memory.' if memory_ok
                 else 'Final summary: no saved memory available.')
+    else:
+        if images:
+            text = ('Image attached and Model X confirmed from memory.' if memory_ok
+                    else 'Image attached; no saved memory available.')
+        else:
+            text = 'Image attachment was not selected.'
     yield {'type': 'delta', 'text': text}
 
 
@@ -235,6 +252,36 @@ def _restore_agent(original_stream, original_available, original_skills, origina
     ModelConfigs.resolve = original_resolve
 
 
+def _create_image_asset(client, base):
+    buffer = BytesIO()
+    Image.new('RGB', IMAGE_SIZE, IMAGE_COLOR).save(buffer, format='PNG')
+    raw = buffer.getvalue()
+    handle = str(uuid5(PROJECT_ID, 'image-upload'))
+    uploaded = client.put(
+        base + '/uploads/' + handle,
+        content=raw,
+        headers={'X-Asset-Name': IMAGE_NAME},
+    )
+    if uploaded.status_code != 200:
+        raise AssertionError(f'image upload failed: {uploaded.text}')
+    imported = client.post(base + '/commands', json={
+        'type': 'asset.import',
+        'commandId': str(uuid5(PROJECT_ID, 'image-import')),
+        'projectId': str(PROJECT_ID),
+        'payload': {'uploadHandle': handle, 'name': IMAGE_NAME, 'expectedKind': 'image'},
+    })
+    if imported.status_code != 200:
+        raise AssertionError(f'image import failed: {imported.text}')
+    return {
+        'assetId': str(imported.json()['changed'][0]['id']),
+        'name': IMAGE_NAME,
+        'mimeType': 'image/png',
+        'width': IMAGE_SIZE[0],
+        'height': IMAGE_SIZE[1],
+        'sourceBytes': len(raw),
+    }
+
+
 def _create_template(root):
     client_headers = {
         'X-OpenDirector-Request': '1',
@@ -255,6 +302,14 @@ def _create_template(root):
                 raise AssertionError(f'project creation failed: {created.text}')
             directory = _project_directory(root, PROJECT_ID)
             MemoryStore(directory).append_record(_seed_record(PROJECT_ID))
+            opened = client.post(base + '/open')
+            if opened.status_code != 200:
+                raise AssertionError(f'project open failed: {opened.text}')
+            asset = _create_image_asset(client, base)
+            released = client.delete('/api/creation/sessions/55555555-5555-4555-8555-555555555555')
+            if released.status_code != 200:
+                raise AssertionError(f'project release failed: {released.text}')
+            return asset
     finally:
         if previous is None:
             os.environ.pop('OPENDIRECTOR_MEMORY', None)
@@ -276,14 +331,16 @@ def _median(values):
     return round((ordered[middle - 1] + ordered[middle]) / 2, 3)
 
 
-def _run_mode(template_root, destination, mode):
+def _run_mode(template_root, destination, mode, image_asset_id):
     shutil.copytree(template_root, destination)
     capture = {'turns': [], 'modelCalls': 0}
     _fixture_stream.capture = capture
     original_stream = agent.AgentRuntimes.stream
     agent.AgentRuntimes.stream = _fixture_stream
     previous = os.environ.get('OPENDIRECTOR_MEMORY')
+    previous_attachments = os.environ.get('OPENDIRECTOR_IMAGE_ATTACHMENTS')
     os.environ['OPENDIRECTOR_MEMORY'] = mode
+    os.environ['OPENDIRECTOR_IMAGE_ATTACHMENTS'] = 'on'
     headers = {
         'X-OpenDirector-Request': '1',
         'X-OpenDirector-Session': f'66666666-6666-4666-8666-{1 if mode == "off" else 2:012d}',
@@ -304,13 +361,17 @@ def _run_mode(template_root, destination, mode):
             conversation_messages = []
             for index, task in enumerate(TASKS):
                 turn_id = str(uuid5(PROJECT_ID, f'turn-{index}'))
-                started = time.perf_counter()
-                response = client.post(assistant + '/turns', json={
+                payload = {
                     'id': turn_id,
                     'runtime': 'default',
                     'conversationId': conversation_id,
                     'text': task['prompt'],
-                })
+                }
+                if task.get('image'):
+                    payload['modelId'] = MODEL_CONFIG['id']
+                    payload['assets'] = [image_asset_id]
+                started = time.perf_counter()
+                response = client.post(assistant + '/turns', json=payload)
                 latency_ms = (time.perf_counter() - started) * 1000.0
                 if response.status_code != 200:
                     raise AssertionError(f'turn failed: {response.text}')
@@ -324,6 +385,7 @@ def _run_mode(template_root, destination, mode):
                 timing = json.loads(timing_path.read_text(encoding='utf-8'))
                 memory_audit = timing.get('memory') or {}
                 envelope = memory_audit.get('envelope') or {}
+                attachment_audit = timing.get('attachment') or {}
                 failed_tools = [item for item in captured['tools'] if item['status'] == 'failed']
                 failed = reply.get('status') != 'complete' or bool(reply.get('error')) or bool(failed_tools)
                 turns.append({
@@ -341,6 +403,14 @@ def _run_mode(template_root, destination, mode):
                     'memoryAuditPresent': bool(memory_audit),
                     'memoryEnvelopeBytes': int(envelope.get('bytes') or 0),
                     'memoryEnvelopeInjected': bool(envelope.get('injected')),
+                    'attachmentAuditPresent': bool(attachment_audit),
+                    'attachmentEnabled': bool(attachment_audit.get('enabled')),
+                    'attachmentReason': str(attachment_audit.get('reason') or ''),
+                    'attachmentSelectedCount': int(attachment_audit.get('selectedCount') or 0),
+                    'attachmentTotalBytes': int(attachment_audit.get('totalBytes') or 0),
+                    'attachmentReserveBytes': int(attachment_audit.get('reserveBytes') or 0),
+                    'fixtureAttachmentCount': captured['imageAttachments'],
+                    'fixtureAttachmentBytes': captured['imageAttachmentBytes'],
                     'turnLatencyMs': round(latency_ms, 3),
                     'tools': captured['tools'],
                     'failed': failed,
@@ -365,7 +435,10 @@ def _run_mode(template_root, destination, mode):
             )
             return {
                 'mode': mode,
-                'env': {'OPENDIRECTOR_MEMORY': mode},
+                'env': {
+                    'OPENDIRECTOR_MEMORY': mode,
+                    'OPENDIRECTOR_IMAGE_ATTACHMENTS': 'on',
+                },
                 'turns': turns,
                 'samples': {'turns': len(turns)},
                 'inputBytes': sum(turn['inputBytes'] for turn in turns),
@@ -375,6 +448,13 @@ def _run_mode(template_root, destination, mode):
                 'memoryInjectedTurns': sum(1 for turn in turns if turn['memoryInjected']),
                 'memoryEnvelopeInjectedTurns': sum(1 for turn in turns if turn['memoryEnvelopeInjected']),
                 'memoryAuditTurns': sum(1 for turn in turns if turn['memoryAuditPresent']),
+                'attachmentAuditTurns': sum(1 for turn in turns if turn['attachmentAuditPresent']),
+                'attachmentEnabledTurns': sum(1 for turn in turns if turn['attachmentEnabled']),
+                'attachmentSelectedCount': sum(turn['attachmentSelectedCount'] for turn in turns),
+                'attachmentTotalBytes': sum(turn['attachmentTotalBytes'] for turn in turns),
+                'attachmentReserveBytes': sum(turn['attachmentReserveBytes'] for turn in turns),
+                'fixtureAttachmentCount': sum(turn['fixtureAttachmentCount'] for turn in turns),
+                'fixtureAttachmentBytes': sum(turn['fixtureAttachmentBytes'] for turn in turns),
                 'turnLatencyMs': [turn['turnLatencyMs'] for turn in turns],
                 'toolCalls': len(tool_calls),
                 'observationCalls': len(observation_calls),
@@ -395,6 +475,10 @@ def _run_mode(template_root, destination, mode):
             os.environ.pop('OPENDIRECTOR_MEMORY', None)
         else:
             os.environ['OPENDIRECTOR_MEMORY'] = previous
+        if previous_attachments is None:
+            os.environ.pop('OPENDIRECTOR_IMAGE_ATTACHMENTS', None)
+        else:
+            os.environ['OPENDIRECTOR_IMAGE_ATTACHMENTS'] = previous_attachments
 
 
 def _aggregate(mode_results, mode):
@@ -406,6 +490,13 @@ def _aggregate(mode_results, mode):
         'memoryInjectedTurns',
         'memoryEnvelopeInjectedTurns',
         'memoryAuditTurns',
+        'attachmentAuditTurns',
+        'attachmentEnabledTurns',
+        'attachmentSelectedCount',
+        'attachmentTotalBytes',
+        'attachmentReserveBytes',
+        'fixtureAttachmentCount',
+        'fixtureAttachmentBytes',
         'toolCalls',
         'observationCalls',
         'repeatedToolCalls',
@@ -448,6 +539,23 @@ def _aggregate(mode_results, mode):
             'memoryInjectedTurns': total('memoryInjectedTurns'),
             'auditTurns': total('memoryAuditTurns'),
         },
+        'attachment': {
+            'auditTurns': total('attachmentAuditTurns'),
+            'enabledTurns': total('attachmentEnabledTurns'),
+            'selectedCount': total('attachmentSelectedCount'),
+            'selectedCountPerTurn': per_turn('attachmentSelectedCount'),
+            'totalBytes': total('attachmentTotalBytes'),
+            'totalBytesPerTurn': per_turn('attachmentTotalBytes'),
+            'reserveBytes': total('attachmentReserveBytes'),
+            'reserveBytesPerTurn': per_turn('attachmentReserveBytes'),
+            'fixtureCount': total('fixtureAttachmentCount'),
+            'fixtureBytes': total('fixtureAttachmentBytes'),
+            'reasons': [
+                turn['attachmentReason']
+                for result in mode_results
+                for turn in result['turns']
+            ],
+        },
         'turnLatencyMs': {
             'samples': latencies,
             'count': len(latencies),
@@ -486,7 +594,23 @@ def _delta(off, auto):
         'failedTurns': auto['failedTurns'] - off['failedTurns'],
         'userCorrectionTurns': auto['userCorrectionTurns'] - off['userCorrectionTurns'],
         'correctionOrFailedTurns': auto['correctionOrFailedTurns'] - off['correctionOrFailedTurns'],
+        'attachmentSelectedCount': (
+            auto['attachment']['selectedCount'] - off['attachment']['selectedCount']
+        ),
+        'attachmentTotalBytes': (
+            auto['attachment']['totalBytes'] - off['attachment']['totalBytes']
+        ),
+        'attachmentReserveBytes': (
+            auto['attachment']['reserveBytes'] - off['attachment']['reserveBytes']
+        ),
     }
+
+
+def _report_path(output):
+    try:
+        return output.relative_to(HERE).as_posix()
+    except ValueError:
+        return output.name
 
 
 def _head_commit():
@@ -511,13 +635,23 @@ def run_calibration(*, runs=1):
     try:
         template = workroot / 'template'
         template.mkdir()
-        _create_template(template)
+        image_attachment = _create_template(template)
         raw_runs = []
         off_results = []
         auto_results = []
         for run_index in range(runs):
-            off = _run_mode(template, workroot / f'run-{run_index + 1}-off', 'off')
-            auto = _run_mode(template, workroot / f'run-{run_index + 1}-auto', 'auto')
+            off = _run_mode(
+                template,
+                workroot / f'run-{run_index + 1}-off',
+                'off',
+                image_attachment['assetId'],
+            )
+            auto = _run_mode(
+                template,
+                workroot / f'run-{run_index + 1}-auto',
+                'auto',
+                image_attachment['assetId'],
+            )
             off_results.append(off)
             auto_results.append(auto)
             raw_runs.append({'off': off, 'auto': auto})
@@ -532,6 +666,7 @@ def run_calibration(*, runs=1):
                 'runtime': 'default',
                 'memoryModes': ['off', 'auto'],
                 'memoryMarker': MEMORY_MARKER,
+                'imageAttachment': image_attachment,
                 'tasks': [dict(task) for task in TASKS],
                 'runs': runs,
             },
@@ -539,16 +674,22 @@ def run_calibration(*, runs=1):
                 'python': platform.python_version(),
                 'platform': platform.platform(),
                 'switches': {
-                    'off': {'OPENDIRECTOR_MEMORY': 'off'},
-                    'auto': {'OPENDIRECTOR_MEMORY': 'auto'},
+                    'off': {
+                        'OPENDIRECTOR_MEMORY': 'off',
+                        'OPENDIRECTOR_IMAGE_ATTACHMENTS': 'on',
+                    },
+                    'auto': {
+                        'OPENDIRECTOR_MEMORY': 'auto',
+                        'OPENDIRECTOR_IMAGE_ATTACHMENTS': 'on',
+                    },
                 },
-                'note': 'Only OPENDIRECTOR_MEMORY differs between off and auto; each run uses a fresh copy of the same seeded isolated project and an opaque client session id.',
+                'note': 'Only OPENDIRECTOR_MEMORY differs between off and auto; both arms enable the same one-turn image attachment policy; each run uses a fresh copy of the same seeded isolated project and an opaque client session id.',
             },
             'fixture': {
                 'kind': 'deterministic loopback AgentRuntimes.stream fixture',
                 'providerCalls': 0,
                 'hotPathExtraModelCalls': summary_auto['extraModelCalls'],
-                'note': 'Memory envelope bytes, prompt bytes, reply bytes and wall-clock latency come from the real app, persistence and timing files; tool/observation calls, repeated calls and failed turns come from the deterministic in-process fixture script events.',
+                'note': 'Memory envelope bytes, attachment audit bytes, prompt bytes, reply bytes and wall-clock latency come from the real app, persistence and timing files; the uploaded PNG image asset is encoded and selected by the real attachment path; tool/observation calls, repeated calls and failed turns come from the deterministic in-process fixture script events.',
             },
             'measurement': {
                 'measured': [
@@ -556,6 +697,9 @@ def run_calibration(*, runs=1):
                     'inputMessagesBytes (UTF-8 bytes of serialized runtime messages)',
                     'outputBytes (UTF-8 bytes of persisted assistant reply text)',
                     'memoryEnvelopeBytes (timing audit memory.envelope.bytes)',
+                    'attachmentSelectedCount (timing audit attachment.selectedCount)',
+                    'attachmentTotalBytes (timing audit attachment.totalBytes)',
+                    'attachmentReserveBytes (timing audit attachment.reserveBytes)',
                     'turnLatencyMs (wall-clock around POST /assistant/turns)',
                     'toolCalls/repeatedToolCalls/observationCalls/repeatedObservationCalls (fixture-scripted tool events)',
                     'userCorrectionTurns/failedTurns/correctionOrFailedTurns (prompts, persisted user texts and fixture tool/reply status)',
@@ -592,7 +736,7 @@ def main(argv=None):
     if options.raw_out:
         output = Path(options.raw_out).expanduser().resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
-        report['rawResultPath'] = str(output)
+        report['rawResultPath'] = _report_path(output)
         output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     if options.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -601,9 +745,12 @@ def main(argv=None):
         print(f"head={report['headCommit']} runs={options.runs} raw={report.get('rawResultPath')}")
         for mode in ('off', 'auto'):
             item = summary['modes'][mode]
+            attachment = item['attachment']
             print(
                 f"{mode:4} turns={item['samples']['turns']} inputBytes={item['inputBytes']['total']} "
                 f"outputBytes={item['outputBytes']['total']} envelopeBytes={item['memoryEnvelopeBytes']['total']} "
+                f"attachmentSelected={attachment['selectedCount']} attachmentBytes={attachment['totalBytes']} "
+                f"attachmentReserve={attachment['reserveBytes']} "
                 f"latencyMedianMs={item['turnLatencyMs']['median']} toolCalls={item['toolCalls']} "
                 f"repeatedToolCalls={item['repeatedToolCalls']} observationCalls={item['observationCalls']} "
                 f"repeatedObservationCalls={item['repeatedObservationCalls']} "
