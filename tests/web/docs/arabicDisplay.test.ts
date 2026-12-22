@@ -417,3 +417,28 @@ test("every canvas tool title and description is Arabic in ar-EG", async () => {
     "تفريغ الصوت أو الفيديو إلى نص. يحفظ MOSS-Transcribe-Diarize أيضًا الطوابع الزمنية وتسميات المتحدثين.",
   );
 });
+
+test("converged toolbar group labels resolve to Arabic values", () => {
+  assert.equal(translate("ar-EG", "canvas.selection.edit.motion"), "تحرير الحركة");
+  assert.equal(
+    translate("ar-EG", "canvas.selection.section.imageAi"),
+    "تحرير بالذكاء الاصطناعي",
+  );
+  assert.equal(
+    translate("ar-EG", "canvas.selection.section.localTools"),
+    "تحرير وتكوين",
+  );
+  assert.equal(
+    translate("ar-EG", "canvas.selection.video.enhanceAndAudio"),
+    "التحسين والصوت",
+  );
+  assert.equal(translate("ar-EG", "canvas.selection.audio.tools"), "أدوات الصوت");
+  assert.equal(
+    translate("ar-EG", "canvas.selection.group.pipelineActions"),
+    "خط المعالجة",
+  );
+  assert.equal(
+    translate("ar-EG", "canvas.selection.group.appearance"),
+    "التخطيط والمظهر",
+  );
+});
