@@ -10,7 +10,7 @@ from filelock import FileLock, Timeout
 from opendirector.application.creation.creation_workflow_assembly import CreationWorkflowAssembly
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.creation.harness_sources import (
-    HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, harness_config_id, pipeline_harness_source_changed,
+    HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, HARNESS_PROTOCOL, harness_config_id, pipeline_harness_source_changed,
 )
 from opendirector.domain.creation.pipeline import (
     ACTIVE_EXECUTION_STATUSES,
@@ -660,8 +660,16 @@ class PipelineExecutor:
                 await self._cancel_step_job(project_id, execution_id, step['jobId'])
                 raise ProjectError('任务已取消。', 409, code='pipeline_job_cancelled')
             job = await self._wait_job(project_id, step['jobId'], recover_only=step.get('recoverOnly', False))
-            step['status'] = 'succeeded'
             step['assetId'] = str(job.asset.assetId) if job.asset else None
+            if (job.inputSnapshot.model.protocol == HARNESS_PROTOCOL and not job.adopted
+                    and any(step['itemId'] in follower['upstreamItemIds'] for follower in record['steps'])):
+                snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
+                spec = next((value for value in snapshot.generationSpecs if value.id == job.inputSnapshot.spec.id), None)
+                if spec is None or not any(result.id == spec.currentResultId and result.jobId == job.id
+                                           for result in snapshot.results):
+                    raise ProjectError('请先采用已保存的 Harness 结果，再重试流水线。', 409,
+                                       code='harness_pipeline_result_unadopted')
+            step['status'] = 'succeeded'
             step['issue'] = None
             record['updatedAt'] = time_ns()
             await self._persist(record)

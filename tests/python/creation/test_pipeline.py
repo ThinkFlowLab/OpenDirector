@@ -17,6 +17,7 @@ from opendirector.domain.creation.pipeline import (
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector.integrations.providers import GeneratedArtifact
 from test_creation_canvas_service import media, project, send, ver
 
 
@@ -114,6 +115,71 @@ async def _wait_pipeline(pipelines, project_id, execution_id, *, targets=('succe
             return status
         await asyncio.sleep(0.02)
     raise AssertionError(f'Pipeline {execution_id} did not reach {targets}: {status}')
+
+
+@pytest.mark.anyio
+async def test_pipeline_waits_for_unadopted_harness_result_before_running_followers(project, monkeypatch):
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    provider = StubProvider()
+    generation, pipelines, api_model = _make_runtime(project, provider)
+    configs = generation.configs
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    fingerprint = 'a' * 64
+    configs.mark_harness_verified('codex', 'agent', revision, fingerprint)
+    harness_model, = configs.harness_sources()
+    upstream, upstream_spec = _make_text_node(project, harness_model, 'Write upstream')
+    downstream, downstream_spec = _make_text_node(project, api_model, 'Use upstream')
+    harness_calls = []
+
+    async def environment(runtime, *, model_id=None):
+        if len(harness_calls) == 2:
+            raise ProjectError('Catalogue timed out', 503) from TimeoutError()
+        return dict(harnessModelId='fixture-default', verificationFingerprint=fingerprint, inputModalities=['text'])
+
+    async def generate(config, prompt, *, before_dispatch, **kwargs):
+        await before_dispatch()
+        harness_calls.append(prompt)
+        return GeneratedArtifact('md', f'Upstream result {len(harness_calls)}'.encode())
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    submit = parse_command(dict(type='generation.submit', projectId=pid, commandId=uuid4(),
+        expectedVersions=[ver('generation_spec', upstream_spec), ver('canvas_item', upstream)],
+        payload=dict(specId=upstream_spec.id, expectedSpecRevision=upstream_spec.revision, originItemId=upstream.id)))
+    start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+        payload=dict(scope=dict(kind='selection', itemIds=[upstream.id, downstream.id]), cachePolicy='force_all')))
+    try:
+        receipt = await generation.execute(submit, session=session, active_harness='codex')
+        previous = await generation.wait_for_job(pid, receipt.jobIds[0])
+        assert previous.adopted
+        _link(project, upstream, downstream, downstream_spec)
+        await generation.execute(start, session=session, active_harness='codex')
+        result = await _wait_pipeline(pipelines, pid, start.commandId)
+        assert result['status'] == 'failed'
+        first, follower = result['steps']
+        assert first['issue']['code'] == 'harness_pipeline_result_unadopted'
+        assert follower['status'] == 'skipped' and not provider.calls
+        snapshot = store.snapshot(pid)
+        saved = next(job for job in snapshot.jobs if str(job.id) == first['jobId'])
+        assert saved.status == 'succeeded' and not saved.adopted
+        assert first['assetId'] == str(saved.asset.assetId)
+        candidate = next(result for result in snapshot.results if result.jobId == saved.id)
+        current_spec = next(spec for spec in snapshot.generationSpecs if spec.id == upstream_spec.id)
+        assert send(store, pid, 'result.select', session=session, versions=[ver('generation_spec', current_spec)],
+                    specId=current_spec.id, resultId=candidate.id).status == 'applied'
+        retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
+            payload=dict(executionId=start.commandId)))
+        await generation.execute(retry, session=session, active_harness='codex')
+        assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'succeeded'
+        assert len(harness_calls) == 2 and provider.calls == ['Use upstream']
+        downstream_job = next(job for job in store.snapshot(pid).jobs if job.originItemId == downstream.id)
+        assert [ref.asset.assetId for ref in downstream_job.inputSnapshot.references] == [saved.asset.assetId]
+    finally:
+        await pipelines.close()
+        await generation.close()
 
 
 @pytest.mark.anyio

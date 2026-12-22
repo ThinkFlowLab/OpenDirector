@@ -55,6 +55,7 @@ ENGLISH_BY_CODE = {
     'harness_save_first': 'Save this Harness capability before verifying it.',
     'harness_settings_changed': 'The Harness settings or runtime changed. Verify the capability again in Settings → Model connections → External Harness.',
     'harness_catalog_timeout': 'The Harness model list timed out. No generation request was sent. Try again shortly.',
+    'harness_pipeline_result_unadopted': 'Adopt the saved Harness result, then retry the pipeline.',
     'harness_image_selection_changed': 'The image source differs from the node or assistant selection. Confirm an existing node’s source on the canvas. When using the assistant, choose the same source under Multimodal and try again.',
     'harness_text_selection_changed': 'The text source differs from the node selection. Keep the original source or select the new text source on the canvas node and try again.',
     'harness_text_test': 'The Harness returned no usable test text. Check its sign-in and model.',
