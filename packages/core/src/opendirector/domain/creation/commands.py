@@ -752,6 +752,7 @@ IssueCode = Literal[TimelineIssueCode, 'spend_quote_changed', 'spend_cap', 'spen
                     'higgsfield_model', 'higgsfield_key', 'higgsfield_output', 'higgsfield_parameters', 'higgsfield_mode',
                     'higgsfield_image', 'higgsfield_format', 'higgsfield_media_size', 'higgsfield_duration',
                     'higgsfield_reference_count', 'higgsfield_reference_changed', 'higgsfield_frames', 'higgsfield_references', 'higgsfield_prompt',
+                    'sandai_model', 'sandai_key', 'sandai_mode', 'sandai_media',
                     'opendev_magi_model', 'opendev_magi_key', 'opendev_magi_prompt', 'opendev_magi_url',
                     'opendev_magi_reference_count', 'opendev_magi_local_reference', 'opendev_magi_reference_model',
                     'harness_image_selection_changed', 'harness_settings_changed', 'harness_not_ready', 'harness_model_unavailable', 'harness_settings',

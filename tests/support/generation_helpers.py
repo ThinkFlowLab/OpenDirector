@@ -29,7 +29,7 @@ def new_project(path, name='Generation test'):
     return projects, pid, session
 
 
-def command(project, config, *, kind=None, parameters=None, prompt='生成测试', references=(), purpose='draft'):
+def command(project, config, *, kind=None, parameters=None, prompt='生成测试', references=(), roles=(), purpose='draft'):
     projects, pid, session = project
     kind = kind or ('text' if config['kind'] == 'agent' else config['kind'])
     item, spec = media(project, kind, purpose=purpose)
@@ -43,10 +43,11 @@ def command(project, config, *, kind=None, parameters=None, prompt='生成测试
         spec = next(s for s in snapshot.generationSpecs if s.id == spec.id)
         item = next(i for i in snapshot.canvasItems if i.id == item.id)
         asset = next(a for a in snapshot.assets if str(a.id) == str(reference))
+        role = 'continuation' if (parameters or {}).get('videoMode') == 'continuation' and asset.kind == 'video' else 'reference'
         receipt = send(projects, pid, 'reference.add', session=session,
             versions=[ver('generation_spec', spec), ver('canvas_item', item)],
             reference=dict(id=uuid4(), projectId=pid, targetSpecId=spec.id, order=index,
-                role='continuation' if (parameters or {}).get('videoMode') == 'continuation' and asset.kind == 'video' else 'reference',
+                role=roles[index] if roles else role,
                 binding='pinned', source=asset_ref(asset)))
         assert receipt.status == 'applied', receipt
     snapshot = projects.snapshot(pid)
