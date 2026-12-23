@@ -53,6 +53,7 @@ from opendirector.integrations.vllm_omni import FPS, video_frame_parameters
 from opendirector.integrations.model_adapters import capabilities_of
 from opendirector.integrations.providers import GenerationProviders, artifact_kind
 from opendirector.media.filenames import with_extension
+from opendirector.media.probe import video_track_duration_ms
 
 logger = logging.getLogger(__name__)
 _INPUTS = ContextVar('creation_generation_inputs', default=None)
@@ -1409,8 +1410,12 @@ class CreationGeneration(GenerationRuntime):
         if origin:
             versions.append(version('canvas_item', origin))
         charge = creation_spend.output_call(before.spendCalls, job)
+        video_ms = None
         if charge:
             versions.append(version('spend_call', charge))
+            price = charge.line.price
+            if kind == 'video' and price and price.unit == 'output_second' and charge.usageSource != 'provider':
+                video_ms = video_track_duration_ms(gateway().results(pinned, task['id']).directory / 'output')
         revisions = ':'.join(str(v.revision) for v in versions)
         command = parse_command(dict(commandId=uuid5(job.id, f'register-result:{revisions}'), projectId=job.projectId, type='asset.import',
             expectedVersions=versions,
@@ -1459,6 +1464,7 @@ class CreationGeneration(GenerationRuntime):
                 role=record['role'], variant=record.get('variant'), track=record.get('track'),
                 asset=asset_ref(next(item for item in current.assets if item.id == asset_id))) for asset_id, record in extras)
             media = media_record(asset)
+            duration_ms = video_ms if asset.kind == 'video' else media['durationMs']
             check = self._technical_check(media)
             completed = Job.model_validate({**current_job.model_dump(), 'status': 'succeeded', 'phase': 'complete',
                 'recovery': 'done', 'resumeAllowed': False, 'asset': asset_ref(asset), 'adopted': adopt,
@@ -1473,7 +1479,7 @@ class CreationGeneration(GenerationRuntime):
                     adopted_item = item.model_copy(update={'binding': binding, 'editors': editors, 'width': width, 'height': height, 'revision': item.revision + 1})
             return current.model_copy(update={'assets': (*current.assets, asset), 'results': (*current.results, result, *extra_results),
                 'jobs': tuple(completed if j.id == job.id else j for j in current.jobs),
-                'spendCalls': creation_spend.complete_output(current.spendCalls, charge, media['durationMs']),
+                'spendCalls': creation_spend.complete_output(current.spendCalls, charge, duration_ms),
                 'canvasItems': (*tuple(adopted_item if item and i.id == item.id else i for i in current.canvasItems), *([additional] if additional else [])),
                 'generationSpecs': tuple(adopted_spec if s.id == spec.id else s for s in current.generationSpecs)})
         provenance = AssetProvenance(source='generated', jobId=job.id, inputFingerprint=job.inputFingerprint,

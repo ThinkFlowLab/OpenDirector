@@ -8,7 +8,7 @@ from uuid import UUID, uuid4, uuid5
 from filelock import FileLock, Timeout
 
 from opendirector.domain.providers.capabilities import MediaResult
-from opendirector.media.probe import probe
+from opendirector.media.probe import video_track_duration_ms
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError
 from opendirector.ports.gateway import gateway
@@ -177,13 +177,10 @@ class ToolTaskLifecycle:
         price = task.get('modelSnapshots', {}).get(capability, {}).get('price') or {}
         if (call.get('spendCallId') and price.get('unit') == 'output_second' and
                 capability in {'video.first_frame', 'video.edit'} and isinstance(result, MediaResult)):
-            try:
-                metadata = await blocking(probe, result.data, '.mp4', 'video')
-            except ProjectError:
-                metadata = {}
-            if metadata.get('durationMs') is not None:
+            duration_ms = await blocking(video_track_duration_ms, result.data)
+            if duration_ms is not None:
                 await blocking(creation_spend.observe, self.projects, project_id, call['spendCallId'], 'completed',
-                               unit='output_second', usage=Decimal(metadata['durationMs']) / 1000, evidence='media')
+                               unit='output_second', usage=Decimal(duration_ms) / 1000, evidence='media')
         await blocking(self._change_call, project_id, task_id, call['id'], {'state': 'succeeded'})
         return result
 

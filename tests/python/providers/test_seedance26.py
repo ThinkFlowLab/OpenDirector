@@ -52,8 +52,9 @@ async def test_ark_generation(tmp_path, scenario):
     configs.set_price(config['id'], dict(unit='output_second', rate='0.10', currency='USD'))
     runner = CreationGeneration(store, configs)
     path = tmp_path / 'clip.mov'
-    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=960x540:r=24',
-                    '-t', '4', '-pix_fmt', 'yuv420p', str(path)], check=True)
+    longer_audio = ['-f', 'lavfi', '-t', '4.5', '-i', 'anullsrc=r=48000:cl=stereo', '-c:a', 'aac'] if scenario == 'text' else []
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-t', '4', '-i', 'color=blue:s=960x540:r=24',
+                    *longer_audio, '-pix_fmt', 'yuv420p', str(path)], check=True)
     clip = path.read_bytes()
     frame = BytesIO()
     Image.new('RGB', (512, 512), 'red').save(frame, 'JPEG')
@@ -111,6 +112,8 @@ async def test_ark_generation(tmp_path, scenario):
         stream, asset = runner.assets.open_media(pid, version.asset.assetId)
         with stream:
             assert stream.read() == expected
+        if longer_audio and asset.kind == 'video':
+            assert asset.metadata.durationSeconds == 4.5
     payload, = requests
     assert payload['model'] == MODEL and payload['output_format'] == 'mov'
     assert payload['resolution'] == '720p' and not payload['generate_audio']

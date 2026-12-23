@@ -1,5 +1,6 @@
 """Probe uploaded/generated media using a bounded local ffprobe process."""
 
+from contextlib import contextmanager
 from fractions import Fraction
 import json
 import math
@@ -16,27 +17,37 @@ def require_ffprobe():
         raise ProjectError("视频和音频需要 FFmpeg：请安装并确保 ffprobe 在 PATH 中，然后重启服务。", 409)
 
 
-def probe(data: bytes, suffix: str, kind: str, *, include_codecs=False, include_container=False):
+@contextmanager
+def _probe_path(source: Path | bytes, suffix: str):
     require_ffprobe()
+    if isinstance(source, Path):
+        yield source
+        return
     with tempfile.TemporaryDirectory(prefix="opendirector-probe-") as folder:
         file = Path(folder) / ("input" + suffix)
-        file.write_bytes(data)
+        file.write_bytes(source)
+        yield file
+
+
+def probe(data: bytes, suffix: str, kind: str, *, include_codecs=False, include_container=False):
+    with _probe_path(data, suffix) as file:
         return probe_file(file, kind, include_codecs=include_codecs, include_container=include_container)
 
 
-def _packet_duration(file: Path) -> float:
+def _packet_duration(file: Path, *, video_only=False) -> float:
     """Derive duration from demuxed packet timestamps.
 
     MediaRecorder WebM is written as a live stream and often has no duration in
     its container or stream headers. The packets still carry timestamps, so use
     the last packet end as a bounded fallback instead of rejecting valid media.
     """
-    process = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+    selection = ["-select_streams", "v:0"] if video_only else []
+    process = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", *selection,
         "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", str(file)],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15, check=True)
     if len(process.stdout) > 8 * 1024 * 1024:
         raise ValueError()
-    end = last = None
+    start = end = last = None
     for line in process.stdout.decode("utf-8", "replace").splitlines():
         values = line.split(",")
         try:
@@ -45,6 +56,7 @@ def _packet_duration(file: Path) -> float:
             continue
         if not math.isfinite(pts):
             continue
+        start = pts if start is None else min(start, pts)
         last = pts if last is None else max(last, pts)
         try:
             packet_end = pts + float(values[1])
@@ -52,10 +64,34 @@ def _packet_duration(file: Path) -> float:
             continue
         if math.isfinite(packet_end):
             end = packet_end if end is None else max(end, packet_end)
+    if video_only:
+        return end - start if end is not None and end > last else 0
     if end is not None and end > 0:
         return end
     # A final packet without a duration still has a useful presentation time.
     return last + 0.001 if last is not None else 0
+
+
+def video_track_duration_ms(source: Path | bytes) -> int | None:
+    with _probe_path(source, ".mp4") as file:
+        return _read_video_track_ms(file)
+
+
+def _read_video_track_ms(file: Path) -> int | None:
+    try:
+        process = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+            "-select_streams", "v:0", "-show_entries", "stream=duration_ts,time_base,duration",
+            "-of", "json", str(file)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15, check=True)
+        stream = json.loads(process.stdout)["streams"][0]
+        if "duration_ts" in stream and "time_base" in stream:
+            duration = int(stream["duration_ts"]) * Fraction(stream["time_base"])
+        else:
+            duration = Fraction(stream.get("duration") or 0)
+        if duration <= 0:
+            duration = _packet_duration(file, video_only=True)
+        return round(duration * 1000) if duration > 0 else None
+    except (subprocess.SubprocessError, ValueError, TypeError, KeyError, IndexError, ZeroDivisionError, OverflowError):
+        return None
 
 
 def probe_file(file: Path, kind: str, *, include_container=False, include_codecs=False, verify_packets=False):

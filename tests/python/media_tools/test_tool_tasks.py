@@ -391,8 +391,9 @@ def test_submission_rejects_tools_without_a_capable_model(project):
             project_id, {'id': str(uuid4()), 'tool': 'video-upscale', 'sourceAssetIds': [source], 'parameters': {}}, session))
 
 
-def video_server(log, *, hold=False, seconds=1):
-    clip = mp4(seconds)
+def video_server(log, *, hold=False, clip=None):
+    if clip is None:
+        clip = mp4()
 
     def handle(request):
         log.append((request.method, request.url.path))
