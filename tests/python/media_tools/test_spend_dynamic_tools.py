@@ -19,12 +19,64 @@ from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from test_creation_generation_service import anyio_backend
 from test_tool_tasks import (
-    CHAT, configure_structure_reference, edit_server, mask_part, mask_part_raw, output_frames, project,
-    sound_mp4, structure_reference_server, upload, video_frame,
+    CHAT, H3, configure, configure_structure_reference, edit_server, mask_part, mask_part_raw, output_frames, png,
+    project, sound_mp4, structure_reference_server, upload, video_frame, video_server,
 )
 from test_video_blockout import BODIES, configure_blockout, services
 
 pytestmark = [pytest.mark.cpu, pytest.mark.ready]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('rate,cap,expected', [
+    ('5.99', '30.95', '30.95033'),
+    ('5.99', '30.95033', '30.95033'),
+    ('0.02', '0.10', '0.10334'),
+])
+async def test_poster_output_seconds_fit_the_approved_cap(project, tmp_path, rate, cap, expected):
+    store, pid, session = project
+    expected = Decimal(expected)
+    needs_approval = Decimal(cap) < expected
+    configs = configure(store, H3)
+    configs.set_price(configs.list()[0]['id'], dict(unit='output_second', rate=rate, currency='USD'))
+    source = upload(store, pid, session, 'poster.png', png((64, 36)))
+    value = dict(id=str(uuid4()), tool='dynamic-poster', sourceAssetIds=[source], parameters={})
+    calls = []
+    service = ToolTasks(store.local, configs, CreationToolAssets(store), projects=store,
+                        transport=httpx.MockTransport(video_server(calls, seconds=124 / 24)), poll_interval=0)
+    runner = CreationGeneration(store, configs)
+    runner.tool_tasks = service
+    try:
+        await runner.execute(policy(store, UUID(pid), cap=cap), session=session)
+        estimate = service.quote(pid, value, session)
+        task = await service.submit(pid, value, session)
+        if needs_approval:
+            assert task['status'] == 'awaiting_confirmation'
+            saved = store.snapshot(pid)
+            assert not calls and not service.list(pid) and not saved.spendCalls
+            pending, = review_status(saved)['pending']
+            assert pending['reason'] == 'over_cap' and pending['suggestedCap'] == expected
+            await runner.execute(review(UUID(pid), pending['request'], project_record=saved.project,
+                                        newCap=pending['suggestedCap']), session=session)
+        else:
+            assert task['status'] == 'queued'
+        await asyncio.gather(*list(service.jobs.values()))
+        result = service.get(pid, value['id'])
+        assert result['status'] == 'succeeded' and result['outputs'][0]['durationMs'] == 5167
+        assert calls.count(('POST', '/v1/videos')) == 1
+        saved = CreationProjects(LocalProjects(tmp_path)).snapshot(UUID(pid))
+        request, = saved.spendRequests
+        assert request.status == 'accepted'
+        assert (request.decisionId is not None) == needs_approval
+        call, = saved.spendCalls
+        assert call.line.quantity == call.usage == Decimal('5.167') and call.usageSource == 'media'
+        assert estimate['amount'] == call.calculated == expected
+        summary = spend_summary(saved)
+        assert summary['settled'] == summary['policy'].cap == expected
+        assert summary['available'] == summary['held'] == 0
+    finally:
+        await service.close()
+        await runner.close()
 
 
 @pytest.mark.anyio

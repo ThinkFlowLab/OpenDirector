@@ -6,9 +6,28 @@ import pytest
 
 from opendirector.application.creation.creation_spend import quote_view, review_status
 from opendirector.domain.creation.project import Project, ProjectSnapshot
-from opendirector.domain.creation.spend import OFFICIAL_URL, SpendCall, SpendObservation, SpendPolicy, SpendQuote, cap_adjustment, observed_call, price_line, spend_decision
+from opendirector.domain.creation.spend import (
+    OFFICIAL_URL, SpendCall, SpendObservation, SpendPolicy, SpendQuote, cap_adjustment, observed_call,
+    price_line, spend_decision, video_units,
+)
 
 pytestmark = pytest.mark.cpu
+
+
+def test_video_output_bound_uses_whole_milliseconds_only_for_measured_seconds():
+    units = video_units({'num_frames': 124, 'fps': 24, 'duration': 5})
+    assert units == {'requested_second': Decimal('5.166666666667'), 'output_second': Decimal('5.167')}
+    assert video_units({'duration': 1.0001}) == {'requested_second': 1.0001, 'output_second': Decimal('1.001')}
+    assert video_units({}, Decimal('2.00001'))['output_second'] == Decimal('2.001')
+    assert video_units({'duration': -1}, 5) == video_units({}) == {}
+
+
+def test_whole_millisecond_video_quotes_keep_their_approval_fingerprint():
+    config = dict(id=uuid4(), modelId='video', price=dict(unit='output_second', rate='0.02', currency='USD'))
+    for fields, seconds in [({'duration': 5}, 5), ({'num_frames': 123, 'fps': 24}, Decimal('5.125000000000'))]:
+        old = price_line(config, 'video', {'output_second': seconds})
+        new = price_line(config, 'video', video_units(fields))
+        assert new.model_dump(mode='json') == old.model_dump(mode='json')
 
 
 def test_connection_price_takes_precedence_and_an_alias_is_unpriced():

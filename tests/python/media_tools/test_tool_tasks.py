@@ -6,6 +6,7 @@ import random
 import subprocess
 import time
 from copy import deepcopy
+from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -390,8 +391,8 @@ def test_submission_rejects_tools_without_a_capable_model(project):
             project_id, {'id': str(uuid4()), 'tool': 'video-upscale', 'sourceAssetIds': [source], 'parameters': {}}, session))
 
 
-def video_server(log, *, hold=False):
-    clip = mp4(1)
+def video_server(log, *, hold=False, seconds=1):
+    clip = mp4(seconds)
 
     def handle(request):
         log.append((request.method, request.url.path))
@@ -419,7 +420,7 @@ def test_dynamic_poster_runs_first_frame_video_and_cancel_reaches_the_service(pr
     assert task['status'] == 'succeeded', task['error']
     assert task['outputs'][0]['kind'] == 'video' and ('GET', '/v1/videos/video_1/content') in log
     call = store.snapshot(project_id).spendCalls[0]
-    assert float(call.line.quantity) == pytest.approx(124 / 24) and call.line.quantityBasis == 'maximum'
+    assert call.line.quantity == Decimal('5.167') and call.line.quantityBasis == 'maximum'
     assert call.usageSource == 'media' and float(call.usage) == 1 and float(call.calculated) == .02
 
     async def cancel():

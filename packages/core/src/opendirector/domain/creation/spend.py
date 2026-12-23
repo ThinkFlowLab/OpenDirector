@@ -243,7 +243,11 @@ def video_units(fields, fallback_seconds=None):
         seconds = fields.get('duration', fallback_seconds)
     if seconds is None or seconds == -1:
         return {}
-    return {'requested_second': seconds, 'output_second': seconds}
+    output_seconds = Decimal(str(seconds))
+    millisecond = Decimal('0.001')
+    if output_seconds % millisecond:
+        output_seconds = output_seconds.quantize(millisecond, rounding=ROUND_CEILING)
+    return {'requested_second': seconds, 'output_second': output_seconds}
 
 
 def price_line(config, operation, quantities, *, bounded=()):

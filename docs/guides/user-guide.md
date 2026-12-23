@@ -238,6 +238,8 @@ With a cap enabled, the maximum total must be known in the project currency. 3D 
 
 Select a group to see the subtotal for runnable steps and how many are waiting for inputs. Pipelines request one result per node and reuse already adopted results when their inputs match; reused results add no new charge. Multiple candidates remain available when running an individual node. If a pipeline needs an upstream result, review its runnable steps first and then the downstream estimate based on the saved result. Pending cost decisions survive reopening the project. The CLI returns the local review link and supports `query spend.status`.
 
+For video billed by output duration, the estimate rounds the planned length up to the next whole millisecond when needed. For example, 124 frames at 24 fps reserve 5.167 seconds. The project uses the measured video length to calculate the charge when the result arrives.
+
 Spend history retains the original estimate, any charge calculated from confirmed usage, and any amount explicitly reported by the service. A lost response leaves the call pending verification. Restoring a full project backup retains these records. Importing an asset into a new project starts with that project's own usage history. Undo applies to creative edits.
 
 Cancelling releases reservations for calls that have not started. A connection failure before sending or an explicit refusal before generation acceptance also releases that call's reservation. Lost responses, output moderation, and download or save failures after generation keep their cost records. Completed steps in a cancelled pipeline retain their results and costs.
