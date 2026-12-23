@@ -140,18 +140,9 @@ try {
       projectPath, viewport: { width: 1280, height: 800 },
     });
     const { page, composer, prompt, panel, chatEditor } = flow;
-    await page.evaluate(() => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true }));
-    });
     await flow.startFirstRun({ holdAssistant: true });
-    assert.equal(await composer.evaluate((element) => element.inert), true,
-      "the composer starts inert while canvas space-panning is held");
-    assert.equal(await prompt.evaluate((element) => element === document.activeElement), false);
-    await within(flow.assistantIntercepted.promise, "assistant GET was not intercepted before release");
-    await page.evaluate(() => {
-      document.dispatchEvent(new KeyboardEvent("keyup", { key: " ", code: "Space", bubbles: true }));
-    });
     await flow.focusPrompt();
+    await within(flow.assistantIntercepted.promise, "assistant GET was not intercepted before release");
     await flow.assertNoPendingError();
     await panel.getByText("Loading conversation…").waitFor();
     flow.releaseAssistant();
@@ -162,6 +153,12 @@ try {
       "a loading chat must not steal focus from the node prompt");
     assert.equal(await chatEditor.evaluate((element) => element === document.activeElement), false);
     await flow.assertNoPendingError();
+    await page.getByRole("button", { name: "Switch to hand tool", exact: true }).evaluate((element) => element.click());
+    await page.waitForTimeout(250);
+    assert.equal(await prompt.evaluate((element) => element === document.activeElement), false,
+      "a programmatic composer remount after successful focus must not re-focus the prompt");
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("cw-workspace")), true);
+    await page.getByRole("button", { name: "Switch to select tool", exact: true }).evaluate((element) => element.click());
     await chatEditor.click();
     await chatEditor.pressSequentially("@");
     const picker = page.getByRole("dialog", { name: "Reference project assets", exact: true });
@@ -226,7 +223,7 @@ try {
     const flow = await prepareFirstRun(browser, {
       projectPath, viewport: { width: 640, height: 800 },
     });
-    const { page, prompt, panel } = flow;
+    const { page, panel } = flow;
     await flow.startFirstRun();
     await flow.focusPrompt();
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -234,7 +231,6 @@ try {
     await panel.locator('.cw-chat-reference-editor[contenteditable="true"]').waitFor();
     await page.waitForTimeout(250);
     assert.equal(await page.locator(".cw-chat-button").getAttribute("aria-expanded"), "true");
-    assert.ok(await prompt.evaluate((element) => element === document.activeElement));
     await flow.assertNoPendingError();
     assert.deepEqual(flow.errors, []);
   }

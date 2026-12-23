@@ -92,6 +92,7 @@ export function GenerationComposerDock({
     references,
     root,
     selectionPresentation,
+    setComposerPromptFocusRequest,
     setDismissedComposer,
     setExpandedComposerId,
     setLibraryOpen,
@@ -266,6 +267,16 @@ export function GenerationComposerDock({
             projectId={doc.id}
             focusRequest={composerPromptFocusRequest}
             promptFocusBlocked={readOnly || hiddenWhileInteracting}
+            onFocusRequestHandled={(request) =>
+              setComposerPromptFocusRequest((current) =>
+                current &&
+                current.projectId === request.projectId &&
+                current.nodeId === request.nodeId &&
+                current.token === request.token
+                  ? null
+                  : current,
+              )
+            }
             previewSpace={
               composerExpanded ? undefined : selectionPresentation.previewSpace
             }
