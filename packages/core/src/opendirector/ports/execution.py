@@ -5,10 +5,10 @@ from typing import Protocol
 GENERATION_ACTIVITY: ContextVar = ContextVar('generation_activity', default=None)
 
 
-def report_generation_activity(*, stage: str | None = None, confirmed: bool = True) -> None:
+def report_generation_activity(*, stage: str | None = None, confirmed: bool = True, clear_stage: bool = False) -> None:
     reporter = GENERATION_ACTIVITY.get()
     if reporter is not None:
-        reporter(stage=stage, confirmed=confirmed)
+        reporter(stage=stage, confirmed=confirmed, clear_stage=clear_stage)
 
 
 class Execution(Protocol):

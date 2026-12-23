@@ -23,6 +23,7 @@ from opendirector.domain.projects import ProjectError, identifier
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector.ports.execution import report_generation_activity
 from opendirector_api.main import create_app
 from opendirector.application.media_tools.tool_operations import TOOLS, Output
 from opendirector.domain.providers.capabilities import Segment, MediaResult
@@ -214,8 +215,10 @@ class FixtureProvider:
             raise transport_failure('submit', timeout=True)
         if args.workshop_fixture:
             await submitted('workshop-fixture-'+task['id'])
+            report_generation_activity()
         elif config.get('protocol') not in {'happywan_video', 'runninghub'}:
             await submitted('fixture-'+task['id'])
+            report_generation_activity()
         if not self.gate_video_only or task['kind'] == 'video':
             await self.gate.wait()
         await asyncio.sleep(.2)

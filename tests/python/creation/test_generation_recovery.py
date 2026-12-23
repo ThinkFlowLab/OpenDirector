@@ -657,6 +657,93 @@ def test_video_releases_provider_during_stream_and_never_persists_transient_phas
         assert checked_download == [(0, 'download', 'poll')]
         assert 'save' in phases and phases[-1] is None and not store.execution.phases
 
+def test_blocked_submission_never_confirms_live_activity_before_provider_response(context):
+    store, session, project, configs = context
+    config = configs.save('image', 'https://ark.test', 'image', 'private')
+    published = []
+
+    async def run():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def handle(request):
+            started.set()
+            await release.wait()
+            return httpx.Response(200, json={'data': [{'b64_json': base64.b64encode(png()).decode()}]})
+
+        provider = VolcengineGeneration(store, httpx.MockTransport(handle))
+        generation = CreationGeneration(store, configs, provider)
+        generation.publish_activity = lambda pid, jid, activity: published.append(activity)
+        task, pinned, private = prepared(generation, project, session, config)
+        try:
+            generation._launch(task, pinned, private)
+            await asyncio.wait_for(started.wait(), 5)
+            await asyncio.sleep(0.05)
+            live_job = live_snapshot(store, store.snapshot(project['id'])).jobs[0]
+            assert live_job.status == 'running' and live_job.phase == 'submit'
+            assert live_job.liveStage is None and live_job.liveConfirmedAt is None
+            assert all(activity is None or 'confirmedAt' not in activity for activity in published)
+        finally:
+            release.set()
+            await asyncio.gather(*(job.future for job in list(generation.jobs.values())), return_exceptions=True)
+            await generation.close()
+
+    asyncio.run(run())
+    assert any(activity and isinstance(activity.get('confirmedAt'), int) for activity in published)
+    snapshot = store.snapshot(project['id'])
+    job, = snapshot.jobs
+    assert job.status == 'succeeded' and job.liveConfirmedAt is None
+
+
+def test_local_only_save_and_recovery_never_fabricate_confirmation(context, tmp_path_factory):
+    store, session, project, configs = context
+    config = configs.save('image', 'https://unused.test', 'image', 'private')
+    published = []
+
+    class Provider:
+        def validate(self, kind, config): pass
+        async def generate(self, config, task, submitted):
+            return 'png', png()
+
+    async def run():
+        generation = CreationGeneration(store, configs, Provider())
+        generation.publish_activity = lambda pid, jid, activity: published.append(activity)
+        task, pinned, private = prepared(generation, project, session, config)
+        store.execution.activity[(str(project['id']), str(task['id']))] = {'confirmedAt': 1234}
+        generation._launch(task, pinned, private)
+        await settled(generation)
+        await generation.close()
+
+    asyncio.run(run())
+    assert {'confirmedAt': 1234} in published
+    assert all(activity is None or activity.get('confirmedAt') == 1234 for activity in published)
+    assert not store.execution.activity
+    assert store.snapshot(project['id']).jobs[0].status == 'succeeded'
+
+    published.clear()
+    stores = make_context_case(tmp_path_factory.mktemp('local-recovery'))
+    local_store, local_session, local_project, local_configs = stores
+    local_config = local_configs.save('image', 'https://unused.test', 'image', 'private')
+
+    class BlockedProvider:
+        def validate(self, kind, config): pass
+        async def generate(self, config, task, submitted):
+            raise AssertionError('local recovery must not call the provider')
+
+    async def recover():
+        generation = CreationGeneration(local_store, local_configs, BlockedProvider())
+        generation.publish_activity = lambda pid, jid, activity: published.append(activity)
+        task, pinned, private = prepared(generation, local_project, local_session, local_config)
+        GenerationResults(pinned, task['id']).save('png', png())
+        generation._launch(task, pinned, private, mode='local')
+        await settled(generation)
+        await generation.close()
+
+    asyncio.run(recover())
+    assert all(activity is None or 'confirmedAt' not in activity for activity in published)
+    assert not local_store.execution.activity
+    assert local_store.snapshot(local_project['id']).jobs[0].status == 'succeeded'
+
+
 def test_generic_video_reports_confirmed_stages_and_liveness(context, video):
     store, session, project, configs = context
     config = configs.save('video', 'https://ark.test', 'video', 'private')

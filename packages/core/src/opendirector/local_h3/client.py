@@ -63,6 +63,7 @@ class ComfyUIClient:
             prompt_id = response.json().get('prompt_id')
             if not isinstance(prompt_id, str) or not prompt_id:
                 raise LocalH3Error('local_h3_prompt', detail='missing prompt_id')
+            report_generation_activity()
             return prompt_id
 
     async def history(self, prompt_id: str) -> dict | None:
@@ -101,16 +102,15 @@ class ComfyUIClient:
         deadline = loop.time() + timeout
         while loop.time() < deadline:
             entry = await self.history(prompt_id)
-            report_generation_activity()
             if entry:
                 status = entry.get('status') or {}
                 if status.get('status_str') == 'error':
                     raise LocalH3Error('local_h3_generation', detail=_error_text(status))
                 if status.get('completed'):
+                    report_generation_activity(clear_stage=True)
                     return entry
             stage = await self.queue_stage(prompt_id)
-            if stage:
-                report_generation_activity(stage=stage)
+            report_generation_activity(stage=stage, clear_stage=stage is None)
             await asyncio.sleep(poll)
         raise LocalH3Error('local_h3_generation', detail='timeout')
 

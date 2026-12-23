@@ -4,6 +4,7 @@ import {
   creationJobs,
   creationJobPreview,
   applyCreationPreview,
+  generationProjectionNeedsRefresh,
 } from "../../../apps/web/src/backend/creationJobs.ts";
 import { creationClient } from "../../../apps/web/src/backend/creationClient.ts";
 import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
@@ -19,6 +20,13 @@ import {
 import {
   JobFailureNotifications,
 } from "../../../apps/web/src/features/canvas/workspace/jobFailureNotifications.ts";
+
+test("generation projection refreshes on live revision changes at the same cursor", () => {
+  assert.equal(generationProjectionNeedsRefresh(5, 5, "zh-CN", "zh-CN", 2, 2), false);
+  assert.equal(generationProjectionNeedsRefresh(5, 5, "zh-CN", "zh-CN", 3, 2), true);
+  assert.equal(generationProjectionNeedsRefresh(5, 5, "en-US", "zh-CN", 2, 2), true);
+  assert.equal(generationProjectionNeedsRefresh(5, 4, "zh-CN", "zh-CN", 2, 2), true);
+});
 
 // Creation Jobs
 {

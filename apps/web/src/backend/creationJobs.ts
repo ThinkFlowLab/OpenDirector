@@ -9,6 +9,21 @@ import {
 import { generatedVideoLimitFailure, generationFailureMessage } from "../features/canvas/generationFailureText.ts";
 import { getActiveLocale, tNow } from "../i18n/messages.ts";
 
+export function generationProjectionNeedsRefresh(
+  snapshotCursor: number,
+  cachedCursor: number | undefined,
+  locale: string,
+  cachedLocale: string | undefined,
+  liveRevision: number,
+  cachedLiveRevision: number | undefined,
+): boolean {
+  return (
+    snapshotCursor > (cachedCursor ?? -1) ||
+    cachedLocale !== locale ||
+    cachedLiveRevision !== liveRevision
+  );
+}
+
 /** Activity is snapshot metadata: it must never wait for historical media. */
 export function creationJobs(
   snapshot: ProjectSnapshot,

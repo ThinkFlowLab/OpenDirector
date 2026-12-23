@@ -222,6 +222,69 @@ def test_comfy_moss_reports_explicit_stages_and_ignores_unproven_probes(tmp_path
 
 
 @pytest.mark.cpu
+def test_comfy_moss_clears_stage_when_probe_loses_evidence(tmp_path):
+    project = new_project(tmp_path)
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    config = save(configs, True)
+    manager = CreationGeneration(store, configs)
+    published = []
+    manager.publish_activity = lambda pid, jid, activity: published.append(activity)
+    queue_calls = history_calls = 0
+    checked_cleared = []
+
+    def handle(request):
+        nonlocal queue_calls, history_calls
+        if request.url.path == '/prompt':
+            return httpx.Response(200, json={'prompt_id': 'job-probe'})
+        if request.url.path == '/queue':
+            queue_calls += 1
+            if queue_calls == 1:
+                return httpx.Response(200, json={'queue_running': [[1, 'job-probe', {}, {}, []]],
+                                                 'queue_pending': []})
+            if queue_calls == 2:
+                return httpx.Response(200, json={'queue_running': [], 'queue_pending': []})
+            if queue_calls == 3:
+                return httpx.Response(200, json={'queue_running': 'malformed', 'queue_pending': []})
+            return httpx.Response(200, json={'queue_running': [],
+                                             'queue_pending': [[1, 'job-probe', {}, {}, []]]})
+        if request.url.path == '/history/job-probe':
+            history_calls += 1
+            if history_calls in {3, 4}:
+                activity = next(iter(store.execution.activity.values()), {})
+                checked_cleared.append(('stage' in activity, type(activity.get('confirmedAt'))))
+            if history_calls < 5:
+                return httpx.Response(200, json={})
+            return httpx.Response(200, json={'job-probe': {'status': {'completed': True},
+                'outputs': {'40': {'images': [{'type': 'output', 'subfolder': '', 'filename': 'result.png'}]}}}})
+        assert request.url.path == '/view'
+        return httpx.Response(200, content=png())
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            adapter = manager.provider.comfy_moss
+            adapter.manager = SimpleNamespace(accelerated=True, memory_profile='bf16',
+                                              client=lambda: ComfyUIClient(URL, client=http))
+            adapter.poll_interval = 0
+            request = command(project, config, prompt='night sky')
+            assert (await manager.execute(request, session=session)).status == 'accepted'
+            await settled(manager)
+            await manager.close()
+
+    asyncio.run(run())
+    job = store.snapshot(pid).jobs[-1]
+    assert job.status == 'succeeded'
+    assert checked_cleared == [(False, int), (False, int)]
+    activities = [activity for activity in published if activity]
+    stages = [activity.get('stage') for activity in activities]
+    running_index = stages.index('running')
+    cleared_index = next(i for i in range(running_index + 1, len(stages)) if stages[i] is None)
+    assert any(stage is not None for stage in stages[cleared_index + 1:])
+    assert job.liveStage is None and job.liveConfirmedAt is None
+    assert published[-1] is None
+
+
+@pytest.mark.cpu
 def test_moss_rejects_unmanaged_and_invalid_profiles(tmp_path_factory):
     for capabilities in [None, ['t2i', 'int4'], ['t2i', 'int8', 'int8-lowvram']]:
         tmp_path = tmp_path_factory.mktemp('case')

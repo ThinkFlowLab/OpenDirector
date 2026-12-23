@@ -70,11 +70,13 @@ class GenerationRuntime(ABC):
         self.publish_activity = None
         self.live_activity = {}
 
-    def _report(self, task, *, stage=None, confirmed=True):
+    def _report(self, task, *, stage=None, confirmed=True, clear_stage=False):
         key = (str(task['projectId']), str(task['id']))
         info = dict(self.live_activity.get(key) or {})
         if stage in {'queued', 'running'}:
             info['stage'] = stage
+        elif clear_stage:
+            info.pop('stage', None)
         if confirmed:
             info['confirmedAt'] = int(time.time() * 1000)
         if info:
@@ -94,8 +96,10 @@ class GenerationRuntime(ABC):
             info = dict(self.live_activity.get(key) or {})
             if phase != 'poll':
                 info.pop('stage', None)
-            info['confirmedAt'] = int(time.time() * 1000)
-            self.live_activity[key] = info
+            if info:
+                self.live_activity[key] = info
+            else:
+                self.live_activity.pop(key, None)
         if self.publish_phase:
             self.publish_phase(*key, phase)
         if self.publish_activity:
@@ -224,9 +228,9 @@ class GenerationRuntime(ABC):
         stage = 'save'
         cache = gateway().results(pinned, task['id'], video_limit_mib=self.settings.generated_video_limit_mib)
         trace_token = MODEL_JOB_CONTEXT.set((str(task['projectId']), str(task['id'])))
-        def report(*, stage=None, confirmed=True):
+        def report(*, stage=None, confirmed=True, clear_stage=False):
             self._report(task, stage=stage if task.get('phase') == 'poll' else None,
-                         confirmed=confirmed)
+                         confirmed=confirmed, clear_stage=clear_stage)
         activity_token = GENERATION_ACTIVITY.set(report)
         async def save():
             async def write_checkpoint():
@@ -265,7 +269,6 @@ class GenerationRuntime(ABC):
             task['phase'] = 'poll'
             stage = 'save'
             await save()
-            self._report(task)
             stage = 'submit'
             if timer is not None and _remote_video(task):
                 timer.reschedule(None)
@@ -309,7 +312,6 @@ class GenerationRuntime(ABC):
                         task['phase'] = 'poll' if task.get('externalTaskId') else 'submit'
                     task.update(status="running", resumeAllowed=False, error=None, errorDetails=None)
                     await save()
-                    self._report(task)
                     asset = await retry_storage_lock(self._result_asset, task, pinned)
                     cached = await asyncio.to_thread(cache.data, load=task['kind'] != 'video') if asset is None else None
                     extras = ()
