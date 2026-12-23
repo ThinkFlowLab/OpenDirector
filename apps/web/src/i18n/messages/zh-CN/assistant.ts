@@ -211,6 +211,8 @@ export const assistant = {
   "assistant.reply.toolWaitingForAnswer": "请先回答当前问题，再继续任务。",
   "assistant.reply.toolPlanConfirmationRequired": "请先确认当前计划，再修改工程或发起生成。",
   "assistant.reply.toolPlanStepKindMismatch": "只有检查步骤可以登记检查结果。",
+  "assistant.reply.toolAssistantBusy": "当前回复仍在进行中，请等回复结束后重试。",
+  "assistant.reply.toolPlanReexecution": "请先选择哪些已完成的步骤要保留或重新执行，再调整计划。",
   "assistant.reply.toolPlanRevisionStale": "计划已更新，请查看最新版本后再继续。",
   "assistant.reply.toolClosed": "本轮工具入口已关闭。",
   "assistant.reply.toolIdConflict":

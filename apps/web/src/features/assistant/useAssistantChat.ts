@@ -181,6 +181,7 @@ export function useAssistantChat(
   const loaded = loadedMode === mode && (!catalog.loading || catalog.connected);
   const [runtimesLoading, setRuntimesLoading] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const reload = () => setLoadAttempt((n) => n + 1);
   const [sending, setSending] = useState(false);
   const [started, setStarted] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -194,6 +195,7 @@ export function useAssistantChat(
   const [browsingConversation, setBrowsingConversation] =
     useState<Conversation | null>(null);
   const [runningIds, setRunningIds] = useState<string[]>([]);
+  const [previewChange, setPreviewChange] = useState(0);
   const [reattach, setReattach] = useState<string | null>(null);
   const [threadBusy, setThreadBusy] = useState<string | null>(null);
   const [cleanupPending, setCleanupPending] = useState(0);
@@ -302,8 +304,12 @@ export function useAssistantChat(
   useEffect(() => {
     setRunningIds([]);
     return creationClient(projectId).listenAssistantRuns((event) => {
-      const runs = (event as { active?: { conversationId: string }[] })?.active;
-      if (Array.isArray(runs)) setRunningIds(runs.map((run) => run.conversationId));
+      const runs = event as { active: { conversationId: string }[]; changedConversationIds?: string[] };
+      if (!Array.isArray(runs?.active)) return;
+      setRunningIds(runs.active.map((run) => run.conversationId));
+      const id = current.current.conversationId;
+      if (!canWrite.current && id && (!runs.changedConversationIds || runs.changedConversationIds.includes(id)))
+        setPreviewChange(n => n + 1);
     });
   }, [projectId]);
   useEffect(() => {
@@ -376,12 +382,13 @@ export function useAssistantChat(
 
   const peerRunning = !sending && value.messages.some((message) => message.status === "streaming");
   const poll = peerRunning || value.tasks?.some(needsJobRefresh);
-  const previewRuns = readOnly && !sending ? runningIds : null;
+  const previewRuns = readOnly && !sending;
   useEffect(() => {
     if (!open || !loaded || (!poll && !previewRuns) || !value.conversationId) return;
     const conversationId = value.conversationId;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let retries = 0;
     const refresh = async () => {
       try {
         const tasks = current.current.tasks;
@@ -390,7 +397,7 @@ export function useAssistantChat(
           if (submitting.current || pendingAnswers.current.has(conversationId) || planDrafts.pending(conversationId).length) return;
           const updated = new Map(saved.tasks?.map((task) => [task.taskId, task]));
           const revised = tasks?.find((task) =>
-            needsJobRefresh(task) && (updated.get(task.taskId)?.planRevision ?? 0) > task.planRevision);
+            (peerRunning || needsJobRefresh(task)) && (updated.get(task.taskId)?.planRevision ?? 0) > task.planRevision);
           if (!peerRunning && current.current.tasks !== tasks) return;
           if ((saved.revision ?? 0) >= (current.current.revision ?? 0)) {
             if (previewRuns) setTaskMode(restoredTaskMode(saved));
@@ -416,7 +423,10 @@ export function useAssistantChat(
             };
           });
         }
-      } catch {} finally {
+      } catch {
+        if (!poll && !abort.signal.aborted && retries < 2)
+          timer = setTimeout(refresh, 500 * 2 ** retries++);
+      } finally {
         if (poll && !abort.signal.aborted) timer = setTimeout(refresh, 2000);
       }
     };
@@ -426,7 +436,7 @@ export function useAssistantChat(
       abort.abort();
       clearTimeout(timer);
     };
-  }, [open, loaded, poll, peerRunning, previewRuns, projectId, value.conversationId, planDrafts]);
+  }, [open, loaded, poll, peerRunning, previewRuns, previewChange, projectId, value.conversationId, planDrafts]);
 
   useEffect(() => {
     if (loaded && !runtimesLoading && runtimes.length && value.runtime &&
@@ -828,7 +838,7 @@ export function useAssistantChat(
         decision?.status !== "waiting_input" || pendingAnswers.current.has(conversationId)) return false;
     const draft = readQuestionDraft(projectId, decision.taskId, requestId);
     pendingAnswers.current.set(conversationId, requestId);
-    const stillViewing = () => alive.current && !switching.current &&
+    const stillViewing = () => alive.current &&
       pendingAnswers.current.get(conversationId) === requestId && current.current.conversationId === conversationId;
     const finish = () => {
       if (pendingAnswers.current.get(conversationId) !== requestId) return;
@@ -850,7 +860,7 @@ export function useAssistantChat(
         decisions: mergeRecord(previous.decisions, "requestId", receipt.decision),
         tasks: mergeRecord(previous.tasks, "taskId", receipt.task, latestPlanTask),
       }));
-      if (receipt.continuationId && receipt.status === "answer_saved") {
+      if (!switching.current && receipt.continuationId && receipt.status === "answer_saved") {
         if (controller.current && turnId.current === receipt.decision.turnId) {
           deferredAnswer.current = {
             stream: controller.current, turn: receipt.decision.turnId, continuationId: receipt.continuationId,
@@ -898,7 +908,7 @@ export function useAssistantChat(
     const samePlan = (view: Conversation) => view.conversationId === conversationId &&
       view.tasks?.some(item => item.taskId === taskId && item.planRevision === revision);
     let unsaved: PlanDraft | undefined;
-    const stillViewing = () => alive.current && canWrite.current && !switching.current &&
+    const stillViewing = () => alive.current && canWrite.current &&
       current.current.conversationId === conversationId && planDrafts.has(saving);
     setError("");
     try {
@@ -1130,11 +1140,10 @@ export function useAssistantChat(
     const { activeTurnId, ...conversation } = await activateConversation(projectId, id, create);
     const answered = pending && !pendingAnswers.current.has(id) &&
       conversation.decisions?.some((item) => item.requestId === pending && item.status === "waiting_input");
-    if (answered || pendingPlans.some(item => !planDrafts.has(item))) {
-      const latest = await readConversationById(projectId, id);
-      Object.assign(conversation, decisionSnapshot(conversation, latest));
-    }
+    const refresh = answered || pendingPlans.some(item => !planDrafts.has(item));
+    const latest = refresh ? await readConversationById(projectId, id).catch(() => null) : null;
     if (!alive.current) return false;
+    if (latest) Object.assign(conversation, decisionSnapshot(conversation, latest));
     const saved = restoreConversation(projectId, conversation);
     controller.current?.abort();
     controller.current = null;
@@ -1155,7 +1164,11 @@ export function useAssistantChat(
     setValue(saved);
     setThinkingNow(false);
     setCompactingNow(false);
-    void refreshConversations();
+    if (refresh && !latest) reload();
+    else {
+      setLoadedMode(mode);
+      void refreshConversations();
+    }
     return true;
   };
   const returnToRunningConversation = () => setBrowsingConversation(null);
@@ -1199,21 +1212,19 @@ export function useAssistantChat(
     setBrowsingConversation(null);
     setLoadedMode(null);
     setError("");
-    let opened = false;
     try {
       rememberChat(projectId, current.current);
       await flushChatDraft(projectId);
-      opened = await openConversation(id, create);
-      return opened;
+      return await openConversation(id, create);
     } catch (reason) {
-      if (alive.current) setError(errorMessage(reason));
+      if (alive.current) {
+        setLoadedMode(mode);
+        setError(errorMessage(reason));
+      }
       return false;
     } finally {
       switching.current = false;
-      if (alive.current) {
-        setChanging(false);
-        setLoadedMode(mode);
-      }
+      if (alive.current) setChanging(false);
     }
   };
   const renameThread = async (id: string, title: string): Promise<boolean> => {
@@ -1257,10 +1268,8 @@ export function useAssistantChat(
       switching.current = true;
       setChanging(true);
       setLoadedMode(null);
-      let opened = false;
       try {
-        opened = await openConversation(next.activeId);
-        return opened;
+        return await openConversation(next.activeId);
       } catch (reason) {
         if (alive.current)
           setError(
@@ -1269,10 +1278,7 @@ export function useAssistantChat(
         return false;
       } finally {
         switching.current = false;
-        if (alive.current) {
-          setChanging(false);
-          if (opened) setLoadedMode(mode);
-        }
+        if (alive.current) setChanging(false);
       }
     } catch (reason) {
       if (alive.current) setThreadsError(errorMessage(reason));
@@ -1368,6 +1374,6 @@ export function useAssistantChat(
     continueDecision,
     confirmPlan,
     adjustPlan,
-    reload: () => setLoadAttempt((n) => n + 1),
+    reload,
   };
 }

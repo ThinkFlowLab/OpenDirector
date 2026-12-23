@@ -264,7 +264,7 @@ In **Create with chat**, assets the assistant writes to the project and complete
 
 For a local edit, open **Project assets** in the toolbar below the chat input. Search for an asset from this project and add it to your draft, or select **Import media** and **New timeline**. In the timeline editor, add the imported media to a track. You can save the edit, render an MP4 in the browser, publish it to the project, or download it. Import and local editing work before you send a message or configure a model.
 
-For assistants that support **Ask**, select it in the composer. Open a question to choose an option or type your own answer. You can defer a question, continue drafting an ordinary message and reopen any unanswered question later.
+For assistants that support **Ask**, select it in the composer. Open a question to choose an option or type your own answer. After deferring a question, you can keep drafting a message and reopen any question that is still pending. Sending a new message in **Ask** mode invalidates the previous question for the current task.
 
 In **Auto**, ordinary progress plans run under the existing permissions without a confirmation card. To review a plan after answering a question, switch to **Ask** and send your revision request. Check the current version and its steps, then choose **Confirm and execute**. Review-only plans and preview windows have no execution controls. After an interruption, check the saved results before retrying.
 

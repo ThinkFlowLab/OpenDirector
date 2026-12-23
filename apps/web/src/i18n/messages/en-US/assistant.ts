@@ -212,6 +212,8 @@ export const assistant = {
   "assistant.reply.toolWaitingForAnswer": "Answer the current question before continuing this task.",
   "assistant.reply.toolPlanConfirmationRequired": "Confirm the current plan before modifying the project or starting generation.",
   "assistant.reply.toolPlanStepKindMismatch": "Only inspection steps can record an inspection result.",
+  "assistant.reply.toolAssistantBusy": "A reply is still running. Wait for it to finish and try again.",
+  "assistant.reply.toolPlanReexecution": "Choose which completed steps to keep or run again before revising the plan.",
   "assistant.reply.toolPlanRevisionStale": "The plan changed. Review the latest version before continuing.",
   "assistant.reply.toolClosed": "The tool entry point is closed for this turn.",
   "assistant.reply.toolIdConflict":

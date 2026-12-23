@@ -24,12 +24,13 @@ from opendirector.agent import capabilities as agent_capabilities
 from opendirector.agent import memory as agent_memory
 from opendirector.agent import native, timing as agent_timing
 from opendirector.agent.budget import ContextBudgetError, fit_context
-from opendirector.agent.conversations import ConversationIndex, conversation_summary, reused_ids, superseded_turn_ids
+from opendirector.agent.conversations import DRAFT_DEFAULTS, ConversationIndex, conversation_summary, reused_ids, superseded_turn_ids
 from opendirector.agent.catalog import model_choices
 from opendirector.agent.canvas_links import resolve_canvas_link, with_canvas_links
 from opendirector.agent.context import RunContext, RuntimeId
 from opendirector.agent.decisions import (
     DecisionAnswerSubmit,
+    DecisionInvalidated,
     DecisionStore,
     InteractionMode,
     PlanAdjustInput,
@@ -983,28 +984,32 @@ class RunEvents:
     running and the supplementary messages queued behind it.
     """
 
-    def __init__(self):
-        self.items: list[dict] = []
+    def __init__(self, client_id: str | None = None):
+        self.client_id = client_id
+        self.items: list[tuple[str | None, dict]] = []
         self.changed = asyncio.Event()
         self.closed = False
 
     def put(self, event: dict) -> None:
-        self.items.append({**event, 'seq': len(self.items)})
+        self.items.append((self.client_id, {**event, 'seq': len(self.items)}))
         if event['type'] == 'end' and not event.get('nextTurnId'):
             self.closed = True
         self.changed.set()
         self.changed = asyncio.Event()
 
-    async def follow(self, after: int = 0, *, language: str | None = None):
+    async def follow(self, after: int = 0, *, language: str | None = None, client_id: str | None = None):
         index = max(0, after)
         while True:
             while index < len(self.items):
-                event = self.items[index]
+                owner, event = self.items[index]
                 if event['type'] == 'end' and event.get('_failure'):
                     event = event.copy()
                     event['error'] = _localized_failure(event.pop('_failure'), language)['error']
                 if event.get('conversation'):
-                    event = {**event, 'conversation': _localized_conversation(event['conversation'], language)}
+                    conversation = _localized_conversation(event['conversation'], language)
+                    if owner != client_id:
+                        conversation.update(DRAFT_DEFAULTS)
+                    event = {**event, 'conversation': conversation}
                 index += 1
                 yield 'data: ' + json.dumps(event, ensure_ascii=False) + '\n\n'
                 if event['type'] == 'end' and not event.get('nextTurnId'):
@@ -1040,7 +1045,6 @@ class Chain:
     stopped: bool = False
     interruptible: bool = False
     last: dict | None = None
-    client_id: str | None = None
     queued_clients: dict[str, str | None] = field(default_factory=dict)
 
 
@@ -1243,11 +1247,18 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
     def client_partition(value=''):
         return value.strip() or None
 
-    def publish_runs(project_id):
+    def publish_runs(project_id, conversation_id):
         if event_hub:
             items = [{'turnId': str(chain.turn), 'conversationId': str(cid)}
                      for cid, chain in active.get(project_id, {}).items()]
-            event_hub.publish_assistant_runs(project_id, {'active': items})
+            event_hub.publish_assistant_runs(project_id, {'active': items}, conversation_id)
+
+    async def call_decision(command, project_id, *args, **kwargs):
+        try:
+            return await asyncio.to_thread(command, project_id, *args, **kwargs)
+        except DecisionInvalidated as error:
+            publish_runs(project_id, error.conversation_id)
+            raise
 
     def release_chain(chain):
         pid = chain.project_id
@@ -1256,7 +1267,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             del active[pid][chain.conversation_id]
             if not active[pid]:
                 del active[pid]
-            publish_runs(pid)
+            publish_runs(pid, chain.conversation_id)
 
     async def with_running(project_id, value):
         turn = running_turn(project_id, UUID(value['conversationId']))
@@ -1488,10 +1499,12 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         x_opendirector_session: UUID = Header(),
     ):
         session = str(x_opendirector_session)
-        result = await asyncio.to_thread(
+        result = await call_decision(
             decisions.submit_answer, project_id, session, request_id, value, recover_if_idle=True,
         )
         cid = UUID(result['task']['conversationId'])
+        if not result['replayed']:
+            publish_runs(project_id, cid)
         return {
             **result,
             'task': localized_decision_record(result['task'], accept_language),
@@ -1508,9 +1521,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
     ):
         session = str(x_opendirector_session)
         async with runtimes.business.write_lock(project_id):
-            task = await asyncio.to_thread(
+            task = await call_decision(
                 decisions.adjust_plan, project_id, session, task_id, value, recover_if_idle=True,
             )
+        publish_runs(project_id, task['conversationId'])
         return {'task': task}
 
     @router.get('/runtimes')
@@ -2092,7 +2106,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     **(error or {})},
                     conversation_id=chain.conversation_id,
                     finish_turn_id=turn_id, edited_documents=edited_documents,
-                    client_id=chain.client_id)
+                    client_id=chain.events.client_id)
                 saved = await asyncio.to_thread(_enrich_conversation, project_id, saved, decisions, read_only=False)
             except Exception as failure:
                 record_failure(failure)
@@ -2205,9 +2219,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 await release_session(previous_session)
                 previous_turn = chain.turn
                 chain.turn = UUID(dispatched['message']['id'])
-                chain.client_id = chain.queued_clients.pop(str(chain.turn), None)
+                saved = chain.last = dispatched['conversation']
+                chain.events.client_id = chain.queued_clients.pop(str(chain.turn), None)
                 chain.is_continuation = False
-                publish_runs(project_id)
+                publish_runs(project_id, chain.conversation_id)
                 enriched_dispatched = await asyncio.to_thread(
                     _enrich_conversation, project_id, dispatched['conversation'], decisions, chain.turn
                 )
@@ -2239,13 +2254,14 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             release_chain(chain)
 
     def launch(project_id: UUID, plan: dict, conversation_id: UUID, ownership: FileLock) -> StreamingResponse:
-        chain = Chain(id=uuid4(), project_id=project_id, events=RunEvents(), session=plan['session'],
+        chain = Chain(id=uuid4(), project_id=project_id, events=RunEvents(plan.get('client_id')),
+                      session=plan['session'],
                       turn=UUID(plan['message']['id']), conversation_id=conversation_id,
-                      client_id=plan.get('client_id'), ownership=ownership,
+                      ownership=ownership,
                       is_continuation=plan.get('task_stage') == 'resuming')
         ownership.acquire()
         active.setdefault(project_id, {})[conversation_id] = chain
-        publish_runs(project_id)
+        publish_runs(project_id, conversation_id)
         chain.task = asyncio.create_task(run_chain(chain, plan))
         def release(completed: asyncio.Task) -> None:
             # The chain normally releases the slot itself; this covers a task
@@ -2255,7 +2271,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         chain.task.add_done_callback(release)
         # Closing this stream (switching projects, reloading) only detaches the
         # viewer; the run continues and can be attached again.
-        return StreamingResponse(chain.events.follow(language=plan.get('accept_language')), media_type='text/event-stream')
+        return StreamingResponse(chain.events.follow(
+            language=plan.get('accept_language'), client_id=chain.events.client_id,
+        ), media_type='text/event-stream')
 
     def rejected(turn_id: UUID, failure: ProjectError, accept_language: str | None) -> StreamingResponse:
         """Report a message that cannot be opened as one already closed stream.
@@ -2323,7 +2341,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
 
     @router.get('/turns/{turn_id}/events')
     async def turn_events(project_id: UUID, turn_id: UUID, after: int = 0, conversationId: UUID | None = None,
-                          accept_language: AcceptLanguage = None):
+                          accept_language: AcceptLanguage = None, x_opendirector_client_partition: str = Header(default='')):
         await asyncio.to_thread(conversations.path, project_id)
         chain = next((item for item in active.get(project_id, {}).values() if turn_id in (item.turn, item.id)), None)
         if chain is None:
@@ -2331,7 +2349,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             chain = running(project_id, UUID(cid))
         if chain is None or conversationId is not None and chain.conversation_id != conversationId:
             raise ProjectError('这轮回复已结束，请重新读取对话。', 404)
-        return StreamingResponse(chain.events.follow(after, language=accept_language), media_type='text/event-stream')
+        return StreamingResponse(chain.events.follow(
+            after, language=accept_language, client_id=client_partition(x_opendirector_client_partition),
+        ), media_type='text/event-stream')
 
     def _resolve_task_turn_parameters(current_conv: dict, task: dict) -> dict:
         preferred_id = task.get('latestTurnId') or task['taskId']
@@ -2500,18 +2520,18 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             chain = running(project_id, cid)
             if chain is not None and chain.task is not None and not chain.task.done():
                 if chain.is_continuation and chain.turn == continuation_id:
-                    return StreamingResponse(chain.events.follow(language=accept_language), media_type='text/event-stream')
+                    return StreamingResponse(chain.events.follow(language=accept_language, client_id=client_id), media_type='text/event-stream')
                 raise ProjectError('当前工程已有回复正在执行。', 409, code='project_assistant_busy')
 
             await asyncio.to_thread(decisions.public_state, project_id, cid)
             launching[project_id, cid] = continuation_id
             try:
-                claimed = await asyncio.to_thread(
+                claimed = await call_decision(
                     decisions.claim_continuation, project_id, session, continuation_id, conversation_id=cid,
                 )
                 if claimed['state'] == 'already_resuming':
                     await asyncio.to_thread(decisions.public_state, project_id, cid)
-                    claimed = await asyncio.to_thread(
+                    claimed = await call_decision(
                         decisions.claim_continuation, project_id, session, continuation_id, conversation_id=cid,
                     )
                 if claimed['state'] == 'already_completed':
@@ -2553,6 +2573,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         segment_status='interrupted',
                         before_model=True,
                     )
+                    publish_runs(project_id, cid)
                     raise
             finally:
                 launching.pop((project_id, cid), None)
@@ -2588,7 +2609,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 is_live = chain is not None and chain.task is not None and not chain.task.done()
                 if claimed['state'] == 'already_executing':
                     if is_live and chain.turn == exec_cid:
-                        return StreamingResponse(chain.events.follow(language=accept_language), media_type='text/event-stream')
+                        return StreamingResponse(chain.events.follow(language=accept_language, client_id=client_id), media_type='text/event-stream')
                     await asyncio.to_thread(decisions.public_state, project_id, cid)
                     reconciled_task = await asyncio.to_thread(decisions.get_task, project_id, task_id)
                     if reconciled_task and reconciled_task.get('stage') in {'completed', 'waiting_jobs', 'execution_failed'}:

@@ -1094,14 +1094,6 @@ def test_version_invalidation_when_referenced_asset_changes(fake_default_agent, 
             saved = submit_answer(client, root, decision, 'duration', 'custom', customText=answer)
 
         delete_script(client, pid, root, asset_id)
-        if not next_mode:
-            stale = client.post(root + f'/assistant/decisions/{request_id}/answers', json={
-                'answers': [{'questionId': 'duration', 'source': 'options', 'selectedOptionIds': ['8s']}]
-            })
-            assert stale.status_code == 409
-            assert read_decision(client, root, request_id)['status'] == 'invalidated'
-            return
-
         runs = []
 
         async def stream(self, run):
@@ -1109,12 +1101,23 @@ def test_version_invalidation_when_referenced_asset_changes(fake_default_agent, 
             yield {'type': 'delta', 'text': 'OK'}
 
         monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
-        stale = client.post(root + f"/assistant/continuations/{saved['continuationId']}")
+        hub = client.app.state.event_hub
+        sub = client.portal.call(hub.subscribe, pid)
+        if next_mode:
+            stale = client.post(root + f"/assistant/continuations/{saved['continuationId']}")
+        else:
+            stale = client.post(root + f'/assistant/decisions/{request_id}/answers', json={
+                'answers': [{'questionId': 'duration', 'source': 'options', 'selectedOptionIds': ['8s']}]
+            })
+        hub.unsubscribe(sub)
         assert stale.status_code == 409 and stale.json()['code'] == 'decision_version_invalidated'
+        assert hub.drain(sub)[2] == {'active': [], 'changedConversationIds': [conv['conversationId']]}
         expired = read_decision(client, root, request_id)
         assert expired['status'] == 'invalidated'
-        assert expired['answers'][0]['customText'] == answer
         assert not runs
+        if not next_mode:
+            return
+        assert expired['answers'][0]['customText'] == answer
 
         ask_turn(client, root, '创建另一个独立任务', mode=next_mode)
         assert len(runs) == 1
@@ -1176,7 +1179,7 @@ def test_fault_injections_restart_after_answer_and_restart_after_business_write(
     turn_id = str(uuid4())
 
     with TestClient(create_app(local), headers=headers) as client1:
-        _, root = open_project(client1, 'Fault Recovery')
+        pid, root = open_project(client1, 'Fault Recovery')
         first = ask_turn(client1, root, '制定宣传片计划', turn_id=turn_id)
         original_conversation = first['conversationId']
         interleaved = frames(client1.post(root + '/assistant/turns', json={
@@ -1208,8 +1211,12 @@ def test_fault_injections_restart_after_answer_and_restart_after_business_write(
         continuation_url = root + f'/assistant/continuations/{continuation_id}'
         with monkeypatch.context() as unavailable:
             unavailable.setattr(agent, 'runtime_available', lambda _: False)
+            hub = client2.app.state.event_hub
+            sub = client2.portal.call(hub.subscribe, pid)
             rejected = client2.post(continuation_url, headers={'Accept-Language': 'en-US'})
+            hub.unsubscribe(sub)
             assert rejected.status_code == 503
+            assert hub.drain(sub)[2] == {'active': [], 'changedConversationIds': [original_conversation]}
         en = client2.get(root + '/assistant', headers={'Accept-Language': 'en-US'}).json()
         zh = client2.get(root + '/assistant', headers={'Accept-Language': 'zh-CN'}).json()
         assert en['revision'] == zh['revision']
@@ -2355,7 +2362,7 @@ def test_reads_during_launch_and_concurrent_replays_preserve_one_segment(tmp_pat
     async def observe_follow(self, *args, **kwargs):
         nonlocal follow_count
         follow_count += 1
-        if follow_count == 2:
+        if follow_count == 3:
             replay_attached.set()
         async for event in follow(self, *args, **kwargs):
             yield event
@@ -2424,6 +2431,8 @@ def test_reads_during_launch_and_concurrent_replays_preserve_one_segment(tmp_pat
                 assert current['activeTurnId'] == str(segment_id)
                 assert current['tasks'][0]['stage'] == stage
                 replay = pool.submit(client.post, url, json=body)
+                viewer = pool.submit(client.get, root + f'/assistant/turns/{segment_id}/events',
+                                     headers={'X-OpenDirector-Client-Partition': str(uuid4())})
                 assert replay_attached.wait(5)
                 assert segment_runs == [segment_id]
                 other_task = client.post(root + f'/assistant/tasks/{uuid4()}/confirm-plan', json={'planRevision': 1})
@@ -2436,6 +2445,13 @@ def test_reads_during_launch_and_concurrent_replays_preserve_one_segment(tmp_pat
             replay_events = frames(replay.result(timeout=10))
         assert read_threads and loop_thread not in read_threads
         assert first_events == replay_events
+        observed = frames(viewer.result(timeout=10))
+        assert [event['type'] for event in observed] == [event['type'] for event in first_events]
+        for event in observed:
+            if event.get('conversation'):
+                assert event['conversation']['draft'] == ''
+                assert event['conversation']['thinking'] == 'auto'
+        assert observed[-1]['conversation']['messages'] == first_events[-1]['conversation']['messages']
         assert first_events[-1]['error'] is None
         assert first_events[-1]['conversation']['draft'] == 'Keep this draft'
         completed = frames(client.post(url, json=body))

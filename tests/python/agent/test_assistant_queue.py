@@ -639,7 +639,17 @@ def test_turn_event_conversations_use_the_initiating_client_draft_partition(gate
     assert end['conversation']['draft'] == ''
 
 
-def test_background_dispatch_uses_the_queued_client_draft_partition(gated):
+def test_background_dispatch_uses_the_queued_client_draft_partition(gated, monkeypatch):
+    attached = threading.Event()
+    follow = agent.RunEvents.follow
+
+    async def observe(self, *args, **kwargs):
+        if kwargs.get('client_id') == 'client-b':
+            attached.set()
+        async for frame in follow(self, *args, **kwargs):
+            yield frame
+
+    monkeypatch.setattr(agent.RunEvents, 'follow', observe)
     client, path, contexts, gates = gated
     cid = client.get(path).json()['conversationId']
     header_a = {'X-OpenDirector-Client-Partition': 'client-a'}
@@ -657,10 +667,16 @@ def test_background_dispatch_uses_the_queued_client_draft_partition(gated):
         assert queued.status_code == 202, queued.text
         gates['a'].set()
         assert wait_until(lambda: 'b' in contexts)
-        gates['b'].set()
+        viewer = pool.submit(client.get, path + f'/turns/{second}/events', headers=header_b)
+        try:
+            assert attached.wait(5)
+        finally:
+            gates['b'].set()
         response = running.result(timeout=10)
     assert response.status_code == 200, response.text
-    events = frames(response)
+    assert 'b draft' not in response.text
+    events = frames(viewer.result(timeout=10))
+    assert events[0]['conversation']['draft'] == ''
     next_end = next(event for event in events if event['type'] == 'end' and event.get('nextTurnId') == second)
     final_end = next(event for event in events if event['type'] == 'end' and event['turnId'] == second)
     assert next_end['conversation']['draft'] == 'b draft'
