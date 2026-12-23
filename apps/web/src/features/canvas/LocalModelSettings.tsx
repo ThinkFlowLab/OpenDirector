@@ -28,6 +28,16 @@ const ABILITIES = [
   { id: "r2v", label: "models.localH3.abilityR2v", hint: "models.localH3.abilityDescR2v" },
 ] as const;
 
+const BLOCKER_KEYS = {
+  installing: "models.localH3.blockerInstalling",
+  busy: "models.localH3.blockerBusy",
+  noCapability: "models.localH3.blockerNoCapability",
+  license: "models.localH3.blockerLicense",
+  checking: "models.localH3.blockerChecking",
+  checkError: "models.localH3.blockerCheckError",
+  space: "models.localH3.blockerSpace",
+} as const;
+
 const CHECK_KEYS: Record<string, MessageKey> = {  os: "models.localH3.checkOs",
   gpu: "models.localH3.checkGpu",
   vram: "models.localH3.checkVram",
@@ -260,6 +270,14 @@ function LocalModelDialog({
   } : {};
   const nextUninstalled = model.capabilities.filter((item) => !installed.has(item.id));
   const space = localHardware?.space;
+  const blocker = installing ? "installing"
+    : busy ? "busy"
+      : !selectedCaps.length ? "noCapability"
+        : !accepted ? "license"
+          : hardwarePending ? "checking"
+            : hardwareError ? "checkError"
+              : localHardware?.space?.ok !== true ? "space"
+                : null;
 
   return (
     <div className="cw-local-dialog-backdrop" role="presentation" onClick={onClose}>
@@ -367,13 +385,20 @@ function LocalModelDialog({
               disabled={installing || busy}
             />
             <label className="cw-local-license">
-              <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
+              <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)}
+                     aria-describedby={blocker ? "cw-local-install-blocker" : undefined} />
               {t("models.localH3.license")}
             </label>
+            {blocker && (
+              <p id="cw-local-install-blocker" className="cw-local-blocker" role="status"
+                 aria-live="polite" aria-atomic="true">
+                {t(BLOCKER_KEYS[blocker])}
+              </p>
+            )}
             <div className="cw-local-dialog-actions">
               <button className="cw-settings-button cw-settings-button-primary"
-                      disabled={busy || installing || !accepted || !selectedCaps.length
-                        || hardwarePending || hardwareError || localHardware?.space?.ok !== true}
+                      disabled={blocker !== null}
+                      aria-describedby={blocker ? "cw-local-install-blocker" : undefined}
                       onClick={() => void install()}>
                 {installing ? t("models.localH3.installing")
                   : nextUninstalled.length && installed.size ? t("models.localH3.installRest")
