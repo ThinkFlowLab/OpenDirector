@@ -556,6 +556,23 @@ def is_kling_draft(job: Job) -> bool:
                      and job.adapterParameters.get('draft') is True)))
 
 
+ResultReasonCode = Literal['ignored_instruction', 'poor_quality', 'duplicate_content', 'text_error',
+    'blurry_image', 'cannot_generate', 'too_slow', 'ignored_reference_image', 'other']
+
+
+class ResultReason(Contract):
+    code: ResultReasonCode | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Stable reason category; omitted when only free text is supplied.')
+    detail: Annotated[str, Field(min_length=1, max_length=500, pattern=r'\S')] | None = Field(default=None,
+        exclude_if=lambda value: value is None, description='Optional free-text explanation.')
+
+    @model_validator(mode='after')
+    def present(self):
+        if self.code is None and self.detail is None:
+            raise ValueError('A result reason needs a code or detail')
+        return self
+
+
 class ResultVersion(ProjectEntity):
     specId: UUID = Field(description='Generation configuration ID.')
     jobId: UUID = Field(description='Generation job ID.')
@@ -567,6 +584,12 @@ class ResultVersion(ProjectEntity):
         description='Same-role distinction, such as a target and a source subtitle.')
     track: str | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Separated stem identity, such as speaker:0.')
+    adoptionReason: ResultReason | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional reason recorded when the user adopted this result.')
+    rejected: bool = Field(default=False, exclude_if=lambda value: value is False,
+        description='Whether the user explicitly rejected this result.')
+    rejectionReason: ResultReason | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional reason recorded when the user rejected this result.')
 
 
 def execution_spec(spec, references, rules):

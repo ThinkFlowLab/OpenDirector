@@ -96,6 +96,46 @@ def current_asset(snapshot, item):
     return None
 
 
+def result_feedback(snapshot, spec_id=None):
+    if spec_id is not None and not any(spec.id == spec_id for spec in snapshot.generationSpecs):
+        raise ContractError('missing_object', '生成配置不存在。', spec_id)
+    specs = {spec.id: spec for spec in snapshot.generationSpecs}
+    rows, buckets = [], {}
+    for result in snapshot.results:
+        if result.role != 'primary' or (spec_id is not None and result.specId != spec_id):
+            continue
+        spec = specs.get(result.specId)
+        adopted = spec is not None and spec.currentResultId == result.id
+        rejected = result.rejected and not adopted
+        rows.append({
+            'resultId': str(result.id),
+            'specId': str(result.specId),
+            'jobId': str(result.jobId),
+            'assetId': str(result.asset.assetId),
+            'assetRevision': result.asset.revision,
+            'adopted': adopted,
+            'rejected': rejected,
+            'adoptionReason': result.adoptionReason.model_dump(mode='json') if result.adoptionReason else None,
+            'rejectionReason': result.rejectionReason.model_dump(mode='json') if result.rejectionReason else None,
+        })
+        if adopted or rejected:
+            reason = result.adoptionReason if adopted else result.rejectionReason
+            code = reason.code if reason else None
+            bucket = buckets.setdefault(code, {'reason': code, 'adopted': 0, 'rejected': 0})
+            bucket['adopted' if adopted else 'rejected'] += 1
+    adopted_count = sum(row['adopted'] for row in rows)
+    rejected_count = sum(row['rejected'] for row in rows)
+    return {
+        'specId': str(spec_id) if spec_id is not None else None,
+        'total': len(rows),
+        'adopted': adopted_count,
+        'rejected': rejected_count,
+        'undecided': len(rows) - adopted_count - rejected_count,
+        'byReason': sorted(buckets.values(), key=lambda entry: (entry['reason'] is not None, entry['reason'] or '')),
+        'results': rows,
+    }
+
+
 def asset_agent_run_id(snapshot, asset):
     provenance = asset.provenance
     run_id = getattr(provenance, 'agentRunId', None)
@@ -861,23 +901,46 @@ class CreationCanvas:
                 if owner and owner.get('id') == spec['id']:
                     self._editable(data, item['id'])
             spec.update(prompt=payload.prompt, promptContent=[part.model_dump(mode='json') for part in payload.promptContent] if payload.promptContent is not None else None)
-        elif kind == 'result.select':
+        elif kind in {'result.select', 'result.reject'}:
             spec = self._get(data, 'generation_spec', payload.specId)
-            for item in data['canvasItems']:
-                if item['binding'].get('objectRef', {}).get('id') == spec['id']:
-                    self._editable(data, item['id'])
             result = self._get(data, 'result', payload.resultId)
             if result['specId'] != spec['id']:
                 raise ContractError('invalid_input', '结果不属于该生成配置。', payload.resultId)
             if result.get('role', 'primary') != 'primary':
-                raise ContractError('result_not_adoptable', '附加产物（音轨、字幕）不能替代主结果采用。', payload.resultId)
-            stream, _ = self.assets.open_media(data['project']['id'], result['asset']['assetId'])
-            stream.close()
-            spec['currentResultId'] = result['id']
-            for item in data['canvasItems']:
-                if item['binding'].get('objectRef', {}).get('id') == spec['id'] and item['binding']['role'] == 'generation':
-                    item['binding']['materialOverride'] = None
-                    item['editors'] = [ref for ref in item.get('editors', []) if ref['kind'] not in {'layers', 'image_crop'}]
+                code = 'result_not_adoptable' if kind == 'result.select' else 'result_not_rejectable'
+                message = ('附加产物（音轨、字幕）不能替代主结果采用。' if kind == 'result.select'
+                           else '附加产物（音轨、字幕）不能单独否决。')
+                raise ContractError(code, message, payload.resultId)
+            if kind == 'result.select':
+                for item in data['canvasItems']:
+                    if item['binding'].get('objectRef', {}).get('id') == spec['id']:
+                        self._editable(data, item['id'])
+                stream, _ = self.assets.open_media(data['project']['id'], result['asset']['assetId'])
+                stream.close()
+                spec['currentResultId'] = result['id']
+                for item in data['canvasItems']:
+                    if item['binding'].get('objectRef', {}).get('id') == spec['id'] and item['binding']['role'] == 'generation':
+                        item['binding']['materialOverride'] = None
+                        item['editors'] = [ref for ref in item.get('editors', []) if ref['kind'] not in {'layers', 'image_crop'}]
+                result.pop('rejected', None)
+                result.pop('rejectionReason', None)
+                if payload.reason is not None:
+                    result['adoptionReason'] = payload.reason.model_dump(mode='json')
+            else:
+                if spec['currentResultId'] == result['id']:
+                    for item in data['canvasItems']:
+                        if item['binding'].get('objectRef', {}).get('id') == spec['id']:
+                            self._editable(data, item['id'])
+                            if item['binding']['role'] == 'generation':
+                                item['binding']['materialOverride'] = None
+                                item['editors'] = [ref for ref in item.get('editors', []) if ref['kind'] not in {'layers', 'image_crop'}]
+                    spec['currentResultId'] = None
+                result.pop('adoptionReason', None)
+                result['rejected'] = True
+                if payload.reason is not None:
+                    result['rejectionReason'] = payload.reason.model_dump(mode='json')
+                else:
+                    result.pop('rejectionReason', None)
         else:
             raise ContractError('capability_unsupported', '未实现该业务命令。')
 
@@ -1343,6 +1406,8 @@ class CreationCanvas:
         if query.type == 'asset.usage':
             assets = [a for a in snapshot.assets if query.objectId is None or a.id == query.objectId]
             return [history.usage(snapshot, a.id) for a in assets[query.offset:query.offset+query.limit]]
+        if query.type == 'result.feedback':
+            return result_feedback(snapshot, query.specId)
         def find(state):
             for (kind, object_id), value in object_index(state).items():
                 if (object_id == query.objectId

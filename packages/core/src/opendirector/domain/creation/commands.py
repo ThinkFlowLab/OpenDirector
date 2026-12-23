@@ -16,7 +16,7 @@ from .contract_messages import contract_error, contract_text, kebab
 from .editors import EditorDocument, TimelineDocument
 from .pipeline import PipelineCachePolicy, PipelineScope
 from opendirector.domain.rule_facts import VIDEO_PROMPT_MAX_LENGTH
-from .generation import GenerationSpec, Job, VideoPromptPart, Reference
+from .generation import GenerationSpec, Job, ResultReason, VideoPromptPart, Reference
 
 
 class ProjectCreate(Contract):
@@ -451,6 +451,15 @@ class JobCheckpoint(Contract):
 class ResultSelect(Contract):
     specId: UUID = Field(description='Generation configuration ID.')
     resultId: UUID = Field(description='Generation result ID.')
+    reason: ResultReason | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional structured reason for adopting this result.')
+
+
+class ResultReject(Contract):
+    specId: UUID = Field(description='Generation configuration ID.')
+    resultId: UUID = Field(description='Generation result ID.')
+    reason: ResultReason | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional structured reason for rejecting this result.')
 
 
 class EditorWrite(Contract):
@@ -539,6 +548,10 @@ class CommandBase(Contract):
                 required.append(('canvas_item', payload.originItemId))
         elif self.type == 'result.select':
             required = [('generation_spec', payload.specId)]
+            if payload.reason is not None:
+                required.append(('result', payload.resultId))
+        elif self.type == 'result.reject':
+            required = [('generation_spec', payload.specId), ('result', payload.resultId)]
         elif self.type == 'editor.save':
             required = [('editor_document', payload.document.id)]
         return required
@@ -614,6 +627,7 @@ _COMMANDS = (
     ('JobRecoverCommand', 'job.recover', JobControl, 'Recover an existing job without creating a new attempt.'),
     ('JobCheckpointCommand', 'job.checkpoint', JobCheckpoint, 'Persist a job execution checkpoint.'),
     ('ResultSelectCommand', 'result.select', ResultSelect, 'Adopt an existing generation result.'),
+    ('ResultRejectCommand', 'result.reject', ResultReject, 'Reject a generation result with an optional structured reason.'),
     ('EditorCreateCommand', 'editor.create', EditorWrite, 'Create an editable document only. Use timeline create for a visible timeline.'),
     ('EditorSaveCommand', 'editor.save', EditorWrite, 'Save an editable document.'),
     ('HistoryUndoCommand', 'history.undo', HistoryReplay, 'Undo a recorded reversible command.'),
@@ -628,7 +642,7 @@ for _name, _type, _payload, _description in _COMMANDS:
 
 _BATCH_TYPES = {'canvas.createGeneration', 'timeline.create', 'canvas.show', 'canvas.move', 'canvas.update', 'canvas.layoutRuns', 'canvas.layoutPipelines', 'canvas.hide', 'canvas.materialize', 'canvas.applyEdit',
                 'canvas.configure', 'canvas.attachEditor', 'canvas.detachEditor', 'generationSpec.create', 'generationSpec.update',
-                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'result.select', 'generationSpec.setPrompt'}
+                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'result.select', 'result.reject', 'generationSpec.setPrompt'}
 _OPERATIONS = tuple(create_model(name + 'Operation', __base__=Contract,
                     __doc__=description, type=(Literal[kind], Field(description='Operation discriminator.')),
                     payload=(payload, Field(description=description)))
@@ -681,7 +695,7 @@ def command_fingerprint(command: Command, *, order_rule: Literal['legacy', 'posi
 
 from opendirector.domain.timeline_errors import TimelineIssueCode
 
-IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'canvas_position_space_required', 'revision_conflict', 'version_required', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'result_not_adoptable', 'image_quality_unsupported',
+IssueCode = Literal[TimelineIssueCode, 'invalid_input', 'canvas_position_space_required', 'revision_conflict', 'version_required', 'role_restricted', 'canvas_run_layout_group', 'canvas_run_layout_conflict', 'canvas_run_layout_extent', 'canvas_run_layout_shared_object', 'missing_object', 'reference_invalid', 'result_not_adoptable', 'result_not_rejectable', 'image_quality_unsupported',
                     'h3_timeline_guides_source_limit', 'keyframe_unsupported', 'keyframe_mode', 'keyframe_kind', 'keyframe_count', 'keyframe_needs_reference', 'keyframe_time', 'keyframe_image',
                     'bigmodel_video_model', 'bigmodel_video_output', 'bigmodel_video_image',
                     'bigmodel_video_frames', 'bigmodel_video_prompt', 'bigmodel_video_cancel',
@@ -859,9 +873,15 @@ class GenerationPrecheckQuery(QueryBase):
         return self
 
 
+class ResultFeedbackQuery(QueryBase):
+    type: Literal['result.feedback'] = Field(description='Read-only aggregate of result adoption and rejection reasons.')
+    specId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional generation configuration ID filter.')
+
+
 Query = Annotated[ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery |
                   CanvasStatusQuery | JobStatusQuery | AssetPreviewQuery | ReceiptQuery | PipelinePlanQuery |
-                  PipelineExecutionQuery | PipelineExecutionsQuery | GenerationPrecheckQuery, Field(discriminator='type')]
+                  PipelineExecutionQuery | PipelineExecutionsQuery | GenerationPrecheckQuery | ResultFeedbackQuery, Field(discriminator='type')]
 
 
 class ChangedObject(Contract):

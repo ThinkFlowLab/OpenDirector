@@ -399,6 +399,11 @@ export function WorkspaceSideDrawer({
                       ...specs.map((spec) =>
                         objectVersion("generation_spec", spec),
                       ),
+                      ...client.snapshot.results
+                        .filter((result) =>
+                          results.some((target) => target.id === result.id),
+                        )
+                        .map((result) => objectVersion("result", result)),
                       ...items.map((item) =>
                         objectVersion("canvas_item", item),
                       ),

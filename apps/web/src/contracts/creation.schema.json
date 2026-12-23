@@ -2079,6 +2079,7 @@
                   "reference.remove": "#/$defs/ReferenceRemoveCommandOperation",
                   "reference.restore": "#/$defs/ReferenceRestoreCommandOperation",
                   "reference.update": "#/$defs/ReferenceUpdateCommandOperation",
+                  "result.reject": "#/$defs/ResultRejectCommandOperation",
                   "result.select": "#/$defs/ResultSelectCommandOperation",
                   "timeline.create": "#/$defs/TimelineCreateCommandOperation"
                 },
@@ -2147,6 +2148,9 @@
                 },
                 {
                   "$ref": "#/$defs/ResultSelectCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/ResultRejectCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/EditorCreateCommandOperation"
@@ -5650,6 +5654,7 @@
               "missing_object",
               "reference_invalid",
               "result_not_adoptable",
+              "result_not_rejectable",
               "image_quality_unsupported",
               "h3_timeline_guides_source_limit",
               "keyframe_unsupported",
@@ -6093,6 +6098,7 @@
                 "reference.remove": "#/$defs/ReferenceRemoveCommand",
                 "reference.restore": "#/$defs/ReferenceRestoreCommand",
                 "reference.update": "#/$defs/ReferenceUpdateCommand",
+                "result.reject": "#/$defs/ResultRejectCommand",
                 "result.select": "#/$defs/ResultSelectCommand",
                 "timeline.create": "#/$defs/TimelineCreateCommand",
                 "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
@@ -6252,6 +6258,9 @@
                 "$ref": "#/$defs/ResultSelectCommand"
               },
               {
+                "$ref": "#/$defs/ResultRejectCommand"
+              },
+              {
                 "$ref": "#/$defs/EditorCreateCommand"
               },
               {
@@ -6291,7 +6300,8 @@
                 "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
                 "pipeline.plan": "#/$defs/PipelinePlanQuery",
                 "project.get": "#/$defs/ProjectQuery",
-                "receipt.get": "#/$defs/ReceiptQuery"
+                "receipt.get": "#/$defs/ReceiptQuery",
+                "result.feedback": "#/$defs/ResultFeedbackQuery"
               },
               "propertyName": "type"
             },
@@ -6334,6 +6344,9 @@
               },
               {
                 "$ref": "#/$defs/GenerationPrecheckQuery"
+              },
+              {
+                "$ref": "#/$defs/ResultFeedbackQuery"
               }
             ],
             "title": "Query"
@@ -16712,6 +16725,213 @@
         "title": "ResultCheck",
         "type": "object"
       },
+      "ResultFeedbackQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "result.feedback",
+            "description": "Read-only aggregate of result adoption and rejection reasons.",
+            "title": "Type",
+            "type": "string"
+          },
+          "specId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional generation configuration ID filter.",
+            "title": "Specid"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type"
+        ],
+        "title": "ResultFeedbackQuery",
+        "type": "object"
+      },
+      "ResultReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ignored_instruction",
+                  "poor_quality",
+                  "duplicate_content",
+                  "text_error",
+                  "blurry_image",
+                  "cannot_generate",
+                  "too_slow",
+                  "ignored_reference_image",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable reason category; omitted when only free text is supplied.",
+            "title": "Code"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional free-text explanation.",
+            "title": "Detail"
+          }
+        },
+        "title": "ResultReason",
+        "type": "object"
+      },
+      "ResultReject": {
+        "additionalProperties": false,
+        "properties": {
+          "specId": {
+            "description": "Generation configuration ID.",
+            "format": "uuid",
+            "title": "Specid",
+            "type": "string"
+          },
+          "resultId": {
+            "description": "Generation result ID.",
+            "format": "uuid",
+            "title": "Resultid",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured reason for rejecting this result."
+          }
+        },
+        "required": [
+          "specId",
+          "resultId"
+        ],
+        "title": "ResultReject",
+        "type": "object"
+      },
+      "ResultRejectCommand": {
+        "additionalProperties": false,
+        "description": "Reject a generation result with an optional structured reason.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "result.reject",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/ResultReject",
+            "description": "Reject a generation result with an optional structured reason."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "ResultRejectCommand",
+        "type": "object"
+      },
+      "ResultRejectCommandOperation": {
+        "additionalProperties": false,
+        "description": "Reject a generation result with an optional structured reason.",
+        "properties": {
+          "type": {
+            "const": "result.reject",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/ResultReject",
+            "description": "Reject a generation result with an optional structured reason."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "ResultRejectCommandOperation",
+        "type": "object"
+      },
       "ResultSelect": {
         "additionalProperties": false,
         "properties": {
@@ -16726,6 +16946,18 @@
             "format": "uuid",
             "title": "Resultid",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured reason for adopting this result."
           }
         },
         "required": [
@@ -16898,6 +17130,36 @@
             "default": null,
             "description": "Separated stem identity, such as speaker:0.",
             "title": "Track"
+          },
+          "adoptionReason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional reason recorded when the user adopted this result."
+          },
+          "rejected": {
+            "default": false,
+            "description": "Whether the user explicitly rejected this result.",
+            "title": "Rejected",
+            "type": "boolean"
+          },
+          "rejectionReason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional reason recorded when the user rejected this result."
           }
         },
         "required": [
@@ -23105,6 +23367,7 @@
             "reference.remove": "#/$defs/ReferenceRemoveCommand",
             "reference.restore": "#/$defs/ReferenceRestoreCommand",
             "reference.update": "#/$defs/ReferenceUpdateCommand",
+            "result.reject": "#/$defs/ResultRejectCommand",
             "result.select": "#/$defs/ResultSelectCommand",
             "timeline.create": "#/$defs/TimelineCreateCommand",
             "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
@@ -23264,6 +23527,9 @@
             "$ref": "#/$defs/ResultSelectCommand"
           },
           {
+            "$ref": "#/$defs/ResultRejectCommand"
+          },
+          {
             "$ref": "#/$defs/EditorCreateCommand"
           },
           {
@@ -23303,7 +23569,8 @@
             "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
             "pipeline.plan": "#/$defs/PipelinePlanQuery",
             "project.get": "#/$defs/ProjectQuery",
-            "receipt.get": "#/$defs/ReceiptQuery"
+            "receipt.get": "#/$defs/ReceiptQuery",
+            "result.feedback": "#/$defs/ResultFeedbackQuery"
           },
           "propertyName": "type"
         },
@@ -23346,6 +23613,9 @@
           },
           {
             "$ref": "#/$defs/GenerationPrecheckQuery"
+          },
+          {
+            "$ref": "#/$defs/ResultFeedbackQuery"
           }
         ],
         "title": "Query"
@@ -25610,6 +25880,7 @@
                   "reference.remove": "#/$defs/ReferenceRemoveCommandOperation",
                   "reference.restore": "#/$defs/ReferenceRestoreCommandOperation",
                   "reference.update": "#/$defs/ReferenceUpdateCommandOperation",
+                  "result.reject": "#/$defs/ResultRejectCommandOperation",
                   "result.select": "#/$defs/ResultSelectCommandOperation",
                   "timeline.create": "#/$defs/TimelineCreateCommandOperation"
                 },
@@ -25678,6 +25949,9 @@
                 },
                 {
                   "$ref": "#/$defs/ResultSelectCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/ResultRejectCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/EditorCreateCommandOperation"
@@ -29294,6 +29568,7 @@
               "missing_object",
               "reference_invalid",
               "result_not_adoptable",
+              "result_not_rejectable",
               "image_quality_unsupported",
               "h3_timeline_guides_source_limit",
               "keyframe_unsupported",
@@ -29739,6 +30014,7 @@
                 "reference.remove": "#/$defs/ReferenceRemoveCommand",
                 "reference.restore": "#/$defs/ReferenceRestoreCommand",
                 "reference.update": "#/$defs/ReferenceUpdateCommand",
+                "result.reject": "#/$defs/ResultRejectCommand",
                 "result.select": "#/$defs/ResultSelectCommand",
                 "timeline.create": "#/$defs/TimelineCreateCommand",
                 "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
@@ -29898,6 +30174,9 @@
                 "$ref": "#/$defs/ResultSelectCommand"
               },
               {
+                "$ref": "#/$defs/ResultRejectCommand"
+              },
+              {
                 "$ref": "#/$defs/EditorCreateCommand"
               },
               {
@@ -29937,7 +30216,8 @@
                 "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
                 "pipeline.plan": "#/$defs/PipelinePlanQuery",
                 "project.get": "#/$defs/ProjectQuery",
-                "receipt.get": "#/$defs/ReceiptQuery"
+                "receipt.get": "#/$defs/ReceiptQuery",
+                "result.feedback": "#/$defs/ResultFeedbackQuery"
               },
               "propertyName": "type"
             },
@@ -29980,6 +30260,9 @@
               },
               {
                 "$ref": "#/$defs/GenerationPrecheckQuery"
+              },
+              {
+                "$ref": "#/$defs/ResultFeedbackQuery"
               }
             ],
             "title": "Query"
@@ -40714,6 +40997,215 @@
         "title": "ResultCheck",
         "type": "object"
       },
+      "ResultFeedbackQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "result.feedback",
+            "description": "Read-only aggregate of result adoption and rejection reasons.",
+            "title": "Type",
+            "type": "string"
+          },
+          "specId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional generation configuration ID filter.",
+            "title": "Specid"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type"
+        ],
+        "title": "ResultFeedbackQuery",
+        "type": "object"
+      },
+      "ResultReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ignored_instruction",
+                  "poor_quality",
+                  "duplicate_content",
+                  "text_error",
+                  "blurry_image",
+                  "cannot_generate",
+                  "too_slow",
+                  "ignored_reference_image",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable reason category; omitted when only free text is supplied.",
+            "title": "Code"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional free-text explanation.",
+            "title": "Detail"
+          }
+        },
+        "title": "ResultReason",
+        "type": "object"
+      },
+      "ResultReject": {
+        "additionalProperties": false,
+        "properties": {
+          "specId": {
+            "description": "Generation configuration ID.",
+            "format": "uuid",
+            "title": "Specid",
+            "type": "string"
+          },
+          "resultId": {
+            "description": "Generation result ID.",
+            "format": "uuid",
+            "title": "Resultid",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured reason for rejecting this result."
+          }
+        },
+        "required": [
+          "specId",
+          "resultId"
+        ],
+        "title": "ResultReject",
+        "type": "object"
+      },
+      "ResultRejectCommand": {
+        "additionalProperties": false,
+        "description": "Reject a generation result with an optional structured reason.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "result.reject",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/ResultReject",
+            "description": "Reject a generation result with an optional structured reason."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "ResultRejectCommand",
+        "type": "object"
+      },
+      "ResultRejectCommandOperation": {
+        "additionalProperties": false,
+        "description": "Reject a generation result with an optional structured reason.",
+        "properties": {
+          "type": {
+            "const": "result.reject",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/ResultReject",
+            "description": "Reject a generation result with an optional structured reason."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "ResultRejectCommandOperation",
+        "type": "object"
+      },
       "ResultSelect": {
         "additionalProperties": false,
         "properties": {
@@ -40728,6 +41220,18 @@
             "format": "uuid",
             "title": "Resultid",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured reason for adopting this result."
           }
         },
         "required": [
@@ -40902,6 +41406,36 @@
             "default": null,
             "description": "Separated stem identity, such as speaker:0.",
             "title": "Track"
+          },
+          "adoptionReason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional reason recorded when the user adopted this result."
+          },
+          "rejected": {
+            "default": false,
+            "description": "Whether the user explicitly rejected this result.",
+            "title": "Rejected",
+            "type": "boolean"
+          },
+          "rejectionReason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional reason recorded when the user rejected this result."
           }
         },
         "required": [
@@ -47363,6 +47897,7 @@
             "reference.remove": "#/$defs/ReferenceRemoveCommand",
             "reference.restore": "#/$defs/ReferenceRestoreCommand",
             "reference.update": "#/$defs/ReferenceUpdateCommand",
+            "result.reject": "#/$defs/ResultRejectCommand",
             "result.select": "#/$defs/ResultSelectCommand",
             "timeline.create": "#/$defs/TimelineCreateCommand",
             "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
@@ -47522,6 +48057,9 @@
             "$ref": "#/$defs/ResultSelectCommand"
           },
           {
+            "$ref": "#/$defs/ResultRejectCommand"
+          },
+          {
             "$ref": "#/$defs/EditorCreateCommand"
           },
           {
@@ -47561,7 +48099,8 @@
             "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
             "pipeline.plan": "#/$defs/PipelinePlanQuery",
             "project.get": "#/$defs/ProjectQuery",
-            "receipt.get": "#/$defs/ReceiptQuery"
+            "receipt.get": "#/$defs/ReceiptQuery",
+            "result.feedback": "#/$defs/ResultFeedbackQuery"
           },
           "propertyName": "type"
         },
@@ -47604,6 +48143,9 @@
           },
           {
             "$ref": "#/$defs/GenerationPrecheckQuery"
+          },
+          {
+            "$ref": "#/$defs/ResultFeedbackQuery"
           }
         ],
         "title": "Query"

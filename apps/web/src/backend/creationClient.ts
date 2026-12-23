@@ -1073,8 +1073,10 @@ export class CreationClient {
   }
   async selectResult(specId: string, resultId: string) {
     const spec = this.snapshot.generationSpecs.find((s) => s.id === specId)!;
+    const result = this.snapshot.results.find((r) => r.id === resultId);
     return this.command("result.select", { specId, resultId }, [
       objectVersion("generation_spec", spec),
+      ...(result ? [objectVersion("result", result)] : []),
       ...this.snapshot.canvasItems
         .filter((item) => itemSpec(this.snapshot, item)?.id === specId)
         .map((item) => objectVersion("canvas_item", item)),
@@ -1222,6 +1224,7 @@ export class CreationClient {
         ...snapshot.editorDocuments.map((o) =>
           objectVersion("editor_document", o),
         ),
+        ...snapshot.results.map((o) => objectVersion("result", o)),
       ];
       await this.prepareCommand(
         redo ? "history.redo" : "history.undo",

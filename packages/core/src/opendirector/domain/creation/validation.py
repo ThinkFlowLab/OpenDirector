@@ -111,7 +111,7 @@ def validate_command(command: Command, project: ProjectSnapshot):
             raise ContractError('revision_conflict', 'Locking an empty node requires its current version', spec.id)
     if command.type in {'job.cancel', 'job.recover'}:
         get('job', payload.jobId)
-    if command.type == 'result.select':
+    if command.type in {'result.select', 'result.reject'}:
         if get('result', payload.resultId).specId != payload.specId:
             raise ContractError('invalid_input', 'Result belongs to another generation spec', payload.resultId)
     if command.type == 'reference.update':
