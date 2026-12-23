@@ -94,6 +94,7 @@ class CommitPublication:
         if source not in {'ui', 'agent', 'background', 'external'}:
             raise ProjectError('无效的命令来源。')
         self._await_current_warm(command.projectId)
+        self._prime_history_index(command.projectId)
         if command.type == 'project.rename':
             with self._publication_lock(command.projectId):
                 return self._commit(command, apply, session, source, files, deletes, with_history, catalog_lock=True)

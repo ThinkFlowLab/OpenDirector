@@ -1749,6 +1749,7 @@ def test_write_replays_outside_catalog_lock_and_rechecks_changed_head(projects, 
         scanned.append(manifest.head)
         if len(scanned) == 1:
             assert projects.execute(intervening).status == 'applied'
+            drop_history_index(projects, created.projectId)
         return records
 
     monkeypatch.setattr(projects, '_history', advance)

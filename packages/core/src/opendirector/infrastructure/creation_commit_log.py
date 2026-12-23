@@ -1066,6 +1066,24 @@ class CommitLog:
             self._recover()
             return self._find(db, project_id)
 
+    def _prime_history_index(self, project_id):
+        try:
+            path, manifest = self._published_manifest(project_id)
+            key = self._history_index_cache_key(path)
+            if key is not None:
+                with self._cache_lock:
+                    cached = self._history_index_cache.get(key)
+                if (cached is not None and cached.project_id == manifest.id
+                        and cached.name == manifest.name and cached.head == manifest.head):
+                    return
+            signature = _head_signature(path, manifest.head, self._verify_record_bytes)
+            if signature is None:
+                return
+            self._current_record_detail(None, project_id, path, manifest, want_index=True,
+                                        recheck=False, signature=signature)
+        except (OSError, ProjectError, ValueError, TypeError, KeyError):
+            pass
+
     def _load_write_basis(self, path, manifest, command_id, *, with_history):
         signature = _head_signature(path, manifest.head, self._verify_record_bytes)
         if with_history is False:
