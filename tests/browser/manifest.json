@@ -1,6 +1,12 @@
 {
   "scripts": [
     {
+      "file": "providers/folder_picker.mjs",
+      "lanes": ["gate"],
+      "previewSafe": true,
+      "note": "Route-mocked folder settings and browse: bilingual project/model folder pickers, keyboard/mouse drive switching and selection, Cancel/Escape unchanged values, 360/480px narrow windows and deep paths. No host folders touched."
+    },
+    {
       "file": "ci/nextlabs_upload.mjs",
       "lanes": [
         "manual"
