@@ -1074,9 +1074,15 @@ export class CreationClient {
   async selectResult(specId: string, resultId: string) {
     const spec = this.snapshot.generationSpecs.find((s) => s.id === specId)!;
     const result = this.snapshot.results.find((r) => r.id === resultId);
+    const previous = spec.currentResultId
+      ? this.snapshot.results.find((r) => r.id === spec.currentResultId)
+      : undefined;
     return this.command("result.select", { specId, resultId }, [
       objectVersion("generation_spec", spec),
       ...(result ? [objectVersion("result", result)] : []),
+      ...(previous && previous.id !== resultId && previous.adoptionReason != null
+        ? [objectVersion("result", previous)]
+        : []),
       ...this.snapshot.canvasItems
         .filter((item) => itemSpec(this.snapshot, item)?.id === specId)
         .map((item) => objectVersion("canvas_item", item)),

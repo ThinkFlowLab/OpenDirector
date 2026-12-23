@@ -112,8 +112,33 @@ def validate_command(command: Command, project: ProjectSnapshot):
     if command.type in {'job.cancel', 'job.recover'}:
         get('job', payload.jobId)
     if command.type in {'result.select', 'result.reject'}:
-        if get('result', payload.resultId).specId != payload.specId:
+        spec = get('generation_spec', payload.specId)
+        result = get('result', payload.resultId)
+        if result.specId != payload.specId:
             raise ContractError('invalid_input', 'Result belongs to another generation spec', payload.resultId)
+        mutated = []
+        if command.type == 'result.select':
+            if payload.reason is None and (result.rejected or result.rejectionReason is not None or result.adoptionReason is not None):
+                mutated.append(('result', result.id))
+            if spec.currentResultId is not None and spec.currentResultId != result.id:
+                previous = get('result', spec.currentResultId)
+                if previous.adoptionReason is not None:
+                    mutated.append(('result', previous.id))
+        if command.type == 'result.select' or spec.currentResultId == result.id:
+            for item in project.canvasItems:
+                if not isinstance(item, MediaCanvasItem) or item.binding.role != 'generation':
+                    continue
+                binding = item.binding
+                if binding.objectRef.id == spec.id and (binding.materialOverride is not None or any(
+                        editor.kind in {'layers', 'image_crop'} for editor in item.editors)):
+                    mutated.append(('canvas_item', item.id))
+        missing = [key for key in dict.fromkeys(mutated) if key not in expected]
+        if missing:
+            entries = ', '.join(f'{{"objectType":"{kind}","id":"{identity}","revision":{get(kind, identity).revision}}}'
+                                for kind, identity in missing)
+            options = ' '.join(f'--expected-version {kind}:{identity}:{get(kind, identity).revision}'
+                               for kind, identity in missing)
+            raise ContractError('version_required', contract_text('version_required', entries=entries, options=options), missing[0][1])
     if command.type == 'reference.update':
         if get('reference', payload.reference.id).targetSpecId != payload.reference.targetSpecId:
             raise ContractError('invalid_input', 'A reference cannot be moved to another generation spec', payload.reference.id)

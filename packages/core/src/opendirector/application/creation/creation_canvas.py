@@ -917,15 +917,20 @@ class CreationCanvas:
                         self._editable(data, item['id'])
                 stream, _ = self.assets.open_media(data['project']['id'], result['asset']['assetId'])
                 stream.close()
+                previous_id = spec['currentResultId']
                 spec['currentResultId'] = result['id']
                 for item in data['canvasItems']:
                     if item['binding'].get('objectRef', {}).get('id') == spec['id'] and item['binding']['role'] == 'generation':
                         item['binding']['materialOverride'] = None
                         item['editors'] = [ref for ref in item.get('editors', []) if ref['kind'] not in {'layers', 'image_crop'}]
+                if previous_id is not None and previous_id != result['id']:
+                    self._get(data, 'result', previous_id).pop('adoptionReason', None)
                 result.pop('rejected', None)
                 result.pop('rejectionReason', None)
                 if payload.reason is not None:
                     result['adoptionReason'] = payload.reason.model_dump(mode='json')
+                else:
+                    result.pop('adoptionReason', None)
             else:
                 if spec['currentResultId'] == result['id']:
                     for item in data['canvasItems']:
