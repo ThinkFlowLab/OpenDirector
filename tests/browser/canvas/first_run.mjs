@@ -19,8 +19,6 @@ assert.ok(create.ok, await create.text());
 
 const browser = await launchBrowser();
 const configuredIds = [];
-// The last desktop viewport is 1280x800 at 125% display scaling; the context
-// also runs at 1.25 device scale to cover scaled desktop rendering.
 const layoutViewports = [
   { width: 1280, height: 800 },
   { width: 1280, height: 720 },

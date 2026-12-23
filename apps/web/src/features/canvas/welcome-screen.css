@@ -465,9 +465,6 @@ html[data-desktop-platform="win32"]:not([data-desktop-fullscreen]) .cw-welcome {
   flex: 1 1 260px;
 }
 
-
-/* First-run screens keep their primary actions inside the viewport at short
-   desktop heights while the secondary content scrolls independently. */
 .cw-welcome-content.is-model-setup,
 .cw-welcome-content.is-task-step {
   display: flex;
