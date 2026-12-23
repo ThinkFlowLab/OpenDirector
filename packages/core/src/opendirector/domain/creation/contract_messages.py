@@ -309,6 +309,7 @@ CONTRACT_MESSAGES_AR = {
     'split_canvas_update': 'يغيّر canvas.update الموضع و{fields} دون parentId؛ تمر تغييرات الموضع عبر canvas.move. أرسل أمرين بالترتيب. الخطوة 1: {first}; CLI: {first_cli}; الخطوة 2، باستخدام مراجعة العقدة من إيصال الخطوة 1 (NEXT_REVISION): {second}; CLI: {second_cli}',
     'revision_conflict': 'تغيّر هذا العنصر منذ تحميله: إنه عند المراجعة {current}، والمتوقع {expected}. أعد تحميله وحاول مرة أخرى.',
     'result_not_adoptable': 'لا يمكن لمصنوع جانبي (مسار صوتي أو ترجمة) أن يحل محل النتيجة المعتمدة.',
+    'result_not_rejectable': 'لا يمكن رفض مصنوع جانبي (مسار صوتي أو ترجمة) وحده.',
     'help_field_invalid': 'مسار حقل مخطط غير صالح {requested}. أقرب مسار صالح: {nearest}; الحقول عند {level}: {fields}; مثال: {example}',
 }
 
