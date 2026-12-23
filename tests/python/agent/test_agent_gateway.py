@@ -1992,7 +1992,8 @@ async def check_task_tool_input_failure_releases_id_before_service_dispatch(gate
     projects.open(run.project_id, run.session)
     calls = []
 
-    async def submit(project_id, request, session):
+    async def submit(project_id, request, session, *, agent_origin):
+        assert agent_origin == (run.turn_id, 'task')
         calls.append(request)
         return {'id': request['id'], 'tool': request['tool'], 'status': 'queued'}
 
@@ -2083,7 +2084,8 @@ async def check_task_service_failure_keeps_id_bound(gateway, failure_kind):
     projects.open(run.project_id, run.session)
     calls = []
 
-    async def submit(project_id, request, session):
+    async def submit(project_id, request, session, *, agent_origin):
+        assert agent_origin == (run.turn_id, 'task')
         calls.append(request)
         if failure_kind == 'validation':
             TypeAdapter(int).validate_python('invalid receipt', strict=True)
