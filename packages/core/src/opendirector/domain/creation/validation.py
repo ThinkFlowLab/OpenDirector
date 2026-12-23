@@ -66,14 +66,11 @@ def validate_command(command: Command, project: ProjectSnapshot):
             missing = [key for key in needed if key not in expected]
             if not missing:
                 continue
-            entries = ', '.join(f'{{"objectType":"{kind}","id":"{identity}","revision":REVISION}}'
-                                for kind, identity in missing)
-            options = ' '.join(f'--expected-version {kind}:{identity}:REVISION'
-                               for kind, identity in missing)
-            message = contract_text('version_required', entries=entries, options=options)
-            if len(message) > 500:
-                message = message.split('; CLI:', 1)[0][:500]
-            raise ContractError('version_required', message, missing[0][1])
+            kind, identity = missing[0]
+            entries = f'{{"objectType":"{kind}","id":"{identity}","revision":REVISION}}'
+            options = f'--expected-version {kind}:{identity}:REVISION'
+            raise ContractError('version_required',
+                                contract_text('version_required', entries=entries, options=options), identity)
     for key, version in expected.items():
         obj = index.get(key)
         if obj is None:

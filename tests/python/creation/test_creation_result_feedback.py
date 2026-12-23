@@ -13,8 +13,10 @@ from opendirector.application.creation.creation_canvas import CreationCanvas
 from opendirector.application.creation.creation_generation import CreationGeneration
 from opendirector.domain.creation.base import digest
 from opendirector.domain.creation.commands import ResultFeedbackQuery, command_fingerprint, parse_command
+from opendirector.domain.creation.contract_messages import contract_message, contract_text
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.integrations.providers import GeneratedArtifact
+from opendirector_api.localization import localized_error_for_language
 from test_creation_canvas_service import make_project_case, media, send, ver
 from test_creation_generation_service import Provider, anyio_backend  # noqa: F401
 
@@ -68,6 +70,21 @@ async def submit_result(project, runner, adoption_policy='if_current'):
 async def feedback(store, pid, spec_id=None):
     query = ResultFeedbackQuery(type='result.feedback', queryId=uuid4(), projectId=pid, specId=spec_id)
     return await CreationCanvas(store).query(query)
+
+
+def assert_version_required_issue(issue, kind, identity):
+    assert issue.code == 'version_required'
+    expected = contract_text('version_required',
+        entries=f'{{"objectType":"{kind}","id":"{identity}","revision":REVISION}}',
+        options=f'--expected-version {kind}:{identity}:REVISION')
+    assert issue.message == expected
+    assert len(issue.message) <= 500
+    assert f'--expected-version {kind}:{identity}:REVISION' in issue.message
+    zh = contract_message('version_required', 'zh-CN', issue.message)
+    assert zh is not None
+    assert '缺少本命令修改对象的当前版本' in zh
+    assert f'--expected-version {kind}:{identity}:REVISION' in zh
+    assert localized_error_for_language('zh-CN', chinese=issue.message, status=422, code='version_required') == zh
 
 
 @pytest.mark.anyio
@@ -358,13 +375,13 @@ def test_batch_result_feedback_missing_versions_report_version_required(tmp_path
     spec_version = {'objectType': 'generation_spec', 'id': spec_id, 'revision': 1}
     result_version = {'objectType': 'result', 'id': result_id, 'revision': 1}
     cases = [
-        ('result.select', {'code': 'poor_quality'}, [spec_version], result_id, ['result']),
-        ('result.reject', {'code': 'blurry'}, [spec_version], result_id, ['result']),
-        ('result.select', {'code': 'poor_quality'}, [result_version], spec_id, ['generation_spec']),
-        ('result.select', {'code': 'poor_quality'}, [], spec_id, ['generation_spec', 'result']),
-        ('result.reject', None, [], spec_id, ['generation_spec', 'result']),
+        ('result.select', {'code': 'poor_quality'}, [spec_version], 'result', result_id),
+        ('result.reject', {'code': 'blurry'}, [spec_version], 'result', result_id),
+        ('result.select', {'code': 'poor_quality'}, [result_version], 'generation_spec', spec_id),
+        ('result.select', {'code': 'poor_quality'}, [], 'generation_spec', spec_id),
+        ('result.reject', None, [], 'generation_spec', spec_id),
     ]
-    for kind, reason, versions, missing_id, object_types in cases:
+    for kind, reason, versions, missing_kind, missing_id in cases:
         payload = dict(specId=spec_id, resultId=result_id)
         if reason is not None:
             payload['reason'] = reason
@@ -375,13 +392,9 @@ def test_batch_result_feedback_missing_versions_report_version_required(tmp_path
         assert [issue.code for issue in receipt.issues] == ['version_required']
         issue = receipt.issues[0]
         assert issue.objectId == missing_id
-        assert len(issue.message) <= 500
-        assert str(missing_id) in issue.message
-        for object_type in object_types:
-            assert f'"objectType":"{object_type}"' in issue.message
-        if len(object_types) == 1:
-            other = 'result' if object_types == ['generation_spec'] else 'generation_spec'
-            assert f'"objectType":"{other}"' not in issue.message
+        assert_version_required_issue(issue, missing_kind, missing_id)
+        if not versions:
+            assert str(result_id) not in issue.message
         assert store.snapshot(pid) == before
 
 
@@ -404,8 +417,7 @@ async def test_batch_result_feedback_missing_result_version_rejected_then_applie
         assert rejected.status == 'rejected', rejected
         assert [issue.code for issue in rejected.issues] == ['version_required']
         assert rejected.issues[0].objectId == result.id
-        assert len(rejected.issues[0].message) <= 500
-        assert str(result.id) in rejected.issues[0].message
+        assert_version_required_issue(rejected.issues[0], 'result', result.id)
         assert store.snapshot(pid) == before
 
         select = parse_command(dict(commandId=uuid4(), projectId=pid, type='creation.batch',
@@ -439,8 +451,7 @@ async def test_batch_result_feedback_missing_result_version_rejected_then_applie
         assert rejected.status == 'rejected', rejected
         assert [issue.code for issue in rejected.issues] == ['version_required']
         assert rejected.issues[0].objectId == result.id
-        assert len(rejected.issues[0].message) <= 500
-        assert str(result.id) in rejected.issues[0].message
+        assert_version_required_issue(rejected.issues[0], 'result', result.id)
         assert store.snapshot(pid) == selected
 
         reject = parse_command(dict(commandId=uuid4(), projectId=pid, type='creation.batch',
