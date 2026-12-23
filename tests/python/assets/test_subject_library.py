@@ -29,7 +29,7 @@ def test_project_subject_round_trips_default_speech_voice():
     assert restored.defaultSpeechVoice.modelConfigId == 'speech'
 
 
-@pytest.mark.parametrize('scenario', ['compatible', 'changed_connection', 'missing_selection'])
+@pytest.mark.parametrize('scenario', ['compatible', 'changed_connection', 'missing_selection', 'no_default', 'deleted_character'])
 def test_project_commands_inherit_character_voice_and_keep_line_overrides(project, scenario):
     store, pid, session = project
     doc_id, item_id = uuid4(), uuid4()
@@ -50,7 +50,7 @@ def test_project_commands_inherit_character_voice_and_keep_line_overrides(projec
         assert voice_library_capabilities(configs.resolve(model_id, 'audio'))['connectionId'] != selection['connectionId']
     assert send(store, pid, 'creation.batch', session=session, operations=[
         dict(type='editor.create', payload=dict(document=dict(
-            id=doc_id, projectId=pid, kind='subject', data=dict(defaultSpeechVoice=voice)))),
+            id=doc_id, projectId=pid, kind='subject', data=dict(defaultSpeechVoice=None if scenario == 'no_default' else voice)))),
         dict(type='canvas.show', payload=dict(item=dict(
             id=item_id, projectId=pid, kind='subject',
             binding=dict(role='editor', objectRef=dict(id=doc_id, kind='subject'))))),
@@ -61,13 +61,18 @@ def test_project_commands_inherit_character_voice_and_keep_line_overrides(projec
             id=spec_id, projectId=pid, kind='audio', modelConfigId=config_id,
             prompt='Test dialogue', parameters=dict(speechSubjectId=item_id))).status == 'applied'
     specs = {spec.id: spec for spec in store.snapshot(pid).generationSpecs}
-    inherited = 'Vivian' if scenario == 'compatible' else None
+    inherited = 'Vivian' if scenario in {'compatible', 'deleted_character'} else None
     assert specs[first].parameters.voice == specs[second].parameters.voice == inherited
     first_selection = specs[first].parameters.voiceSelection
     assert (first_selection.connectionId if first_selection else None) == (
-        selection['connectionId'] if scenario == 'compatible' else None
+        selection['connectionId'] if scenario in {'compatible', 'deleted_character'} else None
     )
     assert specs[incompatible].parameters.voice is None
+    if scenario == 'deleted_character':
+        item = next(item for item in store.snapshot(pid).canvasItems if item.id == item_id)
+        assert send(store, pid, 'canvas.hide', session=session,
+                    versions=[ver('canvas_item', item)], itemId=item_id).status == 'applied'
+        assert next(item for item in store.snapshot(pid).canvasItems if item.id == item_id).visible is False
     updated = specs[second].model_dump(mode='json')
     updated['parameters'].update(voice='Ryan', voiceSelection={
         **selection, 'voiceId': 'Ryan', 'name': 'Ryan',
@@ -81,7 +86,17 @@ def test_project_commands_inherit_character_voice_and_keep_line_overrides(projec
     assert specs[second].parameters.voice == 'Ryan'
     assert specs[second].parameters.voiceSelection.voiceId == 'Ryan'
     assert specs[second].parameters.speechSubjectId == item_id
-    assert snapshot.editorDocuments[0].data.defaultSpeechVoice.voiceName == 'Vivian'
+    if scenario == 'no_default':
+        assert snapshot.editorDocuments[0].data.defaultSpeechVoice is None
+    else:
+        assert snapshot.editorDocuments[0].data.defaultSpeechVoice.voiceName == 'Vivian'
+    saved_first = specs[first].model_dump(mode='json')
+    saved_first['prompt'] = 'Edited first dialogue'
+    assert send(store, pid, 'generationSpec.update', session=session,
+                versions=[ver('generation_spec', specs[first])], spec=saved_first).status == 'applied'
+    reopened = store.snapshot(pid)
+    assert next(spec for spec in reopened.generationSpecs if spec.id == first).parameters.voice == inherited
+    assert next(spec for spec in reopened.generationSpecs if spec.id == second).parameters.voice == 'Ryan'
 
 
 def test_subject_slot_validation_uses_actual_media_and_fifteen_second_limit(tmp_path):
