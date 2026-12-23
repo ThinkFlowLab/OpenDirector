@@ -625,8 +625,6 @@ class DecisionStore:
             task['stage'] = 'waiting_input'
             task['activeDecisionId'] = request_id
             task['confirmedPlanRevision'] = None
-            # A mid-execution question pauses the plan before normal segment finalization.
-            self._refresh_write_steps(project_id, directory, [task])
             self._write_raw(directory, data)
             return {'decision': decision, 'task': task}
 
@@ -809,9 +807,7 @@ class DecisionStore:
         changed = False
         for task in tasks:
             auto = task.get('mode') == 'auto' and not task.get('planOnly')
-            if not task.get('acceptedReceipts') or not (
-                auto or task['stage'] in {'executing', 'waiting_confirmation', 'waiting_input', 'answer_saved', 'resuming'}
-            ):
+            if not task.get('acceptedReceipts') or not (auto or task['stage'] == 'waiting_confirmation'):
                 continue
             steps = {
                 f'cli:{step_operation_id(task, step)}': step
@@ -1467,7 +1463,7 @@ class DecisionStore:
                     task,
                     self._receipt_entry(command_id, call_id, turn_id, command_dict['type'], receipt, input_fingerprint=input_fingerprint),
                 )
-                if task['stage'] in {'executing', 'waiting_confirmation'}:
+                if task['stage'] == 'waiting_confirmation':
                     self._refresh_write_steps(project_id, directory, [task])
                 self._write_raw(directory, data)
         except ProjectError as err:

@@ -351,7 +351,8 @@
 .cw-plan-editor { min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
 .cw-plan-editor legend { font-weight: 600; }
 .cw-plan-editor p { margin: 4px 0; color: var(--chat-muted); }
-.cw-plan-editor label { display: grid; gap: 4px; margin-top: 8px; }
-.cw-plan-editor :is(textarea, select) { box-sizing: border-box; width: 100%; padding: 6px 8px; border: 1px solid var(--chat-border); border-radius: 8px; background: var(--chat-background); color: var(--chat-text); font: inherit; resize: vertical; }
+.cw-plan-conflict { display: grid; gap: 6px; justify-items: start; }
+:is(.cw-plan-editor, .cw-plan-conflict) label { display: grid; width: 100%; gap: 4px; margin-top: 8px; }
+:is(.cw-plan-editor, .cw-plan-conflict) :is(textarea, select) { box-sizing: border-box; width: 100%; padding: 6px 8px; border: 1px solid var(--chat-border); border-radius: 8px; background: var(--chat-background); color: var(--chat-text); font: inherit; resize: vertical; }
 .cw-plan-editor textarea:read-only { color: var(--chat-muted); }
 .cw-plan-editor .cw-plan-acknowledge { grid-template-columns: auto 1fr; align-items: start; }

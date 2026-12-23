@@ -1,6 +1,7 @@
 .cw-question-inline-status { display: inline-flex; align-items: center; gap: 8px; margin: 8px 0 2px; padding: 4px 0; border: 0; background: transparent; color: var(--chat-muted, light-dark(#62636c, #a6a6aa)); font: inherit; font-size: 12px; line-height: 1.5; }
-.cw-question-inline-status.is-reopenable { cursor: pointer; transition: color 0.14s; }
-.cw-question-inline-status.is-reopenable:hover { color: var(--chat-text, light-dark(#30343c, #ededee)); }
+.cw-question-inline-status.is-reopenable:enabled { cursor: pointer; transition: color 0.14s; }
+.cw-question-inline-status.is-reopenable:enabled:hover { color: var(--chat-text, light-dark(#30343c, #ededee)); }
+.cw-question-inline-status:disabled { cursor: not-allowed; opacity: 0.6; }
 .cw-question-reopen-pill { padding: 2px 9px; border: 1px solid var(--chat-border, light-dark(#dfe2e7, #ffffff14)); border-radius: 999px; background: var(--chat-surface, light-dark(#eef0f4, #242424)); color: var(--chat-text, light-dark(#30343c, #ededee)); font-size: 11px; font-weight: 500; }
 
 .cw-question-summary-card { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--chat-border, light-dark(#dfe2e7, #ffffff14)); border-radius: 14px; background: var(--chat-surface, light-dark(#eef0f4, #242424)); color: var(--chat-text, light-dark(#30343c, #ededee)); font-size: 13px; line-height: 1.55; }

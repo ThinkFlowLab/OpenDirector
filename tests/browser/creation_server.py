@@ -276,23 +276,33 @@ if args.assistant_fixture:
         assistant_contexts.append(run.messages)
         if run.runtime == 'codex' and not run.runtime_model:
             yield {'type': 'model', 'model': 'gpt-fixture'}
-        if run.mode == 'ask':
+        prompt = run.messages[-1]['content'].partition('\n')[0]
+        if run.mode == 'ask' or prompt in {'自动询问时长', '自动分步验收'} or run.task_stage in {'resuming', 'executing'}:
             gateway = ToolGateway(self.business, run)
             try:
-                if run.task_stage == 'planning' and run.messages[-1]['content'].partition('\n')[0] == '请改版计划':
-                    result = await gateway.call('plan', 'update_plan', {'summary': '已保留自定义结尾并改版计划。'})
-                    assert result.error is None
-                elif run.task_stage == 'planning' and run.messages[-1]['content'].startswith('分步验收'):
-                    result = await gateway.call('plan', 'update_plan', {
+                plan = run.current_plan
+                if (run.task_stage == 'planning' and prompt.startswith('分步验收')) or (
+                    run.task_stage == 'running' and prompt == '自动分步验收'
+                ):
+                    saved = await gateway.call('plan', 'update_plan', {
                         'summary': '分步验收', 'steps': ['写入分镜', {'content': '检查结尾', 'kind': 'inspection'}],
                     })
-                    assert result.error is None, result.error
-                    yield {'type': 'task', 'task': result.value['task']}
-                elif run.task_stage == 'planning' or (
-                    run.task_stage == 'executing' and run.current_plan['summary'] == '分步验收'
+                    assert saved.error is None, saved.error
+                    plan = saved.value['task']['plan']
+                    yield {'type': 'task', 'task': saved.value['task']}
+                    if run.task_stage == 'planning':
+                        return
+                if run.task_stage == 'planning' and prompt == '请改版计划':
+                    await assistant_gate.wait()
+                    result = await gateway.call('plan', 'update_plan', {
+                        'summary': '已保留自定义结尾并改版计划。', 'steps': ['写入结尾'],
+                    })
+                    assert result.error is None
+                elif run.task_stage in {'planning', 'running'} or (
+                    run.task_stage == 'executing' and plan['summary'] == '分步验收'
                 ):
-                    if run.task_stage == 'executing':
-                        step = run.current_plan['steps'][0]
+                    if run.task_stage == 'executing' or prompt == '自动分步验收':
+                        step = plan['steps'][0]
                         result = await gateway.call(f"cli:{step['operationId']}", 'execute_command', {
                             'type': 'asset.writeText', 'payload': {'name': 'story.md', 'text': 'Storyboard'},
                         })
@@ -308,14 +318,23 @@ if args.assistant_fixture:
                     assert result.error is None
                     yield {'type': 'decision', 'decision': result.value['decision'], 'task': result.value['task']}
                 elif run.task_stage == 'resuming' and run.current_plan and run.current_plan['summary'] == '分步验收':
+                    yield {'type': 'delta', 'text': f"续跑模型 {run.model_selections['image']}"}
+                    await assistant_gate.wait()
                     result = await gateway.call('revision', 'update_plan', {'summary': '重新写入分镜'})
                     assert result.error is not None
-                    yield {'type': 'delta', 'text': f"续跑模型 {run.model_selections['image']}"}
                 elif run.task_stage == 'resuming':
                     assert '12 秒，自定义结尾' in run.messages[-1]['content']
                     result = await gateway.call('plan', 'update_plan', {'summary': '按 12 秒，自定义结尾制定计划。'})
                     assert result.error is None
                     yield {'type': 'delta', 'text': '按 12 秒，自定义结尾制定计划。'}
+                elif run.task_stage == 'executing' and plan['summary'] == '已保留自定义结尾并改版计划。':
+                    await assistant_gate.wait()
+                    step = run.current_plan['steps'][0]
+                    result = await gateway.call(f"cli:{step['operationId']}", 'execute_command', {
+                        'type': 'asset.writeText', 'payload': {'name': 'ending.md', 'text': 'Ending'},
+                    })
+                    assert result.error is None, result.error
+                    yield {'type': 'delta', 'text': '已写入结尾。'}
                 elif run.task_stage == 'executing':
                     yield {'type': 'delta', 'text': '已开始按确认计划执行。'}
                     await assistant_gate.wait()
@@ -324,11 +343,10 @@ if args.assistant_fixture:
                         'type': 'artifact.publish',
                         'payload': {'path': 'missing.txt', 'name': 'missing.txt', 'expectedKind': 'text'},
                     })
-                    assert result.error is not None and result.retryable
+                    assert result.error is not None and result.retryable, result
             finally:
                 await gateway.close()
             return
-        prompt = run.messages[-1]['content'].partition('\n')[0]
         if prompt == '工作区拒绝测试':
             from opendirector.agent.deepseek import access_failure
             raise access_failure(run.work_directory(), 'dsh_workspace_denied')

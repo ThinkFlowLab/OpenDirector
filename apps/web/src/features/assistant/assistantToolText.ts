@@ -8,6 +8,9 @@ import { capabilityErrorText } from "../providers/capabilityErrorText.ts";
 const CJK = /[\u3400-\u9fff]/;
 
 const DECISION_ERRORS = new Map<string, MessageKey>([
+  ["network_error", "api.networkError"],
+  ["decision_answer_conflict", "assistant.question.conflictNotice"],
+  ["decision_version_invalidated", "assistant.question.invalidatedNotice"],
   ["task_waiting_input", "assistant.reply.toolWaitingForAnswer"],
   ["plan_confirmation_required", "assistant.reply.toolPlanConfirmationRequired"],
   ["plan_revision_stale", "assistant.reply.toolPlanRevisionStale"],
@@ -60,7 +63,6 @@ const BY_CODE: Record<string, MessageKey> = {
   antigravity_denied_action: "assistant.reply.toolDenied",
 };
 
-/** Translate known decision codes and preserve useful detail for other tools. */
 export function assistantToolText(
   text: string,
   t: Translate = defaultTranslate,

@@ -339,12 +339,11 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Lesson:** [PR #565](https://github.com/ThinkFlowLab/OpenDirector/pull/565) added Pipeline scopes to the query schema. Removing host-provided IDs from every definition raised `KeyError: 'queryId'` on a scope definition and prevented Agent turns from starting.
 - **Check:** Project host-owned fields out of the root query branches. Verify that the exposed tool schema preserves nested discriminators and required fields, and that an Agent turn can initialize its tool gateway.
 
-## Decision continuations must preserve the next-turn composer
+## Keep the next draft separate from the active reply
 
-- On `38842dc0`, a delayed stream end reopened a question after the answer had been saved. An outstanding draft save also let confirmation use the previous model. In [the session test](../../tests/browser/agent/assistant_sessions.mjs), hold each response independently. Check the actual execution and continuation models, count continuation requests, and compare the paused steps with the committed receipts before revising.
-- **Trigger:** Integrating Ask/Plan decision and task updates into a running assistant stream.
-- **Evidence:** [PR #575](https://github.com/ThinkFlowLab/OpenDirector/pull/575) preserves editable model/skill selections and next-turn drafts during replies; replaying an entire conversation at a continuation start or completion can undo those choices. The assistant session browser test exercises answer receipts after a conversation switch and plan confirmation with a separate chat draft in `tests/browser/agent/assistant_sessions.mjs`.
-- **Check:** Merge messages, decisions and tasks independently of the composer. Reset only the input accepted for a new turn; preserve current drafts and picker selections during continuations, execution and reconnects. Verify delayed receipts cannot start a continuation in another conversation, read-only previews cannot answer or confirm, and both interface languages render question and plan states.
+- After a plan save fails, change a step from “Run again” to “Keep result” and switch conversations. Hand editing to another window and back. Check the draft text, the next request’s retained step IDs and the original write receipt. / 计划保存失败后，将“重新执行”改为“保留原结果”，切换会话，再将编辑权交给另一窗口并取回。核对草稿文字、下一次请求保留的步骤 ID 和原写入回执。
+- The [assistant session test](../../tests/browser/agent/assistant_sessions.mjs) covers two pending questions and a regular draft. Switch conversations during a save, then check the next edit after returning. A recovered save once prevented the next plan revision from retaining its text. / 同一会话保留两个待回答问题和普通草稿。在保存时切换会话，返回后再编辑一次。曾有一次保存恢复后，后续版本无法保留新输入的文字。
+- Stop Ask before the first plan and during a revision. After reloading, verify the mode of the outgoing request. The [client partition test](../../tests/python/agent/test_agent_decisions_api.py) also checks the model used for execution after changing the selection in the browser. / 分别在首次生成计划前和改版中停止询问，重新打开后核对发送请求的模式。在浏览器切换模型后，检查实际执行使用的模型。
 
 ## Optional fields can change persisted fingerprints
 

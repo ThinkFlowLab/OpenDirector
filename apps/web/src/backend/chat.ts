@@ -13,21 +13,7 @@ import type {
   DecisionAnswerSubmissionItem,
   InteractionMode,
 } from "../features/assistant/decisionTypes.ts";
-export type {
-  AnswerSource,
-  DecisionOption,
-  DecisionQuestion,
-  DecisionRecord,
-  PlanAdjustment,
-  DecisionStatus,
-  DecisionAnswer as QuestionAnswerItem,
-  DecisionTask as LogicalTaskRecord,
-  DecisionAnswerSubmissionItem,
-  InteractionMode,
-  PlanStep as VersionedPlanStep,
-  PlanRecord as VersionedPlan,
-  TaskStage as LogicalTaskStage,
-} from "../features/assistant/decisionTypes.ts";
+export type { DecisionRecord, PlanAdjustment, LogicalTaskRecord, DecisionAnswerSubmissionItem, InteractionMode };
 
 export type AgentRuntime =
   | "default"
@@ -147,7 +133,6 @@ export interface ChatMessage {
   turnId?: string;
   taskId?: string;
   segmentKind?: "continuation" | "execution";
-  parentRequestId?: string;
   decisionRequestId?: string;
   startedAt?: string | null;
   finishedAt?: string | null;
@@ -513,13 +498,10 @@ export function adjustTaskPlan(
   projectId: string,
   taskId: string,
   planRevision: number,
-  adjustment?: PlanAdjustment | string | null,
+  adjustment: PlanAdjustment,
 ) {
   return request<{ task: LogicalTaskRecord }>(
     path(projectId) + `/tasks/${taskId}/adjust-plan`,
-    json("POST", {
-      ...(typeof adjustment === "object" && adjustment ? adjustment : { prompt: adjustment ?? null }),
-      planRevision,
-    }),
+    json("POST", { ...adjustment, planRevision }),
   );
 }

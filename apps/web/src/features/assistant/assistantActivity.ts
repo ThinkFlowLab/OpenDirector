@@ -5,9 +5,9 @@ import { defaultTranslate } from "./assistantTranslate.ts";
 import type { DecisionRecord, DecisionTask } from "./decisionTypes.ts";
 
 export function planWriteCalls(task: DecisionTask) {
-  return new Set(task.acceptedReceipts?.filter((receipt) =>
+  return new Map(task.acceptedReceipts?.filter((receipt) =>
     !receipt.retryable && ["applied", "accepted", "noop"].includes(receipt.status),
-  ).map((receipt) => receipt.callId));
+  ).map((receipt) => [receipt.callId, receipt.status]));
 }
 
 export function hasPlanWrites(task: DecisionTask): boolean {
@@ -24,12 +24,14 @@ export function shouldShowPlanConfirmation(
 ): boolean {
   return Boolean(
     task?.plan &&
-      (task.mode === "ask" || Boolean(task.planOnly)) &&
       turnId &&
       task.plan.updatedAtTurnId === turnId &&
+      (task.mode === "ask" || task.planOnly) &&
       (!decisionStatus ||
         (task.stage === "answer_saved" && hasPlanWrites(task) &&
           (decisionStatus === "answer_saved" || decisionStatus === "resume_failed")) ||
+        (decisionStatus === "status_unknown" &&
+          (task.stage === "status_unknown" || task.plan.modelAuthored === false)) ||
         decisionStatus === "completed" ||
         decisionStatus === "invalidated"),
   );

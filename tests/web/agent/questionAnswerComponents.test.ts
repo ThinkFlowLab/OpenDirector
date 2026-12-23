@@ -5,7 +5,7 @@ import test, { afterEach } from "node:test";
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import type { DecisionRecord } from "../../../apps/web/src/features/assistant/decisionTypes.ts";
+import type { DecisionRecord, DecisionTask } from "../../../apps/web/src/features/assistant/decisionTypes.ts";
 import {
   applyCustomAnswerText,
   applyOptionSelection,
@@ -263,6 +263,7 @@ test("summary shows saved answer sources and limits continuation actions to retr
       }),
     );
   assert.ok(render(decision).includes("is-reopenable"));
+  assert.match(render(decision, { busy: true }), /is-reopenable[^>]*disabled/);
   assert.ok(!render(decision, { expanded: true }).includes("is-reopenable"));
   const saved = render(answered);
   assert.ok(saved.includes("Custom answer"));
@@ -313,6 +314,35 @@ test("invalid restored options neither check radios nor enable multi-select subm
     decision: multiDecision,
   });
   assert.match(stale, /data-question-submit-button[^>]*disabled/);
+});
+
+test("only the current executable revision offers confirmation", () => {
+  const render = (overrides: Partial<DecisionTask> = {}) => renderToStaticMarkup(createElement(PlanConfirmationCard, {
+    task: {
+      taskId: "task", conversationId: "chat", mode: "ask", runtime: "default",
+      segmentTurnIds: ["turn"], stage: "waiting_confirmation", planRevision: 2,
+      plan: { summary: "Storyboard", revision: 2, updatedAtTurnId: "turn", steps: [] },
+      ...overrides,
+    },
+    onConfirm: () => {},
+  }));
+  for (const [locale, waiting, review, verify] of [
+    ["zh-CN", "待确认执行", "仅供审阅", "执行状态待核对"],
+    ["en-US", "Waiting for confirmation", "For review only", "Execution status needs verification"],
+  ] as const) {
+    setActiveLocale(locale);
+    const executable = render({ pendingWrites: [] });
+    const planOnly = render({ planOnly: true });
+    const unresolved = render({ pendingWrites: [{ callId: "cli:previous" }] });
+    assert.ok(executable.includes(waiting));
+    assert.match(executable, /data-confirm-plan-button/);
+    assert.ok(planOnly.includes(review));
+    assert.doesNotMatch(planOnly, /data-confirm-plan-button/);
+    assert.doesNotMatch(unresolved, /data-confirm-plan-button/);
+    assert.ok(unresolved.includes(verify));
+  }
+  assert.doesNotMatch(render({ mode: "auto" }), /data-confirm-plan-button/);
+  assert.doesNotMatch(render({ planRevision: 3 }), /data-confirm-plan-button/);
 });
 
 test("plan previews expose every step status as localized text without action controls", () => {

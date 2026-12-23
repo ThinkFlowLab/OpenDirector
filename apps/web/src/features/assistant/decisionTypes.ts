@@ -112,6 +112,7 @@ export interface DecisionTask {
   pendingWrites?: { callId: string }[];
   latestTurnId?: string;
   referencedAssetIds?: string[];
+  previousPlanInputs?: unknown[];
   error?: string | null;
   errorCode?: string | null;
 }

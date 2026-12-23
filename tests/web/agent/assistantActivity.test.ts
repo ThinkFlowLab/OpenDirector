@@ -85,6 +85,18 @@ test("plan confirmation belongs only to the segment that last updated the plan",
   assert.equal(shouldShowPlanConfirmation(null, "turn-1"), false);
 });
 
+test("Auto progress and answer continuations never expose Ask confirmation", () => {
+  const task: DecisionTask = {
+    ...plannedTask, mode: "auto", taskId: "turn-1", segmentTurnIds: ["turn-1", "resume"],
+    plan: { ...plannedTask.plan!, updatedAtTurnId: "resume" },
+  };
+  assert.equal(shouldShowPlanConfirmation(task, "resume"), false);
+  assert.equal(shouldShowPlanConfirmation(task, "turn-1"), false);
+  assert.equal(shouldShowPlanConfirmation(task, "resume", "waiting_input"), false);
+  assert.equal(shouldShowPlanConfirmation({ ...task, stage: "running", plan: plannedTask.plan }, "turn-1"), false);
+  assert.equal(shouldShowPlanConfirmation({ ...task, stage: "completed", plan: plannedTask.plan }, "turn-1"), false);
+});
+
 test("plan confirmation waits until the message decision is completed or invalidated", () => {
   for (const status of ["completed", "invalidated"] as const) {
     assert.equal(shouldShowPlanConfirmation(plannedTask, "turn-1", status), true, status);
@@ -107,6 +119,30 @@ test("an answered question exposes revision controls only for plans with prior w
       assert.equal(shouldShowPlanConfirmation(task, "earlier-turn", status), false);
     }
   }
+});
+
+test("an interrupted continuation keeps the partial plan and its manual revision on the owning turn", () => {
+  const plan = {
+    ...plannedTask.plan!,
+    steps: [
+      { id: "write", content: "Save storyboard", status: "completed" as const, operationId: "op" },
+      { id: "inspect", content: "Check ending", status: "pending" as const },
+    ],
+  };
+  const interrupted: DecisionTask = {
+    ...plannedTask, stage: "status_unknown", plan, segmentTurnIds: ["turn-1", "continuation"],
+    acceptedReceipts: [{ callId: "cli:op", status: "applied" }],
+  };
+  assert.equal(shouldShowPlanConfirmation(interrupted, "turn-1", "status_unknown"), true);
+  assert.equal(shouldShowPlanConfirmation(interrupted, "continuation"), false);
+  assert.equal(shouldShowPlanConfirmation(interrupted, "turn-1", "resuming"), false);
+  assert.equal(shouldShowPlanConfirmation({ ...interrupted, mode: "auto" }, "turn-1", "status_unknown"), false);
+  const revised: DecisionTask = {
+    ...interrupted, stage: "waiting_confirmation", planRevision: 2,
+    plan: { ...plan, revision: 2, modelAuthored: false },
+  };
+  assert.equal(shouldShowPlanConfirmation(revised, "turn-1", "status_unknown"), true);
+  assert.equal(shouldShowPlanConfirmation({ ...revised, mode: "auto" }, "turn-1", "status_unknown"), false);
 });
 
 // Assistant Activity
@@ -505,6 +541,14 @@ test("Assistant Results — only the submitting turn gets its registered result,
       ...deleted, project: { ...project.project, id: "different-project" },
     }), empty);
     assert.equal(withPublishedAssistantResults(empty, messages.slice(1), snapshot), empty);
+    for (const segmentKind of ["continuation", "execution"] as const) {
+      const segment = { ...messages[1], id: "standalone", segmentKind, turnId: "segment" };
+      const cards = withPublishedAssistantResults(empty, [...messages, segment], deleted);
+      assert.deepEqual(cards.get("segment"), [missing]);
+      assert.deepEqual(cards.get("turn"), [missing]);
+      assert.deepEqual([...withPublishedAssistantResults(empty, [messages[0], segment], deleted).keys()], ["segment"]);
+      assert.equal(withPublishedAssistantResults(empty, [segment], { ...deleted, eventCursor: project.eventCursor - 1 }), empty);
+    }
   }
 });
 
@@ -1164,9 +1208,11 @@ test("Conversation Empty — conversationIsEmpty / empty", () => {
 
 test("decision tool errors show the action to take in both locales", () => {
   const cases = [
+    ["decision_answer_conflict", "A different answer was submitted in another tab. Review the saved answer before continuing.", "其他页面已提交不同答案，请核对已保存的回答后再继续。"],
+    ["decision_version_invalidated", "This question is no longer valid. Check the current task status before continuing.", "该问题已失效，请查看当前任务状态后再继续。"],
     ["task_waiting_input", "Answer the current question before continuing this task.", "请先回答当前问题，再继续任务。"],
     ["plan_confirmation_required", "Confirm the current plan before modifying the project or starting generation.", "请先确认当前计划，再修改工程或发起生成。"],
-    ["plan_revision_stale", "The plan version changed. Confirm the latest plan before continuing.", "计划版本已变更，请确认最新计划后再继续。"],
+    ["plan_revision_stale", "The plan changed. Review the latest version before continuing.", "计划已更新，请查看最新版本后再继续。"],
     ["continuation_status_unknown", "The previous execution status needs verification and was not resent automatically.", "上一轮请求执行状态待核对，未自动重复发送。"],
   ];
   for (const [code, english, chinese] of cases) {
