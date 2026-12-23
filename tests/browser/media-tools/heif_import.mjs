@@ -359,8 +359,10 @@ test("heif_upload_recovery", async () => {
             const failed = await snapshot();
             assert.equal(failed.assets.length, 0);
             assert.equal(failed.canvasItems.length, 0);
+            await page.reload();
+            await page.getByText(saved, { exact: true }).waitFor();
             await picker.setInputFiles(file);
-            const savedUpload = await until(snapshot, value => value.canvasItems.length === 1, "retry after a lost staging response");
+            const savedUpload = await until(snapshot, value => value.canvasItems.length === 1, "retry after reload following a lost staging response");
             assert.equal(savedUpload.assets.length, 1);
             assert.equal(savedUpload.canvasItems[0].binding.objectRef.assetId, savedUpload.assets[0].id);
             assert.deepEqual(attempts, [attempts[0], attempts[0]]);

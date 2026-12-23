@@ -144,7 +144,7 @@ export class CreationProjection {
   private hydrated?: { snapshot: ProjectSnapshot; document: CanvasDocument };
   private imported = new Map<string, Promise<AssetRef> | StagedUpload>();
   private importHandles = new Map<string, string>();
-  private stagedRetries = new Map<string, { owner: string; handle: string }>();
+  private stagedRetries = new Map<string, string>();
   private timelineImportSources = new Map<string, string>();
   private masks = new Map<string, Promise<string>>();
   private pendingSpecIds = new Map<string, string>();
@@ -171,21 +171,30 @@ export class CreationProjection {
     if (resource.assetId || !resource.src || (resource.kind !== "image" && resource.kind !== "file")) return;
     const key = importKey(resource.kind, resource.src);
     if (this.imported.has(key) || this.client.assetForSource(resource.src)) return;
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+    signal.throwIfAborted();
+    if (this.imported.has(key) || this.client.assetForSource(resource.src)) return;
     const owner = sessionId;
-    const retryKey = importKey(resource.kind, resource.src, file.name);
-    const previous = this.stagedRetries.get(retryKey);
-    const retry = previous?.owner === owner ? previous : { owner, handle: crypto.randomUUID() };
-    this.stagedRetries.delete(retryKey);
+    const fingerprint = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const retryKey = `opendirector.canvas.staging:${JSON.stringify([this.client.id, owner, resource.kind, file.name, fingerprint])}`;
+    const handle = this.stagedRetry(retryKey) ?? crypto.randomUUID();
+    this.saveStagedRetry(retryKey, handle);
+    const retire = () => {
+      if (this.stagedRetry(retryKey) === handle) this.saveStagedRetry(retryKey);
+    };
+    signal.addEventListener("abort", retire, { once: true });
     let upload: StagedUpload;
     try {
-      upload = await this.client.stageBlob(file, file.name, resource.kind, signal, retry.handle);
+      upload = await this.client.stageBlob(file, file.name, resource.kind, signal, handle);
     } catch (error) {
-      if (!signal.aborted && owner === sessionId && !this.imported.has(key) && error instanceof ApiError &&
-          (error.status == null || error.status >= 500 || error.code === "storage_busy" || error.code === "session_expired")) {
-        this.stagedRetries.set(retryKey, retry);
-      }
+      const retryable = error instanceof ApiError && (error.status == null || error.status >= 500 ||
+        error.code === "storage_busy" || error.code === "session_expired");
+      if (signal.aborted || owner !== sessionId || !retryable) retire();
       throw error;
+    } finally {
+      signal.removeEventListener("abort", retire);
     }
+    retire();
     if (signal.aborted || this.imported.has(key)) {
       await upload.cancel();
       signal.throwIfAborted();
@@ -198,6 +207,24 @@ export class CreationProjection {
       void upload.cancel();
     };
     signal.addEventListener("abort", discard, { once: true });
+  }
+
+  private stagedRetry(key: string) {
+    try {
+      const stored = sessionStorage.getItem(key);
+      return stored && /^[0-9a-f-]{36}$/i.test(stored) ? stored : this.stagedRetries.get(key);
+    } catch {
+      return this.stagedRetries.get(key);
+    }
+  }
+
+  private saveStagedRetry(key: string, handle?: string) {
+    if (handle) this.stagedRetries.set(key, handle);
+    else this.stagedRetries.delete(key);
+    try {
+      if (handle) sessionStorage.setItem(key, handle);
+      else sessionStorage.removeItem(key);
+    } catch {}
   }
 
   async resource(ref: AssetRef, title?: string): Promise<CanvasResource> {
