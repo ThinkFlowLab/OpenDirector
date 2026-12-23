@@ -202,7 +202,7 @@ class CommitPublication:
                 record=record, files=files if changed and issue is None else (),
                 deletes=deletes if changed and issue is None else ())
             if command.type in {'project.rename', 'project.trash'}:
-                receipt = self._publish(intent, validated_history=True)
+                receipt = self._publish(intent, validated_history=True, prior_records=records)
                 if command.type == 'project.rename' and changed:
                     self.local.bump_project_fence(db, command.projectId, path)
                 return receipt
@@ -221,7 +221,7 @@ class CommitPublication:
                     self._write_intent(intent)
             else:
                 self._write_intent(intent)
-        receipt = self._publish_intent(intent, validated_history=True)
+        receipt = self._publish_intent(intent, validated_history=True, prior_records=records)
         if command.type == 'asset.delete' and intent.deletes and session is not None:
             try:
                 links = LinkedAssets.load(path, command.projectId)
@@ -317,9 +317,9 @@ class CommitPublication:
         # paths short enough for the longer application name.
         return child(self.root, f'.opendirector-creation-{intent.record.command.projectId.hex}-{intent.record.command.commandId.hex}')
 
-    def _publish(self, intent, *, validated_history=False):
+    def _publish(self, intent, *, validated_history=False, prior_records=None):
         self._write_intent(intent)
-        return self._publish_intent(intent, validated_history=validated_history)
+        return self._publish_intent(intent, validated_history=validated_history, prior_records=prior_records)
 
     def _write_intent(self, intent):
         self.intents.mkdir(exist_ok=True)
@@ -332,9 +332,9 @@ class CommitPublication:
             raise ProjectError('工程已有待恢复的提交。', 409, code='storage_unavailable')
         durable_json(journal, intent.model_dump(mode='json'))
 
-    def _publish_intent(self, intent, *, validated_history):
+    def _publish_intent(self, intent, *, validated_history, prior_records=None):
         self._checkpoint('journaled')
-        self._finish(intent, validated_history=validated_history)
+        self._finish(intent, validated_history=validated_history, prior_records=prior_records)
         return intent.record.receipt
 
     def _location(self, intent):
@@ -371,7 +371,7 @@ class CommitPublication:
             raise ProjectError('无法唯一定位待提交工程，原文件已保留。', 409, code='storage_unavailable')
         return locations[0]
 
-    def _finish(self, intent, *, validated_history=False):
+    def _finish(self, intent, *, validated_history=False, prior_records=None):
         self.local._check_root()
         record = intent.record
         if (not validated_history and record.command.type in {'project.create', 'project.rename'}
@@ -432,7 +432,7 @@ class CommitPublication:
         delete_files(path, intent.deletes)
         if intent.deletes:
             self._checkpoint('files_deleted')
-        self._update_history_index(path, record, previous)
+        self._update_history_index(path, record, previous, prior_records=prior_records)
         self._journal(record.command.projectId).unlink()
         sync_directory(self.intents)
         self._checkpoint('finished')

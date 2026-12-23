@@ -484,44 +484,55 @@ def test_history_sidecar_summary_matches_full_replay(project):
 
 def test_history_sidecar_rejects_invalid_files(project):
     import json
-    from opendirector.infrastructure.creation_commit_log import (
-        HISTORY_INDEX_NAME, _history_index_checksum,
-    )
+    from opendirector.infrastructure.creation_commit_log import HISTORY_INDEX_NAME, _history_index_checksum
+
+    def read_lines(path):
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+    def encode(lines):
+        return ''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in lines)
+
+    def resign(lines, position=-1):
+        lines[position]['checksum'] = _history_index_checksum(lines[position])
+
     store, pid, session = project
     item, _ = text_material(project)
     assert send(store, pid, 'canvas.move', session=session, versions=[ver('canvas_item', item)],
                 items=[dict(itemId=item.id, position=dict(x=10, y=0))]).status == 'applied'
     expected = CreationHistory(store).asset_list(pid)
     path = project_dir(store, pid) / HISTORY_INDEX_NAME
-    raw = json.loads(path.read_text())
+    raw = read_lines(path)
     variants = []
-    bad = json.loads(json.dumps(raw))
-    bad['checksum'] = '0' * 64
-    variants.append(json.dumps(bad))
-    bad = json.loads(json.dumps(raw))
-    bad['head'] = str(uuid4())
-    bad['checksum'] = _history_index_checksum(bad)
-    variants.append(json.dumps(bad))
-    bad = json.loads(json.dumps(raw))
-    bad['name'] = 'Other'
-    bad['checksum'] = _history_index_checksum(bad)
-    variants.append(json.dumps(bad))
-    bad = json.loads(json.dumps(raw))
-    del bad['records'][0]['content']
-    bad['checksum'] = _history_index_checksum(bad)
-    variants.append(json.dumps(bad))
-    bad = json.loads(json.dumps(raw))
-    bad['records'][0]['previousHead'] = str(uuid4())
-    bad['checksum'] = _history_index_checksum(bad)
-    variants.append(json.dumps(bad))
-    bad = json.loads(json.dumps(raw))
-    bad['records'][0]['cursor'] = 99
-    bad['checksum'] = _history_index_checksum(bad)
-    variants.append(json.dumps(bad))
-    bad = json.loads(json.dumps(raw))
-    bad['historical'].append(str(uuid4()))
-    variants.append(json.dumps(bad))
-    variants.append('{')
+
+    lines = json.loads(json.dumps(raw))
+    lines[-1]['checksum'] = '0' * 64
+    variants.append(encode(lines))
+    lines = json.loads(json.dumps(raw))
+    lines[-1]['head'] = str(uuid4())
+    resign(lines)
+    variants.append(encode(lines))
+    lines = json.loads(json.dumps(raw))
+    lines[-1]['name'] = 'Other'
+    resign(lines)
+    variants.append(encode(lines))
+    lines = json.loads(json.dumps(raw))
+    del lines[-1]['entry']['content']
+    resign(lines)
+    variants.append(encode(lines))
+    lines = json.loads(json.dumps(raw))
+    lines[-1]['entry']['previousHead'] = str(uuid4())
+    resign(lines)
+    variants.append(encode(lines))
+    lines = json.loads(json.dumps(raw))
+    lines[-1]['entry']['cursor'] = 99
+    resign(lines)
+    variants.append(encode(lines))
+    lines = json.loads(json.dumps(raw))
+    lines[-1]['historical'].append(str(uuid4()))
+    variants.append(encode(lines))
+    variants.append(encode(raw).rstrip('\n'))
+    variants.append(encode(raw) + '{\n')
+    variants.append('{\n')
     for variant in variants:
         path.write_text(variant)
         fresh = CreationProjects(LocalProjects(store.local.repository))
@@ -565,13 +576,13 @@ def test_forged_history_sidecar_cannot_authorize_asset_deletion(project):
     item, asset = text_material(project)
     assert send(store, pid, 'canvas.hide', session=session, versions=[ver('canvas_item', item)], itemId=item.id).status == 'applied'
     path = project_dir(store, pid) / HISTORY_INDEX_NAME
-    raw = json.loads(path.read_text())
-    raw['historical'] = []
-    raw['pins'] = {}
-    for entry in raw['records']:
-        entry['undoAssets'] = []
-    raw['checksum'] = _history_index_checksum(raw)
-    path.write_text(json.dumps(raw))
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    for line in lines:
+        line['historical'] = []
+        line['pins'] = {}
+        line['entry']['undoAssets'] = []
+        line['checksum'] = _history_index_checksum(line)
+    path.write_text(''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in lines))
     fresh = CreationProjects(LocalProjects(store.local.repository))
     history = CreationHistory(fresh)
     assert not history.delete_preview(pid, [asset.id])['canDelete']
@@ -588,7 +599,7 @@ def test_oversized_history_sidecar_is_not_rewritten(project, monkeypatch):
                 items=[dict(itemId=item.id, position=dict(x=10, y=0))]).status == 'applied'
     expected = CreationHistory(store).asset_list(pid)
     path = project_dir(store, pid) / HISTORY_INDEX_NAME
-    size = len(json.dumps(json.loads(path.read_text()), ensure_ascii=False, indent=2).encode('utf-8'))
+    size = path.stat().st_size
     path.unlink()
     monkeypatch.setattr(module, 'HISTORY_INDEX_MAX_BYTES', size - 1)
     fresh = CreationProjects(LocalProjects(store.local.repository))
