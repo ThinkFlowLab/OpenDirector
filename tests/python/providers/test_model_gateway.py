@@ -1975,6 +1975,27 @@ def test_a_multi_category_connection_carries_the_self_hosted_opt_in(tmp_path):
     configs = ModelConfigs(tmp_path)
     entries = [{'kind': 'agent', 'protocol': 'openai', 'modelIds': ['reasoning-model']},
                {'kind': 'image', 'protocol': 'openai', 'modelIds': ['image-model']}]
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)['max_tokens'])
+        return httpx.Response(200, json={'text': 'ok'})
+
+    async def ask(config_id):
+        gateway = ModelGateway(ModelConfigs(tmp_path).resolve(config_id, 'agent'), 'auto',
+                               'local-token', 'project', 'turn', httpx.MockTransport(handler))
+        server = await asyncio.start_server(gateway.connect, '127.0.0.1', 0)
+        try:
+            url = f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions'
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                response = await client.post(url, headers={'Authorization': 'Bearer local-token'},
+                                             json={'messages': [{'role': 'user', 'content': 'hello'}]})
+                assert response.status_code == 200
+        finally:
+            server.close()
+            await server.wait_closed()
+            await asyncio.gather(*list(gateway.active))
+
     created = configs.save_connection('http://localhost:8000/v1', '', entries,
                                       connection_type='self_hosted', auth_mode='none',
                                       proxy_mode='direct', self_hosted_opt_in=True)
@@ -1986,8 +2007,13 @@ def test_a_multi_category_connection_carries_the_self_hosted_opt_in(tmp_path):
                                    provider_id=created['providerId'])
     assert [row['selfHostedOptIn'] for row in kept['saved']] == [True, True]
 
+    agent_id = next(row['id'] for row in created['saved'] if row['kind'] == 'agent')
+    asyncio.run(ask(agent_id))
+
     switched = configs.save_connection('http://localhost:8000/v1', '', entries,
                                        connection_type='api', auth_mode='none', proxy_mode='direct',
                                        provider_id=created['providerId'])
     assert all('selfHostedOptIn' not in row for row in switched['saved'])
     assert 'selfHostedOptIn' not in (tmp_path / '.opendirector' / 'models.json').read_text(encoding='utf-8')
+    asyncio.run(ask(agent_id))
+    assert sent == [32768, 8192]

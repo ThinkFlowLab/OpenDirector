@@ -57,3 +57,7 @@ export function displayedConnectionType(value: ConnectionChoice): ConnectionType
 export function unchosenSelfHostedConnection(value: ConnectionChoice): boolean {
   return savedConnectionType(value) === "self_hosted" && !savedSelfHostedOptIn(value);
 }
+
+export function connectionSaveChoice(value: ConnectionChoice): boolean {
+  return savedConnectionType(value) === "self_hosted" && savedSelfHostedOptIn(value);
+}

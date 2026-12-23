@@ -177,6 +177,7 @@ export function ModelServiceForm({
     apiKey: value.apiKey ?? "",
     authMode: value.authMode ?? "bearer",
     connectionType: value.connectionType,
+    selfHostedOptIn: value.selfHostedOptIn,
     proxyMode: value.proxyMode ?? "direct",
     capabilityAutoCheck:
       value.capabilityAutoCheck ?? value.connectionType === "self_hosted",
@@ -284,6 +285,7 @@ export function ModelServiceForm({
             apiKey: current.draft.apiKey,
             authMode: current.draft.authMode,
             connectionType: current.draft.connectionType,
+            selfHostedOptIn: current.draft.selfHostedOptIn,
           }
         : undefined;
       return {
@@ -630,7 +632,10 @@ export function ModelServiceForm({
         onStateChange={(state) => {
           setConnectionResume(state);
           if (state.draft?.connectionType)
-            patchConnection({ connectionType: state.draft.connectionType });
+            patchConnection({
+              connectionType: state.draft.connectionType,
+              selfHostedOptIn: state.draft.selfHostedOptIn,
+            });
         }}
         onClose={() => setMulti(false)}
         onSaved={handleConnectionSaved}

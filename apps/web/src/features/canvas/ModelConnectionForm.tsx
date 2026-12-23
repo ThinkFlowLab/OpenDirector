@@ -21,6 +21,7 @@ import {
   randomModelChoice,
   servicePreset,
 } from "../providers/providerPresets";
+import { connectionSaveAttempt, connectionSaveDraft } from "../providers/connectionSave";
 
 type Protocol = NonNullable<ModelConfig["protocol"]>;
 type KindState = {
@@ -65,6 +66,7 @@ export type ConnectionDraft = {
   url?: string;
   apiKey?: string;
   connectionType?: "api" | "self_hosted";
+  selfHostedOptIn?: boolean;
   authMode?: "none" | "bearer";
   proxyMode?: "system" | "direct";
   capabilityAutoCheck?: boolean;
@@ -306,6 +308,7 @@ export function ModelConnectionForm({
   const [manualModelError, setManualModelError] = useState<MessageKey | "">("");
   const [authMode, setAuthMode] = useState<"none" | "bearer">(startDraft?.authMode ?? "bearer");
   const [connectionType, setConnectionType] = useState<"api" | "self_hosted">(startDraft?.connectionType ?? "api");
+  const [selfHostedOptIn, setSelfHostedOptIn] = useState(startDraft?.selfHostedOptIn === true);
   const [proxyMode, setProxyMode] = useState<"system" | "direct">(startDraft?.proxyMode ?? "direct");
   const [capabilityAutoCheck, setCapabilityAutoCheck] = useState(startDraft?.capabilityAutoCheck ?? true);
   const [kinds, setKinds] = useState(() =>
@@ -348,6 +351,9 @@ export function ModelConnectionForm({
   const currentConnectionType = embedded
     ? connection?.connectionType ?? "api"
     : connectionType;
+  const currentSelfHostedOptIn = embedded
+    ? connection?.selfHostedOptIn === true
+    : selfHostedOptIn;
   const currentProxyMode = embedded
     ? connection?.proxyMode ?? "direct"
     : proxyMode;
@@ -369,7 +375,7 @@ export function ModelConnectionForm({
   ): ConnectionFormState => ({
     receipts: nextReceipts,
     pending: nextPending,
-    draft: { url, apiKey, authMode, connectionType, proxyMode, capabilityAutoCheck },
+    draft: { url, apiKey, authMode, connectionType, selfHostedOptIn, proxyMode, capabilityAutoCheck },
     kinds: kindDrafts(kinds),
   });
   const update = (kind: ConnectionKind, patch: Partial<KindState>) =>
@@ -632,29 +638,23 @@ export function ModelConnectionForm({
     try {
       for (const [target, entries] of groups) {
         const previous = receipts.find((item) => item.url === target)?.receipt;
-        const draft = {
-          url: target,
-          apiKey: currentAuthMode === "none" ? "" : currentApiKey,
-          connectionType: currentConnectionType,
-          authMode: currentAuthMode,
-          proxyMode: currentProxyMode,
-          capabilityAutoCheck: currentCapabilityAutoCheck,
-          providerId: previous?.providerId || null,
-          entries,
-        };
-        const signature = JSON.stringify(draft);
-        const submitted = saveRequests.current.get(target);
-        const request = submitted?.signature === signature
-          ? submitted.request
-          : {
-              ...draft,
-              providerId: previous?.providerId || undefined,
-              requestId: crypto.randomUUID(),
-              previousRequestId: submitted?.request.requestId,
-            };
-        saveRequests.current.set(target, { signature, request });
+        const attempt = connectionSaveAttempt(
+          connectionSaveDraft({
+            url: target,
+            apiKey: currentAuthMode === "none" ? "" : currentApiKey,
+            connectionType: currentConnectionType,
+            selfHostedOptIn: currentSelfHostedOptIn,
+            authMode: currentAuthMode,
+            proxyMode: currentProxyMode,
+            capabilityAutoCheck: currentCapabilityAutoCheck,
+            providerId: previous?.providerId || null,
+            entries,
+          }),
+          saveRequests.current.get(target),
+        );
+        saveRequests.current.set(target, attempt);
         try {
-          const result = await catalog.saveConnection(request);
+          const result = await catalog.saveConnection(attempt.request);
           saveRequests.current.delete(target);
           const resent = new Set<ModelKind>(entries.map((entry) => entry.kind));
           saved.push({
@@ -955,6 +955,7 @@ export function ModelConnectionForm({
                   clearAttempts();
                   const next = event.currentTarget.value as "api" | "self_hosted";
                   setConnectionType(next);
+                  setSelfHostedOptIn(next === "self_hosted");
                   setKinds((current) => ({
                     ...current,
                     video: rematch(current.video, "video", catalog.models, url, next),
