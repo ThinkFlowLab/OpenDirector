@@ -328,7 +328,7 @@ test("heif_upload_recovery", async () => {
     for (const locale of ["en-US", "zh-CN"]) {
       const en = locale === "en-US";
       const saved = en ? "Saved on this device" : "已保存到本机";
-      for (const mode of ["registration-failure", "oversized-jpeg", "oversized-file", "interrupted", "upload", "drop", "node", "reference", "video-reference", "failure"]) {
+      for (const mode of ["staging-response-loss", "registration-failure", "oversized-jpeg", "oversized-file", "interrupted", "upload", "drop", "node", "reference", "video-reference", "failure"]) {
         const reference = mode === "reference" || mode === "video-reference";
         const id = crypto.randomUUID(), project = `/api/creation/projects/${id}`;
         await call(project + "/commands", { commandId: crypto.randomUUID(), projectId: id,
@@ -338,6 +338,37 @@ test("heif_upload_recovery", async () => {
         await page.locator(".cw-language-toggle").getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
         await page.getByText(saved, { exact: true }).waitFor();
         const picker = page.getByLabel(en ? "Choose local asset files" : "选择本地素材文件", { exact: true });
+        if (mode === "staging-response-loss") {
+          const png = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
+          const file = { name: "board.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") };
+          const uploads = `**${project}/uploads/*`;
+          const attempts = [];
+          await page.route(uploads, async route => {
+            const request = route.request();
+            if (request.method() !== "PUT") return route.continue();
+            attempts.push(request.url());
+            if (attempts.length !== 1) return route.continue();
+            const staged = await route.fetch();
+            assert.equal(staged.status(), 200);
+            assert.equal((await staged.json()).status, "ready");
+            await route.abort("failed");
+          });
+          try {
+            await picker.setInputFiles(file);
+            await page.getByText(en ? /Imported 0 assets/ : /已导入 0 个素材/).waitFor();
+            const failed = await snapshot();
+            assert.equal(failed.assets.length, 0);
+            assert.equal(failed.canvasItems.length, 0);
+            await picker.setInputFiles(file);
+            const savedUpload = await until(snapshot, value => value.canvasItems.length === 1, "retry after a lost staging response");
+            assert.equal(savedUpload.assets.length, 1);
+            assert.equal(savedUpload.canvasItems[0].binding.objectRef.assetId, savedUpload.assets[0].id);
+            assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+          } finally {
+            await page.unroute(uploads);
+          }
+          continue;
+        }
         if (mode === "registration-failure") {
           const png = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
           const commands = `**${project}/commands`;

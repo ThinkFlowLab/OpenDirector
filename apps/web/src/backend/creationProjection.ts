@@ -38,6 +38,7 @@ import { generationContentPatch } from "../features/canvas/generationReferenceCo
 import { audioTaskParameters } from "../features/media-tools/audioTask.ts";
 import { assemblyResource, staleAssembly } from "../features/media-tools/editorAssembly.ts";
 import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
+import { ApiError, sessionId } from "./api.ts";
 import { canvasReferenceFrameTime, canvasReferenceRole, MUSIC_SECONDS } from "./rules.ts";
 import {
   assetReference,
@@ -143,6 +144,7 @@ export class CreationProjection {
   private hydrated?: { snapshot: ProjectSnapshot; document: CanvasDocument };
   private imported = new Map<string, Promise<AssetRef> | StagedUpload>();
   private importHandles = new Map<string, string>();
+  private stagedRetries = new Map<string, { owner: string; handle: string }>();
   private timelineImportSources = new Map<string, string>();
   private masks = new Map<string, Promise<string>>();
   private pendingSpecIds = new Map<string, string>();
@@ -169,7 +171,21 @@ export class CreationProjection {
     if (resource.assetId || !resource.src || (resource.kind !== "image" && resource.kind !== "file")) return;
     const key = importKey(resource.kind, resource.src);
     if (this.imported.has(key) || this.client.assetForSource(resource.src)) return;
-    const upload = await this.client.stageBlob(file, file.name, resource.kind, signal);
+    const owner = sessionId;
+    const retryKey = importKey(resource.kind, resource.src, file.name);
+    const previous = this.stagedRetries.get(retryKey);
+    const retry = previous?.owner === owner ? previous : { owner, handle: crypto.randomUUID() };
+    this.stagedRetries.delete(retryKey);
+    let upload: StagedUpload;
+    try {
+      upload = await this.client.stageBlob(file, file.name, resource.kind, signal, retry.handle);
+    } catch (error) {
+      if (!signal.aborted && owner === sessionId && !this.imported.has(key) && error instanceof ApiError &&
+          (error.status == null || error.status >= 500 || error.code === "storage_busy" || error.code === "session_expired")) {
+        this.stagedRetries.set(retryKey, retry);
+      }
+      throw error;
+    }
     if (signal.aborted || this.imported.has(key)) {
       await upload.cancel();
       signal.throwIfAborted();
