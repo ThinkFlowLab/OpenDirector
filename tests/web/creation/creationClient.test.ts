@@ -79,8 +79,11 @@ test("canvas upload survives retaking editing ownership and reuses the new handl
   assert.deepEqual(attempts, [uploads[1], uploads[1]]);
 });
 
-for (const committed of [true, false]) {
-  test(`canvas takeover resolves a ${committed ? "committed" : "missing"} upload before restaging`, async (t) => {
+for (const [outcome, losesRetryResponse] of [
+  ["committed", false], ["missing", false], ["rejected", false], ["rejected", true],
+] as const) {
+  const afterRetry = losesRetryResponse ? " and recovers the committed retry after another takeover" : "";
+  test(`canvas takeover resolves a ${outcome} upload before restaging${afterRetry}`, async (t) => {
     const { client, snapshot } = mediaFixture();
     t.after(() => client.close());
     const projection = new CreationProjection(client);
@@ -89,22 +92,37 @@ for (const committed of [true, false]) {
     const asset = snapshot.assets.find((item) => item.kind === "image")!;
     client.install({ ...empty(), project: snapshot.project, eventCursor: 1 });
     const receipt = { status: "applied", eventCursor: 2, changed: [{ objectType: "asset", id: asset.id }] };
+    const rejection = { status: "rejected", eventCursor: 1, changed: [],
+      issues: [{ code: "invalid_input", message: "Registration was rejected" }] };
     const uploads: string[] = [], commands: string[] = [];
+    const uploadOwners = new Map<string, string>();
+    const receiptReads: string[] = [];
     let online = false;
     t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
       if (url.endsWith("/edit-session")) return Response.json({ mode: "edit" });
       if (options.method === "PUT") {
         uploads.push(url);
+        const owner = new Headers(options.headers).get("X-OpenDirector-Session");
+        assert.ok(owner);
+        if (uploadOwners.has(url) && uploadOwners.get(url) !== owner)
+          return Response.json({ detail: "Upload belongs to the previous editor" }, { status: 409 });
+        uploadOwners.set(url, owner);
         return Response.json({});
       }
       if (url.endsWith("/commands")) {
         commands.push(JSON.parse(String(options.body)).commandId);
-        if (!committed && commands.length === 1) throw new TypeError("request lost");
+        if (outcome !== "committed" && commands.length === 1) throw new TypeError("request lost");
+        if (losesRetryResponse && commands.length === 2) throw new TypeError("retry response lost");
         return Response.json(receipt);
       }
       if (!online) throw new TypeError("offline");
-      if (url.endsWith(`/receipts/${commands[0]}`))
-        return committed ? Response.json(receipt) : Response.json({ code: "missing_receipt" }, { status: 404 });
+      if (url.includes("/receipts/")) receiptReads.push(url.split("/").at(-1)!);
+      if (url.endsWith(`/receipts/${commands[0]}`)) {
+        if (outcome === "committed") return Response.json(receipt);
+        if (outcome === "rejected") return Response.json(rejection);
+        return Response.json({ code: "missing_receipt" }, { status: 404 });
+      }
+      if (losesRetryResponse && url.endsWith(`/receipts/${commands[1]}`)) return Response.json(receipt);
       assert.ok(url.endsWith("/canvas"));
       return Response.json({ snapshot: { ...snapshot, eventCursor: 2 }, edges: [] });
     });
@@ -115,9 +133,29 @@ for (const committed of [true, false]) {
     assert.equal(uploads.length, 1);
     assert.equal(commands.length, 1);
     online = true;
+    if (outcome === "rejected") {
+      await assert.rejects(projection.importResource(media), (error) =>
+        error instanceof CreationCommandError && error.receipt.status === "rejected" &&
+        error.message === "Registration was rejected");
+      assert.equal(uploads.length, 1);
+      assert.equal(commands.length, 1);
+      assert.equal(client.snapshot.assets.length, 0);
+    }
+    if (losesRetryResponse) {
+      online = false;
+      await assert.rejects(projection.importResource(media));
+      assert.equal(uploads.length, 2);
+      assert.equal(commands.length, 2);
+      await takeEditingOwnership(client.id);
+      online = true;
+    }
     assert.equal((await projection.importResource(media)).assetId, asset.id);
-    assert.equal(uploads.length, committed ? 1 : 2);
-    assert.equal(commands.length, committed ? 1 : 2);
+    const attempts = outcome === "committed" ? 1 : 2;
+    assert.equal(uploads.length, attempts);
+    assert.equal(commands.length, attempts);
+    assert.equal(new Set(uploads).size, attempts);
+    assert.equal(new Set(commands).size, attempts);
+    if (losesRetryResponse) assert.deepEqual(receiptReads, commands);
   });
 }
 

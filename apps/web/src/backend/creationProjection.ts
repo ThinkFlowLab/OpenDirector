@@ -1,6 +1,6 @@
 /** React Flow is a projection. These adapters translate typed editor/media
  * values; no browser URL is ever put into the authoritative project. */
-import { dataUrlToBlob } from "../features/library/downloadAssets.ts";
+import { dataUrlToBlob, downloadFilename } from "../features/library/downloadAssets.ts";
 import type {
   Asset,
   AssetRef,
@@ -212,22 +212,28 @@ export class CreationProjection {
      * treating the upload as a plain user file. */
     importedFrom?: "generated" | "edited";
   }) {
-    const existing = resource.src && this.client.assetForSource(resource.src);
+    const inline = /^data:/i.test(resource.src ?? "");
+    const archiveOrigin = inline ? resource.importedFrom : undefined;
+    const archiveId = inline ? resource.assetId : undefined;
+    const existing = !archiveOrigin && !archiveId && resource.src && this.client.assetForSource(resource.src);
     if (existing && !resource.fresh) return assetReference(existing);
-    const retainedId = resource.assetId ?? resource.id;
+    const retainedId = resource.src ? undefined : resource.assetId ?? resource.id;
     const retained =
       retainedId &&
       this.client.snapshot.assets.find(
         (asset) => asset.id === retainedId && asset.kind === resource.kind,
       );
-    if (retained && !resource.src && !resource.fresh)
-      return assetReference(retained);
+    if (retained && !resource.fresh) return assetReference(retained);
+    const retainedVideo =
+      archiveOrigin === "generated" && resource.kind === "audio" && /^data:video\//i.test(resource.src ?? "");
+    const kind = retainedVideo ? "video" : resource.kind;
+    const identity = resource.identity ?? archiveId;
     // The archive source only widens the key when set: `editorData` seeds this
     // cache with `::<kind>:<src>`, so the plain form must stay byte-identical.
     const base = importKey(
-      resource.kind,
+      kind,
       resource.motionRenderJobId ?? resource.src ?? resource.text ?? "",
-      resource.identity,
+      identity,
       resource.previous?.assetId,
     );
     const key = resource.importedFrom
@@ -279,8 +285,8 @@ export class CreationProjection {
         this.importHandles.set(key, handle);
         return this.client.importBlob(
           blob,
-          name,
-          resource.kind,
+          retainedVideo ? downloadFilename(resource.title, blob.type) : name,
+          kind,
           handle,
           resource.importedFrom,
         );
@@ -292,7 +298,7 @@ export class CreationProjection {
       this.imported.set(key, pending);
     }
     const imported = await pending;
-    if (resource.src && !resource.identity)
+    if (resource.src && !identity && !archiveOrigin)
       this.client.rememberSource(resource.src, imported.assetId);
     return imported;
   }
@@ -802,7 +808,7 @@ export class CreationProjection {
           // with real provenance instead of a fabricated one.
           const evidence = asset.provenance;
           node.data.generationProvenance = {
-            source: evidence.source,
+            source: evidence.importedFrom ?? evidence.source,
             ...(evidence.jobId ? { jobId: evidence.jobId } : {}),
             ...(evidence.inputFingerprint
               ? { inputFingerprint: evidence.inputFingerprint }
@@ -1314,7 +1320,7 @@ export class CreationProjection {
       (current?.inputConnections ?? []).map((value) => [value.id, value]),
     );
     const inputConnections: EditorInputConnectionInput[] = [];
-    const slotAssets = new Map<string, AssetRef>();
+    const slotAssets = new Map<string, { src?: string; asset: AssetRef }>();
     for (const edge of edges) {
       if (edge.target !== node.id || edge.intent !== "assembly_input") continue;
       const published = node.type === "character_workshop"
@@ -1358,7 +1364,7 @@ export class CreationProjection {
         if (staleAssembly(sourceNode, resource)) continue;
       }
       inputConnections.push(connection);
-      slotAssets.set(connection.slotId, asset);
+      slotAssets.set(resource.id, { src: resource.src, asset });
     }
     const common = {
       id: current?.id ?? crypto.randomUUID(),
@@ -1366,7 +1372,21 @@ export class CreationProjection {
       revision: current?.revision ?? 1,
       inputConnections,
     };
-    const ref = (resource: CanvasResource) => this.importResource(resource);
+    const archivedAssets = new Map<string, { src: string; asset: AssetRef }>();
+    if (!current && materializedAssets?.size) {
+      for (const { id, data } of nodes) {
+        const asset = materializedAssets.get(id);
+        if (asset && data.backendAssetId && data.src && /^data:/i.test(data.src))
+          archivedAssets.set(data.backendAssetId, { src: data.src, asset });
+      }
+    }
+    const ref = (resource: CanvasResource) => {
+      const slot = slotAssets.get(resource.id) ??
+        (resource.assetId ? archivedAssets.get(resource.assetId) : undefined);
+      return slot && slot.src === resource.src && slot.asset.kind === resource.kind
+        ? slot.asset
+        : this.importResource(resource);
+    };
     switch (kind) {
       case "character_workshop": {
         const data = node.data.workshop ?? {
@@ -1437,11 +1457,14 @@ export class CreationProjection {
       case "media_edit": {
         const task = node.data.taskDraft!;
         const sources = task.sourceNodeIds.map((id) => {
-          const source = nodes.find((item) => item.id === id);
-          const asset =
-            source?.data.src && this.client.assetForSource(source.data.src);
-          if (!asset) throw new Error(tNow("errors.backend.toolSourceMissing"));
-          return assetReference(asset);
+          const src = nodes.find((item) => item.id === id)?.data.src;
+          if (src) {
+            const pending = materializedAssets?.get(id);
+            if (pending) return pending;
+            const asset = this.client.assetForSource(src);
+            if (asset) return assetReference(asset);
+          }
+          throw new Error(tNow("errors.backend.toolSourceMissing"));
         });
         const selection = task.selection;
         return {
@@ -1582,8 +1605,7 @@ export class CreationProjection {
                     data.inputs.map(async (entry) => ({
                       id: entry.id,
                       title: entry.resource.title,
-                      asset:
-                        slotAssets.get(entry.id) ?? (await ref(entry.resource)),
+                      asset: await ref(entry.resource),
                     })),
                   ),
                 }
@@ -1820,6 +1842,7 @@ export class CreationProjection {
             : await this.importResource({
                 kind: node.type as Asset["kind"],
                 title: node.data.title,
+                assetId: node.data.src ? node.data.backendAssetId : undefined,
                 src: node.data.src,
                 text: node.data.text,
                 identity: layerEdit
@@ -2088,6 +2111,7 @@ export class CreationProjection {
             current,
             [],
             [...document.nodes, ...(document.hiddenNodes ?? [])],
+            materializedAssets,
           );
           if (current) expect("editor_document", current);
           if (item) expect("canvas_item", item);

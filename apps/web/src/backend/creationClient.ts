@@ -219,6 +219,11 @@ export class CreationClient {
       /* Transport state is never required for reading project facts. */
     }
   }
+  private retireDelivery(intent: string, body: CommandBaseInput) {
+    if (this.deliveries.get(intent) !== body) return;
+    this.deliveries.delete(intent);
+    this.saveDeliveries();
+  }
   async open() {
     // The view belongs to this project and browser tab across switches.
     this.historyRead = undefined;
@@ -496,10 +501,6 @@ export class CreationClient {
     };
     this.deliveries.set(intent, body);
     this.saveDeliveries();
-    const clearDelivery = () => {
-      if (this.deliveries.get(intent) === body) this.deliveries.delete(intent);
-      this.saveDeliveries();
-    };
     const confirmation = type === "generation.submit" ? (payload as GenerationSubmitInput).confirmedUnknownJobId : undefined;
     const perform = async () => {
       let receipt: CommandReceipt;
@@ -518,7 +519,7 @@ export class CreationClient {
             ([400, 401, 403, 413, 422].includes(error.status ?? 0) ||
               (error.status === 409 && error.code !== "storage_busy"))
           ) {
-            clearDelivery();
+            this.retireDelivery(intent, body);
           }
           throw error;
         }
@@ -526,12 +527,12 @@ export class CreationClient {
       if (receipt.status === "rejected") {
         // A definitive rejection created no job. Retire it before a
         // failed refresh or reload can replay it as the next submission.
-        clearDelivery();
+        this.retireDelivery(intent, body);
         await this.refresh().catch(() => {});
         throw new CreationCommandError(receipt);
       }
       await this.refreshAfterCommand(type, receipt);
-      clearDelivery();
+      this.retireDelivery(intent, body);
       return receipt;
     };
     return perform;
@@ -1004,8 +1005,6 @@ export class CreationClient {
     );
     return this.registerUpload(handle, info.name || name, info.kind || "video");
   }
-  // Takeover invalidates an upload handle, but not a committed import. Only
-  // a missing receipt allows a new upload when the original delivery is pending.
   private async recoverUpload(handle: string, name: string, kind: Asset["kind"]) {
     const intent = commandIntent("asset.import", uploadPayload(handle, name, kind));
     const body = this.deliveries.get(intent);
@@ -1014,9 +1013,13 @@ export class CreationClient {
       if (error instanceof ApiError && error.status === 404 && error.code === "missing_receipt") return;
       throw error;
     });
+    if (receipt?.status === "rejected") {
+      this.retireDelivery(intent, body);
+      throw new CreationCommandError(receipt);
+    }
     if (receipt) await this.refreshAfterCommand("asset.import", receipt);
     const asset = receipt && this.uploadedAsset(receipt);
-    if (this.deliveries.get(intent) === body) this.deliveries.delete(intent);
+    this.retireDelivery(intent, body);
     return asset;
   }
   private async registerUpload(
