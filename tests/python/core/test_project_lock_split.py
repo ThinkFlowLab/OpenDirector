@@ -313,9 +313,12 @@ def check_tool_prepare_holds_l1_then_l2_during_final_acceptance_and_blocks_concu
     release_final_accept = threading.Event()
     order: list[str] = []
 
-    def fake_prepare_locked(project_id, value, sess, *, inspect=False, prepared=None):
+    def fake_prepare_locked(project_id, value, sess, *, inspect=False, prepared=None,
+                            review=None, quote_only=False, agent_origin=None):
+        assert not quote_only and review is None and agent_origin is None
         if inspect:
             return {}
+        assert prepared == {}
         cursor_before = projects.snapshot(project_id).eventCursor
         in_final_accept.set()
         assert release_final_accept.wait(timeout=5)
@@ -338,7 +341,7 @@ def check_tool_prepare_holds_l1_then_l2_during_final_acceptance_and_blocks_concu
 
     prep_thread = threading.Thread(target=run_prepare)
     prep_thread.start()
-    assert in_final_accept.wait(timeout=5)
+    assert in_final_accept.wait(timeout=5), errors
 
     commit_started = threading.Event()
     commit_done = threading.Event()
