@@ -60,18 +60,29 @@ async function assertReachable(locator, label, { focus = true, disabled = false 
 }
 async function assertErrorClear(page, alert, label) {
   await alert.waitFor();
-  const geometry = await alert.evaluate((element) => {
-    element.scrollIntoView({ block: "nearest" });
-    const rect = element.getBoundingClientRect();
-    const blocker = document.querySelector(".cw-welcome .cw-model-editor-footer")
-      ?? document.querySelector(".cw-welcome-task-actions");
-    const bounds = blocker?.getBoundingClientRect();
-    return {
-      top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right,
-      innerWidth, innerHeight,
-      clear: !bounds || rect.bottom <= bounds.top + 0.5,
-      visible: rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth,
+  const geometry = await alert.evaluate(async (element) => {
+    const read = () => {
+      const rect = element.getBoundingClientRect();
+      const clip = element.closest(".cw-model-editor-scroll, .cw-welcome-task-body, .cw-omni-models");
+      const clipRect = clip?.getBoundingClientRect();
+      const blocker = document.querySelector(".cw-welcome .cw-model-editor-footer")
+        ?? document.querySelector(".cw-welcome-task-actions");
+      const bounds = blocker?.getBoundingClientRect();
+      return {
+        top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right,
+        innerWidth, innerHeight,
+        clipTop: clipRect?.top ?? null, clipBottom: clipRect?.bottom ?? null,
+        clear: !bounds || rect.bottom <= bounds.top + 0.5,
+        visible: rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth
+          && (!clipRect || (rect.top >= clipRect.top - 0.5 && rect.bottom <= clipRect.bottom + 0.5)),
+      };
     };
+    let result = read();
+    for (let frame = 0; frame < 30 && !(result.visible && result.clear); frame += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      result = read();
+    }
+    return result;
   });
   assert.ok(geometry.visible && geometry.clear,
     `${label} must remain visible above the primary action area: ${JSON.stringify(geometry)}`);
@@ -199,11 +210,14 @@ async function checkFirstRunLayout() {
         await assertReachable(modelForm.getByRole("button", { name: saveLabel, exact: true }), `${label} Save and continue`, { focus: false, disabled: true });
         await assertReachable(serviceUrl, `${label} Service URL`);
       }
-      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.setViewportSize({ width: 1024, height: 640 });
       await settleLayout(page);
       await modelForm.getByRole("button", { name: fetchLabel, exact: true }).click();
       const discoveryAlert = modelForm.getByRole("alert");
       await discoveryAlert.waitFor();
+      await assertErrorClear(page, discoveryAlert, `${locale} 1024x640 scaled language discovery error`);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await settleLayout(page);
       await assertErrorClear(page, discoveryAlert, `${locale} 1280x720 language discovery error`);
       await modelForm.getByRole("button", { name: zh ? "取消" : "Cancel", exact: true }).click();
       await welcome.getByRole("button", { name: /^fixture-agent/ }).click();
