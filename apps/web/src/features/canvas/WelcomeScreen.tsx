@@ -319,7 +319,7 @@ export function WelcomeScreen({ catalog, projectId, onEnterWorkspace, onCreate, 
       if (runtime === "default") setLanguagePicked(true);
       setHarnessTarget(null);
       setAssistant(target?.label ?? (effective === runtime ? label : status.label));
-      navigate(effective === "default" ? "harness" : "mode");
+      navigate("mode");
     } catch (error) {
       setAssistantError(errorMessage(error));
     } finally {
