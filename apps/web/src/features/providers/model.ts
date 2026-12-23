@@ -87,6 +87,7 @@ export interface GenerationSettings {
   sourceLanguage?: string;
   generateSubtitles?: boolean;
   videoUrl?: string;
+  speechSubjectId?: string;
   voiceName?: string;
   voiceSelection?: VoiceSelection;
   /** Music models: words to sing; empty asks for an instrumental piece. */
@@ -956,7 +957,7 @@ function applyCanvasCommand(
     for (const node of document.nodes.filter(locked)) {
       protectedIds.add(node.id);
       for (const id of node.data.stack?.nodeIds ?? []) protectedIds.add(id);
-      for (const key of ["firstFrameNodeId", "lastFrameNodeId"] as const) {
+      for (const key of ["firstFrameNodeId", "lastFrameNodeId", "speechSubjectId"] as const) {
         const id = node.data.settings?.[key];
         if (id) protectedIds.add(id);
       }
@@ -1249,7 +1250,7 @@ export function mapSettingsNodeReferences(
   resolve: (id: string) => string | undefined,
 ): GenerationSettings {
   let next = settings;
-  for (const key of ["firstFrameNodeId", "lastFrameNodeId"] as const) {
+  for (const key of ["firstFrameNodeId", "lastFrameNodeId", "speechSubjectId"] as const) {
     const before = settings[key];
     if (before === undefined) continue;
     const after = resolve(before);

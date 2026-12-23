@@ -226,7 +226,7 @@ Agents use the same validation through `voice_list`, `voice_create`, and `voice_
 
 ### Reuse a character's dialogue voice
 
-Create a Subject for the character on the canvas. In a text-to-speech audio node, select your speech model and voice, choose the Subject under **Dialogue character**, and select **Save as character default**. In another dialogue node using the same model connection, choosing that character copies the default voice into the line. Use the existing voice control to change just that line. Changing or clearing the character default affects future selections, while previously configured lines retain their voices.
+Create a Subject for the character on the canvas. In a text-to-speech audio node, select your speech model and voice, choose the Subject under **Dialogue character**, and select **Save as character default**. In another dialogue node using the same model configuration, choosing that character copies the default voice into the line. Use the existing voice control to change just that line. Changing or clearing the character default affects future selections, while previously configured lines retain their voices.
 
 ## Monitor and manage generation tasks
 

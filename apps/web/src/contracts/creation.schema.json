@@ -1729,6 +1729,20 @@
             "description": "Provider voice identifier or name; library voices retain provider naming.",
             "title": "Voice"
           },
+          "speechSubjectId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project character canvas item. On save, an omitted voice inherits its compatible default.",
+            "title": "Speechsubjectid"
+          },
           "voiceSelection": {
             "anyOf": [
               {
@@ -25300,6 +25314,20 @@
             "default": null,
             "description": "Provider voice identifier or name; library voices retain provider naming.",
             "title": "Voice"
+          },
+          "speechSubjectId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project character canvas item. On save, an omitted voice inherits its compatible default.",
+            "title": "Speechsubjectid"
           },
           "voiceSelection": {
             "anyOf": [

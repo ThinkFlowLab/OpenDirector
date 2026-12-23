@@ -648,6 +648,23 @@ class CreationCanvas:
         for value in resolve_reference(snapshot, reference):
             self._available(next(asset for asset in snapshot.assets if asset.id == value.asset.assetId))
 
+    def _inherit_character_voice(self, data, spec):
+        if spec['kind'] != 'audio':
+            return
+        parameters = spec['parameters']
+        subject_id = parameters.get('speechSubjectId')
+        if not subject_id or parameters['creationType'] != 'audio' or parameters.get('voice'):
+            return
+        item = next((item for item in data['canvasItems'] if item['id'] == subject_id), None)
+        if not item or item['kind'] != 'subject' or item['binding']['role'] != 'editor':
+            return
+        document = self._get(data, 'editor_document', item['binding']['objectRef']['id'])
+        binding = document['data'].get('defaultSpeechVoice')
+        if binding and binding['modelConfigId'] == spec['modelConfigId']:
+            parameters['voice'] = binding['voiceName']
+            if binding.get('voiceSelection'):
+                parameters['voiceSelection'] = binding['voiceSelection']
+
     def _mutate(self, data, kind, payload):
         value = payload.model_dump(mode='json', exclude_unset=True)
         if kind in {'editor.create', 'editor.save'} and payload.document.kind == 'timeline':
@@ -693,6 +710,8 @@ class CreationCanvas:
                 raise ContractError('invalid_input', '对象标识已存在。', UUID(obj['id']))
             if key == 'spec' and obj['currentResultId'] is not None:
                 raise ContractError('invalid_input', '新配置不能指定生成结果。')
+            if key == 'spec':
+                self._inherit_character_voice(data, obj)
             data[collection].append(obj)
         elif kind in {'generationSpec.update', 'editor.save'}:
             key, object_type = ('spec', 'generation_spec') if kind.startswith('generation') else ('document', 'editor_document')
@@ -702,6 +721,8 @@ class CreationCanvas:
             if any(obj[field] != old[field] for field in (*immutable, 'projectId')):
                 raise ContractError('role_restricted', '配置编辑不能修改对象角色或结果选择。', UUID(obj['id']))
             self.require_editable_owner(data, obj['id'])
+            if key == 'spec':
+                self._inherit_character_voice(data, obj)
             old.update(obj)
         elif kind in {'canvas.layoutRuns', 'canvas.layoutPipelines'}:
             pass  # The commit arranges the authoritative canvas after validating edits.

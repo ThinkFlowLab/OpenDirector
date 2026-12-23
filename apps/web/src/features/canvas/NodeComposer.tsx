@@ -236,7 +236,6 @@ export function NodeComposer({
   modelSetupFor,
 }: NodeComposerProps) {
   const { t, locale } = useI18n();
-  const [speechSubjectId, setSpeechSubjectId] = useState("");
   const [openPanel, setPanel] = useState<Panel>(null);
   const visibleModelIds = backendModels
     .filter((item) => item.kind === selectedNode?.data.kind)
@@ -634,7 +633,7 @@ export function NodeComposer({
     !music &&
     !config?.inputRules.audioTasks?.length &&
     (backend || settings.audioMode === "tts");
-  const speechSubject = speechSubjects.find((node) => node.id === speechSubjectId);
+  const speechSubject = speechSubjects.find((node) => node.id === settings.speechSubjectId);
   const defaultVoice = speechSubject?.data.subject?.defaultSpeechVoice;
   const currentVoice = config && settings.voiceName ? {
     modelConfigId: config.id,
@@ -1832,11 +1831,16 @@ export function NodeComposer({
                   disabled={running || optimizing}
                   onChange={(event) => {
                     const id = event.target.value;
-                    setSpeechSubjectId(id);
+
                     const binding = speechSubjects.find((subject) => subject.id === id)
                       ?.data.subject?.defaultSpeechVoice;
                     const inherited = inheritedSubjectVoice(binding, config);
-                    if (inherited) updateSettings(inherited);
+                    updateSettings({
+                      speechSubjectId: id || undefined,
+                      ...(inherited ?? (settings.speechSubjectId
+                        ? { voiceName: undefined, voiceSelection: undefined }
+                        : {})),
+                    });
                   }}
                 >
                   <option value="">{t("generation.field.speechSubject")}</option>

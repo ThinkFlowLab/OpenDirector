@@ -27,6 +27,37 @@ def test_project_subject_round_trips_default_speech_voice():
     assert restored.defaultSpeechVoice.modelConfigId == 'speech'
 
 
+def test_project_commands_inherit_character_voice_and_keep_line_overrides(project):
+    store, pid, session = project
+    doc_id, item_id, model_id = uuid4(), uuid4(), uuid4()
+    voice = dict(modelConfigId=str(model_id), voiceName='Vivian')
+    assert send(store, pid, 'creation.batch', session=session, operations=[
+        dict(type='editor.create', payload=dict(document=dict(
+            id=doc_id, projectId=pid, kind='subject', data=dict(defaultSpeechVoice=voice)))),
+        dict(type='canvas.show', payload=dict(item=dict(
+            id=item_id, projectId=pid, kind='subject',
+            binding=dict(role='editor', objectRef=dict(id=doc_id, kind='subject'))))),
+    ]).status == 'applied'
+    first, second, incompatible = uuid4(), uuid4(), uuid4()
+    for spec_id, config_id in ((first, model_id), (second, model_id), (incompatible, uuid4())):
+        assert send(store, pid, 'generationSpec.create', session=session, spec=dict(
+            id=spec_id, projectId=pid, kind='audio', modelConfigId=config_id,
+            prompt='Test dialogue', parameters=dict(speechSubjectId=item_id))).status == 'applied'
+    specs = {spec.id: spec for spec in store.snapshot(pid).generationSpecs}
+    assert specs[first].parameters.voice == specs[second].parameters.voice == 'Vivian'
+    assert specs[incompatible].parameters.voice is None
+    updated = specs[second].model_dump(mode='json')
+    updated['parameters']['voice'] = 'Ryan'
+    assert send(store, pid, 'generationSpec.update', session=session,
+        versions=[ver('generation_spec', specs[second])], spec=updated).status == 'applied'
+    snapshot = store.snapshot(pid)
+    specs = {spec.id: spec for spec in snapshot.generationSpecs}
+    assert specs[first].parameters.voice == 'Vivian'
+    assert specs[second].parameters.voice == 'Ryan'
+    assert specs[second].parameters.speechSubjectId == item_id
+    assert snapshot.editorDocuments[0].data.defaultSpeechVoice.voiceName == 'Vivian'
+
+
 def test_subject_slot_validation_uses_actual_media_and_fifteen_second_limit(tmp_path):
     import wave
     import pytest

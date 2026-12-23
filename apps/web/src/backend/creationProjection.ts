@@ -952,6 +952,7 @@ export class CreationProjection {
                 : {}),
               ...(spec.kind === "audio"
                 ? {
+                    speechSubjectId: spec.parameters.speechSubjectId ?? undefined,
                     voiceName: spec.parameters.voice ?? undefined,
                     voiceSelection: spec.parameters.voiceSelection ?? undefined,
                     audioCreationType: spec.parameters.creationType,
@@ -1207,6 +1208,9 @@ export class CreationProjection {
           kind: "audio",
           parameters: {
             voice: node.data.settings?.voiceName ?? null,
+            ...(node.data.settings?.speechSubjectId
+              ? { speechSubjectId: node.data.settings.speechSubjectId }
+              : {}),
             ...(node.data.settings?.voiceSelection
               ? { voiceSelection: node.data.settings.voiceSelection }
               : {}),

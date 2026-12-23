@@ -170,6 +170,7 @@ export interface AudioParametersInput extends ContractInput {
   readonly creationType?: "audio" | "music";
   readonly mode?: "tts" | "unified";
   readonly voice?: string | null;
+  readonly speechSubjectId?: string | null;
   readonly voiceSelection?: VoiceSelectionInput | null;
   readonly instrumental?: boolean;
   readonly lyrics?: string;
@@ -2584,6 +2585,7 @@ export interface AudioParameters extends Contract {
   readonly creationType: "audio" | "music";
   readonly mode: "tts" | "unified";
   readonly voice: string | null;
+  readonly speechSubjectId?: string | null;
   readonly voiceSelection?: VoiceSelection | null;
   readonly instrumental?: boolean;
   readonly lyrics?: string;
