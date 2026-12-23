@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Protocol
 
 from opendirector.ports.dispatch import PortsNotConfigured
+from opendirector.ports.motion_frames import MotionFrameProvider
 
 
 class InfrastructurePorts(Protocol):
@@ -67,6 +68,9 @@ class InfrastructurePorts(Protocol):
 
     def library_now(self) -> str:
         """UTC timestamp used by library mutations."""
+
+    def motion_frames(self) -> MotionFrameProvider:
+        """Platform frame provider for Web Motion PNG rendering."""
 
 
 _ports: InfrastructurePorts | None = None
