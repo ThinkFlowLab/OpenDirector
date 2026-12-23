@@ -567,7 +567,7 @@ try {
     await welcome.getByRole("button", { name: "استخدم بيئة مساعد موجودة", exact: true }).click();
     await welcome.getByRole("heading", { name: "اختر بيئة مساعد موجودة" }).waitFor();
     await welcome.getByText("لم يُعثر على أمر dsh", { exact: true }).waitFor();
-    await welcome.getByText(/يتصل OpenDirector عبر أمر dsh/).waitFor();
+    await welcome.getByText(/في DeepSeek Harness Desktop، اختر Apps/).waitFor();
     await welcome.getByText("مثبّت بالفعل لكنه ما زال مفقودًا؟", { exact: true }).waitFor();
     await welcome.getByRole("button", { name: "تحقق مرة أخرى", exact: true }).waitFor();
     await welcome.getByRole("button", { name: /^Codex/ }).click();
