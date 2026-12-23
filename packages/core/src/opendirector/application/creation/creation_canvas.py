@@ -1331,19 +1331,27 @@ class CreationCanvas:
 
     @staticmethod
     def result_feedback(snapshot, query):
+        current = {spec.id: spec.currentResultId for spec in snapshot.generationSpecs}
         counts = {}
         rows = []
         for result in snapshot.results:
             if query.specId is not None and result.specId != query.specId:
                 continue
             feedback = result.feedback
-            if feedback is None:
+            adopted = current.get(result.specId) == result.id
+            if feedback is None and not adopted:
                 continue
-            code = feedback.reason.code if feedback.reason is not None else None
-            counts[(feedback.decision, code)] = counts.get((feedback.decision, code), 0) + 1
+            if adopted:
+                decision = 'adopted'
+                reason = feedback.reason if feedback is not None and feedback.decision == 'adopted' else None
+            else:
+                decision = feedback.decision
+                reason = feedback.reason
+            code = reason.code if reason is not None else None
+            counts[(decision, code)] = counts.get((decision, code), 0) + 1
             rows.append(ResultFeedbackEntry(
                 specId=result.specId, jobId=result.jobId, resultId=result.id, assetId=result.asset.assetId,
-                role=result.role, decision=feedback.decision, reason=feedback.reason))
+                role=result.role, decision=decision, reason=reason))
         ordered_counts = tuple(
             ResultFeedbackCount(decision=decision, reasonCode=code, count=count)
             for (decision, code), count in sorted(

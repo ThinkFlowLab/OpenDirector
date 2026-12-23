@@ -874,7 +874,7 @@ class GenerationPrecheckQuery(QueryBase):
 
 
 class ResultFeedbackQuery(QueryBase):
-    type: Literal['result.feedback'] = Field(description='Read recorded result adoption and rejection feedback aggregated by reason with per-result details.')
+    type: Literal['result.feedback'] = Field(description='Read effective result adoption and rejection feedback aggregated by reason with per-result details; current adoption overrides stale stored rejection feedback.')
     specId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Optional generation configuration ID filter.')
 
@@ -882,7 +882,7 @@ class ResultFeedbackQuery(QueryBase):
 class ResultFeedbackCount(Contract):
     decision: Literal['adopted', 'rejected'] = Field(description='Recorded result decision.')
     reasonCode: ResultFeedbackCode | None = Field(default=None,
-        description='Stable reason code; null counts rejections recorded without a reason.')
+        description='Stable reason code; null counts results without a recorded reason, including current adoption without an explicit reason.')
     count: int = Field(strict=True, ge=1, description='Number of results with this decision and reason code.')
 
 
@@ -892,7 +892,7 @@ class ResultFeedbackEntry(Contract):
     resultId: UUID = Field(description='Generation result ID.')
     assetId: UUID = Field(description='Result asset ID.')
     role: Literal['primary', 'dubbed_video', 'audio_track', 'subtitle', 'last_frame'] = Field(description='Result role in its generation job.')
-    decision: Literal['adopted', 'rejected'] = Field(description='Latest explicit decision recorded for this result.')
+    decision: Literal['adopted', 'rejected'] = Field(description='Effective decision for this result; current adoption overrides stale stored rejection feedback.')
     reason: ResultFeedbackReason | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Optional structured reason recorded for the decision.')
 

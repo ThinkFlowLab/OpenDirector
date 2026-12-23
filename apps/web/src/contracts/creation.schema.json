@@ -16788,7 +16788,7 @@
               }
             ],
             "default": null,
-            "description": "Stable reason code; null counts rejections recorded without a reason.",
+            "description": "Stable reason code; null counts results without a recorded reason, including current adoption without an explicit reason.",
             "title": "Reasoncode"
           },
           "count": {
@@ -16845,7 +16845,7 @@
             "type": "string"
           },
           "decision": {
-            "description": "Latest explicit decision recorded for this result.",
+            "description": "Effective decision for this result; current adoption overrides stale stored rejection feedback.",
             "enum": [
               "adopted",
               "rejected"
@@ -16894,7 +16894,7 @@
           },
           "type": {
             "const": "result.feedback",
-            "description": "Read recorded result adoption and rejection feedback aggregated by reason with per-result details.",
+            "description": "Read effective result adoption and rejection feedback aggregated by reason with per-result details; current adoption overrides stale stored rejection feedback.",
             "title": "Type",
             "type": "string"
           },
@@ -17326,7 +17326,7 @@
               }
             ],
             "default": null,
-            "description": "Latest explicit adoption or rejection feedback for this result; omitted until recorded."
+            "description": "Latest explicit adoption or rejection feedback recorded on this result; omitted until recorded. Current adoption in GenerationSpec remains authoritative."
           }
         },
         "required": [
@@ -41227,7 +41227,7 @@
               }
             ],
             "default": null,
-            "description": "Stable reason code; null counts rejections recorded without a reason.",
+            "description": "Stable reason code; null counts results without a recorded reason, including current adoption without an explicit reason.",
             "title": "Reasoncode"
           },
           "count": {
@@ -41285,7 +41285,7 @@
             "type": "string"
           },
           "decision": {
-            "description": "Latest explicit decision recorded for this result.",
+            "description": "Effective decision for this result; current adoption overrides stale stored rejection feedback.",
             "enum": [
               "adopted",
               "rejected"
@@ -41334,7 +41334,7 @@
           },
           "type": {
             "const": "result.feedback",
-            "description": "Read recorded result adoption and rejection feedback aggregated by reason with per-result details.",
+            "description": "Read effective result adoption and rejection feedback aggregated by reason with per-result details; current adoption overrides stale stored rejection feedback.",
             "title": "Type",
             "type": "string"
           },
@@ -41774,7 +41774,7 @@
               }
             ],
             "default": null,
-            "description": "Latest explicit adoption or rejection feedback for this result; omitted until recorded."
+            "description": "Latest explicit adoption or rejection feedback recorded on this result; omitted until recorded. Current adoption in GenerationSpec remains authoritative."
           }
         },
         "required": [

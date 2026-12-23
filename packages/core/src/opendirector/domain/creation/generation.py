@@ -586,7 +586,7 @@ class ResultVersion(ProjectEntity):
     track: str | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Separated stem identity, such as speaker:0.')
     feedback: ResultFeedback | None = Field(default=None, exclude_if=lambda value: value is None,
-        description='Latest explicit adoption or rejection feedback for this result; omitted until recorded.')
+        description='Latest explicit adoption or rejection feedback recorded on this result; omitted until recorded. Current adoption in GenerationSpec remains authoritative.')
 
 
 def execution_spec(spec, references, rules):
