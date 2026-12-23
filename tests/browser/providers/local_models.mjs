@@ -541,6 +541,7 @@ try {
     assert.equal(await page.locator(".cw-local-actions button:enabled").count(), 0);
     if (evidence) await page.screenshot({ path: evidence + "/linux-" + locale + ".png" });
     await checkCudaSetup(page, dialog, locale, zh);
+    await fetch(base + "/api/local-model-test/moss-runtime?state=missing", { method: "POST", headers });
     await fetch(base + "/api/local-model-test/windows?low=true", { method: "POST", headers });
     await reload.click();
     const windowsMoss = cards.filter({ hasText: "MOSS-Image-SFT" });
@@ -559,6 +560,7 @@ try {
     await dialog.getByText("12.7 GiB", { exact: true }).waitFor();
     const space = dialog.getByRole("alert").filter({ hasText: "5.6 GiB" });
     await space.waitFor();
+    assert.ok((await space.innerText()).startsWith("C:\\"));
     assert.match(await space.innerText(), /14\.6 GiB.*24\.7 GiB.*24\.7 GiB.*19\.1 GiB/s);
     assert.match(await dialog.locator(".cw-local-space").innerText(), /1\.9 GiB/);
     assert.match(await dialog.locator(".cw-local-space").innerText(), /12\.0 GiB/);
@@ -645,6 +647,15 @@ try {
     await dialog.getByText(/14\.0 GiB/).first().waitFor();
     assert.ok(await profile.isVisible());
     await dialog.getByText(zh ? "50 步" : "50 steps", { exact: true }).waitFor();
+    await fetch(base + "/api/local-model-test/moss-runtime?state=partial", { method: "POST", headers });
+    const partialResponse = page.waitForResponse(r => r.url().includes("/space?") && r.request().method() === "GET");
+    await dialog.getByRole("button", { name: zh ? "重新检查空间" : "Recheck space", exact: true }).click();
+    assert.equal((await partialResponse).status(), 200);
+    const spacePlan = dialog.locator(".cw-local-space");
+    await spacePlan.getByText(zh ? /运行包部分缓存/ : /Runtime package partially cached/).waitFor();
+    await spacePlan.getByText(/13\.0 GiB/).first().waitFor();
+    await spacePlan.getByText(/1\.0 GiB/).first().waitFor();
+    assert.match(await spacePlan.innerText(), /0\.9 GiB/);
     if (evidence) await page.screenshot({ path: evidence + "/moss-windows-" + locale + ".png" });
     assert.equal(await dialog.getByText(zh ? "推理环境可用空间" : "Free space for inference environment").count(), 0);
     assert.equal(await dialog.getByText(zh ? "模型权重可用空间" : "Free space for model weights").count(), 0);

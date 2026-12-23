@@ -111,8 +111,10 @@ changes. UI hardware probes reuse valid credentials, while starting an
 installation re-verifies every selected cached weight with SHA-256 before
 computing the install peak and refreshes the stored result. Long-term usage
 shows the replaced runtime estimate, or the actual ready environment occupancy
-once ready. The dialog explains the inference-environment reserve included in
-long-term usage and install peak, disables download while a deficit remains, and
+once ready. Install peak counts only the additional space still needed and does
+not double-count cached files, so it can be lower than long-term usage. The
+dialog explains the inference-environment reserve included in long-term usage
+and install peak, disables download while a deficit remains, and
 offers **Recheck space** after freeing disk space. The dialog only installs
 capabilities; starting and stopping the service happens on the model card
 (**Start environment** / **Stop model**). The connection is created

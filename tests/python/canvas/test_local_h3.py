@@ -1067,6 +1067,43 @@ def test_h3_verifies_same_size_weight_once_and_invalidates_on_change(tmp_path, m
     assert len(verify_calls) == 4 and len(hashes) == 4
 
 
+def test_h3_checks_oserror_fallback_keeps_plan_shape_and_ready_long_term(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from opendirector.local_h3 import catalog
+    from opendirector.local_h3.hardware import checks
+
+    root, models = tmp_path / 'root', tmp_path / 'models'
+    ready_dir = root / 'runtime' / f'portable-{catalog.COMFYUI_VERSION}'
+    ready_dir.mkdir(parents=True)
+    (ready_dir / 'marker.bin').write_bytes(b'x' * 256)
+    monkeypatch.setattr(local_hardware, 'existing_parent', lambda path: SimpleNamespace(
+        stat=lambda: SimpleNamespace(st_dev=1)))
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes',
+                        lambda _: (_ for _ in ()).throw(OSError('drive unavailable')))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: ())
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30))
+    weights = catalog.artifact_bytes(catalog.artifacts_for(['t2v']))
+    report = checks(['t2v'], root, models, runtime_ready=True)
+    fallback = report['space']
+    assert fallback['verifiedArtifacts'] == []
+    assert fallback['runtime']['state'] == 'ready'
+    assert fallback['runtime']['longTermBytes'] == 256
+    assert fallback['totals']['newDownloadBytes'] == weights
+    assert fallback['totals']['installPeakBytes'] == weights
+    assert fallback['totals']['longTermBytes'] == weights + 256
+    assert fallback['volumes'][0]['longTermBytes'] == weights + 256
+    assert fallback['ok'] is False
+
+    missing = checks(['t2v'], root, models, runtime_ready=False)['space']
+    assert missing['verifiedArtifacts'] == []
+    assert missing['runtime']['state'] == 'missing'
+    assert missing['totals']['newDownloadBytes'] == weights + catalog.EXTRA_BYTES
+    assert missing['totals']['installPeakBytes'] == weights + catalog.EXTRA_BYTES
+    assert missing['totals']['longTermBytes'] == weights + catalog.EXTRA_BYTES
+
+
 def test_h3_probe_with_cached_weight_keeps_missing_root_untouched(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

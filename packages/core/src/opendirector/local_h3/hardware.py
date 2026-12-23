@@ -352,18 +352,21 @@ def checks(capabilities: list[str] | tuple[str, ...] | None, root: Path,
                           installed=installed, verify=verify)
     except OSError:
         files = catalog.artifacts_for(capabilities)
-        needed = (sum(item.size for item in files)
-                  + (0 if runtime_ready or not files else catalog.EXTRA_BYTES))
+        weights = sum(item.size for item in files)
+        runtime = runtime_space(root, runtime_ready)
+        needed = weights + (0 if runtime_ready or not files else catalog.EXTRA_BYTES)
+        long_term = weights + (int(runtime['longTermBytes']) if files else 0)
         free = 0
         plan = {
             'capabilities': list(catalog.selected_capabilities(capabilities)),
             'installedCapabilities': list(catalog.selected_capabilities(tuple(installed))),
-            'runtime': runtime_space(root, runtime_ready),
+            'verifiedArtifacts': [],
+            'runtime': runtime,
             'volumes': [{'volume': volume_label(root), 'freeBytes': 0, 'newDownloadBytes': needed,
-                         'longTermBytes': needed, 'installPeakBytes': needed,
+                         'longTermBytes': long_term, 'installPeakBytes': needed,
                          'cachedBytes': 0, 'deficitBytes': needed}],
-            'totals': {'newDownloadBytes': needed, 'longTermBytes': needed, 'installPeakBytes': needed,
-                       'cachedBytes': 0, 'deficitBytes': needed},
+            'totals': {'newDownloadBytes': needed, 'longTermBytes': long_term,
+                       'installPeakBytes': needed, 'cachedBytes': 0, 'deficitBytes': needed},
             'ok': False,
         }
     volumes = plan['volumes']

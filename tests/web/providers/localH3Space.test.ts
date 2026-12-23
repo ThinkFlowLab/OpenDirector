@@ -119,5 +119,11 @@ test("MOSS and H3 space hints keep units and explain traffic versus reserve", ()
     }
     assert.match(messages["localModels.space.weightTrafficHint"], /new download|新增下载/i);
     assert.match(messages["localModels.space.runtimeArchivesCached"], /cached|缓存/i);
+    assert.match(messages["models.localH3.spaceSummary"], /additional space|还需新增|below long-term/i);
+    assert.match(messages["models.localH3.volumePlan"], /additional space|还需新增空间/i);
+    assert.match(messages["models.localH3.spaceReserveHint"], /full|完整/);
+    assert.match(messages["models.localH3.spaceReserveHint"], /below long-term|lower than long-term|低于长期占用/i);
+    assert.match(messages["models.localH3.spaceReserveHint"], /double-count|不重复计算/);
+    assert.match(messages["models.localH3.spaceReadyHint"], /below long-term|lower than long-term|低于长期占用/i);
   }
 });
