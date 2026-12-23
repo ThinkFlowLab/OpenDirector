@@ -213,7 +213,12 @@ async function checkToolEstimate(page, locale, evidence) {
   assert.equal((await call(path)).editorDocuments.length, 0);
   await save("Animate the light");
   await estimate.getByText(en ? /Project total.*0\.20/ : /工程预计合计.*0\.20/).waitFor();
-  const before = await call(path), callsBefore = posts.length;
+  const before = await until(() => call(path), snapshot => {
+    const source = snapshot.canvasItems.find(item => item.id === sourceId);
+    return snapshot.editorDocuments.some(doc => doc.data?.parameters?.prompt === "Animate the light"
+      && source.editors.some(editor => editor.id === doc.id));
+  });
+  const callsBefore = posts.length;
   const submit = async count => {
     const receipt = await page.evaluate(async ({pid, other}) => {
       const {creationClient} = await import("/src/backend/creationClient.ts");
@@ -247,7 +252,7 @@ async function checkToolEstimate(page, locale, evidence) {
     assert.equal(Number(delayed.projectAfter), 0.6);
     const selections = await panel.locator("select").evaluateAll(nodes => nodes.map(node => node.value));
     const saved = await call(path);
-    assert.ok(saved.editorDocuments.some(e => e.data?.parameters?.prompt === "Animate the light"));
+    assert.deepEqual(saved.editorDocuments, before.editorDocuments);
     await panel.locator("textarea").fill("让星星闪烁");
     await estimate.locator("summary").click();
     await translation.waitFor();
