@@ -691,7 +691,8 @@ def harness_images(project, monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_agent_group_preserves_selected_model_for_each_approval(project, harness_images):
+@pytest.mark.parametrize('restart', [False, True])
+async def test_agent_group_preserves_selected_model_for_each_approval(project, harness_images, monkeypatch, restart):
     store, pid, session = project
     configs, probes, submitted = harness_images
     runner = CreationGeneration(store, configs)
@@ -703,6 +704,9 @@ async def test_agent_group_preserves_selected_model_for_each_approval(project, h
     workflow = dict(members=[dict(itemId=str(c.payload.originItemId), specId=str(c.payload.specId),
                                   after=[] if c is first else [str(first.payload.originItemId)]) for c in (first, second)])
     versions = [v.model_dump(mode='json') for c in (first, second) for v in c.expectedVersions]
+    watch = creation_groups.watch
+    if restart:
+        monkeypatch.setattr(creation_groups, 'watch', lambda *args, **kwargs: None)
     try:
         await runner.execute(policy(store, pid, threshold='1'), session=session)
         preview = await agent.execute(pid, turn, session, 'preview', 'query',
@@ -724,9 +728,16 @@ async def test_agent_group_preserves_selected_model_for_each_approval(project, h
             assert await runner.execute(approval, session=session, active_harness='codex') == accepted
             job = await runner.wait_for_job(pid, accepted.jobIds[0])
             assert job.adopted and job.asset and job.inputSnapshot.model.harnessModelId == 'selected-model'
+            if restart and index == 0:
+                await runner.close()
+                assert len(store.snapshot(pid).spendRequests) == 1
+                runner = CreationGeneration(store, ModelConfigs(store.local.repository))
+                monkeypatch.setattr(creation_groups, 'watch', watch)
+                await runner.start()
             await asyncio.wait_for(asyncio.gather(*runner.group_workers.values()), 10)
         assert submitted == ['selected-model'] * 2 and set(probes) == {('codex', 'selected-model')}
         final = store.snapshot(pid)
+        assert [request.status for request in final.spendRequests] == ['accepted', 'accepted']
         assert [c.ownerId for c in final.spendCalls] == [j.id for j in final.jobs]
         assert all(c.state == 'completed' and c.calculated is None for c in final.spendCalls)
     finally:

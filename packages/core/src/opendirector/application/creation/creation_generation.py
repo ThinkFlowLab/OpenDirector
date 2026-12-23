@@ -1896,7 +1896,11 @@ class CreationGeneration(GenerationRuntime):
             snapshot = self.projects.snapshot(project['id'])
             if workshop and snapshot.editorDocuments:
                 await asyncio.to_thread(workshop.recover_interrupted_runs, snapshot.editorDocuments)
+            group_harnesses = {}
             for job in snapshot.jobs:
+                model = job.inputSnapshot.model
+                if job.batchId and model.protocol == HARNESS_PROTOCOL:
+                    group_harnesses[job.batchId] = harness_runtime(model.url)
                 if job.status in {'queued', 'running', 'interrupted'} or job.status == 'failed' and job.resumeAllowed:
                     if job.cancelRequested:
                         await self.cancel(project['id'], str(job.id), None)
@@ -1908,7 +1912,8 @@ class CreationGeneration(GenerationRuntime):
                         await self.recover(project['id'], str(job.id))
 
             for workflow in {r.workflowId for r in snapshot.spendRequests if r.workflowId == r.id}:
-                creation_groups.watch(self, snapshot.project.id, workflow)
+                creation_groups.watch(self, snapshot.project.id, workflow,
+                                      active_harness=group_harnesses.get(workflow, 'default'))
 
     async def close(self):
         for worker in list(self.group_workers.values()):
