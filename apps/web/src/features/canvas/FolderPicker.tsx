@@ -63,6 +63,9 @@ export function FolderPicker({ folderKey, busy, saveError, onSelect, onClose }: 
   ) ?? [];
   const disabled = loading || busy;
   const title = t(folderTitles[folderKey]);
+  const placesLabel = t(listing?.places.some(item => item.kind === "drive")
+    ? "settings.folderDrives"
+    : "settings.folderPlaces");
 
   return (
     <dialog className="cw-folder-picker" ref={dialog} aria-labelledby="folder-picker-title"
@@ -80,13 +83,13 @@ export function FolderPicker({ folderKey, busy, saveError, onSelect, onClose }: 
       <div className="cw-picker-locations">
         <button type="button" className="cw-settings-button cw-picker-locations-button"
           aria-pressed={places} disabled={disabled || !listing}
-          title={t("settings.folderPlaces")}
+          title={placesLabel}
           onClick={() => {
             setPlaces(value => !value);
             setError("");
           }}>
           <CanvasIcon name="drive" size={16} />
-          <span>{t("settings.folderPlaces")}</span>
+          <span>{placesLabel}</span>
         </button>
       </div>
       {!places && <nav className="cw-picker-path" aria-label={t("settings.folderPath")}>

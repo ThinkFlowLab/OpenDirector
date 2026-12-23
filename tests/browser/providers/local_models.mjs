@@ -458,6 +458,12 @@ try {
       return locations;
     };
     const foldersBefore = await settings();
+    const folderPlaces = await (await fetch(folderUrl + "/browse", {
+      method: "POST", headers, body: JSON.stringify({ key: "OPENDIRECTOR_ROOT" }),
+    })).json();
+    const placesLabel = folderPlaces.places.some(item => item.kind === "drive")
+      ? (zh ? "切换磁盘" : "Switch drive")
+      : (zh ? "位置" : "Locations");
     await dialog.getByRole("button", { name: zh ? "更改存储位置" : "Change storage locations" }).click();
     await dialog.locator(".cw-workspace-field").first().waitFor();
     assert.equal(await dialog.locator(".cw-workspace-field").count(), 2);
@@ -473,7 +479,7 @@ try {
       assert.equal(await switcher.locator("svg").count(), 1);
       assert.equal(await switcher.getAttribute("aria-pressed"), "false");
       assert.equal(await switcher.evaluate((element) => !element.closest(".cw-picker-path") && !element.closest("ol")), true);
-      assert.equal((await switcher.innerText()).trim(), zh ? "切换磁盘" : "Switch drive");
+      assert.equal((await switcher.innerText()).trim(), placesLabel);
       await switcher.click();
       await picker.getByRole("button", { name: zh ? "个人文件夹" : "Home", exact: true }).click();
       await picker.locator(".cw-picker-path [aria-current='location']").waitFor();
