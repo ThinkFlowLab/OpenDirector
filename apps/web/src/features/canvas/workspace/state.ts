@@ -129,6 +129,7 @@ export type WorkspaceState = {
   activeGenerations: ActiveGeneration[];
   arrivingNodes: ReadonlySet<string>;
   assistantOpen: boolean;
+  assistantOpenRequest: number;
   assistantSelectionRequest: number;
   assistantSelectionSuppressed: {
     projectId: string;
@@ -207,6 +208,7 @@ const workspaceKeys = [
   "activeGenerations",
   "arrivingNodes",
   "assistantOpen",
+  "assistantOpenRequest",
   "assistantSelectionRequest",
   "assistantSelectionSuppressed",
   "composerPromptFocusRequest",
@@ -269,6 +271,7 @@ export function createWorkspaceState(): WorkspaceState {
     activeGenerations: [],
     arrivingNodes: new Set(),
     assistantOpen: readAssistantLayoutPreference().open,
+    assistantOpenRequest: 0,
     assistantSelectionRequest: 0,
     assistantSelectionSuppressed: null,
     composerPromptFocusRequest: null,

@@ -140,9 +140,18 @@ try {
       projectPath, viewport: { width: 1280, height: 800 },
     });
     const { page, composer, prompt, panel, chatEditor } = flow;
+    await page.evaluate(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true }));
+    });
     await flow.startFirstRun({ holdAssistant: true });
-    await flow.focusPrompt();
+    assert.equal(await composer.evaluate((element) => element.inert), true,
+      "the composer starts inert while canvas space-panning is held");
+    assert.equal(await prompt.evaluate((element) => element === document.activeElement), false);
     await within(flow.assistantIntercepted.promise, "assistant GET was not intercepted before release");
+    await page.evaluate(() => {
+      document.dispatchEvent(new KeyboardEvent("keyup", { key: " ", code: "Space", bubbles: true }));
+    });
+    await flow.focusPrompt();
     await flow.assertNoPendingError();
     await panel.getByText("Loading conversation…").waitFor();
     flow.releaseAssistant();
@@ -204,13 +213,15 @@ try {
     const flow = await prepareFirstRun(browser, {
       projectPath, viewport: { width: 1280, height: 800 }, assistantOpen: false,
     });
-    const { page, node, panel } = flow;
+    const { page, node, panel, chatEditor } = flow;
     await flow.startFirstRun();
     await flow.focusPrompt();
     assert.equal(await page.locator(".cw-chat-button").getAttribute("aria-expanded"), "false");
     await page.locator(".cw-chat-button").click();
     await panel.locator('.cw-chat-reference-editor[contenteditable="true"]').waitFor();
     await page.waitForTimeout(250);
+    assert.ok(await chatEditor.evaluate((element) => element === document.activeElement),
+      "an explicit chat open still focuses the chat editor");
     await flow.assertNoPendingError();
     await node.click({ position: { x: 24, y: 44 } });
     const invalid = panel.locator("[data-pending-references] .cw-pending-reference.is-invalid");
@@ -223,7 +234,7 @@ try {
     const flow = await prepareFirstRun(browser, {
       projectPath, viewport: { width: 640, height: 800 },
     });
-    const { page, panel } = flow;
+    const { page, prompt, panel } = flow;
     await flow.startFirstRun();
     await flow.focusPrompt();
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -231,6 +242,7 @@ try {
     await panel.locator('.cw-chat-reference-editor[contenteditable="true"]').waitFor();
     await page.waitForTimeout(250);
     assert.equal(await page.locator(".cw-chat-button").getAttribute("aria-expanded"), "true");
+    assert.ok(await prompt.evaluate((element) => element === document.activeElement));
     await flow.assertNoPendingError();
     assert.deepEqual(flow.errors, []);
   }

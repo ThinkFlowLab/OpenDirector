@@ -547,14 +547,14 @@ export function useWorkspaceInteraction(
       });
     },
   });
-  const clearToolInteraction = useCallback(() => {
+  const clearToolInteraction = useCallback((remount = true) => {
     cancelDrag();
     references.cancel();
     setMenu(null);
     setZoomMenu(false);
     end();
     setTextEditingId(null);
-    setToolRevision((value) => value + 1);
+    if (remount) setToolRevision((value) => value + 1);
   }, [cancelDrag, references.cancel, end]);
   const previousTool = useRef({ hand, spacePressed });
   const changeTool = (nextHand: boolean) => {
@@ -564,13 +564,11 @@ export function useWorkspaceInteraction(
     root.current?.focus({ preventScroll: true });
   };
   useEffect(() => {
-    if (
-      previousTool.current.hand === hand &&
-      previousTool.current.spacePressed === spacePressed
-    )
+    const previous = previousTool.current;
+    if (previous.hand === hand && previous.spacePressed === spacePressed)
       return;
     previousTool.current = { hand, spacePressed };
-    clearToolInteraction();
+    clearToolInteraction(previous.hand !== hand);
   }, [hand, spacePressed, clearToolInteraction]);
   const selectionControls = Boolean(single && !editing && !preview);
   const hasComposer = Boolean(

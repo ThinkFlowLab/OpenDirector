@@ -99,6 +99,7 @@ export function AssistantPanel({
   visibleNodes,
   selectedNodes,
   open,
+  openRequest = 0,
   collapsible = true,
   layout,
   selectionRequest,
@@ -132,6 +133,7 @@ export function AssistantPanel({
   visibleNodes: CanvasNode[];
   selectedNodes: CanvasNode[];
   open: boolean;
+  openRequest?: number;
   collapsible?: boolean;
   layout: AssistantLayout;
   selectionRequest: number;
@@ -303,10 +305,13 @@ export function AssistantPanel({
 
   const previouslyOpen = useRef(open);
   const openFocusTarget = useRef<Element | null>(null);
+  const lastOpenRequest = useRef(openRequest);
   useEffect(() => {
+    const explicitOpen = open && !previouslyOpen.current && openRequest !== lastOpenRequest.current;
+    lastOpenRequest.current = openRequest;
     if (open && !previouslyOpen.current) {
       // A mode change can reveal chat while the user is still editing elsewhere.
-      openFocusTarget.current = collapsible ? document.activeElement : null;
+      openFocusTarget.current = collapsible && explicitOpen ? document.activeElement : null;
     }
     previouslyOpen.current = open;
     if (!open) {
@@ -332,7 +337,7 @@ export function AssistantPanel({
          active === openFocusTarget.current))
       editor.current?.focus();
     openFocusTarget.current = null;
-  }, [open, chat.loaded, value.conversationId, promptFocusPending]);
+  }, [open, openRequest, chat.loaded, value.conversationId, promptFocusPending]);
   const displayedAssets = [
     ...new Map(
       [

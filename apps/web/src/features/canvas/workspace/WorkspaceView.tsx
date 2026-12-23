@@ -142,6 +142,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     workspaceMode,
     changeWorkspaceMode,
     assistantOpen,
+    assistantOpenRequest,
     assistantSelectionRequest,
     assistantSelectionSuppressed,
     composerPromptFocusRequest,
@@ -2197,6 +2198,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           visibleNodes={doc.nodes}
           selectedNodes={doc.nodes.filter((node) => selected.includes(node.id))}
           open={assistantVisible}
+          openRequest={assistantOpenRequest}
           collapsible={workspaceMode === "canvas"}
           layout={assistantLayout}
           selectionRequest={assistantSelectionRequest}
