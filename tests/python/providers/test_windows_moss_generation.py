@@ -285,6 +285,72 @@ def test_comfy_moss_clears_stage_when_probe_loses_evidence(tmp_path):
 
 
 @pytest.mark.cpu
+def test_comfy_moss_queue_timeout_preserves_history_confirmation(tmp_path, monkeypatch):
+    project = new_project(tmp_path)
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    config = save(configs, True)
+    manager = CreationGeneration(store, configs)
+    published = []
+    manager.publish_activity = lambda pid, jid, activity: published.append(activity)
+    import opendirector.local_h3.client as client_module
+    clock = [0]
+    monkeypatch.setattr(client_module, '_now_ms', lambda: clock[0])
+    history_calls = queue_calls = 0
+
+    def handle(request):
+        nonlocal history_calls, queue_calls
+        if request.url.path == '/prompt':
+            clock[0] = 1000
+            return httpx.Response(200, json={'prompt_id': 'job-clock'})
+        if request.url.path == '/history/job-clock':
+            history_calls += 1
+            if history_calls == 1:
+                clock[0] = 2000
+                return httpx.Response(200, json={})
+            if history_calls == 2:
+                clock[0] = 63000
+                return httpx.Response(200, json={})
+            clock[0] = 65000
+            return httpx.Response(200, json={'job-clock': {'status': {'completed': True},
+                'outputs': {'40': {'images': [{'type': 'output', 'subfolder': '', 'filename': 'result.png'}]}}}})
+        if request.url.path == '/queue':
+            queue_calls += 1
+            if queue_calls == 1:
+                clock[0] = 62000
+                raise httpx.ReadTimeout('slow queue probe')
+            clock[0] = 64000
+            return httpx.Response(200, json={'queue_running': [],
+                                             'queue_pending': [[1, 'job-clock', {}, {}, []]]})
+        assert request.url.path == '/view'
+        return httpx.Response(200, content=png())
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            adapter = manager.provider.comfy_moss
+            adapter.manager = SimpleNamespace(accelerated=True, memory_profile='bf16',
+                                              client=lambda: ComfyUIClient(URL, client=http))
+            adapter.poll_interval = 0
+            request = command(project, config, prompt='night sky')
+            assert (await manager.execute(request, session=session)).status == 'accepted'
+            await settled(manager)
+            await manager.close()
+
+    asyncio.run(run())
+    job = store.snapshot(pid).jobs[-1]
+    assert job.status == 'succeeded'
+    activities = [activity for activity in published if activity]
+    assert {'confirmedAt': 2000} in activities
+    assert all(activity['confirmedAt'] in {1000, 2000, 63000, 64000, 65000}
+               for activity in activities)
+    assert sum(activity == {'confirmedAt': 2000} for activity in activities) >= 2
+    recovery = [activity for activity in activities if activity.get('stage') == 'queued']
+    assert recovery[0] == {'stage': 'queued', 'confirmedAt': 64000}
+    assert published[-1] is None
+    assert job.liveStage is None and job.liveConfirmedAt is None
+
+
+@pytest.mark.cpu
 def test_moss_rejects_unmanaged_and_invalid_profiles(tmp_path_factory):
     for capabilities in [None, ['t2i', 'int4'], ['t2i', 'int8', 'int8-lowvram']]:
         tmp_path = tmp_path_factory.mktemp('case')

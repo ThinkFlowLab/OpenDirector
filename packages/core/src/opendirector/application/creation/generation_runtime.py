@@ -70,7 +70,7 @@ class GenerationRuntime(ABC):
         self.publish_activity = None
         self.live_activity = {}
 
-    def _report(self, task, *, stage=None, confirmed=True, clear_stage=False):
+    def _report(self, task, *, stage=None, confirmed=True, clear_stage=False, confirmed_at=None):
         key = (str(task['projectId']), str(task['id']))
         info = dict(self.live_activity.get(key) or {})
         if stage in {'queued', 'running'}:
@@ -78,7 +78,7 @@ class GenerationRuntime(ABC):
         elif clear_stage:
             info.pop('stage', None)
         if confirmed:
-            info['confirmedAt'] = int(time.time() * 1000)
+            info['confirmedAt'] = confirmed_at if confirmed_at is not None else int(time.time() * 1000)
         if info:
             self.live_activity[key] = info
         else:
@@ -228,9 +228,9 @@ class GenerationRuntime(ABC):
         stage = 'save'
         cache = gateway().results(pinned, task['id'], video_limit_mib=self.settings.generated_video_limit_mib)
         trace_token = MODEL_JOB_CONTEXT.set((str(task['projectId']), str(task['id'])))
-        def report(*, stage=None, confirmed=True, clear_stage=False):
+        def report(*, stage=None, confirmed=True, clear_stage=False, confirmed_at=None):
             self._report(task, stage=stage if task.get('phase') == 'poll' else None,
-                         confirmed=confirmed, clear_stage=clear_stage)
+                         confirmed=confirmed, clear_stage=clear_stage, confirmed_at=confirmed_at)
         activity_token = GENERATION_ACTIVITY.set(report)
         async def save():
             async def write_checkpoint():
