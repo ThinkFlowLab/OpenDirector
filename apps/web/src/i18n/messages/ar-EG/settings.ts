@@ -12,6 +12,7 @@ export const settings = {
   "settings.workspaceHint": "تعيش المشاريع والأصول وبيانات المشروع هنا. تقع بيئات الاستدلال افتراضيًا في المجلد الفرعي .opendirector/local-inference. اختر مجلدًا خاصًا موثوقًا. أعد التشغيل لتبديل المشاريع. تبقى إعدادات التطبيق وبيانات الاعتماد في مكانها.",
   "settings.folderPath": "المجلد الحالي",
   "settings.folderPlaces": "المواقع",
+  "settings.folderDrives": "تبديل القرص",
   "settings.folderHome": "الرئيسي",
   "settings.folderSystem": "قرص النظام",
   "settings.folderVolumes": "أقراص أخرى",

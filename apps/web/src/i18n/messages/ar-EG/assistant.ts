@@ -269,6 +269,7 @@ export const assistant = {
   "assistant.modelPicker.configure": "تحرير إعدادات النموذج",
   "assistant.modelPicker.tabs": "أنواع النماذج",
   "assistant.modelPicker.empty": "لا توجد نماذج {kind} بعد",
+  "assistant.modelPicker.reselect": "النموذج المحدد غير متاح. اختر نموذجًا مرة أخرى أو تحقق من اتصالات النماذج.",
   "assistant.modelPicker.add": "إضافة نموذج",
   "assistant.modelPicker.listAria": "نماذج {kind}",
   "assistant.choice.aria": "{label}: {value}",
