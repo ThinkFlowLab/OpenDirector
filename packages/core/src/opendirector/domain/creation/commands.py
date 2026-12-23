@@ -16,7 +16,7 @@ from .contract_messages import contract_error, contract_text, kebab
 from .editors import EditorDocument, TimelineDocument
 from .pipeline import PipelineCachePolicy, PipelineScope
 from opendirector.domain.rule_facts import VIDEO_PROMPT_MAX_LENGTH
-from .generation import GenerationSpec, Job, VideoPromptPart, Reference
+from .generation import GenerationSpec, Job, VideoPromptPart, Reference, ResultFeedbackCode, ResultFeedbackReason
 
 
 class ProjectCreate(Contract):
@@ -451,6 +451,15 @@ class JobCheckpoint(Contract):
 class ResultSelect(Contract):
     specId: UUID = Field(description='Generation configuration ID.')
     resultId: UUID = Field(description='Generation result ID.')
+    reason: ResultFeedbackReason | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional structured adoption reason. Omitted by legacy callers; when present, expectedVersions must include the result.')
+
+
+class ResultReject(Contract):
+    specId: UUID = Field(description='Generation configuration ID.')
+    resultId: UUID = Field(description='Generation result ID.')
+    reason: ResultFeedbackReason | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional structured rejection reason; omit to record an explicit rejection without a reason.')
 
 
 class EditorWrite(Contract):
@@ -539,6 +548,10 @@ class CommandBase(Contract):
                 required.append(('canvas_item', payload.originItemId))
         elif self.type == 'result.select':
             required = [('generation_spec', payload.specId)]
+            if payload.reason is not None:
+                required.append(('result', payload.resultId))
+        elif self.type == 'result.reject':
+            required = [('generation_spec', payload.specId), ('result', payload.resultId)]
         elif self.type == 'editor.save':
             required = [('editor_document', payload.document.id)]
         return required
@@ -613,7 +626,8 @@ _COMMANDS = (
     ('JobCancelCommand', 'job.cancel', JobControl, 'Request cancellation of an existing job.'),
     ('JobRecoverCommand', 'job.recover', JobControl, 'Recover an existing job without creating a new attempt.'),
     ('JobCheckpointCommand', 'job.checkpoint', JobCheckpoint, 'Persist a job execution checkpoint.'),
-    ('ResultSelectCommand', 'result.select', ResultSelect, 'Adopt an existing generation result.'),
+    ('ResultSelectCommand', 'result.select', ResultSelect, 'Adopt an existing generation result, optionally recording a structured adoption reason.'),
+    ('ResultRejectCommand', 'result.reject', ResultReject, 'Record an explicit rejection of a generation result; rejecting the current result also clears adoption.'),
     ('EditorCreateCommand', 'editor.create', EditorWrite, 'Create an editable document only. Use timeline create for a visible timeline.'),
     ('EditorSaveCommand', 'editor.save', EditorWrite, 'Save an editable document.'),
     ('HistoryUndoCommand', 'history.undo', HistoryReplay, 'Undo a recorded reversible command.'),
@@ -628,7 +642,7 @@ for _name, _type, _payload, _description in _COMMANDS:
 
 _BATCH_TYPES = {'canvas.createGeneration', 'timeline.create', 'canvas.show', 'canvas.move', 'canvas.update', 'canvas.layoutRuns', 'canvas.layoutPipelines', 'canvas.hide', 'canvas.materialize', 'canvas.applyEdit',
                 'canvas.configure', 'canvas.attachEditor', 'canvas.detachEditor', 'generationSpec.create', 'generationSpec.update',
-                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'result.select', 'generationSpec.setPrompt'}
+                'reference.add', 'reference.update', 'reference.restore', 'reference.remove', 'editor.create', 'editor.save', 'result.select', 'result.reject', 'generationSpec.setPrompt'}
 _OPERATIONS = tuple(create_model(name + 'Operation', __base__=Contract,
                     __doc__=description, type=(Literal[kind], Field(description='Operation discriminator.')),
                     payload=(payload, Field(description=description)))
@@ -859,9 +873,40 @@ class GenerationPrecheckQuery(QueryBase):
         return self
 
 
+class ResultFeedbackQuery(QueryBase):
+    type: Literal['result.feedback'] = Field(description='Read recorded result adoption and rejection feedback aggregated by reason with per-result details.')
+    specId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional generation configuration ID filter.')
+
+
+class ResultFeedbackCount(Contract):
+    decision: Literal['adopted', 'rejected'] = Field(description='Recorded result decision.')
+    reasonCode: ResultFeedbackCode | None = Field(default=None,
+        description='Stable reason code; null counts rejections recorded without a reason.')
+    count: int = Field(strict=True, ge=1, description='Number of results with this decision and reason code.')
+
+
+class ResultFeedbackEntry(Contract):
+    specId: UUID = Field(description='Generation configuration ID.')
+    jobId: UUID = Field(description='Generation job ID.')
+    resultId: UUID = Field(description='Generation result ID.')
+    assetId: UUID = Field(description='Result asset ID.')
+    role: Literal['primary', 'dubbed_video', 'audio_track', 'subtitle', 'last_frame'] = Field(description='Result role in its generation job.')
+    decision: Literal['adopted', 'rejected'] = Field(description='Latest explicit decision recorded for this result.')
+    reason: ResultFeedbackReason | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional structured reason recorded for the decision.')
+
+
+class ResultFeedbackResult(Contract):
+    specId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Applied generation configuration filter, omitted when all specs are included.')
+    counts: tuple[ResultFeedbackCount, ...] = Field(default=(), description='Adoption and rejection counts aggregated by decision and reason code.')
+    results: tuple[ResultFeedbackEntry, ...] = Field(default=(), description='Per-result feedback details including job, result and asset identities.')
+
+
 Query = Annotated[ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery |
                   CanvasStatusQuery | JobStatusQuery | AssetPreviewQuery | ReceiptQuery | PipelinePlanQuery |
-                  PipelineExecutionQuery | PipelineExecutionsQuery | GenerationPrecheckQuery, Field(discriminator='type')]
+                  PipelineExecutionQuery | PipelineExecutionsQuery | GenerationPrecheckQuery | ResultFeedbackQuery, Field(discriminator='type')]
 
 
 class ChangedObject(Contract):
