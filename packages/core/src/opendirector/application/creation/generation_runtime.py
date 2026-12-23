@@ -5,7 +5,8 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from opendirector.ports.execution import provider_slot
+import time
+from opendirector.ports.execution import GENERATION_ACTIVITY, provider_slot
 from opendirector.integrations.downloads import PendingDownload, DownloadPool, download_target
 
 import anyio
@@ -66,15 +67,39 @@ class GenerationRuntime(ABC):
         self.committing = set()
         self.downloads = DownloadPool()
         self.publish_phase = None
+        self.publish_activity = None
+        self.live_activity = {}
+
+    def _report(self, task, *, stage=None, confirmed=True):
+        key = (str(task['projectId']), str(task['id']))
+        info = dict(self.live_activity.get(key) or {})
+        if stage in {'queued', 'running'}:
+            info['stage'] = stage
+        if confirmed:
+            info['confirmedAt'] = int(time.time() * 1000)
+        if info:
+            self.live_activity[key] = info
+        else:
+            self.live_activity.pop(key, None)
+        if self.publish_activity:
+            self.publish_activity(*key, dict(info) if info else None)
 
     def _phase(self, task, phase):
         key = (str(task['projectId']), str(task['id']))
         if phase is None:
             self.live_phases.pop(key, None)
+            self.live_activity.pop(key, None)
         else:
             self.live_phases[key] = phase
+            info = dict(self.live_activity.get(key) or {})
+            if phase != 'poll':
+                info.pop('stage', None)
+            info['confirmedAt'] = int(time.time() * 1000)
+            self.live_activity[key] = info
         if self.publish_phase:
             self.publish_phase(*key, phase)
+        if self.publish_activity:
+            self.publish_activity(*key, dict(self.live_activity[key]) if key in self.live_activity else None)
 
     @abstractmethod
     def checkpoint(self, project_id, task, pinned):
@@ -199,6 +224,10 @@ class GenerationRuntime(ABC):
         stage = 'save'
         cache = gateway().results(pinned, task['id'], video_limit_mib=self.settings.generated_video_limit_mib)
         trace_token = MODEL_JOB_CONTEXT.set((str(task['projectId']), str(task['id'])))
+        def report(*, stage=None, confirmed=True):
+            self._report(task, stage=stage if task.get('phase') == 'poll' else None,
+                         confirmed=confirmed)
+        activity_token = GENERATION_ACTIVITY.set(report)
         async def save():
             async def write_checkpoint():
                 try:
@@ -236,6 +265,7 @@ class GenerationRuntime(ABC):
             task['phase'] = 'poll'
             stage = 'save'
             await save()
+            self._report(task)
             stage = 'submit'
             if timer is not None and _remote_video(task):
                 timer.reschedule(None)
@@ -279,6 +309,7 @@ class GenerationRuntime(ABC):
                         task['phase'] = 'poll' if task.get('externalTaskId') else 'submit'
                     task.update(status="running", resumeAllowed=False, error=None, errorDetails=None)
                     await save()
+                    self._report(task)
                     asset = await retry_storage_lock(self._result_asset, task, pinned)
                     cached = await asyncio.to_thread(cache.data, load=task['kind'] != 'video') if asset is None else None
                     extras = ()
@@ -422,6 +453,7 @@ class GenerationRuntime(ABC):
                         await asyncio.to_thread(cache.clear)
                 except (OSError, ProjectError):
                     pass  # Original task receipt remains available for startup reconciliation.
+            GENERATION_ACTIVITY.reset(activity_token)
             MODEL_JOB_CONTEXT.reset(trace_token)
             self.cancelled.discard(task["id"])
             self.committing.discard(task["id"])

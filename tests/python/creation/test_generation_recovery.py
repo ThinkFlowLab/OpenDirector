@@ -657,6 +657,53 @@ def test_video_releases_provider_during_stream_and_never_persists_transient_phas
         assert checked_download == [(0, 'download', 'poll')]
         assert 'save' in phases and phases[-1] is None and not store.execution.phases
 
+def test_generic_video_reports_confirmed_stages_and_liveness(context, video):
+    store, session, project, configs = context
+    config = configs.save('video', 'https://ark.test', 'video', 'private')
+    polls, published, checked = 0, [], []
+
+    def handle(request):
+        nonlocal polls
+        if request.method == 'POST':
+            return httpx.Response(200, json={'id': 'known-task'})
+        if request.url.host == 'cdn.test':
+            snapshot = store.snapshot(project['id'])
+            live = live_snapshot(store, snapshot).jobs[0]
+            checked.append((live.liveStage, live.liveConfirmedAt, snapshot.jobs[0].liveStage, snapshot.jobs[0].liveConfirmedAt))
+            return httpx.Response(200, content=video)
+        polls += 1
+        status = {1: 'queued', 2: 'running'}.get(polls, 'succeeded')
+        return httpx.Response(200, json={'status': status, 'content': {'video_url': 'https://cdn.test/result'}})
+
+    async def run():
+        provider = VolcengineGeneration(store, httpx.MockTransport(handle), poll_interval=0)
+        generation = CreationGeneration(store, configs, provider)
+        generation.publish_activity = lambda pid, jid, activity: published.append(activity)
+        task, pinned, private = prepared(generation, project, session, config, 'video')
+        generation._launch(task, pinned, private)
+        await settled(generation)
+        await generation.close()
+
+    asyncio.run(run())
+    snapshot = store.snapshot(project['id'])
+    job = snapshot.jobs[0]
+    assert job.status == 'succeeded' and polls == 3, (job.status, polls, job.errorDetails)
+    stages = []
+    for activity in published:
+        stage = activity.get('stage') if activity else None
+        if stage and (not stages or stages[-1] != stage):
+            stages.append(stage)
+    assert stages == ['queued', 'running']
+    assert all(isinstance(activity['confirmedAt'], int) for activity in published if activity)
+    assert published[-1] is None
+    assert len(checked) == 1 and checked[0][0] is None and isinstance(checked[0][1], int)
+    assert checked[0][2] is None and checked[0][3] is None
+    persisted = job.model_dump(mode='json')
+    assert job.liveStage is None and job.liveConfirmedAt is None
+    assert 'liveStage' not in persisted and 'liveConfirmedAt' not in persisted
+    assert not store.execution.activity and not store.execution.phases
+
+
 @pytest.mark.parametrize("model,size_mib", [
     ("MiniMaxAI/MiniMax-H3", 1), ("FastH3-Omni", 1),
     pytest.param("MiniMaxAI/MiniMax-H3", 80, marks=pytest.mark.skipif(

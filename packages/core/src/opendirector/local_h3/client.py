@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from opendirector.local_h3.errors import LocalH3Error
+from opendirector.ports.execution import report_generation_activity
 
 VIDEO_SUFFIXES = ('.mp4', '.webm', '.mkv', '.mov')
 
@@ -70,17 +71,46 @@ class ComfyUIClient:
             response.raise_for_status()
             return (response.json() or {}).get(prompt_id)
 
+    async def queue_stage(self, prompt_id: str) -> str | None:
+        try:
+            async with self._session() as client:
+                response = await client.get(f'{self.base_url}/queue', headers=self._headers())
+                response.raise_for_status()
+                value = response.json()
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+            return None
+        if not isinstance(value, dict):
+            return None
+        for key, stage in (('queue_running', 'running'), ('queue_pending', 'queued')):
+            items = value.get(key)
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if isinstance(item, dict):
+                    candidate = item.get('prompt_id')
+                elif isinstance(item, (list, tuple)) and len(item) > 1:
+                    candidate = item[1]
+                else:
+                    candidate = None
+                if candidate == prompt_id:
+                    return stage
+        return None
+
     async def wait(self, prompt_id: str, *, poll: float = 2.0, timeout: float = 3600.0) -> dict:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
         while loop.time() < deadline:
             entry = await self.history(prompt_id)
+            report_generation_activity()
             if entry:
                 status = entry.get('status') or {}
                 if status.get('status_str') == 'error':
                     raise LocalH3Error('local_h3_generation', detail=_error_text(status))
                 if status.get('completed'):
                     return entry
+            stage = await self.queue_stage(prompt_id)
+            if stage:
+                report_generation_activity(stage=stage)
             await asyncio.sleep(poll)
         raise LocalH3Error('local_h3_generation', detail='timeout')
 

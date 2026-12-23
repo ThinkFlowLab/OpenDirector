@@ -147,6 +147,30 @@ import {
       );
       assert.equal(rows.find((j) => j.id === active.id)!.status, "cancelled");
       assert.equal(rows.find((j) => j.id === active.id)!.activityPhase, undefined);
+      const [running] = creationJobs({
+        ...snapshot,
+        jobs: [{
+          ...active,
+          phase: "poll",
+          liveStage: "running",
+          liveConfirmedAt: 1234,
+        }],
+      });
+      assert.equal(running!.activityPhase, "generating");
+      assert.equal(running!.liveStage, "running");
+      assert.equal(running!.liveConfirmedAt, 1234);
+      const [queued] = creationJobs({
+        ...snapshot,
+        jobs: [{
+          ...active,
+          phase: "poll",
+          liveStage: "queued",
+          liveConfirmedAt: 5678,
+        }],
+      });
+      assert.equal(queued!.activityPhase, "queued");
+      assert.equal(queued!.liveStage, "queued");
+      assert.equal(queued!.liveConfirmedAt, 5678);
       release("blob:history");
       const preview = await pending;
       const historical = rows.find((j) => j.id !== active.id)!;

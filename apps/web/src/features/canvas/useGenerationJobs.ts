@@ -128,6 +128,18 @@ export function useGenerationJobs(
       ]);
       setRevision((n) => n + 1);
     });
+    const stopActivities = creationClient(documentId).listenJobActivity(
+      () => {
+        const snapshot = creationClient(documentId).generationSnapshot();
+        if (!active || !connected || !snapshot) return;
+        const current = cache.current.get(documentId) ?? [];
+        cache.current.set(documentId, [
+          ...creationJobs(snapshot, current),
+          ...current.filter((job) => job.tool),
+        ]);
+        setRevision((n) => n + 1);
+      },
+    );
     const poll = async () => {
       try {
         await readJobs(controller.signal);
@@ -143,6 +155,7 @@ export function useGenerationJobs(
       clearTimeout(timer);
       unsubscribe?.();
       stopPhases();
+      stopActivities();
     };
   }, [readJobs, connected]);
   const setJobs = useCallback(

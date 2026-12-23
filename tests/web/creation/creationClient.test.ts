@@ -2382,6 +2382,10 @@ test("subscribe requests protocol=2 and routes bootstrap, live frames, and proje
   const editSessions: { mode: "edit" | "preview" }[] = [];
   const assistantRuns: unknown[] = [];
   const jobPhases: [string, string | null][] = [];
+  const jobActivities: [
+    string,
+    { stage?: "queued" | "running"; confirmedAt?: number } | null,
+  ][] = [];
   let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
   let aborted = false;
   const encoder = new TextEncoder();
@@ -2413,6 +2417,9 @@ test("subscribe requests protocol=2 and routes bootstrap, live frames, and proje
   client.listenEditSession((state) => editSessions.push(state));
   client.listenAssistantRuns((runs) => assistantRuns.push(runs));
   client.listenJobPhase((jobId, phase) => jobPhases.push([jobId, phase]));
+  client.listenJobActivity((jobId, activity) =>
+    jobActivities.push([jobId, activity]),
+  );
 
   try {
     await client.open();
@@ -2431,6 +2438,9 @@ test("subscribe requests protocol=2 and routes bootstrap, live frames, and proje
         editSession: { mode: "edit" },
         assistantRuns: { active: ["conv-1"] },
         jobPhases: { "job-1": "running" },
+        jobActivity: {
+          "job-1": { stage: "queued", confirmedAt: 100 },
+        },
       },
     });
     push({
@@ -2453,11 +2463,22 @@ test("subscribe requests protocol=2 and routes bootstrap, live frames, and proje
       { id: "gap", phase: "poll", status: "running" } as ProjectSnapshot["jobs"][number],
     ] };
     push({ type: "job_phase", projectId: snapshot.project.id, data: { jobId: "gap", phase: "download" } });
+    push({
+      type: "job_activity",
+      projectId: snapshot.project.id,
+      data: {
+        jobId: "gap",
+        activity: { stage: "running", confirmedAt: 200 },
+      },
+    });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(client.generationSnapshot().jobs[0]!.phase, "download");
+    assert.equal(client.generationSnapshot().jobs[0]!.liveStage, "running");
+    assert.equal(client.generationSnapshot().jobs[0]!.liveConfirmedAt, 200);
     assert.equal(client.snapshot.jobs[0]!.phase, "poll");
+    assert.equal(client.snapshot.jobs[0]!.liveStage, undefined);
     client.snapshot = { ...client.snapshot, jobs: originalJobs };
-    push({ type: "bootstrap", projectId: snapshot.project.id, data: { jobPhases: {} } });
+    push({ type: "bootstrap", projectId: snapshot.project.id, data: { jobPhases: {}, jobActivity: {} } });
     push({
       type: "project_event",
       projectId: snapshot.project.id,
@@ -2484,6 +2505,12 @@ test("subscribe requests protocol=2 and routes bootstrap, live frames, and proje
       ["job-1", "running"],
       ["job-1", null],
       ["gap", "download"],
+      ["gap", null],
+    ]);
+    assert.deepEqual(jobActivities, [
+      ["job-1", { stage: "queued", confirmedAt: 100 }],
+      ["gap", { stage: "running", confirmedAt: 200 }],
+      ["job-1", null],
       ["gap", null],
     ]);
     assert.equal(client.snapshot.eventCursor, nextSnapshot.eventCursor);
