@@ -130,8 +130,15 @@ export type WorkspaceState = {
   arrivingNodes: ReadonlySet<string>;
   assistantOpen: boolean;
   assistantSelectionRequest: number;
-  assistantSelectionSuppressed: boolean;
-  composerPromptFocusRequest: number;
+  assistantSelectionSuppressed: {
+    projectId: string;
+    nodeIds: string[];
+  } | null;
+  composerPromptFocusRequest: {
+    projectId: string;
+    nodeId: string;
+    token: string;
+  } | null;
   presentationFocus: number;
   zoom: number;
 };
@@ -263,8 +270,8 @@ export function createWorkspaceState(): WorkspaceState {
     arrivingNodes: new Set(),
     assistantOpen: readAssistantLayoutPreference().open,
     assistantSelectionRequest: 0,
-    assistantSelectionSuppressed: false,
-    composerPromptFocusRequest: 0,
+    assistantSelectionSuppressed: null,
+    composerPromptFocusRequest: null,
     presentationFocus: 0,
     zoom: 1,
   };

@@ -111,6 +111,7 @@ export function useWorkspaceInteraction(
     selectionAtPointerDown,
     setAssistantSelectionRequest,
     setAssistantSelectionSuppressed,
+    setComposerPromptFocusRequest,
     setDismissedComposer,
     setEditing,
     setHand,
@@ -452,7 +453,8 @@ export function useWorkspaceInteraction(
           : [],
       );
       if (selections.length) {
-        setAssistantSelectionSuppressed(false);
+        setAssistantSelectionSuppressed(null);
+        setComposerPromptFocusRequest(null);
         setSelected((ids) => mergeFlowSelection(ids, selections));
       }
       // XYFlow may still deliver a final move/resize after cancellation.
@@ -1134,7 +1136,8 @@ export function useWorkspaceInteraction(
     },
     select: (id: string, event: React.MouseEvent) => {
       if (pointerGesture.current.blocksClick(event.detail)) return;
-      setAssistantSelectionSuppressed(false);
+      setAssistantSelectionSuppressed(null);
+      setComposerPromptFocusRequest(null);
       if (assistantOpen) setAssistantSelectionRequest((n) => n + 1);
       setMenu(null);
       setDismissedComposer(null);

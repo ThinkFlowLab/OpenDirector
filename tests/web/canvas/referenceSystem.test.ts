@@ -41,6 +41,7 @@ import {
   pendingReferenceInsertion,
   samePendingReferences,
   sameStagedPendingReferences,
+  suppressProgrammaticPendingReferences,
   unreferencedPendingItems,
 } from "../../../apps/web/src/features/canvas/pendingCanvasReferences.ts";
 import {
@@ -1377,6 +1378,50 @@ test("Pending Canvas References — createNode / pendingCanvasReferences", () =>
     );
     assert.equal(staged.length, 2);
   }
+});
+
+test("programmatic first-run selection stays suppressed across publication and chat opening until explicitly selected", () => {
+  const node = createNode("image", undefined, { title: "空白图片" });
+  const suppression = { projectId: "project-1", nodeIds: [node.id] };
+  assert.deepEqual(
+    suppressProgrammaticPendingReferences(
+      pendingCanvasReferences([]),
+      "project-1",
+      suppression,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    suppressProgrammaticPendingReferences(
+      pendingCanvasReferences([node]),
+      "project-1",
+      suppression,
+    ),
+    [],
+  );
+  assert.match(
+    suppressProgrammaticPendingReferences(
+      pendingCanvasReferences([node]),
+      "project-2",
+      suppression,
+    )[0]!.error!,
+    /尚无已保存/,
+  );
+  const released = suppressProgrammaticPendingReferences(
+    pendingCanvasReferences([node]),
+    "project-1",
+    null,
+  );
+  assert.match(released[0]!.error!, /尚无已保存/);
+  const mixed = createNode("image", undefined, { title: "已有素材", src: "fixture" });
+  assert.deepEqual(
+    suppressProgrammaticPendingReferences(
+      pendingCanvasReferences([node, mixed]),
+      "project-1",
+      suppression,
+    ).map((item) => item.nodeId),
+    [mixed.id],
+  );
 });
 
 test("a mixed selection stays fresh while its referenced item is already in the draft", () => {

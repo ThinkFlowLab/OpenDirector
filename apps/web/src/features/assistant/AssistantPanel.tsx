@@ -102,7 +102,8 @@ export function AssistantPanel({
   collapsible = true,
   layout,
   selectionRequest,
-  selectionSuppressed = false,
+  selectionSuppressed = null,
+  promptFocusPending = false,
   lockedIds,
   onClose,
   onTurnEnd,
@@ -134,7 +135,11 @@ export function AssistantPanel({
   collapsible?: boolean;
   layout: AssistantLayout;
   selectionRequest: number;
-  selectionSuppressed?: boolean;
+  selectionSuppressed?: {
+    projectId: string;
+    nodeIds: readonly string[];
+  } | null;
+  promptFocusPending?: boolean;
   lockedIds: ReadonlySet<string>;
   onClose: () => void;
   onTurnEnd: () => void;
@@ -310,18 +315,24 @@ export function AssistantPanel({
     }
     if (!chat.loaded) return;
     const active = document.activeElement;
-    const canvasPrompt = document.querySelector(
-      '.cw-composer-dock:not([inert]) [contenteditable="true"]',
-    );
+    if (promptFocusPending && active?.closest(".cw-composer-dock")) {
+      openFocusTarget.current = null;
+      return;
+    }
+    if (active === document.body && promptFocusPending) {
+      const timer = window.setTimeout(() => {
+        if (document.activeElement === document.body) editor.current?.focus();
+      }, 400);
+      return () => window.clearTimeout(timer);
+    }
     // Loading a default-open chat must not dismiss a project menu or rename.
     // An explicit open retains focus intent until the user chooses another control.
     if (!active?.closest('[aria-modal="true"], .cw-assistant-resizer') &&
-        !(active === document.body && canvasPrompt) &&
         (active === document.body || active?.closest("#canvas-assistant") ||
          active === openFocusTarget.current))
       editor.current?.focus();
     openFocusTarget.current = null;
-  }, [open, chat.loaded, value.conversationId]);
+  }, [open, chat.loaded, value.conversationId, promptFocusPending]);
   const displayedAssets = [
     ...new Map(
       [
