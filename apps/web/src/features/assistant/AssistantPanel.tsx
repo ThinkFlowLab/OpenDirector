@@ -102,6 +102,7 @@ export function AssistantPanel({
   collapsible = true,
   layout,
   selectionRequest,
+  selectionSuppressed = false,
   lockedIds,
   onClose,
   onTurnEnd,
@@ -133,6 +134,7 @@ export function AssistantPanel({
   collapsible?: boolean;
   layout: AssistantLayout;
   selectionRequest: number;
+  selectionSuppressed?: boolean;
   lockedIds: ReadonlySet<string>;
   onClose: () => void;
   onTurnEnd: () => void;
@@ -201,6 +203,7 @@ export function AssistantPanel({
     open,
     selectedNodes,
     selectionRequest,
+    selectionSuppressed,
   );
   const pending = pendingReferences.pending;
   const referencedNodeIds = referencedCanvasNodeIds(
@@ -307,9 +310,13 @@ export function AssistantPanel({
     }
     if (!chat.loaded) return;
     const active = document.activeElement;
+    const canvasPrompt = document.querySelector(
+      '.cw-composer-dock:not([inert]) [contenteditable="true"]',
+    );
     // Loading a default-open chat must not dismiss a project menu or rename.
     // An explicit open retains focus intent until the user chooses another control.
     if (!active?.closest('[aria-modal="true"], .cw-assistant-resizer') &&
+        !(active === document.body && canvasPrompt) &&
         (active === document.body || active?.closest("#canvas-assistant") ||
          active === openFocusTarget.current))
       editor.current?.focus();

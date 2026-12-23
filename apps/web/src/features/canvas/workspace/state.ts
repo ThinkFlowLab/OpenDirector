@@ -130,6 +130,8 @@ export type WorkspaceState = {
   arrivingNodes: ReadonlySet<string>;
   assistantOpen: boolean;
   assistantSelectionRequest: number;
+  assistantSelectionSuppressed: boolean;
+  composerPromptFocusRequest: number;
   presentationFocus: number;
   zoom: number;
 };
@@ -199,6 +201,8 @@ const workspaceKeys = [
   "arrivingNodes",
   "assistantOpen",
   "assistantSelectionRequest",
+  "assistantSelectionSuppressed",
+  "composerPromptFocusRequest",
   "presentationFocus",
   "zoom",
 ] as const satisfies readonly (keyof WorkspaceState)[];
@@ -259,6 +263,8 @@ export function createWorkspaceState(): WorkspaceState {
     arrivingNodes: new Set(),
     assistantOpen: readAssistantLayoutPreference().open,
     assistantSelectionRequest: 0,
+    assistantSelectionSuppressed: false,
+    composerPromptFocusRequest: 0,
     presentationFocus: 0,
     zoom: 1,
   };

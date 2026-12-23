@@ -110,6 +110,7 @@ export function useWorkspaceInteraction(
     selectedRef,
     selectionAtPointerDown,
     setAssistantSelectionRequest,
+    setAssistantSelectionSuppressed,
     setDismissedComposer,
     setEditing,
     setHand,
@@ -450,8 +451,10 @@ export function useWorkspaceInteraction(
           ? [{ id: change.id, selected: change.selected }]
           : [],
       );
-      if (selections.length)
+      if (selections.length) {
+        setAssistantSelectionSuppressed(false);
         setSelected((ids) => mergeFlowSelection(ids, selections));
+      }
       // XYFlow may still deliver a final move/resize after cancellation.
       // Capture the grab offset immediately, but do not author a move inside
       // click tolerance (or let that jitter snap a node to a nearby guide).
@@ -1131,6 +1134,7 @@ export function useWorkspaceInteraction(
     },
     select: (id: string, event: React.MouseEvent) => {
       if (pointerGesture.current.blocksClick(event.detail)) return;
+      setAssistantSelectionSuppressed(false);
       if (assistantOpen) setAssistantSelectionRequest((n) => n + 1);
       setMenu(null);
       setDismissedComposer(null);

@@ -17,6 +17,7 @@ export function usePendingCanvasReferences(
   open: boolean,
   selectedNodes: readonly CanvasNode[],
   selectionRequest: number,
+  selectionSuppressed = false,
 ) {
   const [pending, setPending] = useState<PendingSelection | null>(null);
   const latest = useRef(pending);
@@ -27,6 +28,12 @@ export function usePendingCanvasReferences(
     request: 0,
   });
   const suppressed = useRef(false);
+  const programmatic = useRef<{
+    projectId: string;
+    selection: string;
+    request: number;
+  } | null>(null);
+  const wasSuppressed = useRef(false);
   const cancel = useCallback(() => {
     latest.current = null;
     setPending(null);
@@ -49,7 +56,22 @@ export function usePendingCanvasReferences(
     };
     if (before.projectId !== projectId || !open || !before.open || before.request !== selectionRequest)
       suppressed.current = false;
+    if (selectionSuppressed && !wasSuppressed.current && open && selectedNodes.length)
+      programmatic.current = { projectId, selection, request: selectionRequest };
+    if (!selectionSuppressed) programmatic.current = null;
+    wasSuppressed.current = selectionSuppressed;
+    if (
+      programmatic.current &&
+      (programmatic.current.projectId !== projectId ||
+        programmatic.current.selection !== selection ||
+        programmatic.current.request !== selectionRequest)
+    )
+      programmatic.current = null;
     if (!open || !selectedNodes.length) {
+      cancel();
+      return;
+    }
+    if (programmatic.current) {
       cancel();
       return;
     }
@@ -66,7 +88,7 @@ export function usePendingCanvasReferences(
       latest.current = value;
       setPending(value);
     }
-  }, [projectId, open, selection, selectionRequest, selectedNodes, cancel]);
+  }, [projectId, open, selection, selectionRequest, selectedNodes, selectionSuppressed, cancel]);
   useEffect(() => {
     function outside(event: PointerEvent) {
       if (!(event.target instanceof Element)) return;

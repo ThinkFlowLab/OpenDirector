@@ -306,6 +306,12 @@
       "note": "First launch: workspace mode, assistant prerequisite, task-specific model setup and direct access to examples."
     },
     {
+      "file": "canvas/first_run_image_reference.mjs",
+      "previewSafe": true,
+      "lanes": ["gate"],
+      "note": "Desktop 1280x800 first-run image canvas: no automatic pending reference or red no-asset error, node prompt keeps focus after chat loads, explicit empty-node reference explains the missing asset, and the produced node becomes referenceable."
+    },
+    {
       "file": "agent/assistant_harness_selection.mjs",
       "previewSafe": true,
       "lanes": ["gate"],

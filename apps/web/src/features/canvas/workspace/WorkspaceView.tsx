@@ -143,6 +143,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     changeWorkspaceMode,
     assistantOpen,
     assistantSelectionRequest,
+    assistantSelectionSuppressed,
     backendCatalog,
     begin,
     beginDrag,
@@ -253,6 +254,8 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     setAssistantModels,
     setAssistantOpen,
     setAssistantSelectionRequest,
+    setAssistantSelectionSuppressed,
+    setComposerPromptFocusRequest,
     setDismissedComposer,
     setEditProjectNameId,
     setHelp,
@@ -1169,6 +1172,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               setMenu(null);
               setSelectedEdges([]);
               setDismissedComposer(null);
+              setAssistantSelectionSuppressed(false);
               if (assistantOpen) setAssistantSelectionRequest((n) => n + 1);
               // Keep focus on the canvas when selecting a node. Autofocusing
               // the prompt intercepts keyboard shortcuts for selected nodes.
@@ -1220,6 +1224,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             onSelectionDragStop={endDrag}
             onSelectionEnd={() => {
               marqueeClick.current = true;
+              setAssistantSelectionSuppressed(false);
               if (assistantOpen) setAssistantSelectionRequest((n) => n + 1);
             }}
             onPaneClick={(event) => {
@@ -1227,6 +1232,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               root.current?.focus({ preventScroll: true });
               setMenu(null);
               setSelected([]);
+              setAssistantSelectionSuppressed(false);
               setDismissedComposer(null);
               setSelectedEdges([]);
               setZoomMenu(false);
@@ -2175,6 +2181,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           collapsible={workspaceMode === "canvas"}
           layout={assistantLayout}
           selectionRequest={assistantSelectionRequest}
+          selectionSuppressed={assistantSelectionSuppressed}
           lockedIds={lockedIds}
           onCreateProjectTimeline={async () => {
             const node = createNode("timeline", center());
@@ -2384,10 +2391,13 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               commands: missing.map((node) => ({ type: "add-nodes", nodes: [node], titlePrefix: t(nodeKindKeys[node.type]) })),
             }, t("firstRun.createFailed"));
           }
+          setAssistantSelectionSuppressed(true);
           finishFirstRun();
           setSelected(nodes.map((node) => node.id));
-          if (nodes.length === 1) focusSelection(nodes[0].id);
-          else rt.revealCreatedNodes.current(nodes, [...current.nodes, ...missing]);
+          if (nodes.length === 1) {
+            focusSelection(nodes[0].id);
+            setComposerPromptFocusRequest((n) => n + 1);
+          } else rt.revealCreatedNodes.current(nodes, [...current.nodes, ...missing]);
         }}
       />}
       <WorkspaceModalDialogs
