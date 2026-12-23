@@ -29,10 +29,10 @@ def new_project(path, name='Generation test'):
     return projects, pid, session
 
 
-def command(project, config, *, kind=None, parameters=None, prompt='生成测试', references=()):
+def command(project, config, *, kind=None, parameters=None, prompt='生成测试', references=(), purpose='draft'):
     projects, pid, session = project
     kind = kind or ('text' if config['kind'] == 'agent' else config['kind'])
-    item, spec = media(project, kind)
+    item, spec = media(project, kind, purpose=purpose)
     updated = spec.model_copy(update={'modelConfigId': UUID(config['id']), 'prompt': prompt,
         'parameters': type(spec.parameters).model_validate(parameters or {})})
     receipt = send(projects, pid, 'generationSpec.update', session=session,

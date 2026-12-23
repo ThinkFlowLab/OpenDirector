@@ -11,10 +11,12 @@ from opendirector.application.creation.creation_workflow_assembly import Creatio
 from opendirector.domain.creation.commands import parse_command
 from opendirector.application.creation import pipeline_spend
 from pydantic_core import to_jsonable_python
+from opendirector.domain.creation.harness_sources import (
+    HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, HARNESS_PROTOCOL, harness_config_id, pipeline_harness_source_changed,
+)
 from opendirector.domain.creation.pipeline import (
     ACTIVE_EXECUTION_STATUSES,
     TERMINAL_EXECUTION_STATUSES,
-    CompiledPipelineGraph,
     assembly_input_fingerprint,
     can_transition_execution,
     compile_pipeline,
@@ -28,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 def _version(kind: str, obj) -> dict:
     return {'objectType': kind, 'id': str(obj.id), 'revision': obj.revision}
+
+
+def _harness_step(step: dict) -> bool:
+    return step.get('source', {}).get('modelConfigId') in HARNESS_CONFIG_KINDS
 
 
 def _step_record(step) -> dict:
@@ -178,22 +184,28 @@ class PipelineExecutor:
             'updatedAt': record.get('updatedAt'),
         }
 
-    def _compile(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None) -> CompiledPipelineGraph:
+    def _compile(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None,
+                 active_harness=None, harness_model_id=None):
         snapshot = self.projects.snapshot(project_id)
-        return compile_pipeline(
+        harness_models = {UUID(harness_config_id(active_harness, kind)): harness_model_id or 'default'
+                          for kind in HARNESS_CAPABILITIES.get(active_harness, ())}
+        return snapshot, compile_pipeline(
             snapshot,
             scope,
             cache_policy=cache_policy,
             force_from_item_id=force_from_item_id,
+            harness_models=harness_models,
         )
 
-    async def plan(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None) -> dict:
-        graph = await asyncio.to_thread(
+    async def plan(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None,
+                   active_harness=None, harness_model_id=None) -> dict:
+        snapshot, graph = await asyncio.to_thread(
             self._compile,
             UUID(str(project_id)),
             scope,
             cache_policy=cache_policy,
             force_from_item_id=force_from_item_id,
+            active_harness=active_harness, harness_model_id=harness_model_id,
         )
         result = graph.model_dump(mode='json')
         if not graph.issues:
@@ -201,12 +213,39 @@ class PipelineExecutor:
             cached = {step['itemId'] for step in steps if step['status'] == 'cached'}
             ready = [step for step in steps if step['kind'] != 'assembly' and step['status'] == 'pending' and set(step['upstreamItemIds']) <= cached]
             if ready:
-                snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
                 command = pipeline_spend.command_for(snapshot, graph.projectId, steps, ready)
-                result['spend'] = to_jsonable_python(await asyncio.to_thread(pipeline_spend.quote, self.generation, snapshot, command))
+                result['spend'] = to_jsonable_python(await asyncio.to_thread(pipeline_spend.quote, self.generation, snapshot,
+                    command, active_harness=active_harness, harness_model_id=harness_model_id))
         return result
 
-    def _accept_start(self, project_id: UUID, payload, operation_id: UUID, session, input_fingerprint, agent_origin=None):
+    def _bind_sources(self, steps, snapshot, active_harness, harness_model_id):
+        items = {str(item.id): item for item in snapshot.canvasItems}
+        specs = {spec.id: spec for spec in snapshot.generationSpecs}
+        proofs = self.generation.pipeline_harness_proofs(active_harness, specs.values())
+        for step in steps:
+            if step['kind'] != 'generation':
+                continue
+            item = items.get(step['itemId'])
+            spec = specs.get(item.binding.objectRef.id) if item and item.binding.role == 'generation' else None
+            if active_harness == 'pending' and spec is not None and str(spec.modelConfigId) in HARNESS_CONFIG_KINDS:
+                raise ProjectError('正在读取助手所选模型，请加载完成后重试。', 409, code='harness_selection_pending')
+            if step.get('jobId'):
+                continue
+            if spec is None:
+                raise ProjectError('找不到节点的生成配置。', 409, code='pipeline_step_invalid')
+            model_id = str(spec.modelConfigId)
+            if pipeline_harness_source_changed(step.get('source'), spec.id, model_id):
+                raise ProjectError('节点的生成来源已变更。请恢复原来源后重试，或使用新来源启动新的流水线。',
+                                   409, code='pipeline_source_changed')
+            step['source'] = {'specId': str(spec.id), 'modelConfigId': model_id,
+                              'harnessVerificationFingerprint': proofs.get(model_id)}
+            if model_id in HARNESS_CONFIG_KINDS:
+                step['source']['activeHarness'] = active_harness or 'default'
+            if model_id in proofs and harness_model_id:
+                step['source']['harnessModelId'] = harness_model_id
+
+    def _accept_start(self, project_id: UUID, payload, operation_id: UUID, session, input_fingerprint,
+                      active_harness=None, agent_origin=None):
         self._check_lease(project_id, session)
         execution_id = str(operation_id)
         try:
@@ -221,23 +260,26 @@ class PipelineExecutor:
                     if execution_id in existing.get('controlOperations', {}):
                         raise ProjectError('此操作 ID 已用于不同的流水线请求。', 409, code='command_conflict')
 
-                graph = self._compile(
+                snapshot, graph = self._compile(
                     project_id,
                     payload.scope,
                     cache_policy=payload.cachePolicy,
                     force_from_item_id=payload.forceFromItemId,
+                    active_harness=active_harness, harness_model_id=payload.harnessModelId,
                 )
                 if graph.issues:
                     first = graph.issues[0]
                     raise ProjectError(first.message, 409, code=first.code)
 
                 steps = [_step_record(step) for step in graph.steps]
+                self._bind_sources(steps, snapshot, active_harness, payload.harnessModelId)
                 all_cached = all(step['status'] == 'cached' for step in steps)
                 now = time_ns()
                 record = {
                     'projectId': str(project_id),
                     'executionId': execution_id,
                     'scope': payload.scope.model_dump(mode='json'),
+                    'activeHarness': 'default' if active_harness in (None, 'pending') else active_harness,
                     'cachePolicy': payload.cachePolicy,
                     'stopOnFailure': bool(payload.stopOnFailure),
                     'maxConcurrency': int(payload.maxConcurrency),
@@ -276,12 +318,15 @@ class PipelineExecutor:
         continuation.add_done_callback(finished)
         return await asyncio.shield(continuation)
 
-    async def submit(self, project_id, payload, operation_id, session, *, input_fingerprint=None, agent_origin=None):
+    async def submit(self, project_id, payload, operation_id, session, *, input_fingerprint=None,
+                     active_harness=None, agent_origin=None):
         return await self._accept_and_launch(
-            self._accept_start, UUID(str(project_id)), payload, UUID(str(operation_id)), session, input_fingerprint, agent_origin,
+            self._accept_start, UUID(str(project_id)), payload, UUID(str(operation_id)), session, input_fingerprint,
+            active_harness, agent_origin,
         )
 
-    def _mutate_control(self, project_id: UUID, execution_id: UUID, session, operation_id: UUID, input_fingerprint, action: str, payload=None):
+    def _mutate_control(self, project_id: UUID, execution_id: UUID, session, operation_id: UUID, input_fingerprint,
+                        action: str, payload=None, active_harness=None):
         self._check_lease(project_id, session)
         op_id = str(operation_id)
         op_entry = {'action': action, 'inputFingerprint': input_fingerprint}
@@ -334,13 +379,32 @@ class PipelineExecutor:
                         if payload is not None:
                             record['stopOnFailure'] = bool(payload.stopOnFailure)
                             record['maxConcurrency'] = int(payload.maxConcurrency)
+                        retry_steps = []
                         for step in record['steps']:
-                            if step['status'] in {'failed', 'skipped', 'cancelled'}:
-                                step['status'] = 'pending'
-                                step['attempt'] = int(step.get('attempt', 0)) + 1
-                                step['command'] = None
-                                step['jobId'] = None
-                                step['issue'] = None
+                            if step['status'] not in {'failed', 'skipped', 'cancelled'}:
+                                continue
+                            step['status'] = 'pending'
+                            step['issue'] = None
+                            job_id = step.get('jobId')
+                            harness = _harness_step(step)
+                            job = self.generation.get_job(project_id, job_id) if job_id and harness else None
+                            if job_id and harness and job is None:
+                                raise ProjectError('找不到流水线步骤对应的生成任务。', 409, code='pipeline_job_missing')
+                            if job and (job.status in {'queued', 'running', 'succeeded'} or
+                                        (job.resumeAllowed and not job.cancelRequested
+                                         and job.recovery in {'local', 'download', 'remote'})):
+                                step['recoverOnly'] = True
+                                continue
+                            if job and job.harness_submission_unconfirmed:
+                                raise ProjectError('原任务是否已提交尚不明确。请先核对原任务，再决定是否重新生成。',
+                                                   409, code='pipeline_submission_unknown')
+                            step.pop('recoverOnly', None)
+                            step['attempt'] = int(step.get('attempt', 0)) + 1
+                            step['command'] = None
+                            step['jobId'] = None
+                            retry_steps.append(step)
+                        self._bind_sources(retry_steps, self.projects.snapshot(project_id), active_harness,
+                                           payload.harnessModelId if payload else None)
                         record['status'] = 'queued'
                     elif action == 'adopt':
                         if status != 'awaiting_input':
@@ -393,25 +457,33 @@ class PipelineExecutor:
                    if job.batchId == UUID(record['executionId']) and job.status == 'queued'}
         job_ids.update(step['jobId'] for step in record['steps'] if step['status'] == 'running' and step.get('jobId'))
         for job_id in job_ids:
-            for attempt in range(16):
-                job = await asyncio.to_thread(self.generation.get_job, record['projectId'], job_id)
-                if job is None or job.cancelRequested or job.status in {'succeeded', 'cancelled'}:
-                    break
-                command = parse_command(dict(type='job.cancel', projectId=record['projectId'],
-                    commandId=uuid5(UUID(record['executionId']), f'cancel:{job.id}:{job.revision}'),
-                    expectedVersions=[_version('job', job)], payload=dict(jobId=job.id)))
-                receipt = await self.generation.execute(command, source='background')
-                if receipt.status != 'rejected':
-                    break
-                issue = receipt.issues[0]
-                if issue.code == 'revision_conflict' and attempt < 15:
-                    continue
-                raise ProjectError(issue.message, 409, code=issue.code)
+            await self._cancel_step_job(UUID(record['projectId']), UUID(record['executionId']), job_id)
 
-    async def retry(self, project_id, payload, session, *, operation_id, input_fingerprint):
+    async def _cancel_step_job(self, project_id, execution_id, job_id):
+        for _ in range(16):
+            job = await asyncio.to_thread(self.generation.get_job, project_id, job_id)
+            if job is None or job.cancelRequested or job.status not in {'queued', 'running', 'interrupted'}:
+                return
+            command = parse_command({
+                'type': 'job.cancel',
+                'projectId': str(project_id),
+                'commandId': str(uuid5(execution_id, f'cancel:{job_id}:{job.revision}')),
+                'expectedVersions': [_version('job', job)],
+                'payload': {'jobId': str(job_id)},
+            })
+            receipt = await self.generation.execute(command, source='background')
+            if receipt.status != 'rejected':
+                return
+            issue = receipt.issues[0]
+            if issue.code != 'revision_conflict':
+                raise ProjectError(issue.message, 409, code=issue.code)
+        raise ProjectError(issue.message, 409, code=issue.code)
+
+    async def retry(self, project_id, payload, session, *, operation_id, input_fingerprint,
+                    active_harness=None):
         return await self._accept_and_launch(
             self._mutate_control, UUID(str(project_id)), payload.executionId, session,
-            UUID(str(operation_id)), input_fingerprint, 'retry', payload,
+            UUID(str(operation_id)), input_fingerprint, 'retry', payload, active_harness,
         )
 
     async def adopt(self, project_id, payload, session, *, operation_id, input_fingerprint):
@@ -489,10 +561,10 @@ class PipelineExecutor:
             worker.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
 
-    async def _wait_job(self, project_id: UUID, job_id: str):
+    async def _wait_job(self, project_id: UUID, job_id: str, *, recover_only=False):
         job = await asyncio.to_thread(self.generation.get_job, project_id, job_id)
         if job and (job.status in {'queued', 'running'} or job.status in {'interrupted', 'failed'} and job.resumeAllowed):
-            await self.generation.recover(str(project_id), str(job_id))
+            await self.generation.recover(str(project_id), str(job_id), explicit=recover_only, allow_submit=not recover_only)
         while True:
             job = await asyncio.to_thread(self.generation.get_job, project_id, job_id)
             if job is None:
@@ -510,7 +582,12 @@ class PipelineExecutor:
                     if latest.status == 'cancelled':
                         raise ProjectError('任务已取消。', 409, code='pipeline_job_cancelled')
                     if latest.errorDetails is not None:
-                        raise ProjectError(latest.errorDetails.message, 409, code=latest.errorDetails.category)
+                        details = latest.errorDetails
+                        code = details.providerCode if (details.providerCode or '').startswith('harness_') else details.category
+                        raise ProjectError(details.message, 409, code=code)
+                    if latest.harness_submission_unconfirmed:
+                        raise ProjectError('原任务是否已提交尚不明确。请先核对原任务，再决定是否重新生成。',
+                                           409, code='pipeline_submission_unknown')
                 raise ProjectError('生成任务异常中止。', 409, code='pipeline_job_failed')
             await worker.finished.wait()
 
@@ -597,6 +674,7 @@ class PipelineExecutor:
                             'expectedSpecRevision': spec.revision,
                             'originItemId': str(item.id),
                             'batchId': str(execution_id),
+                            'harnessModelId': step.get('source', {}).get('harnessModelId'),
                         },
                     })
                     step['command'] = command.model_dump(mode='json')
@@ -607,7 +685,11 @@ class PipelineExecutor:
                 command = parse_command(step['command'])
                 receipt = await self._replay_or_check_cancelled(record, command)
                 if receipt is None:
-                    receipt = await self.generation.execute(command, source='background')
+                    source = step.get('source', {})
+                    receipt = await self.generation.execute(
+                        command, source='background', active_harness=source.get('activeHarness', record.get('activeHarness')),
+                        pipeline_source=source,
+                    )
                 if receipt.status == 'rejected':
                     issue = receipt.issues[0]
                     raise ProjectError(issue.message, 409, code=issue.code)
@@ -618,9 +700,22 @@ class PipelineExecutor:
                 record['updatedAt'] = time_ns()
                 await self._persist(record)
 
-            job = await self._wait_job(project_id, step['jobId'])
-            step['status'] = 'succeeded'
+            if _harness_step(step):
+                await asyncio.to_thread(self._reload_flags, record)
+                if record.get('cancelRequested'):
+                    await self._cancel_step_job(project_id, execution_id, step['jobId'])
+                    raise ProjectError('任务已取消。', 409, code='pipeline_job_cancelled')
+            job = await self._wait_job(project_id, step['jobId'], recover_only=step.get('recoverOnly', False))
             step['assetId'] = str(job.asset.assetId) if job.asset else None
+            if (job.inputSnapshot.model.protocol == HARNESS_PROTOCOL and not job.adopted
+                    and any(step['itemId'] in follower['upstreamItemIds'] for follower in record['steps'])):
+                snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
+                spec = next((value for value in snapshot.generationSpecs if value.id == job.inputSnapshot.spec.id), None)
+                if spec is None or not any(result.id == spec.currentResultId and result.jobId == job.id
+                                           for result in snapshot.results):
+                    raise ProjectError('请先采用已保存的 Harness 结果，再重试流水线。', 409,
+                                       code='harness_pipeline_result_unadopted')
+            step['status'] = 'succeeded'
             step['issue'] = None
             record['updatedAt'] = time_ns()
             await self._persist(record)
@@ -633,12 +728,18 @@ class PipelineExecutor:
             record['cancelRequested'] = bool(disk.get('cancelRequested'))
 
     def _prepare_spend(self, command, *, review=None, session=None):
+        replay = self.projects.replay(review or command)
+        if replay is not None:
+            return replay
+        path = self._path(command.projectId, command.payload.executionId)
+        checks = pipeline_spend.check_members(self.generation, command, self._read(path))
         with self._project_lock(command.projectId):
-            record = self._read(self._path(command.projectId, command.payload.executionId))
-            if record.get('cancelRequested') or record['status'] in TERMINAL_EXECUTION_STATUSES:
+            record = self._read(path)
+            if (record.get('cancelRequested') or record['status'] in TERMINAL_EXECUTION_STATUSES
+                    or record.get('spendCommand', {}).get('commandId') != str(command.commandId)):
                 raise ProjectError('流水线已结束。', 409, code='pipeline_invalid_state')
             origin = record.get('agentOrigin')
-            return pipeline_spend.prepare(self.generation, command, review=review, session=session,
+            return pipeline_spend.prepare(self.generation, command, checks, review=review, session=session,
                 agent_origin=(UUID(origin[0]), origin[1]) if origin else None)
 
     async def review_spend(self, command, review, session):
@@ -681,12 +782,17 @@ class PipelineExecutor:
         record['status'] = 'running'
         await self._persist(record)
 
+    def cancellation_requested(self, project_id: UUID, execution_id: UUID) -> bool:
+        path = self._path(project_id, execution_id)
+        return path.is_file() and bool(self._read(path).get('cancelRequested'))
+
     async def _run(self, project_id_str: str, execution_id_str: str):
         lock = FileLock(self._path(project_id_str, execution_id_str, 'lock'), timeout=0)
         try:
             lock.acquire()
         except Timeout:
             return
+        in_flight: dict[str, asyncio.Task] = {}
         try:
             record = await asyncio.to_thread(self._read, self._path(project_id_str, execution_id_str))
             if record['status'] not in ACTIVE_EXECUTION_STATUSES:
@@ -704,7 +810,6 @@ class PipelineExecutor:
 
             steps_by_id = {step['itemId']: step for step in record['steps']}
             semaphore = asyncio.Semaphore(max(1, int(record.get('maxConcurrency', 4))))
-            in_flight: dict[str, asyncio.Task] = {}
             failed_any = False
 
             while True:
@@ -718,11 +823,17 @@ class PipelineExecutor:
                 elif not record.get('pauseRequested') and not (record.get('stopOnFailure') and failed_any):
                     eligible = [step for step in record['steps'] if step['status'] in {'pending', 'ready'} and
                              all(steps_by_id[up]['status'] in {'succeeded', 'cached'} for up in step['upstreamItemIds'])]
-                    ready = [step for step in eligible if step['kind'] != 'assembly']
+                    ready = []
                     for step in eligible:
-                        if step['kind'] == 'assembly' and step['itemId'] not in in_flight:
+                        if step['itemId'] in in_flight:
+                            continue
+                        if step.get('recoverOnly'):
+                            step['status'] = 'running'
+                        elif step['kind'] == 'assembly':
                             step['status'] = 'ready'
                             in_flight[step['itemId']] = asyncio.create_task(self._execute_step(record, step, semaphore))
+                        else:
+                            ready.append(step)
                     if ready or record.get('spendCommand'):
                         try:
                             admitted = await self._admit_ready(record, ready)
@@ -804,4 +915,10 @@ class PipelineExecutor:
                         record['updatedAt'] = time_ns()
                         await self._persist(record)
         finally:
-            lock.release()
+            try:
+                harness_tasks = [task for item_id, task in in_flight.items() if _harness_step(steps_by_id[item_id])]
+                for task in harness_tasks:
+                    task.cancel()
+                await asyncio.gather(*harness_tasks, return_exceptions=True)
+            finally:
+                lock.release()

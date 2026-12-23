@@ -16,10 +16,11 @@ from opendirector.application.creation.creation_spend import review_status
 from opendirector.agent.tools import AgentTools
 from opendirector.domain.creation.commands import parse_command
 from opendirector.infrastructure.model_configs import ModelConfigs
-from opendirector.integrations.providers import GenerationProviders
+from opendirector.integrations.providers import GeneratedArtifact, GenerationProviders
 from opendirector.integrations.volcengine import VolcengineGeneration
 from opendirector_api.main import create_app
 from test_creation_canvas_service import media, project, send, ver
+from test_creation_generation_service import HARNESS_PROOF
 from test_creation_parameters import png
 from test_generation_recovery import video
 from test_pipeline import anyio_backend, _wait_pipeline, _link
@@ -657,6 +658,71 @@ async def test_pipeline_unknown_and_explicit_free_follow_the_same_budget_rules(p
             await runner.execute(control, session=session)
             assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'cancelled'
             assert store.snapshot(pid).spendRequests[-1].status == 'cancelled'
+    finally:
+        await pipelines.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('pipeline', [False, True])
+async def test_unknown_harness_image_spend_keeps_selected_model_through_approval(project, monkeypatch, pipeline):
+    from opendirector.agent import harness_generation
+
+    store, pid, session = project
+    configs = ModelConfigs(store.local.repository)
+    configs.save_harness_capabilities('codex', ['image'])
+    _, revision = configs.harness_for_verification('codex', 'image')
+    configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF)
+    submit = command(project, configs.harness_sources()[0], purpose='generation')
+    runner = CreationGeneration(store, configs)
+    runner.pipelines = pipelines = PipelineExecutor(store, runner, configs)
+    submitted = []
+    probes = []
+
+    async def environment(runtime, *, model_id=None):
+        probes.append((runtime, model_id))
+        return dict(harnessModelId=model_id or 'default-model', verificationFingerprint=HARNESS_PROOF,
+                    inputModalities=['text'])
+
+    async def generate(config, prompt, *, before_dispatch, **kwargs):
+        await before_dispatch(reported_model='image-backend')
+        submitted.append(config['harnessModelId'])
+        return GeneratedArtifact('png', png((1024, 1024)))
+
+    monkeypatch.setattr(harness_generation, 'generation_environment', environment)
+    monkeypatch.setattr(harness_generation, 'generate', generate)
+    try:
+        await runner.execute(policy(store, pid, threshold='1'), session=session)
+        item = submit.payload.originItemId
+        selection = dict(active_harness='codex', harness_model_id='selected-model')
+        if pipeline:
+            start = parse_command(dict(type='pipeline.start', commandId=uuid4(), projectId=pid,
+                payload=dict(scope=dict(kind='selection', itemIds=[item]), harnessModelId='selected-model')))
+            plan = await pipelines.plan(pid, start.payload.scope, **selection)
+            assert plan['spend']['amount'] is None and not probes
+            await runner.execute(start, session=session, active_harness='codex')
+            state = await _wait_pipeline(pipelines, pid, start.commandId, targets=('awaiting_confirmation', 'failed'))
+            assert state['status'] == 'awaiting_confirmation'
+        else:
+            quote = runner.quote(pid, submit.payload.specId, origin=item, **selection)
+            assert quote.total('USD') is None and not probes
+            submit = submit.model_copy(update={'payload': submit.payload.model_copy(update={'harnessModelId': 'selected-model'})})
+            receipt = await runner.execute(submit, session=session, active_harness='codex')
+            assert receipt.status == 'awaiting_confirmation'
+        before = store.snapshot(pid)
+        assert not before.jobs and not before.spendCalls and not submitted
+        pending, = before.spendRequests
+        approval = review(pid, pending, acceptUnknown=True)
+        accepted = await runner.execute(approval, session=session, active_harness='codex')
+        assert accepted.status == 'accepted'
+        assert await runner.execute(approval, session=session, active_harness='codex') == accepted
+        if pipeline:
+            assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'succeeded'
+        job = await runner.wait_for_job(pid, accepted.jobIds[0])
+        assert job.adopted and job.asset and job.inputSnapshot.model.harnessModelId == 'selected-model'
+        assert submitted == ['selected-model'] and set(probes) == {('codex', 'selected-model')}
+        call, = store.snapshot(pid).spendCalls
+        assert call.ownerId == job.id and call.state == 'completed' and call.calculated is None
     finally:
         await pipelines.close()
         await runner.close()

@@ -27,22 +27,28 @@ def command_for(snapshot, execution_id, steps, ready):
             fromUpstream=any(step['status'] == 'succeeded' for step in steps))))
 
 
-def quote(runtime, snapshot, command):
+def quote(runtime, snapshot, command, *, active_harness=None, harness_model_id=None):
     _, estimate = creation_groups._price_members(runtime, snapshot, command.commandId,
         command.payload.members, command.payload.deferred, (), from_upstream=command.payload.fromUpstream,
-        batch_id=command.payload.executionId)
+        batch_id=command.payload.executionId, active_harness=active_harness, harness_model_id=harness_model_id)
     return creation_spend.quote_view(snapshot, estimate)
 
 
-def prepare(runtime, command, *, review=None, session=None, agent_origin=None):
-    replay = runtime.projects.replay(review or command)
-    if replay is not None:
-        return replay
+def check_members(runtime, command, record):
     initial = runtime.projects.snapshot(command.projectId)
+    sources = {step['itemId']: step.get('source', {}) for step in record['steps']}
+    checks = {}
+    for member in command.payload.members:
+        source = sources[str(member.itemId)]
+        submit = creation_groups._member(initial, member, command.commandId, batch_id=command.payload.executionId)
+        checks[member.itemId] = runtime._submission_checks(submit, initial, pipeline_source=source,
+            active_harness=source.get('activeHarness', record.get('activeHarness', 'default')))
+    return checks
+
+
+def prepare(runtime, command, checks, *, review=None, session=None, agent_origin=None):
     members = command.payload.members
-    checks = {member.itemId: runtime._submission_checks(
-        creation_groups._member(initial, member, command.commandId, batch_id=command.payload.executionId), initial)
-        for member in members}
+
     def accept(before):
         validate_command(command, before)
         if review is None and not creation_spend.pending_specs(before).isdisjoint(m.specId for m in members):

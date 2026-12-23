@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { errorMessage, json, request } from "../../backend/api.ts";
 import { creationClient, currentAsset, objectVersion } from "../../backend/creationClient.ts";
 import type { ModelConfig } from "../../backend/rules.ts";
-import { spendQuery, type PendingSpend, type QuoteView, type SpendStatus } from "../../backend/spend.ts";
+import { quoteHeaders, spendQuery, type PendingSpend, type QuoteView, type SpendStatus } from "../../backend/spend.ts";
 import type { ConnectionPrice, ProjectSnapshot, SpendPolicy, SpendQuote } from "../../contracts/generated.ts";
 import { useI18n, useT } from "../../i18n/I18nProvider";
 import { CanvasIcon } from "./CanvasIcon";
@@ -80,7 +80,7 @@ export function GenerationEstimate({ projectId, itemId, count, modelId, prompt, 
   const specId = item?.binding.role === "generation" ? item.binding.objectRef.id :
     item && "draftSpec" in item.binding ? item.binding.draftSpec?.id : undefined;
   const spec = snapshot?.generationSpecs.find(s => s.id === specId);
-  const key = JSON.stringify([projectId, itemId, specId, snapshot?.eventCursor, count, modelId, prompt, priceRevision]);
+  const key = JSON.stringify([projectId, itemId, specId, snapshot?.eventCursor, count, modelId, prompt, priceRevision, quoteHeaders(projectId)]);
   const matches = spec?.modelConfigId === modelId && spec.prompt === prompt &&
     (spec.kind !== "audio" || (spec.parameters.creationType ?? "audio") === (draft.audioCreationType ?? "audio")) &&
     (spec.kind !== "audio" || spec.parameters.creationType !== "music" ||
@@ -113,7 +113,7 @@ export function GroupEstimate({ document, groupId, models }: {
 }) {
   const { t, locale } = useI18n();
   const snapshot = useSnapshot(document.id);
-  const key = JSON.stringify([document.id, groupId, snapshot?.eventCursor, models.map(model => model.price)]);
+  const key = JSON.stringify([document.id, groupId, snapshot?.eventCursor, models.map(model => model.price), quoteHeaders(document.id)]);
   const [result, setResult] = useState<{ key: string; value: QuoteView }>();
   useEffect(() => {
     if (!snapshot) return;

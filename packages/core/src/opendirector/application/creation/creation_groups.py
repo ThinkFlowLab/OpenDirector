@@ -57,16 +57,18 @@ def _wave(snapshot, plan):
     return _next_members(plan.payload.members, admitted, finished)
 
 
-def _price_members(runtime, before, workflow, members, deferred, skipped, *, checks=None, origin=None, from_upstream=False, batch_id=None):
+def _price_members(runtime, before, workflow, members, deferred, skipped, *, checks=None, origin=None,
+                   from_upstream=False, batch_id=None, active_harness=None, harness_model_id=None):
     draft = before
     lines, prints = [], []
     candidates = 0
     for m in members:
         member = _member(before, m, workflow, batch_id=batch_id)
         validate_command(member, before)
-        data, jobs, quote = runtime._propose_jobs(draft, member, agent_origin=origin,
-                                                   checks=checks.get(m.itemId) if checks is not None else None)
-        if checks is not None:
+        if checks is None:
+            quote = runtime._preview_quote(before, member, active_harness, harness_model_id)
+        else:
+            data, jobs, quote = runtime._propose_jobs(draft, member, agent_origin=origin, checks=checks[m.itemId])
             draft = runtime._append_candidates(draft, data, jobs, quote)
         lines.extend(quote.lines * m.count)
         prints.append(str(m.itemId) + ':' + quote.fingerprint())
@@ -76,14 +78,15 @@ def _price_members(runtime, before, workflow, members, deferred, skipped, *, che
     return draft, quote
 
 
-def preview(runtime, query):
+def preview(runtime, query, *, active_harness=None, harness_model_id=None):
     before = runtime.projects.snapshot(query.projectId)
     ready, deferred, skipped = _next_members(query.workflow.members)
-    _, quote = _price_members(runtime, before, query.queryId, ready, deferred, skipped)
+    _, quote = _price_members(runtime, before, query.queryId, ready, deferred, skipped,
+                              active_harness=active_harness, harness_model_id=harness_model_id)
     return creation_spend.quote_view(before, quote)
 
 
-def _prepare(runtime, command, plan, session, source, origin, review):
+def _prepare(runtime, command, plan, session, source, origin, review, *, active_harness='default'):
     projects = runtime.projects
     replay = projects.replay(review or command)
     if replay is not None:
@@ -95,7 +98,8 @@ def _prepare(runtime, command, plan, session, source, origin, review):
         deferred, skipped = request.quote.deferred, request.quote.skipped
     else:
         members, deferred, skipped = _wave(initial, plan)
-    checks = {m.itemId: runtime._submission_checks(_member(initial, m, plan.commandId), initial) for m in members}
+    checks = {m.itemId: runtime._submission_checks(_member(initial, m, plan.commandId), initial,
+                                                   active_harness=active_harness) for m in members}
     def apply(before):
         if review:
             validate_command(command, before)
@@ -130,14 +134,15 @@ def _plan(projects, project_id, workflow):
     return next(r.command for r in projects.records(project_id) if r.command.commandId == workflow)
 
 
-async def execute(runtime, command, *, session, source, agent_origin=None, review=None):
+async def execute(runtime, command, *, session, source, agent_origin=None, review=None, active_harness='default'):
     plan = command if command.type == 'generation.group' else await asyncio.to_thread(
         _plan, runtime.projects, command.projectId, command.payload.workflowId)
     async def accept():
-        receipt = await asyncio.to_thread(_prepare, runtime, command, plan, session, source, agent_origin, review)
+        receipt = await asyncio.to_thread(_prepare, runtime, command, plan, session, source, agent_origin, review,
+                                          active_harness=active_harness)
         await runtime._dispatch_receipt(command.projectId, receipt)
         if receipt.jobIds:
-            watch(runtime, command.projectId, plan.commandId)
+            watch(runtime, command.projectId, plan.commandId, active_harness=active_harness)
         return receipt
     key = (str(command.projectId), str((review or command).commandId))
     work = asyncio.create_task(accept())
@@ -151,7 +156,7 @@ async def execute(runtime, command, *, session, source, agent_origin=None, revie
     return await asyncio.shield(work)
 
 
-def watch(runtime, project_id, workflow):
+def watch(runtime, project_id, workflow, *, active_harness='default'):
     if workflow in runtime.group_workers:
         return
     async def advance():
@@ -176,7 +181,8 @@ def watch(runtime, project_id, workflow):
                 payload=dict(workflowId=workflow, items=ids)))
             initial = creation_spend.get_request(snapshot, workflow)
             origin = (initial.agentRunId, initial.agentCallId) if initial.agentRunId else None
-            receipt = await execute(runtime, command, session=None, source='background', agent_origin=origin)
+            receipt = await execute(runtime, command, session=None, source='background', agent_origin=origin,
+                                    active_harness=active_harness)
             if not receipt.jobIds:
                 return
     worker = asyncio.create_task(advance())

@@ -10,10 +10,12 @@ from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector_api.main import create_app
 
 from opendirector.agent.decision_models import AnswerItemInput, QuestionItemModel, normalize_answers
+from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.projects import ProjectError
 from opendirector_api.localization import (
     localized_error,
     localized_error_for_language,
+    localized_pipeline_issue,
     wants_english,
 )
 
@@ -58,6 +60,27 @@ def test_spend_http_errors_keep_their_reason_in_the_interface_language(tmp_path,
 def test_spend_errors_preserve_specific_recovery_guidance(code, chinese, english, status):
     assert localized_error(request('zh-CN'), chinese=chinese, status=status, code=code) == chinese
     assert localized_error(request('en-US'), chinese=chinese, status=status, code=code) == english
+
+
+def test_harness_admission_error_keeps_reverification_in_both_languages():
+    original = 'Harness 环境已变化，请在设置中重新验证。'
+    issue = ContractError.from_error(ProjectError(original, 409, code='harness_settings_changed')).issue
+    assert issue.code == 'harness_settings_changed'
+    assert localized_error(request('zh-CN'), chinese=issue.message, status=422, code=issue.code) == original
+    english = localized_error(request('en-US'), chinese=issue.message, status=422, code=issue.code)
+    assert 'Verify' in english and 'Settings' in english
+
+
+@pytest.mark.parametrize('code', ['generation_submission_unknown', 'pipeline_submission_unknown'])
+def test_pipeline_unknown_submission_can_switch_languages(code):
+    chinese = '原任务是否已提交尚不明确，请先核对该任务。'
+    english = 'The previous submission may still have completed. Check the original job before generating again.'
+    issue = {'code': code, 'message': chinese}
+    messages = {'zh-CN': chinese, 'en-US': english}
+    for language in ('en-US', 'zh-CN', 'en-US'):
+        assert localized_pipeline_issue(language, issue) == {
+            'code': code, 'message': messages[language], 'localizedMessages': messages,
+        }
 
 
 def test_observation_errors_are_localized_by_code():

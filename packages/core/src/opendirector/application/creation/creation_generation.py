@@ -5,8 +5,11 @@ GenerationRuntime; every business write publishes a creation commit.
 """
 import asyncio
 from contextvars import ContextVar
+from dataclasses import dataclass
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone
+from functools import cache, partial
+from hashlib import sha256
 import hmac
 import logging
 import re
@@ -23,6 +26,7 @@ from opendirector.application.providers.model_availability import ModelAvailabil
 from opendirector.application.creation.generation_runtime import GenerationRuntime, SubmissionCancelled, retry_storage_lock
 from opendirector.domain.creation.spend import SpendQuote, price_line, video_units
 from opendirector.domain.references import project_content
+from opendirector.application.providers.harness_login import guard_harness_login
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.domain.creation.canvas import TextCanvasItem, ImageCanvasItem, VideoCanvasItem, AudioCanvasItem
 from opendirector.domain.creation.base import ObjectVersion
@@ -32,15 +36,19 @@ from opendirector.domain.creation.generation import (
     resolve_h3_timeline_guide, DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec, is_kling_draft,
     reference_music_seconds, submission_job_id, validate_generation)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
+from opendirector.domain.creation.harness_sources import (
+    HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, HARNESS_PROTOCOL, capability_fingerprint, harness_config_id, harness_runtime,
+    pipeline_harness_source_changed,
+)
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.plan_guides import GUIDE_MISMATCH, submission_matches
 from opendirector.domain.creation.validation import ContractError, validate_command
+from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers.minimax_speech import is_minimax_speech
 from opendirector.domain.providers import bailian, higgsfield, kling_models
 from opendirector.domain.providers.runninghub_models import runninghub_parameters
-from opendirector.domain.generation import GenerationFailure
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import duration_matches
 from opendirector.domain.providers.video_capabilities import H3_STANDARD_VIDEO_SECONDS
@@ -52,11 +60,16 @@ from opendirector.integrations.fasth3 import control_parameters, video_parameter
 from opendirector.integrations.vllm_omni import FPS, video_frame_parameters
 from opendirector.integrations.model_adapters import capabilities_of
 from opendirector.integrations.providers import GenerationProviders, artifact_kind
+from opendirector.integrations.reference_inputs import reference_content
 from opendirector.media.filenames import with_extension
 from opendirector.media.probe import video_track_duration_ms
 
 logger = logging.getLogger(__name__)
 _INPUTS = ContextVar('creation_generation_inputs', default=None)
+_HARNESS_REVERIFY = 'Harness 环境已变化，请在设置中重新验证。'
+_HARNESS_EXPIRED = GenerationFailure(category='input', stage='submit',
+    providerCode='harness_settings_changed', providerStatus='failed', message=_HARNESS_REVERIFY,
+    suggestion='请在设置中重新验证 Harness，然后发起新的生成。')
 # Connection facts a job freezes for a helper model; credentials stay in the model settings.
 SNAPSHOT_KEYS = ('kind', 'modelId', 'url', 'protocol', 'connectionType')
 
@@ -147,6 +160,14 @@ def reject_source_subtitle(snapshot, spec):
         )
 
 
+@dataclass(frozen=True)
+class _SubmissionChecks:
+    voice: tuple | None = None
+    capability_identity: str | None = None
+    capability_failure: ProjectError | None = None
+    harness_model: dict | None = None
+
+
 class CreationGeneration(GenerationRuntime):
     def __init__(self, projects, configs, provider=None, *, availability=None):
         super().__init__()
@@ -165,6 +186,87 @@ class CreationGeneration(GenerationRuntime):
 
     def directory(self, project_id):
         return self.projects._published_manifest(project_id)[0]
+
+    @staticmethod
+    def _job_fingerprint(config):
+        return sha256(f"{config['verificationFingerprint']}:{config['capabilityRevision']}".encode()).hexdigest()
+
+    def pipeline_harness_proofs(self, active_harness, specs):
+        sources = {harness_config_id(active_harness, kind) for kind in HARNESS_CAPABILITIES.get(active_harness, ())}
+        if not sources or not any(str(spec.modelConfigId) in sources for spec in specs):
+            return {}
+        return {config['id']: self._job_fingerprint(config)
+                for config in self.configs.verified_harness_configs(active_harness)}
+
+    def _pipeline_cancelled(self, project_id, batch_id):
+        pipelines = getattr(self, 'pipelines', None)
+        return bool(batch_id and pipelines and pipelines.cancellation_requested(project_id, batch_id))
+
+    def _check_job_before_dispatch(self, task):
+        job = self.get_job(task['projectId'], task['id'])
+        if (job is None or job.cancelRequested or job.status == 'cancelled'
+                or self._pipeline_cancelled(job.projectId, job.batchId)):
+            raise SubmissionCancelled('queued')
+
+    async def _check_harness_dispatch(self, task, model):
+        def dispatch_config():
+            with self.projects._publication_lock(task['projectId']):
+                self._check_job_before_dispatch(task)
+                return self.configs.resolve(str(model.modelConfigId), model.kind)
+
+        expected = model.harnessVerificationFingerprint
+        try:
+            if expected is None:
+                raise ProjectError(_HARNESS_REVERIFY, 409)
+            selected = {'model_id': model.harnessModelId} if model.harnessModelExplicit else {}
+            environment = await asyncio.to_thread(
+                gateway().harness_generation_environment, self.configs, harness_runtime(model.url), **selected)
+            current = await retry_storage_lock(dispatch_config)
+            observed = self._checked_harness_model(current, environment)
+            if model.harnessModelExplicit:
+                if model.harnessModelId != observed['harnessModelId']:
+                    raise ProjectError('所选 Harness 模型不可用，请在助手中重新选择模型。', 409, code='harness_model_unavailable')
+                observed['harnessModelExplicit'] = True
+            if self._job_fingerprint(current) != expected:
+                raise ProjectError(_HARNESS_REVERIFY, 409)
+        except ProjectError as error:
+            await retry_storage_lock(self._check_job_before_dispatch, task)
+            if error.code == 'harness_catalog_timeout':
+                raise GenerationError(GenerationFailure(category='temporary', stage='submit',
+                    providerCode=error.code, providerStatus='failed', message=str(error),
+                    suggestion='可以保留当前能力验证。')) from error
+            if error.code == 'harness_model_unavailable':
+                raise GenerationError(GenerationFailure(category='provider', stage='submit',
+                    providerCode=error.code, providerStatus='failed', message=str(error),
+                    suggestion='请选择可用的 Harness 模型后重试。'), 409) from error
+            raise GenerationError(_HARNESS_EXPIRED, 409) from error
+        return observed
+
+    async def _produce(self, config, task, submitted, result_ready, cache):
+        if task['protocol'] != HARNESS_PROTOCOL:
+            return await super()._produce(config, task, submitted, result_ready, cache)
+        assets = [{'id': ident} for ident in task['referenceIds']]
+        prompt = await asyncio.to_thread(reference_content, self.store, task['projectId'],
+            {'text': task['prompt'], 'content': task['promptContent'], 'assets': assets}, enforce_http_budget=False)
+        parameters = task['parameters']
+        model = _INPUTS.get().inputSnapshot.model
+        observed = await self._check_harness_dispatch(task, model)
+
+        def record_model(value):
+            if value and len(value) <= 200 and value.strip() and value.isprintable():
+                task['harnessExecutionModelId'] = value
+
+        async def before_dispatch(*, reported_model=None):
+            current = await self._check_harness_dispatch(task, model)
+            record_model(reported_model)
+            task['harnessDispatchAdmitted'] = True
+            return current
+
+        async with guard_harness_login(self.configs, harness_runtime(model.url)):
+            result = await gateway().generate_with_harness(
+                {**config, **observed}, prompt, thinking=parameters.get('thinking', 'auto'),
+                max_tokens=parameters.get('max_tokens', 8192), before_dispatch=before_dispatch, on_model=record_model)
+        return (result,)
 
     def get_job(self, project_id, job_id):
         return self.projects.generation_job(project_id, job_id)
@@ -243,6 +345,8 @@ class CreationGeneration(GenerationRuntime):
             technicalCheck=job.technicalCheck.model_dump(mode='json') if job.technicalCheck else None, **adapter_content, **guide_inputs)
 
     def _parameters(self, spec, config, node, records):
+        if spec.kind == 'image' and config['protocol'] == HARNESS_PROTOCOL:
+            return {}
         params = {'text': {'thinking': 'auto', 'max_tokens': 8192},
             'image': {'size': '2K', 'response_format': 'url', 'output_format': 'png'},
             'video': {'duration': 5, 'ratio': 'adaptive', 'generate_audio': True},
@@ -440,8 +544,11 @@ class CreationGeneration(GenerationRuntime):
     @staticmethod
     def _execution(kind, parameters, config, resolved=()):
         if kind == 'text':
-            return dict(kind=kind, thinking=parameters['thinking'], maxTokens=parameters['max_tokens'])
+            return dict(kind=kind, thinking=parameters['thinking'], maxTokens=parameters['max_tokens'],
+                        **({'lengthMode': 'prompt_target'} if config['protocol'] == HARNESS_PROTOCOL else {}))
         if kind == 'image':
+            if config['protocol'] == HARNESS_PROTOCOL:
+                return dict(kind=kind, size='auto', outputFormat='auto')
             profile = input_rules(config)['profile']
             return dict(kind=kind, size=parameters['size'],
                 quality=parameters.get('quality', 'auto'),
@@ -493,6 +600,30 @@ class CreationGeneration(GenerationRuntime):
         if config is None:
             raise ProjectError('参照音乐需要先把参照扒成乐谱，请在“模型接入”中添加扒谱模型（vLLM-Omni 扒谱接口）。', 409)
         return config
+
+    @classmethod
+    def prepare_harness_model(cls, config, read_environment, model_id=None):
+        if config['protocol'] != HARNESS_PROTOCOL:
+            return None
+        explicit = bool(model_id and model_id != 'default')
+        selection = {'model_id': model_id} if explicit else {}
+        model = cls._checked_harness_model(config, read_environment(harness_runtime(config['url']), **selection))
+        model['harnessModelExplicit'] = explicit
+        return model
+
+    @classmethod
+    def with_harness_inputs(cls, config, read_environment):
+        model = cls.prepare_harness_model(config, read_environment)
+        return {**config, **model} if model is not None else config
+
+    @staticmethod
+    def _checked_harness_model(config, environment):
+        fingerprint = capability_fingerprint(environment, config['kind'])
+        if not config.get('capabilityRevision') or config.get('verificationFingerprint') != fingerprint:
+            raise ProjectError(_HARNESS_REVERIFY, 409, code='harness_settings_changed')
+        return {'id': config['id'], 'harnessModelId': environment['harnessModelId'],
+                'inputModalities': environment['inputModalities'], 'verificationFingerprint': fingerprint,
+                'capabilityRevision': config['capabilityRevision']}
 
     def _dispatch_path(self, project_id, job_id, suffix):
         folder = gateway().directory(gateway().child(self.projects.state_dir, 'creation-job-locks'))
@@ -602,6 +733,7 @@ class CreationGeneration(GenerationRuntime):
         prechecked_voice=None,
         capability_identity=None,
         capability_failure=None,
+        harness_model=None,
         check_availability: bool = True,
         check_voice: bool = True,
         wrap_provider_validate: bool = False,
@@ -609,6 +741,16 @@ class CreationGeneration(GenerationRuntime):
     ):
         if resolved_inputs is None:
             config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind, require_running=True)
+            if harness_model is not None and (config['id'] != harness_model['id']
+                    or config.get('capabilityRevision') != harness_model['capabilityRevision']
+                    or config.get('verificationFingerprint') != harness_model['verificationFingerprint']):
+                raise ContractError('revision_conflict', '生成来源已变化，请重新提交。', spec.id)
+            if config['protocol'] == HARNESS_PROTOCOL and capability_failure is not None:
+                raise ContractError.from_error(capability_failure, spec.id) from capability_failure
+            if harness_model is not None:
+                config = {**config, **harness_model}
+            elif config['protocol'] == HARNESS_PROTOCOL:
+                raise ContractError('revision_conflict', '生成来源已变化，请重新提交。', spec.id)
             public = ModelConfigPublic.from_service(config, self.availability.effective_input_rules(config))
             effective_spec, resolved = current_generation_inputs(snapshot, spec, public.inputRules)
             effective_spec = execution_spec(effective_spec, resolved, public.inputRules)
@@ -634,7 +776,7 @@ class CreationGeneration(GenerationRuntime):
             if check_availability:
                 self.availability.require(config, generation_request(config, effective_spec, resolved), capability_identity)
         except (ValueError, ProjectError) as error:
-            raise ContractError.from_error(error, effective_spec.id) from error
+            raise ContractError.from_error(error, effective_spec.id, model_protocol=public.protocol) from error
         for reference in resolved:
             if reference.transmission != 'context_only':
                 self.assets.reference_available(snapshot.project.id, reference.asset.assetId)
@@ -655,6 +797,10 @@ class CreationGeneration(GenerationRuntime):
                 modelConfigId=public.id,
                 **(self.local_engines.job_metadata(config) if self.local_engines else {}),
                 inputRules=public.inputRules,
+                **({'harnessModelId': config['harnessModelId'], 'inputModalities': config['inputModalities'],
+                    'harnessModelExplicit': config.get('harnessModelExplicit', False),
+                    'harnessVerificationFingerprint': self._job_fingerprint(config)}
+                   if config['protocol'] == HARNESS_PROTOCOL else {}),
                 **{k: getattr(public, k) for k in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')},
             ),
             references=resolved,
@@ -678,7 +824,7 @@ class CreationGeneration(GenerationRuntime):
         )
         task = self.task(stub)
         try:
-            if hasattr(self.provider, 'prepare_inputs'):
+            if config['protocol'] != HARNESS_PROTOCOL and hasattr(self.provider, 'prepare_inputs'):
                 self.provider.prepare_inputs(str(snapshot.project.id), task, config)
             parameters = self._parameters(effective_spec, config, task, records)
             request_with_params = generation_request(config, effective_spec, resolved, parameters=parameters)
@@ -688,7 +834,7 @@ class CreationGeneration(GenerationRuntime):
             raise ContractError.from_error(error, effective_spec.id) from error
         return config, public, effective_spec, resolved, stub, parameters, request_with_params
 
-    def precheck(self, snapshot: ProjectSnapshot, spec_ids: tuple) -> dict:
+    def precheck(self, snapshot: ProjectSnapshot, spec_ids: tuple, *, active_harness=None, harness_model=None) -> dict:
         specs_by_id = {spec.id: spec for spec in snapshot.generationSpecs}
         for spec_id in spec_ids:
             if spec_id not in specs_by_id:
@@ -696,6 +842,8 @@ class CreationGeneration(GenerationRuntime):
         assets_by_id = {asset.id: asset for asset in snapshot.assets}
         records = {str(asset.id): media_record(asset) for asset in snapshot.assets}
         presentation = snapshot.model_dump(mode='json')
+        selection = {'model_id': harness_model} if harness_model and harness_model != 'default' else {}
+        read_environment = cache(partial(gateway().harness_generation_environment, self.configs, **selection))
 
         items = []
         by_kind: dict[str, int] = {}
@@ -749,7 +897,10 @@ class CreationGeneration(GenerationRuntime):
                 issues.append({'code': 'invalid_input', 'message': '请选择生成模型。', 'objectId': str(spec.id)})
             else:
                 try:
-                    config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind, require_running=True)
+                    config = self.configs.resolve(
+                        str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind,
+                        require_running=True, active_harness=active_harness)
+                    config = self.with_harness_inputs(config, read_environment)
                     rules_dict = self.availability.effective_input_rules(config)
                     public = ModelConfigPublic.from_service(config, rules_dict)
                     by_connection[public.connectionType] = by_connection.get(public.connectionType, 0) + 1
@@ -930,7 +1081,7 @@ class CreationGeneration(GenerationRuntime):
         return job, config
 
     def _propose_jobs(self, before, command, *, agent_origin=None, checks=None, consent_job_id=None):
-        voice_spec, voice_config, voice_failure, capability_identity, capability_failure = checks or (None,) * 5
+        checked = checks or _SubmissionChecks()
         data = before.model_dump(mode='json')
         spec_data = CreationCanvas._get(data, 'generation_spec', command.payload.specId)
         count = command.payload.batchCount or 1
@@ -940,6 +1091,8 @@ class CreationGeneration(GenerationRuntime):
             previous = next((j for j in before.jobs if j.id == command.payload.previousJobId), None)
             if previous is None or previous.inputSnapshot.spec.id != command.payload.specId:
                 raise ContractError('invalid_input', '新尝试必须关联同一生成配置的原任务。', command.payload.previousJobId)
+            if previous.harness_submission_unconfirmed:
+                raise ContractError('generation_submission_unknown', '原任务是否已提交尚不明确，请先核对该任务。', previous.id)
         origin = command.payload.originItemId
         if command.payload.sourceDraftJobId:
             owners = {i.id for i in before.canvasItems if i.binding.role == 'generation'
@@ -981,12 +1134,22 @@ class CreationGeneration(GenerationRuntime):
                 show_additional_result=command.payload.showAdditionalResult or (
                     slot > 0 and command.payload.adoptionPolicy == 'if_current' and spec.kind != 'video' and origin is not None
                 ),
-                prechecked_voice=(old, voice_spec, voice_config, voice_failure),
-                capability_identity=capability_identity, capability_failure=capability_failure,
-                check_availability=capability_identity is not None, check_voice=checks is not None,
+                prechecked_voice=(old, *checked.voice) if checked.voice else None,
+                capability_identity=checked.capability_identity, capability_failure=checked.capability_failure,
+                harness_model=checked.harness_model,
+                check_availability=checked.capability_identity is not None, check_voice=checked.voice is not None,
             )
             job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters,
                                       'execution': self._execution(effective_spec.kind, parameters, config, resolved)})
+            if job.inputSnapshot.model.protocol == HARNESS_PROTOCOL:
+                unresolved = next((past for past in reversed(before.jobs)
+                    if past.harness_submission_unconfirmed
+                    and past.inputSnapshot.spec.id == spec.id
+                    and past.inputSnapshot.model.modelConfigId == job.inputSnapshot.model.modelConfigId
+                    and past.inputSnapshot.model_copy(update={'model': job.inputSnapshot.model}).fingerprint()
+                    == job.inputFingerprint), None)
+                if unresolved:
+                    raise ContractError('generation_submission_unknown', '原任务是否已提交尚不明确，请先核对该任务。', unresolved.id)
             if not jobs:
                 first_config = config
                 quote = self._quote_job(job, config, self.task(job), records, count)
@@ -1023,7 +1186,19 @@ class CreationGeneration(GenerationRuntime):
             lines.append(price_line(config, operation, quantities, bounded=bounded))
         return SpendQuote(count=count, lines=lines, inputFingerprint=job.inputFingerprint)
 
-    def quote(self, project_id, spec_id, count=1, origin=None):
+    def _preview_quote(self, before, command, active_harness, harness_model_id):
+        spec = next(s for s in before.generationSpecs if s.id == command.payload.specId)
+        checks = None
+        if str(spec.modelConfigId) in HARNESS_CONFIG_KINDS:
+            config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind,
+                                          active_harness=active_harness)
+            checks = _SubmissionChecks(harness_model={
+                **config, 'harnessModelId': harness_model_id or 'default',
+                'harnessModelExplicit': bool(harness_model_id and harness_model_id != 'default'),
+            })
+        return self._propose_jobs(before, command, checks=checks)[2]
+
+    def quote(self, project_id, spec_id, count=1, origin=None, *, active_harness=None, harness_model_id=None):
         before = self.projects.snapshot(project_id)
         spec = next((s for s in before.generationSpecs if s.id == spec_id), None)
         if not spec:
@@ -1038,19 +1213,31 @@ class CreationGeneration(GenerationRuntime):
             payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=origin,
                          batchId=uuid4() if count > 1 else None, batchCount=count if count > 1 else None)))
         validate_command(command, before)
-        return self._propose_jobs(before, command)[2]
+        return self._preview_quote(before, command, active_harness, harness_model_id)
 
-    def _submission_checks(self, command, initial):
+    def _submission_checks(self, command, initial, *, active_harness=None, pipeline_source=None):
         # Voice registries are remote services. Probe outside the catalog/file
         # transaction, then compare the exact spec and private configuration
         # again under commit so a slow/offline provider cannot freeze editing.
         voice_spec = next((spec for spec in initial.generationSpecs if spec.id == command.payload.specId), None)
+        if voice_spec is not None and pipeline_harness_source_changed(pipeline_source, voice_spec.id, voice_spec.modelConfigId):
+            raise ProjectError('生成来源已变化，请重新提交。', 409, code='revision_conflict')
         capability_identity = None
         capability_failure = None
+        harness_model = None
         if not command.payload.sourceDraftJobId and voice_spec is not None and voice_spec.modelConfigId:
             try:
-                capability_config = self.configs.resolve(str(voice_spec.modelConfigId), 'agent' if voice_spec.kind == 'text' else voice_spec.kind, require_running=True)
-                capability_identity = self.availability.prepare(capability_config)
+                capability_config = self.configs.resolve(
+                    str(voice_spec.modelConfigId), 'agent' if voice_spec.kind == 'text' else voice_spec.kind,
+                    require_running=True, active_harness=active_harness)
+                if (pipeline_source is not None and capability_config['protocol'] == HARNESS_PROTOCOL
+                        and self._job_fingerprint(capability_config) != pipeline_source.get('harnessVerificationFingerprint')):
+                    raise ProjectError(_HARNESS_REVERIFY, 409, code='harness_settings_changed')
+                harness_model = self.prepare_harness_model(
+                    capability_config, partial(gateway().harness_generation_environment, self.configs),
+                    pipeline_source.get('harnessModelId') if pipeline_source else command.payload.harnessModelId)
+                if capability_config['protocol'] != HARNESS_PROTOCOL:
+                    capability_identity = self.availability.prepare(capability_config)
             except ProjectError as error:
                 capability_failure = error
         voice_config, voice_failure = None, None
@@ -1063,7 +1250,9 @@ class CreationGeneration(GenerationRuntime):
                 self.voices.validate_selection(voice_config, prepared_spec.parameters.voice, prepared_spec.parameters.voiceSelection)
             except (ValueError, ProjectError) as error:
                 voice_failure = error
-        return voice_spec, voice_config, voice_failure, capability_identity, capability_failure
+        return _SubmissionChecks(voice=(voice_spec, voice_config, voice_failure),
+                                 capability_identity=capability_identity, capability_failure=capability_failure,
+                                 harness_model=harness_model)
 
     @staticmethod
     def _append_candidates(decision, data, jobs, quote):
@@ -1074,12 +1263,17 @@ class CreationGeneration(GenerationRuntime):
                               creation_spend.reserve_calls(job.id, job.projectId, quote))]
         return ProjectSnapshot.model_validate(data)
 
-    def prepare(self, command, *, session=None, source='ui', agent_origin=None, review=None, consent_job_id=None):
+    def prepare(self, command, *, session=None, source='ui', agent_origin=None, review=None, consent_job_id=None,
+                active_harness=None, pipeline_source=None):
         replay = self.projects.replay(review or command)
         if replay is not None:
             return replay
-        checks = self._submission_checks(command, self.projects.snapshot(command.projectId))
+        checks = self._submission_checks(command, self.projects.snapshot(command.projectId),
+                                         active_harness=active_harness, pipeline_source=pipeline_source)
         def accept(before):
+            if (pipeline_source and pipeline_source['modelConfigId'] in HARNESS_CONFIG_KINDS
+                    and self._pipeline_cancelled(command.projectId, command.payload.batchId)):
+                raise ContractError('role_restricted', '流水线已取消。', command.payload.specId)
             if review is not None:
                 validate_command(command, before)
             elif command.payload.specId in creation_spend.pending_workflow_specs(before) or any(r.status == 'pending' and (
@@ -1112,7 +1306,8 @@ class CreationGeneration(GenerationRuntime):
                         logger.warning('generation.dispatch_checkpoint_failed project_id=%s job_id=%s error_type=%s',
                                        str(project_id), job_id, type(checkpoint_error).__name__)
 
-    async def execute(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None):
+    async def execute(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None,
+                      active_harness=None, pipeline_source=None):
         if command.type in {'pipeline.start', 'pipeline.pause', 'pipeline.resume',
                             'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             executor = getattr(self, 'pipelines', None)
@@ -1123,6 +1318,7 @@ class CreationGeneration(GenerationRuntime):
                 execution = await executor.submit(
                     command.projectId, command.payload, command.commandId, session, input_fingerprint=fingerprint,
                     agent_origin=agent_origin,
+                    active_harness=active_harness,
                 )
             else:
                 method = {
@@ -1135,6 +1331,7 @@ class CreationGeneration(GenerationRuntime):
                 execution = await getattr(executor, method)(
                     command.projectId, command.payload, session,
                     operation_id=command.commandId, input_fingerprint=fingerprint,
+                    **({'active_harness': active_harness} if command.type == 'pipeline.retry' else {}),
                 )
             return CommandReceipt(commandId=command.commandId, projectId=command.projectId,
                                   inputFingerprint=fingerprint, status='applied',
@@ -1174,7 +1371,8 @@ class CreationGeneration(GenerationRuntime):
         if original.type == 'spend.pipeline' and review is not None:
             return await self.pipelines.review_spend(original, review, session)
         if original.type in {'generation.group', 'spend.advanceGroup'}:
-            return await creation_groups.execute(self, original, session=session, source=source, agent_origin=agent_origin, review=review)
+            return await creation_groups.execute(self, original, session=session, source=source, agent_origin=agent_origin,
+                                                 review=review, active_harness=active_harness or 'default')
         if original.type == 'generation.submit':
             key = (str(command.projectId), str(command.commandId))
             fingerprint = command_fingerprint(command)
@@ -1187,7 +1385,8 @@ class CreationGeneration(GenerationRuntime):
                 await asyncio.gather(asyncio.shield(previous[1]), return_exceptions=True)
             pending = asyncio.create_task(retry_storage_lock(
                 self.prepare, original, review=review, session=session, source=source, agent_origin=agent_origin,
-                consent_job_id=consent_job_id))
+                consent_job_id=consent_job_id, active_harness=active_harness,
+                pipeline_source=pipeline_source))
 
             async def finish():
                 try:
@@ -1324,13 +1523,14 @@ class CreationGeneration(GenerationRuntime):
                         creation_spend.observe(self.projects, project_id, call.id, 'released', releaseReason=release_reason)
         if job.status == 'succeeded':
             return
-        changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'klingDraftOutput', 'runningHubSucceededAt', 'providerRequestId', 'errorDetails', 'technicalCheck') if key in task}
+        changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'klingDraftOutput', 'runningHubSucceededAt', 'providerRequestId', 'harnessExecutionModelId', 'errorDetails', 'technicalCheck') if key in task}
         changes['adopted'] = task.get('adopted', job.adopted)
-        if changes['status'] == 'cancelled' and job.cancelRequested:
+        changes['cancelRequested'] = job.cancelRequested or bool(task.get('cancelRequested'))
+        if changes['status'] == 'cancelled' and changes['cancelRequested']:
             changes['remoteCancellation'] = ('unknown' if task.get('errorDetails') else 'requested') if task.get('externalTaskId') else 'not_requested'
             if changes['recovery'] == 'submit':
                 changes['resumeAllowed'] = False
-        if job.cancelRequested and (task.get('remoteCancellation') == 'confirmed'
+        if changes['cancelRequested'] and (task.get('remoteCancellation') == 'confirmed'
                 or (task.get('errorDetails') or {}).get('providerStatus') == 'cancelled'):
             changes.update(status='cancelled', remoteCancellation='confirmed', resumeAllowed=False, recovery='retry')
         updated = Job.model_validate({**job.model_dump(), **changes, 'revision': job.revision + 1})
@@ -1358,6 +1558,21 @@ class CreationGeneration(GenerationRuntime):
             return media_record(asset)
         return None
 
+    def _harness_output_verification(self, model):
+        if model.protocol != HARNESS_PROTOCOL:
+            return None
+        try:
+            config = self.configs.resolve(str(model.modelConfigId), model.kind)
+            proof = self._job_fingerprint(config)
+            if proof != model.harnessVerificationFingerprint:
+                return None
+            selected = {'model_id': model.harnessModelId} if model.harnessModelExplicit else {}
+            environment = gateway().harness_generation_environment(self.configs, harness_runtime(model.url), **selected)
+            self._checked_harness_model(config, environment)
+            return proof
+        except (ProjectError, OSError, TimeoutError):
+            return None
+
     def _commit_output(self, task, pinned, suffix, data):
         cache = gateway().results(pinned, task['id'])
         existing = self._result_asset(task, pinned)
@@ -1377,6 +1592,7 @@ class CreationGeneration(GenerationRuntime):
         for extra_handle, extra_name, extra_kind, record in staged:
             self.assets.stage_output(job.projectId, extra_handle, extra_name,
                 cache.artifact_file(record), expected_kind=extra_kind)
+        adoption_proof = self._harness_output_verification(job.inputSnapshot.model)
         # Sibling results or user edits may advance the same spec between our
         # read and commit. Retry only registration of these already saved bytes;
         # eligibility is recalculated from each new snapshot, never by resending
@@ -1384,7 +1600,8 @@ class CreationGeneration(GenerationRuntime):
         for attempt in range(16):
             try:
                 with self.projects.execution.registration((str(job.projectId), str(job.inputSnapshot.spec.id))):
-                    return self._register_output(task, pinned, suffix, handle, name, staged, primary_kind)
+                    return self._register_output(task, pinned, suffix, handle, name, staged, primary_kind,
+                                                 adoption_proof=adoption_proof)
             except ProjectError as error:
                 if error.code != 'revision_conflict' or attempt == 15:
                     raise
@@ -1395,7 +1612,7 @@ class CreationGeneration(GenerationRuntime):
                  if part and part != 'primary']
         return f"{name}-{'-'.join(parts)}" if parts else name
 
-    def _register_output(self, task, pinned, suffix, handle, name, staged=(), kind=None):
+    def _register_output(self, task, pinned, suffix, handle, name, staged=(), kind=None, *, adoption_proof=None):
         before = self.projects.snapshot(task['projectId'])
         job = next(j for j in before.jobs if str(j.id) == task['id'])
         if job.status == 'succeeded':
@@ -1424,7 +1641,9 @@ class CreationGeneration(GenerationRuntime):
         def apply(current, asset):
             current_job = next(j for j in current.jobs if j.id == job.id)
             current_spec = next(s for s in current.generationSpecs if s.id == spec.id)
-            eligible = not current_job.cancelRequested
+            eligible = not current_job.cancelRequested and (
+                current_job.inputSnapshot.model.protocol != HARNESS_PROTOCOL
+                or not self._pipeline_cancelled(current_job.projectId, current_job.batchId))
             same_selection = current_spec.currentResultId == current_job.adoptionResultId
             try:
                 projected_spec, references = current_generation_inputs(current, current_spec, current_job.inputSnapshot.model.inputRules)
@@ -1444,6 +1663,8 @@ class CreationGeneration(GenerationRuntime):
                 selected = self.configs.resolve(str(current_spec.modelConfigId), current_job.inputSnapshot.model.kind, require_running=True)
                 model = current_job.inputSnapshot.model
                 eligible = eligible and (selected['url'], selected['modelId'], selected['protocol'], selected.get('videoAdapter', 'auto')) == (model.url, model.modelId, model.protocol, model.videoAdapter)
+                if eligible and model.protocol == HARNESS_PROTOCOL:
+                    eligible = adoption_proof is not None and adoption_proof == self._job_fingerprint(selected)
             except ProjectError:
                 eligible = False
             item = next((i for i in current.canvasItems if i.id == current_job.originItemId), None)
@@ -1468,6 +1689,7 @@ class CreationGeneration(GenerationRuntime):
             check = self._technical_check(media)
             completed = Job.model_validate({**current_job.model_dump(), 'status': 'succeeded', 'phase': 'complete',
                 'recovery': 'done', 'resumeAllowed': False, 'asset': asset_ref(asset), 'adopted': adopt,
+                'harnessExecutionModelId': task.get('harnessExecutionModelId', current_job.harnessExecutionModelId),
                 'technicalCheck': check, 'errorDetails': None, 'revision': current_job.revision + 1})
             adopted_spec = current_spec.model_copy(update={'currentResultId': result.id, 'revision': current_spec.revision + 1}) if adopt else current_spec
             adopted_item = item
@@ -1606,7 +1828,11 @@ class CreationGeneration(GenerationRuntime):
                     if fallback is not None:
                         mode, config = 'download', fallback
                     else:
-                        task.update(status='interrupted', recovery='review', resumeAllowed=False)
+                        if mode == 'submit' and task['protocol'] == HARNESS_PROTOCOL:
+                            task.update(status='failed', phase='submit', recovery='retry', resumeAllowed=False,
+                                        errorDetails=_HARNESS_EXPIRED.model_dump(mode='json'))
+                        else:
+                            task.update(status='interrupted', recovery='review', resumeAllowed=False)
                         await asyncio.to_thread(self.checkpoint, project_id, task, pinned)
                         return job
         if config is not None:

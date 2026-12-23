@@ -602,7 +602,7 @@ export function buildSelectionToolbarModel(
           lockedDisabled: Boolean(onEdit && locked),
         },
       ],
-      { lockMenu: true },
+      { lockMenu: true, iconOnly: compactVideo },
     );
 
     const subjects: ToolbarMenuOption[] = [];
@@ -685,7 +685,7 @@ export function buildSelectionToolbarModel(
       t("canvas.selection.video.enhanceAndAudio"),
       "sliders",
       enhanceOptions,
-      { lockMenu: true },
+      { lockMenu: true, iconOnly: compactVideo },
     );
 
     if (onAssistant) {

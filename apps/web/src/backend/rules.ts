@@ -97,7 +97,7 @@ export interface ModelConfig {
   kind: ModelKind;
   url: string;
   modelId: string;
-  connectionType: "api" | "self_hosted";
+  connectionType: "api" | "self_hosted" | "harness";
   protocol:
     | "openai"
     | "volcengine"
@@ -119,6 +119,7 @@ export interface ModelConfig {
     | "vllm_omni_asr"
     | "vllm_omni_bodies"
     | "comfyui"
+    | "harness_cli"
     | null;
   authMode: "none" | "bearer" | null;
   proxyMode?: "system" | "direct";
@@ -129,6 +130,11 @@ export interface ModelConfig {
   videoAdapter?: VideoAdapter;
   videoCapabilities?: VideoCapabilities | null;
 }
+
+export type ServiceModelConfig = ModelConfig & {
+  connectionType: "api" | "self_hosted";
+  protocol: Exclude<ModelConfig["protocol"], "harness_cli">;
+};
 
 export interface BackendReference {
   node: CanvasNode;
@@ -280,7 +286,12 @@ const LOCAL_MODEL_NAMES: Record<string, "models.localH3.liteModelName"> = {
   "minimax-h3-lite": "models.localH3.liteModelName",
 };
 
-export function modelLabel(config: Pick<ModelConfig, "modelId">) {
+export function modelLabel(config: Pick<ModelConfig, "modelId"> & Partial<Pick<ModelConfig, "connectionType">>) {
+  if (config.connectionType === "harness") {
+    if (config.modelId === "codex-agent") return tNow("models.harness.codexText");
+    if (config.modelId === "codex-image") return tNow("models.harness.codexImage");
+    if (config.modelId === "claude-agent") return tNow("models.harness.claudeText");
+  }
   const local = LOCAL_MODEL_NAMES[config.modelId];
   if (local) return tNow(local);
   return config.modelId.split("/").at(-1) || config.modelId;

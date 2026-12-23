@@ -1,5 +1,5 @@
 import { json, request } from "./api.ts";
-import { creationPath } from "./creationClient.ts";
+import { creationClient, creationPath } from "./creationClient.ts";
 import type { SpendPolicy, SpendQuote, SpendRequest } from "../contracts/generated.ts";
 
 export interface QuoteView {
@@ -36,8 +36,17 @@ export interface SpendStatus {
   turn?: { callCount: number; settled: string; held: string; unknown: number };
 }
 
+export function quoteHeaders(projectId: string): Record<string, string> {
+  const { activeHarness, activeHarnessModel } = creationClient(projectId);
+  if (activeHarness !== "codex" && activeHarness !== "claude") return {};
+  const headers: Record<string, string> = { "X-OpenDirector-Harness": activeHarness };
+  if (activeHarnessModel) headers["X-OpenDirector-Harness-Model"] = activeHarnessModel;
+  return headers;
+}
+
 export function spendQuery<T>(projectId: string, type: "spend.status" | "generation.quote" | "generation.groupQuote" | "pipeline.plan", fields = {}, signal?: AbortSignal) {
   return request<T>(creationPath(projectId) + "/queries", {
-    ...json("POST", { type, projectId, queryId: crypto.randomUUID(), ...fields }), signal,
+    ...json("POST", { type, projectId, queryId: crypto.randomUUID(), ...fields },
+      type === "spend.status" ? {} : quoteHeaders(projectId)), signal,
   });
 }
