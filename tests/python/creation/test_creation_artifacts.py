@@ -393,7 +393,7 @@ async def check_extra_files_are_never_adopted_in_place_of_the_output(project):
                     versions=[ver('generation_spec', spec), ver('result', track)],
                     specId=spec.id, resultId=track.id, reason={'code': 'poor_quality'})
     assert rejected.status == 'rejected' and rejected.issues[0].code == 'result_not_rejectable'
-    assert all(not result.rejected for result in store.snapshot(pid).results)
+    assert all(result.feedback is None for result in store.snapshot(pid).results)
 
 
 async def check_each_same_role_sibling_keeps_its_own_handle(project):

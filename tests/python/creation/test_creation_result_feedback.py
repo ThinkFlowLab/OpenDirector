@@ -4,11 +4,14 @@ from uuid import uuid4
 from pydantic import ValidationError
 import pytest
 
+from opendirector.agent.command_help import COMMANDS as AGENT_COMMANDS
+from opendirector.agent.tools import QUERY_TYPES
 from opendirector.application.creation.creation_canvas import CreationCanvas, asset_ref
-from opendirector.domain.creation.commands import ResultFeedbackQuery, ResultSelect, parse_command
-from opendirector.domain.creation.validation import ContractError
+from opendirector.domain.creation.commands import ResultFeedbackQuery, ResultSelect, command_fingerprint, parse_command
+from opendirector.domain.creation.contract_messages import contract_message, contract_text
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector_api.localization import localized_error_for_language
 from test_creation_canvas_service import project, send, ver
 from test_creation_generation_service import Provider, anyio_backend, configure, runtime
 
@@ -27,6 +30,15 @@ def execute(store, pid, kind, session, versions=(), **payload):
     command = parse_command(dict(commandId=uuid4(), projectId=pid, type=kind,
                                  expectedVersions=versions, payload=payload))
     return command, store.execute(command, session=session)
+
+
+async def feedback(store, pid, spec_id=None):
+    query = ResultFeedbackQuery(type='result.feedback', queryId=uuid4(), projectId=pid, specId=spec_id)
+    return await CreationCanvas(store).query(query)
+
+
+def spec_of(snapshot, spec_id):
+    return next(spec for spec in snapshot.generationSpecs if spec.id == spec_id)
 
 
 async def generate_candidates(project, count):
@@ -70,8 +82,9 @@ async def test_result_feedback_records_rejections_then_adoption_and_undoes(proje
     assert receipt.status == 'applied', receipt
     snapshot = store.snapshot(pid)
     rejected = next(result for result in snapshot.results if result.id == results[0].id)
-    assert rejected.rejected and rejected.rejectionReason.code == 'ignored_instruction'
-    assert rejected.rejectionReason.detail == 'Ignored the crop request'
+    assert rejected.feedback.decision == 'rejected'
+    assert rejected.feedback.reason.code == 'ignored_instruction'
+    assert rejected.feedback.reason.detail == 'Ignored the crop request'
 
     spec = next(s for s in snapshot.generationSpecs if s.id == spec_id)
     _, receipt = execute(store, pid, 'result.reject', session,
@@ -87,7 +100,7 @@ async def test_result_feedback_records_rejections_then_adoption_and_undoes(proje
     assert receipt.status == 'applied', receipt
     snapshot = store.snapshot(pid)
     unreasoned = next(result for result in snapshot.results if result.id == results[2].id)
-    assert unreasoned.rejected and unreasoned.rejectionReason is None
+    assert unreasoned.feedback.decision == 'rejected' and unreasoned.feedback.reason is None
 
     spec = next(s for s in snapshot.generationSpecs if s.id == spec_id)
     adopt, receipt = execute(store, pid, 'result.select', session,
@@ -99,91 +112,189 @@ async def test_result_feedback_records_rejections_then_adoption_and_undoes(proje
     spec = next(s for s in snapshot.generationSpecs if s.id == spec_id)
     adopted = next(result for result in snapshot.results if result.id == results[3].id)
     assert spec.currentResultId == results[3].id
-    assert adopted.adoptionReason.code == 'other' and adopted.adoptionReason.detail == 'Best match'
-    assert not adopted.rejected and adopted.rejectionReason is None
-    assert next(result for result in snapshot.results if result.id == results[0].id).rejected
+    assert adopted.feedback.decision == 'adopted'
+    assert adopted.feedback.reason.code == 'other' and adopted.feedback.reason.detail == 'Best match'
+    for original in results:
+        stored = next(result for result in snapshot.results if result.id == original.id)
+        assert stored.jobId == original.jobId and stored.asset == original.asset
 
-    feedback = CreationCanvas(store).query_snapshot(ResultFeedbackQuery(
-        type='result.feedback', queryId=uuid4(), projectId=pid, specId=spec_id))
-    assert (feedback['total'], feedback['adopted'], feedback['rejected'], feedback['undecided']) == (4, 1, 3, 0)
-    assert {entry['reason']: (entry['adopted'], entry['rejected']) for entry in feedback['byReason']} == {
-        None: (0, 1), 'ignored_instruction': (0, 1), 'poor_quality': (0, 1), 'other': (1, 0),
-    }
-    rows = {row['resultId']: row for row in feedback['results']}
+    payload = await feedback(store, pid, spec_id)
+    assert payload['specId'] == str(spec_id)
+    assert payload['counts'] == [
+        {'decision': 'adopted', 'reasonCode': 'other', 'count': 1},
+        {'decision': 'rejected', 'reasonCode': None, 'count': 1},
+        {'decision': 'rejected', 'reasonCode': 'ignored_instruction', 'count': 1},
+        {'decision': 'rejected', 'reasonCode': 'poor_quality', 'count': 1},
+    ]
+    rows = {row['resultId']: row for row in payload['results']}
     assert list(rows) == [str(result.id) for result in snapshot.results]
     for result in snapshot.results:
         row = rows[str(result.id)]
         assert row['specId'] == str(spec_id) and row['jobId'] == str(result.jobId)
-        assert row['assetId'] == str(result.asset.assetId) and row['assetRevision'] == result.asset.revision
+        assert row['assetId'] == str(result.asset.assetId) and row['role'] == 'primary'
         job = next(job for job in snapshot.jobs if job.id == result.jobId)
         assert job.status == 'succeeded' and str(job.id) == row['jobId']
-    assert rows[str(results[3].id)]['adoptionReason'] == {'code': 'other', 'detail': 'Best match'}
-    assert rows[str(results[0].id)]['rejectionReason'] == {'code': 'ignored_instruction', 'detail': 'Ignored the crop request'}
-    assert rows[str(results[2].id)]['rejectionReason'] is None
+    assert rows[str(results[3].id)]['decision'] == 'adopted'
+    assert rows[str(results[3].id)]['reason'] == {'code': 'other', 'detail': 'Best match'}
+    assert rows[str(results[0].id)]['reason'] == {'code': 'ignored_instruction', 'detail': 'Ignored the crop request'}
+    assert 'reason' not in rows[str(results[2].id)]
+    assert 'result.reject' in AGENT_COMMANDS and 'result.feedback' in QUERY_TYPES
+
+    other_spec = uuid4()
+    assert send(store, pid, 'generationSpec.create', session=session, spec=dict(id=other_spec, projectId=pid, kind='text')).status == 'applied'
+    assert await feedback(store, pid, other_spec) == {'specId': str(other_spec), 'counts': [], 'results': []}
 
     _, receipt = execute(store, pid, 'history.undo', session,
         [ver('generation_spec', spec), ver('result', adopted)], targetCommandId=adopt.commandId)
     assert receipt.status == 'applied', receipt
     undone = store.snapshot(pid)
-    assert undone.generationSpecs[-1].currentResultId is None
+    assert spec_of(undone, spec_id).currentResultId is None
     restored = next(result for result in undone.results if result.id == results[3].id)
-    assert restored.adoptionReason is None and not restored.rejected
-    feedback = CreationCanvas(store).query_snapshot(ResultFeedbackQuery(
-        type='result.feedback', queryId=uuid4(), projectId=pid, specId=spec_id))
-    assert (feedback['adopted'], feedback['rejected'], feedback['undecided']) == (0, 3, 1)
+    assert restored.feedback is None
+    payload = await feedback(store, pid, spec_id)
+    assert payload['counts'] == [
+        {'decision': 'rejected', 'reasonCode': None, 'count': 1},
+        {'decision': 'rejected', 'reasonCode': 'ignored_instruction', 'count': 1},
+        {'decision': 'rejected', 'reasonCode': 'poor_quality', 'count': 1},
+    ]
 
-    spec = undone.generationSpecs[-1]
+    spec = spec_of(undone, spec_id)
     _, receipt = execute(store, pid, 'history.redo', session,
         [ver('generation_spec', spec), ver('result', restored)], targetCommandId=adopt.commandId)
     assert receipt.status == 'applied', receipt
     redone = store.snapshot(pid)
-    assert redone.generationSpecs[-1].currentResultId == results[3].id
+    assert spec_of(redone, spec_id).currentResultId == results[3].id
     adopted = next(result for result in redone.results if result.id == results[3].id)
-    assert adopted.adoptionReason.code == 'other'
+    assert adopted.feedback.decision == 'adopted' and adopted.feedback.reason.code == 'other'
 
-    spec = redone.generationSpecs[-1]
+    spec = spec_of(redone, spec_id)
     items = [ver('canvas_item', item) for item in redone.canvasItems
              if item.binding.objectRef is not None and item.binding.objectRef.id == spec_id]
     _, reject_receipt = execute(store, pid, 'result.reject', session,
         [ver('generation_spec', spec), ver('result', adopted), *items],
-        specId=spec_id, resultId=results[3].id, reason={'code': 'blurry_image'})
+        specId=spec_id, resultId=results[3].id, reason={'code': 'blurry'})
     assert reject_receipt.status == 'applied', reject_receipt
     final = store.snapshot(pid)
-    assert final.generationSpecs[-1].currentResultId is None
+    assert spec_of(final, spec_id).currentResultId is None
     rejected_adopted = next(result for result in final.results if result.id == results[3].id)
-    assert rejected_adopted.rejected and rejected_adopted.rejectionReason.code == 'blurry_image'
-    assert rejected_adopted.adoptionReason is None
-    feedback = CreationCanvas(store).query_snapshot(ResultFeedbackQuery(
-        type='result.feedback', queryId=uuid4(), projectId=pid, specId=spec_id))
-    assert (feedback['adopted'], feedback['rejected'], feedback['undecided']) == (0, 4, 0)
+    assert rejected_adopted.feedback.decision == 'rejected' and rejected_adopted.feedback.reason.code == 'blurry'
+    payload = await feedback(store, pid, spec_id)
+    assert payload['counts'] == [
+        {'decision': 'rejected', 'reasonCode': None, 'count': 1},
+        {'decision': 'rejected', 'reasonCode': 'blurry', 'count': 1},
+        {'decision': 'rejected', 'reasonCode': 'ignored_instruction', 'count': 1},
+        {'decision': 'rejected', 'reasonCode': 'poor_quality', 'count': 1},
+    ]
 
-    final_spec = final.generationSpecs[-1]
+    final_spec = spec_of(final, spec_id)
     _, receipt = execute(store, pid, 'history.undo', session,
         [ver('generation_spec', final_spec), ver('result', rejected_adopted), *items],
         targetCommandId=reject_receipt.commandId)
     assert receipt.status == 'applied', receipt
     undone_reject = store.snapshot(pid)
-    assert undone_reject.generationSpecs[-1].currentResultId == results[3].id
+    assert spec_of(undone_reject, spec_id).currentResultId == results[3].id
     restored_adopted = next(result for result in undone_reject.results if result.id == results[3].id)
-    assert not restored_adopted.rejected and restored_adopted.rejectionReason is None
-    assert restored_adopted.adoptionReason.code == 'other'
-    feedback = CreationCanvas(store).query_snapshot(ResultFeedbackQuery(
-        type='result.feedback', queryId=uuid4(), projectId=pid, specId=spec_id))
-    assert (feedback['adopted'], feedback['rejected'], feedback['undecided']) == (1, 3, 0)
+    assert restored_adopted.feedback.decision == 'adopted' and restored_adopted.feedback.reason.code == 'other'
 
     _, receipt = execute(store, pid, 'history.redo', session,
-        [ver('generation_spec', undone_reject.generationSpecs[-1]), ver('result', restored_adopted), *items],
+        [ver('generation_spec', spec_of(undone_reject, spec_id)), ver('result', restored_adopted), *items],
         targetCommandId=reject_receipt.commandId)
     assert receipt.status == 'applied', receipt
     redone_reject = store.snapshot(pid)
-    assert redone_reject.generationSpecs[-1].currentResultId is None
+    assert spec_of(redone_reject, spec_id).currentResultId is None
     redone_result = next(result for result in redone_reject.results if result.id == results[3].id)
-    assert redone_result.rejected and redone_result.rejectionReason.code == 'blurry_image'
+    assert redone_result.feedback.decision == 'rejected' and redone_result.feedback.reason.code == 'blurry'
     assert CreationProjects(LocalProjects(store.local.repository)).snapshot(pid) == redone_reject
 
 
 @pytest.mark.anyio
-async def test_result_select_clears_stale_adoption_reason_and_requires_changed_versions(project):
+async def test_result_select_without_reason_keeps_legacy_contract_and_replay(project):
+    store, pid, session = project
+    spec_id, results = await generate_candidates(project, 2)
+    snapshot = store.snapshot(pid)
+    spec = next(s for s in snapshot.generationSpecs if s.id == spec_id)
+    legacy = dict(commandId=uuid4(), projectId=pid, type='result.select',
+        expectedVersions=[ver('generation_spec', spec)],
+        payload=dict(specId=spec_id, resultId=results[1].id))
+    command = parse_command(legacy)
+    rendered = command.model_dump(mode='json')
+    assert rendered['payload'] == {'specId': str(spec_id), 'resultId': str(results[1].id)}
+    assert 'reason' not in rendered['payload']
+    with_none = parse_command({**legacy, 'payload': {**legacy['payload'], 'reason': None}})
+    assert with_none.model_dump(mode='json') == rendered
+    assert command_fingerprint(with_none) == command_fingerprint(command)
+    assert command.required_versions() == [('generation_spec', spec_id)]
+
+    receipt = store.execute(command, session=session)
+    assert receipt.status == 'applied', receipt
+    assert store.execute(command, session=session) == receipt
+    selected = store.snapshot(pid)
+    assert selected.generationSpecs[-1].currentResultId == results[1].id
+    assert selected.results == snapshot.results
+    assert await feedback(store, pid) == {
+        'counts': [{'decision': 'adopted', 'reasonCode': None, 'count': 1}],
+        'results': [{
+            'specId': str(spec_id), 'jobId': str(results[1].jobId), 'resultId': str(results[1].id),
+            'assetId': str(results[1].asset.assetId), 'role': 'primary', 'decision': 'adopted',
+        }],
+    }
+
+
+@pytest.mark.anyio
+async def test_reasonless_select_after_reject_and_after_reason_uses_spec_only(project):
+    store, pid, session = project
+    spec_id, results = await generate_candidates(project, 1)
+    result = results[0]
+    snapshot = store.snapshot(pid)
+    spec = next(s for s in snapshot.generationSpecs if s.id == spec_id)
+    _, receipt = execute(store, pid, 'result.reject', session,
+        [ver('generation_spec', spec), ver('result', result)],
+        specId=spec_id, resultId=result.id, reason={'code': 'poor_quality'})
+    assert receipt.status == 'applied', receipt
+    rejected = store.snapshot(pid)
+    assert rejected.generationSpecs[-1].currentResultId is None
+    rejected_result = next(item for item in rejected.results if item.id == result.id)
+    assert rejected_result.feedback.decision == 'rejected'
+
+    spec = rejected.generationSpecs[-1]
+    legacy = parse_command(dict(commandId=uuid4(), projectId=pid, type='result.select',
+        expectedVersions=[ver('generation_spec', spec)],
+        payload=dict(specId=spec_id, resultId=result.id)))
+    assert legacy.required_versions() == [('generation_spec', spec_id)]
+    receipt = store.execute(legacy, session=session)
+    assert receipt.status == 'applied', receipt
+    selected = store.snapshot(pid)
+    assert spec_of(selected, spec_id).currentResultId == result.id
+    selected_result = next(item for item in selected.results if item.id == result.id)
+    assert selected_result.revision == rejected_result.revision
+    assert selected_result.feedback.decision == 'rejected'
+    payload = await feedback(store, pid, spec_id)
+    assert payload['counts'] == [{'decision': 'adopted', 'reasonCode': None, 'count': 1}]
+    assert payload['results'][0]['decision'] == 'adopted' and 'reason' not in payload['results'][0]
+
+    spec = spec_of(selected, spec_id)
+    _, receipt = execute(store, pid, 'result.select', session,
+        [ver('generation_spec', spec), ver('result', selected_result)],
+        specId=spec_id, resultId=result.id, reason={'code': 'other'})
+    assert receipt.status == 'applied', receipt
+    reasoned = store.snapshot(pid)
+    reasoned_result = next(item for item in reasoned.results if item.id == result.id)
+    assert reasoned_result.feedback.decision == 'adopted' and reasoned_result.feedback.reason.code == 'other'
+    receipt = execute(store, pid, 'result.select', session,
+        [ver('generation_spec', spec_of(reasoned, spec_id))],
+        specId=spec_id, resultId=result.id)[1]
+    assert receipt.status == 'noop', receipt
+    reselected = store.snapshot(pid)
+    reselected_result = next(item for item in reselected.results if item.id == result.id)
+    assert spec_of(reselected, spec_id).currentResultId == result.id
+    assert reselected_result.revision == reasoned_result.revision
+    assert reselected_result.feedback.decision == 'adopted' and reselected_result.feedback.reason.code == 'other'
+    payload = await feedback(store, pid, spec_id)
+    assert payload['counts'] == [{'decision': 'adopted', 'reasonCode': 'other', 'count': 1}]
+
+
+@pytest.mark.anyio
+async def test_superseded_adoption_feedback_and_rejection_rows(project):
     store, pid, session = project
     spec_id, results = await generate_candidates(project, 2)
     snapshot = store.snapshot(pid)
@@ -194,80 +305,31 @@ async def test_result_select_clears_stale_adoption_reason_and_requires_changed_v
     assert receipt.status == 'applied', receipt
     snapshot = store.snapshot(pid)
     spec = snapshot.generationSpecs[-1]
-    first = next(result for result in snapshot.results if result.id == results[0].id)
-    second = next(result for result in snapshot.results if result.id == results[1].id)
-    assert first.adoptionReason.code == 'poor_quality'
-    receipt = execute(store, pid, 'result.select', session,
-        [ver('generation_spec', spec), ver('result', second)],
-        specId=spec_id, resultId=second.id)[1]
-    assert receipt.status == 'rejected' and receipt.issues[0].code == 'version_required'
-    unchanged = store.snapshot(pid)
-    assert unchanged.generationSpecs[-1].currentResultId == results[0].id
-    assert next(result for result in unchanged.results if result.id == results[0].id).adoptionReason.code == 'poor_quality'
-
-    _, receipt = execute(store, pid, 'result.select', session,
-        [ver('generation_spec', spec), ver('result', second), ver('result', first)],
-        specId=spec_id, resultId=second.id)
-    assert receipt.status == 'applied', receipt
-    snapshot = store.snapshot(pid)
-    assert snapshot.generationSpecs[-1].currentResultId == results[1].id
-    first = next(result for result in snapshot.results if result.id == results[0].id)
-    second = next(result for result in snapshot.results if result.id == results[1].id)
-    assert first.adoptionReason is None and not first.rejected
-    assert second.adoptionReason is None and not second.rejected
-    feedback = CreationCanvas(store).query_snapshot(ResultFeedbackQuery(
-        type='result.feedback', queryId=uuid4(), projectId=pid, specId=spec_id))
-    assert (feedback['total'], feedback['adopted'], feedback['rejected'], feedback['undecided']) == (2, 1, 0, 1)
-    assert feedback['byReason'] == [{'reason': None, 'adopted': 1, 'rejected': 0}]
-    assert all(row['adoptionReason'] is None for row in feedback['results'])
-
-    spec = snapshot.generationSpecs[-1]
+    second = next(item for item in snapshot.results if item.id == results[1].id)
     _, receipt = execute(store, pid, 'result.select', session,
         [ver('generation_spec', spec), ver('result', second)],
         specId=spec_id, resultId=second.id, reason={'code': 'other'})
     assert receipt.status == 'applied', receipt
     snapshot = store.snapshot(pid)
+    assert snapshot.generationSpecs[-1].currentResultId == second.id
+    payload = await feedback(store, pid, spec_id)
+    assert payload['counts'] == [
+        {'decision': 'adopted', 'reasonCode': 'other', 'count': 1},
+        {'decision': 'adopted', 'reasonCode': 'poor_quality', 'count': 1},
+    ]
+    assert [row['resultId'] for row in payload['results']] == [str(result.id) for result in snapshot.results]
+
     spec = snapshot.generationSpecs[-1]
-    second = next(result for result in snapshot.results if result.id == second.id)
-    assert second.adoptionReason.code == 'other'
-    _, receipt = execute(store, pid, 'result.select', session,
-        [ver('generation_spec', spec), ver('result', second)],
-        specId=spec_id, resultId=second.id)
-    assert receipt.status == 'applied', receipt
-    reselected = store.snapshot(pid)
-    assert reselected.generationSpecs[-1].currentResultId == results[1].id
-    assert next(result for result in reselected.results if result.id == results[1].id).adoptionReason is None
-
-
-@pytest.mark.anyio
-async def test_result_select_rejected_result_without_reason_requires_result_version(project):
-    store, pid, session = project
-    spec_id, results = await generate_candidates(project, 1)
-    snapshot = store.snapshot(pid)
-    spec = next(s for s in snapshot.generationSpecs if s.id == spec_id)
-    result = results[0]
+    first = next(item for item in snapshot.results if item.id == results[0].id)
     _, receipt = execute(store, pid, 'result.reject', session,
-        [ver('generation_spec', spec), ver('result', result)],
-        specId=spec_id, resultId=result.id, reason={'code': 'poor_quality'})
+        [ver('generation_spec', spec), ver('result', first)],
+        specId=spec_id, resultId=first.id, reason={'code': 'blurry'})
     assert receipt.status == 'applied', receipt
-    snapshot = store.snapshot(pid)
-    spec = snapshot.generationSpecs[-1]
-    result = next(item for item in snapshot.results if item.id == result.id)
-    receipt = execute(store, pid, 'result.select', session,
-        [ver('generation_spec', spec)], specId=spec_id, resultId=result.id)[1]
-    assert receipt.status == 'rejected' and receipt.issues[0].code == 'version_required'
-    still = store.snapshot(pid)
-    assert still.generationSpecs[-1].currentResultId is None
-    assert next(item for item in still.results if item.id == result.id).rejected
-
-    _, receipt = execute(store, pid, 'result.select', session,
-        [ver('generation_spec', spec), ver('result', result)],
-        specId=spec_id, resultId=result.id)
-    assert receipt.status == 'applied', receipt
-    selected = store.snapshot(pid)
-    assert selected.generationSpecs[-1].currentResultId == result.id
-    chosen = next(item for item in selected.results if item.id == result.id)
-    assert not chosen.rejected and chosen.rejectionReason is None and chosen.adoptionReason is None
+    payload = await feedback(store, pid, spec_id)
+    assert payload['counts'] == [
+        {'decision': 'adopted', 'reasonCode': 'other', 'count': 1},
+        {'decision': 'rejected', 'reasonCode': 'blurry', 'count': 1},
+    ]
 
 
 @pytest.mark.anyio
@@ -299,7 +361,7 @@ async def test_result_reject_unbinding_requires_bound_item_version_and_undoes(pr
     assert receipt.status == 'rejected' and receipt.issues[0].code == 'version_required'
     unchanged = store.snapshot(pid)
     assert unchanged.generationSpecs[-1].currentResultId == result.id
-    assert not next(entry for entry in unchanged.results if entry.id == result.id).rejected
+    assert next(entry for entry in unchanged.results if entry.id == result.id).feedback is None
     assert next(entry for entry in unchanged.canvasItems if entry.id == item.id).binding.materialOverride is not None
 
     _, reject_receipt = execute(store, pid, 'result.reject', session,
@@ -310,7 +372,7 @@ async def test_result_reject_unbinding_requires_bound_item_version_and_undoes(pr
     assert rejected.generationSpecs[-1].currentResultId is None
     rejected_result = next(entry for entry in rejected.results if entry.id == result.id)
     rejected_item = next(entry for entry in rejected.canvasItems if entry.id == item.id)
-    assert rejected_result.rejected and rejected_result.rejectionReason.code == 'poor_quality'
+    assert rejected_result.feedback.decision == 'rejected' and rejected_result.feedback.reason.code == 'poor_quality'
     assert rejected_item.binding.materialOverride is None
 
     _, receipt = execute(store, pid, 'history.undo', session,
@@ -321,7 +383,7 @@ async def test_result_reject_unbinding_requires_bound_item_version_and_undoes(pr
     assert undone.generationSpecs[-1].currentResultId == result.id
     undone_result = next(entry for entry in undone.results if entry.id == result.id)
     undone_item = next(entry for entry in undone.canvasItems if entry.id == item.id)
-    assert not undone_result.rejected and undone_result.rejectionReason is None
+    assert undone_result.feedback is None
     assert undone_item.binding.materialOverride == asset_ref(asset)
 
     _, receipt = execute(store, pid, 'history.redo', session,
@@ -330,34 +392,8 @@ async def test_result_reject_unbinding_requires_bound_item_version_and_undoes(pr
     assert receipt.status == 'applied', receipt
     redone = store.snapshot(pid)
     assert redone.generationSpecs[-1].currentResultId is None
-    assert next(entry for entry in redone.results if entry.id == result.id).rejected
+    assert next(entry for entry in redone.results if entry.id == result.id).feedback.decision == 'rejected'
     assert next(entry for entry in redone.canvasItems if entry.id == item.id).binding.materialOverride is None
-
-
-@pytest.mark.anyio
-async def test_result_select_without_reason_keeps_existing_semantics(project):
-    store, pid, session = project
-    spec_id, results = await generate_candidates(project, 2)
-    spec_id, result_id = spec_id, results[0].id
-    assert ResultSelect(specId=spec_id, resultId=result_id).model_dump(mode='json') == {
-        'specId': str(spec_id), 'resultId': str(result_id),
-    }
-    snapshot = store.snapshot(pid)
-    spec = next(s for s in snapshot.generationSpecs if s.id == spec_id)
-    _, receipt = execute(store, pid, 'result.select', session,
-        [ver('generation_spec', spec)], specId=spec_id, resultId=result_id)
-    assert receipt.status == 'applied', receipt
-    snapshot = store.snapshot(pid)
-    assert snapshot.generationSpecs[-1].currentResultId == result_id
-    selected = next(result for result in snapshot.results if result.id == result_id)
-    assert selected.model_dump(mode='json').keys() == {
-        'id', 'projectId', 'revision', 'specId', 'jobId', 'asset', 'inputFingerprint', 'role',
-    }
-    feedback = CreationCanvas(store).query_snapshot(ResultFeedbackQuery(
-        type='result.feedback', queryId=uuid4(), projectId=pid))
-    assert (feedback['total'], feedback['adopted'], feedback['rejected'], feedback['undecided']) == (2, 1, 0, 1)
-    assert feedback['byReason'] == [{'reason': None, 'adopted': 1, 'rejected': 0}]
-    assert feedback['results'][0]['adoptionReason'] is None
 
 
 @pytest.mark.anyio
@@ -368,12 +404,15 @@ async def test_result_reject_validates_versions_reasons_and_spec_ownership(proje
     with pytest.raises(ValidationError, match='version_required'):
         parse_command(dict(commandId=uuid4(), projectId=pid, type='result.reject',
             expectedVersions=[], payload=dict(specId=spec_id, resultId=result.id)))
-    for reason in [{}, {'detail': '   '}, {'code': 'unknown'}]:
+    for reason in [{}, {'detail': 'missing code'}, {'code': 'unknown'}, {'code': 'poor_quality', 'detail': ''}]:
         snapshot = store.snapshot(pid)
         spec = next(s for s in snapshot.generationSpecs if s.id == spec_id)
         with pytest.raises(ValidationError):
             execute(store, pid, 'result.reject', session,
                 [ver('generation_spec', spec), ver('result', result)], specId=spec_id, resultId=result.id, reason=reason)
+    assert ResultSelect(specId=spec_id, resultId=result.id).model_dump(mode='json') == {
+        'specId': str(spec_id), 'resultId': str(result.id),
+    }
     other_spec = uuid4()
     receipt = send(store, pid, 'generationSpec.create', session=session,
         spec=dict(id=other_spec, projectId=pid, kind='text'))
@@ -385,9 +424,100 @@ async def test_result_reject_validates_versions_reasons_and_spec_ownership(proje
         specId=other_spec, resultId=result.id, reason={'code': 'other'})
     assert receipt.status == 'rejected'
     assert receipt.issues[0].code == 'invalid_input'
-    assert not store.snapshot(pid).results[0].rejected
+    assert store.snapshot(pid).results[0].feedback is None
 
-    with pytest.raises(ContractError) as failure:
-        CreationCanvas(store).query_snapshot(ResultFeedbackQuery(
-            type='result.feedback', queryId=uuid4(), projectId=pid, specId=uuid4()))
-    assert failure.value.issue.code == 'missing_object'
+
+def assert_version_required_issue(issue, kind, identity):
+    assert issue.code == 'version_required'
+    expected = contract_text('version_required',
+        entries=f'{{"objectType":"{kind}","id":"{identity}","revision":REVISION}}',
+        options=f'--expected-version {kind}:{identity}:REVISION')
+    assert issue.message == expected
+    assert len(issue.message) <= 500
+    zh = contract_message('version_required', 'zh-CN', issue.message)
+    assert zh is not None and '缺少本命令修改对象的当前版本' in zh
+    assert f'--expected-version {kind}:{identity}:REVISION' in zh
+    assert localized_error_for_language('zh-CN', chinese=issue.message, status=422, code='version_required') == zh
+
+
+def test_batch_result_feedback_missing_versions_report_version_required(project):
+    store, pid, session = project
+    before = store.snapshot(pid)
+    spec_id, result_id = uuid4(), uuid4()
+    spec_version = {'objectType': 'generation_spec', 'id': spec_id, 'revision': 1}
+    result_version = {'objectType': 'result', 'id': result_id, 'revision': 1}
+    cases = [
+        ('result.select', {'code': 'poor_quality'}, [spec_version], 'result', result_id),
+        ('result.reject', {'code': 'blurry'}, [spec_version], 'result', result_id),
+        ('result.select', {'code': 'poor_quality'}, [result_version], 'generation_spec', spec_id),
+        ('result.select', {'code': 'poor_quality'}, [], 'generation_spec', spec_id),
+        ('result.reject', None, [], 'generation_spec', spec_id),
+    ]
+    for kind, reason, versions, missing_kind, missing_id in cases:
+        payload = dict(specId=spec_id, resultId=result_id)
+        if reason is not None:
+            payload['reason'] = reason
+        command = parse_command(dict(commandId=uuid4(), projectId=pid, type='creation.batch',
+            expectedVersions=versions, payload=dict(operations=[dict(type=kind, payload=payload)])))
+        receipt = store.execute(command, session=session)
+        assert receipt.status == 'rejected', receipt
+        assert [issue.code for issue in receipt.issues] == ['version_required']
+        issue = receipt.issues[0]
+        assert issue.objectId == missing_id
+        assert_version_required_issue(issue, missing_kind, missing_id)
+        if not versions:
+            assert str(result_id) not in issue.message
+        assert store.snapshot(pid) == before
+
+
+@pytest.mark.anyio
+async def test_batch_result_feedback_retries_with_versions_then_applies(project):
+    store, pid, session = project
+    spec_id, results = await generate_candidates(project, 1)
+    result = results[0]
+    snapshot = store.snapshot(pid)
+    spec = next(item for item in snapshot.generationSpecs if item.id == spec_id)
+    before = store.snapshot(pid)
+
+    def batch(kind, reason, versions):
+        return parse_command(dict(
+            commandId=uuid4(), projectId=pid, type='creation.batch', expectedVersions=versions,
+            payload=dict(operations=[dict(type=kind, payload=dict(
+                specId=spec_id, resultId=result.id, reason=reason))])))
+
+    rejected = store.execute(batch('result.select', {'code': 'other', 'detail': 'Batch adoption'},
+        [ver('generation_spec', spec)]), session=session)
+    assert rejected.status == 'rejected'
+    assert rejected.issues[0].code == 'version_required' and rejected.issues[0].objectId == result.id
+    assert_version_required_issue(rejected.issues[0], 'result', result.id)
+    assert store.snapshot(pid) == before
+
+    receipt = store.execute(batch('result.select', {'code': 'other', 'detail': 'Batch adoption'},
+        [ver('generation_spec', spec), ver('result', result)]), session=session)
+    assert receipt.status == 'applied', receipt
+    selected = store.snapshot(pid)
+    assert spec_of(selected, spec_id).currentResultId == result.id
+    payload = await feedback(store, pid, spec_id)
+    assert payload['counts'] == [{'decision': 'adopted', 'reasonCode': 'other', 'count': 1}]
+    detail, = payload['results']
+    assert detail['reason'] == {'code': 'other', 'detail': 'Batch adoption'}
+    assert (detail['resultId'], detail['jobId'], detail['assetId']) == (
+        str(result.id), str(result.jobId), str(result.asset.assetId))
+
+    spec = spec_of(selected, spec_id)
+    stored = next(item for item in selected.results if item.id == result.id)
+    rejected = store.execute(batch('result.reject', {'code': 'blurry', 'detail': 'Batch rejection'},
+        [ver('generation_spec', spec)]), session=session)
+    assert rejected.status == 'rejected'
+    assert rejected.issues[0].code == 'version_required' and rejected.issues[0].objectId == result.id
+    assert_version_required_issue(rejected.issues[0], 'result', result.id)
+    assert store.snapshot(pid) == selected
+
+    receipt = store.execute(batch('result.reject', {'code': 'blurry', 'detail': 'Batch rejection'},
+        [ver('generation_spec', spec), ver('result', stored)]), session=session)
+    assert receipt.status == 'applied', receipt
+    rejected_state = store.snapshot(pid)
+    assert spec_of(rejected_state, spec_id).currentResultId is None
+    payload = await feedback(store, pid, spec_id)
+    assert payload['counts'] == [{'decision': 'rejected', 'reasonCode': 'blurry', 'count': 1}]
+    assert payload['results'][0]['reason'] == {'code': 'blurry', 'detail': 'Batch rejection'}

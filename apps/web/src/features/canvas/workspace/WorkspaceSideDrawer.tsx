@@ -387,15 +387,6 @@ export function WorkspaceSideDrawer({
                           item.binding.objectRef.id === spec.id,
                       ),
                   );
-                  const previousResults = specs.flatMap((spec) => {
-                    const target = results.find((result) => result.specId === spec.id);
-                    const previous = spec.currentResultId
-                      ? client.snapshot.results.find((result) => result.id === spec.currentResultId)
-                      : undefined;
-                    return previous && previous.id !== target?.id && previous.adoptionReason != null
-                      ? [previous]
-                      : [];
-                  });
                   await client.batch(
                     results.map((result) => ({
                       type: "result.select",
@@ -408,12 +399,6 @@ export function WorkspaceSideDrawer({
                       ...specs.map((spec) =>
                         objectVersion("generation_spec", spec),
                       ),
-                      ...[
-                        ...client.snapshot.results.filter((result) =>
-                          results.some((target) => target.id === result.id),
-                        ),
-                        ...previousResults,
-                      ].map((result) => objectVersion("result", result)),
                       ...items.map((item) =>
                         objectVersion("canvas_item", item),
                       ),

@@ -13,8 +13,10 @@ from opendirector.application.library.creation_assets import CreationAssets
 
 from opendirector.domain.creation.assets import AssetRef
 from opendirector.domain.creation.base import CanvasItemVersion, ObjectVersion, Point
-from opendirector.domain.creation.commands import CanvasShow, EditorWrite, Query, SpecWrite
-from opendirector.domain.creation.generation import FollowingSource, ResolvedReference
+from opendirector.domain.creation.commands import (
+    CanvasShow, EditorWrite, Query, SpecWrite, ResultFeedbackCount, ResultFeedbackEntry, ResultFeedbackResult,
+)
+from opendirector.domain.creation.generation import FollowingSource, ResolvedReference, ResultFeedback
 from opendirector.domain.creation.canvas import CanvasReferenceSources, canvas_origin, FollowingReferenceSource, PinnedReferenceSource, media_card_size, node_capabilities, TimelineCanvasItem, VideoCanvasItem
 from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
@@ -94,46 +96,6 @@ def current_asset(snapshot, item):
         result = next((r for r in snapshot.results if r.id == spec.currentResultId), None)
         return next((a for a in snapshot.assets if result and a.id == result.asset.assetId), None)
     return None
-
-
-def result_feedback(snapshot, spec_id=None):
-    if spec_id is not None and not any(spec.id == spec_id for spec in snapshot.generationSpecs):
-        raise ContractError('missing_object', '生成配置不存在。', spec_id)
-    specs = {spec.id: spec for spec in snapshot.generationSpecs}
-    rows, buckets = [], {}
-    for result in snapshot.results:
-        if result.role != 'primary' or (spec_id is not None and result.specId != spec_id):
-            continue
-        spec = specs.get(result.specId)
-        adopted = spec is not None and spec.currentResultId == result.id
-        rejected = result.rejected and not adopted
-        rows.append({
-            'resultId': str(result.id),
-            'specId': str(result.specId),
-            'jobId': str(result.jobId),
-            'assetId': str(result.asset.assetId),
-            'assetRevision': result.asset.revision,
-            'adopted': adopted,
-            'rejected': rejected,
-            'adoptionReason': result.adoptionReason.model_dump(mode='json') if result.adoptionReason else None,
-            'rejectionReason': result.rejectionReason.model_dump(mode='json') if result.rejectionReason else None,
-        })
-        if adopted or rejected:
-            reason = result.adoptionReason if adopted else result.rejectionReason
-            code = reason.code if reason else None
-            bucket = buckets.setdefault(code, {'reason': code, 'adopted': 0, 'rejected': 0})
-            bucket['adopted' if adopted else 'rejected'] += 1
-    adopted_count = sum(row['adopted'] for row in rows)
-    rejected_count = sum(row['rejected'] for row in rows)
-    return {
-        'specId': str(spec_id) if spec_id is not None else None,
-        'total': len(rows),
-        'adopted': adopted_count,
-        'rejected': rejected_count,
-        'undecided': len(rows) - adopted_count - rejected_count,
-        'byReason': sorted(buckets.values(), key=lambda entry: (entry['reason'] is not None, entry['reason'] or '')),
-        'results': rows,
-    }
 
 
 def asset_agent_run_id(snapshot, asset):
@@ -912,42 +874,26 @@ class CreationCanvas:
                            else '附加产物（音轨、字幕）不能单独否决。')
                 raise ContractError(code, message, payload.resultId)
             if kind == 'result.select':
-                for item in data['canvasItems']:
-                    if item['binding'].get('objectRef', {}).get('id') == spec['id']:
-                        self._editable(data, item['id'])
                 stream, _ = self.assets.open_media(data['project']['id'], result['asset']['assetId'])
                 stream.close()
-                previous_id = spec['currentResultId']
                 spec['currentResultId'] = result['id']
-                for item in data['canvasItems']:
-                    if item['binding'].get('objectRef', {}).get('id') == spec['id'] and item['binding']['role'] == 'generation':
-                        item['binding']['materialOverride'] = None
-                        item['editors'] = [ref for ref in item.get('editors', []) if ref['kind'] not in {'layers', 'image_crop'}]
-                if previous_id is not None and previous_id != result['id']:
-                    self._get(data, 'result', previous_id).pop('adoptionReason', None)
-                result.pop('rejected', None)
-                result.pop('rejectionReason', None)
+                self._unbind_generation_items(data, spec['id'])
                 if payload.reason is not None:
-                    result['adoptionReason'] = payload.reason.model_dump(mode='json')
-                else:
-                    result.pop('adoptionReason', None)
+                    result['feedback'] = ResultFeedback(decision='adopted', reason=payload.reason).model_dump(mode='json')
             else:
                 if spec['currentResultId'] == result['id']:
-                    for item in data['canvasItems']:
-                        if item['binding'].get('objectRef', {}).get('id') == spec['id']:
-                            self._editable(data, item['id'])
-                            if item['binding']['role'] == 'generation':
-                                item['binding']['materialOverride'] = None
-                                item['editors'] = [ref for ref in item.get('editors', []) if ref['kind'] not in {'layers', 'image_crop'}]
                     spec['currentResultId'] = None
-                result.pop('adoptionReason', None)
-                result['rejected'] = True
-                if payload.reason is not None:
-                    result['rejectionReason'] = payload.reason.model_dump(mode='json')
-                else:
-                    result.pop('rejectionReason', None)
+                    self._unbind_generation_items(data, spec['id'])
+                result['feedback'] = ResultFeedback(decision='rejected', reason=payload.reason).model_dump(mode='json')
         else:
             raise ContractError('capability_unsupported', '未实现该业务命令。')
+
+    @staticmethod
+    def _unbind_generation_items(data, spec_id):
+        for item in data['canvasItems']:
+            if item['binding'].get('objectRef', {}).get('id') == spec_id and item['binding']['role'] == 'generation':
+                item['binding']['materialOverride'] = None
+                item['editors'] = [ref for ref in item.get('editors', []) if ref['kind'] not in {'layers', 'image_crop'}]
 
     def item_status(self, project_id: UUID, item_id: UUID) -> dict:
         return self._item_view(self.projects.snapshot(project_id), item_id)
@@ -1379,6 +1325,35 @@ class CreationCanvas:
             generation = CreationGeneration(self.projects, gateway().models(self.projects.local.repository))
         return generation.precheck(snapshot, spec_ids)
 
+    @staticmethod
+    def result_feedback(snapshot, query):
+        current = {spec.id: spec.currentResultId for spec in snapshot.generationSpecs}
+        counts = {}
+        rows = []
+        for result in snapshot.results:
+            if query.specId is not None and result.specId != query.specId:
+                continue
+            feedback = result.feedback
+            adopted = current.get(result.specId) == result.id
+            if feedback is None and not adopted:
+                continue
+            if adopted:
+                decision = 'adopted'
+                reason = feedback.reason if feedback is not None and feedback.decision == 'adopted' else None
+            else:
+                decision = feedback.decision
+                reason = feedback.reason
+            code = reason.code if reason is not None else None
+            counts[(decision, code)] = counts.get((decision, code), 0) + 1
+            rows.append(ResultFeedbackEntry(
+                specId=result.specId, jobId=result.jobId, resultId=result.id, assetId=result.asset.assetId,
+                role=result.role, decision=decision, reason=reason))
+        ordered_counts = tuple(
+            ResultFeedbackCount(decision=decision, reasonCode=code, count=count)
+            for (decision, code), count in sorted(
+                counts.items(), key=lambda item: (item[0][0], item[0][1] or '')))
+        return ResultFeedbackResult(specId=query.specId, counts=ordered_counts, results=tuple(rows))
+
     async def query(self, query: Query, *, generation=None, availability=None) -> JsonValue:
         if query.type == 'canvas.status':
             return await self.wait_item_status(query.projectId, query.objectId, query.waitSeconds)
@@ -1412,7 +1387,7 @@ class CreationCanvas:
             assets = [a for a in snapshot.assets if query.objectId is None or a.id == query.objectId]
             return [history.usage(snapshot, a.id) for a in assets[query.offset:query.offset+query.limit]]
         if query.type == 'result.feedback':
-            return result_feedback(snapshot, query.specId)
+            return self.result_feedback(snapshot, query)
         def find(state):
             for (kind, object_id), value in object_index(state).items():
                 if (object_id == query.objectId

@@ -16,7 +16,7 @@ from .contract_messages import contract_error, contract_text, kebab
 from .editors import EditorDocument, TimelineDocument
 from .pipeline import PipelineCachePolicy, PipelineScope
 from opendirector.domain.rule_facts import VIDEO_PROMPT_MAX_LENGTH
-from .generation import GenerationSpec, Job, ResultReason, VideoPromptPart, Reference
+from .generation import GenerationSpec, Job, ResultFeedbackCode, ResultFeedbackReason, VideoPromptPart, Reference
 
 
 class ProjectCreate(Contract):
@@ -451,15 +451,15 @@ class JobCheckpoint(Contract):
 class ResultSelect(Contract):
     specId: UUID = Field(description='Generation configuration ID.')
     resultId: UUID = Field(description='Generation result ID.')
-    reason: ResultReason | None = Field(default=None, exclude_if=lambda value: value is None,
-        description='Optional structured reason for adopting this result.')
+    reason: ResultFeedbackReason | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional structured adoption reason. Omitted by legacy callers; when present, expectedVersions must include the result.')
 
 
 class ResultReject(Contract):
     specId: UUID = Field(description='Generation configuration ID.')
     resultId: UUID = Field(description='Generation result ID.')
-    reason: ResultReason | None = Field(default=None, exclude_if=lambda value: value is None,
-        description='Optional structured reason for rejecting this result.')
+    reason: ResultFeedbackReason | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional structured rejection reason; omit to record an explicit rejection without a reason.')
 
 
 class EditorWrite(Contract):
@@ -626,8 +626,8 @@ _COMMANDS = (
     ('JobCancelCommand', 'job.cancel', JobControl, 'Request cancellation of an existing job.'),
     ('JobRecoverCommand', 'job.recover', JobControl, 'Recover an existing job without creating a new attempt.'),
     ('JobCheckpointCommand', 'job.checkpoint', JobCheckpoint, 'Persist a job execution checkpoint.'),
-    ('ResultSelectCommand', 'result.select', ResultSelect, 'Adopt an existing generation result.'),
-    ('ResultRejectCommand', 'result.reject', ResultReject, 'Reject a generation result with an optional structured reason.'),
+    ('ResultSelectCommand', 'result.select', ResultSelect, 'Adopt an existing generation result, optionally recording a structured adoption reason.'),
+    ('ResultRejectCommand', 'result.reject', ResultReject, 'Record an explicit rejection of a generation result; rejecting the current result also clears adoption.'),
     ('EditorCreateCommand', 'editor.create', EditorWrite, 'Create an editable document only. Use timeline create for a visible timeline.'),
     ('EditorSaveCommand', 'editor.save', EditorWrite, 'Save an editable document.'),
     ('HistoryUndoCommand', 'history.undo', HistoryReplay, 'Undo a recorded reversible command.'),
@@ -874,9 +874,34 @@ class GenerationPrecheckQuery(QueryBase):
 
 
 class ResultFeedbackQuery(QueryBase):
-    type: Literal['result.feedback'] = Field(description='Read-only aggregate of result adoption and rejection reasons.')
+    type: Literal['result.feedback'] = Field(description='Read effective result adoption and rejection feedback aggregated by reason with per-result details; current adoption overrides stale stored rejection feedback.')
     specId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
         description='Optional generation configuration ID filter.')
+
+
+class ResultFeedbackCount(Contract):
+    decision: Literal['adopted', 'rejected'] = Field(description='Recorded result decision.')
+    reasonCode: ResultFeedbackCode | None = Field(default=None,
+        description='Stable reason code; null counts results without a recorded reason, including current adoption without an explicit reason.')
+    count: int = Field(strict=True, ge=1, description='Number of results with this decision and reason code.')
+
+
+class ResultFeedbackEntry(Contract):
+    specId: UUID = Field(description='Generation configuration ID.')
+    jobId: UUID = Field(description='Generation job ID.')
+    resultId: UUID = Field(description='Generation result ID.')
+    assetId: UUID = Field(description='Result asset ID.')
+    role: Literal['primary', 'dubbed_video', 'audio_track', 'subtitle', 'last_frame'] = Field(description='Result role in its generation job.')
+    decision: Literal['adopted', 'rejected'] = Field(description='Effective decision for this result; current adoption overrides stale stored rejection feedback.')
+    reason: ResultFeedbackReason | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Optional structured reason recorded for the decision.')
+
+
+class ResultFeedbackResult(Contract):
+    specId: UUID | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Applied generation configuration filter, omitted when all specs are included.')
+    counts: tuple[ResultFeedbackCount, ...] = Field(default=(), description='Adoption and rejection counts aggregated by decision and reason code.')
+    results: tuple[ResultFeedbackEntry, ...] = Field(default=(), description='Per-result feedback details including job, result and asset identities.')
 
 
 Query = Annotated[ProjectQuery | ObjectQuery | VersionsQuery | AssetSearchQuery | AssetUsageQuery |

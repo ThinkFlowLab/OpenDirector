@@ -55,6 +55,22 @@ def validate_command(command: Command, project: ProjectSnapshot):
     missing = [key for key in command.required_versions() if key not in expected]
     if missing:
         raise ContractError('version_required', command.missing_versions_message(expected), missing[0][1])
+    if command.type == 'creation.batch':
+        for operation in command.payload.operations:
+            if operation.type == 'result.select' and operation.payload.reason is not None:
+                needed = [('generation_spec', operation.payload.specId), ('result', operation.payload.resultId)]
+            elif operation.type == 'result.reject':
+                needed = [('generation_spec', operation.payload.specId), ('result', operation.payload.resultId)]
+            else:
+                continue
+            missing = [key for key in needed if key not in expected]
+            if not missing:
+                continue
+            kind, identity = missing[0]
+            entries = f'{{"objectType":"{kind}","id":"{identity}","revision":REVISION}}'
+            options = f'--expected-version {kind}:{identity}:REVISION'
+            raise ContractError('version_required',
+                                contract_text('version_required', entries=entries, options=options), identity)
     for key, version in expected.items():
         obj = index.get(key)
         if obj is None:
@@ -117,13 +133,6 @@ def validate_command(command: Command, project: ProjectSnapshot):
         if result.specId != payload.specId:
             raise ContractError('invalid_input', 'Result belongs to another generation spec', payload.resultId)
         mutated = []
-        if command.type == 'result.select':
-            if payload.reason is None and (result.rejected or result.rejectionReason is not None or result.adoptionReason is not None):
-                mutated.append(('result', result.id))
-            if spec.currentResultId is not None and spec.currentResultId != result.id:
-                previous = get('result', spec.currentResultId)
-                if previous.adoptionReason is not None:
-                    mutated.append(('result', previous.id))
         if command.type == 'result.select' or spec.currentResultId == result.id:
             for item in project.canvasItems:
                 if not isinstance(item, MediaCanvasItem) or item.binding.role != 'generation':
@@ -132,7 +141,7 @@ def validate_command(command: Command, project: ProjectSnapshot):
                 if binding.objectRef.id == spec.id and (binding.materialOverride is not None or any(
                         editor.kind in {'layers', 'image_crop'} for editor in item.editors)):
                     mutated.append(('canvas_item', item.id))
-        missing = [key for key in dict.fromkeys(mutated) if key not in expected]
+        missing = [key for key in mutated if key not in expected]
         if missing:
             entries = ', '.join(f'{{"objectType":"{kind}","id":"{identity}","revision":{get(kind, identity).revision}}}'
                                 for kind, identity in missing)

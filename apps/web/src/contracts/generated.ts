@@ -1680,20 +1680,47 @@ export interface ResultCheckInput {
   readonly humanReviewRequired?: boolean;
 }
 
+export interface ResultFeedbackInput extends ContractInput {
+  readonly decision: "adopted" | "rejected";
+  readonly reason?: ResultFeedbackReasonInput | null;
+}
+
+export interface ResultFeedbackCountInput extends ContractInput {
+  readonly decision: "adopted" | "rejected";
+  readonly reasonCode?: "ignored_instruction" | "poor_quality" | "duplicate_content" | "text_error" | "blurry" | "unable_to_generate" | "too_slow" | "ignored_reference" | "other" | null;
+  readonly count: number;
+}
+
+export interface ResultFeedbackEntryInput extends ContractInput {
+  readonly specId: string;
+  readonly jobId: string;
+  readonly resultId: string;
+  readonly assetId: string;
+  readonly role: "primary" | "dubbed_video" | "audio_track" | "subtitle" | "last_frame";
+  readonly decision: "adopted" | "rejected";
+  readonly reason?: ResultFeedbackReasonInput | null;
+}
+
 export interface ResultFeedbackQueryInput extends QueryBaseInput {
   readonly type: "result.feedback";
   readonly specId?: string | null;
 }
 
-export interface ResultReasonInput extends ContractInput {
-  readonly code?: "ignored_instruction" | "poor_quality" | "duplicate_content" | "text_error" | "blurry_image" | "cannot_generate" | "too_slow" | "ignored_reference_image" | "other" | null;
+export interface ResultFeedbackReasonInput extends ContractInput {
+  readonly code: "ignored_instruction" | "poor_quality" | "duplicate_content" | "text_error" | "blurry" | "unable_to_generate" | "too_slow" | "ignored_reference" | "other";
   readonly detail?: string | null;
+}
+
+export interface ResultFeedbackResultInput extends ContractInput {
+  readonly specId?: string | null;
+  readonly counts?: ReadonlyArray<ResultFeedbackCountInput>;
+  readonly results?: ReadonlyArray<ResultFeedbackEntryInput>;
 }
 
 export interface ResultRejectInput extends ContractInput {
   readonly specId: string;
   readonly resultId: string;
-  readonly reason?: ResultReasonInput | null;
+  readonly reason?: ResultFeedbackReasonInput | null;
 }
 
 export interface ResultRejectCommandInput extends CommandBaseInput {
@@ -1709,7 +1736,7 @@ export interface ResultRejectCommandOperationInput {
 export interface ResultSelectInput extends ContractInput {
   readonly specId: string;
   readonly resultId: string;
-  readonly reason?: ResultReasonInput | null;
+  readonly reason?: ResultFeedbackReasonInput | null;
 }
 
 export interface ResultSelectCommandInput extends CommandBaseInput {
@@ -1730,9 +1757,7 @@ export interface ResultVersionInput extends ProjectEntityInput {
   readonly role?: "primary" | "dubbed_video" | "audio_track" | "subtitle" | "last_frame";
   readonly variant?: string | null;
   readonly track?: string | null;
-  readonly adoptionReason?: ResultReasonInput | null;
-  readonly rejected?: boolean;
-  readonly rejectionReason?: ResultReasonInput | null;
+  readonly feedback?: ResultFeedbackInput | null;
 }
 
 export interface SeedanceOptionsInput extends ContractInput {
@@ -4116,20 +4141,47 @@ export interface ResultCheck {
   readonly humanReviewRequired?: boolean;
 }
 
+export interface ResultFeedback extends Contract {
+  readonly decision: "adopted" | "rejected";
+  readonly reason?: ResultFeedbackReason | null;
+}
+
+export interface ResultFeedbackCount extends Contract {
+  readonly decision: "adopted" | "rejected";
+  readonly reasonCode: "ignored_instruction" | "poor_quality" | "duplicate_content" | "text_error" | "blurry" | "unable_to_generate" | "too_slow" | "ignored_reference" | "other" | null;
+  readonly count: number;
+}
+
+export interface ResultFeedbackEntry extends Contract {
+  readonly specId: string;
+  readonly jobId: string;
+  readonly resultId: string;
+  readonly assetId: string;
+  readonly role: "primary" | "dubbed_video" | "audio_track" | "subtitle" | "last_frame";
+  readonly decision: "adopted" | "rejected";
+  readonly reason?: ResultFeedbackReason | null;
+}
+
 export interface ResultFeedbackQuery extends QueryBase {
   readonly type: "result.feedback";
   readonly specId?: string | null;
 }
 
-export interface ResultReason extends Contract {
-  readonly code?: "ignored_instruction" | "poor_quality" | "duplicate_content" | "text_error" | "blurry_image" | "cannot_generate" | "too_slow" | "ignored_reference_image" | "other" | null;
+export interface ResultFeedbackReason extends Contract {
+  readonly code: "ignored_instruction" | "poor_quality" | "duplicate_content" | "text_error" | "blurry" | "unable_to_generate" | "too_slow" | "ignored_reference" | "other";
   readonly detail?: string | null;
+}
+
+export interface ResultFeedbackResult extends Contract {
+  readonly specId?: string | null;
+  readonly counts: ReadonlyArray<ResultFeedbackCount>;
+  readonly results: ReadonlyArray<ResultFeedbackEntry>;
 }
 
 export interface ResultReject extends Contract {
   readonly specId: string;
   readonly resultId: string;
-  readonly reason?: ResultReason | null;
+  readonly reason?: ResultFeedbackReason | null;
 }
 
 export interface ResultRejectCommand extends CommandBase {
@@ -4145,7 +4197,7 @@ export interface ResultRejectCommandOperation {
 export interface ResultSelect extends Contract {
   readonly specId: string;
   readonly resultId: string;
-  readonly reason?: ResultReason | null;
+  readonly reason?: ResultFeedbackReason | null;
 }
 
 export interface ResultSelectCommand extends CommandBase {
@@ -4166,9 +4218,7 @@ export interface ResultVersion extends ProjectEntity {
   readonly role: "primary" | "dubbed_video" | "audio_track" | "subtitle" | "last_frame";
   readonly variant?: string | null;
   readonly track?: string | null;
-  readonly adoptionReason?: ResultReason | null;
-  readonly rejected?: boolean;
-  readonly rejectionReason?: ResultReason | null;
+  readonly feedback?: ResultFeedback | null;
 }
 
 export interface SeedanceOptions extends Contract {

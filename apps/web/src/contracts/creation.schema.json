@@ -16725,6 +16725,159 @@
         "title": "ResultCheck",
         "type": "object"
       },
+      "ResultFeedback": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "Latest explicit adoption or rejection decision recorded for the result.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured reason for the decision."
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "ResultFeedback",
+        "type": "object"
+      },
+      "ResultFeedbackCount": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "Recorded result decision.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reasonCode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ignored_instruction",
+                  "poor_quality",
+                  "duplicate_content",
+                  "text_error",
+                  "blurry",
+                  "unable_to_generate",
+                  "too_slow",
+                  "ignored_reference",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable reason code; null counts results without a recorded reason, including current adoption without an explicit reason.",
+            "title": "Reasoncode"
+          },
+          "count": {
+            "description": "Number of results with this decision and reason code.",
+            "minimum": 1,
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decision",
+          "count"
+        ],
+        "title": "ResultFeedbackCount",
+        "type": "object"
+      },
+      "ResultFeedbackEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "specId": {
+            "description": "Generation configuration ID.",
+            "format": "uuid",
+            "title": "Specid",
+            "type": "string"
+          },
+          "jobId": {
+            "description": "Generation job ID.",
+            "format": "uuid",
+            "title": "Jobid",
+            "type": "string"
+          },
+          "resultId": {
+            "description": "Generation result ID.",
+            "format": "uuid",
+            "title": "Resultid",
+            "type": "string"
+          },
+          "assetId": {
+            "description": "Result asset ID.",
+            "format": "uuid",
+            "title": "Assetid",
+            "type": "string"
+          },
+          "role": {
+            "description": "Result role in its generation job.",
+            "enum": [
+              "primary",
+              "dubbed_video",
+              "audio_track",
+              "subtitle",
+              "last_frame"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "decision": {
+            "description": "Effective decision for this result; current adoption overrides stale stored rejection feedback.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured reason recorded for the decision."
+          }
+        },
+        "required": [
+          "specId",
+          "jobId",
+          "resultId",
+          "assetId",
+          "role",
+          "decision"
+        ],
+        "title": "ResultFeedbackEntry",
+        "type": "object"
+      },
       "ResultFeedbackQuery": {
         "additionalProperties": false,
         "properties": {
@@ -16742,7 +16895,7 @@
           },
           "type": {
             "const": "result.feedback",
-            "description": "Read-only aggregate of result adoption and rejection reasons.",
+            "description": "Read effective result adoption and rejection feedback aggregated by reason with per-result details; current adoption overrides stale stored rejection feedback.",
             "title": "Type",
             "type": "string"
           },
@@ -16769,39 +16922,30 @@
         "title": "ResultFeedbackQuery",
         "type": "object"
       },
-      "ResultReason": {
+      "ResultFeedbackReason": {
         "additionalProperties": false,
         "properties": {
           "code": {
-            "anyOf": [
-              {
-                "enum": [
-                  "ignored_instruction",
-                  "poor_quality",
-                  "duplicate_content",
-                  "text_error",
-                  "blurry_image",
-                  "cannot_generate",
-                  "too_slow",
-                  "ignored_reference_image",
-                  "other"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "description": "Stable adoption or rejection reason code; presentation labels are localized separately.",
+            "enum": [
+              "ignored_instruction",
+              "poor_quality",
+              "duplicate_content",
+              "text_error",
+              "blurry",
+              "unable_to_generate",
+              "too_slow",
+              "ignored_reference",
+              "other"
             ],
-            "default": null,
-            "description": "Stable reason category; omitted when only free text is supplied.",
-            "title": "Code"
+            "title": "Code",
+            "type": "string"
           },
           "detail": {
             "anyOf": [
               {
-                "maxLength": 500,
+                "maxLength": 2000,
                 "minLength": 1,
-                "pattern": "\\S",
                 "type": "string"
               },
               {
@@ -16809,11 +16953,53 @@
               }
             ],
             "default": null,
-            "description": "Optional free-text explanation.",
+            "description": "Optional free-form explanation for the decision, including the other code fallback.",
             "title": "Detail"
           }
         },
-        "title": "ResultReason",
+        "required": [
+          "code"
+        ],
+        "title": "ResultFeedbackReason",
+        "type": "object"
+      },
+      "ResultFeedbackResult": {
+        "additionalProperties": false,
+        "properties": {
+          "specId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Applied generation configuration filter, omitted when all specs are included.",
+            "title": "Specid"
+          },
+          "counts": {
+            "default": [],
+            "description": "Adoption and rejection counts aggregated by decision and reason code.",
+            "items": {
+              "$ref": "#/$defs/ResultFeedbackCount"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "results": {
+            "default": [],
+            "description": "Per-result feedback details including job, result and asset identities.",
+            "items": {
+              "$ref": "#/$defs/ResultFeedbackEntry"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "title": "ResultFeedbackResult",
         "type": "object"
       },
       "ResultReject": {
@@ -16834,14 +17020,14 @@
           "reason": {
             "anyOf": [
               {
-                "$ref": "#/$defs/ResultReason"
+                "$ref": "#/$defs/ResultFeedbackReason"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "description": "Optional structured reason for rejecting this result."
+            "description": "Optional structured rejection reason; omit to record an explicit rejection without a reason."
           }
         },
         "required": [
@@ -16853,7 +17039,7 @@
       },
       "ResultRejectCommand": {
         "additionalProperties": false,
-        "description": "Reject a generation result with an optional structured reason.",
+        "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption.",
         "properties": {
           "commandId": {
             "description": "Stable command ID for idempotent replay.",
@@ -16898,7 +17084,7 @@
           },
           "payload": {
             "$ref": "#/$defs/ResultReject",
-            "description": "Reject a generation result with an optional structured reason."
+            "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption."
           }
         },
         "required": [
@@ -16912,7 +17098,7 @@
       },
       "ResultRejectCommandOperation": {
         "additionalProperties": false,
-        "description": "Reject a generation result with an optional structured reason.",
+        "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption.",
         "properties": {
           "type": {
             "const": "result.reject",
@@ -16922,7 +17108,7 @@
           },
           "payload": {
             "$ref": "#/$defs/ResultReject",
-            "description": "Reject a generation result with an optional structured reason."
+            "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption."
           }
         },
         "required": [
@@ -16950,14 +17136,14 @@
           "reason": {
             "anyOf": [
               {
-                "$ref": "#/$defs/ResultReason"
+                "$ref": "#/$defs/ResultFeedbackReason"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "description": "Optional structured reason for adopting this result."
+            "description": "Optional structured adoption reason. Omitted by legacy callers; when present, expectedVersions must include the result."
           }
         },
         "required": [
@@ -16969,7 +17155,7 @@
       },
       "ResultSelectCommand": {
         "additionalProperties": false,
-        "description": "Adopt an existing generation result.",
+        "description": "Adopt an existing generation result, optionally recording a structured adoption reason.",
         "properties": {
           "commandId": {
             "description": "Stable command ID for idempotent replay.",
@@ -17014,7 +17200,7 @@
           },
           "payload": {
             "$ref": "#/$defs/ResultSelect",
-            "description": "Adopt an existing generation result."
+            "description": "Adopt an existing generation result, optionally recording a structured adoption reason."
           }
         },
         "required": [
@@ -17028,7 +17214,7 @@
       },
       "ResultSelectCommandOperation": {
         "additionalProperties": false,
-        "description": "Adopt an existing generation result.",
+        "description": "Adopt an existing generation result, optionally recording a structured adoption reason.",
         "properties": {
           "type": {
             "const": "result.select",
@@ -17038,7 +17224,7 @@
           },
           "payload": {
             "$ref": "#/$defs/ResultSelect",
-            "description": "Adopt an existing generation result."
+            "description": "Adopt an existing generation result, optionally recording a structured adoption reason."
           }
         },
         "required": [
@@ -17131,35 +17317,17 @@
             "description": "Separated stem identity, such as speaker:0.",
             "title": "Track"
           },
-          "adoptionReason": {
+          "feedback": {
             "anyOf": [
               {
-                "$ref": "#/$defs/ResultReason"
+                "$ref": "#/$defs/ResultFeedback"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "description": "Optional reason recorded when the user adopted this result."
-          },
-          "rejected": {
-            "default": false,
-            "description": "Whether the user explicitly rejected this result.",
-            "title": "Rejected",
-            "type": "boolean"
-          },
-          "rejectionReason": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/ResultReason"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Optional reason recorded when the user rejected this result."
+            "description": "Latest explicit adoption or rejection feedback recorded on this result; omitted until recorded. Current adoption in GenerationSpec remains authoritative."
           }
         },
         "required": [
@@ -40997,6 +41165,160 @@
         "title": "ResultCheck",
         "type": "object"
       },
+      "ResultFeedback": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "Latest explicit adoption or rejection decision recorded for the result.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured reason for the decision."
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "ResultFeedback",
+        "type": "object"
+      },
+      "ResultFeedbackCount": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "Recorded result decision.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reasonCode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ignored_instruction",
+                  "poor_quality",
+                  "duplicate_content",
+                  "text_error",
+                  "blurry",
+                  "unable_to_generate",
+                  "too_slow",
+                  "ignored_reference",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable reason code; null counts results without a recorded reason, including current adoption without an explicit reason.",
+            "title": "Reasoncode"
+          },
+          "count": {
+            "description": "Number of results with this decision and reason code.",
+            "minimum": 1,
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decision",
+          "reasonCode",
+          "count"
+        ],
+        "title": "ResultFeedbackCount",
+        "type": "object"
+      },
+      "ResultFeedbackEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "specId": {
+            "description": "Generation configuration ID.",
+            "format": "uuid",
+            "title": "Specid",
+            "type": "string"
+          },
+          "jobId": {
+            "description": "Generation job ID.",
+            "format": "uuid",
+            "title": "Jobid",
+            "type": "string"
+          },
+          "resultId": {
+            "description": "Generation result ID.",
+            "format": "uuid",
+            "title": "Resultid",
+            "type": "string"
+          },
+          "assetId": {
+            "description": "Result asset ID.",
+            "format": "uuid",
+            "title": "Assetid",
+            "type": "string"
+          },
+          "role": {
+            "description": "Result role in its generation job.",
+            "enum": [
+              "primary",
+              "dubbed_video",
+              "audio_track",
+              "subtitle",
+              "last_frame"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "decision": {
+            "description": "Effective decision for this result; current adoption overrides stale stored rejection feedback.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured reason recorded for the decision."
+          }
+        },
+        "required": [
+          "specId",
+          "jobId",
+          "resultId",
+          "assetId",
+          "role",
+          "decision"
+        ],
+        "title": "ResultFeedbackEntry",
+        "type": "object"
+      },
       "ResultFeedbackQuery": {
         "additionalProperties": false,
         "properties": {
@@ -41014,7 +41336,7 @@
           },
           "type": {
             "const": "result.feedback",
-            "description": "Read-only aggregate of result adoption and rejection reasons.",
+            "description": "Read effective result adoption and rejection feedback aggregated by reason with per-result details; current adoption overrides stale stored rejection feedback.",
             "title": "Type",
             "type": "string"
           },
@@ -41041,39 +41363,30 @@
         "title": "ResultFeedbackQuery",
         "type": "object"
       },
-      "ResultReason": {
+      "ResultFeedbackReason": {
         "additionalProperties": false,
         "properties": {
           "code": {
-            "anyOf": [
-              {
-                "enum": [
-                  "ignored_instruction",
-                  "poor_quality",
-                  "duplicate_content",
-                  "text_error",
-                  "blurry_image",
-                  "cannot_generate",
-                  "too_slow",
-                  "ignored_reference_image",
-                  "other"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "description": "Stable adoption or rejection reason code; presentation labels are localized separately.",
+            "enum": [
+              "ignored_instruction",
+              "poor_quality",
+              "duplicate_content",
+              "text_error",
+              "blurry",
+              "unable_to_generate",
+              "too_slow",
+              "ignored_reference",
+              "other"
             ],
-            "default": null,
-            "description": "Stable reason category; omitted when only free text is supplied.",
-            "title": "Code"
+            "title": "Code",
+            "type": "string"
           },
           "detail": {
             "anyOf": [
               {
-                "maxLength": 500,
+                "maxLength": 2000,
                 "minLength": 1,
-                "pattern": "\\S",
                 "type": "string"
               },
               {
@@ -41081,11 +41394,57 @@
               }
             ],
             "default": null,
-            "description": "Optional free-text explanation.",
+            "description": "Optional free-form explanation for the decision, including the other code fallback.",
             "title": "Detail"
           }
         },
-        "title": "ResultReason",
+        "required": [
+          "code"
+        ],
+        "title": "ResultFeedbackReason",
+        "type": "object"
+      },
+      "ResultFeedbackResult": {
+        "additionalProperties": false,
+        "properties": {
+          "specId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Applied generation configuration filter, omitted when all specs are included.",
+            "title": "Specid"
+          },
+          "counts": {
+            "default": [],
+            "description": "Adoption and rejection counts aggregated by decision and reason code.",
+            "items": {
+              "$ref": "#/$defs/ResultFeedbackCount"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "results": {
+            "default": [],
+            "description": "Per-result feedback details including job, result and asset identities.",
+            "items": {
+              "$ref": "#/$defs/ResultFeedbackEntry"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "counts",
+          "results"
+        ],
+        "title": "ResultFeedbackResult",
         "type": "object"
       },
       "ResultReject": {
@@ -41106,14 +41465,14 @@
           "reason": {
             "anyOf": [
               {
-                "$ref": "#/$defs/ResultReason"
+                "$ref": "#/$defs/ResultFeedbackReason"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "description": "Optional structured reason for rejecting this result."
+            "description": "Optional structured rejection reason; omit to record an explicit rejection without a reason."
           }
         },
         "required": [
@@ -41125,7 +41484,7 @@
       },
       "ResultRejectCommand": {
         "additionalProperties": false,
-        "description": "Reject a generation result with an optional structured reason.",
+        "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption.",
         "properties": {
           "commandId": {
             "description": "Stable command ID for idempotent replay.",
@@ -41170,7 +41529,7 @@
           },
           "payload": {
             "$ref": "#/$defs/ResultReject",
-            "description": "Reject a generation result with an optional structured reason."
+            "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption."
           }
         },
         "required": [
@@ -41186,7 +41545,7 @@
       },
       "ResultRejectCommandOperation": {
         "additionalProperties": false,
-        "description": "Reject a generation result with an optional structured reason.",
+        "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption.",
         "properties": {
           "type": {
             "const": "result.reject",
@@ -41196,7 +41555,7 @@
           },
           "payload": {
             "$ref": "#/$defs/ResultReject",
-            "description": "Reject a generation result with an optional structured reason."
+            "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption."
           }
         },
         "required": [
@@ -41224,14 +41583,14 @@
           "reason": {
             "anyOf": [
               {
-                "$ref": "#/$defs/ResultReason"
+                "$ref": "#/$defs/ResultFeedbackReason"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "description": "Optional structured reason for adopting this result."
+            "description": "Optional structured adoption reason. Omitted by legacy callers; when present, expectedVersions must include the result."
           }
         },
         "required": [
@@ -41243,7 +41602,7 @@
       },
       "ResultSelectCommand": {
         "additionalProperties": false,
-        "description": "Adopt an existing generation result.",
+        "description": "Adopt an existing generation result, optionally recording a structured adoption reason.",
         "properties": {
           "commandId": {
             "description": "Stable command ID for idempotent replay.",
@@ -41288,7 +41647,7 @@
           },
           "payload": {
             "$ref": "#/$defs/ResultSelect",
-            "description": "Adopt an existing generation result."
+            "description": "Adopt an existing generation result, optionally recording a structured adoption reason."
           }
         },
         "required": [
@@ -41304,7 +41663,7 @@
       },
       "ResultSelectCommandOperation": {
         "additionalProperties": false,
-        "description": "Adopt an existing generation result.",
+        "description": "Adopt an existing generation result, optionally recording a structured adoption reason.",
         "properties": {
           "type": {
             "const": "result.select",
@@ -41314,7 +41673,7 @@
           },
           "payload": {
             "$ref": "#/$defs/ResultSelect",
-            "description": "Adopt an existing generation result."
+            "description": "Adopt an existing generation result, optionally recording a structured adoption reason."
           }
         },
         "required": [
@@ -41407,35 +41766,17 @@
             "description": "Separated stem identity, such as speaker:0.",
             "title": "Track"
           },
-          "adoptionReason": {
+          "feedback": {
             "anyOf": [
               {
-                "$ref": "#/$defs/ResultReason"
+                "$ref": "#/$defs/ResultFeedback"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "description": "Optional reason recorded when the user adopted this result."
-          },
-          "rejected": {
-            "default": false,
-            "description": "Whether the user explicitly rejected this result.",
-            "title": "Rejected",
-            "type": "boolean"
-          },
-          "rejectionReason": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/ResultReason"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Optional reason recorded when the user rejected this result."
+            "description": "Latest explicit adoption or rejection feedback recorded on this result; omitted until recorded. Current adoption in GenerationSpec remains authoritative."
           }
         },
         "required": [
