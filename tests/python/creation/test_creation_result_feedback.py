@@ -386,6 +386,87 @@ def test_batch_result_feedback_missing_versions_report_version_required(tmp_path
 
 
 @pytest.mark.anyio
+async def test_batch_result_feedback_missing_result_version_rejected_then_applied(tmp_path):
+    project = make_project_case(tmp_path)
+    store, pid, session = project
+    runner, _ = await generated(project)
+    try:
+        result, job = await submit_result(project, runner)
+        before = store.snapshot(pid)
+        spec = before.generationSpecs[-1]
+
+        missing_select = parse_command(dict(commandId=uuid4(), projectId=pid, type='creation.batch',
+            expectedVersions=[ver('generation_spec', spec)],
+            payload=dict(operations=[dict(type='result.select',
+                payload=dict(specId=spec.id, resultId=result.id,
+                             reason=dict(code='other', detail='Batch adoption')))])))
+        rejected = store.execute(missing_select, session=session)
+        assert rejected.status == 'rejected', rejected
+        assert [issue.code for issue in rejected.issues] == ['version_required']
+        assert rejected.issues[0].objectId == result.id
+        assert len(rejected.issues[0].message) <= 500
+        assert str(result.id) in rejected.issues[0].message
+        assert store.snapshot(pid) == before
+
+        select = parse_command(dict(commandId=uuid4(), projectId=pid, type='creation.batch',
+            expectedVersions=[ver('generation_spec', spec), ver('result', result)],
+            payload=dict(operations=[dict(type='result.select',
+                payload=dict(specId=spec.id, resultId=result.id,
+                             reason=dict(code='other', detail='Batch adoption')))])))
+        receipt = store.execute(select, session=session)
+        assert receipt.status == 'applied', receipt
+        selected = store.snapshot(pid)
+        assert selected.generationSpecs[-1].currentResultId == result.id
+        stored = next(r for r in selected.results if r.id == result.id)
+        assert stored.feedback.decision == 'adopted'
+        assert stored.feedback.reason.model_dump(mode='json') == {'code': 'other', 'detail': 'Batch adoption'}
+        payload = await feedback(store, pid, spec.id)
+        assert payload['counts'] == [{'decision': 'adopted', 'reasonCode': 'other', 'count': 1}]
+        detail, = payload['results']
+        assert detail['decision'] == 'adopted'
+        assert detail['reason'] == {'code': 'other', 'detail': 'Batch adoption'}
+        assert (detail['resultId'], detail['jobId'], detail['assetId']) == (
+            str(result.id), str(job.id), str(result.asset.assetId))
+
+        spec = selected.generationSpecs[-1]
+        stored = next(r for r in selected.results if r.id == result.id)
+        missing_reject = parse_command(dict(commandId=uuid4(), projectId=pid, type='creation.batch',
+            expectedVersions=[ver('generation_spec', spec)],
+            payload=dict(operations=[dict(type='result.reject',
+                payload=dict(specId=spec.id, resultId=result.id,
+                             reason=dict(code='blurry', detail='Batch rejection')))])))
+        rejected = store.execute(missing_reject, session=session)
+        assert rejected.status == 'rejected', rejected
+        assert [issue.code for issue in rejected.issues] == ['version_required']
+        assert rejected.issues[0].objectId == result.id
+        assert len(rejected.issues[0].message) <= 500
+        assert str(result.id) in rejected.issues[0].message
+        assert store.snapshot(pid) == selected
+
+        reject = parse_command(dict(commandId=uuid4(), projectId=pid, type='creation.batch',
+            expectedVersions=[ver('generation_spec', spec), ver('result', stored)],
+            payload=dict(operations=[dict(type='result.reject',
+                payload=dict(specId=spec.id, resultId=result.id,
+                             reason=dict(code='blurry', detail='Batch rejection')))])))
+        receipt = store.execute(reject, session=session)
+        assert receipt.status == 'applied', receipt
+        rejected_state = store.snapshot(pid)
+        assert rejected_state.generationSpecs[-1].currentResultId is None
+        stored = next(r for r in rejected_state.results if r.id == result.id)
+        assert stored.feedback.decision == 'rejected'
+        assert stored.feedback.reason.model_dump(mode='json') == {'code': 'blurry', 'detail': 'Batch rejection'}
+        payload = await feedback(store, pid, spec.id)
+        assert payload['counts'] == [{'decision': 'rejected', 'reasonCode': 'blurry', 'count': 1}]
+        detail, = payload['results']
+        assert detail['decision'] == 'rejected'
+        assert detail['reason'] == {'code': 'blurry', 'detail': 'Batch rejection'}
+        assert (detail['resultId'], detail['jobId'], detail['assetId']) == (
+            str(result.id), str(job.id), str(result.asset.assetId))
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
 async def test_result_reject_then_no_reason_select_reconciles_feedback_and_history(tmp_path):
     project = make_project_case(tmp_path)
     store, pid, session = project
