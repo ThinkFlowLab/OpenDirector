@@ -1,14 +1,14 @@
 import { generationOutput, money, uniformOutputPrice, usageDetails } from "./spendPresentation.ts";
 import { TooltipButton } from "./TooltipButton.tsx";
-import { CANVAS_TOOLS, toolModelConfigIds } from "../media-tools/toolCatalog.ts";
+import { CANVAS_TOOLS, toolModelConfigIds, type CanvasToolId, type CanvasToolTask } from "../media-tools/toolCatalog.ts";
 import { translateToolText } from "../media-tools/toolText.ts";
 import type { CanvasDocument, GenerationSettings } from "../providers/model.ts";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { errorMessage, json, request } from "../../backend/api.ts";
-import { creationClient, objectVersion } from "../../backend/creationClient.ts";
+import { creationClient, currentAsset, objectVersion } from "../../backend/creationClient.ts";
 import type { ModelConfig } from "../../backend/rules.ts";
 import { spendQuery, type PendingSpend, type QuoteView, type SpendStatus } from "../../backend/spend.ts";
-import type { ConnectionPrice, SpendPolicy, SpendQuote } from "../../contracts/generated.ts";
+import type { ConnectionPrice, ProjectSnapshot, SpendPolicy, SpendQuote } from "../../contracts/generated.ts";
 import { useI18n, useT } from "../../i18n/I18nProvider";
 import { CanvasIcon } from "./CanvasIcon";
 import { SpendDialog } from "./SpendDialog";
@@ -135,27 +135,53 @@ export function GroupEstimate({ document, groupId, models }: {
   </details>;
 }
 
-export function ToolEstimate({ projectId, itemId, tool, priceRevision }: {
-  projectId: string; itemId: string; tool: string; priceRevision: string;
+function toolQuoteInput(snapshot: ProjectSnapshot, itemId: string, input: CanvasToolId | CanvasToolTask) {
+  const item = snapshot.canvasItems.find(i => i.id === itemId);
+  if (!item) return;
+  const ref = "editors" in item ? item.editors.find(e => e.kind === "media_edit") : undefined;
+  const editor = snapshot.editorDocuments.find(e => e.id === ref?.id);
+  const saved = editor?.kind === "media_edit" ? editor.data : undefined;
+  if (typeof input === "string") {
+    if (!editor || !saved || saved.tool !== input || !saved.sources.length) return;
+    return {
+      tool: saved.tool, parameters: saved.parameters, modelConfigIds: toolModelConfigIds(saved),
+      canvas: { nodeId: itemId, sourceNodeIds: saved.sourceItems },
+      sourceAssetIds: saved.sources.map(s => s.assetId), boxes: saved.selection?.boxes ?? [],
+      maskAssetId: saved.selection?.mask?.assetId,
+      draft: { itemId, itemRevision: item.revision, editorId: editor.id, editorRevision: editor.revision },
+    };
+  }
+  const sourceAssetIds: string[] = [];
+  for (const id of input.sourceNodeIds) {
+    const source = snapshot.canvasItems.find(i => i.id === id);
+    const asset = source && currentAsset(snapshot, source);
+    if (!asset) return;
+    sourceAssetIds.push(asset.id);
+  }
+  const maskAssetId = input.selection?.maskDataUrl && saved?.tool === input.tool &&
+    saved.sources[0]?.assetId === sourceAssetIds[0] ? saved.selection?.mask?.assetId : undefined;
+  if (input.selection?.maskDataUrl && !maskAssetId) return;
+  return {
+    tool: input.tool, parameters: input.parameters, modelConfigIds: toolModelConfigIds(input),
+    canvas: { nodeId: itemId, sourceNodeIds: input.sourceNodeIds },
+    sourceAssetIds, boxes: input.selection?.boxes ?? [], maskAssetId,
+  };
+}
+
+export function ToolEstimate({ projectId, itemId, input, priceRevision }: {
+  projectId: string; itemId: string; input: CanvasToolId | CanvasToolTask; priceRevision: string;
 }) {
   const snapshot = useSnapshot(projectId);
   const { t, locale } = useI18n();
-  const item = snapshot?.canvasItems.find(i => i.id === itemId);
-  const ref = item && "editors" in item ? item.editors.find(e => e.kind === "media_edit") : undefined;
-  const editor = snapshot?.editorDocuments.find(e => e.id === ref?.id);
-  const key = JSON.stringify([projectId, itemId, item?.revision, editor?.id, editor?.revision, tool, priceRevision, snapshot?.eventCursor]);
+  const body = snapshot && toolQuoteInput(snapshot, itemId, input);
+  const key = JSON.stringify([projectId, body, priceRevision, snapshot?.eventCursor]);
   const [saved, setSaved] = useState<{ key: string; value: QuoteView }>();
   useEffect(() => {
-    if (!item || editor?.kind !== "media_edit" || editor.data.tool !== tool || !editor.data.sources.length) return;
-    const { sources, parameters, selection } = editor.data;
+    if (!body) return;
     const abort = new AbortController();
     const timer = setTimeout(() => {
       void request<QuoteView>(`/creation/projects/${projectId}/tool-tasks/quote`, {
-        ...json("POST", { id: crypto.randomUUID(), tool, parameters, sourceAssetIds: sources.map(s => s.assetId),
-          canvas: { nodeId: itemId, sourceNodeIds: editor.data.sourceItems },
-          boxes: selection?.boxes ?? [], maskAssetId: selection?.mask?.assetId,
-          modelConfigIds: toolModelConfigIds(editor.data),
-          draft: { itemId, itemRevision: item.revision, editorId: editor.id, editorRevision: editor.revision } }),
+        ...json("POST", { id: crypto.randomUUID(), ...body }),
         signal: abort.signal,
       }).then(value => { if (!abort.signal.aborted) setSaved({key, value}); }).catch(() => {});
     }, 250);

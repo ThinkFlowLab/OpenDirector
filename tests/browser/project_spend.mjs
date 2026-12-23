@@ -59,7 +59,7 @@ async function checkTranscription(page, locale, evidence) {
       services.push(config);
       await call(`/api/model-configs/${config.id}/price`, {unit: "request", rate, currency: "USD"}, "PUT");
     }
-    const [, selected] = services;
+    const [free, selected] = services;
     const audio = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-t", "1", "-f", "wav", "pipe:1"]);
     assert.equal(audio.status, 0);
     await call(path + "/commands", {type: "project.create", commandId: crypto.randomUUID(), projectId: pid,
@@ -76,15 +76,18 @@ async function checkTranscription(page, locale, evidence) {
     await page.getByRole("button", {name: en ? "Audio tools" : "音频工具", exact: true}).click();
     await page.getByRole("menuitem", {name: en ? "Transcribe speech" : "语音转录", exact: true}).click();
     const panel = page.locator(".cw-node-task-panel");
+    const estimate = page.locator(".cw-node-action-dock .cw-spend-estimate summary");
+    await panel.locator("select").selectOption(free.id);
+    await estimate.filter({hasText: "0.00"}).waitFor({timeout: 10000});
     const quote = page.waitForResponse(r => r.url().endsWith(path + "/tool-tasks/quote") &&
       r.request().postDataJSON().parameters.transcriptionModelConfigId === selected.id);
     await panel.locator("select").selectOption(selected.id);
-    await panel.locator(".cw-node-task-more").click();
-    await page.getByRole("menuitem", {name: en ? "Save parameters" : "保存参数", exact: true}).click();
+    assert.equal(await estimate.filter({hasText: "0.00"}).count(), 0);
     const response = await quote;
     assert.equal(response.request().postDataJSON().modelConfigIds["audio.transcribe"], selected.id);
     assert.equal(Number((await response.json()).amount), 0.40);
-    await page.locator(".cw-node-action-dock .cw-spend-estimate summary").filter({hasText: "0.40"}).waitFor();
+    await estimate.filter({hasText: "0.40"}).waitFor();
+    assert.equal((await call(path)).editorDocuments.length, 0);
     if (evidence) await page.screenshot({path: `${evidence}/transcription-price-${locale}.png`});
     const before = transcriptions.length;
     await panel.locator(".cw-node-task-primary").click();
@@ -93,6 +96,10 @@ async function checkTranscription(page, locale, evidence) {
     assert.equal(saved.spendCalls.length, 1);
     assert.equal(saved.spendCalls[0].line.modelConfigId, selected.id);
     assert.equal(Number(saved.spendCalls[0].calculated), 0.40);
+    const {tasks: [task]} = await until(() => call(path + "/tool-tasks"), s => s.tasks[0]?.status === "succeeded");
+    assert.equal(task.outputs.length, 1);
+    assert.equal(task.outputs[0].kind, "text");
+    console.log(locale, "transcription", selected.modelId, "USD 0.40", task.status, task.outputs[0].id);
   } finally {
     for (const config of services) await call(`/api/model-configs/${config.id}`, null, "DELETE");
   }
@@ -134,6 +141,11 @@ async function checkToolEstimate(page, locale, evidence) {
     await panel.locator(".cw-node-task-more").click();
     await page.getByRole("menuitem", {name: en ? "Save parameters" : "保存参数", exact: true}).click();
   };
+  const translation = estimate.getByText(en ? "Prompt translation" : "提示词翻译", {exact: false});
+  await panel.locator("textarea").fill("让灯光动起来");
+  await estimate.locator("summary").click();
+  await translation.waitFor();
+  assert.equal((await call(path)).editorDocuments.length, 0);
   await save("Animate the light");
   await estimate.getByText(en ? /Project total.*0\.20/ : /工程预计合计.*0\.20/).waitFor();
   const before = await call(path), callsBefore = posts.length;
@@ -164,19 +176,27 @@ async function checkToolEstimate(page, locale, evidence) {
     delivered = true;
   });
   try {
-    await save("Animate the stars");
+    await panel.locator("textarea").fill("Animate the stars");
     await until(async () => ({delayed}), value => Boolean(value.delayed));
     assert.equal(delayedStatus, 200, JSON.stringify(delayed));
     assert.equal(Number(delayed.projectAfter), 0.6);
     const selections = await panel.locator("select").evaluateAll(nodes => nodes.map(node => node.value));
-    const saved = await until(() => call(path), s => s.editorDocuments.some(e => e.data?.parameters?.prompt === "Animate the stars"));
-    const final = await submit(2);
-    await estimate.getByText(en ? /Project total.*1\.00/ : /工程预计合计.*1\.00/).waitFor();
+    const saved = await call(path);
+    assert.ok(saved.editorDocuments.some(e => e.data?.parameters?.prompt === "Animate the light"));
+    await panel.locator("textarea").fill("让星星闪烁");
+    await estimate.locator("summary").click();
+    await translation.waitFor();
     release();
     await until(async () => ({delivered}), value => value.delivered);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.match(await estimate.innerText(), en ? /Project total.*1\.00/ : /工程预计合计.*1\.00/);
-    assert.equal(await panel.locator("textarea").inputValue(), "Animate the stars");
+    assert.equal(await translation.isVisible(), true);
+    assert.equal(await panel.locator("textarea").inputValue(), "让星星闪烁");
+    await panel.locator("textarea").fill("Animate a new star");
+    await estimate.getByText(en ? /Project total.*0\.60/ : /工程预计合计.*0\.60/).waitFor();
+    assert.equal(await translation.count(), 0);
+    const final = await submit(2);
+    await estimate.getByText(en ? /Project total.*1\.00/ : /工程预计合计.*1\.00/).waitFor();
+    assert.equal(await panel.locator("textarea").inputValue(), "Animate a new star");
     assert.deepEqual(await panel.locator("select").evaluateAll(nodes => nodes.map(node => node.value)), selections);
     assert.deepEqual(final.editorDocuments, saved.editorDocuments);
     assert.deepEqual(final.canvasItems.find(i => i.id === sourceId).binding, saved.canvasItems.find(i => i.id === sourceId).binding);
@@ -190,7 +210,7 @@ async function checkToolEstimate(page, locale, evidence) {
     assert.equal(posts.length - callsBefore, 2);
     assert.ok(posts.slice(callsBefore).every(p => p.prompt === "Blue" && p.n === 1));
     if (evidence) await page.screenshot({path: `${evidence}/tool-estimate-refresh-${locale}.png`});
-    console.log(locale, "tool project total 0.20 -> 0.60 -> 1.00; late 0.60 ignored; saved prompt, sources and two USD 0.40 calls retained");
+    console.log(locale, "tool total 0.20 -> 0.60 -> 1.00; late English quote ignored while the translation was visible");
     console.log(JSON.stringify({case: "tool-estimate-refresh", locale, projectId: pid,
       eventCursors: [before.eventCursor, first.eventCursor, final.eventCursor], projectRevision: final.project.revision,
       displayed: await estimate.innerText(), delayedTotal: delayed.projectAfter, selections,

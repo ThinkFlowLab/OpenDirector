@@ -3,7 +3,7 @@ import { lazy, Suspense } from "react";
 import { previewImageSelection } from "../../../backend/imageSelections";
 import type { SettingsModelKind } from "../../providers/ModelServiceForm";
 import type { ToolSetup } from "../../providers/ToolModelSetup";
-import { isImageActionTool } from "../../media-tools/toolCatalog";
+import { isImageActionTool, type CanvasToolId, type CanvasToolTask } from "../../media-tools/toolCatalog";
 import { VideoActionEditor } from "../../media-tools/VideoActionEditor";
 import { resolveComposite } from "../../media-tools/videoSelection";
 import type { ModelConfig } from "../../../backend/rules.ts";
@@ -61,6 +61,17 @@ export function NodeActionDock({
 
   if (!activeAction || !actionNode) return null;
 
+  const imageEditor = isImageActionTool(activeAction.tool);
+  const videoEditor = actionNode.type === "video" && activeAction.tool !== "audio-transcribe";
+  const renderEstimate = (input: CanvasToolId | CanvasToolTask) => (
+    <ToolEstimate
+      projectId={doc.id}
+      itemId={actionNode.id}
+      input={input}
+      priceRevision={JSON.stringify(rt.backendCatalog.models.map((model: ModelConfig) => [model.id, model.price]))}
+    />
+  );
+
   const hidden =
     interacting ||
     references.connecting ||
@@ -101,7 +112,7 @@ export function NodeActionDock({
         data-interacting={hidden}
         inert={hidden}
       >
-        {isImageActionTool(activeAction.tool) ? (
+        {imageEditor ? (
           <Suspense fallback={null}>
             <ImageActionEditor
               modelSetup={actionSetup}
@@ -167,8 +178,7 @@ export function NodeActionDock({
               onClose={closeAction}
             />
           </Suspense>
-        ) : actionNode.type === "video" &&
-          activeAction.tool !== "audio-transcribe" ? (
+        ) : videoEditor ? (
           <VideoActionEditor
             key={activeAction.token}
             node={actionNode}
@@ -198,6 +208,7 @@ export function NodeActionDock({
           />
         ) : (
           <NodeTaskPanel
+            renderEstimate={renderEstimate}
             onTranscriptionSettings={() => onOpenModelSettings("audio")}
             modelSetup={actionSetup}
             key={activeAction.token}
@@ -217,12 +228,7 @@ export function NodeActionDock({
             onGenerate={(task) => void runToolTask(activeAction, task)}
           />
         )}
-        <ToolEstimate
-          projectId={doc.id}
-          itemId={actionNode.id}
-          tool={activeAction.tool}
-          priceRevision={JSON.stringify(rt.backendCatalog.models.map((model: ModelConfig) => model.price))}
-        />
+        {(imageEditor || videoEditor) && renderEstimate(activeAction.tool)}
       </div>
     </>
   );
