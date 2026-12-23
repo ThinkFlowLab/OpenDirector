@@ -51,6 +51,10 @@ python -m opendirector.local_h3.cli generate --prompt "雪地里的狐狸" --sec
 - `GET /api/local-h3/status`
 - `GET /api/local-h3/hardware?capabilities=t2v,r2v` 返回硬件检查与按字节计的分盘
   `space` 计划；显式传入空 `capabilities=` 时计划各项为 0，省略参数时保留默认帧能力语义
+- `GET /api/local-models/recipes/moss-image-sft-comfyui/space?accelerated=true` 为 MOSS
+  返回同样结构的 `space` 计划（运行包 `ready`/`partial`/`missing`、逐盘新增下载、长期占用、
+  安装峰值、已缓存字节与缺口、汇总、`ok` 和已验证产物），由安装准入共用的权重、运行包缓存
+  与分盘检查计算
 - `POST /api/local-h3/install` `{acceptLicense, reference}`
 - `POST /api/local-h3/start`、`POST /api/local-h3/stop`
 - `POST /api/local-h3/connection`
@@ -72,7 +76,10 @@ ComfyUI API 只绑定回环地址，并要求每次启动生成的令牌头（`X
 弹窗内是推荐配置表（系统、显卡、显存、内存、磁盘、驱动），按本机实测结果打 ✓/✕，
 并按能力显示下载进度（数据来自 `/api/local-h3/status`）。公共权重单独列出一次，
 各能力只显示其额外增加的权重。空间计划以 GiB 分别显示所选能力的实际新增下载量、
-长期占用、安装峰值、可用缓存和分盘缺口；计算会按能力去重共享权重，扣除通过校验的完整
+长期占用、安装峰值、可用缓存和分盘缺口；权重体积不等于首次总流量，新增下载只计
+所选权重中尚未通过校验的缓存部分与剩余运行包归档字节，环境预留只计入长期占用和安装
+峰值而不计入流量；Windows MOSS 部署页使用同一结构、口径和文案，覆盖冷安装、运行包
+完整或部分缓存、环境已就绪、权重缓存与分盘缺口；计算会按能力去重共享权重，扣除通过校验的完整
 权重缓存与 `.part` 已完成分块，标明运行包已就绪、部分缓存或未缓存，并在安装目录与权重缓存位于
 不同磁盘时分别计算各盘峰值与缺口。只有通过 SHA-256 校验的当前离线固定运行包完整文件和 `.part` 已完成
 分块会扣减运行包预留；旧或不完整的解压目录不算可复用缓存，修复或重装时旧目录仍在

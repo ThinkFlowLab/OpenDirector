@@ -247,18 +247,31 @@ def installation_space(root: Path, models: Path, files: Iterable[catalog.Artifac
                key=lambda entry: entry[1] - entry[2])
 
 
-def space_plan(root: Path, models: Path, capabilities=None, *, runtime_ready: bool = False,
-               installed: Iterable[str] = (), verify: bool = False) -> dict[str, object]:
-    selected_ids = catalog.selected_capabilities(capabilities)
-    installed_ids = catalog.selected_capabilities(tuple(installed))
-    retained_ids = tuple(dict.fromkeys((*selected_ids, *installed_ids)))
-    selected_files = catalog.artifacts_for(selected_ids)
-    retained_files = catalog.artifacts_for(retained_ids)
+def _unique_artifacts(files: Iterable[catalog.Artifact]) -> tuple[catalog.Artifact, ...]:
+    seen, unique = set(), []
+    for item in files:
+        if item.path in seen:
+            continue
+        seen.add(item.path)
+        unique.append(item)
+    return tuple(unique)
+
+
+def artifact_space_plan(root: Path, models: Path, selected: Iterable[catalog.Artifact], *,
+                        retained: Iterable[catalog.Artifact] | None = None,
+                        runtime_ready: bool = False, verify: bool = False,
+                        capabilities: Iterable[str] = (),
+                        installed_capabilities: Iterable[str] = ()) -> dict[str, object]:
+    """Single source for selected artifacts' download, retained and per-volume peak plan."""
+    selected_files = _unique_artifacts(selected)
+    retained_files = _unique_artifacts(
+        (*selected_files, *(selected_files if retained is None else retained)))
     usage_rows = _weight_usage(root, models, retained_files, verify=verify)
     usage = {row['artifact'].path: row for row in usage_rows}
     runtime = runtime_space(root, runtime_ready)
     runtime_cached = int(runtime['cachedBytes'])
-    if selected_ids:
+    has_selection = bool(selected_files)
+    if has_selection:
         selected_remaining = sum(int(usage[item.path]['remaining']) for item in selected_files)
         requirements = _volume_requirements(root, models, runtime_ready,
                                             runtime_cached=runtime_cached, weights=selected_remaining)
@@ -269,7 +282,7 @@ def space_plan(root: Path, models: Path, capabilities=None, *, runtime_ready: bo
         'freeBytes': free,
         'newDownloadBytes': 0,
         'longTermBytes': 0,
-        'installPeakBytes': runtime_needed + weights_remaining if selected_ids else 0,
+        'installPeakBytes': runtime_needed + weights_remaining if has_selection else 0,
         'cachedBytes': 0,
         'deficitBytes': 0,
     } for path, free, runtime_needed, weights_remaining in requirements]
@@ -281,9 +294,9 @@ def space_plan(root: Path, models: Path, capabilities=None, *, runtime_ready: bo
         index = models_index if row['location'] == 'models' else root_index
         volumes[index]['cachedBytes'] += int(row['cached'])
         volumes[index]['newDownloadBytes'] += int(row['remaining'])
-    if selected_ids:
+    if has_selection:
         volumes[root_index]['newDownloadBytes'] += int(runtime['remainingDownloadBytes'])
-    if retained_ids:
+    if retained_files:
         for item in retained_files:
             row = usage[item.path]
             index = models_index if row['location'] == 'models' else root_index
@@ -297,14 +310,25 @@ def space_plan(root: Path, models: Path, capabilities=None, *, runtime_ready: bo
         for field in ('newDownloadBytes', 'longTermBytes', 'installPeakBytes', 'cachedBytes', 'deficitBytes')
     }
     return {
-        'capabilities': list(selected_ids),
-        'installedCapabilities': list(installed_ids),
+        'capabilities': list(capabilities),
+        'installedCapabilities': list(installed_capabilities),
         'verifiedArtifacts': [row['artifact'].path for row in usage_rows if row['verified']],
         'runtime': runtime,
         'volumes': volumes,
         'totals': totals,
         'ok': all(row['deficitBytes'] == 0 for row in volumes),
     }
+
+
+def space_plan(root: Path, models: Path, capabilities=None, *, runtime_ready: bool = False,
+               installed: Iterable[str] = (), verify: bool = False) -> dict[str, object]:
+    selected_ids = catalog.selected_capabilities(capabilities)
+    installed_ids = catalog.selected_capabilities(tuple(installed))
+    retained_ids = tuple(dict.fromkeys((*selected_ids, *installed_ids)))
+    return artifact_space_plan(
+        root, models, catalog.artifacts_for(selected_ids),
+        retained=catalog.artifacts_for(retained_ids), runtime_ready=runtime_ready,
+        verify=verify, capabilities=selected_ids, installed_capabilities=installed_ids)
 
 
 def require_space(target: Path, free: int, needed: int) -> None:

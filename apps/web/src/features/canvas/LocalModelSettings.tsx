@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { HuggingFaceLink } from "../providers/HuggingFaceLink";
+import { DeploymentSpacePlan } from "../providers/DeploymentSpacePlan";
 import { errorMessage } from "../../backend/api.ts";
 import {
   installLocalH3,
@@ -16,7 +17,6 @@ import {
 import {
   capabilityIncrements,
   formatGiB,
-  spaceHasActivePlan,
 } from "../../backend/localH3Space.ts";
 import { useT } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/types.ts";
@@ -260,9 +260,6 @@ function LocalModelDialog({
   } : {};
   const nextUninstalled = model.capabilities.filter((item) => !installed.has(item.id));
   const space = localHardware?.space;
-  const hasPlan = Boolean(space && spaceHasActivePlan(space));
-  const showRuntime = hasPlan;
-  const environmentBytes = space?.runtime.longTermBytes ?? 0;
 
   return (
     <div className="cw-local-dialog-backdrop" role="presentation" onClick={onClose}>
@@ -361,69 +358,14 @@ function LocalModelDialog({
                 ))}
               </tbody>
             </table>
-            <div className="cw-local-space cw-local-space-plan" aria-live="polite"
-                 aria-label={t("models.localH3.spaceHeading")}>
-              <p><strong>{t("models.localH3.spaceHeading")}</strong></p>
-              {hardwarePending && <p>{t("localModels.disk.checking")}</p>}
-              {hardwareError && (
-                <>
-                  <p className="cw-local-space-deficit">{t("localModels.disk.failed")}</p>
-                  {hardwareErrorMessage && <p className="cw-local-hint">{hardwareErrorMessage}</p>}
-                </>
-              )}
-              {space && (
-                <>
-                  <p>{t("models.localH3.spaceSummary", {
-                    download: formatGiB(space.totals.newDownloadBytes),
-                    longTerm: formatGiB(space.totals.longTermBytes),
-                    peak: formatGiB(space.totals.installPeakBytes),
-                  })}</p>
-                  {showRuntime && space.runtime.state === "ready" && (
-                    <p>{t("models.localH3.runtimeReady", { size: formatGiB(space.runtime.cachedBytes) })}</p>
-                  )}
-                  {showRuntime && space.runtime.state === "partial" && (
-                    <p>{t("models.localH3.runtimePartial", { size: formatGiB(space.runtime.remainingDownloadBytes) })}</p>
-                  )}
-                  {showRuntime && space.runtime.state === "missing" && (
-                    <p>{t("models.localH3.runtimeMissing", { size: formatGiB(space.runtime.remainingDownloadBytes) })}</p>
-                  )}
-                  {hasPlan && space.runtime.state === "ready" && (
-                    <p className="cw-local-hint">{t("models.localH3.spaceReadyHint", {
-                      environment: formatGiB(environmentBytes),
-                    })}</p>
-                  )}
-                  {hasPlan && space.runtime.state !== "ready" && (
-                    <p className="cw-local-hint">{t("models.localH3.spaceReserveHint", {
-                      environment: formatGiB(environmentBytes),
-                      reserve: formatGiB(space.runtime.reserveBytes),
-                    })}</p>
-                  )}
-                  {space.volumes.map((row, index) => (
-                    <p key={index} className={row.deficitBytes > 0 ? "cw-local-space-deficit" : undefined}>
-                      {t("models.localH3.volumePlan", {
-                        volume: row.volume,
-                        download: formatGiB(row.newDownloadBytes),
-                        longTerm: formatGiB(row.longTermBytes),
-                        peak: formatGiB(row.installPeakBytes),
-                        free: formatGiB(row.freeBytes),
-                      })}
-                      {row.deficitBytes > 0 && " " + t("localModels.disk.short", {
-                        amount: formatGiB(row.deficitBytes),
-                      })}
-                    </p>
-                  ))}
-                  {hasPlan && space.totals.cachedBytes > 0 && (
-                    <p className="cw-local-hint">{t("models.localH3.cachedHint", {
-                      size: formatGiB(space.totals.cachedBytes),
-                    })}</p>
-                  )}
-                </>
-              )}
-              <button type="button" className="cw-settings-button" disabled={installing || busy}
-                      onClick={() => retry(probe + 1)}>
-                {t("localModels.disk.recheck")}
-              </button>
-            </div>
+            <DeploymentSpacePlan
+              plan={space}
+              pending={hardwarePending}
+              error={hardwareError}
+              errorMessage={hardwareErrorMessage}
+              onRecheck={() => retry(probe + 1)}
+              disabled={installing || busy}
+            />
             <label className="cw-local-license">
               <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
               {t("models.localH3.license")}

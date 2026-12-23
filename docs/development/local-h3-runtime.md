@@ -55,6 +55,11 @@ HTTP endpoints used by the UI:
 - `GET /api/local-h3/hardware?capabilities=t2v,r2v` returns the hardware checks
   and `space` plan in bytes; an empty `capabilities=` reports a zero plan, while
   omitting the parameter keeps the default frame capabilities
+- `GET /api/local-models/recipes/moss-image-sft-comfyui/space?accelerated=true`
+  returns the same structured space plan for MOSS (runtime `ready`/`partial`/`missing`,
+  per-volume new download, long-term usage, install peak, cached bytes and deficit,
+  totals, `ok` and verified artifacts), derived from the same weight, runtime cache
+  and volume checks used by installation admission
 - `POST /api/local-h3/install` `{acceptLicense, reference}`
 - `POST /api/local-h3/start`, `POST /api/local-h3/stop`
 - `POST /api/local-h3/connection`
@@ -83,7 +88,13 @@ driver), checked against the detected machine with ✓/✕, and per-capability
 progress bars driven by `/api/local-h3/status`. Shared common weights are listed
 once and each capability shows only the additional weight it contributes. The
 space plan reports the selected capabilities' new download, long-term retained
-size, install peak, cached bytes and per-volume deficit in GiB. It deduplicates
+size, install peak, cached bytes and per-volume deficit in GiB. It distinguishes
+weight size from first-run traffic: new download counts only selected weights that
+are not already verified in cache plus remaining runtime archive bytes, while the
+environment reserve counts toward long-term usage and install peak rather than
+traffic. The same plan shape and wording are used by Windows MOSS setup, including
+cold install, fully or partially cached runtime archives, ready environment
+occupancy, cached weights and per-volume deficits. It deduplicates
 shared weights, subtracts verified complete cached weights and completed `.part`
 chunks, reports whether the runtime package is ready, partially cached, or missing, and
 splits peaks and deficits when the install root and weight cache are on

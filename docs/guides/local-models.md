@@ -389,7 +389,7 @@ they do not download models or establish GPU compatibility.
 
 ## Generate images with MOSS-Image-SFT on Windows
 
-Before downloading, the setup screen verifies cached weights and lists the additional space needed per drive. A new inference environment reserves 12 GiB. When both folders share a drive, the two requirements are added together. Changing Turbo LoRA recalculates the estimate. Free the indicated space and select **Recheck space** to continue.
+Before downloading, the setup screen verifies cached weights and shows a per-volume space plan in GiB like H3: actual new download, long-term usage, install peak, available space and any deficit. Weight size is not the first-run traffic: on a cold install the new download also includes the remaining ComfyUI runtime archive bytes (about 1.92 GiB), while the 12 GiB environment reserve is not traffic and counts only toward long-term usage and install peak. When the runtime archives are fully or partially cached, or the environment is ready, the plan reports cached bytes, remaining runtime download and actual ready-environment occupancy separately. When both folders share a drive, the two requirements are added together. Changing Turbo LoRA recalculates the estimate. Free the indicated space and select **Recheck space** to continue.
 
 On Windows x64, choose **MOSS-Image-SFT** with **ComfyUI · CUDA** in the local model library.
 OpenDirector checks the NVIDIA GPU and driver before setup and checks PyTorch CUDA access at startup.

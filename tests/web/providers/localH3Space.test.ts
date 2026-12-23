@@ -100,3 +100,24 @@ test("H3 space hints never duplicate the GiB unit", () => {
     }
   }
 });
+
+test("MOSS and H3 space hints keep units and explain traffic versus reserve", () => {
+  const size = formatGiB(12 * 1024 ** 3);
+  for (const messages of [zhCN, enUS] as Record<string, string>[]) {
+    for (const key of [
+      "models.localH3.spaceReserveHint",
+      "models.localH3.spaceReadyHint",
+      "localModels.space.weightTrafficHint",
+      "localModels.space.runtimeArchivesCached",
+    ]) {
+      assert.ok(messages[key], `missing ${key}`);
+      const rendered = messages[key]
+        .replaceAll("{environment}", size)
+        .replaceAll("{reserve}", size)
+        .replaceAll("{size}", size);
+      assert.doesNotMatch(rendered, /GiB\s+GiB/i);
+    }
+    assert.match(messages["localModels.space.weightTrafficHint"], /new download|新增下载/i);
+    assert.match(messages["localModels.space.runtimeArchivesCached"], /cached|缓存/i);
+  }
+});
