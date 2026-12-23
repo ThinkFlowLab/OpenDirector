@@ -233,7 +233,7 @@ def _patch_agent():
     original_skills = agent.skills
     original_resolve = ModelConfigs.resolve
 
-    def resolve(self, config_id, kind):
+    def resolve(self, config_id, kind, **_kwargs):
         return dict(
             MODEL_CONFIG,
             id=str(config_id) if config_id not in (None, 'None', '') else MODEL_CONFIG['id'],
