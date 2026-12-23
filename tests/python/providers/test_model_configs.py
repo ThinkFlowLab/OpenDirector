@@ -913,6 +913,33 @@ def check_connection_request_id_rejects_changed_draft(api):
     assert list(raw["services"]) == [first.json()["providerId"]]
 
 
+def test_connection_request_id_rejects_a_changed_self_hosted_choice(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with make_api_case(tmp_path) as api:
+        check_connection_request_id_rejects_a_changed_self_hosted_choice(api)
+
+
+def check_connection_request_id_rejects_a_changed_self_hosted_choice(api):
+    client, store = api
+    request_id = str(uuid4())
+    entries = [{"kind": "agent", "modelIds": ["chat-c"]}]
+    unchosen = client.post("/api/model-configs/connections", json=connection_payload(
+        requestId=request_id, connectionType="self_hosted", selfHostedOptIn=False, entries=entries))
+    assert unchosen.status_code == 200, unchosen.text
+    chosen = client.post("/api/model-configs/connections", json=connection_payload(
+        requestId=request_id, connectionType="self_hosted", selfHostedOptIn=True, entries=entries))
+    assert chosen.status_code == 409, chosen.text
+    assert chosen.json()["code"] == "connection_request_conflict"
+    listed = client.get("/api/model-configs").json()
+    assert [(item["modelId"], item.get("selfHostedOptIn")) for item in listed] == [("chat-c", None)]
+    replayed = client.post("/api/model-configs/connections", json=connection_payload(
+        requestId=request_id, connectionType="self_hosted", selfHostedOptIn=False, entries=entries))
+    assert replayed.status_code == 200, replayed.text
+    assert replayed.json() == unchosen.json()
+    raw = json.loads((store.state_dir / "models.json").read_text())
+    assert "selfHostedOptIn" not in raw["models"][0]
+
+
 def test_connection_interrupted_write_persists_config_and_receipt_together(tmp_path, monkeypatch):
     from opendirector.infrastructure import model_configs
 

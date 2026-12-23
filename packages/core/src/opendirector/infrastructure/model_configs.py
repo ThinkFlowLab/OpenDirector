@@ -510,6 +510,7 @@ class ModelConfigs:
             'sha256', json.dumps({
                 'url': url, 'apiKey': api_key, 'entries': entries, 'connectionType': connection_type,
                 'authMode': auth_mode, 'proxyMode': proxy_mode, 'capabilityAutoCheck': capability_auto_check,
+                'selfHostedOptIn': self_hosted_opt_in,
                 'providerId': str(provider_id) if provider_id else None,
                 'previousRequestId': str(previous_request_id) if previous_request_id else None,
             }, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode(),
