@@ -2,14 +2,16 @@ import asyncio
 import json
 import socket
 import subprocess
+from decimal import Decimal
 from io import BytesIO
 from uuid import uuid4
 
 import httpx
 import pytest
-from generation_helpers import command, new_project, settled
+from generation_helpers import command, new_project, policy, review, settled
 from opendirector.agent.tools import AgentTools
 from opendirector.application.creation.creation_generation import CreationGeneration
+from opendirector.application.creation.creation_spend import review_status
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.providers.opendev_magi import BASE, MODEL, PROTOCOL
 from opendirector.infrastructure.generation_results import GenerationResults
@@ -155,6 +157,57 @@ def test_reject_invalid_inputs_before_acceptance(tmp_path_factory):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('protocol', [PROTOCOL, 'sandai_magi'])
+async def test_unsent_submission_recovers_the_approved_job_and_charge(tmp_path, mp4, protocol):
+    project = new_project(tmp_path)
+    projects, pid, session = project
+    configs = ModelConfigs(tmp_path)
+    model = configs.save('video', BASE if protocol == PROTOCOL else 'https://api.sandai.cn',
+                         MODEL, API_KEY, protocol=protocol)
+    configs.set_price(model['id'], dict(rate='0.40', unit='request', currency='USD'))
+    runner = CreationGeneration(projects, configs)
+    attempts = []
+
+    def wire(call):
+        if call.method == 'POST':
+            attempts.append(json.loads(call.content))
+            if len(attempts) == 1:
+                raise httpx.ConnectError('before send', request=call)
+            return httpx.Response(200, json={'id': '456'})
+        if call.url.path == '/result.mp4':
+            return httpx.Response(200, content=mp4)
+        url = 'https://93.184.216.34/result.mp4'
+        output = {'output': {'videoUrl': url}} if protocol == PROTOCOL else {'content': {'video_url': url}}
+        return httpx.Response(200, json={'id': '456', 'status': 'succeeded', **output})
+
+    runner.provider = GenerationProviders(runner.store, httpx.MockTransport(wire))
+    try:
+        await runner.execute(policy(projects, pid, threshold='.20', cap='.40'), session=session)
+        pending = await runner.execute(command(project, model), session=session)
+        assert pending.status == 'awaiting_confirmation' and not attempts
+        approval = review(pid, projects.snapshot(pid).spendRequests[-1])
+        await runner.execute(approval, session=session)
+        await settled(runner)
+        failed = projects.snapshot(pid)
+        job, = failed.jobs
+        released, = failed.spendCalls
+        assert job.resumeAllowed and job.recovery == 'submit' and len(attempts) == 1
+        assert released.releaseReason == 'not_sent' and review_status(failed)['held'] == 0
+
+        await runner.recover(pid, str(job.id), session=session, explicit=True, wait=True)
+        result = projects.snapshot(pid)
+        completed, = result.jobs
+        charge, = result.spendCalls
+        assert completed.id == job.id and completed.adopted and completed.externalTaskId == '456'
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+        assert len(result.spendRequests) == 1 and charge.id == released.id
+        assert charge.state == 'completed' and charge.calculated == Decimal('.40')
+        assert review_status(result)['held'] == 0
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('protocol', [PROTOCOL, 'sandai_magi'])
 async def test_unknown_submission_preserves_job_without_retry(tmp_path, protocol):
     project = new_project(tmp_path)
     configs = ModelConfigs(tmp_path)
@@ -175,6 +228,7 @@ async def test_unknown_submission_preserves_job_without_retry(tmp_path, protocol
         job = project[0].snapshot(project[1]).jobs[-1]
         assert job.externalTaskId is None and job.errorDetails.category == 'submission_unknown'
         assert job.recovery == 'review' and job.resumeAllowed is False
+        assert GenerationResults(runner.directory(project[1]), str(job.id)).submission()['submissionStarted']
         assert methods == ['POST']
     finally:
         await runner.close()
