@@ -238,7 +238,9 @@ def test_a_translation_request_does_not_receive_the_tool_source_video():
     task = dict(id=str(uuid4()), tool='video-matting', sourceAssetIds=[asset], parameters={'prompt': '帆船'},
                 modelSnapshots={'video.matting': priced('tracking'), 'text.chat': priced('translation')})
     quote = tool_quote(task, {asset: dict(fingerprint='0' * 64, durationMs=20000)})
-    assert [(line.operation, line.amount) for line in quote.lines] == [('video.matting', Decimal('.40')), ('text.chat', None)]
+    translation, matting = quote.lines
+    assert (translation.operation, translation.quantity, translation.amount) == ('text.chat', None, None)
+    assert (matting.operation, matting.quantity, matting.amount) == ('video.matting', 20, Decimal('.40'))
     assert quote.total('USD') is None
 
 
