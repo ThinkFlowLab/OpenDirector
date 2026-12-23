@@ -1,6 +1,6 @@
 import { generationOutput, money, uniformOutputPrice, usageDetails } from "./spendPresentation.ts";
 import { TooltipButton } from "./TooltipButton.tsx";
-import { CANVAS_TOOLS } from "../media-tools/toolCatalog.ts";
+import { CANVAS_TOOLS, toolModelConfigIds } from "../media-tools/toolCatalog.ts";
 import { translateToolText } from "../media-tools/toolText.ts";
 import type { CanvasDocument, GenerationSettings } from "../providers/model.ts";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -154,7 +154,7 @@ export function ToolEstimate({ projectId, itemId, tool, priceRevision }: {
         ...json("POST", { id: crypto.randomUUID(), tool, parameters, sourceAssetIds: sources.map(s => s.assetId),
           canvas: { nodeId: itemId, sourceNodeIds: editor.data.sourceItems },
           boxes: selection?.boxes ?? [], maskAssetId: selection?.mask?.assetId,
-          modelConfigIds: typeof parameters.imageModelConfigId === "string" && parameters.imageModelConfigId ? {"image.edit": parameters.imageModelConfigId} : {},
+          modelConfigIds: toolModelConfigIds(editor.data),
           draft: { itemId, itemRevision: item.revision, editorId: editor.id, editorRevision: editor.revision } }),
         signal: abort.signal,
       }).then(value => { if (!abort.signal.aborted) setSaved({key, value}); }).catch(() => {});

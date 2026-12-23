@@ -161,7 +161,7 @@ export function transcriptionSelection(capability: ToolCapability, preferredId?:
   return { mode: "choose", modelId: model.id } as const;
 }
 
-export function toolModelConfigIds(task: CanvasToolTask) {
+export function toolModelConfigIds(task: Pick<CanvasToolTask, "tool" | "parameters">) {
   const key = task.tool === "audio-transcribe"
     ? "transcriptionModelConfigId"
     : "imageModelConfigId";

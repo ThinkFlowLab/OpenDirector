@@ -29,10 +29,19 @@ const picture = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=
   "-frames:v", "1", "-threads", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"]);
 assert.equal(picture.status, 0);
 const posts = [];
+const transcriptions = [];
 const service = createServer(async (req, res) => {
-  if (req.url !== "/v1/images/generations") { res.writeHead(404).end(); return; }
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
+  if (req.url === "/v1/audio/transcriptions") {
+    const body = await new Request("http://localhost/", {
+      method: "POST", headers: { "content-type": req.headers["content-type"] }, body: Buffer.concat(chunks),
+    }).formData();
+    transcriptions.push(body.get("model"));
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ text: "Hello there." }));
+    return;
+  }
+  if (req.url !== "/v1/images/generations") { res.writeHead(404).end(); return; }
   posts.push(JSON.parse(Buffer.concat(chunks)));
   res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ b64_json: picture.stdout.toString("base64") }] }));
 });
@@ -40,6 +49,55 @@ service.listen(0, "127.0.0.1");
 await once(service, "listening");
 const browser = await launchBrowser();
 let model, translator, video;
+async function checkTranscription(page, locale, evidence) {
+  const en = locale === "en-US", pid = crypto.randomUUID(), path = `/api/creation/projects/${pid}`;
+  const services = [];
+  try {
+    for (const [modelId, rate] of [["OpenMOSS-Team/MOSS-Transcribe-Diarize", "0"], ["Qwen/Qwen3-ASR-0.6B", "0.40"]]) {
+      const config = await call("/api/model-configs", {kind: "audio", modelId, url: `http://127.0.0.1:${service.address().port}/v1`,
+        authMode: "none", connectionType: "self_hosted", protocol: "vllm_omni_asr", capabilityAutoCheck: false});
+      services.push(config);
+      await call(`/api/model-configs/${config.id}/price`, {unit: "request", rate, currency: "USD"}, "PUT");
+    }
+    const [, selected] = services;
+    const audio = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000", "-t", "1", "-f", "wav", "pipe:1"]);
+    assert.equal(audio.status, 0);
+    await call(path + "/commands", {type: "project.create", commandId: crypto.randomUUID(), projectId: pid,
+      payload: {name: "Transcription " + pid.slice(0, 8)}});
+    await page.addInitScript(value => {
+      localStorage.setItem("opendirector.locale.v1", value);
+      localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+    }, locale);
+    await page.goto(`${web}/ai-tool/ai-canvas/${pid}`);
+    await page.getByLabel(en ? "Choose local asset files" : "选择本地素材文件", {exact: true})
+      .setInputFiles({name: "speech.wav", mimeType: "audio/wav", buffer: audio.stdout});
+    const source = await until(() => call(path), s => s.canvasItems.length === 1);
+    await page.locator(`.react-flow__node[data-id="${source.canvasItems[0].id}"]`).click();
+    await page.getByRole("button", {name: en ? "Audio tools" : "音频工具", exact: true}).click();
+    await page.getByRole("menuitem", {name: en ? "Transcribe speech" : "语音转录", exact: true}).click();
+    const panel = page.locator(".cw-node-task-panel");
+    const quote = page.waitForResponse(r => r.url().endsWith(path + "/tool-tasks/quote") &&
+      r.request().postDataJSON().parameters.transcriptionModelConfigId === selected.id);
+    await panel.locator("select").selectOption(selected.id);
+    await panel.locator(".cw-node-task-more").click();
+    await page.getByRole("menuitem", {name: en ? "Save parameters" : "保存参数", exact: true}).click();
+    const response = await quote;
+    assert.equal(response.request().postDataJSON().modelConfigIds["audio.transcribe"], selected.id);
+    assert.equal(Number((await response.json()).amount), 0.40);
+    await page.locator(".cw-node-action-dock .cw-spend-estimate summary").filter({hasText: "0.40"}).waitFor();
+    if (evidence) await page.screenshot({path: `${evidence}/transcription-price-${locale}.png`});
+    const before = transcriptions.length;
+    await panel.locator(".cw-node-task-primary").click();
+    const saved = await until(() => call(path), s => s.spendCalls?.[0]?.state === "completed");
+    assert.deepEqual(transcriptions.slice(before), [selected.modelId]);
+    assert.equal(saved.spendCalls.length, 1);
+    assert.equal(saved.spendCalls[0].line.modelConfigId, selected.id);
+    assert.equal(Number(saved.spendCalls[0].calculated), 0.40);
+  } finally {
+    for (const config of services) await call(`/api/model-configs/${config.id}`, null, "DELETE");
+  }
+}
+
 async function checkToolEstimate(page, locale, evidence) {
   const en = locale === "en-US", pid = crypto.randomUUID(), path = `/api/creation/projects/${pid}`;
   page.setDefaultTimeout(20000);
@@ -491,6 +549,7 @@ try {
     }
     const toolPage = await browser.newPage(pageOptions);
     try {
+      await checkTranscription(toolPage, locale, evidence);
       await checkToolEstimate(toolPage, locale, evidence);
     } finally {
       const toolRecording = toolPage.video();
