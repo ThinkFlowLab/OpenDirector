@@ -30,7 +30,7 @@ from opendirector.domain.creation.generation import (
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
 from opendirector.domain.creation.project import ProjectSnapshot
 from opendirector.domain.creation.plan_guides import GUIDE_MISMATCH, submission_matches
-from opendirector.domain.creation.validation import ContractError
+from opendirector.domain.creation.validation import ContractError, upstream_results
 from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers.minimax_speech import is_minimax_speech
@@ -593,11 +593,12 @@ class CreationGeneration(GenerationRuntime):
         check_availability: bool = True,
         wrap_provider_validate: bool = False,
         resolved_inputs=None,
+        upstream=None,
     ):
         if resolved_inputs is None:
             config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind, require_running=True)
             public = ModelConfigPublic.from_service(config, self.availability.effective_input_rules(config))
-            effective_spec, resolved = current_generation_inputs(snapshot, spec, public.inputRules)
+            effective_spec, resolved = current_generation_inputs(snapshot, spec, public.inputRules, upstream=upstream)
             effective_spec = execution_spec(effective_spec, resolved, public.inputRules)
         else:
             config, public, effective_spec, resolved = resolved_inputs
@@ -915,7 +916,7 @@ class CreationGeneration(GenerationRuntime):
                    originItemId=payload.originItemId, previousJobId=unknown or payload.previousJobId,
                    **({'agentRunId': agent_origin[0], 'agentCallId': agent_origin[1]} if agent_origin else {}))
 
-    def prepare(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None):
+    def prepare(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None, upstream_jobs=()):
         replay = self.projects.replay(command)
         if replay is not None:
             return replay
@@ -937,7 +938,9 @@ class CreationGeneration(GenerationRuntime):
             try:
                 voice_config = self.configs.resolve(str(voice_spec.modelConfigId), 'audio', require_running=True)
                 public = ModelConfigPublic.from_service(voice_config, input_rules(voice_config))
-                prepared_spec, references = current_generation_inputs(initial, voice_spec, public.inputRules)
+                prepared_spec, references = current_generation_inputs(
+                    initial, voice_spec, public.inputRules,
+                    upstream=upstream_results(initial, command.payload.specId, upstream_jobs))
                 validate_generation(prepared_spec, public, references)
                 self.voices.validate_selection(voice_config, prepared_spec.parameters.voice, prepared_spec.parameters.voiceSelection)
             except (ValueError, ProjectError) as error:
@@ -1008,13 +1011,14 @@ class CreationGeneration(GenerationRuntime):
                     capability_failure=capability_failure,
                     check_availability=capability_identity is not None,
                     wrap_provider_validate=False,
+                    upstream=upstream_results(before, command.payload.specId, upstream_jobs),
                 )
                 job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config, resolved)})
                 data['jobs'].append(job.model_dump(mode='json'))
             return ProjectSnapshot.model_validate(data)
         return self.projects.commit(command, accept, session=session, source=source)
 
-    async def execute(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None):
+    async def execute(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None, upstream_jobs=()):
         if command.type in {'pipeline.start', 'pipeline.pause', 'pipeline.resume',
                             'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             executor = getattr(self, 'pipelines', None)
@@ -1052,7 +1056,7 @@ class CreationGeneration(GenerationRuntime):
                 await asyncio.gather(asyncio.shield(previous[1]), return_exceptions=True)
             pending = asyncio.create_task(retry_storage_lock(
                 self.prepare, command, session=session, source=source, agent_origin=agent_origin,
-                consent_job_id=consent_job_id))
+                consent_job_id=consent_job_id, upstream_jobs=upstream_jobs))
 
             async def finish():
                 try:

@@ -575,6 +575,8 @@ def localized_error_for_language(
         segment = re.fullmatch(r'组装片段「(.+)」的生成任务缺少来源画布节点（originItemId）。', chinese, re.DOTALL)
         if segment:
             return f'The generation job for assembly segment “{segment[1]}” is missing its source canvas node (originItemId).'
+        if chinese == '上游任务需已成功，并分别来自此生成配置跟随的不同节点。':
+            return 'Each upstream job must have succeeded and come from a different node this generation follows.'
     if code == 'command_conflict' and chinese == '该工程标识已经使用。':
         return 'This project ID is already in use.'
     if code == 'invalid_input' and chinese == '对象标识已存在。':

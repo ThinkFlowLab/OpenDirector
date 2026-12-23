@@ -109,7 +109,7 @@ def asset_agent_run_id(snapshot, asset):
     return str(getattr(job, 'agentRunId', '') or '') if job is not None else ''
 
 
-def resolve_reference(snapshot, reference):
+def resolve_reference(snapshot, reference, upstream=None):
     """Resolve one level only: hidden/current and cyclic sources are ordinary reads."""
     assets = {a.id: a for a in snapshot.assets}
     source_version, document_version, sources, source_title = None, None, [], ''
@@ -129,7 +129,9 @@ def resolve_reference(snapshot, reference):
                 sources = [(doc.data.main, 'main'), *((a, 'auxiliary') for a in doc.data.auxiliaries),
                            *(([(doc.data.voice, 'voice')]) if doc.data.voice else [])]
         else:
-            asset = current_asset(snapshot, item)
+            upstream_asset = (upstream or {}).get(item.id)
+            asset = (next((a for a in snapshot.assets if a.id == upstream_asset.assetId), None) if upstream_asset
+                     else current_asset(snapshot, item))
             if asset:
                 sources = [(asset_ref(asset), None)]
     if not sources:
@@ -177,7 +179,7 @@ def reference_policy(spec, values, rules=None, *, selected_frame=False):
     return tuple(output)
 
 
-def resolved_inputs(snapshot, spec_id, rules=None, *, excluded_ids=frozenset()):
+def resolved_inputs(snapshot, spec_id, rules=None, *, excluded_ids=frozenset(), upstream=None):
     spec = next(s for s in snapshot.generationSpecs if s.id == spec_id)
     mentioned = list(dict.fromkeys(part.referenceId for part in spec.promptContent or () if part.type == 'reference'))
     refs = sorted((r for r in snapshot.references if r.active and r.targetSpecId == spec_id and r.id not in excluded_ids),
@@ -188,7 +190,7 @@ def resolved_inputs(snapshot, spec_id, rules=None, *, excluded_ids=frozenset()):
             source = items.get(ref.source.id)
             if source and spec.kind not in downstream_kinds(snapshot, source):
                 raise ContractError('reference_invalid', '来源节点当前内容不支持作为该类型节点的参考。', ref.id)
-    return reference_policy(spec, [value for ref in refs for value in resolve_reference(snapshot, ref)], rules,
+    return reference_policy(spec, [value for ref in refs for value in resolve_reference(snapshot, ref, upstream)], rules,
         selected_frame=any(ref.role in {'first_frame', 'last_frame'} for ref in refs))
 
 
@@ -198,13 +200,13 @@ def reference_source_visible(ref, visible):
     return ref.sourceVersion is None or ref.sourceVersion.id in visible
 
 
-def current_generation_inputs(snapshot, spec, rules, visible=None):
+def current_generation_inputs(snapshot, spec, rules, visible=None, *, upstream=None):
     """Resolve active business references independently of canvas visibility.
 
     ``visible`` remains a projection hint for callers; hiding a display object
     does not deactivate references, remove prompt parts, or change adoption.
     """
-    return spec, resolved_inputs(snapshot, spec.id, rules)
+    return spec, resolved_inputs(snapshot, spec.id, rules, upstream=upstream)
 
 
 def validate_frame_reference_limit(snapshot):

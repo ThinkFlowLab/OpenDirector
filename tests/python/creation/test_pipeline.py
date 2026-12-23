@@ -2,6 +2,7 @@
 
 from test_creation_canvas_service import make_project_case
 import asyncio
+import subprocess
 from uuid import UUID, uuid4, uuid5
 
 import pytest
@@ -17,6 +18,7 @@ from opendirector.domain.creation.pipeline import (
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector_api.localization import localized_error_for_language
 from test_creation_canvas_service import media, project, send, ver
 
 
@@ -279,6 +281,278 @@ async def check_pipeline_partial_failure_skips_downstream_and_retry_reuses_succe
         assert provider.calls.count('step-c') == 1
         assert provider.calls.count('step-a') == 2
         assert provider.calls.count('step-b') == 1
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+class HoldingProvider(StubProvider):
+    def __init__(self):
+        super().__init__()
+        self.hold, self.held, self.release = None, asyncio.Event(), asyncio.Event()
+
+    async def generate(self, config, task, submitted):
+        if task['prompt'] == self.hold:
+            self.held.set()
+            await self.release.wait()
+        return await super().generate(config, task, submitted)
+
+
+def _two_steps(project_fixture, provider):
+    generation, pipelines, config = _make_runtime(project_fixture, provider)
+    upstream, upstream_spec = _make_text_node(project_fixture, config, 'upstream-v1')
+    downstream, downstream_spec = _make_text_node(project_fixture, config, 'downstream')
+    _link(project_fixture, upstream, downstream, downstream_spec)
+    return generation, pipelines, (upstream, upstream_spec), (downstream, downstream_spec)
+
+
+async def _pipeline_command(generation, project_fixture, kind, payload):
+    _, pid, session = project_fixture
+    command = parse_command({'type': kind, 'projectId': str(pid), 'commandId': str(uuid4()), 'payload': payload})
+    await generation.execute(command, session=session)
+    return command.commandId
+
+
+def _edit_prompt(project_fixture, spec_id, prompt):
+    store, pid, session = project_fixture
+    spec = next(s for s in store.snapshot(pid).generationSpecs if s.id == spec_id)
+    assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                spec=spec.model_copy(update={'prompt': prompt})).status == 'applied'
+
+
+def _step_jobs(project_fixture, state, items):
+    store, pid, _ = project_fixture
+    snapshot = store.snapshot(pid)
+    steps = {step['itemId']: step for step in state['steps']}
+    return [next(job for job in snapshot.jobs if str(job.id) == steps[str(item.id)]['jobId']) for item in items]
+
+
+def _reference_assets(job):
+    return [ref.asset.assetId for ref in job.inputSnapshot.references]
+
+
+@pytest.mark.anyio
+async def test_a_downstream_step_uses_the_upstream_job_of_the_same_execution(project):
+    pid = project[1]
+    provider = HoldingProvider()
+    generation, pipelines, (upstream, upstream_spec), (downstream, _) = _two_steps(project, provider)
+    scope = {'scope': {'kind': 'from_node', 'itemId': str(upstream.id)}}
+    await generation.start()
+    await pipelines.start()
+    try:
+        started = await _pipeline_command(generation, project, 'pipeline.start', scope)
+        first = await _wait_pipeline(pipelines, pid, started)
+        first_upstream, first_downstream = _step_jobs(project, first, (upstream, downstream))
+        assert first['status'] == 'succeeded' and first_upstream.adopted and first_downstream.adopted
+        assert _reference_assets(first_downstream) == [first_upstream.asset.assetId]
+
+        provider.hold = 'upstream-v1'
+        execution = await _pipeline_command(generation, project, 'pipeline.start', scope)
+        await asyncio.wait_for(provider.held.wait(), timeout=5)
+        _edit_prompt(project, upstream_spec.id, 'upstream-v2')
+        provider.release.set()
+        second = await _wait_pipeline(pipelines, pid, execution)
+        second_upstream, second_downstream = _step_jobs(project, second, (upstream, downstream))
+        assert second['status'] == 'succeeded' and not second_upstream.adopted
+        assert _reference_assets(second_downstream) == [second_upstream.asset.assetId]
+        assert not second_downstream.adopted
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+async def test_a_first_run_continues_from_an_upstream_job_edited_while_it_ran(project):
+    pid = project[1]
+    provider = HoldingProvider()
+    provider.hold = 'upstream-v1'
+    generation, pipelines, (upstream, upstream_spec), (downstream, _) = _two_steps(project, provider)
+    scope = {'scope': {'kind': 'from_node', 'itemId': str(upstream.id)}}
+    await generation.start()
+    await pipelines.start()
+    try:
+        execution = await _pipeline_command(generation, project, 'pipeline.start', scope)
+        await asyncio.wait_for(provider.held.wait(), timeout=5)
+        _edit_prompt(project, upstream_spec.id, 'upstream-v2')
+        provider.release.set()
+        state = await _wait_pipeline(pipelines, pid, execution)
+        assert state['status'] == 'succeeded', [step['issue'] for step in state['steps']]
+        upstream_job, downstream_job = _step_jobs(project, state, (upstream, downstream))
+        assert _reference_assets(downstream_job) == [upstream_job.asset.assetId]
+        assert not upstream_job.adopted and not downstream_job.adopted
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+class SpeechProvider(HoldingProvider):
+    audio = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=24000',
+                            '-t', '0.3', '-threads', '1', '-f', 'mp3', 'pipe:1'], capture_output=True, check=True).stdout
+
+    async def generate(self, config, task, submitted):
+        await super().generate(config, task, submitted)
+        return 'mp3', self.audio
+
+
+def _speech_node(project_fixture, config, prompt):
+    store, pid, session = project_fixture
+    item, spec = media(project_fixture, 'audio', title=prompt, purpose='generation')
+    parameters = type(spec.parameters).model_validate({'voice': 'voice_test-1', 'mode': 'tts', 'creationType': 'audio'})
+    assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                spec=spec.model_copy(update={'prompt': prompt, 'modelConfigId': UUID(config['id']),
+                                             'parameters': parameters})).status == 'applied'
+    return item, next(s for s in store.snapshot(pid).generationSpecs if s.id == spec.id)
+
+
+@pytest.mark.anyio
+async def test_a_first_run_speech_step_follows_an_upstream_job_edited_while_it_ran(project):
+    store, pid, _ = project
+    provider = SpeechProvider()
+    provider.hold = 'upstream-v1'
+    generation, pipelines, _ = _make_runtime(project, provider)
+    config = ModelConfigs(store.local.repository).save(
+        'audio', 'http://127.0.0.1:12345/v1', 'test-tts', '', connection_type='self_hosted', protocol='openai',
+        auth_mode='none')
+    upstream, upstream_spec = _speech_node(project, config, 'upstream-v1')
+    downstream, downstream_spec = _speech_node(project, config, 'downstream')
+    _link(project, upstream, downstream, downstream_spec)
+    await generation.start()
+    await pipelines.start()
+    try:
+        execution = await _pipeline_command(
+            generation, project, 'pipeline.start', {'scope': {'kind': 'from_node', 'itemId': str(upstream.id)}})
+        await asyncio.wait_for(provider.held.wait(), timeout=5)
+        _edit_prompt(project, upstream_spec.id, 'upstream-v2')
+        provider.release.set()
+        state = await _wait_pipeline(pipelines, pid, execution)
+        assert state['status'] == 'succeeded', [step['issue'] for step in state['steps']]
+        upstream_job, downstream_job = _step_jobs(project, state, (upstream, downstream))
+        assert _reference_assets(downstream_job) == [upstream_job.asset.assetId]
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('interruption', ['restart', 'admitted', 'pause'])
+async def test_a_continued_execution_submits_a_downstream_step_with_its_recorded_upstream_jobs(project, interruption):
+    store, pid, _ = project
+    provider = HoldingProvider()
+    generation, pipelines, (upstream, upstream_spec), (downstream, downstream_spec) = _two_steps(project, provider)
+    scope = {'scope': {'kind': 'from_node', 'itemId': str(upstream.id)}}
+    admitted = []
+    await generation.start()
+    await pipelines.start()
+    try:
+        first = await _pipeline_command(generation, project, 'pipeline.start', scope)
+        assert (await _wait_pipeline(pipelines, pid, first))['status'] == 'succeeded'
+
+        provider.hold = 'upstream-v1'
+        execution = await _pipeline_command(generation, project, 'pipeline.start', scope)
+        await asyncio.wait_for(provider.held.wait(), timeout=5)
+        _edit_prompt(project, upstream_spec.id, 'upstream-v2')
+        if interruption == 'pause':
+            await _pipeline_command(generation, project, 'pipeline.pause', {'executionId': str(execution)})
+            provider.release.set()
+            assert (await _wait_pipeline(pipelines, pid, execution, targets=('paused',)))['status'] == 'paused'
+            await _pipeline_command(generation, project, 'pipeline.resume', {'executionId': str(execution)})
+        else:
+            stopped, submit = asyncio.Event(), generation.execute
+
+            async def stop_before_dispatching(command, **options):
+                if command.type == 'generation.submit' and command.payload.specId == downstream_spec.id:
+                    if interruption == 'admitted':
+                        admitted.append((command, options, generation.prepare(command, **options)))
+                    stopped.set()
+                    raise asyncio.CancelledError
+                return await submit(command, **options)
+
+            generation.execute = stop_before_dispatching
+            provider.release.set()
+            await asyncio.wait_for(stopped.wait(), timeout=5)
+            await pipelines.close()
+            del generation.execute
+            if admitted:
+                await generation.close()
+                generation = CreationGeneration(store, generation.configs, provider)
+                command, options, receipt = admitted[0]
+                assert receipt.status == 'accepted' and provider.calls.count('downstream') == 1
+                assert await asyncio.gather(*(generation.execute(command, **options) for _ in range(2))) == [receipt] * 2
+            pipelines = generation.pipelines = PipelineExecutor(store, generation, generation.configs)
+            await pipelines.start()
+        state = await _wait_pipeline(pipelines, pid, execution)
+        assert state['status'] == 'succeeded', [step['issue'] for step in state['steps']]
+        upstream_job, downstream_job = _step_jobs(project, state, (upstream, downstream))
+        assert _reference_assets(downstream_job) == [upstream_job.asset.assetId]
+        assert not upstream_job.adopted and not downstream_job.adopted
+        assert not admitted or admitted[0][2].jobIds == (downstream_job.id,)
+        record = pipelines._read(pipelines._path(pid, execution))
+        step = next(step for step in record['steps'] if step['itemId'] == str(downstream.id))
+        assert step.get('upstreamJobIds') == [str(upstream_job.id)]
+        replays = await asyncio.gather(*(generation.execute(
+            parse_command(step['command']), source='background', upstream_jobs=(upstream_job.id,)) for _ in range(2)))
+        assert [receipt.jobIds for receipt in replays] == [(downstream_job.id,)] * 2
+        assert provider.calls.count('downstream') == 2
+        assert sum(job.originItemId == downstream.id for job in store.snapshot(pid).jobs) == 2
+    finally:
+        await pipelines.close()
+        await generation.close()
+
+
+@pytest.mark.anyio
+async def test_a_pipeline_submission_uses_only_succeeded_upstream_jobs_of_followed_nodes(project):
+    store, pid, session = project
+    generation, pipelines, config = _make_runtime(project, StubProvider(fail_prompts={'followed-broken'}))
+    followed, followed_spec = _make_text_node(project, config, 'followed')
+    other, other_spec = _make_text_node(project, config, 'other')
+    target, spec = _make_text_node(project, config, 'target')
+    _link(project, followed, target, spec)
+
+    def submit(spec_id):
+        snapshot = store.snapshot(pid)
+        fresh = next(s for s in snapshot.generationSpecs if s.id == spec_id)
+        origin = next(item for item in snapshot.canvasItems if getattr(item.binding, 'objectRef', None)
+                      and item.binding.objectRef.id == spec_id)
+        return parse_command({
+            'type': 'generation.submit', 'projectId': str(pid), 'commandId': str(uuid4()),
+            'expectedVersions': [ver('generation_spec', fresh), ver('canvas_item', origin)],
+            'payload': {'specId': str(spec_id), 'expectedSpecRevision': fresh.revision, 'originItemId': str(origin.id)},
+        })
+
+    async def finished(spec_id, prompt=None):
+        if prompt:
+            fresh = next(s for s in store.snapshot(pid).generationSpecs if s.id == spec_id)
+            assert send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', fresh)],
+                        spec=fresh.model_copy(update={'prompt': prompt})).status == 'applied'
+        receipt = await generation.execute(submit(spec_id), session=session)
+        for _ in range(200):
+            job = next(job for job in store.snapshot(pid).jobs if job.id == receipt.jobIds[0])
+            if job.status in {'succeeded', 'failed'}:
+                return job
+            await asyncio.sleep(0.02)
+        raise AssertionError('job did not finish')
+
+    await generation.start()
+    try:
+        earlier = await finished(followed_spec.id)
+        later = await finished(followed_spec.id, 'followed-again')
+        broken = await finished(followed_spec.id, 'followed-broken')
+        unrelated = await finished(other_spec.id)
+        assert broken.status == 'failed'
+        current = next(r for r in store.snapshot(pid).results
+                       if r.id == next(s for s in store.snapshot(pid).generationSpecs if s.id == followed_spec.id).currentResultId)
+        assert current.asset.assetId == later.asset.assetId != earlier.asset.assetId
+        for upstream in ([unrelated.id], [broken.id], [earlier.id, later.id], [earlier.id, earlier.id], [uuid4()]):
+            rejected = await generation.execute(submit(spec.id), session=session, upstream_jobs=tuple(upstream))
+            assert rejected.status == 'rejected' and rejected.issues[0].code == 'reference_invalid', upstream
+            message = rejected.issues[0].message
+            assert localized_error_for_language('zh-CN', chinese=message, status=422, code='reference_invalid') == message
+            assert localized_error_for_language('en-US', chinese=message, status=422, code='reference_invalid') == (
+                'Each upstream job must have succeeded and come from a different node this generation follows.')
+        accepted = await generation.execute(submit(spec.id), session=session, upstream_jobs=(earlier.id,))
+        assert accepted.status == 'accepted'
+        job = next(job for job in store.snapshot(pid).jobs if job.id == accepted.jobIds[0])
+        assert [ref.asset.assetId for ref in job.inputSnapshot.references] == [earlier.asset.assetId]
     finally:
         await pipelines.close()
         await generation.close()

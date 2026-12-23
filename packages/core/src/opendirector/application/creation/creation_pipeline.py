@@ -17,6 +17,7 @@ from opendirector.domain.creation.pipeline import (
     can_transition_execution,
     compile_pipeline,
 )
+from opendirector.domain.creation.validation import followed_sources
 from opendirector.domain.projects import ProjectError
 from opendirector.ports.gateway import gateway
 
@@ -544,6 +545,9 @@ class PipelineExecutor:
                     if spec is None:
                         raise ProjectError('找不到节点的生成配置。', 409, code='pipeline_step_invalid')
                     step_key = f"pipeline-step:{item_id}:{step['attempt']}"
+                    followed = followed_sources(snapshot, spec.id)
+                    produced = {upstream['jobId']: upstream['itemId'] for upstream in record['steps']
+                                if upstream['itemId'] in step['upstreamItemIds'] and upstream.get('jobId')}
                     command = parse_command({
                         'type': 'generation.submit',
                         'projectId': str(project_id),
@@ -557,6 +561,8 @@ class PipelineExecutor:
                         },
                     })
                     step['command'] = command.model_dump(mode='json')
+                    step['upstreamJobIds'] = [str(job.id) for job in snapshot.jobs if job.originItemId in followed
+                                              and str(job.originItemId) == produced.get(str(job.id))]
                     step['status'] = 'running'
                     record['updatedAt'] = time_ns()
                     await self._persist(record)
@@ -564,7 +570,8 @@ class PipelineExecutor:
                 command = parse_command(step['command'])
                 receipt = await self._replay_or_check_cancelled(record, command)
                 if receipt is None:
-                    receipt = await self.generation.execute(command, source='background')
+                    receipt = await self.generation.execute(command, source='background', upstream_jobs=tuple(
+                        UUID(job_id) for job_id in step.get('upstreamJobIds', ())))
                 if receipt.status == 'rejected':
                     issue = receipt.issues[0]
                     raise ProjectError(issue.message, 409, code=issue.code)

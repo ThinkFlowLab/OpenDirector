@@ -123,6 +123,22 @@ def validate_command(command: Command, project: ProjectSnapshot):
             raise ContractError('invalid_input', 'Editor document kind cannot change', current.id)
 
 
+def followed_sources(project: ProjectSnapshot, spec_id: UUID) -> set[UUID]:
+    return {ref.source.id for ref in project.references
+            if ref.active and ref.targetSpecId == spec_id and ref.binding == 'follow_current'}
+
+
+def upstream_results(project: ProjectSnapshot, spec_id: UUID, job_ids) -> dict:
+    followed, jobs, results = followed_sources(project, spec_id), {job.id: job for job in project.jobs}, {}
+    for job_id in job_ids:
+        job = jobs.get(job_id)
+        if (job is None or job.status != 'succeeded' or job.asset is None or job.originItemId not in followed
+                or job.originItemId in results):
+            raise ContractError('reference_invalid', '上游任务需已成功，并分别来自此生成配置跟随的不同节点。', job_id)
+        results[job.originItemId] = job.asset
+    return results
+
+
 def validate_published_plans(command: Command, before: ProjectSnapshot, after: ProjectSnapshot) -> None:
     invalid = invalid_pictures(after)
     if invalid:

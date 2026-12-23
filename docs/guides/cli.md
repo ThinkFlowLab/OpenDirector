@@ -357,6 +357,11 @@ Updates and resizes require the `canvas_item` revision returned by `show`. Recei
 使用 `group configure-assembly --file assembly.json` 保存分组、目标时间线、成片节点和各段保留区间，再用 `pipeline start` 启动分组。Pipeline 复用输入未变化的片段，组装已采用的结果，并保留时间线的原声音轨。使用回执的 `pipelineExecutionId` 调用 `query pipeline.execution.get --object-id EXECUTION_ID`，重开项目后可继续查看执行记录。
 
 Use `group configure-assembly --file assembly.json` to save the group, target timeline, output node, and kept frame ranges. Start the group with `pipeline start`. The Pipeline reuses segments with unchanged inputs, assembles adopted outputs, and preserves the timeline soundtrack. Read the durable execution with `query pipeline.execution.get --object-id EXECUTION_ID` and the `pipelineExecutionId` from the start receipt.
+
+Pipeline 的后续步骤使用本次执行中上游步骤生成的结果作为跟随参考，即使执行期间上游节点被修改或采用了其他结果。此时新结果与节点当前结果不一致，保留为候选，不会自动采用。
+
+A downstream Pipeline step uses the results its upstream steps produced in the same execution for its following references, even when an upstream node is edited or adopts another result while the execution runs. The new result then differs from the nodes' current results, so it stays a candidate and is not adopted automatically.
+
 ## 在 Agent 命令中使用聊天引用
 
 在 Agent 会话中，`project show` 按消息中的顺序返回 `turnReferences`。选择画布节点时，每项记录节点 ID 和提交时选中的 `AssetRef`。直接上传到聊天的文件只携带 `AssetRef`。创建生成节点时，可重复传入 `--turn-reference` 来固定引用版本。视频裁切需要画布视频节点，会发布一个新节点并在编辑快照中保存来源和裁切时间。
