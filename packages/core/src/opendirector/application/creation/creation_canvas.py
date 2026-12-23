@@ -25,6 +25,7 @@ from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.voices import connection_matches, voice_incompatibility
 from opendirector.ports.gateway import gateway
 from opendirector.ports.execution import live_snapshot
 
@@ -683,17 +684,40 @@ class CreationCanvas:
             return
         parameters = spec['parameters']
         subject_id = parameters.get('speechSubjectId')
-        if not subject_id or parameters['creationType'] != 'audio' or parameters.get('voice'):
+        if (not subject_id or parameters['creationType'] != 'audio' or parameters['mode'] != 'tts'
+                or parameters.get('voice') or parameters.get('voiceSelection')):
             return
         item = next((item for item in data['canvasItems'] if item['id'] == subject_id), None)
         if not item or item['kind'] != 'subject' or item['binding']['role'] != 'editor':
             return
         document = self._get(data, 'editor_document', item['binding']['objectRef']['id'])
         binding = document['data'].get('defaultSpeechVoice')
-        if binding and binding['modelConfigId'] == spec['modelConfigId']:
-            parameters['voice'] = binding['voiceName']
-            if binding.get('voiceSelection'):
-                parameters['voiceSelection'] = binding['voiceSelection']
+        if not binding or binding['modelConfigId'] != spec['modelConfigId']:
+            return
+        models = gateway().models(self.projects.local.repository)
+        try:
+            config = models.resolve(spec['modelConfigId'], 'audio')
+            rules = input_rules(config)
+        except ProjectError:
+            return
+        if config['protocol'] not in {'openai', 'bailian_audio'} or rules.get('audioTasks'):
+            return
+
+        selection = binding.get('voiceSelection')
+        library = rules.get('voiceLibrary')
+        if bool(library) != bool(selection):
+            return
+        if selection and (
+            not connection_matches(library, selection['connectionId'], config)
+            or voice_incompatibility(
+                library, selection['hasReferenceAudio'], selection.get('refText'),
+                uploaded=selection['source'] == 'uploaded', embedding_dim=selection.get('embeddingDim'),
+            )
+        ):
+            return
+        parameters['voice'] = binding['voiceName']
+        if selection:
+            parameters['voiceSelection'] = selection
 
     def _mutate(self, data, kind, payload):
         value = payload.model_dump(mode='json', exclude_unset=True)

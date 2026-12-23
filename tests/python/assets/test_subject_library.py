@@ -11,6 +11,8 @@ from test_library import app, client, store, png, upload
 from test_creation_canvas_service import project, send, ver
 from opendirector.application.creation.creation_canvas import asset_ref
 from opendirector.infrastructure.creation_uploads import CreationUploads
+from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector.domain.voices import voice_library_capabilities
 
 
 pytestmark = pytest.mark.cpu
@@ -27,10 +29,25 @@ def test_project_subject_round_trips_default_speech_voice():
     assert restored.defaultSpeechVoice.modelConfigId == 'speech'
 
 
-def test_project_commands_inherit_character_voice_and_keep_line_overrides(project):
+@pytest.mark.parametrize('scenario', ['compatible', 'changed_connection', 'missing_selection'])
+def test_project_commands_inherit_character_voice_and_keep_line_overrides(project, scenario):
     store, pid, session = project
-    doc_id, item_id, model_id = uuid4(), uuid4(), uuid4()
-    voice = dict(modelConfigId=str(model_id), voiceName='Vivian')
+    doc_id, item_id = uuid4(), uuid4()
+    configs = ModelConfigs(store.local.repository)
+    model_name = 'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice'
+    config = configs.save('audio', 'http://localhost:8080/v1', model_name, '', connection_type='self_hosted')
+    model_id = config['id']
+    library = voice_library_capabilities(configs.resolve(model_id, 'audio'))
+    selection = dict(connectionId=library['connectionId'], voiceId='Vivian', name='Vivian',
+                     source='builtin', hasReferenceAudio=False)
+    voice = dict(modelConfigId=model_id, voiceName='Vivian')
+    if scenario != 'missing_selection':
+        voice['voiceSelection'] = selection
+    if scenario == 'changed_connection':
+        updated_config = configs.save('audio', 'http://localhost:8081/v1', model_name, '', model_id,
+                                      connection_type='self_hosted')
+        assert updated_config['id'] == model_id
+        assert voice_library_capabilities(configs.resolve(model_id, 'audio'))['connectionId'] != selection['connectionId']
     assert send(store, pid, 'creation.batch', session=session, operations=[
         dict(type='editor.create', payload=dict(document=dict(
             id=doc_id, projectId=pid, kind='subject', data=dict(defaultSpeechVoice=voice)))),
@@ -44,16 +61,25 @@ def test_project_commands_inherit_character_voice_and_keep_line_overrides(projec
             id=spec_id, projectId=pid, kind='audio', modelConfigId=config_id,
             prompt='Test dialogue', parameters=dict(speechSubjectId=item_id))).status == 'applied'
     specs = {spec.id: spec for spec in store.snapshot(pid).generationSpecs}
-    assert specs[first].parameters.voice == specs[second].parameters.voice == 'Vivian'
+    inherited = 'Vivian' if scenario == 'compatible' else None
+    assert specs[first].parameters.voice == specs[second].parameters.voice == inherited
+    first_selection = specs[first].parameters.voiceSelection
+    assert (first_selection.connectionId if first_selection else None) == (
+        selection['connectionId'] if scenario == 'compatible' else None
+    )
     assert specs[incompatible].parameters.voice is None
     updated = specs[second].model_dump(mode='json')
-    updated['parameters']['voice'] = 'Ryan'
+    updated['parameters'].update(voice='Ryan', voiceSelection={
+        **selection, 'voiceId': 'Ryan', 'name': 'Ryan',
+        'connectionId': voice_library_capabilities(configs.resolve(model_id, 'audio'))['connectionId'],
+    })
     assert send(store, pid, 'generationSpec.update', session=session,
         versions=[ver('generation_spec', specs[second])], spec=updated).status == 'applied'
     snapshot = store.snapshot(pid)
     specs = {spec.id: spec for spec in snapshot.generationSpecs}
-    assert specs[first].parameters.voice == 'Vivian'
+    assert specs[first].parameters.voice == inherited
     assert specs[second].parameters.voice == 'Ryan'
+    assert specs[second].parameters.voiceSelection.voiceId == 'Ryan'
     assert specs[second].parameters.speechSubjectId == item_id
     assert snapshot.editorDocuments[0].data.defaultSpeechVoice.voiceName == 'Vivian'
 
