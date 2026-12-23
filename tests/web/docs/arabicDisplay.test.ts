@@ -76,7 +76,7 @@ test("Arabic plurals use zero one two few many and other forms", () => {
   assert.equal(translate("ar-EG", "settings.workspace"), "مجلد بيانات المشاريع");
   assert.equal(
     translate("ar-EG", "settings.workspaceHint"),
-    "تعيش المشاريع والأصول وبيانات المشروع هنا. تقع بيئات الاستدلال افتراضيًا في المجلد الفرعي .opendirector/local-inference. اختر مجلدًا خاصًا موثوقًا. أعد التشغيل لتبديل المشاريع. تبقى إعدادات التطبيق وبيانات الاعتماد في مكانها.",
+    "تعيش المشاريع والأصول وبيانات المشروع هنا. تقع بيئات الاستدلال افتراضيًا في المجلد الفرعي .opendirector/local-inference. اختر مجلدًا خاصًا موثوقًا. التبديل يحفظ المشروع الحالي ويحدّث قائمة المشاريع. تبقى إعدادات التطبيق وبيانات الاعتماد في مكانها.",
   );
   assert.equal(
     translate("ar-EG", "settings.folderUnavailable"),
@@ -108,7 +108,7 @@ test("Arabic plurals use zero one two few many and other forms", () => {
   assert.equal(translate("ar-EG", "settings.storageBack"), "العودة إلى الإعداد");
   assert.equal(
     translate("ar-EG", "settings.storageExplain"),
-    "لتغيير ذاكرة التخزين المؤقت اختر النماذج المحلية. تبدّل بيانات المشروع قائمة المشاريع وبيئة الاستدلال الافتراضية. تبقى الملفات الحالية في مكانها. أعد التشغيل وأعد التحقق من المساحة.",
+    "لتغيير ذاكرة التخزين المؤقت اختر النماذج المحلية. تبدّل بيانات المشروع قائمة المشاريع وبيئة الاستدلال الافتراضية. يُعاد التحقق من المساحة تلقائيًا. تبقى الملفات الحالية في مكانها.",
   );
   assert.equal(translate("ar-EG", "firstRun.harnessHint"), "اختر مساعدًا لاستخدام إعداده الحالي.");
   assert.equal(translate("ar-EG", "firstRun.checkAgain"), "تحقق مرة أخرى");
