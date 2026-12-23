@@ -663,19 +663,15 @@ async def test_pipeline_unknown_and_explicit_free_follow_the_same_budget_rules(p
         await runner.close()
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize('pipeline', [False, True])
-async def test_unknown_harness_image_spend_keeps_selected_model_through_approval(project, monkeypatch, pipeline):
+@pytest.fixture
+def harness_images(project, monkeypatch):
     from opendirector.agent import harness_generation
 
-    store, pid, session = project
+    store, _, _ = project
     configs = ModelConfigs(store.local.repository)
     configs.save_harness_capabilities('codex', ['image'])
     _, revision = configs.harness_for_verification('codex', 'image')
     configs.mark_harness_verified('codex', 'image', revision, HARNESS_PROOF)
-    submit = command(project, configs.harness_sources()[0], purpose='generation')
-    runner = CreationGeneration(store, configs)
-    runner.pipelines = pipelines = PipelineExecutor(store, runner, configs)
     submitted = []
     probes = []
 
@@ -691,6 +687,60 @@ async def test_unknown_harness_image_spend_keeps_selected_model_through_approval
 
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation, 'generate', generate)
+    return configs, probes, submitted
+
+
+@pytest.mark.anyio
+async def test_agent_group_preserves_selected_model_for_each_approval(project, harness_images):
+    store, pid, session = project
+    configs, probes, submitted = harness_images
+    runner = CreationGeneration(store, configs)
+    agent = AgentTools(store, runner, configs)
+    turn = uuid4()
+    selection = dict(native_runtime='codex', runtime_model='selected-model')
+    first, second = [command(project, configs.harness_sources()[0], purpose='generation', prompt=p)
+                     for p in ('first', 'second')]
+    workflow = dict(members=[dict(itemId=str(c.payload.originItemId), specId=str(c.payload.specId),
+                                  after=[] if c is first else [str(first.payload.originItemId)]) for c in (first, second)])
+    versions = [v.model_dump(mode='json') for c in (first, second) for v in c.expectedVersions]
+    try:
+        await runner.execute(policy(store, pid, threshold='1'), session=session)
+        preview = await agent.execute(pid, turn, session, 'preview', 'query',
+            dict(type='generation.groupQuote', workflow=workflow), [], None, **selection)
+        assert preview['amount'] is None and not probes
+        receipt = await agent.execute(pid, turn, session, 'start', 'execute_command',
+            dict(type='generation.group', payload=workflow, expectedVersions=versions), [], None, **selection)
+        assert receipt['status'] == 'awaiting_confirmation'
+        for index, item in enumerate((first, second)):
+            before = store.snapshot(pid)
+            pending = before.spendRequests[-1]
+            assert pending.status == 'pending' and pending.groupItems == (item.payload.originItemId,)
+            if index == 0:
+                assert pending.quote.fingerprint() == preview['fingerprint']
+            assert len(before.jobs) == len(before.spendCalls) == len(submitted) == index
+            approval = review(pid, pending, acceptUnknown=True)
+            accepted = await runner.execute(approval, session=session, active_harness='codex')
+            assert accepted.status == 'accepted'
+            assert await runner.execute(approval, session=session, active_harness='codex') == accepted
+            job = await runner.wait_for_job(pid, accepted.jobIds[0])
+            assert job.adopted and job.asset and job.inputSnapshot.model.harnessModelId == 'selected-model'
+            await asyncio.wait_for(asyncio.gather(*runner.group_workers.values()), 10)
+        assert submitted == ['selected-model'] * 2 and set(probes) == {('codex', 'selected-model')}
+        final = store.snapshot(pid)
+        assert [c.ownerId for c in final.spendCalls] == [j.id for j in final.jobs]
+        assert all(c.state == 'completed' and c.calculated is None for c in final.spendCalls)
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('pipeline', [False, True])
+async def test_unknown_harness_image_spend_keeps_selected_model_through_approval(project, harness_images, pipeline):
+    store, pid, session = project
+    configs, probes, submitted = harness_images
+    submit = command(project, configs.harness_sources()[0], purpose='generation')
+    runner = CreationGeneration(store, configs)
+    runner.pipelines = pipelines = PipelineExecutor(store, runner, configs)
     try:
         await runner.execute(policy(store, pid, threshold='1'), session=session)
         item = submit.payload.originItemId

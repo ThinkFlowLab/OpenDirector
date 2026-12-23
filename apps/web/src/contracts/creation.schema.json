@@ -7980,6 +7980,21 @@
             "minItems": 1,
             "title": "Members",
             "type": "array"
+          },
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Current AI assistant model for all Harness generations in this workflow. Omit to follow the CLI default.",
+            "title": "Harnessmodelid"
           }
         },
         "required": [
@@ -23591,6 +23606,26 @@
         "title": "WorkflowClip",
         "type": "object"
       },
+      "WorkflowMembers": {
+        "additionalProperties": false,
+        "properties": {
+          "members": {
+            "description": "Workflow members in canvas order.",
+            "items": {
+              "$ref": "#/$defs/GroupMember"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Members",
+            "type": "array"
+          }
+        },
+        "required": [
+          "members"
+        ],
+        "title": "WorkflowMembers",
+        "type": "object"
+      },
       "WorkshopArkReferences": {
         "additionalProperties": false,
         "properties": {
@@ -33542,6 +33577,21 @@
             "minItems": 1,
             "title": "Members",
             "type": "array"
+          },
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Current AI assistant model for all Harness generations in this workflow. Omit to follow the CLI default.",
+            "title": "Harnessmodelid"
           }
         },
         "required": [
@@ -49654,6 +49704,26 @@
           "frameLimit"
         ],
         "title": "WorkflowClip",
+        "type": "object"
+      },
+      "WorkflowMembers": {
+        "additionalProperties": false,
+        "properties": {
+          "members": {
+            "description": "Workflow members in canvas order.",
+            "items": {
+              "$ref": "#/$defs/GroupMember"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Members",
+            "type": "array"
+          }
+        },
+        "required": [
+          "members"
+        ],
+        "title": "WorkflowMembers",
         "type": "object"
       },
       "WorkshopArkReferences": {

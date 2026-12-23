@@ -484,8 +484,9 @@ export class CreationClient {
       ? { "X-Canvas-Import": importedFrom }
       : {};
     if (type === "spend.review") extra["X-OpenDirector-Harness"] = this.activeHarness ?? "default";
-    if (type === "generation.submit" || type === "pipeline.start" || type === "pipeline.retry") {
-      extra["X-OpenDirector-Harness"] = this.activeHarness ?? (type === "generation.submit" ? "default" : "pending");
+    const generation = type === "generation.submit" || type === "generation.group";
+    if (generation || type === "pipeline.start" || type === "pipeline.retry") {
+      extra["X-OpenDirector-Harness"] = this.activeHarness ?? (generation ? "default" : "pending");
       if (this.activeHarness === "codex" || this.activeHarness === "claude") {
         payload = { ...payload, harnessModelId: this.activeHarnessModel ?? undefined };
       }

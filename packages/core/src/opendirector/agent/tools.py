@@ -1545,7 +1545,7 @@ class AgentTools:
             raise ProjectError('未知业务工具。')
         command_id = await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)
         if native_runtime in {'codex', 'claude'} and arguments.get('type') in {
-            'generation.submit', 'pipeline.start', 'pipeline.retry',
+            'generation.submit', 'generation.group', 'pipeline.start', 'pipeline.retry',
         } and isinstance(arguments.get('payload'), dict):
             model = None if runtime_model == 'default' else runtime_model
             arguments = {**arguments, 'payload': {**arguments['payload'], 'harnessModelId': model}}

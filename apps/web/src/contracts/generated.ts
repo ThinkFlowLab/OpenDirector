@@ -778,8 +778,8 @@ export interface GenerationFailureInput {
   readonly submissionOutcome?: "not_sent" | "rejected" | null;
 }
 
-export interface GenerationGroupInput extends ContractInput {
-  readonly members: ReadonlyArray<GroupMemberInput>;
+export interface GenerationGroupInput extends WorkflowMembersInput {
+  readonly harnessModelId?: string | null;
 }
 
 export interface GenerationGroupCommandInput extends CommandBaseInput {
@@ -1525,7 +1525,7 @@ export interface PipelineRetryCommandInput extends CommandBaseInput {
   readonly payload: PipelineRetryInput;
 }
 
-export interface PipelineSpendInput extends GenerationGroupInput {
+export interface PipelineSpendInput extends WorkflowMembersInput {
   readonly executionId: string;
   readonly deferred?: ReadonlyArray<string>;
   readonly fromUpstream?: boolean;
@@ -2448,6 +2448,10 @@ export interface WorkflowClipInput extends ContractInput {
   readonly frameLimit?: number | null;
 }
 
+export interface WorkflowMembersInput extends ContractInput {
+  readonly members: ReadonlyArray<GroupMemberInput>;
+}
+
 export interface WorkshopArkReferencesInput extends ContractInput {
   readonly video?: string | null;
   readonly images?: Readonly<Record<string, string>>;
@@ -3367,8 +3371,8 @@ export interface GenerationFailure {
   readonly submissionOutcome?: "not_sent" | "rejected" | null;
 }
 
-export interface GenerationGroup extends Contract {
-  readonly members: ReadonlyArray<GroupMember>;
+export interface GenerationGroup extends WorkflowMembers {
+  readonly harnessModelId?: string | null;
 }
 
 export interface GenerationGroupCommand extends CommandBase {
@@ -4113,7 +4117,7 @@ export interface PipelineRetryCommand extends CommandBase {
   readonly payload: PipelineRetry;
 }
 
-export interface PipelineSpend extends GenerationGroup {
+export interface PipelineSpend extends WorkflowMembers {
   readonly executionId: string;
   readonly deferred: ReadonlyArray<string>;
   readonly fromUpstream: boolean;
@@ -5034,6 +5038,10 @@ export interface WorkflowClip extends Contract {
   readonly outFrame: number;
   readonly reverse: boolean;
   readonly frameLimit: number | null;
+}
+
+export interface WorkflowMembers extends Contract {
+  readonly members: ReadonlyArray<GroupMember>;
 }
 
 export interface WorkshopArkReferences extends Contract {

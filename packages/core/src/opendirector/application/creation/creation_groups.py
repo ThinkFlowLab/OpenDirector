@@ -11,7 +11,7 @@ from opendirector.domain.creation.spend import SpendQuote, SpendRequest
 from opendirector.domain.creation.validation import ContractError, validate_command
 
 
-def _member(snapshot, member, workflow, *, batch_id=None):
+def _member(snapshot, member, workflow, *, batch_id=None, harness_model_id=None):
     spec = next((s for s in snapshot.generationSpecs if s.id == member.specId), None)
     item = next((i for i in snapshot.canvasItems if i.id == member.itemId), None)
     if item is None or spec is None:
@@ -23,7 +23,8 @@ def _member(snapshot, member, workflow, *, batch_id=None):
     return parse_command(dict(type='generation.submit', projectId=snapshot.project.id, commandId=uuid5(workflow, str(item.id)),
         expectedVersions=[dict(objectType='generation_spec', id=spec.id, revision=spec.revision),
                           dict(objectType='canvas_item', id=item.id, revision=item.revision)],
-        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=item.id, batchCount=member.count if member.count > 1 else None, batchId=batch_id or workflow)))
+        payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=item.id, harnessModelId=harness_model_id,
+                     batchCount=member.count if member.count > 1 else None, batchId=batch_id or workflow)))
 
 
 def _next_members(members, admitted=(), finished=()):
@@ -63,7 +64,7 @@ def _price_members(runtime, before, workflow, members, deferred, skipped, *, che
     lines, prints = [], []
     candidates = 0
     for m in members:
-        member = _member(before, m, workflow, batch_id=batch_id)
+        member = _member(before, m, workflow, batch_id=batch_id, harness_model_id=harness_model_id)
         validate_command(member, before)
         if checks is None:
             quote = runtime._preview_quote(before, member, active_harness, harness_model_id)
@@ -82,7 +83,7 @@ def preview(runtime, query, *, active_harness=None, harness_model_id=None):
     before = runtime.projects.snapshot(query.projectId)
     ready, deferred, skipped = _next_members(query.workflow.members)
     _, quote = _price_members(runtime, before, query.queryId, ready, deferred, skipped,
-                              active_harness=active_harness, harness_model_id=harness_model_id)
+                              active_harness=active_harness, harness_model_id=harness_model_id or query.workflow.harnessModelId)
     return creation_spend.quote_view(before, quote)
 
 
@@ -98,8 +99,11 @@ def _prepare(runtime, command, plan, session, source, origin, review, *, active_
         deferred, skipped = request.quote.deferred, request.quote.skipped
     else:
         members, deferred, skipped = _wave(initial, plan)
-    checks = {m.itemId: runtime._submission_checks(_member(initial, m, plan.commandId), initial,
-                                                   active_harness=active_harness) for m in members}
+    model = plan.payload.harnessModelId
+    checks = {}
+    for m in members:
+        submit = _member(initial, m, plan.commandId, harness_model_id=model)
+        checks[m.itemId] = runtime._submission_checks(submit, initial, active_harness=active_harness)
     def apply(before):
         if review:
             validate_command(command, before)
@@ -116,7 +120,7 @@ def _prepare(runtime, command, plan, session, source, origin, review, *, active_
         if command.type == 'spend.advanceGroup' and set(ready_ids) != set(command.payload.items):
             raise ContractError('revision_conflict', '可执行的工作流步骤已变化，请重新查看。')
         draft, quote = _price_members(runtime, before, plan.commandId, members, deferred, skipped, checks=checks,
-            origin=origin, from_upstream=command.type == 'spend.advanceGroup')
+            origin=origin, from_upstream=command.type == 'spend.advanceGroup', harness_model_id=model)
         decision = creation_spend.decide(before, command, quote, origin, review)
         if review is None and decision is not before:
             waiting = decision.spendRequests[-1].model_copy(update=dict(workflowId=plan.commandId, groupItems=ready_ids))

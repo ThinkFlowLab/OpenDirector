@@ -458,7 +458,7 @@ class GroupMember(Contract):
     after: tuple[UUID, ...] = Field(default=(), description='Upstream group items whose adopted results this input needs.')
 
 
-class GenerationGroup(Contract):
+class WorkflowMembers(Contract):
     members: tuple[GroupMember, ...] = Field(min_length=1, max_length=500, description='Workflow members in canvas order.')
 
     @model_validator(mode='after')
@@ -471,12 +471,17 @@ class GenerationGroup(Contract):
         return self
 
 
+class GenerationGroup(WorkflowMembers):
+    harnessModelId: str | None = Field(default=None, min_length=1, max_length=200, exclude_if=lambda value: value is None,
+        description='Current AI assistant model for all Harness generations in this workflow. Omit to follow the CLI default.')
+
+
 class GroupAdvance(Contract):
     workflowId: UUID = Field(description='Original group instruction.')
     items: tuple[UUID, ...] = Field(min_length=1, description='Newly runnable items.')
 
 
-class PipelineSpend(GenerationGroup):
+class PipelineSpend(WorkflowMembers):
     executionId: UUID = Field(description='Pipeline execution owning this ready batch.')
     deferred: tuple[UUID, ...] = Field(default=(), description='Steps still waiting for upstream results.')
     fromUpstream: bool = Field(default=False, description='This batch uses newly generated upstream results.')

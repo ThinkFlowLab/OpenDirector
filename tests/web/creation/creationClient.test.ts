@@ -2933,6 +2933,7 @@ test("new generation attempts use the current assistant model", async (t) => {
   const first = client.command("generation.submit", { specId, expectedSpecRevision: 1 });
   client.activeHarnessModel = "new-pick";
   await first;
+  await client.command("generation.group", { members: [{ itemId: scope.itemIds[0], specId }] });
   await client.command("pipeline.start", { scope });
   const executionId = crypto.randomUUID();
   await client.command("pipeline.retry", { executionId, harnessModelId: "picked" });
@@ -2940,6 +2941,7 @@ test("new generation attempts use the current assistant model", async (t) => {
   await client.command("pipeline.retry", { executionId, harnessModelId: "picked" });
   assert.deepEqual(seen, [
     { type: "generation.submit", model: "picked", runtime: "codex" },
+    { type: "generation.group", model: "new-pick", runtime: "codex" },
     { type: "pipeline.start", model: "new-pick", runtime: "codex" },
     { type: "pipeline.retry", model: "new-pick", runtime: "codex" },
     { type: "pipeline.retry", model: undefined, runtime: "codex" },
