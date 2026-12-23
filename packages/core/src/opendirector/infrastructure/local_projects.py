@@ -89,19 +89,21 @@ def child(directory: Path, name: str) -> Path:
     raise ProjectError("项目内部文件必须位于项目目录内。", 409)
 
 
-def read_json(path: Path):
+def read_json(path: Path, *, object_pairs_hook=None):
     path = Path(_json_path(path))
     deadline = time.monotonic() + 0.5
     while True:
         if path.is_symlink():
             raise ProjectError("不能读取符号链接项目文件。", 409)
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = path.read_text(encoding="utf-8")
+            break
         except PermissionError:
             remaining = deadline - time.monotonic()
             if os.name != 'nt' or remaining <= 0:
                 raise
             time.sleep(min(0.01, remaining))
+    return json.loads(data, object_pairs_hook=object_pairs_hook)
 
 
 def _json_path(path: str | Path) -> str:
