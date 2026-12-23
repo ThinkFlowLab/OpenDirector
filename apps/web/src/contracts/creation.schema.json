@@ -18171,6 +18171,18 @@
       "SubjectData": {
         "additionalProperties": false,
         "properties": {
+          "defaultSpeechVoice": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SubjectSpeechVoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Default synthesized voice for new dialogue using this project subject."
+          },
           "description": {
             "default": "",
             "description": "User-facing annotation only; not subject media or a generation reference",
@@ -18322,6 +18334,42 @@
           "importId"
         ],
         "title": "SubjectLibrarySource",
+        "type": "object"
+      },
+      "SubjectSpeechVoice": {
+        "additionalProperties": false,
+        "properties": {
+          "modelConfigId": {
+            "description": "Project speech model configuration ID.",
+            "minLength": 1,
+            "title": "Modelconfigid",
+            "type": "string"
+          },
+          "voiceName": {
+            "description": "Provider voice identifier.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Voicename",
+            "type": "string"
+          },
+          "voiceSelection": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VoiceSelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Connection-scoped library voice, when selected."
+          }
+        },
+        "required": [
+          "modelConfigId",
+          "voiceName"
+        ],
+        "title": "SubjectSpeechVoice",
         "type": "object"
       },
       "TextCanvasItem": {
@@ -42197,6 +42245,18 @@
       "SubjectData": {
         "additionalProperties": false,
         "properties": {
+          "defaultSpeechVoice": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SubjectSpeechVoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Default synthesized voice for new dialogue using this project subject."
+          },
           "description": {
             "default": "",
             "description": "User-facing annotation only; not subject media or a generation reference",
@@ -42359,6 +42419,43 @@
           "importId"
         ],
         "title": "SubjectLibrarySource",
+        "type": "object"
+      },
+      "SubjectSpeechVoice": {
+        "additionalProperties": false,
+        "properties": {
+          "modelConfigId": {
+            "description": "Project speech model configuration ID.",
+            "minLength": 1,
+            "title": "Modelconfigid",
+            "type": "string"
+          },
+          "voiceName": {
+            "description": "Provider voice identifier.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Voicename",
+            "type": "string"
+          },
+          "voiceSelection": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VoiceSelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Connection-scoped library voice, when selected."
+          }
+        },
+        "required": [
+          "modelConfigId",
+          "voiceName",
+          "voiceSelection"
+        ],
+        "title": "SubjectSpeechVoice",
         "type": "object"
       },
       "TextCanvasItem": {

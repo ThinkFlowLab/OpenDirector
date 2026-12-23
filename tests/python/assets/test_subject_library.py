@@ -16,6 +16,17 @@ from opendirector.infrastructure.creation_uploads import CreationUploads
 pytestmark = pytest.mark.cpu
 
 
+def test_project_subject_round_trips_default_speech_voice():
+    from opendirector.domain.creation.editors import SubjectData
+
+    existing = SubjectData()
+    assert 'defaultSpeechVoice' not in existing.model_dump()
+    subject = SubjectData(defaultSpeechVoice={'modelConfigId': 'speech', 'voiceName': 'Vivian'})
+    restored = SubjectData.model_validate_json(subject.model_dump_json())
+    assert restored.defaultSpeechVoice.voiceName == 'Vivian'
+    assert restored.defaultSpeechVoice.modelConfigId == 'speech'
+
+
 def test_subject_slot_validation_uses_actual_media_and_fifteen_second_limit(tmp_path):
     import wave
     import pytest

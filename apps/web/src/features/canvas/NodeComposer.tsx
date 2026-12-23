@@ -113,7 +113,11 @@ import {
   type PromptOptimizationResult,
 } from "./promptOptimization.ts";
 
+import { inheritedSubjectVoice } from "./subjectSpeechVoice.ts";
+
 export interface NodeComposerProps {
+  speechSubjects?: readonly CanvasNode[];
+  onSetSubjectVoice?: (id: string, voice: import("../../contracts/generated.ts").SubjectSpeechVoice | undefined) => void;
   selectedNode: CanvasNode | null;
   previewSpace?: ComposerPreviewSpace;
   incomingNodes: CanvasNode[];
@@ -204,6 +208,8 @@ const PRESET_HELP: Record<
 
 export function NodeComposer({
   selectedNode,
+  speechSubjects = [],
+  onSetSubjectVoice,
   previewSpace,
   incomingNodes,
   pinnedPrecheck,
@@ -229,6 +235,7 @@ export function NodeComposer({
   modelSetupFor,
 }: NodeComposerProps) {
   const { t, locale } = useI18n();
+  const [speechSubjectId, setSpeechSubjectId] = useState("");
   const [openPanel, setPanel] = useState<Panel>(null);
   const visibleModelIds = backendModels
     .filter((item) => item.kind === selectedNode?.data.kind)
@@ -625,6 +632,13 @@ export function NodeComposer({
     !music &&
     !config?.inputRules.audioTasks?.length &&
     (backend || settings.audioMode === "tts");
+  const speechSubject = speechSubjects.find((node) => node.id === speechSubjectId);
+  const defaultVoice = speechSubject?.data.subject?.defaultSpeechVoice;
+  const currentVoice = config && settings.voiceName ? {
+    modelConfigId: config.id,
+    voiceName: settings.voiceName,
+    voiceSelection: settings.voiceSelection ?? null,
+  } : undefined;
   // YuE2-style music models can follow one connected recording.
   const musicReferences =
     music && Boolean(config?.inputRules.allowedKinds.includes("audio"));
@@ -1794,6 +1808,7 @@ export function NodeComposer({
                   spellCheck={false}
                   onChange={(event) =>
                     updateSettings({
+                      voiceSelection: undefined,
                       voiceName:
                         event.target.value
                           .trim()
@@ -1802,6 +1817,44 @@ export function NodeComposer({
                   }
                 />
               )}
+            {reading && config && speechSubjects.length > 0 && (
+              <>
+                <select
+                  aria-label={t("generation.field.speechSubject")}
+                  value={speechSubject?.id ?? ""}
+                  disabled={running || optimizing}
+                  onChange={(event) => {
+                    const id = event.target.value;
+                    setSpeechSubjectId(id);
+                    const binding = speechSubjects.find((subject) => subject.id === id)
+                      ?.data.subject?.defaultSpeechVoice;
+                    const inherited = inheritedSubjectVoice(binding, config);
+                    if (inherited) updateSettings(inherited);
+                  }}
+                >
+                  <option value="">{t("generation.field.speechSubject")}</option>
+                  {speechSubjects.map((subject) => (
+                    <option key={subject.id} value={subject.id}>{subject.data.title}</option>
+                  ))}
+                </select>
+                {speechSubject && onSetSubjectVoice && currentVoice &&
+                  inheritedSubjectVoice(currentVoice, config) && (
+                  <button type="button" className="cw-voice-pick-trigger nodrag"
+                    disabled={running || optimizing}
+                    onClick={() => onSetSubjectVoice(speechSubject.id, currentVoice)}
+                  >{t("generation.field.saveSubjectVoice")}</button>
+                )}
+                {speechSubject && defaultVoice && onSetSubjectVoice && (
+                  <button type="button" className="cw-voice-pick-trigger nodrag"
+                    disabled={running || optimizing}
+                    onClick={() => onSetSubjectVoice(speechSubject.id, undefined)}
+                  >{t("generation.field.clearSubjectVoice")}</button>
+                )}
+                {defaultVoice && !inheritedSubjectVoice(defaultVoice, config) && (
+                  <span role="status">{t("generation.field.subjectVoiceUnavailable")}</span>
+                )}
+              </>
+            )}
             {reading && (!backend || voiceLibrary) && (
               <button
                 type="button"

@@ -103,6 +103,20 @@ export function isGenerationProvenance(
   );
 }
 
+function validVoiceSelection(value: unknown): boolean {
+  return (
+    record(value) &&
+    nonempty(value.connectionId) &&
+    nonempty(value.voiceId) &&
+    ["builtin", "uploaded"].includes(String(value.source)) &&
+    nonempty(value.name) &&
+    typeof value.hasReferenceAudio === "boolean" &&
+    (value.embeddingDim === null ||
+      (Number.isSafeInteger(value.embeddingDim) && Number(value.embeddingDim) > 0)) &&
+    (value.refText === null || typeof value.refText === "string")
+  );
+}
+
 export function isGenerationSettings(
   value: unknown,
 ): value is GenerationSettings {
@@ -193,18 +207,7 @@ export function isGenerationSettings(
       typeof value.generateSubtitles === "boolean") &&
     (value.videoUrl === undefined || nonempty(value.videoUrl)) &&
     optionalString(value.voiceName) &&
-    (value.voiceSelection === undefined ||
-      (record(value.voiceSelection) &&
-        nonempty(value.voiceSelection.connectionId) &&
-        nonempty(value.voiceSelection.voiceId) &&
-        ["builtin", "uploaded"].includes(String(value.voiceSelection.source)) &&
-        nonempty(value.voiceSelection.name) &&
-        typeof value.voiceSelection.hasReferenceAudio === "boolean" &&
-        (value.voiceSelection.embeddingDim === null ||
-          (Number.isSafeInteger(value.voiceSelection.embeddingDim) &&
-            Number(value.voiceSelection.embeddingDim) > 0)) &&
-        (value.voiceSelection.refText === null ||
-          typeof value.voiceSelection.refText === "string"))) &&
+    (value.voiceSelection === undefined || validVoiceSelection(value.voiceSelection)) &&
     (value.lyrics === undefined || typeof value.lyrics === "string") &&
     (value.scoreMode === undefined ||
       value.scoreMode === "melody" ||
@@ -484,6 +487,14 @@ export function subjectError(value: unknown): string | null {
     )
   )
     return tNow("errors.data.subjectAuxiliary");
+  const speech = value.defaultSpeechVoice;
+  if (speech !== undefined && (
+    !record(speech) || !nonempty(speech.modelConfigId) || !nonempty(speech.voiceName) ||
+    (speech.voiceSelection != null && (
+      !record(speech.voiceSelection) || !validVoiceSelection(speech.voiceSelection) ||
+      speech.voiceSelection.voiceId !== speech.voiceName
+    ))
+  )) return tNow("errors.data.subject");
   if (!value.main && (value.voice || value.auxiliaries.length))
     return tNow("errors.data.subjectOrder");
   if (
@@ -530,6 +541,11 @@ export function copySubject(value: SubjectData): SubjectData {
   return {
     description: value.description,
     category: value.category,
+    ...(value.defaultSpeechVoice ? { defaultSpeechVoice: {
+      ...value.defaultSpeechVoice,
+      voiceSelection: value.defaultSpeechVoice.voiceSelection
+        ? { ...value.defaultSpeechVoice.voiceSelection } : null,
+    } } : {}),
     auxiliaries: value.auxiliaries.map(copyResource),
     ...(value.main ? { main: copyResource(value.main) } : {}),
     ...(value.voice ? { voice: copyResource(value.voice) } : {}),
@@ -1226,6 +1242,11 @@ export function sameNodeData(a: CanvasNodeData, b: CanvasNodeData): boolean {
         (a, b) =>
           a.description === b.description &&
           a.category === b.category &&
+          sameOptional(a.defaultSpeechVoice, b.defaultSpeechVoice, (a, b) =>
+            a.modelConfigId === b.modelConfigId &&
+            a.voiceName === b.voiceName &&
+            JSON.stringify(a.voiceSelection ?? null) === JSON.stringify(b.voiceSelection ?? null),
+          ) &&
           sameOptional(
             a.librarySource,
             b.librarySource,

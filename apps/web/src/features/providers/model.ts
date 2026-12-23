@@ -190,6 +190,7 @@ export interface TimelineData {
 }
 
 export interface SubjectData {
+  defaultSpeechVoice?: import("../../contracts/generated.ts").SubjectSpeechVoice;
   /** User-facing annotation; excluded from subject content and all model references. */
   description: string;
   category: string;
