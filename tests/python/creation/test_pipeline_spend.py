@@ -814,11 +814,9 @@ async def test_pending_pipeline_survives_restart_and_approval_does_not_duplicate
         await runner.close()
 
 
-@pytest.mark.anyio
-async def test_ready_downstream_does_not_wait_for_an_unrelated_running_branch(project):
+def branching_pipeline(project):
     store, pid, session = project
     runner, pipelines, calls, start, model = image_pipeline(project)
-    hold, child_started = asyncio.Event(), asyncio.Event()
     snapshot = store.snapshot(pid)
     parent = next(i for i in snapshot.canvasItems if i.kind == 'image')
     child, spec = media(project, 'image', purpose='generation')
@@ -827,6 +825,76 @@ async def test_ready_downstream_does_not_wait_for_an_unrelated_running_branch(pr
     edited = spec.model_copy(update={'modelConfigId': UUID(model['id']), 'prompt': 'child'})
     send(store, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)], spec=edited)
     _link(project, parent, child, edited)
+    return runner, pipelines, calls, start, parent, child
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('approve_child', [False, True])
+async def test_stop_on_failure_clears_only_the_unstarted_batch(project, monkeypatch, approve_child):
+    store, pid, session = project
+    runner, pipelines, calls, start, parent, child = branching_pipeline(project)
+    start = start.model_copy(update={'payload': start.payload.model_copy(update={'stopOnFailure': True})})
+    child_pending = asyncio.Event()
+    persist = pipelines._persist
+
+    async def provider(request):
+        calls.append(request)
+        if b'"second"' in request.content and len(calls) <= 2:
+            await child_pending.wait()
+            return httpx.Response(400, json={'error': {'message': 'declined'}})
+        return httpx.Response(200, json={'data': [dict(b64_json=base64.b64encode(png((1024, 1024))).decode())]})
+
+    async def observe(record):
+        if record.get('spendCommand') and record['status'] == 'awaiting_confirmation':
+            request = store.snapshot(pid).spendRequests[-1]
+            if request.groupItems == (child.id,) and request.status == 'pending':
+                child_pending.set()
+                if approve_child and any(s['status'] == 'failed' for s in record['steps']):
+                    accepted = await runner.execute(review(pid, request), session=session)
+                    assert accepted.status == 'accepted'
+        await persist(record)
+
+    runner.provider = GenerationProviders(runner.store, transport=httpx.MockTransport(provider))
+    monkeypatch.setattr(pipelines, '_persist', observe)
+    try:
+        await runner.execute(policy(store, pid, threshold='0.50'), session=session)
+        await runner.execute(start, session=session)
+        await _wait_pipeline(pipelines, pid, start.commandId, targets=('awaiting_confirmation',))
+        await runner.execute(review(pid, store.snapshot(pid).spendRequests[0]), session=session)
+        state = await _wait_pipeline(pipelines, pid, start.commandId)
+        assert state['status'] == 'failed' and len(calls) == 2
+        assert next(s for s in state['steps'] if s['itemId'] == str(child.id))['status'] == 'cancelled'
+        stopped = store.snapshot(pid)
+        assert stopped.spendRequests[-1].status == ('accepted' if approve_child else 'cancelled')
+        assert [j.status for j in stopped.jobs if j.originItemId == child.id] == (['cancelled'] if approve_child else [])
+        assert review_status(stopped)['held'] == 0 and review_status(stopped)['settled'] == Decimal('0.60')
+        original = next(j for j in stopped.jobs if j.originItemId == parent.id)
+        assert original.asset and original.adopted
+
+        retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
+                                   payload=dict(executionId=start.commandId)))
+        await runner.execute(retry, session=session)
+        await _wait_pipeline(pipelines, pid, start.commandId, targets=('awaiting_confirmation',))
+        pending = store.snapshot(pid).spendRequests[-1]
+        assert pending.quote.total('USD') == Decimal('1.20') and len(calls) == 2
+        await runner.execute(review(pid, pending), session=session)
+        assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'succeeded'
+        final = store.snapshot(pid)
+        assert len(calls) == 4 and [j for j in final.jobs if j.originItemId == parent.id] == [original]
+        assert len([j for j in final.jobs if j.adopted and j.asset]) == 3
+        assert review_status(final)['held'] == 0 and review_status(final)['settled'] == Decimal('1.80')
+    finally:
+        child_pending.set()
+        await pipelines.close()
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_ready_downstream_does_not_wait_for_an_unrelated_running_branch(project):
+    store, pid, session = project
+    runner, pipelines, calls, start, _, _ = branching_pipeline(project)
+    hold, child_started = asyncio.Event(), asyncio.Event()
+
     async def provider(request):
         if request.url.path.endswith('/edits'):
             child_started.set()
