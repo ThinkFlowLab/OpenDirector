@@ -478,15 +478,24 @@ async def check_real_mp3_snapshot_adoption_replay_and_reopen(context, mp3, sourc
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('configuration_change', ['deleted', 'changed', 'retired'])
-async def test_failed_download_recovers_after_model_removal_without_resubmitting(context, mp3, monkeypatch, configuration_change):
+@pytest.mark.parametrize('configuration_change,unit,quantity,amount', [
+    ('deleted', 'input_character', 7, '0.07'),
+    ('changed', 'input_character', 7, '0.07'),
+    ('retired', 'input_character', 7, '0.07'),
+    ('deleted', 'request', 1, '0.01'),
+    ('changed', None, None, None),
+])
+async def test_failed_download_recovers_after_model_removal_without_resubmitting(
+        context, mp3, monkeypatch, configuration_change, unit, quantity, amount):
     project, configs, saved = context
     store, pid, session = project
+    if unit is not None:
+        configs.set_price(saved['id'], dict(unit=unit, rate='0.01', currency='USD'))
     calls, healthy = [], False
     def handle(request):
         calls.append(request)
         if request.url.path == '/v1/get_voice': return httpx.Response(200, json=VOICES)
-        if request.method == 'POST': return httpx.Response(200, json=SUCCESS)
+        if request.method == 'POST': return httpx.Response(200, json={**SUCCESS, 'extra_info': {'usage_characters': 7}})
         assert str(request.url) == RESULT and 'authorization' not in request.headers
         if not healthy: raise httpx.ReadTimeout('download outage', request=request)
         return httpx.Response(200, content=mp3)
@@ -494,6 +503,11 @@ async def test_failed_download_recovers_after_model_removal_without_resubmitting
     try:
         first._launch(*prepared(first, project, saved, prompt='Read this', parameters=selection(saved)))
         await settled(first)
+        [usage] = store.snapshot(pid).spendCalls
+        assert usage.usage == quantity
+        assert usage.usageSource == {'input_character': 'provider', 'request': 'execution', None: None}[unit]
+        assert (str(usage.calculated) if usage.calculated is not None else None) == amount
+        assert usage.providerUsage.unit == 'input_character' and usage.providerUsage.quantity == 7
         [failed] = store.snapshot(pid).jobs
         assert failed.recovery == 'download' and failed.resumeAllowed
         assert not store.snapshot(pid).assets
@@ -514,7 +528,11 @@ async def test_failed_download_recovers_after_model_removal_without_resubmitting
         await settled(restarted)
         snapshot = reopened.snapshot(pid)
         assert snapshot.jobs[0].id == failed.id and snapshot.jobs[0].status == 'succeeded'
+        assert len(snapshot.spendCalls) == 1 and snapshot.spendCalls[0] == usage
         assert len(snapshot.assets) == len(snapshot.results) == 1
+        stream, _ = CreationAssets(reopened).open_media(pid, snapshot.assets[0].id)
+        with stream:
+            assert stream.read() == mp3
         assert sum(call.url.path == '/v1/t2a_v2' for call in calls) == 1
     finally:
         await restarted.close()

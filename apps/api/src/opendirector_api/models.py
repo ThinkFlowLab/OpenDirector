@@ -2,6 +2,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import model_validator, BaseModel, ConfigDict, Field, SecretStr
+from opendirector.domain.creation.spend import ConnectionPrice
 from opendirector.domain.creation.editors import ToolDraftBinding
 from opendirector.domain.providers.capabilities import AgentInputModality
 from opendirector.domain.providers.video_capabilities import VideoAdapter, VideoCapabilities
@@ -139,6 +140,7 @@ class ModelCapabilityRequest(ModelConfigInput):
 
 
 class ModelConfigPublic(ModelConnection):
+    price: ConnectionPrice | None = Field(default=None, exclude_if=lambda value: value is None)
     localDeployment: dict | None = Field(default=None, exclude_if=lambda value: value is None)
     availability: ModelAvailability | None = Field(default=None, exclude_if=lambda value: value is None)
     providerId: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -201,6 +203,7 @@ class ToolTaskCreate(Model):
 
 
 class ImageSelectionCreate(Model):
+    id: UUID | None = None
     sourceAssetId: UUID
     prompt: str = Field(default='', max_length=2000)
     boxes: list[ToolBox] = Field(default_factory=list, max_length=64)

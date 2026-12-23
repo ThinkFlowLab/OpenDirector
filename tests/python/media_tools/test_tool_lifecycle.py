@@ -281,14 +281,16 @@ def test_shutdown_keeps_remote_identity_and_recovery_only_observes(tmp_path_fact
     tmp_path = tmp_path_factory.mktemp('case')
     project = make_project_case(tmp_path)
     check_lost_cancel_reply_is_queried_after_restart_without_a_second_delete(project)
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        tmp_path = tmp_path_factory.mktemp('case')
-        project = make_project_case(tmp_path)
-        check_multistep_recipe_keeps_each_remote_call_and_only_cancels_the_outstanding_one(project, monkeypatch)
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        tmp_path = tmp_path_factory.mktemp('case')
-        project = make_project_case(tmp_path)
-        check_two_pass_edit_records_each_remote_job_and_leaves_a_lost_second_submission_unknown(project, monkeypatch)
+    for price in [None, '0']:
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            tmp_path = tmp_path_factory.mktemp('case')
+            project = make_project_case(tmp_path)
+            check_multistep_recipe_keeps_each_remote_call_and_only_cancels_the_outstanding_one(project, monkeypatch, price)
+    for error, expected in [(httpx.ConnectError, 'failed'), (httpx.ReadTimeout, 'unknown')]:
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            tmp_path = tmp_path_factory.mktemp('case')
+            project = make_project_case(tmp_path)
+            check_two_pass_edit_distinguishes_unaccepted_from_unknown_second_submission(project, monkeypatch, error, expected)
 
 
 def check_shutdown_keeps_remote_identity_and_recovery_only_observes(project):
@@ -384,8 +386,8 @@ def check_disconnected_submission_still_starts_its_accepted_execution(tool_proje
     service = factory()
     entered, release = threading.Event(), threading.Event()
     original = service._prepare
-    def prepare(*args):
-        result = original(*args)
+    def prepare(*args, **kwargs):
+        result = original(*args, **kwargs)
         entered.set()
         assert release.wait(5)
         return result
@@ -464,7 +466,7 @@ def test_unknown_submission_is_preserved_across_recovery_and_replay(project):
     asyncio.run(run())
 
 
-def check_multistep_recipe_keeps_each_remote_call_and_only_cancels_the_outstanding_one(project, monkeypatch):
+def check_multistep_recipe_keeps_each_remote_call_and_only_cancels_the_outstanding_one(project, monkeypatch, price):
     from opendirector.domain.providers.capabilities import VideoRequest
     requests = []
     submitted = 0
@@ -488,7 +490,17 @@ def check_multistep_recipe_keeps_each_remote_call_and_only_cancels_the_outstandi
     async def run():
         service = factory()
         try:
+            if price is not None:
+                model = service.configs.list()[0]
+                service.configs.set_price(model['id'], dict(unit='request', rate=price, currency='USD'))
             await service.submit(pid, value, session)
+            if price is None:
+                await asyncio.gather(*service.jobs.values())
+                task = service.get(pid, value['id'])
+                assert task['status'] == 'failed'
+                assert len(task['modelCalls']) == submitted == 1
+                assert '超出已确认报价' in task['error']
+                return
             await until(lambda: len(service.get(pid, value['id'])['modelCalls']) == 2 and
                         service.get(pid, value['id'])['modelCalls'][1].get('externalTaskId') is not None)
             task = await service.cancel(pid, value['id'], session)
@@ -500,7 +512,7 @@ def check_multistep_recipe_keeps_each_remote_call_and_only_cancels_the_outstandi
     asyncio.run(run())
 
 
-def check_two_pass_edit_records_each_remote_job_and_leaves_a_lost_second_submission_unknown(project, monkeypatch):
+def check_two_pass_edit_distinguishes_unaccepted_from_unknown_second_submission(project, monkeypatch, error, expected):
     from opendirector.domain.providers.capabilities import EditMask, VideoEditRequest
     from opendirector.integrations.model_adapters import FastH3VideoEdit
     posts = 0
@@ -509,7 +521,7 @@ def check_two_pass_edit_records_each_remote_job_and_leaves_a_lost_second_submiss
         if request.method == 'POST':
             posts += 1
             if posts == 2:
-                raise httpx.ConnectError('second submission lost')
+                raise error('second submission interrupted')
             return httpx.Response(200, json={'id': 'remote-1'})
         if request.url.path.endswith('/content'):
             return httpx.Response(200, content=b'first pass')
@@ -528,10 +540,16 @@ def check_two_pass_edit_records_each_remote_job_and_leaves_a_lost_second_submiss
             await adapter.edit_video(config, request, remote_job=lambda job: service._model_call(task, 'video.edit', job))
         monkeypatch.setitem(TOOLS, 'dynamic-poster', replace(TOOLS['dynamic-poster'], recipe=recipe))
         try:
+            model = service.configs.list()[0]
+            service.configs.set_price(model['id'], dict(unit='request', rate='0', currency='USD'))
             await service.submit(pid, value, session)
             await asyncio.gather(*service.jobs.values(), return_exceptions=True)
             task = service.get(pid, value['id'])
-            assert [(call['externalTaskId'], call['state']) for call in task['modelCalls']] == [('remote-1', 'succeeded'), (None, 'unknown')]
+            assert [(call['externalTaskId'], call['state']) for call in task['modelCalls']] == [('remote-1', 'succeeded'), (None, expected)]
+            saved = service.projects.snapshot(pid).spendCalls
+            assert [call.state for call in saved if call.line.operation == 'video.first_frame'] == ['released']
+            calls = [call for call in saved if call.line.operation == 'video.edit']
+            assert [call.state for call in calls] == ['completed', 'released' if expected == 'failed' else 'submitted']
             assert posts == 2
         finally:
             await service.close()

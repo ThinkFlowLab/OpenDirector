@@ -121,6 +121,7 @@ The demo shows Chat and Canvas, model connections, and local MP4 export.
 
 ## What you can do
 
+- **Project spend**. Preview service costs for a candidate batch, set a project cap, and review requests on the canvas or in chat. [Spending controls](docs/guides/user-guide.md#project-spending)
 - Use the built-in assistant or an external agent to create in Chat or Canvas.
 - Generate text, images, audio, and video with the models you connect. Reuse assets as references and compare versions in the generation history. Image presets store settings you want to use again.
 - Edit images, video, and audio. Create declarative motion graphics in Motion Studio.

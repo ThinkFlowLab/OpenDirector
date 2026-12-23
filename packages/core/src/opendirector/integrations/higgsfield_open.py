@@ -306,10 +306,10 @@ class HiggsfieldOpenGeneration(VolcengineGeneration):
                     if status not in {'queued', 'in_progress'}:
                         raise protocol_failure(stage)
                     await asyncio.sleep(self.poll_interval)
-        except httpx.TimeoutException:
-            raise transport_failure(stage, timeout=True) from None
-        except httpx.HTTPError:
-            raise transport_failure(stage) from None
+        except httpx.TimeoutException as error:
+            raise transport_failure(stage, timeout=True, kind=type(error).__name__) from None
+        except httpx.HTTPError as error:
+            raise transport_failure(stage, kind=type(error).__name__) from None
         except (ValueError, TypeError, KeyError, AttributeError):
             raise protocol_failure(stage) from None
 

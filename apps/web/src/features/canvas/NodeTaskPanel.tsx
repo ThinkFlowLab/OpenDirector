@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { ToolModelSetup, type ToolSetup } from "../providers/ToolModelSetup";
 import { CanvasIcon } from "./CanvasIcon";
 import { TooltipButton } from "./TooltipButton";
@@ -29,6 +29,7 @@ export function NodeTaskPanel({
   tool,
   draft,
   initialParameters,
+  renderEstimate,
   onDraftChange,
   onImportResults,
   onClose,
@@ -43,6 +44,7 @@ export function NodeTaskPanel({
   tool: CanvasToolId;
   draft?: CanvasToolTask;
   initialParameters?: ToolParameters;
+  renderEstimate: (task: CanvasToolTask) => ReactNode;
   onDraftChange: (task: CanvasToolTask) => void;
   onImportResults: (task: CanvasToolTask) => void;
   onClose: () => void;
@@ -132,6 +134,7 @@ export function NodeTaskPanel({
     </button>
   );
   const runnable = Boolean(onGenerate && capability?.available);
+  const estimate = runnable && !errors.length && renderEstimate(task);
   const change = (key: string, value: string | number | boolean) => {
     setParameters((current) => ({ ...current, [key]: value }));
     setNotice("");
@@ -226,6 +229,7 @@ export function NodeTaskPanel({
             {t("tools.nodeTask.generate")}
           </button>
         </div>
+        {estimate}
       </section>
     );
   }
@@ -371,6 +375,7 @@ export function NodeTaskPanel({
           ? (errors[0] ?? (tool === "audio-transcribe" ? t("localModels.transcribeDescription") : t("tools.nodeTask.remoteNote")))
           : `${toolReasonText(capability?.reason, t) ?? t("tools.nodeTask.unavailable")} ${t("tools.nodeTask.saveHint")}`}
       </p>
+      {estimate}
       <footer>
         <TooltipButton
           className="cw-node-task-more"

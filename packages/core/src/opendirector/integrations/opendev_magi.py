@@ -33,11 +33,13 @@ class MagiGeneration(VolcengineGeneration):
         self.validate(task['kind'], config)
         parameters = task['parameters']
         frames = parameters.get('arkFrames')
+        external_id = task.get('externalTaskId')
         sand = config['protocol'] == opendev_magi.SAND_PROTOCOL
-        ark = sand and (not task.get('externalTaskId') or parameters.get('sandApi') == 'ark' or bool(frames))
+        ark = sand and (not external_id or parameters.get('sandApi') == 'ark' or bool(frames))
         endpoint = opendev_magi.SAND_BASE + '/compatible/ark/api/v3/contents/generations/tasks' if ark else self.endpoint
         secrets = (config['apiKey'], config.get('nextLabsToken', ''))
-        stage = 'poll' if task.get('externalTaskId') else 'prepare'
+        stage = 'poll' if external_id else 'prepare'
+        record = None
         try:
             async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
                     trust_env=trust_environment(endpoint, config=config), timeout=httpx.Timeout(240, connect=15),
@@ -50,7 +52,6 @@ class MagiGeneration(VolcengineGeneration):
                             raise protocol_failure(stage)
                         return result
 
-                external_id = task.get('externalTaskId')
                 if not external_id:
                     prepared = await asyncio.to_thread(self.prepare_inputs, task['projectId'], task, config)
                     record = await asyncio.to_thread(recovery_cache.submission) if recovery_cache else None
@@ -106,10 +107,11 @@ class MagiGeneration(VolcengineGeneration):
                     if status not in PENDING:
                         raise protocol_failure(stage)
                     await asyncio.sleep(self.poll_interval)
-        except httpx.TimeoutException:
-            raise transport_failure(stage, timeout=True) from None
-        except httpx.HTTPError:
-            raise transport_failure(stage) from None
+        except httpx.HTTPError as error:
+            failure = transport_failure(stage, timeout=isinstance(error, httpx.TimeoutException), kind=type(error).__name__)
+            if failure.details.submissionOutcome == 'not_sent' and recovery_cache and record and not external_id:
+                await asyncio.to_thread(recovery_cache.save_submission, dict(record, submissionStarted=False))
+            raise failure from None
         except (ValueError, TypeError, KeyError, AttributeError):
             raise protocol_failure(stage) from None
 

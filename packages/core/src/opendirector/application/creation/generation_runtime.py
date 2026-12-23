@@ -129,6 +129,11 @@ class GenerationRuntime(ABC):
             return 'remote'
         if metadata and metadata.get('url'):
             return 'download'
+        if details.get('stage') == 'submit' and details.get('submissionOutcome'):
+            if (details['submissionOutcome'] == 'not_sent' and task['kind'] != 'text'
+                    and not task.get('parameters', {}).get('score_model')):
+                return 'submit'
+            return 'retry'
         if task.get('phase') == 'queued' or (details.get('stage') == 'submit' and details.get('providerCode') == 'submission_not_sent'):
             return 'submit'
         if (details.get('stage') == 'submit' and details.get('httpStatus') in {400, 401, 402, 403, 404, 413, 422, 429}
@@ -250,6 +255,7 @@ class GenerationRuntime(ABC):
             if task.get('klingDraftOutput'):
                 await save()
             await asyncio.to_thread(cache.locator, suffix, url)
+            await retry_storage_lock(self.store.observe_spend, int(bool(task['parameters'].get('score_model'))), 'completed')
             stage = 'download'
             if task['kind'] == 'video':
                 return PendingDownload(suffix, url)

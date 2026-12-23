@@ -1,0 +1,160 @@
+{
+  "zh-CN": {
+    "cases": {
+      "unknown": {
+        "projectId": "74ab56c9-bc1c-4c2d-980b-add983774867",
+        "decisions": [
+          "cancelled",
+          "accepted"
+        ],
+        "jobs": [
+          {
+            "id": "2013dac0-3bbc-5536-98b2-b9275fd97f68",
+            "status": "succeeded",
+            "prompt": "Blue"
+          }
+        ],
+        "calls": [
+          {
+            "id": "7ffeccb4-a647-5745-92b9-84ee104b4ac9",
+            "state": "completed",
+            "priceSource": "unknown",
+            "unitPrice": null,
+            "estimated": null,
+            "calculated": null
+          }
+        ],
+        "asset": {
+          "file": "generated-blue.png",
+          "size": [
+            1024,
+            1024
+          ],
+          "sha256": "afb56a558938b1461fcb47e596a0e6632d1b3d8a9f3fb8a6dc8bf25e0f6980ec"
+        }
+      },
+      "free": {
+        "projectId": "3dff09f4-8bcb-4a13-b9d6-04ddb11a826f",
+        "decisions": [],
+        "jobs": [
+          {
+            "id": "2d77c278-215e-560f-93a8-08896f7c0d92",
+            "status": "succeeded",
+            "prompt": "Blue"
+          }
+        ],
+        "calls": [
+          {
+            "id": "dfc73c4b-bacc-5540-91ec-fe59a623c7e7",
+            "state": "completed",
+            "priceSource": "connection",
+            "unitPrice": "0",
+            "estimated": "0",
+            "calculated": "0"
+          }
+        ],
+        "asset": {
+          "file": "generated-blue.png",
+          "size": [
+            1024,
+            1024
+          ],
+          "sha256": "afb56a558938b1461fcb47e596a0e6632d1b3d8a9f3fb8a6dc8bf25e0f6980ec"
+        }
+      }
+    },
+    "requests": [
+      {
+        "model": "review-unpriced",
+        "prompt": "Blue",
+        "size": "1024x1024",
+        "n": 1
+      },
+      {
+        "model": "review-unpriced",
+        "prompt": "Blue",
+        "size": "1024x1024",
+        "n": 1
+      }
+    ]
+  },
+  "en-US": {
+    "cases": {
+      "unknown": {
+        "projectId": "31539945-c3d7-4468-987c-620738c8e356",
+        "decisions": [
+          "cancelled",
+          "accepted"
+        ],
+        "jobs": [
+          {
+            "id": "c7ace1d1-2fba-59d3-9e1d-597e9e6e2217",
+            "status": "succeeded",
+            "prompt": "Blue"
+          }
+        ],
+        "calls": [
+          {
+            "id": "942ca22f-1c94-5346-acdb-2c05406c5eff",
+            "state": "completed",
+            "priceSource": "unknown",
+            "unitPrice": null,
+            "estimated": null,
+            "calculated": null
+          }
+        ],
+        "asset": {
+          "file": "generated-blue.png",
+          "size": [
+            1024,
+            1024
+          ],
+          "sha256": "afb56a558938b1461fcb47e596a0e6632d1b3d8a9f3fb8a6dc8bf25e0f6980ec"
+        }
+      },
+      "free": {
+        "projectId": "76fac231-2bcc-4ede-babb-3cbf37bd8ea2",
+        "decisions": [],
+        "jobs": [
+          {
+            "id": "f567106b-e660-5ab5-bc70-cfb175494d73",
+            "status": "succeeded",
+            "prompt": "Blue"
+          }
+        ],
+        "calls": [
+          {
+            "id": "0c742129-23da-5632-96a4-190e1816002b",
+            "state": "completed",
+            "priceSource": "connection",
+            "unitPrice": "0",
+            "estimated": "0",
+            "calculated": "0"
+          }
+        ],
+        "asset": {
+          "file": "generated-blue.png",
+          "size": [
+            1024,
+            1024
+          ],
+          "sha256": "afb56a558938b1461fcb47e596a0e6632d1b3d8a9f3fb8a6dc8bf25e0f6980ec"
+        }
+      }
+    },
+    "requests": [
+      {
+        "model": "review-unpriced",
+        "prompt": "Blue",
+        "size": "1024x1024",
+        "n": 1
+      },
+      {
+        "model": "review-unpriced",
+        "prompt": "Blue",
+        "size": "1024x1024",
+        "n": 1
+      }
+    ]
+  }
+}

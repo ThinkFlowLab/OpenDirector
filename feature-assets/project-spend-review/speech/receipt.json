@@ -1,0 +1,198 @@
+{
+  "test": "tests/test_minimax_speech.py::test_failed_download_recovers_after_model_removal_without_resubmitting[deleted]",
+  "modelResponses": "HTTP transport fixtures; no real-provider billing",
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/t2a_v2",
+      "body": {
+        "model": "speech-2.8-hd",
+        "text": "Read this",
+        "stream": false,
+        "voice_setting": {
+          "voice_id": "Chinese (Mandarin)_Reliable_Executive"
+        },
+        "audio_setting": {
+          "format": "mp3"
+        },
+        "output_format": "url"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/speech.mp3"
+    },
+    {
+      "method": "GET",
+      "path": "/speech.mp3"
+    },
+    {
+      "method": "GET",
+      "path": "/speech.mp3"
+    },
+    {
+      "method": "GET",
+      "path": "/speech.mp3"
+    }
+  ],
+  "projectId": "72e4e97e-bd34-407b-b93f-93996ff9aee2",
+  "outputs": [
+    {
+      "id": "cd8422e8-398c-5adc-bf9d-4c51d860082b",
+      "file": "output-0.mp3",
+      "bytes": 1100,
+      "sha256": "4a499c1e30995037b4f6e15183338eedf989ad5b2af671268061024c8fddfeb3",
+      "metadata": {
+        "mimeType": "audio/mpeg",
+        "size": 1100,
+        "width": null,
+        "height": null,
+        "durationSeconds": 0.264,
+        "frameRate": null,
+        "hasAudio": null,
+        "sampleRate": 24000,
+        "channels": 1,
+        "audioCodecs": [
+          "mp3"
+        ]
+      },
+      "decoded": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "mp3",
+            "codec_type": "audio",
+            "sample_rate": "24000",
+            "channels": 1
+          }
+        ],
+        "format": {
+          "duration": "0.264000"
+        }
+      }
+    }
+  ],
+  "calls": [
+    {
+      "id": "3c703516-eddf-5b06-a1c0-52f3a53ff9b7",
+      "projectId": "72e4e97e-bd34-407b-b93f-93996ff9aee2",
+      "revision": 3,
+      "ownerId": "3b4e02bd-594b-59d9-acca-da5246aff692",
+      "line": {
+        "operation": "speech",
+        "modelConfigId": "8644f8a7-77ce-4d88-b6dc-d1b7dfe018cb",
+        "modelId": "speech-2.8-hd",
+        "source": "connection",
+        "sourceVersion": "dbf746672780f65126c32363b9e7b4d06b44d5e0eb55c5f044d50527c08e6985",
+        "price": {
+          "unit": "input_character",
+          "rate": "0.01",
+          "currency": "USD"
+        },
+        "quantity": "9",
+        "amount": "0.09"
+      },
+      "createdAt": "2026-12-11T02:39:46.472925Z",
+      "state": "completed",
+      "usage": "7",
+      "usageSource": "provider",
+      "calculated": "0.07",
+      "reported": null
+    }
+  ],
+  "jobs": [
+    {
+      "id": "3b4e02bd-594b-59d9-acca-da5246aff692",
+      "status": "succeeded",
+      "inputs": {
+        "spec": {
+          "id": "d4dbc2dd-fcc4-48c6-87c7-354b032b4bda",
+          "projectId": "72e4e97e-bd34-407b-b93f-93996ff9aee2",
+          "revision": 3,
+          "purpose": "generation",
+          "modelConfigId": "8644f8a7-77ce-4d88-b6dc-d1b7dfe018cb",
+          "prompt": "Read this",
+          "promptContent": null,
+          "currentResultId": null,
+          "kind": "audio",
+          "parameters": {
+            "creationType": "audio",
+            "mode": "tts",
+            "voice": "Chinese (Mandarin)_Reliable_Executive",
+            "voiceSelection": {
+              "connectionId": "3348ac79f51b271de42270a91dfc5e29ee4d6eb24b81aee01dfc6fbd3a9e3afc",
+              "voiceId": "Chinese (Mandarin)_Reliable_Executive",
+              "name": "Narrator",
+              "source": "builtin",
+              "hasReferenceAudio": false,
+              "embeddingDim": null,
+              "refText": null
+            }
+          }
+        },
+        "model": {
+          "modelConfigId": "8644f8a7-77ce-4d88-b6dc-d1b7dfe018cb",
+          "kind": "audio",
+          "modelId": "speech-2.8-hd",
+          "url": "https://api.minimax.cn/v1",
+          "protocol": "openai",
+          "connectionType": "api",
+          "videoAdapter": "auto",
+          "inputRules": {
+            "profile": "minimax-speech",
+            "voiceLibrary": {
+              "provider": "minimax",
+              "connectionId": "3348ac79f51b271de42270a91dfc5e29ee4d6eb24b81aee01dfc6fbd3a9e3afc",
+              "requiresTranscript": false,
+              "acceptsTranscript": false,
+              "requiresReferenceAudio": false,
+              "supportsUploadedVoices": false,
+              "referenceEmbeddingDimension": null,
+              "canDelete": false,
+              "maxBytes": 10485760,
+              "formats": [],
+              "minSeconds": null,
+              "maxSeconds": null
+            },
+            "maxPromptCharacters": 3000,
+            "voiceRequired": true,
+            "referencesAllowed": false,
+            "allowedKinds": [],
+            "maxImages": 0,
+            "maxVideos": 0,
+            "maxAudios": 0,
+            "imageBytes": 8388608,
+            "videoBytes": 52428800,
+            "requestBytes": 50331648,
+            "videoModes": [],
+            "imageOutputs": [],
+            "outputResolutions": [],
+            "referenceImageResolutions": null,
+            "videoCapabilities": null
+          }
+        },
+        "references": []
+      },
+      "parameters": {
+        "voice": "Chinese (Mandarin)_Reliable_Executive",
+        "format": "mp3",
+        "output_format": "url",
+        "stream": false
+      }
+    }
+  ],
+  "tools": [],
+  "decisions": [],
+  "verification": {
+    "sourceCommit": "63e94ff1297cdfb3e9a54de83806f6b40f7e59b0",
+    "sourceDirty": false,
+    "startedAt": "2026-12-11T02:39:26.0993363+00:00",
+    "completedAt": "2026-12-11T02:40:01.6620465+00:00",
+    "platform": "Windows",
+    "python": "Python 3.12.7",
+    "fileHashesVerified": true,
+    "outputsDecoded": true,
+    "reproduceCommand": "python -m pytest -p capture_spend_media -vv --tb=short tests/test_minimax_speech.py::test_failed_download_recovers_after_model_removal_without_resubmitting[deleted]"
+  }
+}

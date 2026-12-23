@@ -49,6 +49,7 @@ export function TooltipButton({
   tooltipCompact = false,
   tooltipDelay,
   showTooltip = true,
+  showOnClick = false,
   children,
   onPointerEnter,
   onPointerLeave,
@@ -66,6 +67,7 @@ export function TooltipButton({
   tooltipDelay?: number;
   /** Off when the button already shows its label as text. */
   showTooltip?: boolean;
+  showOnClick?: boolean;
 }) {
   const id = useId();
   const context = useContext(TooltipContext);
@@ -173,19 +175,23 @@ export function TooltipButton({
       }
       hide();
     };
+    const press = (event: PointerEvent) => {
+      if (showOnClick && event.target instanceof Node && button.current?.contains(event.target)) return;
+      hide();
+    };
     window.addEventListener("keydown", escape, true);
-    window.addEventListener("pointerdown", hide, true);
+    window.addEventListener("pointerdown", press, true);
     window.addEventListener("blur", hide);
     window.addEventListener("resize", hide);
     window.addEventListener("scroll", hide, true);
     return () => {
       window.removeEventListener("keydown", escape, true);
-      window.removeEventListener("pointerdown", hide, true);
+      window.removeEventListener("pointerdown", press, true);
       window.removeEventListener("blur", hide);
       window.removeEventListener("resize", hide);
       window.removeEventListener("scroll", hide, true);
     };
-  }, [open, pending, dismiss, release]);
+  }, [open, pending, dismiss, release, showOnClick]);
 
   return (
     <>
@@ -216,9 +222,10 @@ export function TooltipButton({
           onBlur?.(event);
           close();
         }}
-        onPointerDownCapture={close}
+        onPointerDownCapture={showOnClick ? undefined : close}
         onClick={(event) => {
-          close();
+          if (showOnClick && !open) show(0);
+          else close();
           onClick?.(event);
         }}
       >
@@ -235,7 +242,7 @@ export function TooltipButton({
             <span>{label}</span>
             {shortcut && <kbd>{shortcut}</kbd>}
           </div>,
-          document.body,
+          button.current?.closest("dialog") ?? document.body,
         )}
     </>
   );

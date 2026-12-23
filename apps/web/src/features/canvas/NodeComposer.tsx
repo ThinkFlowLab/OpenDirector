@@ -115,6 +115,7 @@ import {
 } from "./promptOptimization.ts";
 
 export interface NodeComposerProps {
+  projectId?: string;
   selectedNode: CanvasNode | null;
   previewSpace?: ComposerPreviewSpace;
   incomingNodes: CanvasNode[];
@@ -172,6 +173,7 @@ function clockTime(seconds: number) {
 /** Built-in demo voice id; the visible label is localized separately. */
 const DEMO_VOICE = "动漫海绵";
 
+import { GenerationEstimate } from "./ProjectSpend";
 /** Help shown beside a preset chip while the prompt is empty. */
 const PRESET_HELP: Record<
   string,
@@ -204,6 +206,7 @@ const PRESET_HELP: Record<
 };
 
 export function NodeComposer({
+  projectId,
   selectedNode,
   previewSpace,
   incomingNodes,
@@ -1459,6 +1462,19 @@ export function NodeComposer({
           })}</>}
           {generatingDraft && <> · {t("generation.klingDraft.charge")}</>}
         </p>
+      )}
+      {projectId && config && canRun && (
+        <div className="cw-composer-quote">
+          <GenerationEstimate
+            projectId={projectId}
+            itemId={selectedNode.id}
+            modelId={config.id}
+            draft={settings}
+            prompt={settings.prompt ?? ""}
+            count={mode === "audio" ? 1 : settings.count ?? 1}
+            priceRevision={JSON.stringify(backendModels.map(model => model.price))}
+          />
+        </div>
       )}
       <div className="cw-composer-footer">
         <div className="cw-composer-options">

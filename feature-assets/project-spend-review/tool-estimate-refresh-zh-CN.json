@@ -1,0 +1,83 @@
+{
+  "case": "tool-estimate-refresh",
+  "locale": "zh-CN",
+  "projectId": "1ede29c5-8abd-44b2-8a94-90fe0754b9d8",
+  "eventCursors": [
+    5,
+    12,
+    20
+  ],
+  "projectRevision": 1,
+  "displayed": "工具预计费用 0.20 美元 · 工程预计合计 1.00 美元",
+  "delayedTotal": 0.6,
+  "selections": [
+    "Seedance 2.5",
+    "480P"
+  ],
+  "editor": {
+    "id": "3513d80f-bf3d-4d31-b82e-45f19ef90aa3",
+    "projectId": "1ede29c5-8abd-44b2-8a94-90fe0754b9d8",
+    "revision": 2,
+    "schemaVersion": 1,
+    "inputConnections": [],
+    "kind": "media_edit",
+    "data": {
+      "tool": "dynamic-poster",
+      "sources": [
+        {
+          "assetId": "2e31ff22-a594-5a2f-ac05-c94ccab93ee1",
+          "revision": 1,
+          "fingerprint": "sha256:afb56a558938b1461fcb47e596a0e6632d1b3d8a9f3fb8a6dc8bf25e0f6980ec",
+          "kind": "image"
+        }
+      ],
+      "sourceItems": [
+        "c0dc9bd9-ef2a-4466-add7-d5f9dc4640e9"
+      ],
+      "parameters": {
+        "prompt": "Animate the stars",
+        "model": "Seedance 2.5",
+        "resolution": "480P"
+      },
+      "selection": null
+    }
+  },
+  "calls": [
+    {
+      "id": "9267385a-5f99-50ba-acf3-ac251bbe61cd",
+      "ownerId": "b5739a7c-2a76-5f25-b98d-e51af5c3991a",
+      "state": "completed",
+      "amount": "0.40"
+    },
+    {
+      "id": "02693d64-0340-5334-9ff1-8098f4faa84c",
+      "ownerId": "81d8d77c-eb71-561a-b606-eb9a3f5cf3e6",
+      "state": "completed",
+      "amount": "0.40"
+    }
+  ],
+  "outputs": [
+    {
+      "jobId": "b5739a7c-2a76-5f25-b98d-e51af5c3991a",
+      "asset": {
+        "assetId": "d788f6af-449f-5199-94ef-3dcbfbe2fab6",
+        "revision": 1,
+        "fingerprint": "sha256:afb56a558938b1461fcb47e596a0e6632d1b3d8a9f3fb8a6dc8bf25e0f6980ec",
+        "kind": "image"
+      },
+      "prompt": "Blue"
+    },
+    {
+      "jobId": "81d8d77c-eb71-561a-b606-eb9a3f5cf3e6",
+      "asset": {
+        "assetId": "31decb36-e1ca-5ff5-a2bb-96327d4b4872",
+        "revision": 1,
+        "fingerprint": "sha256:afb56a558938b1461fcb47e596a0e6632d1b3d8a9f3fb8a6dc8bf25e0f6980ec",
+        "kind": "image"
+      },
+      "prompt": "Blue"
+    }
+  ],
+  "testedCommit": "66ca3d1433d52122c040d813fd463aec4ce9e9d6",
+  "outputFile": "tool-estimate-generated.png"
+}

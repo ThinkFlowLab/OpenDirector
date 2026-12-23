@@ -115,6 +115,8 @@ export const workshop = {
   "workshop.adopted": "Adopted",
   "workshop.resume": "Continue this task",
   "workshop.resuming": "Resuming this task…",
+  "workshop.awaitingSpend": "Awaiting approval",
+  "workshop.reviewSpend": "Review cost",
   "workshop.binding": "Target character binding",
   "workshop.bindingFor": "Target character binding ({label})",
   "workshop.removeBinding": "Remove binding",
@@ -269,6 +271,7 @@ export const workshop = {
   "workshop.failed.analysisAnchor": "Character analysis needs more anchors",
   "workshop.failed.generation": "Video generation failed",
   "workshop.failed.videoSubmissionNotSent": "Could not connect to the video service",
+  "workshop.error.workshop_spend_changed": "The request was not sent. Check the project budget and model price. If the price or approval requirements changed, start a new generation and review the cost.",
   "workshop.error.workshop_video_not_sent":
     "The generation request was not sent. Check the video model connection, then resume this task to reuse the prompt and references.",
   "workshop.failed.imageGeneration": "Replacement preview generation failed",

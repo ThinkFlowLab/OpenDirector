@@ -1,10 +1,12 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { useI18n, type Translate } from "../../i18n/I18nProvider.tsx";
@@ -60,6 +62,7 @@ export interface ImageActionEditorProps {
   onClose: () => void;
   /** A real adapter must validate/map UI presets to its own model and capability enums. */
   onGenerate?: (task: CanvasToolTask) => void;
+  renderEstimate: (task: CanvasToolTask) => ReactNode;
   /** Why the connected services cannot run this tool, from the tool catalog. */
   unavailableReason?: string;
   onPreviewSelection?: PreviewSelection;
@@ -128,6 +131,7 @@ export function ImageActionEditor({
   onApply,
   onClose,
   onGenerate,
+  renderEstimate,
   unavailableReason,
   onPreviewSelection,
   selectionUnavailableReason,
@@ -414,7 +418,7 @@ export function ImageActionEditor({
     host.height,
   ]);
 
-  const makeTask = (): CanvasToolTask => {
+  const buildTask = (): CanvasToolTask => {
     let values = { ...parameters };
     if (tool === "smart-edit") values.editMode = editMode;
     if (!size) return createCanvasToolTask(tool, [node.id], values);
@@ -437,6 +441,15 @@ export function ImageActionEditor({
     };
     return createCanvasToolTask(tool, [node.id], values, taskSelection);
   };
+  const currentTask = useMemo(() => {
+    if (!ready || localOnly || tool === "cutout") return;
+    try {
+      return buildTask();
+    } catch {
+      return;
+    }
+  }, [ready, node.id, tool, source, parameters, editMode, history.current, selection.mask]);
+  const makeTask = () => currentTask ?? buildTask();
   const taskBuilder = useRef(makeTask);
   taskBuilder.current = makeTask;
   const readyRef = useRef(ready);
@@ -1034,6 +1047,10 @@ export function ImageActionEditor({
       </>
     );
   }
+  const canGenerate = !!onGenerate && !editSetup?.missing.length && !modelMissing &&
+    !needsSelection && (tool !== "inpainting-remove" || hasMask) &&
+    (tool !== "smart-edit" || !!String(parameters.prompt ?? "").trim()) &&
+    (tool !== "lighting" || /^#[\da-f]{6}$/.test(String(parameters.lightColor)));
   return (
     <>
       {overlay}
@@ -1838,19 +1855,7 @@ export function ImageActionEditor({
                 publishing ||
                 !ready ||
                 selection.pending ||
-                needsSelection ||
-                (tool === "cutout"
-                  ? !hasMask
-                  : localOnly
-                    ? false
-                    : !onGenerate ||
-                      !!editSetup?.missing.length ||
-                      modelMissing ||
-                      (tool === "inpainting-remove" && !hasMask) ||
-                      (tool === "smart-edit" &&
-                        !String(parameters.prompt ?? "").trim()) ||
-                      (tool === "lighting" &&
-                        !/^#[\da-f]{6}$/.test(String(parameters.lightColor))))
+                (tool === "cutout" ? !hasMask : !localOnly && !canGenerate)
               }
               onClick={() => {
                 if (tool === "cutout" || localOnly) applyLocal();
@@ -1870,6 +1875,7 @@ export function ImageActionEditor({
           </div>
         </footer>
       </section>
+      {currentTask && canGenerate && !selection.pending && renderEstimate(currentTask)}
     </>
   );
 }

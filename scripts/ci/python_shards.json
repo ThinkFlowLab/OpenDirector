@@ -128,6 +128,7 @@
       "tests/python/creation/test_creation_reference_editor.py",
       "tests/python/docs/test_localization.py",
       "tests/python/media_tools/test_structure_reference.py",
+      "tests/python/media_tools/test_tool_model_credentials.py",
       "tests/python/media_tools/test_tool_native_mask.py",
       "tests/python/media_tools/test_tool_task_history.py",
       "tests/python/media_tools/test_tool_tasks.py",

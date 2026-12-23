@@ -4,7 +4,7 @@ import re
 from typing import Annotated, Literal
 from datetime import datetime
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from pydantic import AwareDatetime, Field, JsonValue, field_validator, model_validator
 
@@ -560,6 +560,10 @@ class Job(ProjectEntity):
         if self.remoteCancellation != 'not_requested' and not self.cancelRequested:
             raise ValueError('Remote cancellation facts require a cancellation request')
         return self
+
+
+def submission_job_id(command_id: UUID, slot: int = 0) -> UUID:
+    return uuid5(command_id, 'job' if slot == 0 else f'job:{slot}')
 
 
 def is_kling_draft(job: Job) -> bool:

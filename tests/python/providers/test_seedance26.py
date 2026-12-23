@@ -1,5 +1,6 @@
 """Project and provider integration with simulated Ark HTTP and real media."""
 import asyncio
+from decimal import Decimal
 from io import BytesIO
 import json
 import subprocess
@@ -39,16 +40,21 @@ def anyio_backend():
 
 @pytest.mark.requires_ffmpeg
 @pytest.mark.anyio
-@pytest.mark.parametrize('intent', ['edit', 'extend', 'missing', 'text', 'frames', 'reference'])
-async def test_ark_generation(tmp_path, intent):
+@pytest.mark.parametrize('scenario', ['edit', 'extend', 'missing', 'text', 'automatic', 'frames', 'reference'])
+async def test_ark_generation(tmp_path, scenario):
+    automatic = scenario == 'automatic'
+    intent = 'text' if automatic else scenario
+    seconds = None if automatic or intent == 'edit' else 4
     project = new_project(tmp_path)
     store, pid, session = project
     configs = ModelConfigs(tmp_path)
     config = configs.save('video', URL, MODEL, 'fixture-key', protocol='volcengine')
+    configs.set_price(config['id'], dict(unit='output_second', rate='0.10', currency='USD'))
     runner = CreationGeneration(store, configs)
     path = tmp_path / 'clip.mov'
-    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=960x540:r=24',
-                    '-t', '4', '-pix_fmt', 'yuv420p', str(path)], check=True)
+    longer_audio = ['-f', 'lavfi', '-t', '4.5', '-i', 'anullsrc=r=48000:cl=stereo', '-c:a', 'aac'] if scenario == 'text' else []
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-t', '4', '-i', 'color=blue:s=960x540:r=24',
+                    *longer_audio, '-pix_fmt', 'yuv420p', str(path)], check=True)
     clip = path.read_bytes()
     frame = BytesIO()
     Image.new('RGB', (512, 512), 'red').save(frame, 'JPEG')
@@ -72,11 +78,15 @@ async def test_ark_generation(tmp_path, intent):
     options = dict(taskType=task_type, webSearch=True, priority=3,
                    arkMedia=[dict(role=role, uri=f'asset://asset-{i}') for i, role in enumerate(roles)])
     params = dict(videoMode='first_frame' if intent in ('text', 'frames') else 'reference',
-                  durationSeconds=4, aspectRatio='16:9', resolution='720P', generateAudio=False,
+                  durationSeconds=4, autoDuration=automatic, aspectRatio='16:9', resolution='720P', generateAudio=False,
                   outputFormat='mov', returnLastFrame=True, seedance=options)
     request = command(project, config, parameters=params)
     args = request.model_dump(mode='json', include={'type', 'payload', 'expectedVersions'})
     try:
+        if intent != 'missing':
+            quote = runner.quote(pid, request.payload.specId, origin=request.payload.originItemId)
+            assert quote.total('USD') == (None if seconds is None else Decimal('0.40'))
+            assert not requests and not store.snapshot(pid).jobs
         if intent == 'text':
             receipt = await runner.execute(request, session=session)
             assert receipt.status == 'accepted', receipt
@@ -89,21 +99,27 @@ async def test_ark_generation(tmp_path, intent):
         await runner.close()
     after = store.snapshot(pid)
     if intent == 'missing':
-        assert not after.jobs and not requests
+        assert not after.jobs and not requests and not after.spendCalls
         return
     job, = after.jobs
     assert job.status == 'succeeded', job.errorDetails
+    call, = after.spendCalls
+    assert call.ownerId == job.id and call.state == 'completed'
+    assert call.line.quantity == seconds
+    assert call.usageSource == 'media' and call.usage == 4 and call.calculated == Decimal('0.40')
     assert [(v.role, v.asset.kind) for v in after.results] == [('primary', 'video'), ('last_frame', 'image')]
     for version, expected in zip(after.results, [clip, frame.getvalue()]):
         stream, asset = runner.assets.open_media(pid, version.asset.assetId)
         with stream:
             assert stream.read() == expected
+        if longer_audio and asset.kind == 'video':
+            assert asset.metadata.durationSeconds == 4.5
     payload, = requests
     assert payload['model'] == MODEL and payload['output_format'] == 'mov'
     assert payload['resolution'] == '720p' and not payload['generate_audio']
     assert payload['priority'] == 3 and payload['return_last_frame']
     assert payload['tools'] == [{'type': 'web_search'}]
-    assert payload['duration'] == (-1 if intent == 'edit' else 4)
+    assert payload['duration'] == (-1 if seconds is None else seconds)
     assert payload['ratio'] == ('adaptive' if intent in ('edit', 'extend', 'frames') else '16:9')
     assert payload.get('omni_reference_task_type', 'auto') == task_type
     assert [part['role'] for part in payload['content'][1:]] == roles

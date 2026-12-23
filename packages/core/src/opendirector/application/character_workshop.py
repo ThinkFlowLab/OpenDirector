@@ -12,7 +12,7 @@ import math
 import re
 from subprocess import SubprocessError
 from collections import OrderedDict
-from contextlib import nullcontext
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from dataclasses import replace
 from functools import partial
@@ -25,6 +25,7 @@ from filelock import Timeout as StorageLockTimeout
 from PIL import Image, ImageDraw, ImageEnhance
 
 from opendirector.application.library.creation_assets import CreationAssets
+from opendirector.application.creation import creation_spend
 from opendirector.application.creation.generation_runtime import retry_storage_lock
 from opendirector.application.prompt_optimization import (
     MEDIA_FILE_LIMIT, MEDIA_PAYLOAD_LIMIT, InvalidWorkshopDirections, PromptOptimization, VisualReviewConflict,
@@ -313,6 +314,7 @@ def error(code, detail=''):
         'workshop_image_model': '请选择支持参考图的图片编辑模型和多模态理解模型。',
         'workshop_generation': '视频生成未完成，请查看任务记录。',
         'workshop_video_not_sent': '连接视频模型服务失败，请求尚未发出。连接恢复后可继续原任务。',
+        'workshop_spend_changed': '原请求尚未发出。请检查工程预算和模型单价。价格或确认条件变化后，请重新生成并核对费用。',
         'workshop_video_image_moderation': '方舟判定某张参考图可能涉及版权限制，未指出具体哪一张。请在「方舟授权素材」中填写已入库素材的 Asset ID，再生成当前片段。',
         'workshop_ark_source_required': 'Seedance 需要当前片段在方舟入库后的 Asset ID。请在「方舟授权素材」中下载送模片段，入库后填写 ID。',
         'workshop_image_generation': '生成替换效果图失败，请检查图片编辑模型或重试。',
@@ -1461,7 +1463,10 @@ class CharacterWorkshop:
                 if row.status == 'succeeded':
                     continue
                 if row.jobId:
-                    await self.generation.settle_submission(pid,uuid5(row.id,'submit'))
+                    submit_id = uuid5(row.id, 'submit')
+                    await self.generation.settle_submission(pid, submit_id)
+                    await retry_storage_lock(creation_spend.cancel_pending, self.projects, pid, submit_id,
+                                             uuid5(submit_id, 'workshop-cancel'))
                     for attempt in range(4):
                         job=self.generation.get_job(pid,row.jobId)
                         if not job:
@@ -2985,6 +2990,16 @@ class CharacterWorkshop:
         return await retry_storage_lock(self.update_run, doc.projectId, doc.id, row.id,
             continuityFrame=ref)
 
+    async def _wait_for_approval(self, pid, submit_id):
+        head = None
+        while True:
+            head, snapshot = await retry_storage_lock(self.projects.snapshot_if_changed, pid, head)
+            if snapshot is not None:
+                request = creation_spend.get_request(snapshot, submit_id)
+                if request.status != 'pending':
+                    return request.status == 'accepted'
+            await asyncio.sleep(1)
+
     async def run(self, pid, eid, rid, *, source_context=None):
         try:
             doc = await retry_storage_lock(self.get, pid, eid)
@@ -2995,13 +3010,16 @@ class CharacterWorkshop:
                 predecessor = self.workers.get((str(pid), str(eid), str(row.continuityRunId)))
                 if predecessor:
                     await asyncio.gather(asyncio.shield(predecessor), return_exceptions=True)
-            async with nullcontext() if source_context else self.limit:
+            async with AsyncExitStack() as stack:
+                if source_context:
+                    source, info, slot = source_context
+                else:
+                    slot = stack
+                    await slot.enter_async_context(self.limit)
                 doc = await retry_storage_lock(self.get, pid, eid)
                 row = next(r for r in doc.data.runs if str(r.id) == rid)
                 with media.workspace() as folder:
-                    if source_context:
-                        source, info = source_context
-                    else:
+                    if not source_context:
                         source = folder/'source.mp4'
                         await retry_storage_lock(self.copy, pid, row.source, source)
                         info = await asyncio.to_thread(self.source_facts, row.source, source)
@@ -3026,7 +3044,7 @@ class CharacterWorkshop:
                     snapshot = await retry_storage_lock(self.projects.snapshot, pid)
                     spec = next((s for s in snapshot.generationSpecs if s.id == spec_id), None)
                     if row.kind == 'video' and row.useKeyframePreviews and not row.prepared and spec is None:
-                        doc = await self.prepare_keyframes(doc, row, (source, info), folder)
+                        doc = await self.prepare_keyframes(doc, row, (source, info, slot), folder)
                         row = next(r for r in doc.data.runs if str(r.id) == rid)
                     if not row.prepared:
                         path = folder/('prepared.mp4' if row.kind == 'video' else 'preview.png')
@@ -3094,7 +3112,14 @@ class CharacterWorkshop:
                     if job is None:
                         command = self.command(pid, 'generation.submit', dict(specId=spec_id, expectedSpecRevision=spec.revision, adoptionPolicy='candidate_only'),
                             identity=submit_id, versions=[dict(objectType='generation_spec', id=spec_id, revision=spec.revision)])
-                        self.checked(await self.generation.execute(command, source='background'))
+                        receipt = self.checked(await self.generation.execute(command, source='background'))
+                        if receipt.status == 'awaiting_confirmation':
+                            await slot.aclose()
+                            approved = await self._wait_for_approval(pid, submit_id)
+                            await slot.enter_async_context(self.limit)
+                            if not approved:
+                                await retry_storage_lock(self.update_run, pid, eid, rid, status='cancelled', error=None)
+                                return
                     elif job.resumeAllowed:
                         await self.generation.recover(pid, str(job_id), explicit=True, wait=True)
                         recovered = True
@@ -3110,7 +3135,7 @@ class CharacterWorkshop:
                                         and details.providerCode == 'submission_not_sent')
                         if (not recovered and job.resumeAllowed and not job.cancelRequested
                                 and (job.recovery == 'local' or retry_remote or retry_unsent)):
-                            await self.generation.recover(pid, str(job_id), wait=True)
+                            await self.generation.recover(pid, str(job_id), explicit=retry_unsent, wait=True)
                             recovered = True
                             continue
                         if job.status in {'failed', 'cancelled', 'interrupted'}:
@@ -3148,6 +3173,8 @@ class CharacterWorkshop:
             await retry_storage_lock(self.update_run, pid, eid, rid, status='interrupted', error='workshop_storage_busy')
         except Exception as failure:
             code = getattr(failure, 'code', None)
+            if code in {'spend_cap', 'spend_unknown', 'spend_quote_changed'}:
+                code = 'workshop_spend_changed'
             if not (isinstance(code, str) and code.startswith('workshop_')):
                 logger.error('workshop.run_failed run=%s error=%s', rid, failure)
                 code = 'workshop_service'

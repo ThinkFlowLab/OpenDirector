@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import projectFixture from "../../fixtures/creation-project.json" with { type: "json" };
 import { assetSource } from "../../../apps/web/src/backend/assetSource.ts";
+import { spendQuery } from "../../../apps/web/src/backend/spend.ts";
 import type {
   ProjectSnapshot,
   ObjectVersion,
@@ -14,6 +15,7 @@ import type {
 } from "../../../apps/web/src/contracts/generated.ts";
 import {
   CreationClient,
+  creationClient,
   CreationCommandError,
   MEDIA_PRIORITY,
   assetReference,
@@ -2841,6 +2843,37 @@ test("canvas submissions and group retries use the current project Harness", asy
   }
 });
 
+test("spend previews use the current model and approval keeps the original request", async (t) => {
+  const snapshot = empty();
+  const id = snapshot.project.id;
+  const client = creationClient(id);
+  client.install(snapshot);
+  const seen: (string | null)[][] = [];
+  const approval = { requestId: crypto.randomUUID(), decision: "approve" as const, fingerprint: "a".repeat(64), acceptUnknown: true };
+  t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
+    const headers = new Headers(options.headers);
+    const command = JSON.parse(String(options.body));
+    seen.push([command.type, headers.get("X-OpenDirector-Harness"), headers.get("X-OpenDirector-Harness-Model")]);
+    if (command.type === "spend.review") assert.deepEqual(command.payload, approval);
+    return Response.json({ status: "accepted", eventCursor: snapshot.eventCursor });
+  });
+  try {
+    client.activeHarness = "codex";
+    client.activeHarnessModel = "selected";
+    await spendQuery(id, "generation.quote", { specId: crypto.randomUUID() });
+    client.activeHarnessModel = "other";
+    await spendQuery(id, "pipeline.plan", { scope: { kind: "group", groupId: crypto.randomUUID() } });
+    await client.command("spend.review", approval);
+    await spendQuery(id, "spend.status");
+    assert.deepEqual(seen, [
+      ["generation.quote", "codex", "selected"], ["pipeline.plan", "codex", "other"],
+      ["spend.review", "codex", null], ["spend.status", null, null],
+    ]);
+  } finally {
+    client.close();
+  }
+});
+
 test("ordinary edits refresh the canvas without probing the selected Harness", async (t) => {
   const snapshot = empty();
   const client = new CreationClient(snapshot.project.id);
@@ -2900,6 +2933,7 @@ test("new generation attempts use the current assistant model", async (t) => {
   const first = client.command("generation.submit", { specId, expectedSpecRevision: 1 });
   client.activeHarnessModel = "new-pick";
   await first;
+  await client.command("generation.group", { members: [{ itemId: scope.itemIds[0], specId }] });
   await client.command("pipeline.start", { scope });
   const executionId = crypto.randomUUID();
   await client.command("pipeline.retry", { executionId, harnessModelId: "picked" });
@@ -2907,6 +2941,7 @@ test("new generation attempts use the current assistant model", async (t) => {
   await client.command("pipeline.retry", { executionId, harnessModelId: "picked" });
   assert.deepEqual(seen, [
     { type: "generation.submit", model: "picked", runtime: "codex" },
+    { type: "generation.group", model: "new-pick", runtime: "codex" },
     { type: "pipeline.start", model: "new-pick", runtime: "codex" },
     { type: "pipeline.retry", model: "new-pick", runtime: "codex" },
     { type: "pipeline.retry", model: undefined, runtime: "codex" },

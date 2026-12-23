@@ -1,0 +1,411 @@
+{
+  "test": "tests/test_spend_workflows.py::test_four_edit_calls_survive_a_crash_between_admission_and_task_publication",
+  "modelResponses": "HTTP transport fixtures; no real-provider billing",
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/images/edits",
+      "fields": {
+        "model": "Tongyi-MAI/Z-Image-Turbo",
+        "prompt": "保持参考图的主体、环境和画风。远景建立镜头，完整交代环境，主体在画面中较小。，保持主体外观与风格一致",
+        "size": "1536x864",
+        "response_format": "b64_json",
+        "output_format": "png"
+      },
+      "files": [
+        {
+          "field": "image",
+          "bytes": 108,
+          "sha256": "623ee974051ef1f015a90bfd87bd4db8ce9b73da66a77c0be25ca75048a89acb"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/edits",
+      "fields": {
+        "model": "Tongyi-MAI/Z-Image-Turbo",
+        "prompt": "保持参考图的主体、环境和画风。中景呈现同一主体的动作，主体占画面约一半高度。，保持主体外观与风格一致",
+        "size": "1536x864",
+        "response_format": "b64_json",
+        "output_format": "png"
+      },
+      "files": [
+        {
+          "field": "image",
+          "bytes": 108,
+          "sha256": "623ee974051ef1f015a90bfd87bd4db8ce9b73da66a77c0be25ca75048a89acb"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/edits",
+      "fields": {
+        "model": "Tongyi-MAI/Z-Image-Turbo",
+        "prompt": "保持参考图的主体、环境和画风。近景推到主体胸口以上，突出表情或主体的主要特征。，保持主体外观与风格一致",
+        "size": "1536x864",
+        "response_format": "b64_json",
+        "output_format": "png"
+      },
+      "files": [
+        {
+          "field": "image",
+          "bytes": 108,
+          "sha256": "623ee974051ef1f015a90bfd87bd4db8ce9b73da66a77c0be25ca75048a89acb"
+        }
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/edits",
+      "fields": {
+        "model": "Tongyi-MAI/Z-Image-Turbo",
+        "prompt": "保持参考图的主体、环境和画风。特写呈现面部或关键细节，背景虚化。，保持主体外观与风格一致",
+        "size": "1536x864",
+        "response_format": "b64_json",
+        "output_format": "png"
+      },
+      "files": [
+        {
+          "field": "image",
+          "bytes": 108,
+          "sha256": "623ee974051ef1f015a90bfd87bd4db8ce9b73da66a77c0be25ca75048a89acb"
+        }
+      ]
+    }
+  ],
+  "projectId": "68752b87-be1d-4c15-b74a-14eedb416788",
+  "outputs": [
+    {
+      "id": "365251cc-09f7-57e6-b224-10a6e30c70b2",
+      "file": "output-0.png",
+      "bytes": 12042,
+      "sha256": "173b799a89acebda31393f9c06057462ad98b564a52b49340172926b9b1a65e8",
+      "metadata": {
+        "mimeType": "image/png",
+        "size": 12042,
+        "width": 2048,
+        "height": 1152,
+        "durationSeconds": null,
+        "frameRate": null,
+        "hasAudio": null,
+        "sampleRate": null,
+        "channels": null
+      },
+      "decoded": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "png",
+            "codec_type": "video",
+            "width": 2048,
+            "height": 1152
+          }
+        ],
+        "format": {}
+      }
+    },
+    {
+      "id": "9dd9385b-9aba-5553-bad5-5c36833d1d7b",
+      "file": "output-1.png",
+      "bytes": 12042,
+      "sha256": "173b799a89acebda31393f9c06057462ad98b564a52b49340172926b9b1a65e8",
+      "metadata": {
+        "mimeType": "image/png",
+        "size": 12042,
+        "width": 2048,
+        "height": 1152,
+        "durationSeconds": null,
+        "frameRate": null,
+        "hasAudio": null,
+        "sampleRate": null,
+        "channels": null
+      },
+      "decoded": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "png",
+            "codec_type": "video",
+            "width": 2048,
+            "height": 1152
+          }
+        ],
+        "format": {}
+      }
+    },
+    {
+      "id": "4bed385c-a758-5010-a6f1-596280f8c023",
+      "file": "output-2.png",
+      "bytes": 12042,
+      "sha256": "173b799a89acebda31393f9c06057462ad98b564a52b49340172926b9b1a65e8",
+      "metadata": {
+        "mimeType": "image/png",
+        "size": 12042,
+        "width": 2048,
+        "height": 1152,
+        "durationSeconds": null,
+        "frameRate": null,
+        "hasAudio": null,
+        "sampleRate": null,
+        "channels": null
+      },
+      "decoded": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "png",
+            "codec_type": "video",
+            "width": 2048,
+            "height": 1152
+          }
+        ],
+        "format": {}
+      }
+    },
+    {
+      "id": "77c4be70-ec31-57f3-8779-b78a72620fe8",
+      "file": "output-3.png",
+      "bytes": 12042,
+      "sha256": "173b799a89acebda31393f9c06057462ad98b564a52b49340172926b9b1a65e8",
+      "metadata": {
+        "mimeType": "image/png",
+        "size": 12042,
+        "width": 2048,
+        "height": 1152,
+        "durationSeconds": null,
+        "frameRate": null,
+        "hasAudio": null,
+        "sampleRate": null,
+        "channels": null
+      },
+      "decoded": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "png",
+            "codec_type": "video",
+            "width": 2048,
+            "height": 1152
+          }
+        ],
+        "format": {}
+      }
+    }
+  ],
+  "calls": [
+    {
+      "id": "ff9eb3da-95c8-5f69-a3ba-00b1cadb362e",
+      "projectId": "68752b87-be1d-4c15-b74a-14eedb416788",
+      "revision": 3,
+      "ownerId": "51f0da46-4a1e-479d-a7a5-8b928800509c",
+      "line": {
+        "operation": "image.edit",
+        "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
+        "modelId": "Tongyi-MAI/Z-Image-Turbo",
+        "source": "connection",
+        "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+        "price": {
+          "unit": "request",
+          "rate": "0.40",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "0.40"
+      },
+      "createdAt": "2026-12-11T02:39:55.654163Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "0.40",
+      "reported": null
+    },
+    {
+      "id": "494a7aa5-1ab4-5e05-8bfd-d24b28c6fd3f",
+      "projectId": "68752b87-be1d-4c15-b74a-14eedb416788",
+      "revision": 3,
+      "ownerId": "51f0da46-4a1e-479d-a7a5-8b928800509c",
+      "line": {
+        "operation": "image.edit",
+        "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
+        "modelId": "Tongyi-MAI/Z-Image-Turbo",
+        "source": "connection",
+        "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+        "price": {
+          "unit": "request",
+          "rate": "0.40",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "0.40"
+      },
+      "createdAt": "2026-12-11T02:39:55.654163Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "0.40",
+      "reported": null
+    },
+    {
+      "id": "53f7774b-93a9-5d08-9f88-f374c9c3067c",
+      "projectId": "68752b87-be1d-4c15-b74a-14eedb416788",
+      "revision": 3,
+      "ownerId": "51f0da46-4a1e-479d-a7a5-8b928800509c",
+      "line": {
+        "operation": "image.edit",
+        "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
+        "modelId": "Tongyi-MAI/Z-Image-Turbo",
+        "source": "connection",
+        "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+        "price": {
+          "unit": "request",
+          "rate": "0.40",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "0.40"
+      },
+      "createdAt": "2026-12-11T02:39:55.654163Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "0.40",
+      "reported": null
+    },
+    {
+      "id": "175bf252-8257-5219-afc5-b635aac3186b",
+      "projectId": "68752b87-be1d-4c15-b74a-14eedb416788",
+      "revision": 3,
+      "ownerId": "51f0da46-4a1e-479d-a7a5-8b928800509c",
+      "line": {
+        "operation": "image.edit",
+        "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
+        "modelId": "Tongyi-MAI/Z-Image-Turbo",
+        "source": "connection",
+        "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+        "price": {
+          "unit": "request",
+          "rate": "0.40",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "0.40"
+      },
+      "createdAt": "2026-12-11T02:39:55.654163Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "0.40",
+      "reported": null
+    }
+  ],
+  "jobs": [],
+  "tools": [
+    {
+      "id": "51f0da46-4a1e-479d-a7a5-8b928800509c",
+      "tool": "image-presets",
+      "parameters": {
+        "preset": "storyboard"
+      },
+      "sourceAssetIds": [
+        "d1b9430a-95b2-5d15-871d-08cedc83f3ab"
+      ],
+      "imageExecution": {
+        "mode": "legacy",
+        "roles": [
+          "image"
+        ],
+        "width": 2048,
+        "height": 1152
+      }
+    }
+  ],
+  "decisions": [
+    {
+      "id": "0a1012bc-49ca-5723-b62e-923758b409fd",
+      "status": "accepted",
+      "quote": {
+        "count": 1,
+        "inputFingerprint": "f664cc5d58d467d197e65152a18d66a22fcd12407e2f857cb9f67deff812181c",
+        "lines": [
+          {
+            "operation": "image.edit",
+            "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
+            "modelId": "Tongyi-MAI/Z-Image-Turbo",
+            "providerUrl": "http://gpu:8210/v1",
+            "source": "connection",
+            "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+            "price": {
+              "unit": "request",
+              "rate": "0.40",
+              "currency": "USD"
+            },
+            "quantity": "1",
+            "amount": "0.40"
+          },
+          {
+            "operation": "image.edit",
+            "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
+            "modelId": "Tongyi-MAI/Z-Image-Turbo",
+            "providerUrl": "http://gpu:8210/v1",
+            "source": "connection",
+            "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+            "price": {
+              "unit": "request",
+              "rate": "0.40",
+              "currency": "USD"
+            },
+            "quantity": "1",
+            "amount": "0.40"
+          },
+          {
+            "operation": "image.edit",
+            "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
+            "modelId": "Tongyi-MAI/Z-Image-Turbo",
+            "providerUrl": "http://gpu:8210/v1",
+            "source": "connection",
+            "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+            "price": {
+              "unit": "request",
+              "rate": "0.40",
+              "currency": "USD"
+            },
+            "quantity": "1",
+            "amount": "0.40"
+          },
+          {
+            "operation": "image.edit",
+            "modelConfigId": "feaa1c07-90b7-4ea4-aa1a-3ff7fde6c3bb",
+            "modelId": "Tongyi-MAI/Z-Image-Turbo",
+            "providerUrl": "http://gpu:8210/v1",
+            "source": "connection",
+            "sourceVersion": "a4449e2512671f2d31651455c91cdb35656385b5c3f1043e92638124740bbaca",
+            "price": {
+              "unit": "request",
+              "rate": "0.40",
+              "currency": "USD"
+            },
+            "quantity": "1",
+            "amount": "0.40"
+          }
+        ]
+      }
+    }
+  ],
+  "verification": {
+    "sourceCommit": "63e94ff1297cdfb3e9a54de83806f6b40f7e59b0",
+    "sourceDirty": false,
+    "startedAt": "2026-12-11T02:39:26.0993363+00:00",
+    "completedAt": "2026-12-11T02:40:01.6620465+00:00",
+    "platform": "Windows",
+    "python": "Python 3.12.7",
+    "fileHashesVerified": true,
+    "outputsDecoded": true,
+    "reproduceCommand": "python -m pytest -p capture_spend_media -vv --tb=short tests/test_spend_workflows.py::test_four_edit_calls_survive_a_crash_between_admission_and_task_publication"
+  }
+}

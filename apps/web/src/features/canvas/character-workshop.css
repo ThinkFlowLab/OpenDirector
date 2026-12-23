@@ -1779,6 +1779,9 @@
   font-size: 13px;
   pointer-events: none;
 }
+.cw-ws-generation-progress button {
+  pointer-events: auto;
+}
 .cw-ws-generation-progress.is-keyframe-reference {
   background: #000;
 }

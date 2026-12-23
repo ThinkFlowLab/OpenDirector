@@ -47,6 +47,8 @@ class GenerationFailure(BaseModel):
     httpStatus: int | None = Field(default=None, ge=100, le=599, description='Provider HTTP response status.')
     videoSaveLimit: VideoSaveLimit | None = Field(default=None, description='Generated video save-limit observation when available.')
     providerStatus: Literal['failed', 'cancelled', 'expired'] | None = Field(default=None, description='Provider terminal task status.')
+    submissionOutcome: Literal['not_sent', 'rejected'] | None = Field(default=None, exclude_if=lambda v: v is None,
+        description='Evidence that this call was not sent or was refused before generation acceptance.')
 
     @model_serializer(mode='wrap')
     def preserve_optional_field_presence(self, serialize):

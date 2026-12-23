@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Literal, get_args
 from uuid import UUID, uuid5
 
+from opendirector.application.creation.creation_spend import review_status
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from opendirector.agent.skill_resources import present as present_skills
 from opendirector.agent.decisions import AskUserInput, CompleteStepInput, DecisionStore, UpdatePlanInput, tool_task_receipt
@@ -108,6 +109,7 @@ CLI_DISCOVERY_RULE = (
     'only when one field\'s shape is unclear. Do not run --help for each command.'
 )
 SYSTEM = f'''You are OpenDirector, a video creation assistant.
+Before paid media generation query generation.quote for the complete candidate count and describe the estimated service cost and project total. Use generation.submit with a batchId and batchCount for multiple candidates. For a workflow, use pipeline.plan to inspect its spend estimate and pipeline.start with the same scope and cache policy. For awaiting_confirmation, report the batch, amounts and any shortfall from spend.status. Wait for a human decision in this project's canvas or chat. Never split a batch to avoid confirmation.
 Unless the turn specifies ASK MODE (`ask`), respond directly when the user's request can be answered without project state or tool execution.
 When the task needs project capabilities, run the opendirector executable on PATH through the harness's native shell tool.
 {CLI_DISCOVERY_RULE}
@@ -754,7 +756,7 @@ class AgentTools:
             async with self._dispatch_write(project_id, turn_id, str(command_id), session):
                 try:
                     if action == 'submit':
-                        result = await service.submit(pid, request, session)
+                        result = await service.submit(pid, request, session, agent_origin=(turn_id, call_id))
                     elif action == 'cancel':
                         result = await service.cancel(pid, task_id, session, wait=False)
                     else:
@@ -1476,6 +1478,8 @@ class AgentTools:
             return await asyncio.to_thread(resolved.read_text, encoding='utf-8')
         try:
             command_type = TypeAdapter(str).validate_python(arguments['type'], strict=True)
+            if command_type not in COMMANDS and command_type.startswith('spend.'):
+                raise ProjectError('This action requires the project window.', 403)
             model = COMMANDS[command_type]
         except (ValidationError, KeyError) as err:
             err._invalid_tool_input = True
@@ -1541,7 +1545,7 @@ class AgentTools:
             raise ProjectError('未知业务工具。')
         command_id = await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)
         if native_runtime in {'codex', 'claude'} and arguments.get('type') in {
-            'generation.submit', 'pipeline.start', 'pipeline.retry',
+            'generation.submit', 'generation.group', 'pipeline.start', 'pipeline.retry',
         } and isinstance(arguments.get('payload'), dict):
             model = None if runtime_model == 'default' else runtime_model
             arguments = {**arguments, 'payload': {**arguments['payload'], 'harnessModelId': model}}
@@ -1589,10 +1593,10 @@ class AgentTools:
         execution_directory, *, preserve_dispatch_error=False, preferred_image_model=None, runtime_model=None,
     ):
         try:
-            if command.type == 'generation.submit':
+            if command.type in {'generation.submit', 'generation.group', 'pipeline.start'}:
                 receipt = await self.generation.execute(command, session=session, source='agent', agent_origin=(turn_id, call_id),
                     active_harness=native_runtime or 'default')
-            elif command.type in {'job.cancel', 'job.recover', 'pipeline.start', 'pipeline.pause',
+            elif command.type in {'job.cancel', 'job.recover', 'pipeline.pause',
                                   'pipeline.resume', 'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
                 receipt = await self.generation.execute(command, session=session, source='agent',
                     active_harness=native_runtime or 'default')
@@ -1644,7 +1648,13 @@ class AgentTools:
             )
             raise
         receipt_dict = receipt.model_dump(mode='json')
-        if receipt_dict.get('status') in {'applied', 'accepted', 'noop', 'rejected'}:
+        if command.type in {'generation.submit', 'generation.group'} and receipt.status != 'rejected':
+            summary = await asyncio.to_thread(lambda: review_status(self.projects.snapshot(project_id)))
+            pending = next((entry for entry in summary['pending'] if entry['request'].id == receipt.spendRequestId), None)
+            receipt_dict['spend'] = to_jsonable_python(dict(currency=summary['policy'].currency, settled=summary['settled'],
+                held=summary['held'], available=summary['available'], review=(
+                    {k: v for k, v in pending.items() if k != 'request'} | {'quote': pending['request'].quote} if pending else None)))
+        if receipt_dict.get('status') in {'applied', 'accepted', 'noop', 'rejected', 'awaiting_confirmation'}:
             await asyncio.to_thread(
                 self.decisions.record_accepted_receipt,
                 project_id,

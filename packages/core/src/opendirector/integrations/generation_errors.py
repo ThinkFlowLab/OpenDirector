@@ -5,6 +5,7 @@ import logging
 import re
 from urllib.parse import unquote
 
+
 from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.integrations.http_settings import MODEL_JOB_CONTEXT
 
@@ -149,9 +150,13 @@ def provider_failure(value, *, stage, headers=None, http_status=None, secrets=()
         suggestion = '请排查任务失败原因，确认后可重新生成。'
     context = MODEL_JOB_CONTEXT.get()
     logger.error(f'model.error {json.dumps({"project_id": context[0] if context else None, "job_id": context[1] if context else None, "stage": stage, "error_type": "ProviderError", "status": http_status, "request_id": request_id, "provider_code": code})}')
+    rejected = (stage == 'submit' and (http_status is None or http_status < 500)
+        and not name.startswith('output') and code != '1027' and not value.get('status')
+        and (http_status in {400, 401, 402, 403, 404, 413, 422, 429}
+             or category in {'authentication', 'permission', 'quota', 'rate_limit'} or code == '1026'))
     return GenerationError(GenerationFailure(category=category, stage=stage, message=message,
         suggestion=suggestion, providerCode=code, requestId=request_id, httpStatus=http_status,
-        providerStatus=terminal_status))
+        providerStatus=terminal_status, submissionOutcome='rejected' if rejected else None))
 
 
 async def checked(response, *, stage, secrets=()):
@@ -191,7 +196,7 @@ def transport_failure(stage, *, timeout=False, status=None, kind=None):
         return GenerationError(GenerationFailure(category='temporary', stage=stage, providerCode=code,
             message=message, suggestion='请检查模型服务和网络后重试。'), status=504 if timeout else 503)
     if stage == 'submit' and kind in {'ConnectTimeout', 'ConnectError', 'PoolTimeout'}:
-        return GenerationError(GenerationFailure(category='temporary', stage=stage, providerCode='submission_not_sent',
+        return GenerationError(GenerationFailure(category='temporary', stage=stage, providerCode='submission_not_sent', submissionOutcome='not_sent',
             message='发送生成请求前未能建立连接。', suggestion='连接恢复后可继续原任务。'),
             status=status or (504 if timeout else 503))
     unknown = stage == 'submit'

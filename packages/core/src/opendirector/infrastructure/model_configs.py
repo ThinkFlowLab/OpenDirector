@@ -11,6 +11,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from filelock import FileLock
 
 from opendirector.domain.projects import ProjectError, identifier
+from opendirector.domain.creation.spend import ConnectionPrice
 from opendirector.domain.providers import bailian
 from opendirector.domain.providers.happywan import validate_connection as validate_happywan_connection
 from opendirector.domain.creation.models import STORAGE_KEYS, storage_ready
@@ -131,10 +132,12 @@ class ModelConfigs:
                     item.update(services[item['providerId']])
             seen = set()
             for item in value["models"]:
-                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken'}:
+                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken', 'price'}:
                     raise ValueError()
                 if 'capabilityAutoCheck' in item and type(item['capabilityAutoCheck']) is not bool:
                     raise ValueError()
+                if 'price' in item:
+                    ConnectionPrice.model_validate(item['price'])
                 identifier(item["id"])
                 if 'storage' in item:
                     storage_settings(item['storage'])
@@ -165,12 +168,21 @@ class ModelConfigs:
     @staticmethod
     def _public(item: dict) -> dict:
         storage = item.get('storage') or {}
-        return {**({'providerId': item['providerId']} if 'providerId' in item else {}),
+        return {**({'price': item['price']} if 'price' in item else {}),
+                **({'providerId': item['providerId']} if 'providerId' in item else {}),
                 **({'capabilityAutoCheck': item['capabilityAutoCheck']} if 'capabilityAutoCheck' in item else {}),
                 **{key: item[key] for key in ("id", "kind", "url", "modelId", "connectionType", "protocol", "authMode", "proxyMode", "videoAdapter", "videoCapabilities", "inputModalities")},
                 **({'localCapabilities': item['localCapabilities']} if 'localCapabilities' in item else {}),
                 'storageReady': storage_ready(storage),
                 'inputRules': input_rules(item)}
+
+    @classmethod
+    def execution_snapshot(cls, item: dict) -> dict:
+        snapshot = cls._public(item)
+        snapshot.pop('capabilityAutoCheck', None)
+        if item.get('storage'):
+            snapshot['storage'] = {key: item['storage'][key] for key in ('bucket', 'region')}
+        return snapshot
 
     def _harness_connections(self):
         try:
@@ -421,6 +433,7 @@ class ModelConfigs:
                     raise ProjectError('本地模型能力配置无效。', 409, code='local_h3_capabilities')
                 item['localCapabilities'] = list(dict.fromkeys(local))
             _validate_model(item)
+            self._retain_price(item, existing)
             if existing:
                 models[models.index(existing)] = item
             else:
@@ -429,15 +442,40 @@ class ModelConfigs:
                 item['providerId'] = existing['providerId']
                 for peer in models:
                     if peer is not item and peer.get('providerId') == item['providerId']:
-                        updated = {**peer, **{key: item[key] for key in ('url', 'apiKey', 'connectionType', 'authMode', 'proxyMode')}}
-                        updated['videoCapabilities'] = _deployment_capabilities(peer, updated, peer['videoCapabilities'])
-                        peer.update(updated)
+                        previous = peer.copy()
+                        self._update_peer_connection(peer, item)
+                        peer['videoCapabilities'] = _deployment_capabilities(previous, peer, previous['videoCapabilities'])
                         if 'storage' in item:
                             peer['storage'] = item['storage']
                         if auto_check is not None:
                             peer['capabilityAutoCheck'] = auto_check
             self._write(models)
             return self._public(item)
+
+    def set_price(self, config_id, price):
+        with self.lock:
+            models = self._read()
+            item = next((model for model in models if model['id'] == config_id), None)
+            if item is None:
+                raise ProjectError('模型连接已不存在。', 404)
+            if price is None:
+                item.pop('price', None)
+            else:
+                item['price'] = ConnectionPrice.model_validate(price).model_dump(mode='json')
+            self._write(models)
+            return self._public(item)
+
+    @staticmethod
+    def _retain_price(item, old):
+        if old and 'price' in old and all(item[key] == old[key] for key in ('kind', 'url', 'modelId', 'protocol', 'connectionType')):
+            item['price'] = old['price']
+
+    @staticmethod
+    def _update_peer_connection(peer, connection):
+        if peer['url'] != connection['url'] or peer['connectionType'] != connection['connectionType']:
+            peer.pop('price', None)
+        for key in ('url', 'apiKey', 'connectionType', 'authMode', 'proxyMode'):
+            peer[key] = connection[key]
 
     def storage(self, config_id: str) -> dict:
         with self.lock:
@@ -588,6 +626,7 @@ class ModelConfigs:
             caps = _deployment_capabilities(old, item, caps)
             item['videoCapabilities'] = check_video_config(kind, connection['protocol'], item['videoAdapter'], caps, item['modelId'])
             _validate_model(item)
+            self._retain_price(item, old)
             saved.append(item)
         if append_only:
             additions = [item for item in saved if item['modelId'] not in peers]
@@ -599,7 +638,7 @@ class ModelConfigs:
         remaining = [item for item in models if item not in previous]
         for item in remaining:
             if item.get('providerId') == provider_id:
-                item.update(url=fields[0]['url'], apiKey=key, connectionType=connection['connectionType'], authMode=connection['authMode'], proxyMode=connection['proxyMode'])
+                self._update_peer_connection(item, saved[0])
                 if auto_check is not None:
                     item['capabilityAutoCheck'] = auto_check
                 if storage_values is not None:

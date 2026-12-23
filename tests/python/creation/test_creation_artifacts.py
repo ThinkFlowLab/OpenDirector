@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import wave
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from uuid import UUID, uuid4, uuid5
@@ -17,6 +18,7 @@ from opendirector.application.creation.creation_artifacts import publish_artifac
 from opendirector.application.creation.creation_canvas import CreationCanvas, asset_ref
 from opendirector.application.creation.creation_generation import CreationGeneration
 from opendirector.application.creation.creation_history import CreationHistory
+from opendirector.application.creation.creation_pipeline import PipelineExecutor
 from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
 from opendirector.domain.creation.assets import AssetProvenance
@@ -37,7 +39,6 @@ from opendirector_api.main import create_app
 from PIL import Image
 from test_creation_canvas_service import media, project, send, ver
 from test_creation_generation_service import Provider, anyio_backend
-from test_pipeline import StubProvider, _make_runtime
 
 # Creation artifacts
 
@@ -653,6 +654,7 @@ def case():
 def test_shot_bindings_follow_local_picture_order(case):
     operations = build(*case)['batch.json']['payload']['operations']
     spec, = [op['payload']['spec'] for op in operations if op['type'] == 'generationSpec.create']
+    assert 'h3Segment' not in spec['parameters']
     prompt = spec['prompt']
     assert '<Subject 3>' in prompt and '<Subject 4>' in prompt
     assert prompt.count('Only <Subject 1> speaks') == 2
@@ -713,7 +715,7 @@ def build_files(project, tmp_path):
     for key, start in [('A', 0), ('B', 85)]:
         path = tmp_path / f'{key}.mp4'
         subprocess.run(['ffmpeg', '-v', 'error', '-i', str(video), '-vf',
-                        f'trim=start_frame={start}:end_frame={start+107},setpts=PTS-STARTPTS', str(path)], check=True)
+                        f'trim=start_frame={start}:end_frame={start+107},setpts=PTS-STARTPTS', '-r', '24', str(path)], check=True)
         sources[key] = importer.import_file(pid, uuid4(), path.name, path.read_bytes(), session)['id']
     config = ModelConfigs(store.local.repository).save('video', 'http://127.0.0.1:8000/v1',
         'MiniMaxAI/MiniMax-H3', '', connection_type='self_hosted', protocol='vllm_omni', auth_mode='none',
@@ -772,10 +774,14 @@ def test_build_and_publish_guided_replacement(project, tmp_path):
     start = parse_command(files['pipeline-start.json']).payload
     assert start.scope.groupId == group.id and start.cachePolicy == 'reuse'
     assert files['pipeline-plan.json'] == files['pipeline-start.json']['payload']
-    _, pipelines, _ = _make_runtime(project, StubProvider())
+    configs = ModelConfigs(store.local.repository)
+    configs.set_price(inputs['modelConfigId'], dict(unit='request', rate='.40', currency='USD'))
+    pipelines = PipelineExecutor(store, CreationGeneration(store, configs), configs)
     preview = asyncio.run(pipelines.plan(pid, start.scope))
     assert not preview['issues'], preview['issues']
-    assert not store.snapshot(pid).jobs
+    assert Decimal(preview['spend']['amount']) == Decimal('.40')
+    assert preview['spend']['quote']['deferred'] == [files['identities.json']['items']['A']]
+    assert store.snapshot(pid) == saved
     bad = dict(inputs, sources=dict(inputs["sources"], A=source['id']))
     with pytest.raises(ValueError, match='107 frames'):
         build(snapshot, plan, prompts, bad)
@@ -798,7 +804,7 @@ def test_publication_and_retries_keep_the_planned_guide(project, tmp_path):
     assert rejected.status == 'rejected' and rejected.issues[0].code == 'reference_invalid'
     assert store.execute(publication, session=session).status == 'applied'
     saved = store.snapshot(pid)
-    spec = next(s for s in saved.generationSpecs if s.parameters.h3Segment)
+    spec = next(s for s in saved.generationSpecs if str(s.id) == files['identities.json']['specs']['A'])
     guide = next(r for r in saved.references if r.id == spec.parameters.h3Segment.guideReferenceId)
     for frames in ([21, 0], None):
         change = spec.model_dump(mode='json')

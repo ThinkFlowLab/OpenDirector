@@ -2901,6 +2901,84 @@ async def test_generic_editor_save_cannot_change_workshop_state(project,tmp_path
         await service.close();await generation.close()
 
 
+async def submit_manual_video(service, doc, cid, session):
+    data = doc.data.model_dump(mode='json')
+    data.update(analysisModelId=None, duration=.8, fps=25, width=160, height=96)
+    segment_id = uuid4()
+    data['segments'] = [dict(id=segment_id, start=0, end=.8, intent='replace', bindings=[dict(
+        id=uuid4(), label='A', characterId=str(cid), anchors=[dict(
+            id=uuid4(), time=0, decodedTime=0, frame=data['characters'][0]['images'][0],
+            x=.1, y=.1, width=.5, height=.5)])], promptLocked=True,
+        promptOverride='Manual prompt for <Subject 1>.')]
+    doc = service.save(doc, data, session=session)
+    return await service.action(doc.projectId, doc.id, dict(action='generate', operationId=str(uuid4()),
+        revision=doc.revision, segmentId=str(segment_id)), session)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('decision', ['approve', 'cancel', 'stop', 'resume'])
+async def test_workshop_waits_for_spend_decision(project, tmp_path, decision):
+    from decimal import Decimal
+    from generation_helpers import policy, review
+
+    store, pid, session = project
+    service, generation, provider, doc, cid = setup(project, tmp_path)
+    try:
+        generation.configs.set_price(str(doc.data.videoModelId), dict(rate='0.40', unit='request', currency='USD'))
+        await generation.execute(policy(store, pid, threshold='0.30'), session=session)
+        submitted = await submit_manual_video(service, doc, cid, session)
+        run_id = submitted.data.runs[-1].id
+        workers = list(service.workers.values())
+        async with asyncio.timeout(30):
+            while not (snapshot := store.snapshot(pid)).spendRequests:
+                assert not all(w.done() for w in workers)
+                await asyncio.sleep(.05)
+        request, = snapshot.spendRequests
+        assert request.id == uuid5(run_id, 'submit') and request.status == 'pending'
+        assert request.quote.total('USD') == Decimal('.40')
+        assert not provider.calls and not snapshot.jobs and not snapshot.spendCalls
+        async def control(action):
+            return await service.action(pid, doc.id, dict(action=action, operationId=str(uuid4()),
+                revision=service.get(pid, doc.id).revision, runId=str(run_id)), session)
+        if decision == 'resume':
+            await service.close()
+            assert service.get(pid, doc.id).data.runs[-1].status == 'interrupted'
+            service = CharacterWorkshop(store, generation)
+            await control('resume')
+            workers = list(service.workers.values())
+        if decision == 'stop':
+            await control('cancel')
+        else:
+            approval = review(pid, request, decision='cancel' if decision == 'cancel' else 'approve')
+            receipt = await generation.execute(approval, session=session)
+            assert receipt.status != 'rejected', receipt.issues
+            await asyncio.wait_for(asyncio.gather(*workers), 30)
+        run = service.get(pid, doc.id).data.runs[-1]
+        saved = store.snapshot(pid)
+        assert run.id == run_id and len(saved.spendRequests) == 1
+        if decision in {'cancel', 'stop'}:
+            assert run.status == 'cancelled' and not run.result
+            assert saved.spendRequests[0].status == 'cancelled'
+            with pytest.raises(ProjectError) as stale:
+                await generation.execute(review(pid, request), session=session)
+            assert stale.value.code == 'spend_reviewed'
+            assert not provider.calls and not store.snapshot(pid).jobs and not store.snapshot(pid).spendCalls
+        else:
+            assert run.status == 'succeeded' and run.result and run.raw, run.error
+            job, = saved.jobs
+            charge, = saved.spendCalls
+            assert job.id == run.jobId == charge.ownerId and job.asset == run.raw
+            restored = tmp_path / 'restored.mp4'
+            service.copy(pid, run.result, restored)
+            assert media.facts(restored)['duration'] == pytest.approx(.8, abs=1e-6)
+            assert charge.state == 'completed' and charge.calculated == Decimal('.40')
+            assert (await generation.execute(approval, session=session)) == receipt
+            assert len(provider.calls) == 1 and store.snapshot(pid).spendCalls == saved.spendCalls
+    finally:
+        await service.close()
+        await generation.close()
+
+
 @pytest.mark.anyio
 async def test_locked_manual_prompt_generates_without_an_analysis_model(project,tmp_path,monkeypatch):
     from opendirector.integrations.model_adapters import OpenAIChat
@@ -2910,18 +2988,7 @@ async def test_locked_manual_prompt_generates_without_an_analysis_model(project,
         async def unexpected(*args,**kwargs):
             pytest.fail('No chat model is configured')
         monkeypatch.setattr(OpenAIChat,'chat',unexpected)
-        data=doc.data.model_dump(mode='json')
-        data['analysisModelId']=None
-        data.update(duration=.8,fps=25,width=160,height=96)
-        data['segments']=[dict(id=uuid4(),start=0,end=.8,intent='replace',bindings=[dict(
-            id=uuid4(),label='A',characterId=str(cid),anchors=[dict(
-                id=uuid4(),time=0,decodedTime=0,frame=data['characters'][0]['images'][0],
-                x=.1,y=.1,width=.5,height=.5)])],promptLocked=True,
-            promptOverride='Manual prompt for <Subject 1>.')]
-        doc=service.save(doc,data,session=project[2])
-        sid=str(doc.data.segments[0].id)
-        await service.action(pid,doc.id,dict(action='generate',operationId=str(uuid4()),revision=doc.revision,
-            segmentId=sid),project[2])
+        await submit_manual_video(service, doc, cid, project[2])
         await asyncio.wait_for(asyncio.gather(*list(service.workers.values())),30)
         result=service.get(pid,doc.id).data.runs[-1]
         assert result.status=='succeeded',result.error

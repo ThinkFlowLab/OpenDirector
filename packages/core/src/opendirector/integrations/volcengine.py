@@ -172,10 +172,10 @@ class VolcengineGeneration:
                 if result_ready:
                     await result_ready('png', result['url'])
                 return await self._download(client, result["url"], secrets=secrets)
-        except httpx.TimeoutException:
-            raise transport_failure(stage, timeout=True) from None
-        except httpx.HTTPError:
-            raise transport_failure(stage) from None
+        except httpx.TimeoutException as error:
+            raise transport_failure(stage, timeout=True, kind=type(error).__name__) from None
+        except httpx.HTTPError as error:
+            raise transport_failure(stage, kind=type(error).__name__) from None
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 
@@ -437,10 +437,10 @@ class VolcengineGeneration:
                     if not finished or not data:
                         raise protocol_failure(stage, message='语音结果未完整返回，未保存不完整音频。')
                     return "mp3", bytes(data)
-        except httpx.TimeoutException:
-            raise transport_failure(stage, timeout=True) from None
-        except httpx.HTTPError:
-            raise transport_failure(stage) from None
+        except httpx.TimeoutException as error:
+            raise transport_failure(stage, timeout=True, kind=type(error).__name__) from None
+        except httpx.HTTPError as error:
+            raise transport_failure(stage, kind=type(error).__name__) from None
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 

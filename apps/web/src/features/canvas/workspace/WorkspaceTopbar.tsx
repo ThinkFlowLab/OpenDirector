@@ -11,6 +11,7 @@ import { CanvasIcon } from "../CanvasIcon";
 import { UpdateIndicator } from "../DesktopUpdates";
 import { NodeInfoButton } from "../NodeInfoButton";
 import { projectDisplayName } from "../projectDisplayName";
+import { ProjectSpend } from "../ProjectSpend";
 import { ProjectSelector } from "../ProjectSelector";
 import type { WorkspaceMode } from "../workspaceMode";
 import type { EditSession } from "./EditSession.tsx";
@@ -26,6 +27,7 @@ export interface WorkspaceTopbarProps {
   editProjectNameId: string | null;
   readOnly: boolean;
   ready: boolean;
+  welcomeOpen: boolean;
   switching: boolean;
   projectRenaming: boolean;
   locale: Locale;
@@ -75,6 +77,7 @@ export function WorkspaceTopbar({
   editProjectNameId,
   readOnly,
   ready,
+  welcomeOpen,
   switching,
   projectRenaming,
   locale,
@@ -218,6 +221,7 @@ export function WorkspaceTopbar({
         )}
       </div>
       <div className="cw-top-actions">
+        {ready && !welcomeOpen && <ProjectSpend key={docId} projectId={docId} onNotify={onNotify} onSettings={onOpenSettings} />}
         <div
           className="cw-canvas-top-actions"
           hidden={workspaceMode === "agent"}

@@ -170,10 +170,19 @@ const openConflicts = [];
 const sessionRenewals = new Set();
 const renewalFailures = [];
 const screenshots = [];
+const receivedProjects = [];
 page.on("pageerror", (error) => errors.push(error.message));
 page.on("response", async (response) => {
   if (response.url().endsWith("/open-canvas") && response.status() === 409)
     openConflicts.push(await response.text().catch(() => "unavailable"));
+  if (response.ok() && /\/api\/creation\/projects\/[^/]+\/(?:canvas|open-canvas)$/.test(new URL(response.url()).pathname)) {
+    const value = await response.json().catch(() => null);
+    if (value?.snapshot) receivedProjects.push({
+      projectId: value.snapshot.project.id,
+      cursor: value.snapshot.eventCursor,
+      nodes: value.snapshot.canvasItems.map((item) => ({ id: item.id, visible: item.visible })),
+    });
+  }
 });
 page.on("request", (request) => {
   if (
@@ -205,10 +214,19 @@ async function reloadAfterRenewal() {
   );
   await page.reload();
 }
-let saved, releaseLate;
+let saved, releaseLate, projectPath;
+const canvasChecks = [];
+async function canvasState(stage) {
+  const snapshot = await call(projectPath);
+  return { stage, serverCursor: snapshot.eventCursor,
+    serverNodes: snapshot.canvasItems.map((item) => ({ id: item.id, visible: item.visible })),
+    received: receivedProjects.filter((value) => value.projectId === snapshot.project.id).slice(-6),
+    displayedNodes: await page.locator(".react-flow__node").evaluateAll((nodes) => nodes.map((node) => node.dataset.id)),
+  };
+}
 try {
   const projectId = crypto.randomUUID();
-  const projectPath = `/api/creation/projects/${projectId}`;
+  projectPath = `/api/creation/projects/${projectId}`;
   const command = (type, payload, extra = {}) =>
     call(`${projectPath}/commands`, {
       commandId: crypto.randomUUID(),
@@ -1029,6 +1047,8 @@ try {
     references: [],
   });
   assert.equal(created.status, "applied");
+  await page.locator(`.react-flow__node[data-id="${itemId}"]`).waitFor({ state: "attached" });
+  canvasChecks.push(await canvasState("created node observed"));
   let snapshot = await call(projectPath);
   const spec = snapshot.generationSpecs.find((item) => item.id === specId);
   const callsBefore = (await call("/api/creation-test-health")).calls.length;
@@ -1119,6 +1139,10 @@ try {
   await page.unroute("**/api/model-configs");
   await page.getByRole("button", { name: "Close settings", exact: true }).click();
   await page.locator(`.react-flow__node[data-id="${itemId}"]`).click();
+  const preserved = await call(projectPath);
+  assert.equal(preserved.generationSpecs.find((item) => item.id === specId).prompt, "Preserve this prompt");
+  assert.equal(preserved.generationSpecs.find((item) => item.id === specId).modelConfigId, saved.id);
+  canvasChecks.push(await canvasState("catalogue unavailable"));
   assert.equal(await page.locator(".cw-generation-composer button.cw-run-button").isEnabled(), true);
   assert.match(await page.locator(".cw-generation-composer").innerText(), /Preserve this prompt/);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -1254,19 +1278,19 @@ try {
   );
   await captureSelector("selector-past-window-en-US");
 
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Model connections", exact: true }).click();
+  await page.locator(".cw-model-setup-row").filter({ hasText: "Image model" }).getByRole("button").click();
+  if (!(await serviceCard.evaluate((element) => element.open)))
+    await serviceCard.locator("summary").first().click();
   // A paused observation expires locally even without another successful response.
   await pauseCapabilityClock();
   mode = "paused";
-  await call("/api/model-configs/availability", {
-    configIds: [saved.id],
-    manual: true,
-  });
-  await reloadAfterRenewal();
+  await serviceCard.getByRole("button", { name: /^(Check|Refresh|Retry)$/, exact: true }).click();
+  await serviceCard.getByText("Service paused", { exact: true }).first().waitFor();
+  await page.getByRole("button", { name: "Close settings", exact: true }).click();
   const restoredNode = page.locator(`.react-flow__node[data-id="${itemId}"]`);
-  await until(async () => {
-    await page.clock.runFor(50);
-    return restoredNode.count();
-  });
   await restoredNode.click();
   await until(
     async () =>
@@ -1426,6 +1450,7 @@ try {
   console.log(
     JSON.stringify({
       passed: true,
+      canvasChecks,
       queries,
       openConflicts,
       renewalFailures,
@@ -1454,6 +1479,8 @@ try {
   console.error(
     JSON.stringify({
       failedPage: page.url(),
+      canvasChecks,
+      currentCanvas: projectPath ? await canvasState("failure").catch(() => null) : null,
       pageErrors: errors,
       openConflicts,
       queryEvents,

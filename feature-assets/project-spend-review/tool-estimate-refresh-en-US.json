@@ -1,0 +1,83 @@
+{
+  "case": "tool-estimate-refresh",
+  "locale": "en-US",
+  "projectId": "abf0741b-3269-4784-a1f1-b5ff798d58ef",
+  "eventCursors": [
+    5,
+    12,
+    20
+  ],
+  "projectRevision": 1,
+  "displayed": "Estimated tool cost USD 0.20 · Project total USD 1.00",
+  "delayedTotal": 0.6,
+  "selections": [
+    "Seedance 2.5",
+    "480P"
+  ],
+  "editor": {
+    "id": "c6d3e2b5-a0a3-4e27-b9b6-da6ae8e512cc",
+    "projectId": "abf0741b-3269-4784-a1f1-b5ff798d58ef",
+    "revision": 2,
+    "schemaVersion": 1,
+    "inputConnections": [],
+    "kind": "media_edit",
+    "data": {
+      "tool": "dynamic-poster",
+      "sources": [
+        {
+          "assetId": "0a1f3c78-faa2-52f3-a31e-15a378616fe1",
+          "revision": 1,
+          "fingerprint": "sha256:afb56a558938b1461fcb47e596a0e6632d1b3d8a9f3fb8a6dc8bf25e0f6980ec",
+          "kind": "image"
+        }
+      ],
+      "sourceItems": [
+        "04daffba-ee15-4b41-9f85-5d7490265c92"
+      ],
+      "parameters": {
+        "prompt": "Animate the stars",
+        "model": "Seedance 2.5",
+        "resolution": "480P"
+      },
+      "selection": null
+    }
+  },
+  "calls": [
+    {
+      "id": "bdbb7b0d-d478-5c22-bae9-ce5ba65072ea",
+      "ownerId": "156f24ca-8055-57d7-bb81-a6141f6ac3cd",
+      "state": "completed",
+      "amount": "0.40"
+    },
+    {
+      "id": "0c06131e-b3dd-5d8c-87d9-6c4d386af934",
+      "ownerId": "7b46cde9-d683-5b8d-aba6-b075d4f4bb31",
+      "state": "completed",
+      "amount": "0.40"
+    }
+  ],
+  "outputs": [
+    {
+      "jobId": "156f24ca-8055-57d7-bb81-a6141f6ac3cd",
+      "asset": {
+        "assetId": "02b2434e-fdec-5fb9-b52e-6745a9cae085",
+        "revision": 1,
+        "fingerprint": "sha256:afb56a558938b1461fcb47e596a0e6632d1b3d8a9f3fb8a6dc8bf25e0f6980ec",
+        "kind": "image"
+      },
+      "prompt": "Blue"
+    },
+    {
+      "jobId": "7b46cde9-d683-5b8d-aba6-b075d4f4bb31",
+      "asset": {
+        "assetId": "725beead-2d3c-579b-a36d-a390a93ae8da",
+        "revision": 1,
+        "fingerprint": "sha256:afb56a558938b1461fcb47e596a0e6632d1b3d8a9f3fb8a6dc8bf25e0f6980ec",
+        "kind": "image"
+      },
+      "prompt": "Blue"
+    }
+  ],
+  "testedCommit": "66ca3d1433d52122c040d813fd463aec4ce9e9d6",
+  "outputFile": "tool-estimate-generated.png"
+}

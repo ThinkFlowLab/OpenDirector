@@ -483,8 +483,10 @@ export class CreationClient {
     const extra: Record<string, string> = importedFrom
       ? { "X-Canvas-Import": importedFrom }
       : {};
-    if (type === "generation.submit" || type === "pipeline.start" || type === "pipeline.retry") {
-      extra["X-OpenDirector-Harness"] = this.activeHarness ?? (type === "generation.submit" ? "default" : "pending");
+    if (type === "spend.review") extra["X-OpenDirector-Harness"] = this.activeHarness ?? "default";
+    const generation = type === "generation.submit" || type === "generation.group";
+    if (generation || type === "pipeline.start" || type === "pipeline.retry") {
+      extra["X-OpenDirector-Harness"] = this.activeHarness ?? (generation ? "default" : "pending");
       if (this.activeHarness === "codex" || this.activeHarness === "claude") {
         payload = { ...payload, harnessModelId: this.activeHarnessModel ?? undefined };
       }

@@ -95,6 +95,7 @@ export interface SelectionToolbarActionInput {
   onDelete?: () => void;
   onRunWorkflow?: () => void;
   workflowRunning?: boolean;
+  workflowWaiting?: boolean;
   pipelinePaused?: boolean;
   onPauseWorkflow?: () => void;
   onForceRerunPipeline?: () => void;
@@ -189,6 +190,7 @@ export function buildSelectionToolbarModel(
     onDelete,
     onRunWorkflow,
     workflowRunning = false,
+    workflowWaiting = false,
     pipelinePaused = false,
     onPauseWorkflow,
     onForceRerunPipeline,
@@ -336,11 +338,11 @@ export function buildSelectionToolbarModel(
           : "canvas.pipeline.action.run";
       primary.push({
         id: "run-workflow",
-        label: t(label),
+        label: workflowWaiting ? t("spend.workflowState.waiting") : t(label),
         icon: "play",
         run: onRunWorkflow,
-        disabled: Boolean(workflowRunning || pipelineBusy || locked),
-        lockedDisabled: Boolean(!workflowRunning && !pipelineBusy && locked),
+        disabled: Boolean(workflowWaiting || workflowRunning || pipelineBusy || locked),
+        lockedDisabled: Boolean(!workflowWaiting && !workflowRunning && !pipelineBusy && locked),
       });
     }
 
@@ -380,8 +382,8 @@ export function buildSelectionToolbarModel(
         label: t("canvas.pipeline.action.forceAll"),
         icon: "rotate",
         run: onForceRerunPipeline,
-        disabled: Boolean(workflowRunning || pipelineBusy || locked),
-        lockedDisabled: Boolean(!workflowRunning && !pipelineBusy && locked),
+        disabled: Boolean(workflowWaiting || workflowRunning || pipelineBusy || locked),
+        lockedDisabled: Boolean(!workflowWaiting && !workflowRunning && !pipelineBusy && locked),
       });
     }
     if (onOpenPipelineDrawer) {

@@ -278,8 +278,10 @@ class GenerationProviders(VolcengineGeneration):
             return result.suffix, result.data
         if input_rules(config)['profile'] == 'minimax-speech':
             prepared = await asyncio.to_thread(generation_references, self.store, task, config)
+            async def usage(characters):
+                await self._spend(0, 'completed', unit='input_character', usage=characters, evidence='provider')
             result = await self.minimax_speech.speech(config, SpeechRequest(prepared['prompt'], task['parameters'].get('voice')),
-                result_ready=result_ready)
+                result_ready=result_ready, usage_ready=usage)
             return result.suffix, result.data
         if input_rules(config)['profile'] == 'zhipu-speech':
             prepared = await asyncio.to_thread(generation_references, self.store, task, config)
@@ -365,6 +367,8 @@ class GenerationProviders(VolcengineGeneration):
                     score = task.get('preparedScore', '')
                     if params.get('score_model') and 'preparedScore' not in task:
                         score = await self.prepare_score(task, params)
+                    if params.get('score_model'):
+                        await self._spend(1, 'submitted')
                     result = await VllmOmniMusic(self.transport).music(config, MusicRequest(
                         task['prompt'], params.get('lyrics', ''), params['duration'], score=score,
                         score_mode=params.get('score_mode', 'melody'), seed=params.get('seed')))
@@ -419,13 +423,21 @@ class GenerationProviders(VolcengineGeneration):
         except (ValueError, KeyError, TypeError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 
+    async def _spend(self, slot, state, **facts):
+        observer = getattr(self.store, 'observe_spend', None)
+        if observer is not None:
+            await asyncio.to_thread(observer, slot, state, **facts)
+
     async def prepare_score(self, task, params):
         """Transcribe the job's one reference recording with the transcription model it froze."""
         config = await asyncio.to_thread(self.store.frozen_model, params['score_model'])
         loaded = await asyncio.to_thread(lambda: list(references(self.store, task['projectId'], task['referenceIds'])))
         data, meta = next((data, meta) for data, meta, source_kind in loaded if source_kind == 'audio')
-        return await VllmOmniScore(self.transport).score(config, ScoreRequest(
+        await self._spend(0, 'submitted')
+        score = await VllmOmniScore(self.transport).score(config, ScoreRequest(
             data, meta['name'], melody_only=params['score_mode'] == 'melody'))
+        await self._spend(0, 'completed')
+        return score
 
     async def cancel(self, config, external_id, *, recovery_cache=None):
         if config.get('protocol') in {'opendev_magi', 'sandai_magi'}:

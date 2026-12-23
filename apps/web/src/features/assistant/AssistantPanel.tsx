@@ -22,6 +22,7 @@ import "./assistant-panel.css";
 import "./assistant-experience.css";
 import "./assistant-workspace.css";
 import { AttachmentStrip, AttachmentHover } from "./AssistantMedia";
+import { TurnSpend } from "../canvas/ProjectSpend";
 import { AssistantReply } from "./AssistantReply";
 import { canvasMarker } from "./canvasLinks.ts";
 import { headingCatalogRuntimes, replyModelLine, type RuntimeCatalogs } from "../canvas/replyHeading.ts";
@@ -619,6 +620,9 @@ export function AssistantPanel({
         {displayed.messages.map((message, index) => {
           const previous = displayed.messages[index - 1];
           const next = displayed.messages[index + 1];
+          const spendTurn = message.role === "assistant"
+            ? message.turnId ?? (previous?.role === "user" ? previous.id : undefined)
+            : undefined;
           const editable = message.role === "user" &&
             next?.role === "assistant" &&
             (next.status === "stopped" || next.status === "interrupted") &&
@@ -718,6 +722,7 @@ export function AssistantPanel({
                   : assistantFailureText(message, t) || t("assistant.reply.empty"))
               )}
             </div>
+            {open && spendTurn && <TurnSpend projectId={documentId} turnId={spendTurn} />}
             {hidesSecret && (
               <button
                 type="button"

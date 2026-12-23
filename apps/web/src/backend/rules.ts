@@ -87,6 +87,7 @@ export interface InputRules {
 }
 
 export interface ModelConfig {
+  price?: import("../contracts/generated.ts").ConnectionPrice | null;
   localDeployment?: { id: string; state: import("./localModels.ts").DeploymentState; operation: "image" | "tts" | "asr" | "music" } | null;
   capabilityAutoCheck?: boolean | null;
   availability?: ModelAvailability | null;

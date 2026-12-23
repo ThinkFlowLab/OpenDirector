@@ -260,6 +260,7 @@ export function GenerationComposerDock({
           />
         ) : (
           <NodeComposer
+            projectId={doc.id}
             key={`${composerNode.id}:${toolRevision}`}
             selectedNode={composerNode}
             previewSpace={

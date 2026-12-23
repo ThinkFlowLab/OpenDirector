@@ -1,0 +1,441 @@
+{
+  "test": "tests/test_pipeline_spend.py::test_api_restart_keeps_admitted_pipeline_requests_under_its_limit[False-1]",
+  "modelResponses": "HTTP transport fixtures; no real-provider billing",
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "body": {
+        "model": "image",
+        "prompt": "first",
+        "size": "1024x1024",
+        "n": 1
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "body": {
+        "model": "image",
+        "prompt": "second",
+        "size": "1024x1024",
+        "n": 1
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/images/generations",
+      "body": {
+        "model": "image",
+        "prompt": "third",
+        "size": "1024x1024",
+        "n": 1
+      }
+    }
+  ],
+  "projectId": "457c58dc-9f61-4ce5-96d5-510e2843f10a",
+  "outputs": [
+    {
+      "id": "41369c29-d93e-502d-8e98-c1387b5f52b4",
+      "file": "output-0.png",
+      "bytes": 5334,
+      "sha256": "2fc1d45fe7559451d44a8a9062350e3af4a711a89320d1920bd0b8d9954b5d65",
+      "metadata": {
+        "mimeType": "image/png",
+        "size": 5334,
+        "width": 1024,
+        "height": 1024,
+        "durationSeconds": null,
+        "frameRate": null,
+        "hasAudio": null,
+        "sampleRate": null,
+        "channels": null
+      }
+    },
+    {
+      "id": "c76ae861-1e79-5a97-92df-c1b1befba230",
+      "file": "output-1.png",
+      "bytes": 5334,
+      "sha256": "2fc1d45fe7559451d44a8a9062350e3af4a711a89320d1920bd0b8d9954b5d65",
+      "metadata": {
+        "mimeType": "image/png",
+        "size": 5334,
+        "width": 1024,
+        "height": 1024,
+        "durationSeconds": null,
+        "frameRate": null,
+        "hasAudio": null,
+        "sampleRate": null,
+        "channels": null
+      }
+    },
+    {
+      "id": "e495a7fe-30c1-55f6-ae50-066fc831d4e7",
+      "file": "output-2.png",
+      "bytes": 5334,
+      "sha256": "2fc1d45fe7559451d44a8a9062350e3af4a711a89320d1920bd0b8d9954b5d65",
+      "metadata": {
+        "mimeType": "image/png",
+        "size": 5334,
+        "width": 1024,
+        "height": 1024,
+        "durationSeconds": null,
+        "frameRate": null,
+        "hasAudio": null,
+        "sampleRate": null,
+        "channels": null
+      }
+    }
+  ],
+  "calls": [
+    {
+      "id": "ecbd3b82-bde1-5e31-ae2e-de7529061173",
+      "projectId": "457c58dc-9f61-4ce5-96d5-510e2843f10a",
+      "revision": 3,
+      "ownerId": "551ec7cd-8f4b-55a4-b6fb-952af73ae91b",
+      "line": {
+        "operation": "image",
+        "modelConfigId": "b1dd228c-2fa6-409a-b72d-aff9bfdd7ce5",
+        "modelId": "image",
+        "source": "connection",
+        "sourceVersion": "5eb2cde19f55f69d0934543896226861c99f3e51876a641bd60577fa388a2ca7",
+        "price": {
+          "unit": "request",
+          "rate": "0.60",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "0.60"
+      },
+      "createdAt": "2026-12-10T02:50:56.965879Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "0.60",
+      "reported": null
+    },
+    {
+      "id": "f554f50d-979f-5414-8a26-dc6700c4cae6",
+      "projectId": "457c58dc-9f61-4ce5-96d5-510e2843f10a",
+      "revision": 3,
+      "ownerId": "b8bebf85-31d3-5f14-80cf-0d61cb480722",
+      "line": {
+        "operation": "image",
+        "modelConfigId": "b1dd228c-2fa6-409a-b72d-aff9bfdd7ce5",
+        "modelId": "image",
+        "source": "connection",
+        "sourceVersion": "5eb2cde19f55f69d0934543896226861c99f3e51876a641bd60577fa388a2ca7",
+        "price": {
+          "unit": "request",
+          "rate": "0.60",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "0.60"
+      },
+      "createdAt": "2026-12-10T02:50:56.975261Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "0.60",
+      "reported": null
+    },
+    {
+      "id": "e8b58463-22c3-5b55-a8f7-97c47627ef4b",
+      "projectId": "457c58dc-9f61-4ce5-96d5-510e2843f10a",
+      "revision": 3,
+      "ownerId": "814a4ef4-a9d9-581f-85c5-319efe00dcbc",
+      "line": {
+        "operation": "image",
+        "modelConfigId": "b1dd228c-2fa6-409a-b72d-aff9bfdd7ce5",
+        "modelId": "image",
+        "source": "connection",
+        "sourceVersion": "5eb2cde19f55f69d0934543896226861c99f3e51876a641bd60577fa388a2ca7",
+        "price": {
+          "unit": "request",
+          "rate": "0.60",
+          "currency": "USD"
+        },
+        "quantity": "1",
+        "amount": "0.60"
+      },
+      "createdAt": "2026-12-10T02:50:56.985052Z",
+      "state": "completed",
+      "usage": "1",
+      "usageSource": "execution",
+      "calculated": "0.60",
+      "reported": null
+    }
+  ],
+  "jobs": [
+    {
+      "id": "551ec7cd-8f4b-55a4-b6fb-952af73ae91b",
+      "status": "succeeded",
+      "inputs": {
+        "spec": {
+          "id": "ad2f50a6-ec1f-46bf-b50f-b68287e8f618",
+          "projectId": "457c58dc-9f61-4ce5-96d5-510e2843f10a",
+          "revision": 2,
+          "purpose": "generation",
+          "modelConfigId": "b1dd228c-2fa6-409a-b72d-aff9bfdd7ce5",
+          "prompt": "first",
+          "promptContent": null,
+          "currentResultId": null,
+          "kind": "image",
+          "parameters": {
+            "size": "auto",
+            "aspectRatio": null,
+            "preset": "none",
+            "responseFormat": "url",
+            "outputFormat": "png"
+          }
+        },
+        "model": {
+          "modelConfigId": "b1dd228c-2fa6-409a-b72d-aff9bfdd7ce5",
+          "kind": "image",
+          "modelId": "image",
+          "url": "http://fixture.invalid/v1",
+          "protocol": "openai",
+          "connectionType": "self_hosted",
+          "videoAdapter": "auto",
+          "inputRules": {
+            "profile": "compatible",
+            "allowedKinds": [
+              "text",
+              "image"
+            ],
+            "maxImages": 8,
+            "maxVideos": 0,
+            "maxAudios": 0,
+            "imageBytes": 8388608,
+            "videoBytes": 52428800,
+            "requestBytes": 50331648,
+            "videoModes": [],
+            "imageOutputs": [
+              {
+                "aspectRatio": "1:1",
+                "size": "1024x1024"
+              },
+              {
+                "aspectRatio": "3:2",
+                "size": "1536x1024"
+              },
+              {
+                "aspectRatio": "2:3",
+                "size": "1024x1536"
+              }
+            ],
+            "outputResolutions": [],
+            "referenceImageResolutions": null,
+            "videoCapabilities": null
+          }
+        },
+        "references": []
+      },
+      "parameters": {
+        "size": "1024x1024",
+        "response_format": "url",
+        "output_format": "png"
+      }
+    },
+    {
+      "id": "b8bebf85-31d3-5f14-80cf-0d61cb480722",
+      "status": "succeeded",
+      "inputs": {
+        "spec": {
+          "id": "f5f23415-c858-49cc-a9db-d31f504c1f09",
+          "projectId": "457c58dc-9f61-4ce5-96d5-510e2843f10a",
+          "revision": 2,
+          "purpose": "generation",
+          "modelConfigId": "b1dd228c-2fa6-409a-b72d-aff9bfdd7ce5",
+          "prompt": "second",
+          "promptContent": null,
+          "currentResultId": null,
+          "kind": "image",
+          "parameters": {
+            "size": "auto",
+            "aspectRatio": null,
+            "preset": "none",
+            "responseFormat": "url",
+            "outputFormat": "png"
+          }
+        },
+        "model": {
+          "modelConfigId": "b1dd228c-2fa6-409a-b72d-aff9bfdd7ce5",
+          "kind": "image",
+          "modelId": "image",
+          "url": "http://fixture.invalid/v1",
+          "protocol": "openai",
+          "connectionType": "self_hosted",
+          "videoAdapter": "auto",
+          "inputRules": {
+            "profile": "compatible",
+            "allowedKinds": [
+              "text",
+              "image"
+            ],
+            "maxImages": 8,
+            "maxVideos": 0,
+            "maxAudios": 0,
+            "imageBytes": 8388608,
+            "videoBytes": 52428800,
+            "requestBytes": 50331648,
+            "videoModes": [],
+            "imageOutputs": [
+              {
+                "aspectRatio": "1:1",
+                "size": "1024x1024"
+              },
+              {
+                "aspectRatio": "3:2",
+                "size": "1536x1024"
+              },
+              {
+                "aspectRatio": "2:3",
+                "size": "1024x1536"
+              }
+            ],
+            "outputResolutions": [],
+            "referenceImageResolutions": null,
+            "videoCapabilities": null
+          }
+        },
+        "references": []
+      },
+      "parameters": {
+        "size": "1024x1024",
+        "response_format": "url",
+        "output_format": "png"
+      }
+    },
+    {
+      "id": "814a4ef4-a9d9-581f-85c5-319efe00dcbc",
+      "status": "succeeded",
+      "inputs": {
+        "spec": {
+          "id": "7ca9f01a-d030-4a23-b693-143f7ece0e19",
+          "projectId": "457c58dc-9f61-4ce5-96d5-510e2843f10a",
+          "revision": 2,
+          "purpose": "generation",
+          "modelConfigId": "b1dd228c-2fa6-409a-b72d-aff9bfdd7ce5",
+          "prompt": "third",
+          "promptContent": null,
+          "currentResultId": null,
+          "kind": "image",
+          "parameters": {
+            "size": "auto",
+            "aspectRatio": null,
+            "preset": "none",
+            "responseFormat": "url",
+            "outputFormat": "png"
+          }
+        },
+        "model": {
+          "modelConfigId": "b1dd228c-2fa6-409a-b72d-aff9bfdd7ce5",
+          "kind": "image",
+          "modelId": "image",
+          "url": "http://fixture.invalid/v1",
+          "protocol": "openai",
+          "connectionType": "self_hosted",
+          "videoAdapter": "auto",
+          "inputRules": {
+            "profile": "compatible",
+            "allowedKinds": [
+              "text",
+              "image"
+            ],
+            "maxImages": 8,
+            "maxVideos": 0,
+            "maxAudios": 0,
+            "imageBytes": 8388608,
+            "videoBytes": 52428800,
+            "requestBytes": 50331648,
+            "videoModes": [],
+            "imageOutputs": [
+              {
+                "aspectRatio": "1:1",
+                "size": "1024x1024"
+              },
+              {
+                "aspectRatio": "3:2",
+                "size": "1536x1024"
+              },
+              {
+                "aspectRatio": "2:3",
+                "size": "1024x1536"
+              }
+            ],
+            "outputResolutions": [],
+            "referenceImageResolutions": null,
+            "videoCapabilities": null
+          }
+        },
+        "references": []
+      },
+      "parameters": {
+        "size": "1024x1024",
+        "response_format": "url",
+        "output_format": "png"
+      }
+    }
+  ],
+  "tools": [],
+  "decisions": [
+    {
+      "id": "0f719ec5-46f9-520c-9abe-1e7e84ba3b6b",
+      "status": "accepted",
+      "quote": {
+        "candidates": 3,
+        "count": 1,
+        "inputFingerprint": "9812464ab6fe414051179553643460cd3b9fdb26de2f8779111cc07aa03225d2",
+        "lines": [
+          {
+            "operation": "image",
+            "modelConfigId": "b1dd228c-2fa6-409a-b72d-aff9bfdd7ce5",
+            "modelId": "image",
+            "providerUrl": "http://fixture.invalid/v1",
+            "source": "connection",
+            "sourceVersion": "5eb2cde19f55f69d0934543896226861c99f3e51876a641bd60577fa388a2ca7",
+            "price": {
+              "unit": "request",
+              "rate": "0.60",
+              "currency": "USD"
+            },
+            "quantity": "1",
+            "amount": "0.60"
+          },
+          {
+            "operation": "image",
+            "modelConfigId": "b1dd228c-2fa6-409a-b72d-aff9bfdd7ce5",
+            "modelId": "image",
+            "providerUrl": "http://fixture.invalid/v1",
+            "source": "connection",
+            "sourceVersion": "5eb2cde19f55f69d0934543896226861c99f3e51876a641bd60577fa388a2ca7",
+            "price": {
+              "unit": "request",
+              "rate": "0.60",
+              "currency": "USD"
+            },
+            "quantity": "1",
+            "amount": "0.60"
+          },
+          {
+            "operation": "image",
+            "modelConfigId": "b1dd228c-2fa6-409a-b72d-aff9bfdd7ce5",
+            "modelId": "image",
+            "providerUrl": "http://fixture.invalid/v1",
+            "source": "connection",
+            "sourceVersion": "5eb2cde19f55f69d0934543896226861c99f3e51876a641bd60577fa388a2ca7",
+            "price": {
+              "unit": "request",
+              "rate": "0.60",
+              "currency": "USD"
+            },
+            "quantity": "1",
+            "amount": "0.60"
+          }
+        ]
+      }
+    }
+  ]
+}

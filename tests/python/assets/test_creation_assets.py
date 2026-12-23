@@ -23,6 +23,7 @@ from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.creation_uploads import CreationUploads, inspect_file, upload_asset_id
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.media.filenames import with_extension
+from opendirector.media.probe import video_track_duration_ms
 from opendirector_api.main import create_app
 from PIL import Image
 from project_paths import project_dir
@@ -70,6 +71,17 @@ def test_live_webm_without_container_duration_uses_packet_timestamps(tmp_path):
     assert metadata.mimeType == 'video/webm'
     assert (metadata.width, metadata.height) == (64, 48)
     assert 1.5 < metadata.durationSeconds < 2.5
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg') or not shutil.which('ffprobe'), reason='requires local FFmpeg')
+def test_headerless_video_duration_excludes_start_offset_and_longer_audio(tmp_path):
+    path = tmp_path / 'delayed.webm'
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-itsoffset', '0.25', '-t', '2',
+                    '-i', 'color=blue:s=64x48:r=25', '-f', 'lavfi', '-t', '3', '-i', 'anullsrc=r=48000:cl=stereo',
+                    '-c:v', 'libvpx', '-c:a', 'libopus', '-live', '1', '-f', 'webm', str(path)], check=True)
+    _, metadata = inspect_file(path, path.name, expected_kind='video')
+    assert metadata.durationSeconds > 2.9
+    assert video_track_duration_ms(path) == 2000
 
 
 def upload(storage, name='frame.png', data=None):

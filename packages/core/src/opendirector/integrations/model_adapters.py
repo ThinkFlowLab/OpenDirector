@@ -380,7 +380,7 @@ class MinimaxSpeech(ModelAdapter):
     """MiniMax synchronous T2A v2, non-streaming, answering with a result URL."""
     capabilities = frozenset({'audio.speech'})
 
-    async def speech(self, config, request: SpeechRequest, *, result_ready=None) -> MediaResult:
+    async def speech(self, config, request: SpeechRequest, *, result_ready=None, usage_ready=None) -> MediaResult:
         validate_minimax_speech_input(request.text, request.voice)
         payload = {'model': config['modelId'], 'text': request.text, 'stream': False,
                    'voice_setting': {'voice_id': request.voice}, 'audio_setting': {'format': 'mp3'},
@@ -401,6 +401,9 @@ class MinimaxSpeech(ModelAdapter):
                                        http_status=200, secrets=secrets, provider='minimax')
             if type(value['data']['status']) is not int or value['data']['status'] != 2:
                 raise protocol_failure('submit')
+            usage = (value.get('extra_info') or {}).get('usage_characters') if isinstance(value.get('extra_info'), dict) else None
+            if usage_ready and type(usage) is int and 0 <= usage <= 10 ** 12:
+                await usage_ready(usage)
             return _result_url(value['data']['audio'], 'submit')
 
         url = await _call('submit', submit)
@@ -779,10 +782,10 @@ class VllmOmniVideo(ModelAdapter):
                     if status not in {'queued', 'in_progress', 'running'}:
                         raise protocol_failure(stage)
                     await asyncio.sleep(self.poll_interval)
-        except httpx.TimeoutException:
-            raise transport_failure(stage, timeout=True) from None
-        except httpx.HTTPError:
-            raise transport_failure(stage) from None
+        except httpx.TimeoutException as error:
+            raise transport_failure(stage, timeout=True, kind=type(error).__name__) from None
+        except httpx.HTTPError as error:
+            raise transport_failure(stage, kind=type(error).__name__) from None
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None
 
@@ -794,6 +797,10 @@ class VllmOmniVideo(ModelAdapter):
         extra = {'task': 'fl2va'} if first_frame else {
             'task': 't2va', 'aspect_ratio': aspect_ratio if aspect_ratio in cls.RATIOS else '16:9'}
         return fields, extra
+
+    @staticmethod
+    def edit_pass_count(*, regional: bool) -> int:
+        return 1
 
     @classmethod
     def edit_parameters(cls, seconds, width, height):
@@ -868,6 +875,10 @@ class FastH3VideoEdit(VllmOmniVideo):
 
     capabilities = frozenset({'video.edit'})
 
+    @staticmethod
+    def edit_pass_count(*, regional: bool) -> int:
+        return 2 if regional else 1
+
     @classmethod
     def edit_parameters(cls, seconds, width, height):
         values, _ = super().edit_parameters(seconds, width, height)
@@ -908,7 +919,8 @@ class FastH3VideoEdit(VllmOmniVideo):
 
         still = await blocking(self._source_still, source, request.picture)
         mask = request.picture
-        if mask is not None and mask.region is not None:
+        passes = self.edit_pass_count(regional=mask is not None and mask.region is not None)
+        for _ in range(passes - 1):
             draft = await redraw(still)
             still = await blocking(self._last_edited_frame, draft.data, mask.end)
         return await redraw(still)

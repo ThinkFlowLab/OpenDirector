@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../../i18n/I18nProvider.tsx";
@@ -55,6 +56,7 @@ export interface VideoActionEditorProps {
   ) => boolean | Promise<boolean>;
   onClose: () => void;
   onGenerate?: (task: CanvasToolTask) => void;
+  renderEstimate: (task: CanvasToolTask) => ReactNode;
   /** Why the connected services cannot run this tool, from the tool catalog. */
   unavailableReason?: string;
   modelSetup?: ToolSetup;
@@ -112,6 +114,7 @@ function VideoActionSession({
   onApply,
   onClose,
   onGenerate,
+  renderEstimate,
   unavailableReason,
   modelSetup,
   composite,
@@ -217,6 +220,7 @@ function VideoActionSession({
   const probe = useRef<AbortController | null>(null);
   const probed = useRef(false);
   const active = useRef(true);
+  const initialDraftSaved = useRef(false);
   const previewRange = useRef(false);
   const timelineDrag = useRef<{
     kind: "start" | "end" | "move" | "playhead";
@@ -293,22 +297,21 @@ function VideoActionSession({
     cropRef.current = value;
     setCrop(value);
   };
-  const task = (updates: ToolParameters = {}, mask = maskSource) => {
-    const values: ToolParameters = { ...parametersRef.current, ...updates };
+  const buildTask = (values: ToolParameters, range: VideoTimeRange, position: number, crop: VideoCrop | null, mask?: string) => {
     if (selectingRange) {
       if (tool === "video-partial-reshoot")
         Object.assign(values, {
-          startMs: Math.round(rangeRef.current.start * 1000),
-          endMs: Math.round(rangeRef.current.end * 1000),
+          startMs: Math.round(range.start * 1000),
+          endMs: Math.round(range.end * 1000),
         });
       else
         Object.assign(values, {
-          startSeconds: rangeRef.current.start,
-          endSeconds: rangeRef.current.end,
+          startSeconds: range.start,
+          endSeconds: range.end,
         });
     }
     if (tool === "video-frame-capture")
-      values.positionSeconds = positionRef.current;
+      values.positionSeconds = position;
     if (tool === "video-crop") values.aspectRatio = cropRatio;
     return createCanvasToolTask(
       tool,
@@ -317,18 +320,27 @@ function VideoActionSession({
         : [node.id],
       values,
       regionTool &&
-        cropRef.current &&
+        crop &&
         dimensions.width > 0 &&
         dimensions.height > 0
         ? {
             sourceNodeId: node.id,
             width: dimensions.width,
             height: dimensions.height,
-            boxes: [{ ...cropRef.current }],
+            boxes: [{ ...crop }],
           }
         : undefined,
     );
   };
+  const task = (updates: ToolParameters = {}, mask = maskSource) =>
+    buildTask({ ...parametersRef.current, ...updates }, rangeRef.current, positionRef.current, cropRef.current, mask);
+  useEffect(() => {
+    if (ready && !local && !initialDraftSaved.current) {
+      initialDraftSaved.current = true;
+      onDraftChange(task());
+    }
+  }, [ready]);
+
   const changeParameter = (key: string, value: ToolValue) => {
     parametersRef.current = { ...parametersRef.current, [key]: value };
     setParameters(parametersRef.current);
@@ -927,7 +939,7 @@ function VideoActionSession({
     </div>
   );
 
-  return (
+  const editor = (
     <section
       className="cw-video-action-editor nodrag nopan nowheel"
       aria-label={t("tools.videoEditor.panelAria", {
@@ -1583,6 +1595,9 @@ function VideoActionSession({
       )}
     </section>
   );
+  const estimate = ready && !local && canSubmit &&
+    renderEstimate(buildTask({ ...parameters }, range, position, crop, maskSource));
+  return <>{editor}{estimate}</>;
 }
 
 /** Starting box per tool: the whole frame to crop, the centre to edit, the subtitle band to erase. */

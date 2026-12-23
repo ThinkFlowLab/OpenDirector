@@ -9,6 +9,8 @@ from filelock import FileLock, Timeout
 
 from opendirector.application.creation.creation_workflow_assembly import CreationWorkflowAssembly
 from opendirector.domain.creation.commands import parse_command
+from opendirector.application.creation import pipeline_spend
+from pydantic_core import to_jsonable_python
 from opendirector.domain.creation.harness_sources import (
     HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, HARNESS_PROTOCOL, harness_config_id, pipeline_harness_source_changed,
 )
@@ -60,6 +62,16 @@ def _step_record(step) -> dict:
         'assetId': None,
         'issue': None,
     }
+
+
+def _stopping_after_failure(record: dict) -> bool:
+    return record.get('stopOnFailure', False) and any(step['status'] == 'failed' for step in record['steps'])
+
+
+def _cancel_pending_steps(record: dict) -> None:
+    for step in record['steps']:
+        if step['status'] in {'pending', 'ready'}:
+            step['status'] = 'cancelled'
 
 
 def _mark_downstream_skipped(steps_by_id: dict[str, dict], failed_id: str) -> None:
@@ -197,7 +209,7 @@ class PipelineExecutor:
 
     async def plan(self, project_id: UUID, scope, *, cache_policy='reuse', force_from_item_id=None,
                    active_harness=None, harness_model_id=None) -> dict:
-        _, graph = await asyncio.to_thread(
+        snapshot, graph = await asyncio.to_thread(
             self._compile,
             UUID(str(project_id)),
             scope,
@@ -205,7 +217,16 @@ class PipelineExecutor:
             force_from_item_id=force_from_item_id,
             active_harness=active_harness, harness_model_id=harness_model_id,
         )
-        return graph.model_dump(mode='json')
+        result = graph.model_dump(mode='json')
+        if not graph.issues:
+            steps = [_step_record(step) for step in graph.steps]
+            cached = {step['itemId'] for step in steps if step['status'] == 'cached'}
+            ready = [step for step in steps if step['kind'] != 'assembly' and step['status'] == 'pending' and set(step['upstreamItemIds']) <= cached]
+            if ready:
+                command = pipeline_spend.command_for(snapshot, graph.projectId, steps, ready)
+                result['spend'] = to_jsonable_python(await asyncio.to_thread(pipeline_spend.quote, self.generation, snapshot,
+                    command, active_harness=active_harness, harness_model_id=harness_model_id))
+        return result
 
     def _bind_sources(self, steps, snapshot, active_harness, harness_model_id):
         items = {str(item.id): item for item in snapshot.canvasItems}
@@ -234,7 +255,7 @@ class PipelineExecutor:
                 step['source']['harnessModelId'] = harness_model_id
 
     def _accept_start(self, project_id: UUID, payload, operation_id: UUID, session, input_fingerprint,
-                      active_harness=None):
+                      active_harness=None, agent_origin=None):
         self._check_lease(project_id, session)
         execution_id = str(operation_id)
         try:
@@ -281,6 +302,7 @@ class PipelineExecutor:
                     'issue': None,
                     'inputFingerprint': input_fingerprint,
                     'controlOperations': {},
+                    'agentOrigin': [str(agent_origin[0]), agent_origin[1]] if agent_origin else None,
                 }
                 self._save(record)
                 return record
@@ -307,10 +329,10 @@ class PipelineExecutor:
         return await asyncio.shield(continuation)
 
     async def submit(self, project_id, payload, operation_id, session, *, input_fingerprint=None,
-                     active_harness=None):
+                     active_harness=None, agent_origin=None):
         return await self._accept_and_launch(
             self._accept_start, UUID(str(project_id)), payload, UUID(str(operation_id)), session, input_fingerprint,
-            active_harness,
+            active_harness, agent_origin,
         )
 
     def _mutate_control(self, project_id: UUID, execution_id: UUID, session, operation_id: UUID, input_fingerprint,
@@ -337,7 +359,7 @@ class PipelineExecutor:
                     record = self._read(path)
                     status = record['status']
                     if action == 'pause':
-                        if status not in {'queued', 'running', 'pausing', 'paused'}:
+                        if status not in {'queued', 'running', 'pausing', 'paused', 'awaiting_confirmation'}:
                             raise ProjectError('当前流水线状态不支持暂停。', 409, code='pipeline_invalid_state')
                         record['pauseRequested'] = True
                     elif action == 'resume':
@@ -349,10 +371,10 @@ class PipelineExecutor:
                         if status in TERMINAL_EXECUTION_STATUSES:
                             raise ProjectError('当前流水线已结束，无法取消。', 409, code='pipeline_invalid_state')
                         record['cancelRequested'] = True
+                        if record.get('spendCommand'):
+                            pipeline_spend.cancel(self.generation, parse_command(record['spendCommand']))
                         record['pauseRequested'] = False
-                        for step in record['steps']:
-                            if step['status'] in {'pending', 'ready'}:
-                                step['status'] = 'cancelled'
+                        _cancel_pending_steps(record)
                         if status in {'paused', 'awaiting_input'}:
                             record['status'] = 'cancelled'
                     elif action == 'retry':
@@ -361,6 +383,7 @@ class PipelineExecutor:
                         record['pauseRequested'] = False
                         record['cancelRequested'] = False
                         record['issue'] = None
+                        record.pop('spendCommand', None)
                         if payload is not None:
                             record['stopOnFailure'] = bool(payload.stopOnFailure)
                             record['maxConcurrency'] = int(payload.maxConcurrency)
@@ -430,30 +453,22 @@ class PipelineExecutor:
             self._mutate_control, UUID(str(project_id)), payload.executionId, session,
             UUID(str(operation_id)), input_fingerprint, 'cancel',
         )
-        # Request cancellation on any running jobs immediately.
         path = self._path(UUID(str(project_id)), payload.executionId)
         if path.is_file():
             record = await asyncio.to_thread(self._read, path)
-            for step in record['steps']:
-                if step['status'] != 'running' or not step.get('jobId'):
-                    continue
-                if _harness_step(step):
-                    await self._cancel_step_job(project_id, payload.executionId, step['jobId'])
-                    continue
-                cancel_cmd = parse_command({
-                    'type': 'job.cancel',
-                    'projectId': str(project_id),
-                    'commandId': str(uuid5(UUID(str(operation_id)), f"cancel:{step['jobId']}")),
-                    'payload': {'jobId': step['jobId']},
-                })
-                try:
-                    await self.generation.execute(cancel_cmd, source='background')
-                except ProjectError:
-                    pass
+            await self._cancel_jobs(record)
         return result
 
+    async def _cancel_jobs(self, record):
+        snapshot = await asyncio.to_thread(self.projects.snapshot, record['projectId'])
+        job_ids = {str(job.id) for job in snapshot.jobs
+                   if job.batchId == UUID(record['executionId']) and job.status == 'queued'}
+        job_ids.update(step['jobId'] for step in record['steps'] if step['status'] == 'running' and step.get('jobId'))
+        for job_id in job_ids:
+            await self._cancel_step_job(UUID(record['projectId']), UUID(record['executionId']), job_id)
+
     async def _cancel_step_job(self, project_id, execution_id, job_id):
-        for _ in range(6):
+        for _ in range(16):
             job = await asyncio.to_thread(self.generation.get_job, project_id, job_id)
             if job is None or job.cancelRequested or job.status not in {'queued', 'running', 'interrupted'}:
                 return
@@ -516,6 +531,23 @@ class PipelineExecutor:
         if not future.cancelled() and (error := future.exception()) is not None:
             logger.error('Pipeline %s in project %s exited unexpectedly', key[1], key[0], exc_info=error)
 
+    @staticmethod
+    def _admitted_job_id(request_id, item_id):
+        return uuid5(uuid5(request_id, str(item_id)), 'job')
+
+    def owns_job(self, job, snapshot):
+        if job.batchId is None:
+            return False
+        if self._path(job.projectId, job.batchId).is_file():
+            return True
+        for request in snapshot.spendRequests:
+            if (request.workflowId == job.batchId and request.id != job.batchId and request.status == 'accepted'
+                    and job.originItemId in request.groupItems
+                    and self._admitted_job_id(request.id, job.originItemId) == job.id):
+                logger.warning('Missing pipeline execution %s for job %s in project %s', job.batchId, job.id, job.projectId)
+                return True
+        return False
+
     async def start(self):
         self.closed = False
         for path in self.directory.glob('*.json'):
@@ -523,6 +555,8 @@ class PipelineExecutor:
                 record = await asyncio.to_thread(self._read, path)
                 if path != self._path(UUID(record['projectId']), UUID(record['executionId'])):
                     continue
+                if record.get('cancelRequested'):
+                    await self._cancel_jobs(record)
                 self._launch(record)
             except (OSError, ValueError, KeyError, ProjectError, Timeout):
                 logger.warning('Could not recover pipeline execution %s', path.name)
@@ -701,6 +735,76 @@ class PipelineExecutor:
             record['pauseRequested'] = bool(disk.get('pauseRequested'))
             record['cancelRequested'] = bool(disk.get('cancelRequested'))
 
+    def _prepare_spend(self, command, *, review=None, session=None):
+        replay = self.projects.replay(review or command)
+        if replay is not None:
+            return replay
+        path = self._path(command.projectId, command.payload.executionId)
+        checks = pipeline_spend.check_members(self.generation, command, self._read(path))
+        with self._project_lock(command.projectId):
+            record = self._read(path)
+            if (record.get('cancelRequested') or _stopping_after_failure(record) or record['status'] in TERMINAL_EXECUTION_STATUSES
+                    or record.get('spendCommand', {}).get('commandId') != str(command.commandId)):
+                raise ProjectError('流水线已结束。', 409, code='pipeline_invalid_state')
+            origin = record.get('agentOrigin')
+            return pipeline_spend.prepare(self.generation, command, checks, review=review, session=session,
+                agent_origin=(UUID(origin[0]), origin[1]) if origin else None)
+
+    async def review_spend(self, command, review, session):
+        return await asyncio.to_thread(self._prepare_spend, command, review=review, session=session)
+
+    def _withdraw_batch(self, command):
+        with self._project_lock(command.projectId):
+            pipeline_spend.cancel(self.generation, command)
+            snapshot = self.projects.snapshot(command.projectId)
+            ids = {self._admitted_job_id(command.commandId, m.itemId) for m in command.payload.members}
+            return [job.id for job in snapshot.jobs if job.id in ids and job.status == 'queued']
+
+    async def _withdraw_unstarted_batch(self, record):
+        command = parse_command(record['spendCommand'])
+        job_ids = await asyncio.to_thread(self._withdraw_batch, command)
+        for job_id in job_ids:
+            await self._cancel_step_job(command.projectId, command.payload.executionId, job_id)
+        record.pop('spendCommand')
+        await self._persist(record)
+
+    async def _admit_ready(self, record, ready):
+        project_id = UUID(record['projectId'])
+        if not record.get('spendCommand'):
+            snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
+            command = pipeline_spend.command_for(snapshot, record['executionId'], record['steps'], ready)
+            record['spendCommand'] = command.model_dump(mode='json')
+            await self._persist(record)
+        command = parse_command(record['spendCommand'])
+        receipt = await asyncio.to_thread(self._prepare_spend, command)
+        if receipt.status == 'rejected':
+            issue = receipt.issues[0]
+            raise ProjectError(issue.message, 409, code=issue.code)
+        snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
+        request = next(r for r in snapshot.spendRequests if r.id == command.commandId)
+        if request.status == 'pending':
+            if record['status'] != 'awaiting_confirmation':
+                record['status'] = 'awaiting_confirmation'
+                await self._persist(record)
+            return False
+        if request.status == 'cancelled':
+            record['cancelRequested'] = True
+            await self._persist(record)
+            return False
+        await self._record_admission(record, command)
+        return True
+
+    async def _record_admission(self, record, command):
+        ids = {str(member.itemId): str(self._admitted_job_id(command.commandId, member.itemId))
+               for member in command.payload.members}
+        for step in record['steps']:
+            if step['itemId'] in ids:
+                step['jobId'] = ids[step['itemId']]
+                step['status'] = 'running'
+        record.pop('spendCommand', None)
+        record['status'] = 'running'
+        await self._persist(record)
+
     def cancellation_requested(self, project_id: UUID, execution_id: UUID) -> bool:
         path = self._path(project_id, execution_id)
         return path.is_file() and bool(self._read(path).get('cancelRequested'))
@@ -716,6 +820,12 @@ class PipelineExecutor:
             record = await asyncio.to_thread(self._read, self._path(project_id_str, execution_id_str))
             if record['status'] not in ACTIVE_EXECUTION_STATUSES:
                 return
+            if record.get('spendCommand') and not _stopping_after_failure(record):
+                command = parse_command(record['spendCommand'])
+                snapshot = await asyncio.to_thread(self.projects.snapshot, command.projectId)
+                request = next((r for r in snapshot.spendRequests if r.id == command.commandId), None)
+                if request is not None and request.status == 'accepted':
+                    await self._record_admission(record, command)
             if can_transition_execution(record['status'], 'running'):
                 record['status'] = 'running'
                 record['updatedAt'] = time_ns()
@@ -723,25 +833,56 @@ class PipelineExecutor:
 
             steps_by_id = {step['itemId']: step for step in record['steps']}
             semaphore = asyncio.Semaphore(max(1, int(record.get('maxConcurrency', 4))))
-            failed_any = False
 
             while True:
                 await asyncio.to_thread(self._reload_flags, record)
 
-                cancelled = record.get('cancelRequested')
-                can_admit = not (cancelled or record.get('pauseRequested') or (record.get('stopOnFailure') and failed_any))
+                if record.get('cancelRequested') or _stopping_after_failure(record):
+                    _cancel_pending_steps(record)
+                    if record.get('cancelRequested'):
+                        await self._cancel_jobs(record)
+                    elif record.get('spendCommand'):
+                        await self._withdraw_unstarted_batch(record)
+                elif not record.get('pauseRequested'):
+                    eligible = [step for step in record['steps'] if step['status'] in {'pending', 'ready'} and
+                             all(steps_by_id[up]['status'] in {'succeeded', 'cached'} for up in step['upstreamItemIds'])]
+                    ready = []
+                    for step in eligible:
+                        if step['itemId'] in in_flight:
+                            continue
+                        if step.get('recoverOnly'):
+                            step['status'] = 'running'
+                        elif step['kind'] == 'assembly':
+                            step['status'] = 'ready'
+                            in_flight[step['itemId']] = asyncio.create_task(self._execute_step(record, step, semaphore))
+                        else:
+                            ready.append(step)
+                    if ready or record.get('spendCommand'):
+                        try:
+                            admitted = await self._admit_ready(record, ready)
+                        except ProjectError as error:
+                            await asyncio.to_thread(self._reload_flags, record)
+                            if record.get('cancelRequested'):
+                                continue
+                            record['issue'] = {'code': error.code, 'message': str(error)}
+                            for step in ready:
+                                step['status'] = 'failed'
+                                step['issue'] = record['issue']
+                                _mark_downstream_skipped(steps_by_id, step['itemId'])
+                            record.pop('spendCommand', None)
+                            await self._persist(record)
+                            admitted = True
+                        if not admitted and not in_flight:
+                            await asyncio.sleep(0.1)
+                            continue
+                    await asyncio.to_thread(self._reload_flags, record)
+                    if record.get('cancelRequested'):
+                        continue
+
                 for step in record['steps']:
                     item_id = step['itemId']
-                    if item_id in in_flight:
-                        continue
-                    if step['status'] == 'running' and (step.get('jobId') or step.get('command')):
+                    if item_id not in in_flight and step['status'] == 'running' and (step.get('jobId') or step.get('command')):
                         in_flight[item_id] = asyncio.create_task(self._execute_step(record, step, semaphore))
-                    elif step['status'] in {'pending', 'ready'}:
-                        if cancelled:
-                            step['status'] = 'cancelled'
-                        elif can_admit and all(steps_by_id[up]['status'] in {'succeeded', 'cached'} for up in step['upstreamItemIds']):
-                            step['status'] = 'ready'
-                            in_flight[item_id] = asyncio.create_task(self._execute_step(record, step, semaphore))
 
                 if not in_flight:
                     if record.get('cancelRequested'):
@@ -758,7 +899,8 @@ class PipelineExecutor:
                     await self._persist(record)
                     return
 
-                done, _ = await asyncio.wait(in_flight.values(), return_when=asyncio.FIRST_COMPLETED)
+                done, _ = await asyncio.wait(in_flight.values(), timeout=0.1 if record.get('spendCommand') else None,
+                                             return_when=asyncio.FIRST_COMPLETED)
                 finished_ids = [item_id for item_id, task in in_flight.items() if task in done]
                 for item_id in finished_ids:
                     task = in_flight.pop(item_id)
@@ -766,27 +908,20 @@ class PipelineExecutor:
                     try:
                         await task
                     except ProjectError as error:
-                        if _harness_step(step):
-                            await asyncio.to_thread(self._reload_flags, record)
+                        await asyncio.to_thread(self._reload_flags, record)
                         if error.code == 'pipeline_job_cancelled' or record.get('cancelRequested'):
                             step['status'] = 'cancelled'
                         else:
-                            failed_any = True
                             step['status'] = 'failed'
                             issue = {'code': error.code, 'message': str(error), 'itemId': item_id}
                             step['issue'] = issue
                             if record.get('issue') is None:
                                 record['issue'] = issue
                             _mark_downstream_skipped(steps_by_id, item_id)
-                            if record.get('stopOnFailure'):
-                                for pending_step in record['steps']:
-                                    if pending_step['status'] in {'pending', 'ready'}:
-                                        pending_step['status'] = 'cancelled'
                         record['updatedAt'] = time_ns()
                         await self._persist(record)
                     except Exception as error:
                         logger.exception('Pipeline %s step %s failed unexpectedly', execution_id_str, item_id)
-                        failed_any = True
                         step['status'] = 'failed'
                         issue = {'code': 'pipeline_step_error', 'message': str(error) or '步骤执行异常。', 'itemId': item_id}
                         step['issue'] = issue

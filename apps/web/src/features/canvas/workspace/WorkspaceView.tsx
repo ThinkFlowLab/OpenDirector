@@ -2,6 +2,7 @@ import { EditorModeSwitchContext, WorkspaceModeSwitch } from "./WorkspaceModeSwi
 import { WorkspacePreview } from "./WorkspacePreview";
 import { EditorHost } from "./EditorHost";
 import { GenerationComposerDock } from "./GenerationComposerDock";
+import { GroupEstimate } from "../ProjectSpend";
 import { NodeActionDock } from "./NodeActionDock";
 import { WorkspaceSideDrawer } from "./WorkspaceSideDrawer";
 import { WorkspaceTopbar } from "./WorkspaceTopbar";
@@ -75,7 +76,7 @@ import { gridSplitImage } from "../nodeActionWorkflow";
 import { NodeSelectionToolbar } from "../NodeSelectionToolbar";
 import { TextNodeWindow } from "../TextNodeWindow";
 import { SelectionBarAnchor } from "../SelectionBarAnchor";
-import { layoutGroup, orderNodesForCanvas, unstackSelection, type GroupLayout } from "../operations";
+import { groupDescendants, layoutGroup, orderNodesForCanvas, unstackSelection, type GroupLayout } from "../operations";
 
 import {
   appShortcutsAvailable,
@@ -766,8 +767,12 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       }),
     );
   };
+  const groupSnapshot = ready && single?.type === "group" ? creationClient(doc.id).snapshot : undefined;
+  const memberIds = new Set(groupSnapshot && single ? groupDescendants(doc.nodes, single.id).map(node => node.id) : []);
+  const workflowWaiting = groupSnapshot?.spendRequests?.some(request => request.status === "pending" && request.workflowId &&
+    [...(request.groupItems ?? []), ...(request.quote.deferred ?? [])].some(id => memberIds.has(id)));
   const groupPipelineStatus = selectedGroupPipeline?.status;
-  const groupPipelineActive = groupPipelineStatus === "queued" || groupPipelineStatus === "running" || groupPipelineStatus === "pausing";
+  const groupPipelineActive = groupPipelineStatus === "queued" || groupPipelineStatus === "running" || groupPipelineStatus === "pausing" || groupPipelineStatus === "awaiting_confirmation";
   const groupPipelinePaused = groupPipelineStatus === "paused";
   const groupPipelineCanRetry = groupPipelineStatus === "failed" || groupPipelineStatus === "cancelled";
   const runPrimaryAction = single?.type === "group"
@@ -1027,6 +1032,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       }}
     >
       <WorkspaceTopbar
+        welcomeOpen={welcomeOpen}
         docId={doc.id}
         docTitle={doc.title}
         docDefaultNameIndex={doc.defaultNameIndex}
@@ -1888,10 +1894,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
               single.type === "group" ? void downloadGroup(single) : downloadNode(single)
             }
             onRunWorkflow={runPrimaryAction}
+            workflowWaiting={workflowWaiting}
             workflowRunning={workflowGroups.has(single.id) || groupPipelineActive}
             pipelinePaused={groupPipelinePaused}
             pipelineBusy={Boolean(pipelineControlBusy)}
-            onPauseWorkflow={selectedGroupPipeline && (groupPipelineStatus === "queued" || groupPipelineStatus === "running")
+            onPauseWorkflow={selectedGroupPipeline && (groupPipelineStatus === "queued" || groupPipelineStatus === "running" || groupPipelineStatus === "awaiting_confirmation")
               ? () => void controlPipeline(selectedGroupPipeline.executionId, "pause") : undefined}
             onCancelPipeline={selectedGroupPipeline && (groupPipelineActive || groupPipelinePaused)
               ? () => void controlPipeline(selectedGroupPipeline.executionId, "cancel") : undefined}
@@ -1932,6 +1939,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
             }
             onDuplicate={() => { if (!readOnly) duplicate(); }}
           />
+          {single.type === "group" && <GroupEstimate document={doc} groupId={single.id} models={backendCatalog.models} />}
         </div>
       )}
       {pipelineDrawerOpen && activePipeline && (() => {

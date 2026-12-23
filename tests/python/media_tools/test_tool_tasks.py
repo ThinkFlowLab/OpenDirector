@@ -6,6 +6,7 @@ import random
 import subprocess
 import time
 from copy import deepcopy
+from decimal import Decimal
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -14,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from generation_helpers import new_project
 from opendirector.agent.tools import AgentTools
+from opendirector.application.media_tools import tool_spend
 from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
 from opendirector.application.media_tools.tool_task_lifecycle import ToolTaskWriteRejected
 from opendirector.application.media_tools.tool_tasks import ToolTasks
@@ -389,14 +391,16 @@ def test_submission_rejects_tools_without_a_capable_model(project):
             project_id, {'id': str(uuid4()), 'tool': 'video-upscale', 'sourceAssetIds': [source], 'parameters': {}}, session))
 
 
-def video_server(log, *, hold=False):
-    clip = mp4(1)
+def video_server(log, *, hold=False, clip=None):
+    if clip is None:
+        clip = mp4()
 
     def handle(request):
         log.append((request.method, request.url.path))
         if request.method == 'POST':
             body = request.read()
             assert b'fl2va' in body and b'name="input_reference"' in body
+            assert b'name="num_frames"\r\n\r\n124\r\n' in body and b'name="fps"\r\n\r\n24\r\n' in body
             return httpx.Response(200, json={'id': 'video_1', 'status': 'queued'})
         if request.method == 'DELETE':
             return httpx.Response(200, json={'id': 'video_1', 'status': 'cancelled'})
@@ -409,12 +413,16 @@ def video_server(log, *, hold=False):
 def test_dynamic_poster_runs_first_frame_video_and_cancel_reaches_the_service(project):
     store, project_id, session = project
     configs = configure(store, H3)
+    configs.set_price(configs.list()[0]['id'], dict(unit='output_second', rate='.02', currency='USD'))
     source = upload(store, project_id, session, 'poster.png', png((64, 36)))
     log = []
     task = run(store, configs, httpx.MockTransport(video_server(log)), project_id, session,
                {'tool': 'dynamic-poster', 'sourceAssetIds': [source], 'parameters': {'prompt': '霓虹闪烁'}})
     assert task['status'] == 'succeeded', task['error']
     assert task['outputs'][0]['kind'] == 'video' and ('GET', '/v1/videos/video_1/content') in log
+    call = store.snapshot(project_id).spendCalls[0]
+    assert call.line.quantity == Decimal('5.167') and call.line.quantityBasis == 'maximum'
+    assert call.usageSource == 'media' and float(call.usage) == 1 and float(call.calculated) == .02
 
     async def cancel():
         log.clear()
@@ -1667,10 +1675,11 @@ def test_layer_background_completion_never_selects_a_later_model_for_new_work(tm
     for state in ['paused', 'unsupported', 'added', 'changed', 'legacy']:
         tmp_path = tmp_path_factory.mktemp('case')
         project = make_project_case(tmp_path)
-        check_layer_background_completion_never_selects_a_later_model_for_new_work(project, state)
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            check_layer_background_completion_never_selects_a_later_model_for_new_work(project, state, monkeypatch)
 
 
-def check_layer_background_completion_never_selects_a_later_model_for_new_work(project, state):
+def check_layer_background_completion_never_selects_a_later_model_for_new_work(project, state, monkeypatch):
     store, pid, session = project
     configs = configure(store, SAM3)
     model = None
@@ -1689,6 +1698,8 @@ def check_layer_background_completion_never_selects_a_later_model_for_new_work(p
         transport=httpx.MockTransport(segmentation_server(segments, {'person': [(0.9, (10, 8, 30, 32))]}, edits=edits)))
     value = {'id': str(uuid4()), 'tool': 'layer-decompose', 'sourceAssetIds': [source],
              'parameters': {'mode': 'description', 'prompt': 'person'}}
+    if state == 'legacy':
+        monkeypatch.setattr(tool_spend, 'admit', lambda *args, **kwargs: None)
     async def run():
         try:
             if state in {'paused', 'unsupported'}:
@@ -1699,6 +1710,8 @@ def check_layer_background_completion_never_selects_a_later_model_for_new_work(p
                 assert not tools.list(pid) and not segments and not edits
             await tools.limit.acquire()
             accepted = await tools.submit(pid, value, session)
+            if state == 'legacy':
+                assert not store.snapshot(pid).spendRequests and not store.snapshot(pid).spendCalls
             expected = 'model' if state == 'changed' else 'transparent'
             assert accepted['backgroundCompletion'] == expected
             frozen = deepcopy(accepted['modelSnapshots'])

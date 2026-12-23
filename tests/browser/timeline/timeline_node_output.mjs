@@ -7,10 +7,21 @@ const headers = { "X-OpenDirector-Request": "1" };
 const health = await fetch(api + "/api/creation-test-health", { headers }).then((r) => r.json());
 assert.equal(health.isolated, true);
 const browser = await launchBrowser();
+const publicationRequests = [];
+const versionChecks = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
   page.setDefaultTimeout(20000);
   const errors = [];
+  page.on("request", (request) => {
+    if (request.method() !== "POST" || !request.url().endsWith("/commands")) return;
+    const command = request.postDataJSON();
+    if (command.type === "timeline.publishRender") publicationRequests.push({
+      commandId: command.commandId,
+      assetId: command.payload.asset.assetId,
+      outputId: command.payload.outputId,
+    });
+  });
   page.on("pageerror", (error) => { errors.push(error.message); console.error(error.message); });
   await page.addInitScript(() => {
     localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
@@ -65,6 +76,16 @@ try {
   const pending = page.locator('.react-flow__node-video').filter({ has: page.locator('.cw-node-generating') });
   await pending.waitFor();
   const pendingId = await pending.getAttribute("data-id");
+  const checkVersions = async (stage, count) => {
+    const response = await fetch(`${api}/api/creation/projects/${fixture.id}/queries`, {
+      method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ queryId: crypto.randomUUID(), type: "canvas.versions", projectId: fixture.id, objectId: pendingId }),
+    });
+    assert.equal(response.status, 200);
+    const listing = await response.json();
+    versionChecks.push({ stage, assets: listing.versions.map((version) => version.asset.id) });
+    assert.equal(listing.versions.length, count, JSON.stringify({ stage, versionChecks, publicationRequests }));
+  };
   assert.equal(await pending.locator('.cw-generating').count(), 1);
   await page.locator(`.react-flow__edge[data-id="timeline-pending:${pendingId}"]`).waitFor();
   assert.equal(await panel.locator('progress').count(), 0);
@@ -88,10 +109,12 @@ try {
   assert.ok(Math.abs(asset.metadata.durationSeconds - 0.5) < 0.1);
   assert.ok(videos[0].position.y > saved.canvasItems.find((item) => item.id === fixture.item).position.y);
   assert.equal(await page.locator(".cw-timeline-dialog").count(), 0);
+  await checkVersions("first output", 1);
   await page.getByRole("button", { name: "中文", exact: true }).click();
   await select();
   const chinese = page.locator(".cw-selection-toolbar");
   await chinese.waitFor();
+  const requestsBeforeCancel = publicationRequests.length;
   const projection = `**/api/creation/projects/${fixture.id}/canvas`;
   const cancelGate = Promise.withResolvers();
   await page.route(projection, async (route) => {
@@ -112,6 +135,8 @@ try {
   const cancelled = await snapshot();
   assert.equal(cancelled.canvasItems.filter((item) => item.kind === "video").length, 1);
   assert.deepEqual(cancelled.assets.map((entry) => entry.id), saved.assets.map((entry) => entry.id));
+  assert.equal(publicationRequests.length, requestsBeforeCancel);
+  await checkVersions("cancel before render completes", 1);
   const publicationIds = [];
   let loseReply = true;
   await page.route("**/commands", async (route) => {
@@ -128,6 +153,7 @@ try {
   await page.keyboard.press("Meta+Enter");
   await page.locator(".cw-timeline-pending").getByRole("alert").waitFor().catch(async (error) => { console.error(await page.locator("body").innerText()); throw error; });
   const assetsBeforeRetry = (await snapshot()).assets.length;
+  await checkVersions("failed publication", 1);
   const retryId = await page.locator('.react-flow__node-video').filter({ has: page.locator('.cw-timeline-pending') }).getAttribute('data-id');
   await page.getByRole("button", { name: "重试输出", exact: true }).click();
   await page.locator(`.react-flow__node[data-id="${retryId}"] video`).waitFor();
@@ -137,6 +163,7 @@ try {
   assert.equal(saved.assets.length, assetsBeforeRetry, "retry reuses the rendered asset");
   assert.ok(publicationIds.length >= 2);
   assert.equal(new Set(publicationIds).size, 1, "retry replays the same publication");
+  await checkVersions("publication retry", 2);
   assert.equal(await page.locator(".cw-timeline-dialog").count(), 0);
   await select();
   // The focused output control must support the Windows/Linux modifier too.
@@ -150,6 +177,7 @@ try {
   await page.keyboard.press("Shift+1");
   assert.equal((await snapshot()).canvasItems.filter((item) => item.kind === "video").length, 1);
   await page.locator(`.react-flow__node[data-id="${pendingId}"] video`).waitFor();
+  await checkVersions("keyboard output", 3);
   await page.locator(`.react-flow__node[data-id="${pendingId}"] .cw-node-version-button`).click();
   const versions = page.locator(".cw-video-version-grid");
   await versions.getByRole("radio").nth(2).waitFor();
@@ -264,7 +292,10 @@ try {
   assert.equal(identicalOutputs[0].fingerprint, identicalOutputs[1].fingerprint);
   assert.equal((await snapshot()).canvasItems.filter((item) => item.kind === "video").length, 2);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ isolated: true, realMp4: true, button: true, shortcut: true, bilingual: true, oneOutputThreeVersions: true, provenanceEdge: true, versionRestored: true, removedSourceCleared: true, identicalRenderVersions: true, editorOpened: false }));
+  console.log(JSON.stringify({ isolated: true, realMp4: true, button: true, shortcut: true, bilingual: true, oneOutputThreeVersions: true, provenanceEdge: true, versionRestored: true, removedSourceCleared: true, identicalRenderVersions: true, editorOpened: false, versionChecks }));
+} catch (error) {
+  console.error(JSON.stringify({ publicationRequests, versionChecks }));
+  throw error;
 } finally {
   await browser.close();
 }

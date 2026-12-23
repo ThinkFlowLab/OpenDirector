@@ -157,6 +157,44 @@ UI、Agent 和后台完成写入共享可恢复变更通道。通知提示对象
 
 ## 模型与渲染边界
 
+### 调用费用记录 / Call cost records
+
+画布多结果生成使用一条带有 `batchId` 和 `batchCount` 的 `generation.submit` 命令。报价按整批数量计算。等待确认时只保存申请。确认时重新检查输入和价格，一次保存全部任务和对应的费用预留。重复确认沿用原任务，普通批次只自动启动尚未派发的任务。已记录派发失败的任务需要用户明确恢复，流水线的暂停和并发限制继续由流水线执行器控制。
+
+Canvas batches use one `generation.submit` with `batchId` and `batchCount`. The quote covers every candidate. Pending approval saves only the request. Approval checks the inputs and price again and saves all jobs and their reservations together. Replaying approval reuses the original jobs. Automatic first dispatch applies only to jobs that have never been dispatched. A recorded dispatch failure requires explicit recovery. The pipeline executor retains control of pauses and concurrency.
+
+保存生成结果时，同一次工程更新会记录任务成功和对应的调用费用。服务返回结果地址时即记录调用已完成，下载失败后可以重试读取原结果。按输出时长计价时，保存素材后以测得的时长计算费用，优先采用服务明确报告的用量。
+
+Result registration saves the successful job and its charge in the same project update. A result URL establishes that generation completed even if the download fails. Recovery can read that result again. Output-duration pricing uses the saved media duration when the provider has supplied no more authoritative usage.
+
+服务报告的用量和单位保存在 `SpendCall.providerUsage` 中。计价用量 `usage` 沿用报价单位。按次计费的语音请求即使收到字符数，也只按一次请求计价。单价未知时保留字符数，金额仍为未知。恢复下载沿用已保存的记录。
+
+`SpendCall.providerUsage` keeps the quantity and unit returned by the provider. Settlement uses `usage` in the quoted unit. Speech priced per request costs one request even when the service reports a character count. An unpriced call keeps that count with no inferred charge. Download recovery reuses the saved record.
+
+视频编辑按每段实际需要的调用次数报价。FastH3 对框选区域和字幕区域先生成初稿，再用初稿的画面作为参考生成最终结果。适配器向报价和执行提供相同的次数，每段预留两次费用，分别记录调用。时间区间补拍和普通 H3 每段只调用一次。
+
+Video editing quotes each call per clip. For a selected region or subtitle band, FastH3 produces a draft and uses a frame from it as the reference for the final pass. The adapter supplies the pass count to both planning and execution. Both calls are reserved and recorded individually. Temporal reshoots and standard H3 use one call per clip.
+
+普通工具与选区预览通过同一个明确字段清单保存模型快照。费用申请和工具任务记录保留模型身份、执行选项、价格与对象存储位置，不保存 API 密钥、上传令牌或对象存储密钥。执行和远端控制从私有模型设置读取当前凭据，核对原模型连接，继续使用已接受的价格和参数。新的调用还会核对存储位置；已经提交的远端任务查询和取消不再上传素材，不受存储位置变化影响。更换密钥不改变报价或任务身份。
+
+Tools and selection previews persist model snapshots through the same explicit field list. Spend requests and tool records retain model identity, execution options, prices and object-storage location, without API keys, upload tokens or storage credentials. Execution and remote control resolve current credentials from private model settings, verify the accepted connection, and retain the accepted price and parameters. New calls also verify the storage location; querying or cancelling an existing remote task uploads no inputs and remains available after that location changes. Credential rotation does not change the quote or task identity.
+
+执行前先保存 `SpendCall` 的 `submitted` 状态，避免进程中断后重复发送。`GenerationFailure.submissionOutcome` 仅记录发送前连接失败（`not_sent`）或接受生成前的明确拒绝（`rejected`）；查询、下载、输出审核和不明结果不提供释放依据。调用没有远端任务标识时，应用服务可以据此释放对应预留，并将依据保存在 `SpendCall.releaseReason`。已经完成的用量记录不被迟到的释放事件覆盖。缺少这些可选字段的旧记录保持原有序列化结果。
+
+Execution persists `SpendCall.state = submitted` before dispatch to prevent duplicate calls after interruption. `GenerationFailure.submissionOutcome` records only a pre-send connection failure (`not_sent`) or an explicit refusal before generation acceptance (`rejected`). Polling, downloads, output moderation, and unknown outcomes provide no release evidence. For calls without a remote task identity, the application can release the reservation and persist that evidence as `SpendCall.releaseReason`. A late release cannot overwrite completed usage. Older records omit the optional fields and retain their original serialization.
+
+助手发起流水线和付费工具时，执行入口将原始 `agentRunId`、`agentCallId` 传入接受服务。人工确认沿用已保存的来源；手动任务不使用当前聊天轮次作为来源。`spend.status` 从该轮的生成任务及已接受的工具申请找到调用所有者，并对同一份 `SpendCall` 记录求和，避免重复累计。
+
+Assistant pipeline and paid-tool entry points pass the original `agentRunId` and `agentCallId` into admission. Human approval retains that saved origin; manual tasks never borrow the active chat turn. `spend.status` selects call owners from the turn's generation jobs and accepted tool requests, then sums the same `SpendCall` records once.
+
+画布批次正在等待确认时，流水线不能单独执行其中一个节点。已接受的流水线排队任务由流水线调度，用户和助手不能通过 `job.recover` 单独启动。流水线整批接受费用后，任务已经保存为 `queued`，实际发送仍由该流水线的 `maxConcurrency` 控制（默认 4，范围 1～16）。API 启动时，生成服务根据任务的 `projectId`、`batchId` 和对应的流水线执行文件确认归属，将这些任务留给流水线执行器恢复；普通多结果批次继续自动恢复。执行器取得执行锁后，使用已接受的 `SpendRequest` 补全中断时尚未保存的步骤与任务关联，沿用原任务、输入和价格。暂停完成当前已接受批次并停止后续步骤；取消释放尚未发送的调用，保留已完成结果和费用。流水线文件读取失败时记录恢复失败。如果只还原了工程目录，系统会用保存的申请、节点和任务编号核实归属，保留任务和预留金额，等待还原执行文件。
+
+A pipeline cannot start a member of a canvas batch awaiting approval. Only the pipeline scheduler may dispatch its queued jobs. Direct `job.recover` calls from the user or assistant cannot start them. Pipeline batch admission saves queued jobs before dispatch and the execution's `maxConcurrency` still limits actual requests (default 4, range 1–16). At API startup, generation recovery uses each job's `projectId`, `batchId`, and matching execution file to leave pipeline jobs to their executor. Ordinary multi-result batches still recover automatically. Under its execution lock, the executor uses an accepted `SpendRequest` to restore any missing step-to-job links, retaining the original jobs, inputs and prices. Pause finishes the accepted batch before stopping later steps. Cancellation releases unsent calls and retains completed outputs and costs. An unreadable execution file records a recovery failure. When the file is missing, the saved approval, node and job IDs identify pipeline work. Jobs and reservations remain on hold until the execution file is restored.
+
+等待确认时先暂停，再批准费用，不会自动恢复执行；用户可以继续或取消。取消既检查已关联的执行步骤，也检查该流水线保存的排队任务，因此尚未写回步骤关联的任务仍会取消并释放未调用费用。启动恢复会继续执行已保存的取消意图，即使流水线已记录为取消状态。历史已完成或失败的任务不因这次补查而改变。
+
+Approving a request while its pipeline is already paused does not resume execution. The user can resume or cancel. Cancellation checks both linked running steps and the pipeline's persisted queued jobs, so unlinked accepted jobs are still cancelled and their uncalled reservations released. Startup also completes a saved cancellation intent when the execution is already recorded as cancelled. This additional lookup leaves historical completed and failed jobs unchanged.
+
 模型接入使用能力契约和协议适配器，参数依次贯穿表单、生成配置、实际执行和历史依据。无法支持的参数明确限制，不静默忽略或降级。
 
 生成结果保留服务端返回的原始文件，不自动裁剪、丢帧、重编码或替换音轨。请求时长与帧数属于执行输入，输出媒体事实依据实际文件记录；模型对齐产生的差异如实保留。片段范围通过时间线显式编辑，转码和音轨调整产生独立派生素材，保留原始结果及来源关系。首次下载、失败恢复及各操作入口遵循同一规则。

@@ -491,29 +491,24 @@ async def test_pipeline_stop_before_harness_step_dispatch_prevents_submission(pr
     monkeypatch.setattr(harness_generation, 'generation_environment', environment)
     monkeypatch.setattr(harness_generation, 'generate', generate)
     pause_entered, release_admission = Event(), Event()
-    release_dispatch, release_step_receipt = asyncio.Event(), asyncio.Event()
-    prepare, produce, persist = generation.prepare, generation._produce, pipelines._persist
+    release_step_receipt = asyncio.Event()
+    prepare, persist = generation._submission_checks, pipelines._persist
 
     def prepare_step(*args, **kwargs):
         pause_entered.set()
         assert release_admission.wait(5)
         return prepare(*args, **kwargs)
 
-    async def produce_step(*args, **kwargs):
-        pause_entered.set()
-        await release_dispatch.wait()
-        return await produce(*args, **kwargs)
-
     async def persist_step(record):
         if any(step['status'] == 'running' and step.get('jobId') for step in record['steps']):
+            pause_entered.set()
             await release_step_receipt.wait()
         await persist(record)
 
     if after_admission:
-        monkeypatch.setattr(generation, '_produce', produce_step)
         monkeypatch.setattr(pipelines, '_persist', persist_step)
     else:
-        monkeypatch.setattr(generation, 'prepare', prepare_step)
+        monkeypatch.setattr(generation, '_submission_checks', prepare_step)
     start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
         payload=dict(scope=dict(kind='selection', itemIds=[node.id]))))
     stop = parse_command(dict(type='pipeline.cancel', projectId=pid, commandId=uuid4(),
@@ -524,7 +519,6 @@ async def test_pipeline_stop_before_harness_step_dispatch_prevents_submission(pr
         assert not (await pipelines.status(pid, start.commandId))['steps'][0]['jobId']
         assert (await generation.execute(stop, session=session)).status == 'applied'
         release_admission.set()
-        release_dispatch.set()
         if after_admission:
             async with asyncio.timeout(5):
                 while store.snapshot(pid).jobs[0].status in {'queued', 'running'}:
@@ -550,7 +544,6 @@ async def test_pipeline_stop_before_harness_step_dispatch_prevents_submission(pr
             assert dispatches == ['Never send this after Stop']
     finally:
         release_admission.set()
-        release_dispatch.set()
         release_step_receipt.set()
         await pipelines.close()
         await generation.close()

@@ -116,6 +116,8 @@ export const workshop = {
   "workshop.adopted": "已采用",
   "workshop.resume": "继续此任务",
   "workshop.resuming": "正在继续此任务…",
+  "workshop.awaitingSpend": "费用待确认",
+  "workshop.reviewSpend": "查看费用",
   "workshop.binding": "目标角色绑定",
   "workshop.bindingFor": "目标角色绑定（{label}）",
   "workshop.removeBinding": "删除人物绑定",
@@ -247,6 +249,7 @@ export const workshop = {
   "workshop.failed.analysisAnchor": "人物理解需要补充标定",
   "workshop.failed.generation": "视频生成执行失败",
   "workshop.failed.videoSubmissionNotSent": "未能连接视频生成服务",
+  "workshop.error.workshop_spend_changed": "原请求尚未发出。请检查工程预算和模型单价。价格或确认条件变化后，请重新生成并核对费用。",
   "workshop.error.workshop_video_not_sent":
     "生成请求尚未发出。检查视频模型连接后，点「继续此任务」可沿用已有提示词和参考素材。",
   "workshop.failed.imageGeneration": "生成替换效果图失败",
