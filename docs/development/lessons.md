@@ -238,6 +238,10 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## Host startup does not qualify a downloadable inference runtime
 
+- **Windows temporary files / Windows 临时文件：** In a packaged MOSS deployment, pip started but failed to create its build tracker in any inherited temporary directory. Test a real child with unusable `TEMP`, `TMP` and `TMPDIR`, verify it creates files under the model runtime and confirm that the parent environment stays unchanged. / 桌面版部署 MOSS 时，pip 已启动，但所有继承的临时目录均无法创建构建跟踪文件。将三个临时目录变量指向不可用路径，验证真实子进程能在模型运行目录中创建文件，且父进程环境不变。
+- **Bundled Python follow-up / 内置 Python 补充：** [PR #824](https://github.com/ThinkFlowLab/OpenDirector/pull/824) removed `ensurepip` and `pip` from the desktop Python, while the managed ComfyUI installer still ran `python -m venv` and `python -m pip`. MOSS-Image-SFT and MiniMax H3 deployment failed with `local_model_runtime` after creating a venv without pip. / [PR #824](https://github.com/ThinkFlowLab/OpenDirector/pull/824) 从桌面 Python 中移除了 `ensurepip` 与 `pip`，但受管 ComfyUI 安装器仍执行 `python -m venv` 和 `python -m pip`。MOSS-Image-SFT 与 MiniMax H3 部署在创建了不含 pip 的虚拟环境后以 `local_model_runtime` 失败。
+- **Check / 检查:** Test a relocated interpreter and repair missing pip with uv. Verify that setup and weight output in `runtime.log` stays separate from service output in `comfyui.log`. / 使用迁移后的解释器测试，通过 uv 修复缺失的 pip。确认安装和权重日志与服务日志分开保存。
+
 - **Trigger:** Shipping a desktop app that prepares a separate inference environment on demand.
 - **Evidence:** The Omni recipe in `c4453a8` pinned a dated torchvision nightly that later disappeared from the live index, while its direct artifact remained downloadable. A clean desktop deployment failed although the bundled Host started successfully. Replacing Torch alone also exposed Metal's native ABI requirement during real ASR startup; a basic MPS tensor operation had passed.
 - **Check:** Lock package versions, artifact URLs and hashes; validate an empty environment and download cache. Check Metal's native ABI stamp and start representative real models. Start every recipe with the managed interpreter. A separate music interpreter missed the worker’s HTTP client. Exercise [dependency repair](../../tests/python/providers/test_local_runtime_install.py) with a valid manifest and a missing module, then repeat with another model using the environment. An existing runtime, a Host-only smoke test, or a model-independent GPU operation cannot substitute for this. See [runtime checks](../../tests/python/providers/test_local_runtime_install.py).
@@ -368,6 +372,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 - **Check / 检查** — Run the [launch test](../../plugins/deepseek-harness/test/desktop-launch.test.js) and verify a cold start from DSH Desktop with OpenDirector closed. An existing service can mask a failed launch. / 运行启动测试，并在 OpenDirector 关闭时从 DSH 桌面版冷启动。已运行的服务会掩盖启动失败。
 
 ## GUI-launched desktop apps do not inherit the user's shell PATH
+
+- **#553 / #1193** A service can outlive a CLI installation. Recheck the selected executable even when the inventory cached a miss. Exercise installation and removal in one service process with an unchanged inherited PATH. / 服务启动后用户仍可能安装命令。即使列表缓存了未安装状态，重新检测也要查找实际命令。保持进程 PATH 不变，在同一服务进程中验证安装与移除。
 
 - **Trigger:** Launching the packaged desktop app from macOS Finder/Dock or a desktop launcher and probing an external CLI harness whose entry point uses `#!/usr/bin/env <interpreter>`.
 - **Lesson:** Finder launches OpenDirector with `launchd`'s minimal `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`). Even when fallback discovery finds `~/.pi/agent/bin/pi`, the npm entry script invokes `/usr/bin/env node` while `node` lives in `/opt/homebrew/bin`, causing `pi --version` to exit 127. Terminal-launched smoke tests inherited the CI shell's full `PATH` and missed the failure, and discarding probe `stderr` hid the exit-127 root cause.

@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from urllib.request import getproxies
 from uuid import UUID, uuid4
 
+from opendirector.agent.capabilities import declared_model_input_modalities
 from opendirector.agent.model_gateway import ModelGateway
 from opendirector.agent import antigravity, cli_transport, deepseek, pi, windows_media, windows_powershell
 from opendirector.agent.cli_discovery import cli_executable
@@ -429,7 +430,6 @@ class NativeRuntime:
                 work = candidate_work
             else:
                 work = run.work_directory(uuid4())
-            work.mkdir(parents=True, exist_ok=reuse_workspace)
             gateway.execution_directory = work
             # OpenCode emits session events in the session's original instance
             # directory. Keep that engine directory stable, while the gateway,
@@ -438,12 +438,18 @@ class NativeRuntime:
             server = model_server = model = None
             permissions = AsyncExitStack()
             try:
-                if runtime == 'deepseek':
-                    # A fresh tree is initialized before copying files. A saved
-                    # session already has its standing projection; only lease
-                    # its ancestors and validate the populated tree on resume.
-                    await permissions.enter_async_context(native_owner_access(work,
-                        **({'initialized': True} if reuse_workspace else {})))
+                try:
+                    work.mkdir(parents=True, exist_ok=reuse_workspace)
+                    if runtime == 'deepseek':
+                        # A fresh tree is initialized before copying files. A saved
+                        # session already has its standing projection; only lease
+                        # its ancestors and validate the populated tree on resume.
+                        await permissions.enter_async_context(native_owner_access(work,
+                            **({'initialized': True} if reuse_workspace else {})))
+                except PermissionError as error:
+                    if runtime == 'deepseek':
+                        raise deepseek.access_failure(work, 'dsh_workspace_denied') from error
+                    raise
                 if runtime == 'opencode':
                     try:
                         git = await asyncio.create_subprocess_exec(
@@ -466,6 +472,7 @@ class NativeRuntime:
                     model = ModelGateway(
                         config, thinking, token, str(project_id), str(turn_id), self.transport,
                         trace_path=directory / 'agent-runs' / f'{turn_id}.model.jsonl',
+                        attachments=run.image_attachments,
                     )
                 model_server = await asyncio.start_server(model.connect, '127.0.0.1', 0) if model else None
                 model_url = f'http://127.0.0.1:{model_server.sockets[0].getsockname()[1]}' if model_server else ''
@@ -477,7 +484,7 @@ class NativeRuntime:
                     args, env = command(run.runtime, work, endpoint, token,
                         config['modelId'] if config else runtime_model, model_url, catalog, bridge_env=bridge_env,
                         **({'native_directory': native_work} if runtime == 'opencode' else {}),
-                        **({'input_modalities': config.get('inputModalities', ['text'])} if run.runtime == 'default' else {}))
+                        **({'input_modalities': declared_model_input_modalities(run.runtime, config)} if run.runtime == 'default' else {}))
                 if os.name == 'nt':
                     permissions.enter_context(windows_media.turn_launchers(work, env))
                 if runtime == 'opencode':
@@ -537,6 +544,8 @@ class NativeRuntime:
                         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE, start_new_session=True, limit=64 * 1024 * 1024)
                 except OSError as error:
+                    if runtime == 'deepseek' and isinstance(error, PermissionError):
+                        raise deepseek.access_failure(work, 'dsh_launch_denied') from error
                     if run.runtime == 'default':
                         raise ProjectError(BUNDLED_INSTALL_ERROR, 503, code='agent_dependency_unavailable') from error
                     raise
@@ -692,6 +701,7 @@ class NativeRuntime:
                 run_dir = directory / 'agent-runs'
                 run_dir.mkdir(exist_ok=True)
                 native_calls = {}
+                workspace_blocked = False
                 pi_state = {}
                 antigravity_state = {'redact': lambda text: redacted(text, config, token)}
                 with (run_dir / f'{turn_id}.{runtime}.jsonl').open('a', encoding='utf-8') as trace:
@@ -705,16 +715,22 @@ class NativeRuntime:
                                     else pi.events(event['native'], pi_state) if runtime == 'pi'
                                     else antigravity.events(event['native'], antigravity_state) if runtime == 'antigravity'
                                     else text_events(runtime, event['native'])):
+                                if runtime == 'deepseek' and item['type'] == 'tool':
+                                    workspace_blocked = deepseek.workspace_denied(event['native'], work)
                                 yield item
                             if runtime == 'antigravity' and (failure := antigravity_state.pop('failure', None)):
                                 raise failure
                         else:
                             if runtime == 'antigravity':
                                 antigravity.note_bridge(event, antigravity_state)
+                            if event.get('type') == 'tool':
+                                workspace_blocked = False
                             yield event
                     completed_session = await pump
                     if runtime == 'pi':
                         pi.finish(pi_state)
+                    if workspace_blocked:
+                        raise deepseek.access_failure(work, 'dsh_sandbox_denied')
                     if completed_session:
                         run.save_native_session(completed_session, selection,
                             engine_directory=native_work,

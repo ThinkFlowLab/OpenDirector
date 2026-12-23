@@ -12,7 +12,6 @@ import { resolveHostEnv } from './environment.mjs';
 import { messages, localeFor } from './locale.mjs';
 import { commandPath } from './command.mjs';
 import { showCommandGuide } from './command-guide.mjs';
-import { startupLocation } from './project-location.mjs';
 import { permissionGranted } from './permissions.mjs';
 
 app.setName('OpenDirector');
@@ -30,6 +29,7 @@ const playback = videoPlayback();
 let window;
 let migration;
 let workspace;
+let migrationAvailable = false;
 let preferredLegacyProject;
 let managingCommand = false;
 let exporting = false;
@@ -42,7 +42,6 @@ const logs = join(userData, 'logs');
 const deferredMigration = join(userData, 'legacy-migration-deferred');
 let migrationDeferred = false;
 mkdirSync(logs, { recursive: true });
-let location;
 const logFile = join(logs, 'desktop.log');
 const log = createWriteStream(logFile, { flags: 'a', mode: 0o600 });
 try { locale = localeFor(readFileSync(join(userData, 'locale'), 'utf8')); }
@@ -59,9 +58,13 @@ const updates = createUpdates({
   },
 });
 
-if (!app.requestSingleInstanceLock()) app.quit();
+const quitRequest = process.argv.find(arg => arg.startsWith('--opendirector-quit='));
+if (!app.requestSingleInstanceLock(quitRequest ? { quitRequest } : {}) || quitRequest) app.quit();
 else {
-  app.on('second-instance', showMainWindow);
+  app.on('second-instance', (_event, _argv, _directory, data) => {
+    if (!data?.quitRequest) return showMainWindow();
+    if (host?.child.pid && data.quitRequest === `--opendirector-quit=${process.pid},${host.child.pid}`) app.quit();
+  });
   app.on('activate', showMainWindow);
   app.whenReady().then(start).catch(fatal);
 }
@@ -85,17 +88,6 @@ function trusted(event) {
   const current = liveWindow();
   return !!current && event.sender === current.webContents && event.senderFrame === current.webContents.mainFrame && ownedURL(event.senderFrame.url);
 }
-ipcMain.handle('desktop:project-location', async (event, action) => {
-  if (!trusted(event)) return;
-  let state = location.snapshot();
-  if (action === 'choose') {
-    const result = await dialog.showOpenDialog(window, { properties: ['openDirectory', 'createDirectory'] });
-    if (!result.canceled && result.filePaths.length && trusted(event)) {
-      state = location.save(result.filePaths[0]);
-    }
-  } else if (action === 'reset') state = location.save(null);
-  return { ...state, path: state.path ?? join(workspace, 'projects'), custom: !!state.path };
-});
 ipcMain.on('desktop:locale', (event, value) => {
   if (!trusted(event) || !['en-US', 'zh-CN'].includes(value)) return;
   locale = value;
@@ -125,7 +117,7 @@ ipcMain.on('desktop:exporting', (event, value) => {
 
 function migrationAction() {
   return { label: migrationMessages[locale].title, click: () => migration?.open(),
-    enabled: !!migration && !location.active && !isolated && !process.env.OPENDIRECTOR_ROOT };
+    enabled: !!migration && migrationAvailable };
 }
 
 ipcMain.handle('updates:snapshot', event => trusted(event) && updates.snapshot());
@@ -164,7 +156,7 @@ function desktopActions() {
     checkUpdatesItem(),
     migrationAction(),
     commandAction(),
-    { label: text().data, click: () => shell.openPath(workspace) },
+    { label: text().data, enabled: !!workspace, click: () => shell.openPath(workspace) },
     { label: text().logs, click: () => shell.openPath(logs) },
   ];
 }
@@ -217,8 +209,6 @@ async function manageCommand() {
 }
 
 async function start() {
-  location = await startupLocation(userData, dialog, text());
-  if (!location || quitting) return app.quit();
   void updates.start();
   powerMonitor.on('resume', updates.resume);
   app.once('will-quit', updates.stop);
@@ -227,15 +217,12 @@ async function start() {
   if (typeof manifest.python !== 'string' || manifest.python.startsWith('/') || manifest.python.split(/[\\/]/).includes('..')) throw new Error('Invalid runtime Python path');
   if (manifest.version !== 1 || manifest.platform !== process.platform || manifest.arch !== process.arch) throw new Error('Runtime platform does not match this application');
   const hostEnv = await resolveHostEnv({ runtimeBin: join(runtime, 'bin'), log });
-  if (location.active) hostEnv.OPENDIRECTOR_PROJECT_HOME = location.active;
-  else delete hostEnv.OPENDIRECTOR_PROJECT_HOME;
-  hostEnv.OPENDIRECTOR_LOCAL_MODELS_ROOT ||= join(userData, 'local-inference');
+  hostEnv.OPENDIRECTOR_DESKTOP_USER_DATA = userData;
   host = new Host({ python: join(runtime, manifest.python), log,
     env: { ...hostEnv, OPENDIRECTOR_DESKTOP_EXECUTABLE: process.execPath }, updates,
     onExit: () => { if (!quitting) void fatal(new Error(text().interrupted)); },
   });
-  ({ workspace } = await host.ready);
-  location.opened();
+  ({ workspace, migrationAvailable } = await host.ready);
   const ownedSession = session.fromPartition('persist:opendirector');
   ownedSession.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
     permissionGranted(permission, requestingOrigin));
@@ -333,7 +320,7 @@ async function start() {
   await window.loadURL('opendirector://app/');
   if (quitting || !liveWindow()) return;
   showMainWindow();
-  if (!location.active && !isolated && !process.env.OPENDIRECTOR_ROOT && !process.argv.includes('--smoke')) {
+  if (migrationAvailable && !process.argv.includes('--smoke')) {
     void migration.open({ automatic: true });
   }
   if (process.argv.includes('--smoke')) {

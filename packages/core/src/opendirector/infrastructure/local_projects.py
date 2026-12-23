@@ -17,7 +17,7 @@ from uuid import uuid4
 from filelock import FileLock
 from opendirector.domain.projects import ProjectError, identifier
 from opendirector.infrastructure.process import pid_alive
-from opendirector.installation import data_root
+from opendirector.installation import folders
 
 class _DatabaseCoordinator:
     def __init__(self):
@@ -213,10 +213,8 @@ class LocalProjects:
 
     def __init__(self, repository: Path):
         self.repository = repository.resolve()
-        home = self.repository
-        location = os.environ.get('OPENDIRECTOR_PROJECT_HOME')
-        if location and home == data_root():
-            home = Path(location).resolve(strict=True)
+        startup = folders()
+        home = startup.active.workspace.path if self.repository == startup.repository else self.repository
         self.root = home / "projects"
         self.state_dir = home / ".opendirector"
         self.state_dir.mkdir(parents=True, exist_ok=True)
@@ -278,7 +276,7 @@ class LocalProjects:
         self.reap_streams()
 
     def _connect_db(self, *, readonly: bool = False, timeout: float = SQLITE_WAIT_TIMEOUT_SECONDS) -> sqlite3.Connection:
-        step_timeout = max(0.01, min(timeout, 0.25))
+        step_timeout = max(0.01, timeout if readonly else min(timeout, 0.25))
         step_ms = max(1, int(step_timeout * 1000))
 
         def open_connection():
