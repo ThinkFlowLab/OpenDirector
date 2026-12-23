@@ -1094,14 +1094,44 @@ def test_h3_checks_oserror_fallback_keeps_plan_shape_and_ready_long_term(tmp_pat
     assert fallback['totals']['installPeakBytes'] == weights
     assert fallback['totals']['longTermBytes'] == weights + 256
     assert fallback['volumes'][0]['longTermBytes'] == weights + 256
+    assert fallback['totals']['cachedBytes'] == 256
     assert fallback['ok'] is False
 
+    runtime_download = sum(item.size for item in catalog.RUNTIME_ARTIFACTS)
     missing = checks(['t2v'], root, models, runtime_ready=False)['space']
     assert missing['verifiedArtifacts'] == []
     assert missing['runtime']['state'] == 'missing'
-    assert missing['totals']['newDownloadBytes'] == weights + catalog.EXTRA_BYTES
+    assert missing['totals']['newDownloadBytes'] == weights + runtime_download
+    assert missing['volumes'][0]['newDownloadBytes'] == weights + runtime_download
     assert missing['totals']['installPeakBytes'] == weights + catalog.EXTRA_BYTES
+    assert missing['volumes'][0]['installPeakBytes'] == weights + catalog.EXTRA_BYTES
     assert missing['totals']['longTermBytes'] == weights + catalog.EXTRA_BYTES
+    assert missing['volumes'][0]['longTermBytes'] == weights + catalog.EXTRA_BYTES
+
+    retained = catalog.artifact_bytes(catalog.artifacts_for(['t2v', 'r2v']))
+    retained_ready = checks(['t2v'], root, models, runtime_ready=True, installed=['r2v'])['space']
+    assert retained_ready['capabilities'] == ['t2v']
+    assert retained_ready['installedCapabilities'] == ['r2v']
+    assert retained_ready['totals']['newDownloadBytes'] == weights
+    assert retained_ready['totals']['installPeakBytes'] == weights
+    assert retained_ready['totals']['longTermBytes'] == retained + 256
+    assert retained_ready['volumes'][0]['longTermBytes'] == retained + 256
+
+    all_weights = catalog.artifact_bytes(catalog.artifacts_for(catalog.CAPABILITY_IDS))
+    empty = checks([], root, models, runtime_ready=False, installed=catalog.CAPABILITY_IDS)['space']
+    assert empty['capabilities'] == []
+    assert empty['installedCapabilities'] == list(catalog.CAPABILITY_IDS)
+    assert empty['totals']['newDownloadBytes'] == 0
+    assert empty['totals']['installPeakBytes'] == 0
+    assert empty['totals']['longTermBytes'] == all_weights + catalog.EXTRA_BYTES
+    assert empty['volumes'][0]['longTermBytes'] == all_weights + catalog.EXTRA_BYTES
+    assert empty['totals']['deficitBytes'] == 0
+
+    empty_ready = checks([], root, models, runtime_ready=True,
+                         installed=catalog.CAPABILITY_IDS)['space']
+    assert empty_ready['totals']['longTermBytes'] == all_weights + 256
+    assert empty_ready['volumes'][0]['longTermBytes'] == all_weights + 256
+    assert empty_ready['totals']['cachedBytes'] == 256
 
 
 def test_h3_probe_with_cached_weight_keeps_missing_root_untouched(tmp_path, monkeypatch):

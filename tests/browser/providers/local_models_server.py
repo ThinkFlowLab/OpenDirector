@@ -76,7 +76,6 @@ sparse_runtime_files: set[str] = set()
 
 
 def fixture_verify(path: Path, size: int, sha256: str) -> bool:
-    """Treat fixture sparse runtime placeholders as matching pinned archives."""
     try:
         resolved = str(Path(path).resolve())
         if (resolved in sparse_runtime_files and Path(path).is_file()
@@ -199,7 +198,6 @@ async def moss_runtime(state: str = 'missing') -> dict[str, object]:
                 'size': portable.size, 'sha256': portable.sha256,
                 'done': done}), encoding='utf-8')
     elif state in ('full', 'partial'):
-        # Older base commits predate runtime archive cache accounting; keep their legacy flat UI unchanged.
         state = 'legacy-missing'
     return {'state': state}
 

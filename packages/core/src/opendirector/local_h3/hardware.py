@@ -262,7 +262,6 @@ def artifact_space_plan(root: Path, models: Path, selected: Iterable[catalog.Art
                         runtime_ready: bool = False, verify: bool = False,
                         capabilities: Iterable[str] = (),
                         installed_capabilities: Iterable[str] = ()) -> dict[str, object]:
-    """Single source for selected artifacts' download, retained and per-volume peak plan."""
     selected_files = _unique_artifacts(selected)
     retained_files = _unique_artifacts(
         (*selected_files, *(selected_files if retained is None else retained)))
@@ -351,22 +350,35 @@ def checks(capabilities: list[str] | tuple[str, ...] | None, root: Path,
         plan = space_plan(root, models_path, capabilities, runtime_ready=runtime_ready,
                           installed=installed, verify=verify)
     except OSError:
-        files = catalog.artifacts_for(capabilities)
-        weights = sum(item.size for item in files)
+        selected_ids = catalog.selected_capabilities(capabilities)
+        installed_ids = catalog.selected_capabilities(tuple(installed))
+        retained_ids = tuple(dict.fromkeys((*selected_ids, *installed_ids)))
+        selected_files = catalog.artifacts_for(selected_ids)
+        retained_files = catalog.artifacts_for(retained_ids)
+        selected_weights = sum(item.size for item in selected_files)
+        retained_weights = sum(item.size for item in retained_files)
         runtime = runtime_space(root, runtime_ready)
-        needed = weights + (0 if runtime_ready or not files else catalog.EXTRA_BYTES)
-        long_term = weights + (int(runtime['longTermBytes']) if files else 0)
+        has_selection = bool(selected_files)
+        new_download = selected_weights + (
+            int(runtime['remainingDownloadBytes']) if has_selection else 0)
+        runtime_reserve = (0 if runtime_ready or not has_selection
+                           else max(0, catalog.EXTRA_BYTES - int(runtime['cachedBytes'])))
+        install_peak = selected_weights + runtime_reserve
+        long_term = retained_weights + (int(runtime['longTermBytes']) if retained_files else 0)
+        cached = int(runtime['cachedBytes']) if retained_files else 0
         free = 0
         plan = {
-            'capabilities': list(catalog.selected_capabilities(capabilities)),
-            'installedCapabilities': list(catalog.selected_capabilities(tuple(installed))),
+            'capabilities': list(selected_ids),
+            'installedCapabilities': list(installed_ids),
             'verifiedArtifacts': [],
             'runtime': runtime,
-            'volumes': [{'volume': volume_label(root), 'freeBytes': 0, 'newDownloadBytes': needed,
-                         'longTermBytes': long_term, 'installPeakBytes': needed,
-                         'cachedBytes': 0, 'deficitBytes': needed}],
-            'totals': {'newDownloadBytes': needed, 'longTermBytes': long_term,
-                       'installPeakBytes': needed, 'cachedBytes': 0, 'deficitBytes': needed},
+            'volumes': [{'volume': volume_label(root), 'freeBytes': 0,
+                         'newDownloadBytes': new_download, 'longTermBytes': long_term,
+                         'installPeakBytes': install_peak, 'cachedBytes': cached,
+                         'deficitBytes': install_peak}],
+            'totals': {'newDownloadBytes': new_download, 'longTermBytes': long_term,
+                       'installPeakBytes': install_peak, 'cachedBytes': cached,
+                       'deficitBytes': install_peak},
             'ok': False,
         }
     volumes = plan['volumes']
