@@ -674,6 +674,8 @@ def localized_error_for_language(
             return f'The generation job for assembly segment “{segment[1]}” is missing its source canvas node (originItemId).'
     if code == 'command_conflict' and chinese == '该工程标识已经使用。':
         return 'This project ID is already in use.'
+    if code == 'pipeline_invalid_state' and chinese == '提交结果尚未确认，请先核对原任务。':
+        return ENGLISH_BY_CODE['pipeline_submission_unknown']
     if code == 'invalid_input' and chinese == _UNAVAILABLE_MODEL:
         return 'The selected model is unavailable or does not match this task. Choose an available model and try again.'
     if code == 'invalid_input' and chinese == '对象标识已存在。':

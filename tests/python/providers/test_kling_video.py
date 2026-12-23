@@ -6,7 +6,7 @@ import json
 import socket
 import subprocess
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from PIL import Image
@@ -25,7 +25,7 @@ from opendirector.integrations.kling_video import KlingVideoGeneration
 from opendirector.integrations.model_capabilities import read_service_models
 from opendirector.integrations.providers import GenerationProviders
 from generation_helpers import command as generation_command, new_project, prepared as prepare_command, settled
-from test_creation_canvas_service import send, ver
+from test_creation_canvas_service import media, send, ver
 
 
 pytestmark = pytest.mark.cpu
@@ -258,7 +258,8 @@ def test_invalid_input_roles_never_reach_submission(tmp_path_factory):
     (1000, 401, 'authentication'), (1004, 200, 'authentication'), (1101, 429, 'quota'),
     (1102, 429, 'quota'), (1103, 403, 'permission'), (1300, 400, 'input'), (1301, 200, 'input'),
     (1302, 429, 'rate_limit'), (1303, 429, 'rate_limit'), (1304, 429, 'permission'),
-    (5000, 500, 'temporary'), (5001, 503, 'temporary'), (5002, 504, 'temporary'),
+    (5000, 500, 'submission_unknown'), (5001, 503, 'submission_unknown'), (5002, 504, 'submission_unknown'),
+    (5000, 200, 'submission_unknown'), (5000, 400, 'submission_unknown'),
 ])
 async def test_business_errors_are_scoped_and_safe_even_with_http_200(code, status, category, caplog):
     caplog.set_level('DEBUG', logger='opendirector.integrations.http_settings')
@@ -682,4 +683,114 @@ async def check_official_preview_finalize_from_persisted_output(tmp_path, video_
         duplicate = submit.model_copy(update={'commandId': uuid4()})
         assert runner.prepare(duplicate, session=session).issues[0].code == 'draft_final_exists'
     finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_server_error_on_finalization_allows_a_confirmed_retry(tmp_path_factory, video_bytes):
+    for rejected in [httpx.Response(502, text='<html>Bad Gateway</html>'), httpx.Response(504, json={'code': 5002}),
+                     httpx.Response(200, json={'code': 5000})]:
+        tmp_path = tmp_path_factory.mktemp('case')
+        await check_server_error_on_finalization_allows_a_confirmed_retry(tmp_path, video_bytes, rejected)
+
+
+async def check_server_error_on_finalization_allows_a_confirmed_retry(tmp_path, video_bytes, rejected):
+    project = new_project(tmp_path)
+    projects, pid, session = project
+    configs = ModelConfigs(tmp_path)
+    selected = config('kling-4.5-preview')
+    model = configs.save('video', selected['url'], selected['modelId'], selected['apiKey'], protocol='kling_video')
+    finals = []
+
+    def handle(request):
+        if request.method == 'POST' and request.url.path.startswith('/draft-to-video/'):
+            finals.append(json.loads(request.content))
+            if len(finals) == 1:
+                return rejected
+            return httpx.Response(200, json=dict(code=0, data=dict(id='final', status='submitted')))
+        if request.method == 'POST':
+            return httpx.Response(200, json=dict(code=0, data=dict(id='draft', status='submitted')))
+        if request.headers['host'] == 'cdn.example.test':
+            return httpx.Response(200, content=video_bytes)
+        output = dict(type='video', id='output-123', expires_at=1999900000000, url='https://cdn.example.test/video.mp4')
+        return httpx.Response(200, json=dict(code=0, data=[dict(id=request.url.params['task_ids'], status='succeeded',
+                                                                outputs=[output])]))
+
+    def finalize(snapshot, confirmed=None):
+        spec, item = snapshot.generationSpecs[-1], snapshot.canvasItems[-1]
+        return parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
+            expectedVersions=[ver('generation_spec', spec), ver('canvas_item', item)],
+            payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=item.id,
+                         sourceDraftJobId=snapshot.jobs[0].id, confirmedUnknownJobId=confirmed,
+                         adoptionPolicy='candidate_only')))
+
+    runner = CreationGeneration(projects, configs)
+    runner.provider = GenerationProviders(runner.store, httpx.MockTransport(handle), poll_interval=0)
+    try:
+        draft = generation_command(project, model, parameters=dict(resolution='480P', durationSeconds=3, aspectRatio='4:3'))
+        assert (await runner.execute(draft, session=session)).status == 'accepted'
+        await settled(runner)
+        assert (await runner.execute(finalize(projects.snapshot(pid)), session=session)).status == 'accepted'
+        await settled(runner)
+        saved = projects.snapshot(pid)
+        unknown = saved.jobs[-1]
+        assert unknown.recovery == 'review' and not unknown.resumeAllowed and not unknown.externalTaskId
+        assert runner.prepare(finalize(saved), session=session).issues[0].code == 'submission_unknown'
+        assert unknown.errorDetails.category == 'submission_unknown'
+        assert unknown.errorDetails.httpStatus == rejected.status_code
+        assert len(finals) == 1
+        confirmed = finalize(saved, unknown.id)
+        assert (await runner.execute(confirmed, session=session, consent_job_id=unknown.id)).status == 'accepted'
+        await settled(runner)
+        final = projects.snapshot(pid).jobs[-1]
+        assert final.status == 'succeeded' and final.previousJobId == unknown.id
+        assert [body['draft_id'] for body in finals] == ['output-123', 'output-123']
+    finally:
+        await runner.close()
+
+
+@pytest.mark.anyio
+async def test_pipeline_retry_after_a_server_error_does_not_submit_again(tmp_path):
+    from opendirector.agent.decisions import receipt_outcome
+    from opendirector.application.creation.creation_node_versions import blocking_version_jobs
+    from opendirector.application.creation.creation_pipeline import PipelineExecutor
+    from opendirector_api.localization import localized_error_for_language
+    from test_pipeline import _wait_pipeline
+
+    project = new_project(tmp_path)
+    projects, pid, session = project
+    configs = ModelConfigs(tmp_path)
+    selected = config('kling-4.5-preview')
+    model = configs.save('video', selected['url'], selected['modelId'], selected['apiKey'], protocol='kling_video')
+    submitted = []
+
+    def handle(request):
+        submitted.append(request.url.path)
+        return httpx.Response(502, text='<html>Bad Gateway</html>')
+
+    runner = CreationGeneration(projects, configs)
+    runner.provider = GenerationProviders(runner.store, httpx.MockTransport(handle), poll_interval=0)
+    pipelines = runner.pipelines = PipelineExecutor(projects, runner, configs)
+    node, spec = media(project, 'video', purpose='generation')
+    filled = spec.model_copy(update=dict(prompt='Animate the scene', modelConfigId=UUID(model['id'])))
+    assert send(projects, pid, 'generationSpec.update', session=session, versions=[ver('generation_spec', spec)],
+                spec=filled).status == 'applied'
+    start = parse_command(dict(type='pipeline.start', projectId=pid, commandId=uuid4(),
+                               payload=dict(scope=dict(kind='selection', itemIds=[node.id]))))
+    retry = parse_command(dict(type='pipeline.retry', projectId=pid, commandId=uuid4(),
+                               payload=dict(executionId=start.commandId)))
+    try:
+        await runner.execute(start, session=session)
+        assert (await _wait_pipeline(pipelines, pid, start.commandId))['status'] == 'failed'
+        with pytest.raises(ProjectError) as refused:
+            await runner.execute(retry, session=session)
+        assert localized_error_for_language('en-US', chinese=str(refused.value), status=refused.value.status,
+            code=refused.value.code) == 'The previous submission may still have completed. Check the original job before generating again.'
+        snapshot = projects.snapshot(pid)
+        (job,), (item,) = snapshot.jobs, snapshot.canvasItems
+        assert submitted == ['/text-to-video/kling-4.5-preview']
+        assert blocking_version_jobs(snapshot, item) == [job.id]
+        assert receipt_outcome(dict(status='accepted', jobIds=[job.id]), {str(job.id): job}, tmp_path) == 'pending'
+    finally:
+        await pipelines.close()
         await runner.close()
