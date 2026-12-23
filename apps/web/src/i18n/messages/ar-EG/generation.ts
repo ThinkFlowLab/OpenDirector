@@ -1,4 +1,6 @@
 export const generation = {
+  "generation.magiLinks.frames": "اختر إطارًا أول قبل إضافة إطار أخير. وأزل روابط المراجع في وضع الإطارات.",
+  "generation.magiLinks.combinedLimit": "استخدم حتى 10 صور و5 مقاطع فيديو و5 مقاطع صوتية من الملفات المحلية والروابط معًا.",
   "generation.seedance.videoRequired": "التحرير يحتاج إلى فيديو من 4 إلى 30 ثانية. التمديد يحتاج إلى فيديو من 2 إلى 30 ثانية.",
   "generation.seedance.referenceRequired": "أضف وسائط مرجعية أو اختر «تلقائي».",
   "generation.seedance.priority": "أولوية قائمة الانتظار",

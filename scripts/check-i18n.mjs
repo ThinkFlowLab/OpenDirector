@@ -147,6 +147,8 @@ const localeInvariantKeys = new Set([
   "models.protocolOption.volcengine",
   "models.protocolOption.higgsfieldOpen",
   "models.protocolOption.opendevMagi",
+  "models.protocolOption.sandMagi",
+  "firstRun.dshName",
   "models.protocolOption.volcengineAudio",
   "timeline.text.defaultFont",
   "tools.localMedia.crop.edge.x",
