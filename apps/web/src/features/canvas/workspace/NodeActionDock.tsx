@@ -3,7 +3,7 @@ import { lazy, Suspense } from "react";
 import { previewImageSelection } from "../../../backend/imageSelections";
 import type { SettingsModelKind } from "../../providers/ModelServiceForm";
 import type { ToolSetup } from "../../providers/ToolModelSetup";
-import { isImageActionTool, type CanvasToolId, type CanvasToolTask } from "../../media-tools/toolCatalog";
+import { isImageActionTool, type CanvasToolTask } from "../../media-tools/toolCatalog";
 import { VideoActionEditor } from "../../media-tools/VideoActionEditor";
 import { resolveComposite } from "../../media-tools/videoSelection";
 import type { ModelConfig } from "../../../backend/rules.ts";
@@ -63,7 +63,7 @@ export function NodeActionDock({
 
   const imageEditor = isImageActionTool(activeAction.tool);
   const videoEditor = actionNode.type === "video" && activeAction.tool !== "audio-transcribe";
-  const renderEstimate = (input: CanvasToolId | CanvasToolTask) => (
+  const renderEstimate = (input: CanvasToolTask) => (
     <ToolEstimate
       projectId={doc.id}
       itemId={actionNode.id}
@@ -115,6 +115,7 @@ export function NodeActionDock({
         {imageEditor ? (
           <Suspense fallback={null}>
             <ImageActionEditor
+              renderEstimate={renderEstimate}
               modelSetup={actionSetup}
               modelSetupFor={modelSetupFor}
               key={activeAction.token}
@@ -180,6 +181,7 @@ export function NodeActionDock({
           </Suspense>
         ) : videoEditor ? (
           <VideoActionEditor
+            renderEstimate={renderEstimate}
             key={activeAction.token}
             node={actionNode}
             tool={activeAction.tool}
@@ -228,7 +230,6 @@ export function NodeActionDock({
             onGenerate={(task) => void runToolTask(activeAction, task)}
           />
         )}
-        {(imageEditor || videoEditor) && renderEstimate(activeAction.tool)}
       </div>
     </>
   );

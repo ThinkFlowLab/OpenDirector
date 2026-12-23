@@ -566,11 +566,13 @@ export class CreationProjection {
         const maskDataUrl = selection?.mask
           ? await this.maskSource(selection.mask)
           : undefined;
-        if (selection?.mask && maskDataUrl)
+        if (selection?.mask && maskDataUrl) {
+          this.client.rememberSource(maskDataUrl, selection.mask.assetId);
           this.imported.set(
             `::image:${maskDataUrl}`,
             Promise.resolve(selection.mask),
           );
+        }
         return {
           taskDraft: {
             version: 1,

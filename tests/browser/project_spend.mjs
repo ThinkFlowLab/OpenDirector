@@ -105,6 +105,71 @@ async function checkTranscription(page, locale, evidence) {
   }
 }
 
+async function checkEditorEstimates(page, locale) {
+  const en = locale === "en-US";
+  const movie = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=384x224:r=24:d=4",
+    "-c:v", "libx264", "-threads", "1", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"]);
+  assert.equal(movie.status, 0);
+  const files = [
+    {name: "photo.png", mimeType: "image/png", buffer: picture.stdout},
+    {name: "movie.mp4", mimeType: "video/mp4", buffer: movie.stdout},
+  ];
+  for (const file of files) {
+    const pid = crypto.randomUUID(), path = `/api/creation/projects/${pid}`;
+    await call(path + "/commands", {type: "project.create", commandId: crypto.randomUUID(), projectId: pid,
+      payload: {name: "Editor " + pid.slice(0, 8)}});
+    await page.goto(`${web}/ai-tool/ai-canvas/${pid}`);
+    await page.getByLabel(en ? "Choose local asset files" : "选择本地素材文件", {exact: true}).setInputFiles(file);
+    const uploaded = await until(() => call(path), s => s.canvasItems.length === 1 && s.assets.length > 0);
+    await page.locator(`.react-flow__node[data-id="${uploaded.canvasItems[0].id}"]`).click({position: {x: 40, y: 60}});
+    const image = file.mimeType === "image/png";
+    if (image) {
+      await page.getByRole("button", {name: en ? "Smart edit" : "智能改图", exact: true}).click();
+    } else {
+      await page.getByRole("button", {name: en ? "Enhance & audio" : "增强与音频", exact: true}).click();
+      await page.getByRole("menuitem", {name: en ? "Video edit" : "视频编辑", exact: true}).click();
+    }
+    const dock = page.locator(".cw-node-action-dock"), prompt = dock.locator("textarea").first();
+    const estimate = dock.locator(".cw-spend-estimate");
+    await prompt.fill("person");
+    await estimate.waitFor();
+    const before = await until(() => call(path), s => s.editorDocuments.some(e => e.data.parameters?.prompt === "person"));
+    const gate = Promise.withResolvers();
+    await page.route("**" + path + "/commands", async route => {
+      await gate.promise;
+      await route.continue();
+    });
+    try {
+      const refreshed = page.waitForResponse(response => {
+        if (!response.url().endsWith(path + "/tool-tasks/quote") || !response.ok()) return false;
+        const input = response.request().postDataJSON();
+        return image ? input.modelConfigIds?.["image.edit"] === model.id : input.parameters.prompt === "白色帆船";
+      });
+      if (image) {
+        const models = dock.locator("select").filter({has: page.locator(`option[value="${model.id}"]`)});
+        await models.selectOption(model.id);
+        await refreshed;
+        await estimate.locator("summary").filter({hasText: "0.40"}).click();
+        await estimate.getByText(model.modelId, {exact: false}).waitFor();
+        assert.equal(await models.inputValue(), model.id);
+      } else {
+        await prompt.fill("白色帆船");
+        await refreshed;
+        await estimate.locator("summary").click();
+        await estimate.getByText(en ? "Prompt translation" : "提示词翻译", {exact: false}).waitFor();
+        assert.equal(await prompt.inputValue(), "白色帆船");
+      }
+      assert.deepEqual((await call(path)).editorDocuments, before.editorDocuments);
+    } finally {
+      gate.resolve();
+      await page.unrouteAll({behavior: "wait"});
+    }
+    await until(() => call(path), s => s.editorDocuments.some(e => image
+      ? e.data.parameters?.imageModelConfigId === model.id
+      : e.data.parameters?.prompt === "白色帆船"));
+  }
+}
+
 async function checkToolEstimate(page, locale, evidence) {
   const en = locale === "en-US", pid = crypto.randomUUID(), path = `/api/creation/projects/${pid}`;
   page.setDefaultTimeout(20000);
@@ -571,6 +636,7 @@ try {
     try {
       await checkTranscription(toolPage, locale, evidence);
       await checkToolEstimate(toolPage, locale, evidence);
+      await checkEditorEstimates(toolPage, locale);
     } finally {
       const toolRecording = toolPage.video();
       await toolPage.close();

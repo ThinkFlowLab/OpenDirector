@@ -1,6 +1,6 @@
 import { generationOutput, money, uniformOutputPrice, usageDetails } from "./spendPresentation.ts";
 import { TooltipButton } from "./TooltipButton.tsx";
-import { CANVAS_TOOLS, toolModelConfigIds, type CanvasToolId, type CanvasToolTask } from "../media-tools/toolCatalog.ts";
+import { CANVAS_TOOLS, toolModelConfigIds, type CanvasToolTask } from "../media-tools/toolCatalog.ts";
 import { translateToolText } from "../media-tools/toolText.ts";
 import type { CanvasDocument, GenerationSettings } from "../providers/model.ts";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -135,22 +135,8 @@ export function GroupEstimate({ document, groupId, models }: {
   </details>;
 }
 
-function toolQuoteInput(snapshot: ProjectSnapshot, itemId: string, input: CanvasToolId | CanvasToolTask) {
-  const item = snapshot.canvasItems.find(i => i.id === itemId);
-  if (!item) return;
-  const ref = "editors" in item ? item.editors.find(e => e.kind === "media_edit") : undefined;
-  const editor = snapshot.editorDocuments.find(e => e.id === ref?.id);
-  const saved = editor?.kind === "media_edit" ? editor.data : undefined;
-  if (typeof input === "string") {
-    if (!editor || !saved || saved.tool !== input || !saved.sources.length) return;
-    return {
-      tool: saved.tool, parameters: saved.parameters, modelConfigIds: toolModelConfigIds(saved),
-      canvas: { nodeId: itemId, sourceNodeIds: saved.sourceItems },
-      sourceAssetIds: saved.sources.map(s => s.assetId), boxes: saved.selection?.boxes ?? [],
-      maskAssetId: saved.selection?.mask?.assetId,
-      draft: { itemId, itemRevision: item.revision, editorId: editor.id, editorRevision: editor.revision },
-    };
-  }
+function toolQuoteInput(snapshot: ProjectSnapshot, itemId: string, input: CanvasToolTask) {
+  if (!snapshot.canvasItems.some(i => i.id === itemId)) return;
   const sourceAssetIds: string[] = [];
   for (const id of input.sourceNodeIds) {
     const source = snapshot.canvasItems.find(i => i.id === id);
@@ -158,9 +144,9 @@ function toolQuoteInput(snapshot: ProjectSnapshot, itemId: string, input: Canvas
     if (!asset) return;
     sourceAssetIds.push(asset.id);
   }
-  const maskAssetId = input.selection?.maskDataUrl && saved?.tool === input.tool &&
-    saved.sources[0]?.assetId === sourceAssetIds[0] ? saved.selection?.mask?.assetId : undefined;
-  if (input.selection?.maskDataUrl && !maskAssetId) return;
+  const mask = input.selection?.maskDataUrl;
+  const maskAssetId = mask ? creationClient(snapshot.project.id).assetForSource(mask)?.id : undefined;
+  if (mask && !maskAssetId) return;
   return {
     tool: input.tool, parameters: input.parameters, modelConfigIds: toolModelConfigIds(input),
     canvas: { nodeId: itemId, sourceNodeIds: input.sourceNodeIds },
@@ -169,7 +155,7 @@ function toolQuoteInput(snapshot: ProjectSnapshot, itemId: string, input: Canvas
 }
 
 export function ToolEstimate({ projectId, itemId, input, priceRevision }: {
-  projectId: string; itemId: string; input: CanvasToolId | CanvasToolTask; priceRevision: string;
+  projectId: string; itemId: string; input: CanvasToolTask; priceRevision: string;
 }) {
   const snapshot = useSnapshot(projectId);
   const { t, locale } = useI18n();
