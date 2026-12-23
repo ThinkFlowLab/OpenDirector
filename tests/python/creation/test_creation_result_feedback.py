@@ -68,6 +68,18 @@ async def generate_candidates(project, count):
     return spec.id, snapshot.results
 
 
+def materialize_override(store, pid, session, spec_id):
+    assert send(store, pid, 'asset.writeText', session=session, name='override.md', text='override').status == 'applied'
+    asset = store.snapshot(pid).assets[-1]
+    snapshot = store.snapshot(pid)
+    item = next(entry for entry in snapshot.canvasItems if entry.binding.role == 'generation'
+                and entry.binding.objectRef.id == spec_id)
+    assert send(store, pid, 'canvas.materialize', session=session, versions=[ver('canvas_item', item)],
+        itemId=item.id, asset=asset_ref(asset), discardGenerationDraft=True).status == 'applied'
+    current = store.snapshot(pid)
+    return asset, next(entry for entry in current.canvasItems if entry.id == item.id)
+
+
 @pytest.mark.anyio
 async def test_result_feedback_records_rejections_then_adoption_and_undoes(project):
     store, pid, session = project
@@ -342,23 +354,17 @@ async def test_result_reject_unbinding_requires_bound_item_version_and_undoes(pr
     _, receipt = execute(store, pid, 'result.select', session,
         [ver('generation_spec', spec)], specId=spec_id, resultId=result.id)
     assert receipt.status == 'applied', receipt
-    assert send(store, pid, 'asset.writeText', session=session, name='override.md', text='override').status == 'applied'
-    asset = store.snapshot(pid).assets[-1]
+    asset, item = materialize_override(store, pid, session, spec_id)
     snapshot = store.snapshot(pid)
-    item = next(item for item in snapshot.canvasItems if item.binding.role == 'generation'
-                and item.binding.objectRef.id == spec_id)
-    assert send(store, pid, 'canvas.materialize', session=session, versions=[ver('canvas_item', item)],
-        itemId=item.id, asset=asset_ref(asset), discardGenerationDraft=True).status == 'applied'
-    snapshot = store.snapshot(pid)
-    spec = next(s for s in snapshot.generationSpecs if s.id == spec_id)
+    spec = spec_of(snapshot, spec_id)
     result = next(entry for entry in snapshot.results if entry.id == result.id)
-    item = next(entry for entry in snapshot.canvasItems if entry.id == item.id)
     assert item.binding.materialOverride == asset_ref(asset)
 
     receipt = execute(store, pid, 'result.reject', session,
         [ver('generation_spec', spec), ver('result', result)],
         specId=spec_id, resultId=result.id, reason={'code': 'poor_quality'})[1]
-    assert receipt.status == 'rejected' and receipt.issues[0].code == 'version_required'
+    assert receipt.status == 'rejected' and receipt.issues[0].code == 'revision_conflict'
+    assert receipt.issues[0].message == 'Every changed object requires its current version'
     unchanged = store.snapshot(pid)
     assert unchanged.generationSpecs[-1].currentResultId == result.id
     assert next(entry for entry in unchanged.results if entry.id == result.id).feedback is None
@@ -394,6 +400,74 @@ async def test_result_reject_unbinding_requires_bound_item_version_and_undoes(pr
     assert redone.generationSpecs[-1].currentResultId is None
     assert next(entry for entry in redone.results if entry.id == result.id).feedback.decision == 'rejected'
     assert next(entry for entry in redone.canvasItems if entry.id == item.id).binding.materialOverride is None
+
+
+@pytest.mark.anyio
+async def test_legacy_result_select_with_bound_override_keeps_immutable_commit_versions(project):
+    store, pid, session = project
+    spec_id, results = await generate_candidates(project, 2)
+    snapshot = store.snapshot(pid)
+    spec = spec_of(snapshot, spec_id)
+    _, receipt = execute(store, pid, 'result.select', session,
+        [ver('generation_spec', spec)], specId=spec_id, resultId=results[0].id)
+    assert receipt.status == 'applied', receipt
+    asset, item = materialize_override(store, pid, session, spec_id)
+    assert item.binding.materialOverride == asset_ref(asset)
+    snapshot = store.snapshot(pid)
+    spec = spec_of(snapshot, spec_id)
+    before = store.snapshot(pid)
+
+    receipt = execute(store, pid, 'result.select', session,
+        [ver('generation_spec', spec)], specId=spec_id, resultId=results[1].id)[1]
+    assert receipt.status == 'rejected' and receipt.issues[0].code == 'revision_conflict'
+    assert receipt.issues[0].message == 'Every changed object requires its current version'
+    assert store.snapshot(pid) == before
+
+    _, receipt = execute(store, pid, 'result.select', session,
+        [ver('generation_spec', spec), ver('canvas_item', item)], specId=spec_id, resultId=results[1].id)
+    assert receipt.status == 'applied', receipt
+    selected = store.snapshot(pid)
+    assert spec_of(selected, spec_id).currentResultId == results[1].id
+    selected_item = next(entry for entry in selected.canvasItems if entry.id == item.id)
+    assert selected_item.binding.materialOverride is None
+    assert all(entry.feedback is None for entry in selected.results)
+
+
+@pytest.mark.anyio
+async def test_batch_bound_item_reject_uses_immutable_commit_versions(project):
+    store, pid, session = project
+    spec_id, results = await generate_candidates(project, 1)
+    result = results[0]
+    snapshot = store.snapshot(pid)
+    spec = spec_of(snapshot, spec_id)
+    _, receipt = execute(store, pid, 'result.select', session,
+        [ver('generation_spec', spec)], specId=spec_id, resultId=result.id)
+    assert receipt.status == 'applied', receipt
+    asset, item = materialize_override(store, pid, session, spec_id)
+    snapshot = store.snapshot(pid)
+    spec = spec_of(snapshot, spec_id)
+    stored = next(entry for entry in snapshot.results if entry.id == result.id)
+    before = store.snapshot(pid)
+
+    def reject(versions):
+        return parse_command(dict(commandId=uuid4(), projectId=pid, type='creation.batch',
+            expectedVersions=versions, payload=dict(operations=[dict(type='result.reject',
+                payload=dict(specId=spec_id, resultId=result.id, reason={'code': 'blurry'}))])))
+
+    rejected = store.execute(reject([ver('generation_spec', spec), ver('result', stored)]), session=session)
+    assert rejected.status == 'rejected' and rejected.issues[0].code == 'revision_conflict'
+    assert rejected.issues[0].message == 'Every changed object requires its current version'
+    assert store.snapshot(pid) == before
+
+    receipt = store.execute(reject(
+        [ver('generation_spec', spec), ver('result', stored), ver('canvas_item', item)]), session=session)
+    assert receipt.status == 'applied', receipt
+    final = store.snapshot(pid)
+    assert spec_of(final, spec_id).currentResultId is None
+    final_item = next(entry for entry in final.canvasItems if entry.id == item.id)
+    assert final_item.binding.materialOverride is None
+    final_result = next(entry for entry in final.results if entry.id == result.id)
+    assert final_result.feedback.decision == 'rejected' and final_result.feedback.reason.code == 'blurry'
 
 
 @pytest.mark.anyio
