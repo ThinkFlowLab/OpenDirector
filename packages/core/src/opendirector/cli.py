@@ -41,6 +41,7 @@ from opendirector.domain.creation.assets import (
 )
 from opendirector.domain.creation.commands import COMMAND_MODELS, command_fingerprint, parse_command
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_message, kebab
+from opendirector.domain.memory_errors import observation_error_message
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.timeline_errors import timeline_error, timeline_error_message
 from opendirector.domain.library.url_import import url_import_error, url_import_message
@@ -79,6 +80,7 @@ GROUP_HELP = {
     "history": "Undo or redo reversible project operations.",
     "creation": "Apply multiple project operations atomically.",
     "plan": "Save or update a versioned plan snapshot for the active agent task.",
+    "observation": "Record explicit bounded media observations into project memory.",
 }
 groups: dict[str, typer.Typer] = {}
 
@@ -2482,6 +2484,25 @@ def ask_user_command(
     emit(client.call("ask_user", body, identity=client.operation_id))
 
 
+@group("observation").command(
+    "record",
+    help="Record an explicit bounded media observation for a current project asset into project memory.",
+    epilog='Example JSON for --file: '
+           '{"assetRef":{"assetId":"UUID","revision":1,"fingerprint":"sha256:...","kind":"image"},'
+           '"purpose":"composition","structured":{"summary":"centered portrait"},'
+           '"confidence":0.8,"method":"vision-model"}',
+)
+def observation_record_command(
+    ctx: typer.Context,
+    file: Annotated[Path, typer.Option(help="UTF-8 JSON file with assetRef, purpose, structured, confidence and method; use - for stdin.")],
+):
+    from opendirector.domain.memory import ObservationRecordInput
+    client = ctx.obj
+    client.command = ctx.command_path
+    payload = ObservationRecordInput.model_validate(read_file(file)).model_dump(mode="json")
+    emit(client.call("observation_record", payload, identity=client.operation_id))
+
+
 @group("plan").command(
     "save",
     help=PLAN_SAVE_HELP,
@@ -2704,7 +2725,7 @@ def main():
             guidance = error.guidance if isinstance(error, _CliCallError) else None
             receipt_command = error.receipt_command if isinstance(error, _CliCallError) else None
             language = os.environ.get('OPENDIRECTOR_LANGUAGE', 'en-US')
-            translated = timeline_error_message(error.code, language)
+            translated = timeline_error_message(error.code, language) or observation_error_message(error.code, language)
             if not language.lower().startswith('zh'):
                 translated = translated or ASSET_DOWNLOAD_ENGLISH.get(error.code) or SKILL_ENGLISH.get(error.code)
                 if translated is None and error.code == 'missing_receipt':

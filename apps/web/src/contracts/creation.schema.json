@@ -13726,6 +13726,12 @@
             },
             "title": "Overrides",
             "type": "object"
+          },
+          "transparentBackground": {
+            "default": false,
+            "description": "Whether the stage background renders transparent for overlay compositing.",
+            "title": "Transparentbackground",
+            "type": "boolean"
           }
         },
         "title": "MotionWebDoc",
@@ -37623,6 +37629,12 @@
             },
             "title": "Overrides",
             "type": "object"
+          },
+          "transparentBackground": {
+            "default": false,
+            "description": "Whether the stage background renders transparent for overlay compositing.",
+            "title": "Transparentbackground",
+            "type": "boolean"
           }
         },
         "required": [
