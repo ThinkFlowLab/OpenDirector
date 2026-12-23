@@ -427,6 +427,46 @@ async def test_result_reject_validates_versions_reasons_and_spec_ownership(proje
     assert store.snapshot(pid).results[0].feedback is None
 
 
+@pytest.mark.anyio
+async def test_locked_bound_item_blocks_result_select_and_reject(project):
+    store, pid, session = project
+    spec_id, results = await generate_candidates(project, 2)
+    snapshot = store.snapshot(pid)
+    spec = spec_of(snapshot, spec_id)
+    _, receipt = execute(store, pid, 'result.select', session,
+        [ver('generation_spec', spec)], specId=spec_id, resultId=results[0].id)
+    assert receipt.status == 'applied', receipt
+    snapshot = store.snapshot(pid)
+    item = next(entry for entry in snapshot.canvasItems if entry.binding.role == 'generation'
+                and entry.binding.objectRef.id == spec_id)
+    assert send(store, pid, 'canvas.update', session=session,
+        versions=[ver('canvas_item', item)], itemId=item.id, locked=True).status == 'applied'
+    snapshot = store.snapshot(pid)
+    spec = spec_of(snapshot, spec_id)
+    first = next(entry for entry in snapshot.results if entry.id == results[0].id)
+    second = next(entry for entry in snapshot.results if entry.id == results[1].id)
+
+    selected = execute(store, pid, 'result.select', session,
+        [ver('generation_spec', spec), ver('result', second)],
+        specId=spec_id, resultId=second.id, reason={'code': 'other'})[1]
+    assert selected.status == 'rejected' and selected.issues[0].code == 'role_restricted'
+    rejected = execute(store, pid, 'result.reject', session,
+        [ver('generation_spec', spec), ver('result', first)],
+        specId=spec_id, resultId=first.id, reason={'code': 'poor_quality'})[1]
+    assert rejected.status == 'rejected' and rejected.issues[0].code == 'role_restricted'
+    unchanged = store.snapshot(pid)
+    assert spec_of(unchanged, spec_id).currentResultId == results[0].id
+    assert all(entry.feedback is None for entry in unchanged.results)
+    assert await feedback(store, pid, spec_id) == {
+        'specId': str(spec_id),
+        'counts': [{'decision': 'adopted', 'reasonCode': None, 'count': 1}],
+        'results': [{
+            'specId': str(spec_id), 'jobId': str(first.jobId), 'resultId': str(first.id),
+            'assetId': str(first.asset.assetId), 'role': 'primary', 'decision': 'adopted',
+        }],
+    }
+
+
 def assert_version_required_issue(issue, kind, identity):
     assert issue.code == 'version_required'
     expected = contract_text('version_required',

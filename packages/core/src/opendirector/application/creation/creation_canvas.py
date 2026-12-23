@@ -874,6 +874,9 @@ class CreationCanvas:
                            else '附加产物（音轨、字幕）不能单独否决。')
                 raise ContractError(code, message, payload.resultId)
             if kind == 'result.select':
+                for item in data['canvasItems']:
+                    if item['binding'].get('objectRef', {}).get('id') == spec['id']:
+                        self._editable(data, item['id'])
                 stream, _ = self.assets.open_media(data['project']['id'], result['asset']['assetId'])
                 stream.close()
                 spec['currentResultId'] = result['id']
@@ -882,6 +885,9 @@ class CreationCanvas:
                     result['feedback'] = ResultFeedback(decision='adopted', reason=payload.reason).model_dump(mode='json')
             else:
                 if spec['currentResultId'] == result['id']:
+                    for item in data['canvasItems']:
+                        if item['binding'].get('objectRef', {}).get('id') == spec['id']:
+                            self._editable(data, item['id'])
                     spec['currentResultId'] = None
                     self._unbind_generation_items(data, spec['id'])
                 result['feedback'] = ResultFeedback(decision='rejected', reason=payload.reason).model_dump(mode='json')
