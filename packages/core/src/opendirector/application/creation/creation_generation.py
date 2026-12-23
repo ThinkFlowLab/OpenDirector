@@ -755,7 +755,7 @@ class CreationGeneration(GenerationRuntime):
             if check_availability:
                 self.availability.require(config, generation_request(config, effective_spec, resolved), capability_identity)
         except (ValueError, ProjectError) as error:
-            raise ContractError.from_error(error, effective_spec.id) from error
+            raise ContractError.from_error(error, effective_spec.id, model_protocol=public.protocol) from error
         for reference in resolved:
             if reference.transmission != 'context_only':
                 self.assets.reference_available(snapshot.project.id, reference.asset.assetId)

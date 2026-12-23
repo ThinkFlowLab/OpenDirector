@@ -1895,6 +1895,8 @@ async def test_harness_text_submission_enforces_the_catalog_image_count(project,
         snapshot = store.snapshot(pid)
         spec = next(item for item in snapshot.generationSpecs if item.id == spec.id)
         target = next(item for item in snapshot.canvasItems if item.id == target.id)
+        check = await asyncio.to_thread(runner.precheck, snapshot, (spec.id,))
+        assert not check['allReady']
         submit = parse_command(dict(commandId=uuid4(), projectId=pid, type='generation.submit',
             expectedVersions=[ver('canvas_item', target), ver('generation_spec', spec)],
             payload=dict(specId=spec.id, expectedSpecRevision=spec.revision, originItemId=target.id)))
@@ -1902,7 +1904,7 @@ async def test_harness_text_submission_enforces_the_catalog_image_count(project,
         assert receipt.status == 'rejected' and '最多支持 8 张图片' in receipt.issues[0].message, receipt
         from opendirector_api.localization import localized_pipeline_issue
         issue = receipt.issues[0].model_dump(mode='json')
-        assert issue['code'] == 'image_input_count'
+        assert check['items'][0]['issues'][0]['code'] == issue['code'] == 'image_input_count'
         english = localized_pipeline_issue('en-US', issue)
         chinese = localized_pipeline_issue('zh-CN', issue)
         assert english['message'] == 'Up to 8 images; 9 added.'
