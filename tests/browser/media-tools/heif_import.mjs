@@ -328,7 +328,7 @@ test("heif_upload_recovery", async () => {
     for (const locale of ["en-US", "zh-CN"]) {
       const en = locale === "en-US";
       const saved = en ? "Saved on this device" : "已保存到本机";
-      for (const mode of ["staging-response-loss", "registration-failure", "oversized-jpeg", "oversized-file", "interrupted", "upload", "drop", "node", "reference", "video-reference", "failure"]) {
+      for (const mode of ["staging-response-loss", "staging-incomplete-response", "registration-failure", "oversized-jpeg", "oversized-file", "interrupted", "upload", "drop", "node", "reference", "video-reference", "failure"]) {
         const reference = mode === "reference" || mode === "video-reference";
         const id = crypto.randomUUID(), project = `/api/creation/projects/${id}`;
         await call(project + "/commands", { commandId: crypto.randomUUID(), projectId: id,
@@ -338,7 +338,7 @@ test("heif_upload_recovery", async () => {
         await page.locator(".cw-language-toggle").getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
         await page.getByText(saved, { exact: true }).waitFor();
         const picker = page.getByLabel(en ? "Choose local asset files" : "选择本地素材文件", { exact: true });
-        if (mode === "staging-response-loss") {
+        if (mode === "staging-response-loss" || mode === "staging-incomplete-response") {
           const png = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
           const file = { name: "board.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") };
           const uploads = `**${project}/uploads/*`;
@@ -351,7 +351,9 @@ test("heif_upload_recovery", async () => {
             const staged = await route.fetch();
             assert.equal(staged.status(), 200);
             assert.equal((await staged.json()).status, "ready");
-            await route.abort("failed");
+            if (mode === "staging-incomplete-response")
+              await route.fulfill({ status: staged.status(), contentType: "application/json", body: "{" });
+            else await route.abort("failed");
           });
           try {
             await picker.setInputFiles(file);
@@ -362,7 +364,7 @@ test("heif_upload_recovery", async () => {
             await page.reload();
             await page.getByText(saved, { exact: true }).waitFor();
             await picker.setInputFiles(file);
-            const savedUpload = await until(snapshot, value => value.canvasItems.length === 1, "retry after reload following a lost staging response");
+            const savedUpload = await until(snapshot, value => value.canvasItems.length === 1, `${mode}: retry after reload`);
             assert.equal(savedUpload.assets.length, 1);
             assert.equal(savedUpload.canvasItems[0].binding.objectRef.assetId, savedUpload.assets[0].id);
             assert.deepEqual(attempts, [attempts[0], attempts[0]]);

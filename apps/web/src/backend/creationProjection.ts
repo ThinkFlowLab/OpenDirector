@@ -187,9 +187,9 @@ export class CreationProjection {
     try {
       upload = await this.client.stageBlob(file, file.name, resource.kind, signal, handle);
     } catch (error) {
-      const retryable = error instanceof ApiError && (error.status == null || error.status >= 500 ||
-        error.code === "storage_busy" || error.code === "session_expired");
-      if (signal.aborted || owner !== sessionId || !retryable) retire();
+      const rejected = error instanceof ApiError && error.status != null && error.status < 500 &&
+        error.code !== "storage_busy" && error.code !== "session_expired";
+      if (signal.aborted || owner !== sessionId || rejected) retire();
       throw error;
     } finally {
       signal.removeEventListener("abort", retire);
