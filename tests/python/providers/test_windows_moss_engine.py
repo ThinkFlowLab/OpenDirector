@@ -28,6 +28,7 @@ def gpu(mb, uuid='GPU-A', driver='580.0'):
 @pytest.fixture(autouse=True)
 def mock_gpu(monkeypatch, tmp_path):
     monkeypatch.delenv('HF_ENDPOINT', raising=False)
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'appdata'))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
     (tmp_path / 'download-sources.toml').write_text('[policy]\nmode="official-only"', encoding='utf-8')
     monkeypatch.delenv('CUDA_VISIBLE_DEVICES', raising=False)
@@ -283,6 +284,62 @@ def test_moss_space_error_identifies_weight_volume_and_missing_bytes(tmp_path, m
     assert raised.value.params['volume'] == models.resolve().anchor
     assert raised.value.params['freeBytes'] == 100
     assert raised.value.params['requiredBytes'] == moss.VAE.size
+
+
+def test_moss_space_plan_deducts_partial_runtime_cache(tmp_path, monkeypatch):
+    import json
+
+    from opendirector.local_h3 import modelscope
+
+    monkeypatch.setattr(modelscope, 'CHUNK_BYTES', 1024 * 1024)
+    installer = MossInstaller(tmp_path)
+    item = catalog.Artifact('weight', 4, hashlib.sha256(b'data').hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args: [item])
+    root = installer.layout.root
+    runtime_dir = root / 'runtime'
+    portable = catalog.PORTABLE
+    part = runtime_dir / (portable.filename + '.part')
+    runtime_dir.mkdir(parents=True)
+    with part.open('wb') as handle:
+        handle.truncate(portable.size)
+    part.with_name(part.name + '.json').write_text(json.dumps({
+        'size': portable.size, 'sha256': portable.sha256,
+        'done': [[0, 0, modelscope.CHUNK_BYTES - 1]]}), encoding='utf-8')
+    free = 40 << 30
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: free)
+    expected_required = 4 + catalog.EXTRA_BYTES - modelscope.CHUNK_BYTES
+    row, = installer.space_plan([item])
+    assert row['runtimeBytes'] == catalog.EXTRA_BYTES - modelscope.CHUNK_BYTES
+    assert row['requiredBytes'] == expected_required
+    assert row['deficitBytes'] == 0
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: expected_required - 1)
+    row, = installer.space_plan([item])
+    assert row['deficitBytes'] == 1
+
+
+def test_moss_install_does_not_deduct_stale_runtime_tree(tmp_path, monkeypatch):
+    installer = MossInstaller(tmp_path)
+    old_tree = installer.layout.portable
+    old_tree.mkdir(parents=True)
+    with (old_tree / 'old.bin').open('wb') as handle:
+        handle.truncate(6 << 30)
+    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+    monkeypatch.setattr(local_hardware, 'existing_parent', lambda path: SimpleNamespace(
+        stat=lambda: SimpleNamespace(st_dev=1)))
+    free = 7 << 30
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: free)
+    item = catalog.Artifact('weight', 4, hashlib.sha256(b'data').hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
+    monkeypatch.setattr(installer, 'ensure_source',
+                        lambda: (_ for _ in ()).throw(AssertionError('source should not start')))
+    row, = installer.space_plan([item])
+    assert row['runtimeBytes'] == catalog.EXTRA_BYTES
+    assert row['requiredBytes'] == catalog.EXTRA_BYTES + item.size
+    assert row['deficitBytes'] == catalog.EXTRA_BYTES + item.size - free
+    with pytest.raises(LocalH3Error) as error:
+        installer.install(accept_license=True)
+    assert error.value.code == 'local_h3_space'
+    assert error.value.params['requiredBytes'] == catalog.EXTRA_BYTES + item.size
 
 
 def test_moss_shared_volume_counts_corrupt_cache_before_setup(tmp_path, monkeypatch):

@@ -4,12 +4,15 @@ import os
 from pathlib import Path
 import tempfile
 import sys
+from types import SimpleNamespace
 
 import uvicorn
 from fastapi import File, Form
 from opendirector import local_hardware
 from opendirector.domain.providers.local_models import load_catalog
 from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.local_h3 import catalog as h3_catalog, hardware as h3_hardware
+from opendirector.local_model_paths import huggingface_paths
 from opendirector_api.main import create_app
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'python' / 'providers'))
 from test_local_models import FakeBackend, FixtureEngine
@@ -64,6 +67,8 @@ for model in load_catalog()['models']:
             file.truncate(adapter['bytes'])
 app = create_app(LocalProjects(root), local_inference_backend=backend)
 original_engines = app.state.local_engines.engines
+original_existing_parent = local_hardware.existing_parent
+original_volume_label = h3_hardware.volume_label
 
 
 @app.post('/fixture/{deployment_id}/v1/audio/transcriptions')
@@ -94,12 +99,23 @@ async def extra() -> dict[str, bool]:
 
 
 @app.post('/api/local-model-test/windows')
-async def windows(low: bool = False) -> dict[str, str]:
+async def windows(low: bool = False, distinct: bool = False) -> dict[str, str]:
     app.state.local_engines.engines = original_engines
     app.state.local_models.device.update(platform='Windows', arch='AMD64', supported=False)
     local_hardware.host = lambda: local_hardware.Host(system='Windows', arch='AMD64', memory_bytes=64 << 30)
     card = local_hardware.NvidiaGpu(uuid='GPU-A', name='NVIDIA RTX 4090', vram_mb=24576, driver='590.2')
-    local_hardware.disk_free_bytes = lambda _: round(19.1 * (1 << 30)) if low else 80 << 30
+    free_bytes = round(19.1 * (1 << 30)) if low else 80 << 30
+    local_hardware.disk_free_bytes = lambda _: free_bytes
+    local_hardware.existing_parent = original_existing_parent
+    h3_hardware.volume_label = original_volume_label
+    if distinct:
+        models_root = (root / 'weights').resolve()
+        def is_models(path: Path) -> bool:
+            resolved = Path(path).resolve()
+            return resolved == models_root or models_root in resolved.parents
+        local_hardware.existing_parent = lambda path: SimpleNamespace(
+            stat=lambda: SimpleNamespace(st_dev=2 if is_models(path) else 1))
+        h3_hardware.volume_label = lambda path: 'D:\\' if is_models(path) else 'C:\\'
     if low:
         card = local_hardware.NvidiaGpu(uuid='GPU-B', name='NVIDIA RTX 3060 Laptop GPU', vram_mb=6144, driver='590.2')
     local_hardware.nvidia_gpus = lambda: (card,)
@@ -110,6 +126,18 @@ async def windows(low: bool = False) -> dict[str, str]:
 async def free_space():
     local_hardware.disk_free_bytes = lambda _: 80 << 30
     return {'ok': True}
+
+
+@app.post('/api/local-model-test/verified-weights')
+async def verified_weights() -> dict[str, int]:
+    _, models = huggingface_paths()
+    count = 0
+    for artifact in h3_catalog.artifacts_for(h3_catalog.CAPABILITY_IDS):
+        path = models / artifact.path
+        if path.is_file() and path.stat().st_size == artifact.size:
+            h3_hardware.remember_verified_weight(path, artifact)
+            count += 1
+    return {'verified': count}
 
 
 @app.post('/api/local-model-test/linux')

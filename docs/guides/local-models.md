@@ -32,7 +32,7 @@ On Windows, **Overall setup** tracks three stages for MOSS-Image-SFT. It prepare
 
 **Download source** identifies the selected mirror or official index. If pip reports a different host for the file link, **File host** shows it separately.
 
-On Windows x64, open **MiniMax H3 Lite** to select video modes, review the hardware check, and accept the license before downloading. The service can run before a workflow loads the weights. See [Local H3](../development/local-h3-runtime.md).
+On Windows x64, open **MiniMax H3 Lite** to select video modes, review the hardware check and per-volume space plan in GiB, and accept the license before downloading. The plan deduplicates shared weights, deducts cached files, and separates new download, long-term usage, install peak and any deficit. The service can run before a workflow loads the weights. See [Local H3](../development/local-h3-runtime.md).
 
 ## Deployment and service logs
 

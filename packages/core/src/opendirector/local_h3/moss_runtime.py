@@ -51,9 +51,12 @@ class MossInstaller(Installer):
         return list(files if capabilities and 'accelerated' in capabilities else files[:-1])
 
     def space_plan(self, files: list[catalog.Artifact]) -> list[dict[str, str | int]]:
+        runtime_ready = self.runtime_ready()
+        runtime_cached = hardware.runtime_space(self.layout.root, runtime_ready)['cachedBytes']
         volumes = hardware.space_requirements(self.layout.root, self.layout.models, files,
-                                              self.runtime_ready(), verify=self.verify_space_cache)
-        return [dict(volume=path.resolve().anchor, runtimeBytes=runtime, weightsBytes=weights,
+                                              runtime_ready, verify=self.verify_space_cache,
+                                              runtime_cached=int(runtime_cached))
+        return [dict(volume=hardware.volume_label(path), runtimeBytes=runtime, weightsBytes=weights,
                      freeBytes=free, requiredBytes=runtime + weights,
                      deficitBytes=max(0, runtime + weights - free))
                 for path, free, runtime, weights in volumes]

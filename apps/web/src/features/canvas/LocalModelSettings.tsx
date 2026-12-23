@@ -13,6 +13,11 @@ import {
   type LocalH3Hardware,
   type LocalH3Status,
 } from "../../backend/localH3.ts";
+import {
+  capabilityIncrements,
+  formatGiB,
+  spaceHasActivePlan,
+} from "../../backend/localH3Space.ts";
 import { useT } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/types.ts";
 
@@ -30,10 +35,6 @@ const CHECK_KEYS: Record<string, MessageKey> = {  os: "models.localH3.checkOs",
   disk: "models.localH3.checkDisk",
   driver: "models.localH3.checkDriver",
 };
-
-function gigabytes(bytes: number) {
-  return `${(bytes / 1000 ** 3).toFixed(1)} GB`;
-}
 
 export function H3DeploymentDialog({ remove, close, reload }: {
   remove: boolean;
@@ -98,7 +99,12 @@ function LocalModelDialog({
   );
   const [selected, setSelected] = useState<Set<string>>(initial);
   const [accepted, setAccepted] = useState(false);
-  const [localHardware, setLocalHardware] = useState<LocalH3Hardware | null>(null);
+  const [hardwareState, setHardwareState] = useState<{
+    key: string;
+    status: "pending" | "ready" | "error";
+    value: LocalH3Hardware | null;
+    error: string;
+  }>({ key: "", status: "pending", value: null, error: "" });
   const [rootPath, setRootPath] = useState(status?.root ?? "");
   const [picking, setPicking] = useState(false);
   const [probe, retry] = useState(0);
@@ -106,18 +112,45 @@ function LocalModelDialog({
   const progress = status?.install.progress;
   const percent = progress?.percent ?? 0;
   const currentArtifact = progress?.artifact ?? "";
+  const selectedKey = useMemo(() => [...selected].sort().join(","), [selected]);
+  const artifactSignature = useMemo(
+    () => (status?.artifacts ?? []).map((item) => `${item.path}:${item.installed ? "1" : "0"}`)
+      .sort().join("|"),
+    [status?.artifacts],
+  );
+  const capabilitySignature = useMemo(
+    () => Object.entries(status?.capabilities ?? {}).filter(([, ready]) => ready)
+      .map(([id]) => id).sort().join(","),
+    [status?.capabilities],
+  );
+  const planKey = `${selectedKey}|${status?.root ?? ""}|${artifactSignature}|${capabilitySignature}|${probe}`;
 
   useEffect(() => {
+    const key = planKey;
     const ids = [...selected];
     let active = true;
-    setLocalHardware(null);
+    setHardwareState({ key, status: "pending", value: null, error: "" });
     void localH3Hardware(ids).then(value => {
-      if (active) setLocalHardware(value);
+      if (active) setHardwareState({ key, status: "ready", value, error: "" });
     }).catch(failure => {
-      if (active) setError(errorMessage(failure));
+      if (active) setHardwareState({ key, status: "error", value: null, error: errorMessage(failure) });
     });
     return () => { active = false; };
-  }, [selected, setError, probe]);
+  }, [planKey, selected]);
+
+  const localHardware = hardwareState.key === planKey && hardwareState.status === "ready"
+    ? hardwareState.value : null;
+  const verifiedArtifacts = useMemo(
+    () => localHardware?.space.verifiedArtifacts ?? [],
+    [localHardware],
+  );
+  const increments = useMemo(
+    () => capabilityIncrements(model, selected, verifiedArtifacts),
+    [model, selected, verifiedArtifacts],
+  );
+  const hardwarePending = hardwareState.key !== planKey || hardwareState.status === "pending";
+  const hardwareError = hardwareState.key === planKey && hardwareState.status === "error";
+  const hardwareErrorMessage = hardwareError ? hardwareState.error : "";
 
   useEffect(() => {
     if (status?.root) setRootPath(status.root);
@@ -221,11 +254,15 @@ function LocalModelDialog({
   const detected: Record<string, string | null> = localHardware ? {
     gpu: localHardware.detected.gpu ?? (localHardware.gpuProbe === "empty" ? t("localModels.noGpu") : null),
     driver: localHardware.detected.driver,
-    vram: localHardware.detected.vramMb ? (localHardware.detected.vramMb / 1024).toFixed(0) + " GB" : null,
-    ram: localHardware.detected.ramBytes ? (localHardware.detected.ramBytes / 2 ** 30).toFixed(1) + " GB" : null,
-    disk: localHardware.detected.diskFreeBytes ? (localHardware.detected.diskFreeBytes / 2 ** 30).toFixed(0) + " GB" : null,
+    vram: localHardware.detected.vramMb ? (localHardware.detected.vramMb / 1024).toFixed(0) + " GiB" : null,
+    ram: localHardware.detected.ramBytes ? formatGiB(localHardware.detected.ramBytes) : null,
+    disk: localHardware.detected.diskFreeBytes ? formatGiB(localHardware.detected.diskFreeBytes) : null,
   } : {};
   const nextUninstalled = model.capabilities.filter((item) => !installed.has(item.id));
+  const space = localHardware?.space;
+  const hasPlan = Boolean(space && spaceHasActivePlan(space));
+  const showRuntime = hasPlan;
+  const environmentBytes = space?.runtime.longTermBytes ?? 0;
 
   return (
     <div className="cw-local-dialog-backdrop" role="presentation" onClick={onClose}>
@@ -263,7 +300,9 @@ function LocalModelDialog({
                   </span>
                   <span className={`cw-local-ability-state${isInstalled ? " is-installed" : ""}`}>
                     {isInstalled ? t("models.localH3.installed")
-                      : capability ? gigabytes(capability.totalBytes) : ""}
+                      : capability ? ((increments[ability.id] ?? 0) > 0
+                        ? `+${formatGiB(increments[ability.id] ?? 0)}`
+                        : t("models.localH3.noExtraDownload")) : ""}
                   </span>
                   {isInstalled && <span className="cw-local-ability-bar is-done" />}
                   {!isInstalled && capabilityProgress(ability.id) > 0 && (
@@ -274,6 +313,7 @@ function LocalModelDialog({
                 </label>
               );
             })}
+            <p className="cw-local-hint">{t("models.localH3.commonWeights", { size: formatGiB(model.commonBytes) })}</p>
             <p className="cw-local-hint">{t("models.localH3.uninstallHint")}</p>
           </div>
           <aside className="cw-local-hardware">
@@ -321,13 +361,77 @@ function LocalModelDialog({
                 ))}
               </tbody>
             </table>
+            <div className="cw-local-space cw-local-space-plan" aria-live="polite"
+                 aria-label={t("models.localH3.spaceHeading")}>
+              <p><strong>{t("models.localH3.spaceHeading")}</strong></p>
+              {hardwarePending && <p>{t("localModels.disk.checking")}</p>}
+              {hardwareError && (
+                <>
+                  <p className="cw-local-space-deficit">{t("localModels.disk.failed")}</p>
+                  {hardwareErrorMessage && <p className="cw-local-hint">{hardwareErrorMessage}</p>}
+                </>
+              )}
+              {space && (
+                <>
+                  <p>{t("models.localH3.spaceSummary", {
+                    download: formatGiB(space.totals.newDownloadBytes),
+                    longTerm: formatGiB(space.totals.longTermBytes),
+                    peak: formatGiB(space.totals.installPeakBytes),
+                  })}</p>
+                  {showRuntime && space.runtime.state === "ready" && (
+                    <p>{t("models.localH3.runtimeReady", { size: formatGiB(space.runtime.cachedBytes) })}</p>
+                  )}
+                  {showRuntime && space.runtime.state === "partial" && (
+                    <p>{t("models.localH3.runtimePartial", { size: formatGiB(space.runtime.remainingDownloadBytes) })}</p>
+                  )}
+                  {showRuntime && space.runtime.state === "missing" && (
+                    <p>{t("models.localH3.runtimeMissing", { size: formatGiB(space.runtime.remainingDownloadBytes) })}</p>
+                  )}
+                  {hasPlan && space.runtime.state === "ready" && (
+                    <p className="cw-local-hint">{t("models.localH3.spaceReadyHint", {
+                      environment: formatGiB(environmentBytes),
+                    })}</p>
+                  )}
+                  {hasPlan && space.runtime.state !== "ready" && (
+                    <p className="cw-local-hint">{t("models.localH3.spaceReserveHint", {
+                      environment: formatGiB(environmentBytes),
+                      reserve: formatGiB(space.runtime.reserveBytes),
+                    })}</p>
+                  )}
+                  {space.volumes.map((row, index) => (
+                    <p key={index} className={row.deficitBytes > 0 ? "cw-local-space-deficit" : undefined}>
+                      {t("models.localH3.volumePlan", {
+                        volume: row.volume,
+                        download: formatGiB(row.newDownloadBytes),
+                        longTerm: formatGiB(row.longTermBytes),
+                        peak: formatGiB(row.installPeakBytes),
+                        free: formatGiB(row.freeBytes),
+                      })}
+                      {row.deficitBytes > 0 && " " + t("localModels.disk.short", {
+                        amount: formatGiB(row.deficitBytes),
+                      })}
+                    </p>
+                  ))}
+                  {hasPlan && space.totals.cachedBytes > 0 && (
+                    <p className="cw-local-hint">{t("models.localH3.cachedHint", {
+                      size: formatGiB(space.totals.cachedBytes),
+                    })}</p>
+                  )}
+                </>
+              )}
+              <button type="button" className="cw-settings-button" disabled={installing || busy}
+                      onClick={() => retry(probe + 1)}>
+                {t("localModels.disk.recheck")}
+              </button>
+            </div>
             <label className="cw-local-license">
               <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
               {t("models.localH3.license")}
             </label>
             <div className="cw-local-dialog-actions">
               <button className="cw-settings-button cw-settings-button-primary"
-                      disabled={busy || installing || !accepted || !selectedCaps.length}
+                      disabled={busy || installing || !accepted || !selectedCaps.length
+                        || hardwarePending || hardwareError || localHardware?.space?.ok !== true}
                       onClick={() => void install()}>
                 {installing ? t("models.localH3.installing")
                   : nextUninstalled.length && installed.size ? t("models.localH3.installRest")
@@ -416,7 +520,7 @@ function RemoveLocalModelDialog({
                    onChange={(event) => setModels(event.target.checked)} />
             <span>
               <strong>{t("models.localH3.removeModels")}</strong>
-              <em>{t("models.localH3.removeModelsHint", { size: gigabytes(status.modelsBytes) })}</em>
+              <em>{t("models.localH3.removeModelsHint", { size: formatGiB(status.modelsBytes) })}</em>
             </span>
           </label>
         </div>

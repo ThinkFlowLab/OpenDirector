@@ -87,7 +87,7 @@ export const localModels = {
   "localModels.includeOther": "显示其他平台",
   "localModels.unavailable": "此主机不支持该配置。",
   "localModels.gpuRequirement": "NVIDIA GeForce（驱动 ≥ {driver}）",
-  "localModels.memoryRequirement": "≥ {min} GB（推荐 {recommended} GB）",
+  "localModels.memoryRequirement": "≥ {min} GiB（推荐 {recommended} GiB）",
   "localModels.noGpu": "未检测到显卡",
   "localModels.title": "本地模型",
   "localModels.disk.plan": "{volume} · 权重还需 {weights}，推理环境预留 {runtime}，共需 {required}，可用 {free}。",

@@ -32,7 +32,7 @@ Windows 上部署 MOSS-Image-SFT 时，**整体部署**依次显示环境与依�
 
 **下载源**显示当前选用的镜像或官方索引。若 pip 报告的文件链接使用不同的主机，界面会另列**文件主机**。
 
-在 Windows x64 上打开 **MiniMax H3 Lite**，选择视频模式，检查设备并确认许可后下载。服务启动后，工作流会在执行时加载权重。详见[本地 H3](../development/local-h3-runtime.zh-CN.md)。
+在 Windows x64 上打开 **MiniMax H3 Lite**，选择视频模式，检查设备并以 GiB 查看分盘空间计划，确认许可后下载。计划会按能力去重共享权重并扣除缓存，分别显示新增下载量、长期占用、安装峰值和缺口。服务启动后，工作流会在执行时加载权重。详见[本地 H3](../development/local-h3-runtime.zh-CN.md)。
 
 ## 在 Linux 上部署 GPU 模型
 

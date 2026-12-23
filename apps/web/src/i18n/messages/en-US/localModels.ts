@@ -91,7 +91,7 @@ export const localModels = {
   "localModels.includeOther": "Show other platforms",
   "localModels.unavailable": "This configuration is unavailable on this host.",
   "localModels.gpuRequirement": "NVIDIA GeForce (driver ≥ {driver})",
-  "localModels.memoryRequirement": "≥ {min} GB ({recommended} GB recommended)",
+  "localModels.memoryRequirement": "≥ {min} GiB ({recommended} GiB recommended)",
   "localModels.noGpu": "No GPU detected",
   "localModels.title": "Local models",
   "localModels.disk.plan": "{volume} · Weights remaining {weights}, environment reserve {runtime}, total required {required}, available {free}.",
