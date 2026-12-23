@@ -88,6 +88,8 @@ def build(snapshot, plan, prompts, inputs, *, inspection=None):
                           durationSeconds=frames / fps)
         if row.get("guide"):
             parameters["h3Segment"] = dict(guideReferenceId=guide_ids[key], sourceFrames=row["guide"]["frames"])
+        elif guide_ids:
+            parameters["h3Segment"] = {}
         if any(type(number) is not int or not 1 <= number <= len(portraits) for number in row["portraits"]):
             raise ValueError(f"{key} portrait indices must be between 1 and {len(portraits)}.")
         prompt = segment_prompt(prompts[key], [inputs["portraits"][i-1] for i in row["portraits"]])
