@@ -399,33 +399,31 @@ def check_remote_tool_frozen_execution_recovery_and_replay_ignore_new_capabiliti
         probe.close()
 
 
-def test_tool_admission_shares_one_budget_for_image_and_optional_chat(project, monkeypatch):
+def test_tool_admission_shares_one_budget_for_image_and_optional_chat(project):
     store, project_id, session = project
     pid = str(project_id)
     configs = ModelConfigs(store.local.repository)
     configs.save('image', 'http://image.test/v1', 'Tongyi-MAI/Z-Image-Turbo', '', connection_type='self_hosted')
     configs.save('agent', 'http://chat.test/v1', 'demo', '', connection_type='self_hosted')
     source = upload(store, pid, session, 'source.png', png())
-    probe = CapabilityProbe(transport=httpx.MockTransport(lambda _: httpx.Response(404)), timeout=.4)
-    probe_starts = []
-    start_probe = probe._start
-
-    def record_probe_start(config, manual, deadline):
-        probe_starts.append((httpx.URL(config['url']).host, deadline))
-        return start_probe(config, manual, deadline)
-
-    monkeypatch.setattr(probe, '_start', record_probe_start)
-
+    finish, queried = threading.Event(), []
+    def respond(request):
+        queried.append(request.url.host)
+        finish.wait(2)
+        return httpx.Response(404)
+    probe = CapabilityProbe(transport=httpx.MockTransport(respond), timeout=.4)
     async def run():
         tools = ToolTasks(store.local, configs, CreationToolAssets(store), projects=store,
             concurrency=1, availability=ModelAvailability(configs, probe))
         await tools.limit.acquire()
         try:
+            started = time.monotonic()
             task = await tools.submit(pid, {'id': str(uuid4()), 'tool': 'outpaint', 'sourceAssetIds': [source], 'parameters': {}}, session)
-            assert sorted(host for host, _ in probe_starts) == ['chat.test', 'image.test']
-            assert len({deadline for _, deadline in probe_starts}) == 1
+            assert time.monotonic() - started < .65
+            assert sorted(queried) == ['chat.test', 'image.test']
             assert set(task['modelSnapshots']) == {'image.edit', 'text.chat'}
         finally:
+            finish.set()
             await tools.close()
     try:
         asyncio.run(run())
