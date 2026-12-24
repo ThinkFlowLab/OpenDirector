@@ -169,6 +169,44 @@ def test_model_verify_runs_a_pinned_transcription_without_publishing(monkeypatch
     client.query.assert_called_once_with('object.get', objectId=output)
 
 
+@pytest.mark.parametrize('poll', [False, True])
+def test_model_verify_preserves_failed_agent_task_receipts(monkeypatch, poll):
+    from io import BytesIO
+    from unittest.mock import MagicMock
+
+    project, deployment, config, asset, operation = [str(uuid4()) for _ in range(5)]
+    recipe = dict(id='qwen3-asr-0.6b-cuda', engine='vllm-omni', capabilities=['asr'])
+    model = 'Qwen/Qwen3-ASR-0.6B'
+    inventory = dict(deployments=[dict(id=deployment, state='ready', recipeId=recipe['id'], configId=config)],
+                     models=[dict(modelId=model, recipes=[recipe])])
+    task = dict(id=operation, projectId=project, tool='audio-transcribe', status='failed', placement='pending',
+                sourceAssetIds=[asset], sourceFingerprint='source', modelConfigIds={'audio.transcribe': config},
+                modelSnapshots={'audio.transcribe': {'modelId': model}}, outputs=[], error='private failure')
+    monkeypatch.setenv('OPENDIRECTOR_AGENT_HOST', 'localhost')
+    monkeypatch.setenv('OPENDIRECTOR_AGENT_PORT', '1234')
+
+    def connection(value):
+        wire = {'value': value, 'error': value.get('error')}
+        sock = MagicMock()
+        sock.makefile.return_value.__enter__.return_value = BytesIO((json.dumps(wire) + '\n').encode())
+        return sock
+
+    prefix = [inventory, {'status': 'queued'}] if poll else [inventory]
+    args = ['--project', project, 'model', 'verify', '--deployment', deployment, '--asset-id', asset,
+            '--operation-id', operation]
+    for value in (task, {'error': 'gateway unavailable'}, {**task, 'id': str(uuid4())}):
+        sockets = [connection(item) for item in [*prefix, value]]
+        monkeypatch.setattr(cli.socket, 'create_connection', Mock(side_effect=sockets))
+        result = CliRunner().invoke(cli.app, args)
+        assert result.exit_code == 1
+        if value is task:
+            receipt = json.loads(result.output)
+            assert receipt['taskId'] == operation and receipt['status'] == 'failed'
+            assert receipt['placement'] == 'pending' and 'private failure' not in result.output
+        else:
+            assert isinstance(result.exception, ProjectError) and not result.output
+
+
 def test_transcription_task_cli_uses_the_original_task():
     for action in ['get', 'cancel', 'publish']:
         for live in [False, True]:

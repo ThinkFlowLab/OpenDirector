@@ -1288,7 +1288,10 @@ class Client:
             if guidance or receipt_command:
                 raise _CliCallError(response["error"], code=response.get('code'),
                                     guidance=guidance, receipt_command=receipt_command)
-            raise ProjectError(response["error"], code=response.get('code'))
+            failed_task = (name in ('audio_transcribe', 'transcription_task') and detail.get('tool') == 'audio-transcribe'
+                           and detail.get('id') == arguments.get('taskId')
+                           and detail.get('status') in ('failed', 'interrupted', 'cancelled'))
+            raise ProjectError(response["error"], code=response.get('code'), details=detail if failed_task else None)
         return response["value"]
 
     def models(self, *, identity=None):
@@ -1692,15 +1695,20 @@ def model_verify(ctx: typer.Context, deployment: Annotated[UUID, typer.Option()]
                   and 'asr' in recipe['capabilities']), None)
     if not model:
         raise typer.BadParameter('Select a speech recognition model. / 请选择语音识别模型。')
-    task = _submit_transcription(client, asset_id, operation_id, record['configId'])
-    deadline = time.monotonic() + timeout
-    while task['status'] in ('queued', 'running'):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        time.sleep(min(.5, remaining))
-        task = (client.call('transcription_task', dict(taskId=str(operation_id), action='get')) if client.live
-                else client.request('GET', client.path(f'/tool-tasks/{operation_id}')))
+    try:
+        task = _submit_transcription(client, asset_id, operation_id, record['configId'])
+        deadline = time.monotonic() + timeout
+        while task['status'] in ('queued', 'running'):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(.5, remaining))
+            task = (client.call('transcription_task', dict(taskId=str(operation_id), action='get')) if client.live
+                    else client.request('GET', client.path(f'/tool-tasks/{operation_id}')))
+    except ProjectError as error:
+        if not client.live or not error.details:
+            raise
+        task = error.details
     if (task['id'] != str(operation_id) or task['tool'] != 'audio-transcribe'
             or (client.project and task['projectId'] != str(client.project))
             or task['sourceAssetIds'] != [str(asset_id)]
