@@ -505,7 +505,7 @@ export function MotionClipTrackPanel({
         </div>
       </div>
 
-      <div ref={scrollRef} className="cw-m2-track-scroll">
+      <div ref={scrollRef} dir="ltr" className="cw-m2-track-scroll">
         <div
           ref={contentRef}
           className="cw-m2-track-content"
