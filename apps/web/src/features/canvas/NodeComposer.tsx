@@ -120,6 +120,18 @@ export interface NodeComposerProps {
   speechSubjects?: readonly CanvasNode[];
   onSetSubjectVoice?: (id: string, voice: import("../../contracts/generated.ts").SubjectSpeechVoice | undefined) => void;
   selectedNode: CanvasNode | null;
+  projectId: string;
+  focusRequest?: {
+    projectId: string;
+    nodeId: string;
+    token: string;
+  } | null;
+  promptFocusBlocked?: boolean;
+  onFocusRequestHandled?: (request: {
+    projectId: string;
+    nodeId: string;
+    token: string;
+  }) => void;
   previewSpace?: ComposerPreviewSpace;
   incomingNodes: CanvasNode[];
   /** Pinned assets included in run-before reference checks, not frame-slot limits. */
@@ -211,6 +223,10 @@ export function NodeComposer({
   selectedNode,
   speechSubjects = [],
   onSetSubjectVoice,
+  projectId,
+  focusRequest = null,
+  promptFocusBlocked = false,
+  onFocusRequestHandled,
   previewSpace,
   incomingNodes,
   pinnedPrecheck,
@@ -250,6 +266,8 @@ export function NodeComposer({
   const mentions = useRef<GenerationReferenceHandle>(null);
   const pendingOptimization = useRef<AbortController | null>(null);
   const restoreFocus = useRef(false);
+  const focusHandled = useRef(onFocusRequestHandled);
+  focusHandled.current = onFocusRequestHandled;
   const [optimizing, setOptimizing] = useState(false);
   /** Preset popovers hold their own anchor: they are not composer panels. */
   const [presetPromptAnchor, setPresetPromptAnchor] =
@@ -285,6 +303,31 @@ export function NodeComposer({
     restoreFocus.current = false;
     mentions.current?.focusPrompt();
   }, [optimizing]);
+  useLayoutEffect(() => {
+    const request = focusRequest;
+    if (
+      !request ||
+      request.projectId !== projectId ||
+      request.nodeId !== selectedNode?.id ||
+      promptFocusBlocked
+    )
+      return;
+    let cancelled = false;
+    let frame = 0;
+    const attempt = () => {
+      if (cancelled) return;
+      if (mentions.current?.focusPrompt()) {
+        focusHandled.current?.(request);
+        return;
+      }
+      frame = requestAnimationFrame(attempt);
+    };
+    attempt();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [focusRequest, projectId, promptFocusBlocked, selectedNode?.id]);
   useEffect(() => {
     setPanel(null);
   }, [selectedNode?.id, running]);
