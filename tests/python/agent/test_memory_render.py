@@ -3471,6 +3471,68 @@ def test_attribute_reconciliation_scopes_conflicts_to_asset_revision(tmp_path, m
     assert len(cool.evidence) == 1
 
 
+def test_attribute_reconciliation_scopes_conflicts_to_evidence_config(tmp_path, monkeypatch):
+    from opendirector.domain.creation.assets import AssetRef
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    other = 'sha256:' + 'b' * 64
+    root = tmp_path / 'attribute-config-scope'
+    root.mkdir()
+    store = MemoryStore(root)
+    asset_id = uuid4()
+    fingerprint = 'sha256:' + 'd' * 64
+    ref = AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint, kind='image')
+    assets = snapshot(asset(asset_id, fingerprint))
+    c1_turns = [uuid4() for _ in range(3)]
+    c2_turns = [uuid4(), uuid4()]
+    rows = [
+        (c1_turns[0], FINGERPRINT, {'lighting': 'cool', 'pose': 'standing'}),
+        (c1_turns[1], FINGERPRINT, {'lighting': 'cool', 'pose': 'standing'}),
+        (c1_turns[2], FINGERPRINT, {'lighting': 'cool', 'pose': 'sitting'}),
+        (c2_turns[0], other, {'lighting': 'warm', 'pose': 'left'}),
+        (c2_turns[1], other, {'lighting': 'warm', 'pose': 'right'}),
+    ]
+    for offset, (turn, config, structured) in enumerate(rows):
+        record_observation(
+            store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+            observation=_observation(ref, structured=structured),
+            config_fingerprint=config, now=f'2026-01-01T00:0{offset}:00Z',
+        )
+        record_turn(
+            store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+            message={'id': str(turn), 'role': 'user', 'text': 'observe'},
+            reply={'status': 'complete'}, snapshot=assets,
+            config_fingerprint=config, now=f'2026-01-01T00:0{offset}:01Z',
+        )
+    folded = fold(store.read_versions()[0])
+    ordinary = next(
+        item for item in folded.records.values()
+        if item.subject.startswith(f'observation.{asset_id}.')
+        and not item.subject.startswith('observation.attribute.')
+        and item.text == 'composition: lighting=cool; pose=standing'
+    )
+    attributes = {
+        item.text: item for item in folded.records.values()
+        if item.subject.startswith(f'observation.attribute.{asset_id}.')
+        and item.text.startswith('lighting=')
+    }
+    assert attributes['lighting=cool'].status == 'candidate'
+    assert {item.configFingerprint for item in attributes['lighting=cool'].evidence} == {FINGERPRINT}
+    assert attributes['lighting=warm'].status == 'active'
+    assert len(attributes['lighting=warm'].evidence) == 2
+    assert {item.configFingerprint for item in attributes['lighting=warm'].evidence} == {other}
+    transition_record(store, PROJECT, ordinary.id, 'suppressed')
+    folded = fold(store.read_versions()[0])
+    warm = folded.records[str(attributes['lighting=warm'].id)]
+    cool = folded.records[str(attributes['lighting=cool'].id)]
+    assert warm.status == 'active'
+    assert len(warm.evidence) == 2
+    assert {item.configFingerprint for item in warm.evidence} == {other}
+    assert cool.status == 'candidate'
+    assert len(cool.evidence) == 1
+    assert str(cool.evidence[0].turnId) == str(c1_turns[2])
+
+
 def test_rejected_result_filters_evidence_in_attributes_and_ordinary_records(tmp_path, monkeypatch):
     from opendirector.domain.creation.assets import AssetRef
 

@@ -627,7 +627,8 @@ def _attribute_record_key(record: MemoryRecord) -> str:
     )
     if key is None or asset is None:
         return f'subject:{record.subject}'
-    return f'{asset.assetId}\n{asset.fingerprint}\n{key}'
+    config = record.evidence[-1].configFingerprint
+    return f'{asset.assetId}\n{asset.fingerprint}\n{config}\n{key}'
 
 
 def _attribute_value_identity(
