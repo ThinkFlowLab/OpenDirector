@@ -31,6 +31,21 @@ source wins; a failed transfer is recorded in the source health cache and the
 next source resumes the same `.part` file. ModelScope serves the same pinned
 SHA-256 bytes from `Comfy-Org/MOSS-Image` and the archived lvladikov LoRA path.
 
+## Inference engines
+
+The **Local models → Engines** view manages each engine independently of model
+weights. On the current platform a supported engine can be downloaded or
+deleted without deploying a model. Deleting removes only the runtime directory;
+model weights, model records, and private data stay in place. Installation is
+blocked while a model using that engine is running, deploying, or active, and
+deletion cannot overlap a runtime download.
+
+Model deployment checks the matching engine first. A ready runtime is reused
+without downloading it again; a missing or deleted runtime is prepared
+automatically before weights are downloaded. `GET /api/local-models` exposes
+`frameworks`, and the actions are `POST /api/local-models/frameworks/{id}/install`
+and `POST /api/local-models/frameworks/{id}/remove`.
+
 ## Requirements
 
 - Windows x64 with an NVIDIA GPU. 8 GB of VRAM runs the lite tier through

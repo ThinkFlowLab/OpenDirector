@@ -755,3 +755,60 @@ def test_moss_download_falls_back_to_other_source_after_transfer_failure(tmp_pat
     assert 'modelscope.cn' in attempts[0]
     assert attempts[1].startswith('https://huggingface.co/')
     assert attempts[0] in local_download_sources.read_health(tmp_path / 'source-health.json')[0]
+
+
+def test_comfy_framework_install_and_remove_are_independent_of_model_weights(tmp_path, monkeypatch):
+    import time
+    engine = engine_for(tmp_path)
+    engines = LocalEngines(engine)
+    installer = engine.manager.installer
+    runtime = installer.layout.runtime_root
+    runtime.mkdir(parents=True, exist_ok=True)
+    ready = runtime / 'portable-ready'
+    calls = []
+
+    def ensure_runtime(progress=None):
+        calls.append('install')
+        ready.write_text('ready', encoding='utf-8')
+        if progress:
+            progress('installed')
+        return catalog.COMFYUI_VERSION
+
+    monkeypatch.setattr(installer, 'runtime_ready', lambda: ready.exists())
+    monkeypatch.setattr(installer, 'ensure_runtime', ensure_runtime)
+    installer.layout.models.mkdir(parents=True, exist_ok=True)
+    sentinel = installer.layout.models / 'keep-weights.bin'
+    sentinel.write_bytes(b'weights')
+
+    before = engines.frameworks()[0]
+    assert before['id'] == 'comfyui-cuda' and before['supported']
+    assert not before['installed']
+    asyncio.run(engines.install_framework('comfyui-cuda'))
+    deadline = time.monotonic() + 5
+    while (engine.runtime_installing or not engines.frameworks()[0]['installed']) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    installed = engines.frameworks()[0]
+    assert installed['installed'] and not installed['installing']
+    assert calls == ['install']
+    asyncio.run(engines.install_framework('comfyui-cuda'))
+    assert calls == ['install']
+
+    after_remove = asyncio.run(engines.remove_framework('comfyui-cuda'))
+    assert not after_remove['installed']
+    assert not runtime.exists()
+    assert sentinel.read_bytes() == b'weights'
+
+
+def test_comfy_framework_remove_is_blocked_while_model_is_deploying(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    runtime = installer.layout.runtime_root
+    runtime.mkdir(parents=True, exist_ok=True)
+    marker = runtime / 'marker'
+    marker.write_bytes(b'in use')
+    monkeypatch.setattr(installer, 'runtime_ready', lambda: True)
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    with pytest.raises(ProjectError) as blocked:
+        asyncio.run(LocalEngines(engine).remove_framework('comfyui-cuda'))
+    assert blocked.value.code == 'local_framework_busy'
+    assert marker.read_bytes() == b'in use'
