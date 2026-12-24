@@ -1003,8 +1003,8 @@ test('registers Arabic strings with the same keys as Chinese and English', async
   const metadata = JSON.parse(
     await readFile(new URL('../locale/ar.json', import.meta.url), 'utf8'),
   )
-  assert.equal(metadata.meta.title, 'OpenDirector')
-  assert.match(metadata.meta.description, /[؀-ۿ]/)
+  assert.equal(metadata.meta.title, 'إضافة OpenDirector')
+  assert.match(metadata.meta.description, /تحديث إضافة DSH يحدّث الإضافة نفسها فقط/)
 })
 
 test('unhealthy local services remain stoppable only with verified ownership', async () => {

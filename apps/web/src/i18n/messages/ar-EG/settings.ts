@@ -67,4 +67,6 @@ export const settings = {
     "لم يتم تأكيد إعداد العلامة المائية: {reason} تحقق من الحالة الحالية وحاول مرة أخرى.",
   "settings.themeSaveFailed":
     "تم تطبيق المظهر، لكن تعذّر حفظ التفضيل. قد لا يبقى بعد التحديث.",
+  "settings.configurationUnavailable": "تعذّر الوصول إلى مجلد إعدادات التطبيق",
+  "settings.configurationRecovery": "تحقق من اتصال القرص ومن أذونات القراءة والكتابة لحسابك على هذا المجلد، ثم أعد تشغيل OpenDirector. تغيير مجلد المشاريع يُبقي الإعدادات والمفاتيح في مكانها.",
 } satisfies Record<string, string | { one: string; other: string; zero?: string; two?: string; few?: string; many?: string }>;

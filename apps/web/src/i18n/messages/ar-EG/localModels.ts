@@ -70,7 +70,7 @@ export const localModels = {
   "localModels.includeOther": "إظهار المنصات الأخرى",
   "localModels.unavailable": "هذا الإعداد غير متاح على هذا الجهاز.",
   "localModels.gpuRequirement": "NVIDIA GeForce (برنامج تشغيل ≥ {driver})",
-  "localModels.memoryRequirement": "≥ {min} GB ({recommended} GB موصى بها)",
+  "localModels.memoryRequirement": "≥ {min} GiB ({recommended} GiB موصى بها)",
   "localModels.noGpu": "لم يتم اكتشاف GPU",
   "localModels.transcribeTitle": "تفريغ الكلام",
   "localModels.transcribeDescription":
@@ -246,4 +246,6 @@ export const localModels = {
   "localModels.usageUnavailable": "الاستخدام غير متاح",
   "localModels.unifiedUsage": "الذاكرة الموحدة التقديرية المستخدمة من كل التطبيقات وmacOS",
   "localModels.deviceUsage": "VRAM المستخدمة من كل العمليات على GPU هذا",
+  "localModels.space.weightTrafficHint": "حجم الأوزان ليس حركة أول تشغيل: التنزيل الجديد يحسب فقط الأوزان المحددة غير المتحقق منها في الذاكرة المؤقتة، مضافًا إليها بايتات أرشيف بيئة التشغيل المتبقية للتنزيل. احتياطي البيئة يُحسب في الاستخدام طويل الأجل وذروة التثبيت، لا في التنزيل الجديد.",
+  "localModels.space.runtimeArchivesCached": "أرشيفات بيئة التشغيل مخزنة مؤقتًا بالكامل؛ لا يلزم تنزيل لبيئة التشغيل (ما زال فك الضغط يستخدم احتياطي البيئة).",
 } as const;

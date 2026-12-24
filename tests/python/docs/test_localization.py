@@ -712,6 +712,7 @@ def test_linked_media_import_error_codes_are_arabic():
     expected = {
         'media_too_large': 'يتجاوز هذا الملف الأصلي حد الذاكرة لهذه العملية. قصّه أولًا أو استخدم أداة بث.',
         'import_closed': 'لم يعد هذا الإجراء متاحًا لعملية الاستيراد هذه. تحقق من حالتها الحالية.',
+        'source_ambiguous': 'تطابق أكثر من أصل. اختر ملفًا لإعادة ربط هذا الأصل.',
     }
     for code, arabic in expected.items():
         assert code in ENGLISH_BY_CODE

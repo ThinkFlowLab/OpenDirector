@@ -337,7 +337,7 @@ export const generation = {
   "generation.activity.preparing": "جارٍ تجهيز المراجع",
   "generation.activity.submitting": "جارٍ الإرسال إلى خدمة النموذج",
   "generation.activity.queued": "في قائمة الانتظار",
-  "generation.activity.generating": "جارٍ التوليد بخدمة النموذج",
+  "generation.activity.generating": "في انتظار خدمة النماذج",
   "generation.activity.finishing": "جارٍ قراءة النتيجة وحفظها",
 
   "generation.history.draft": "مسودة الطلب",
@@ -523,4 +523,7 @@ export const generation = {
   "generation.mode.museReference": "نص / مراجع",
   "generation.muse.edit": "صِل فيديو مصدر واحدًا وصورًا اختيارية. تحدد المدة طول الفيديو المحرَّر.",
   "generation.muse.extend": "مدّد الفيديو الأول بنسبة عرضه الأصلية. تحدد المدة طول اللقطات الجديدة. المدخلات الأخرى مراجع.",
+  "generation.activity.running": "خدمة النماذج تنفّذ المهمة",
+  "generation.activity.confirmed": "آخر تأكيد منذ {seconds} ث",
+  "generation.activity.stale": "لا تحديث من خدمة النماذج منذ {seconds} ث؛ ما زال التحقق جاريًا",
 } as const;

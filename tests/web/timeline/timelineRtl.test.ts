@@ -11,10 +11,10 @@ test("timeline viewports pin the time axis to LTR", async () => {
   );
   assert.match(editor, /dir="ltr"\s*\n\s*className="cw-timeline-scroll"/);
   const motion = await readFile(
-    new URL("../../../apps/web/src/features/motion/MotionTimelinePanel.tsx", import.meta.url),
+    new URL("../../../apps/web/src/features/motion/MotionClipTrackPanel.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(motion, /dir="ltr"[\s\S]{0,80}className="cw-mt-body"/);
+  assert.match(motion, /dir="ltr" className="cw-m2-track-scroll"/);
 });
 
 test("long timeline: scroll far, then pointer zoom keeps anchor time", () => {
