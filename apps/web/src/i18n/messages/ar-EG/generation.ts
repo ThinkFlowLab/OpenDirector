@@ -225,6 +225,10 @@ export const generation = {
   "generation.field.mossVoiceHelp":
     "اختر صوتًا في مكتبة أصوات MOSS، وافتح قائمته، وانسخ معرّف الصوت، والصقه في حقل معرّف الصوت.",
   "generation.field.mossVoiceLibrary": "مكتبة أصوات MOSS",
+  "generation.field.speechSubject": "شخصية الحوار",
+  "generation.field.saveSubjectVoice": "حفظ كصوت افتراضي للشخصية",
+  "generation.field.clearSubjectVoice": "مسح الصوت الافتراضي للشخصية",
+  "generation.field.subjectVoiceUnavailable": "صوت الشخصية غير متاح لهذا النموذج.",
   "generation.field.voiceLibrary": "مكتبة الأصوات",
   "generation.field.signature": "إعدادات التوليد",
 
