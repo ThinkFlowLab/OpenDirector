@@ -90,6 +90,19 @@ Ask the assistant to list local models or start and stop an installed model. Use
 
 Run `opendirector model local` to find the recipe and deployment IDs. Pass both to `opendirector model local --action start --recipe <recipe> --deployment <id>`. Check the list again for readiness. Each generation job keeps its original engine and recipe even if you switch later.
 
+## Deploy from a user terminal
+
+Use `opendirector model local` to find a supported recipe on the running host. Review its model terms and disk requirements before requesting a download. These commands use the same deployment as Settings. An accepted request can still be preparing, downloading or starting.
+
+```sh
+opendirector model deploy --recipe qwen3-asr-0.6b-cuda
+opendirector model deploy --recipe qwen3-asr-0.6b-cuda --action status
+```
+
+Read `deployment.progress` and `errorCode` in the JSON response. A status query returns the server’s fields unchanged. Wait for `ready` before inference. Keep the returned deployment ID. For vLLM-Omni, add `--action stop --deployment <id>` to cancel setup or stop an idle service, or `--action retry --deployment <id>` to resume after a failure, cancellation or host restart. Retry uses the same model configuration and the manager’s cache checks. A repeated request while busy does not launch a second copy.
+
+A license is never accepted automatically. For Windows H3 Lite, read the license in Settings and, only if you agree, run `opendirector model deploy --recipe comfyui-h3-lite --capability t2v --accept-license`. Repeat `--capability` for more modes. Run the same command to retry that installation. Omit both flags for vLLM-Omni. Agent sessions retain their existing list, start and stop permissions.
+
 ## Apple Silicon
 
 Open **Settings → Model connections → Local models** on an Apple Silicon Mac

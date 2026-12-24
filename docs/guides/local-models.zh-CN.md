@@ -90,6 +90,19 @@ ssh -a -NT -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveC
 
 运行 `opendirector model local` 查看配方和部署 ID。用 `opendirector model local --action start --recipe <配方> --deployment <部署 ID>` 启动，再次查看列表确认是否就绪。切换引擎后，历史生成任务仍保留原来的引擎和配方。
 
+## 从用户终端部署
+
+用 `opendirector model local` 查看运行中主机支持的配方。请求下载前请阅读模型条款并检查磁盘需求。命令与设置页共用同一份部署。请求受理后，服务可能仍在准备、下载或启动。
+
+```sh
+opendirector model deploy --recipe qwen3-asr-0.6b-cuda
+opendirector model deploy --recipe qwen3-asr-0.6b-cuda --action status
+```
+
+查看 JSON 回执中的 `deployment.progress` 和 `errorCode`。状态查询原样返回服务端字段。请等状态变成 `ready` 再推理，并保存返回的部署 ID。对于 vLLM-Omni，加 `--action stop --deployment <id>` 可取消部署或停止空闲服务。失败、取消或主机重启后，加 `--action retry --deployment <id>` 可沿用同一模型配置和管理器的缓存校验再次启动。任务执行中重复请求不会启动第二个实例。
+
+命令不会自动接受许可。安装 Windows H3 Lite 时，请先在设置中阅读许可协议。仅在同意后执行 `opendirector model deploy --recipe comfyui-h3-lite --capability t2v --accept-license`。可重复指定 `--capability` 选择更多模式。重试该安装时再次执行相同命令。vLLM-Omni 不传这两个参数。智能体会话仍只允许列出模型、启动或停止已安装的模型。
+
 ## Apple Silicon
 
 在 macOS 15 及以上的 Apple Silicon Mac 上打开 **设置 → 模型接入 → 本地模型**。应用 Host

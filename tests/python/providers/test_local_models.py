@@ -17,6 +17,9 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
+from typer.testing import CliRunner
+
+from opendirector import cli
 from opendirector import local_hardware
 from opendirector.application.library.voice_library import VoiceLibrary
 from opendirector.application.providers.local_engines import LocalAction
@@ -958,6 +961,66 @@ def test_comfy_adapter_reports_only_installed_modes_and_no_private_state(
         assert record['state'] == 'running'
         assert 'root' not in record
         assert not backend.launched
+
+
+def test_deploy_cli_shares_progress_cancellation_and_recovery_with_settings(tmp_path, monkeypatch):
+    runner = CliRunner()
+    client = Mock(live=False, opened=False, _http=None)
+    monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
+    recipe = 'qwen3-asr-0.6b'
+    base = ['model', 'deploy', '--recipe', recipe]
+
+    def run(*args):
+        result = runner.invoke(cli.app, [*base, *args])
+        assert result.exit_code == 0, result.exception
+        return json.loads(result.output)['deployment']
+
+    backend = FakeBackend(tmp_path)
+    backend.hold_download.clear()
+    with application(tmp_path, backend) as (api, service, _):
+        client.request.side_effect = lambda method, path, **kw: api.request(method, path, **kw).raise_for_status().json()
+        first = run()
+        key = first['id']
+        wait_state(api, key, 'downloading')
+        assert run()['id'] == key
+        assert len(backend.downloads) == 1
+        record = run('--action', 'status')
+        assert record == api.get(f'/api/local-models/recipes/{recipe}').json()['deployment']
+        assert record['progress']['phase'] == 'downloading_weights'
+        assert runner.invoke(cli.app, [*base, '--action', 'retry']).exit_code != 0
+        assert runner.invoke(cli.app, [*base, '--action', 'stop', '--deployment', str(uuid4())]).exit_code != 0
+        assert key in service.tasks
+        assert run('--action', 'stop', '--deployment', key)['state'] == 'stopped'
+        assert not service.tasks
+    backend.hold_download.set()
+    with application(tmp_path, backend) as (api, _, _):
+        assert run('--action', 'status')['state'] == 'stopped'
+        assert run('--action', 'retry', '--deployment', key)['id'] == key
+        ready = wait_state(api, key, 'ready')
+        assert ready['configId'] == first['configId']
+        assert backend.installs == 1 and len(backend.launched) == 1
+
+
+def test_cli_passes_only_explicit_license_consent_and_preserves_stage_fields(monkeypatch):
+    runner = CliRunner()
+    client = Mock(live=False, opened=False, _http=None)
+    receipt = {'deployment': {'state': 'failed', 'failureStage': 'download', 'progress': {'milestone': 'verified'}}}
+    client.request.return_value = receipt
+    monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
+    args = ['model', 'deploy', '--recipe', 'comfyui-h3-lite', '--capability', 't2v']
+    for flag in ([], ['--accept-license']):
+        result = runner.invoke(cli.app, [*args, *flag])
+        assert result.exit_code == 0 and json.loads(result.output) == receipt
+        client.request.assert_called_with('POST', '/api/local-models/recipes/comfyui-h3-lite/actions',
+            json={'action': 'deploy', 'capabilities': ['t2v'], 'acceptLicense': bool(flag)})
+    client.request.reset_mock()
+    for extra in (['--action', 'status'], ['--deployment', str(uuid4())], ['--action', 'retry', '--accept-license']):
+        assert runner.invoke(cli.app, [*args, *extra]).exit_code != 0
+    assert runner.invoke(cli.app, ['model', 'deploy', '--recipe', '../logs']).exit_code != 0
+    client.live = True
+    assert runner.invoke(cli.app, [*args, '--accept-license']).exit_code != 0
+    client.call.assert_not_called()
+    client.request.assert_not_called()
 
 
 def test_actions_validate_recipe_identity_and_reuse_the_omni_lifecycle(tmp_path: Path) -> None:
