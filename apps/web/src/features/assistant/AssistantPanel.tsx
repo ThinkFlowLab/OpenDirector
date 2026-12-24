@@ -829,8 +829,7 @@ export function AssistantPanel({
                   decision={messageDecision}
                   task={messageTask}
                   showPlanConfirmation={showPlanConfirmation}
-                  planInputMissing={showPlanConfirmation &&
-                    messageTask?.referencedAssetIds?.some(id => chat.inputAssets?.has(id) === false)}
+                  planInputMissing={showPlanConfirmation && !!messageTask && chat.stalePlan(messageTask)}
                   planDrafts={readOnly || browsing ? undefined : chat.planDrafts}
                   decisionExpanded={
                     Boolean(messageDecision) &&
