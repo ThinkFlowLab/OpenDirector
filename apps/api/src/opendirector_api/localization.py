@@ -292,6 +292,7 @@ ENGLISH_BY_CODE = {
     'voice_upload_form': 'Check the recording, form fields and text lengths, then try the upload again.',
     'voice_model_unsupported': 'This checkpoint does not accept uploaded voices. Choose a Base model for voice cloning or a compatible built-in voice.',
     'voice_library_unsupported': 'This model does not have a confirmed voice library. Select a supported speech model.',
+    'library_blob_corrupt': 'The stored file no longer matches its content hash, so it was not served. Upload the original file again to repair the library item.',
     'voice_connection_changed': 'The voice service or account changed. Reopen the library and select a voice again.',
     'voice_reference_required': 'This model needs a registered reference recording. Upload and select a voice; default cannot replace a recording.',
     'voice_transcript_required': 'This model needs an accurate recording transcript. Enter the transcript and create the voice again.',

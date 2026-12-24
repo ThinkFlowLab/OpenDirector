@@ -30,6 +30,7 @@ INDEX = 'index.json'
 BLOBS = 'blobs'
 LOCK = 'library.lock'
 MAX_ITEMS = 100000
+BLOB_VERIFY_CHUNK_BYTES = 1024 * 1024
 
 MEDIA_BY_MIME_PREFIX = (('image/', 'image'), ('video/', 'video'), ('audio/', 'audio'))
 
@@ -112,10 +113,22 @@ class LibraryStore:
     def has_blob(self, sha: str) -> bool:
         return self.blob_path(sha).exists()
 
+    def _holds(self, path: Path, sha: str, size: int | None = None) -> bool:
+        try:
+            if size is not None and path.stat().st_size != size:
+                return False
+            hasher = hashlib.sha256()
+            with path.open('rb') as stream:
+                for chunk in iter(lambda: stream.read(BLOB_VERIFY_CHUNK_BYTES), b''):
+                    hasher.update(chunk)
+        except OSError:
+            return False
+        return hasher.hexdigest() == sha
+
     def put_blob(self, data: bytes) -> str:
         sha = digest(data)
         path = self.blob_path(sha)
-        if path.exists():
+        if path.exists() and self._holds(path, sha, len(data)):
             return sha
         fd, temporary = tempfile.mkstemp(prefix='.library-', suffix='.tmp', dir=self.blobs)
         try:
@@ -133,7 +146,10 @@ class LibraryStore:
         path = self.blob_path(sha)
         if not path.exists():
             raise ProjectError('库素材已丢失，请重新导入。', 410)
-        return path.read_bytes()
+        data = path.read_bytes()
+        if digest(data) != sha:
+            raise ProjectError('库素材内容已损坏，请重新导入。', 409, code='library_blob_corrupt')
+        return data
 
     def drop_blob(self, sha: str) -> None:
         self.blob_path(sha).unlink(missing_ok=True)
