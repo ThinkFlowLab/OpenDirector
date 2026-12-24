@@ -496,7 +496,7 @@ def _result_feedback_facts(snapshot) -> tuple[set[tuple[str, str, str]], set[tup
         feedback = getattr(result, 'feedback', None)
         if feedback is not None and getattr(feedback, 'decision', None) == 'rejected':
             rejected.add(fact)
-    return adopted, rejected
+    return adopted, rejected - adopted
 
 
 def _observation_evidence(

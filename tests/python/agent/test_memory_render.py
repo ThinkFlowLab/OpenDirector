@@ -2908,6 +2908,41 @@ def test_adoption_and_rejection_facts_promote_or_suppress_observations(tmp_path,
     )
     assert reconcile == []
 
+    winner_root = tmp_path / 'adoption-wins'
+    winner_root.mkdir()
+    winner_store = MemoryStore(winner_root)
+    winner_turn = uuid4()
+    stale_result_id = uuid4()
+    adopted_result_id = uuid4()
+    record_observation(
+        winner_store, project_id=PROJECT, conversation_id=CONVERSATION,
+        turn_id=winner_turn, observation=_observation(ref),
+        config_fingerprint=FINGERPRINT, now='2026-01-01T00:00:00Z',
+    )
+    result = record_turn(
+        winner_store, project_id=PROJECT, conversation_id=CONVERSATION,
+        turn_id=winner_turn,
+        message={'id': str(winner_turn), 'role': 'user', 'text': 'adopt wins'},
+        reply={'status': 'complete'}, snapshot=_feedback_snapshot(
+            assets.assets,
+            specs=[SimpleNamespace(id=spec_id, currentResultId=adopted_result_id)],
+            results=[
+                SimpleNamespace(
+                    id=adopted_result_id, specId=spec_id, jobId=job_id, asset=ref,
+                    feedback=SimpleNamespace(decision='adopted'),
+                ),
+                SimpleNamespace(
+                    id=stale_result_id, specId=spec_id, jobId=job_id, asset=ref,
+                    feedback=SimpleNamespace(decision='rejected'),
+                ),
+            ],
+            jobs=[SimpleNamespace(id=job_id, agentRunId=winner_turn)],
+        ),
+        config_fingerprint=FINGERPRINT, now='2026-01-01T00:00:01Z',
+    )
+    assert result['records'] == 1 and result['tombstoned'] == 0
+    assert winner_store.read_versions()[0][0].status == 'active'
+
 
 def test_cross_shot_attributes_promote_stably_and_preserve_conflicts(tmp_path, monkeypatch):
     from opendirector.domain.creation.assets import AssetRef
@@ -3021,3 +3056,31 @@ def test_cross_shot_attributes_promote_stably_and_preserve_conflicts(tmp_path, m
             config_fingerprint=FINGERPRINT, now=f'2026-01-01T00:0{offset}:01Z',
         )
     assert stale_store.read_versions()[0] == []
+
+    identical_root = tmp_path / 'attributes-identical'
+    identical_root.mkdir()
+    identical_store = MemoryStore(identical_root)
+    for offset in range(2):
+        turn = uuid4()
+        record_observation(
+            identical_store, project_id=PROJECT, conversation_id=CONVERSATION,
+            turn_id=turn, observation=_observation(ref, structured={'lighting': 'warm'}),
+            config_fingerprint=FINGERPRINT, now=f'2026-01-01T00:0{offset}:00Z',
+        )
+        record_turn(
+            identical_store, project_id=PROJECT, conversation_id=CONVERSATION,
+            turn_id=turn,
+            message={'id': str(turn), 'role': 'user', 'text': 'observe'},
+            reply={'status': 'complete'}, snapshot=assets,
+            config_fingerprint=FINGERPRINT, now=f'2026-01-01T00:0{offset}:01Z',
+        )
+    identical = fold(identical_store.read_versions()[0])
+    assert not [
+        item for item in identical.records.values()
+        if item.subject.startswith(f'observation.attribute.{asset_id}.')
+    ]
+    ordinary = next(
+        item for item in identical.records.values()
+        if item.subject.startswith(f'observation.{asset_id}.')
+    )
+    assert ordinary.status == 'active' and len(ordinary.evidence) == 2
