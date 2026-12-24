@@ -2,7 +2,9 @@ import asyncio
 import inspect
 import json
 import logging
+import os
 import shutil
+import stat
 import threading
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -23,6 +25,11 @@ from opendirector.local_h3.moss_runtime import ComfyImageManager
 
 
 logger = logging.getLogger(__name__)
+
+
+def _remove_readonly(func, target, _):
+    os.chmod(target, stat.S_IWRITE)
+    func(target)
 
 
 class DeploymentControl(BaseModel):
@@ -498,7 +505,7 @@ class ComfyEngine:
                     raise local_error('local_framework_busy')
                 if runtime.is_symlink() or not runtime.is_dir():
                     raise OSError('runtime path is not a directory')
-                shutil.rmtree(runtime)
+                shutil.rmtree(runtime, onerror=_remove_readonly)
             except OSError as error:
                 logger.exception('Unable to remove shared ComfyUI framework')
                 raise local_error('local_model_runtime') from error

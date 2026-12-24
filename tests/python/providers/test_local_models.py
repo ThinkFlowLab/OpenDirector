@@ -1640,6 +1640,7 @@ def test_omni_framework_remove_blocks_running_model_and_keeps_weights(tmp_path):
         runtime.mkdir(parents=True, exist_ok=True)
         marker = runtime / 'runtime-marker'
         marker.write_text('runtime', encoding='utf-8')
+        marker.chmod(0o444)
         weights = backend.cache / 'keep-weights.bin'
         weights.parent.mkdir(parents=True, exist_ok=True)
         weights.write_bytes(b'weights')

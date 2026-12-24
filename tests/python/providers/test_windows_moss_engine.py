@@ -779,6 +779,9 @@ def test_comfy_framework_install_and_remove_are_independent_of_model_weights(tmp
     installer.layout.models.mkdir(parents=True, exist_ok=True)
     sentinel = installer.layout.models / 'keep-weights.bin'
     sentinel.write_bytes(b'weights')
+    readonly = runtime / 'readonly.bin'
+    readonly.write_bytes(b'runtime')
+    readonly.chmod(0o444)
 
     before = engines.frameworks()[0]
     assert before['id'] == 'comfyui-cuda' and before['supported']

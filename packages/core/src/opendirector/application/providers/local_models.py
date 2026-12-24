@@ -2,8 +2,10 @@ import asyncio
 from contextlib import AsyncExitStack
 from copy import copy
 import logging
+import os
 import secrets
 import shutil
+import stat
 import time
 from uuid import UUID, uuid4, uuid5
 
@@ -15,6 +17,11 @@ from opendirector.domain.providers.local_models import BUSY, CachedWeight, Progr
 
 
 logger = logging.getLogger(__name__)
+
+
+def _remove_readonly(func, target, _):
+    os.chmod(target, stat.S_IWRITE)
+    func(target)
 
 
 class LocalModels:
@@ -277,7 +284,7 @@ class LocalModels:
                 if target.is_symlink() or (target.exists() and not target.is_dir()):
                     raise OSError('runtime path is not a directory')
                 if target.exists():
-                    await asyncio.to_thread(shutil.rmtree, target)
+                    await asyncio.to_thread(shutil.rmtree, target, onerror=_remove_readonly)
             except OSError as error:
                 logger.exception('Unable to remove local inference runtime')
                 raise local_error('local_model_runtime') from error
