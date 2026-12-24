@@ -545,6 +545,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                     'editSession': edit_state,
                     'assistantRuns': hub.snapshot_assistant_runs(project_id),
                     'jobPhases': hub.snapshot_job_phases(project_id),
+                    'jobActivity': hub.snapshot_job_activity(project_id),
                 })
                 for event in initial['events']:
                     yield frame('project_event', event.model_dump(mode='json'))
@@ -560,7 +561,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                             await asyncio.wait_for(sub.wake.wait(), timeout=max(0, probe_at - loop.time()))
                         except asyncio.TimeoutError:
                             pass
-                    commit_dirty, edit_dirty, assistant_runs, job_phases, deleted = hub.drain(sub)
+                    commit_dirty, edit_dirty, assistant_runs, job_phases, job_activity, deleted = hub.drain(sub)
                     if deleted:
                         yield frame('project_deleted', {})
                         return
@@ -609,6 +610,10 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                     if job_phases:
                         for jid, phase in job_phases.items():
                             yield frame('job_phase', {'jobId': jid, 'phase': phase})
+                        emitted = True
+                    if job_activity:
+                        for jid, activity in job_activity.items():
+                            yield frame('job_activity', {'jobId': jid, 'activity': activity})
                         emitted = True
                     if not emitted:
                         yield '\n'
