@@ -106,6 +106,8 @@ def canonical_observation_structured(structured: dict) -> str:
             for key, item in value.items():
                 if not isinstance(key, str):
                     raise ValueError('structured observation keys must be strings')
+                if len(key) > OBSERVATION_STRUCTURED_MAX_STRING:
+                    raise ValueError('structured observation keys must be at most 512 characters')
                 walk(item, depth + 1)
             return
         raise ValueError('structured observation contains a non-JSON value')

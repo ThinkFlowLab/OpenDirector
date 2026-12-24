@@ -125,7 +125,7 @@ memory/
 - `DELETE /{record_id}`：追加 `tombstone`，幂等；要求 `x-opendirector-session` 与工程租约。先在短事务内解析工程目录并校验租约，`off` 时到此直接返回 `{id, status, idempotent:true, version:null, record:null}` 且不触碰 `memory/`；`shadow`/`auto` 下无 sidecar 返回 404 `missing_object`，存在 sidecar 时获取 `memory/.lock`（等待期间用短事务 guard 校验工程目录后非阻塞重试，不持有事务等待），拿到锁后再进入 `local.transaction()` 复核工程目录与租约并追加状态，返回 `{id, status, idempotent, version, record}`。
 - `POST /{record_id}/suppress`：追加 `suppressed`，幂等；租约、`off` 行为与响应同上。
 - `POST /observations/{observation_id}/confirm?conversationId=<UUID>`：浏览器会话显式确认原始观察，要求 `x-opendirector-session` 与 `browser_only` 工程租约；在短事务校验工程目录与租约，`off` 时返回 `{status:confirmed, confirmed:false, idempotent:true, mode:off, ...}` 且不触碰 `memory/`；`shadow`/`auto` 下读取当前快照 head，在 `memory/.lock` 与工程目录/head/租约 guard 内调用确定性确认，返回 `{status, confirmed, idempotent, mode, observationId, recordId, recordStatus, source, assetId, fingerprint, version, record}`。
-- 本批不新增前端或 i18n 文案，也不返回 journal 原文。
+- 本批新增中英文 `observation_unknown`/`observation_stale`/`observation_suppressed` 助手错误文案与工具回复映射；管理 API 不返回 journal 原文。
 
 ## 性能门槛与验证
 

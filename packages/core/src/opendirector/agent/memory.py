@@ -551,7 +551,9 @@ def _source_denial(
     denied_facts: Mapping[tuple[str, str, str], str],
 ) -> str | None:
     if evidence.observationId is not None:
-        return denied_ids.get(str(evidence.observationId))
+        denial = denied_ids.get(str(evidence.observationId))
+        if denial is not None:
+            return denial
     if evidence.assetRef is None:
         return None
     return denied_facts.get((
@@ -2499,6 +2501,11 @@ def confirm_observation(
                 or entry.configFingerprint != config_fingerprint
             ):
                 raise observation_error('observation_stale')
+            _, rejected_facts = _result_feedback_facts(snapshot)
+            if (
+                str(entry.assetRef.assetId), entry.assetRef.fingerprint, str(entry.turnId)
+            ) in rejected_facts:
+                raise observation_error('observation_suppressed')
             if (
                 existing is not None
                 and existing.status == 'active'
