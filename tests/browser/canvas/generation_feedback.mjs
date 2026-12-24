@@ -516,7 +516,8 @@ test("generation_feedback", async () => {
       assert.deepEqual((await state()).jobs, completedJobs);
       await page.getByRole("button", { name: "生成历史", exact: true }).click();
       console.log("PASS history locale change: existing jobs translate without changing execution records");
-      await page.getByRole("button", { name: "扩图", exact: true }).click();
+      await page.getByRole("button", { name: "工具", exact: true }).click();
+      await page.getByRole("menuitem", { name: "扩图", exact: true }).click();
       const editor = page.getByRole("region", {
         name: "扩图编辑器",
         exact: true,
@@ -865,11 +866,17 @@ test("new_image_node_outputs", async () => {
   });
   // The user has chosen this image model in the assistant model picker, which
   // is the model a new node takes. Release the session so the page can edit.
+  const partition = crypto.randomUUID();
   {
     const session = crypto.randomUUID();
-    const scoped = { "X-OpenDirector-Session": session };
+    const scoped = {
+      "X-OpenDirector-Session": session,
+      "X-OpenDirector-Client-Partition": partition,
+    };
     assert.ok((await raw(project + "/open", { method: "POST", headers: scoped })).ok);
-    const { conversationId } = await call(project + "/assistant");
+    const conversation = await raw(project + "/assistant", { headers: scoped });
+    assert.ok(conversation.ok, await conversation.clone().text());
+    const { conversationId } = await conversation.json();
     const draft = await raw(project + "/assistant/draft", {
       method: "PUT",
       headers: scoped,
@@ -896,9 +903,10 @@ test("new_image_node_outputs", async () => {
       failedCanvas.push(response.status());
   });
   try {
-    await page.addInitScript(() =>
-      localStorage.setItem("opendirector.modelSetup.v1", "dismissed"),
-    );
+    await page.addInitScript((partition) => {
+      localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+      localStorage.setItem("opendirector.clientPartition.v1", partition);
+    }, partition);
     await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
     await page
       .getByText("已保存到本机", { exact: true })
@@ -1924,9 +1932,14 @@ test("reference_picker", async () => {
         2,
       );
       assert.equal(
-        await picker.getByRole("option").count(),
+        await picker.locator('[role="option"][aria-disabled="false"]').count(),
         2,
-        "Only the two independent visible sources belong in this picker",
+        "Only the two independent visible sources are selectable in this picker",
+      );
+      assert.equal(
+        await picker.getByRole("option").count(),
+        kind === "图片" ? 2 : 3,
+        "An earlier empty generated node remains visible with its disabled no-asset reason",
       );
       assert.equal(
         await picker.getByText("女王.jpg.jpg", { exact: true }).count(),
@@ -2103,7 +2116,11 @@ test("reference_picker", async () => {
     });
     await editor.fill("新素材 @");
     await picker.getByRole("option").first().waitFor({ timeout: 1500 });
-    assert.equal(await picker.getByRole("option").count(), 1);
+    assert.equal(await picker.getByRole("option").count(), 2);
+    assert.equal(
+      await picker.locator('[role="option"][aria-disabled="false"]').count(),
+      1,
+    );
     const addedId = crypto.randomUUID();
     const asset = snapshot.assets[0];
     await mutate("canvas.show", {
@@ -2130,11 +2147,111 @@ test("reference_picker", async () => {
     await picker
       .getByRole("option", { name: "新加入.png 图片 · 画布素材", exact: true })
       .waitFor();
-    assert.equal(await picker.getByRole("option").count(), 2);
+    assert.equal(await picker.getByRole("option").count(), 3);
+    assert.equal(
+      await picker.locator('[role="option"][aria-disabled="false"]').count(),
+      2,
+    );
     assert.equal(
       catalogReads,
       1,
       "Canvas changes must not require a catalog read",
+    );
+    const connectSnapshot = await call(`/api/creation/projects/${projectId}`);
+    const connectTarget = [...connectSnapshot.canvasItems]
+      .reverse()
+      .find((item) => item.kind === "video" && item.visible !== false);
+    assert.ok(connectTarget, "Missing video generation target");
+    const connectSpecId =
+      connectTarget.binding.role === "generation"
+        ? connectTarget.binding.objectRef?.id
+        : connectTarget.binding.draftSpec?.id;
+    const connectSpec = connectSnapshot.generationSpecs.find(
+      (spec) => spec.id === connectSpecId,
+    );
+    assert.ok(connectSpec, "Missing video generation spec");
+    const connectVersions = [
+      {
+        objectType: "generation_spec",
+        id: connectSpec.id,
+        revision: connectSpec.revision,
+      },
+    ];
+    if (connectTarget.binding.role === "empty")
+      connectVersions.push({
+        objectType: "canvas_item",
+        id: connectTarget.id,
+        revision: connectTarget.revision,
+      });
+    await mutate(
+      "reference.add",
+      {
+        reference: {
+          id: crypto.randomUUID(),
+          projectId,
+          targetSpecId: connectSpec.id,
+          source: { objectType: "canvas_item", id: addedId },
+          binding: "follow_current",
+          role: "reference",
+          order:
+            Math.max(
+              -1,
+              ...connectSnapshot.references
+                .filter(
+                  (ref) => ref.active && ref.targetSpecId === connectSpec.id,
+                )
+                .map((ref) => ref.order),
+            ) + 1,
+        },
+      },
+      connectVersions,
+    );
+    await picker
+      .getByRole("option", {
+        name: "新加入.png 已连接 · 图片 · 画布素材",
+        exact: true,
+      })
+      .waitFor();
+    assert.equal(await picker.getByRole("option").count(), 3);
+    assert.equal(
+      await picker.locator('[role="option"][aria-disabled="false"]').count(),
+      2,
+    );
+    const connectedOptions = await picker.getByRole("option").allTextContents();
+    assert.ok(
+      connectedOptions[0]?.includes("新加入.png") &&
+        connectedOptions[0]?.includes("已连接") &&
+        connectedOptions[0]?.includes("图片 · 画布素材"),
+      JSON.stringify(connectedOptions),
+    );
+    assert.ok(
+      connectedOptions[1]?.includes("女王.jpg") &&
+        connectedOptions[1]?.includes("图片 · 画布素材") &&
+        !connectedOptions[1]?.includes("已连接"),
+      JSON.stringify(connectedOptions),
+    );
+    await editor.press("ArrowRight");
+    assert.equal(
+      await picker
+        .getByRole("tab", { name: "图片", exact: true })
+        .getAttribute("aria-selected"),
+      "true",
+    );
+    const filteredOptions = await picker.getByRole("option").allTextContents();
+    assert.ok(
+      filteredOptions[0]?.includes("新加入.png") &&
+        filteredOptions[0]?.includes("已连接") &&
+        filteredOptions[0]?.includes("图片 · 画布素材"),
+      JSON.stringify(filteredOptions),
+    );
+    await editor.press("ArrowLeft");
+    await editor.press("Enter");
+    await picker.waitFor({ state: "hidden" });
+    const connectedChip = editor.locator("[data-reference]").last();
+    await connectedChip.waitFor();
+    assert.equal(
+      JSON.parse(await connectedChip.getAttribute("data-reference")).nodeId,
+      addedId,
     );
     assert.deepEqual(errors, []);
     console.log(
@@ -2151,6 +2268,7 @@ test("reference_picker", async () => {
         catalogReadIndependent: true,
         catalogReads,
         liveCanvasChanges: true,
+        connectedPriority: true,
         openingCheckMs: openingTimes,
         errors,
       }),

@@ -1,5 +1,5 @@
 import { ModelLogo } from "./ModelLogo";
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { CanvasIcon } from "../canvas/CanvasIcon";
 import { useT } from "../../i18n/I18nProvider.tsx";
 
@@ -20,6 +20,7 @@ export function ModelPicker({
   canFetch,
   onFetch,
   onChange,
+  onManualAdd,
   onTest,
   results,
   renderRowTest,
@@ -38,6 +39,7 @@ export function ModelPicker({
   canFetch: boolean;
   onFetch: () => void;
   onChange: (ids: string[]) => void;
+  onManualAdd?: (id: string) => void;
   onTest?: (id: string) => void;
   results: Record<string, ModelTestResult>;
   renderRowTest?: (id: string) => ReactNode;
@@ -53,6 +55,10 @@ export function ModelPicker({
   const [manualId, setManualId] = useState("");
   const [manualModels, setManualModels] = useState<string[]>([]);
   const [manualError, setManualError] = useState("");
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [error]);
   const ids = [...new Set([...available, ...manualModels, ...selected])];
   const visible = ids.filter(
     (id) =>
@@ -94,6 +100,7 @@ export function ModelPicker({
     }
     setManualModels((current) => [...new Set([...current, id])]);
     onChange([...selected, id]);
+    onManualAdd?.(id);
     setManualId("");
     setManualError("");
     setManualOpen(false);
@@ -138,7 +145,7 @@ export function ModelPicker({
         </div>
       </div>
       {error && (
-        <p className="cw-model-feedback" role="alert">
+        <p ref={errorRef} className="cw-model-feedback" role="alert">
           {error}
         </p>
       )}

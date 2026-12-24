@@ -50,6 +50,7 @@ export function ModelCapabilityCard({
     connection.videoAdapter ??
     "auto";
   const officialPreview = connection.protocol === "kling_video" && modelId === "kling-4.5-preview";
+  const muse = connection.protocol === "higgsfield_open" && modelId === "meta/muse-video-2.0";
   const klingPreview = connection.protocol === "higgsfield_open" && modelId === "kling-video/v4.5-preview";
   const official = [
     "minimax_video_v2",
@@ -58,6 +59,7 @@ export function ModelCapabilityCard({
     "kling_video",
     "bigmodel_video",
     "higgsfield_open",
+    "sandai_magi",
     "imagineart",
     "opendev_magi",
   ].includes(connection.protocol);
@@ -176,10 +178,14 @@ export function ModelCapabilityCard({
         {t(
           connection.protocol === "bigmodel_video"
             ? "models.service.bigmodelVideoSummary"
+            : connection.protocol === "sandai_magi"
+              ? "models.service.sandMagiSummary"
             : connection.protocol === "opendev_magi"
               ? "models.service.opendevMagiSummary"
               : klingPreview || officialPreview
               ? "models.service.klingPreviewSummary"
+              : muse
+              ? "models.service.museSummary"
               : connection.protocol === "imagineart"
               ? "models.service.imagineartSummary"
               : connection.protocol === "higgsfield_open"
@@ -216,12 +222,16 @@ export function ModelCapabilityCard({
         {t(
           connection.protocol === "bigmodel_video"
             ? "models.service.bigmodelVideoReferences"
+            : connection.protocol === "sandai_magi"
+              ? "models.service.sandMagiReferences"
             : connection.protocol === "opendev_magi"
               ? "models.service.opendevMagiReferences"
               : officialPreview
               ? "models.service.klingOfficialPreviewReferences"
               : klingPreview
               ? "models.service.klingPreviewReferences"
+              : muse
+              ? "models.service.museReferences"
               : connection.protocol === "imagineart"
               ? "models.service.imagineartReferences"
               : connection.protocol === "higgsfield_open"
