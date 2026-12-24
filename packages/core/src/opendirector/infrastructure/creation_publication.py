@@ -127,6 +127,8 @@ class CommitPublication:
     def commit_linked(self, command, asset, apply, *, session, source):
         if command.type != 'asset.import' or source not in {'ui', 'agent'}:
             raise ProjectError('原位登记需要有效的编辑会话。', 409, code='session_expired')
+        self._await_current_warm(command.projectId)
+        self._prime_history_index(command.projectId)
         with self._publication_lock(command.projectId):
             return self._commit(command, apply, session, source, (), (), False, linked=asset)
 
@@ -156,7 +158,7 @@ class CommitPublication:
                     with self.local.lease_db_read() as lease_db:
                         lease_kind = self._lease(lease_db, command.projectId, path, session)
             if linked is not None:
-                links = LinkedAssets.load(path, command.projectId).published(records)
+                links = LinkedAssets.load(path, command.projectId).published(self._history(path, manifest))
             issue, changed, snapshot, placements = None, [], before, ()
             try:
                 validate_command(command, before)
@@ -230,7 +232,9 @@ class CommitPublication:
                 if removed:
                     with self.local.lease_db_write() as lease_db:
                         self._lease(lease_db, command.projectId, path, session)
-                        links.published((record, *records)).save(path)
+                        manifest = Manifest(id=command.projectId, name=record.snapshot.project.name,
+                                            head=record.command.commandId)
+                        links.published(self._history(path, manifest)).save(path)
                     if self.media_bindings:
                         for aid in removed:
                             binding = self.media_bindings.binding(command.projectId, aid)

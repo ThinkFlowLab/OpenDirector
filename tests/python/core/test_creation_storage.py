@@ -1545,7 +1545,7 @@ def test_history_sidecar_rebuilds_for_legacy_histories_and_skips_stale_writes(pr
 
 @pytest.mark.cpu
 @pytest.mark.parametrize('verify', [False, True])
-def test_history_sidecar_commit_appends_without_rescanning_or_rewriting(projects, monkeypatch, verify):
+def test_history_sidecar_commit_verifies_ancestry_and_appends_without_replaying(projects, monkeypatch, verify):
     from opendirector.infrastructure import creation_commit_log as module
     created = create(projects)
     for revision in range(1, 5):
@@ -1569,13 +1569,11 @@ def test_history_sidecar_commit_appends_without_rescanning_or_rewriting(projects
     monkeypatch.setattr(cold, '_history', lambda *arguments: pytest.fail('history replayed'))
     monkeypatch.setattr(module, '_write_history_index_file', lambda *arguments: pytest.fail('sidecar rewritten'))
     monkeypatch.setattr(cold, '_rebuild_history_index', lambda *arguments, **keywords: pytest.fail('sidecar rebuilt'))
-    monkeypatch.setattr(cold, '_cached_history_index_matches',
-                        lambda *arguments: pytest.fail('ancestors rescanned'))
     assert cold.execute(command).status == 'applied'
     after = index_path.read_bytes()
     assert after.startswith(before)
     assert len(after.splitlines()) == len(before.splitlines()) + 1
-    assert set(touched) <= {f'{previous_head}.json', f'{command.commandId}.json'}
+    assert {f'{previous_head}.json', f'{created.commandId}.json'} <= set(touched)
 
 
 @pytest.mark.cpu
@@ -2004,6 +2002,48 @@ def check_autosave_racing_the_warm_joins_it_instead_of_replaying_in_parallel(pro
         release.set()
         assert save.result(timeout=10).status == 'applied'
     assert replay_after_release == [False]
+
+
+@pytest.mark.cpu
+@pytest.mark.parametrize('verify', [False, True])
+def test_warm_history_index_rejects_corrupt_ancestor_before_update(projects, verify):
+    from opendirector.application.creation.creation_history import CreationHistory
+    created = create(projects)
+    projects.execute(rename(created))
+    cold = restarted(projects)
+    cold._verify_record_bytes = verify
+    CreationHistory(cold).reference_catalog(created.projectId)
+    directory = project_dir(cold, created.projectId)
+    ancestor = directory / 'commits' / f'{created.commandId}.json'
+    ancestor.write_bytes(b'{')
+    manifest_before = (directory / 'project.json').read_bytes()
+    with pytest.raises(ProjectError) as blocked:
+        cold.execute(rename(created, 'Saved', revision=2))
+    assert blocked.value.code == 'storage_unavailable'
+    assert (directory / 'project.json').read_bytes() == manifest_before
+
+
+@pytest.mark.cpu
+def test_warm_verified_history_index_rejects_same_signature_ancestor_rewrite(projects, monkeypatch):
+    from opendirector.application.creation.creation_history import CreationHistory
+    from opendirector.infrastructure import creation_commit_log
+    created = create(projects)
+    projects.execute(rename(created))
+    cold = restarted(projects)
+    cold._verify_record_bytes = True
+    CreationHistory(cold).reference_catalog(created.projectId)
+    directory = project_dir(cold, created.projectId)
+    ancestor = directory / 'commits' / f'{created.commandId}.json'
+    original_signature = creation_commit_log._file_signature
+    fixed = original_signature(ancestor)
+    monkeypatch.setattr(creation_commit_log, '_file_signature',
+                        lambda path: fixed if path == ancestor else original_signature(path))
+    ancestor.write_bytes(b'!' * ancestor.stat().st_size)
+    manifest_before = (directory / 'project.json').read_bytes()
+    with pytest.raises(ProjectError) as blocked:
+        cold.execute(rename(created, 'Saved', revision=2))
+    assert blocked.value.code == 'storage_unavailable'
+    assert (directory / 'project.json').read_bytes() == manifest_before
 
 
 @pytest.mark.cpu

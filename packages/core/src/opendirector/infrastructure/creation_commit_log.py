@@ -557,15 +557,19 @@ class CommitLog:
                     self._history_index_cache.move_to_end(key)
         if cached is not None:
             try:
-                if (self._cached_history_index_matches(path, manifest, head_record, cached) if recheck
-                        else self._history_index_identity_matches(cached, manifest, head_record)):
-                    return HistoryIndex(
-                        cached.project_id, cached.name, cached.head, cached.historical, cached.pins,
-                        cached.entries, cached.raw_records, cached.command_ids, cached.checksum,
-                        (cached.checksum, loaded_at),
-                    )
+                matches = (self._cached_history_index_matches(path, manifest, head_record, cached) if recheck
+                           else self._history_index_identity_matches(cached, manifest, head_record))
             except (OSError, ProjectError, ValueError, TypeError, KeyError):
-                pass
+                matches = False
+            if matches:
+                return HistoryIndex(
+                    cached.project_id, cached.name, cached.head, cached.historical, cached.pins,
+                    cached.entries, cached.raw_records, cached.command_ids, cached.checksum,
+                    (cached.checksum, loaded_at),
+                )
+            with self._cache_lock:
+                if self._history_index_cache.get(key) is cached:
+                    del self._history_index_cache[key]
         with self._index_lock:
             value = _read_history_index_file(path)
             key = self._history_index_cache_key(path)
@@ -1069,18 +1073,11 @@ class CommitLog:
     def _prime_history_index(self, project_id):
         try:
             path, manifest = self._published_manifest(project_id)
-            key = self._history_index_cache_key(path)
-            if key is not None:
-                with self._cache_lock:
-                    cached = self._history_index_cache.get(key)
-                if (cached is not None and cached.project_id == manifest.id
-                        and cached.name == manifest.name and cached.head == manifest.head):
-                    return
             signature = _head_signature(path, manifest.head, self._verify_record_bytes)
             if signature is None:
                 return
             self._current_record_detail(None, project_id, path, manifest, want_index=True,
-                                        recheck=False, signature=signature)
+                                        recheck=True, signature=signature)
         except (OSError, ProjectError, ValueError, TypeError, KeyError):
             pass
 
