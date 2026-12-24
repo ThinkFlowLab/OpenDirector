@@ -87,12 +87,15 @@ class LocalModels:
             self.catalog_revision += 1
 
     def status(self):
+        runtime = self.catalog['runtime']
         return {'revision': self.revision, 'catalogRevision': self.catalog_revision,
                 'device': {**self.device, **self.backend.disk_space()},
                 'directory': str(self.backend.root), 'modelCacheDirectory': str(self.backend.cache),
-                'runtime': {'id': self.catalog['runtime']['id'], 'state': self.runtime_state, 'shared': True},
-                'recipes': [{key: item[key] for key in ('id', 'name', 'modelId', 'kind', 'operation',
-                            'downloadBytes', 'experimental', 'referenceAudio')} for item in self.recipes.values()],
+                'runtime': {'id': runtime['id'], 'state': self.runtime_state, 'shared': True,
+                            'python': runtime['python'], 'uvVersion': runtime['uvVersion'], 'versions': runtime['versions']},
+                'recipes': [{key: item[key] for key in ('id', 'name', 'modelId', 'kind', 'operation', 'requirement',
+                            'downloadBytes', 'mergedBytes', 'experimental', 'referenceAudio') if key in item}
+                            for item in self.recipes.values()],
                 'deployments': self.deployments()}
 
     def deployments(self) -> list[dict[str, object]]:
