@@ -572,11 +572,12 @@ def check_off_mode_hides_existing_memory_without_reading_or_writing(api, monkeyp
 
 
 def _api_observation(store, pid, conversation, ref, *, summary, config=FINGERPRINT):
+    turn_id = uuid4()
     recorded = agent_memory.record_observation(
         store,
         project_id=pid,
         conversation_id=conversation,
-        turn_id=uuid4(),
+        turn_id=turn_id,
         observation=ObservationRecordInput(
             assetRef=ref,
             purpose='composition',
@@ -587,10 +588,11 @@ def _api_observation(store, pid, conversation, ref, *, summary, config=FINGERPRI
         asset_name='shot.md',
         config_fingerprint=config,
     )
-    previous = store.read_state()
-    store.write_state(agent_memory.build_state(
-        agent_memory.fold(store.read_versions()[0]), previous,
-        config_fingerprint=FINGERPRINT if previous is None or previous.configFingerprint is None else previous.configFingerprint,
+    entries, _ = store.read_journal(conversation)
+    seq = max((item.seq for item in entries), default=0) + 1
+    store.append_journal_entry(conversation, MemoryJournalEntry(
+        id=uuid4(), seq=seq, at='2026-01-01T00:00:00Z',
+        conversationId=conversation, turnId=turn_id, status='complete',
     ))
     return recorded['observationId']
 

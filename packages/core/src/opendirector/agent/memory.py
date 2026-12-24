@@ -545,6 +545,12 @@ def _denied_observation_sources(
     return denied_ids, denied_facts
 
 
+def _evidence_fact(evidence: MemoryEvidence) -> tuple[str, str, str] | None:
+    if evidence.assetRef is None:
+        return None
+    return (str(evidence.assetRef.assetId), evidence.assetRef.fingerprint, str(evidence.turnId))
+
+
 def _source_denial(
     evidence: MemoryEvidence,
     denied_ids: Mapping[str, str],
@@ -554,11 +560,8 @@ def _source_denial(
         denial = denied_ids.get(str(evidence.observationId))
         if denial is not None:
             return denial
-    if evidence.assetRef is None:
-        return None
-    return denied_facts.get((
-        str(evidence.assetRef.assetId), evidence.assetRef.fingerprint, str(evidence.turnId),
-    ))
+    fact = _evidence_fact(evidence)
+    return denied_facts.get(fact) if fact is not None else None
 
 
 def _observation_text(entry: MemoryObservationEntry) -> str:
@@ -620,10 +623,7 @@ def _attribute_drafts(
                 continue
             allowed: tuple[MemoryEvidence, ...] = ()
             for item in record.evidence:
-                fact = (
-                    (str(item.assetRef.assetId), item.assetRef.fingerprint, str(item.turnId))
-                    if item.assetRef is not None else None
-                )
+                fact = _evidence_fact(item)
                 if fact is not None and fact in rejected:
                     continue
                 if item.source != 'observation-attribute':
@@ -760,10 +760,13 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
     explicit_reference_turns: dict[tuple[str, str], set[str]] = {}
 
     def mark(key, turn_id, *, explicit_key=None) -> None:
-        if key is not None and turn_id is not None:
-            reference_turns.setdefault(key, set()).add(str(turn_id))
-            if explicit_key is not None:
-                explicit_reference_turns.setdefault(explicit_key, set()).add(str(turn_id))
+        if key is None or turn_id is None:
+            return
+        if (key[0], key[1], str(turn_id)) in rejected_facts:
+            return
+        reference_turns.setdefault(key, set()).add(str(turn_id))
+        if explicit_key is not None:
+            explicit_reference_turns.setdefault(explicit_key, set()).add(str(turn_id))
 
     for item in journal_entries:
         if isinstance(item, MemoryJournalEntry):
@@ -817,26 +820,30 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
     for group in groups.values():
         first = group[0]
         key = (str(first.assetRef.assetId), first.assetRef.fingerprint)
-        turns = {str(entry.turnId) for entry in group}
-        facts = {(key[0], key[1], str(entry.turnId)) for entry in group}
-        rejected = bool(facts & rejected_facts)
+        surviving = [
+            entry for entry in group
+            if (key[0], key[1], str(entry.turnId)) not in rejected_facts
+        ]
+        if not surviving:
+            for entry in group:
+                drafts.append(_observation_draft(inputs, entry, status='suppressed'))
+            continue
+        turns = {str(entry.turnId) for entry in surviving}
+        facts = {(key[0], key[1], str(entry.turnId)) for entry in surviving}
         adopted = bool(facts & adopted_facts)
         same_turn_reference = (
             inputs.snapshot is not None
             and bool(turns & explicit_reference_turns.get(key, set()))
         )
         if (
-            not rejected
-            and not adopted
+            not adopted
             and len(turns) < 2
             and len(reference_turns.get(key, ())) < 2
             and not same_turn_reference
         ):
             continue
-        for entry in group:
-            drafts.append(_observation_draft(
-                inputs, entry, status='suppressed' if rejected else 'active',
-            ))
+        for entry in surviving:
+            drafts.append(_observation_draft(inputs, entry, status='active'))
     drafts.extend(_attribute_drafts(inputs, valid_entries, rejected_facts))
     return drafts
 
@@ -1213,32 +1220,48 @@ def reconcile_feedback(
     versions: list[MemoryRecord] = []
     for key in sorted(current):
         record = current[key]
-        if record.kind != 'observation' or record.status not in {'active', 'candidate'}:
+        if (
+            record.kind != 'observation'
+            or record.status not in {'active', 'candidate'}
+            or record.subject.startswith('observation.attribute.')
+        ):
             continue
+        allowed = []
+        for item in record.evidence:
+            fact = _evidence_fact(item)
+            if fact is not None and fact in rejected_facts:
+                continue
+            allowed.append(item)
+        filtered = tuple(allowed)
+        changed = len(filtered) != len(record.evidence)
+        evidence = filtered if changed else record.evidence
         facts = {
-            (str(item.assetRef.assetId), item.assetRef.fingerprint, str(item.turnId))
-            for item in record.evidence
-            if item.assetRef is not None
+            fact for item in evidence
+            if (fact := _evidence_fact(item)) is not None
         }
-        if facts & rejected_facts:
-            status = 'suppressed'
-        elif (
-            record.status == 'candidate'
-            and not record.subject.startswith('observation.attribute.')
+        fields: dict = {}
+        if changed:
+            if evidence:
+                fields['evidence'] = evidence
+            else:
+                fields['status'] = 'suppressed'
+        if (
+            fields.get('status') != 'suppressed'
+            and record.status == 'candidate'
             and facts & adopted_facts
             and (
                 config_fingerprint is None
-                or record.evidence[-1].configFingerprint == config_fingerprint
+                or evidence[-1].configFingerprint == config_fingerprint
             )
         ):
-            status = 'active'
-        else:
+            fields['status'] = 'active'
+        if not fields:
             continue
         seq += 1
         updated = record.model_copy(update={
             'seq': seq,
-            'status': status,
             'updatedAt': timestamp,
+            **fields,
         })
         versions.append(updated)
         current[key] = updated
@@ -1248,10 +1271,13 @@ def reconcile_feedback(
 def reconcile_attribute_sources(
     index: MemoryIndex,
     *,
+    rejected_facts=(),
     now: str | None = None,
 ) -> list[MemoryRecord]:
     timestamp = now or now_iso()
     denied_ids, denied_facts = _denied_observation_sources(index)
+    for fact in rejected_facts:
+        denied_facts.setdefault(fact, 'suppressed')
     if not denied_ids and not denied_facts:
         return []
     groups: dict[str, list[MemoryRecord]] = {}
@@ -2231,7 +2257,11 @@ def record_turn(
                 if feedback_updates:
                     reconciled = [*reconciled, *feedback_updates]
                     index = fold([*versions, *reconciled])
-                attribute_updates = reconcile_attribute_sources(index, now=timestamp)
+                attribute_updates = reconcile_attribute_sources(
+                    index,
+                    rejected_facts=_result_feedback_facts(snapshot)[1],
+                    now=timestamp,
+                )
                 if attribute_updates:
                     reconciled = [*reconciled, *attribute_updates]
                     index = fold([*versions, *reconciled])
@@ -2449,11 +2479,22 @@ def confirm_observation(
             )
             if entry is None:
                 raise observation_error('observation_unknown')
+            if not any(
+                isinstance(item, MemoryJournalEntry)
+                and str(item.turnId) == str(entry.turnId)
+                and item.status == 'complete'
+                for item in entries
+            ):
+                raise observation_error('observation_stale')
             versions, corrupt_tail = store.read_versions()
             index = fold(versions)
             previous = store.read_state()
             if config_fingerprint is None:
-                config_fingerprint = previous.configFingerprint if previous is not None else None
+                config_fingerprint = (
+                    previous.configFingerprint
+                    if previous is not None and previous.configFingerprint
+                    else entry.configFingerprint
+                )
             if not config_fingerprint:
                 raise observation_error('observation_stale')
             if turn_id is None:
@@ -2542,7 +2583,16 @@ def confirm_observation(
                 )
                 if snapshot is not None else []
             )
-            new_versions = [*promoted, *feedback_updates]
+            reconciled_index = (
+                fold([*versions, *promoted, *feedback_updates])
+                if promoted or feedback_updates else index
+            )
+            attribute_updates = reconcile_attribute_sources(
+                reconciled_index,
+                rejected_facts=_result_feedback_facts(snapshot)[1] if snapshot is not None else (),
+                now=timestamp,
+            )
+            new_versions = [*promoted, *feedback_updates, *attribute_updates]
             if new_versions:
                 if corrupt_tail or not store.records_path.exists():
                     store.replace_records([*versions, *new_versions])

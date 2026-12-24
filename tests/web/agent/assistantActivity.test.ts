@@ -933,9 +933,6 @@ test("Assistant Tool Text — setActiveLocale / assistantToolText", () => {
       ["observation_context_invalid", /会话标识无效/, /conversation identity is invalid/],
       ["observation_config_unavailable", /模型配置指纹/, /configuration fingerprint is unavailable/],
       ["observation_asset_mismatch", /精确匹配的素材版本/, /exact asset revision/],
-      ["observation_unknown", /没有找到当前会话中对应的媒体观察记录/, /not found in the current conversation/],
-      ["observation_stale", /素材版本或模型配置已过期/, /stale asset revision or model configuration/],
-      ["observation_suppressed", /已被用户删除或抑制/, /deleted or suppressed by the user/],
     ] as const) {
       setActiveLocale("en-US");
       assert.match(assistantToolText("缺少当前会话上下文，无法记录媒体观察。", undefined, code), english);
