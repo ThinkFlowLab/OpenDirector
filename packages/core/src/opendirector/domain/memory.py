@@ -45,6 +45,7 @@ class MemoryEvidence(MemoryModel):
     source: MemorySource
     observationId: UUID | None = None
     attributeKey: str | None = Field(default=None, max_length=512)
+    attributeDigest: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
 
 
 class MemoryRecord(MemoryModel):

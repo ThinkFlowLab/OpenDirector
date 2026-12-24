@@ -3290,6 +3290,130 @@ def test_cross_shot_attributes_promote_stably_and_preserve_conflicts(tmp_path, m
     assert ordinary.status == 'active' and len(ordinary.evidence) == 2
 
 
+def test_attribute_canonical_value_identity_survives_text_collisions_and_reload(tmp_path, monkeypatch):
+    from opendirector.domain.creation.assets import AssetRef
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = tmp_path / 'attribute-canonical-identity'
+    root.mkdir()
+    store = MemoryStore(root)
+    asset_id = uuid4()
+    fingerprint = 'sha256:' + '7' * 64
+    ref = AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint, kind='image')
+    assets = snapshot(asset(asset_id, fingerprint))
+    first, second = uuid4(), uuid4()
+    observations = [
+        (first, {'enabled': True, 'label': 'a b'}),
+        (second, {'enabled': 'true', 'label': 'a  b'}),
+    ]
+    for offset, (turn, structured) in enumerate(observations):
+        record_observation(
+            store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+            observation=_observation(ref, structured=structured),
+            config_fingerprint=FINGERPRINT, now=f'2026-01-01T00:0{offset}:00Z',
+        )
+        record_turn(
+            store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+            message={'id': str(turn), 'role': 'user', 'text': 'observe'},
+            reply={'status': 'complete'}, snapshot=assets,
+            config_fingerprint=FINGERPRINT, now=f'2026-01-01T00:0{offset}:01Z',
+        )
+    folded = fold(store.read_versions()[0])
+    attributes = [
+        item for item in folded.records.values()
+        if item.subject.startswith(f'observation.attribute.{asset_id}.')
+    ]
+    enabled = [item for item in attributes if item.text == 'enabled=true']
+    labels = [item for item in attributes if item.text == 'label=a b']
+    assert len(enabled) == 2 and len(labels) == 2
+    assert all(item.status == 'candidate' for item in attributes)
+    assert all(len(item.evidence) == 1 for item in attributes)
+    assert len({item.id for item in enabled}) == 2
+    assert len({item.subject for item in enabled}) == 2
+    assert len({item.evidence[0].attributeDigest for item in enabled}) == 2
+    assert all(len(item.evidence[0].attributeDigest) == 64 for item in attributes)
+    assert {str(item.evidence[0].turnId) for item in enabled} == {str(first), str(second)}
+    record_ids = {str(item.id) for item in attributes}
+    max_seq = max(item.seq for item in store.read_journal(CONVERSATION)[0])
+    for offset in range(205):
+        store.append_journal_entry(CONVERSATION, MemoryJournalEntry(
+            id=uuid4(), seq=max_seq + offset + 1, at='2026-01-01T00:10:00Z',
+            conversationId=CONVERSATION, turnId=uuid4(), status='complete',
+        ))
+    remaining, corrupt = store.read_journal(CONVERSATION)
+    assert not corrupt
+    observation_ids = {
+        str(item.id) for item in remaining if isinstance(item, MemoryObservationEntry)
+    }
+    assert not observation_ids
+    reloaded = MemoryStore(root)
+    idle = record_turn(
+        reloaded, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=uuid4(),
+        message={'id': str(uuid4()), 'role': 'user', 'text': 'after compaction'},
+        reply={'status': 'complete'}, snapshot=assets,
+        config_fingerprint=FINGERPRINT, now='2026-01-01T00:11:00Z',
+    )
+    assert idle['records'] == 0
+    compacted = fold(reloaded.read_versions()[0])
+    for identifier in record_ids:
+        record = compacted.records[identifier]
+        assert record.status == 'candidate' and len(record.evidence) == 1
+    compacted_enabled = [
+        record for record in compacted.records.values()
+        if record.subject.startswith(f'observation.attribute.{asset_id}.')
+        and record.text == 'enabled=true'
+    ]
+    assert len(compacted_enabled) == 2
+    assert len({
+        record.evidence[0].attributeDigest for record in compacted_enabled
+    }) == 2
+    assert all(record.status == 'candidate' for record in compacted_enabled)
+
+
+def test_attribute_canonical_collision_downgrades_active_conflict(tmp_path, monkeypatch):
+    from opendirector.domain.creation.assets import AssetRef
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = tmp_path / 'attribute-canonical-conflict'
+    root.mkdir()
+    store = MemoryStore(root)
+    asset_id = uuid4()
+    fingerprint = 'sha256:' + '6' * 64
+    ref = AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint, kind='image')
+    assets = snapshot(asset(asset_id, fingerprint))
+    turns = [uuid4() for _ in range(3)]
+    for offset, (turn, structured) in enumerate(zip(
+        turns,
+        [{'enabled': True}, {'enabled': True}, {'enabled': 'true'}],
+    )):
+        record_observation(
+            store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+            observation=_observation(ref, structured=structured),
+            config_fingerprint=FINGERPRINT, now=f'2026-01-01T00:0{offset}:00Z',
+        )
+        record_turn(
+            store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+            message={'id': str(turn), 'role': 'user', 'text': 'observe'},
+            reply={'status': 'complete'}, snapshot=assets,
+            config_fingerprint=FINGERPRINT, now=f'2026-01-01T00:0{offset}:01Z',
+        )
+    folded = fold(store.read_versions()[0])
+    attributes = [
+        item for item in folded.records.values()
+        if item.subject.startswith(f'observation.attribute.{asset_id}.')
+    ]
+    assert len(attributes) == 2
+    assert all(item.text == 'enabled=true' for item in attributes)
+    assert all(item.status == 'candidate' for item in attributes)
+    assert len({item.id for item in attributes}) == 2
+    assert len({item.subject for item in attributes}) == 2
+    assert sorted(len(item.evidence) for item in attributes) == [1, 2]
+    assert {frozenset(str(evidence.turnId) for evidence in item.evidence) for item in attributes} == {
+        frozenset({str(turns[0]), str(turns[1])}),
+        frozenset({str(turns[2])}),
+    }
+
+
 def test_rejected_result_filters_evidence_in_attributes_and_ordinary_records(tmp_path, monkeypatch):
     from opendirector.domain.creation.assets import AssetRef
 

@@ -506,6 +506,7 @@ def _observation_evidence(
     source: str = 'observation-record',
     *,
     attribute_key: str | None = None,
+    attribute_digest: str | None = None,
 ) -> MemoryEvidence:
     return MemoryEvidence(
         turnId=entry.turnId,
@@ -516,6 +517,7 @@ def _observation_evidence(
         source=source,
         observationId=entry.id,
         attributeKey=attribute_key,
+        attributeDigest=attribute_digest,
     )
 
 
@@ -590,9 +592,57 @@ def _observation_draft(
     )
 
 
-def _attribute_subject(asset_id: str, fingerprint: str, key: str) -> str:
+def _attribute_value_digest(canonical: str) -> str:
+    return sha256(canonical.encode('utf-8')).hexdigest()
+
+
+def _attribute_subject(asset_id: str, fingerprint: str, key: str, value_digest: str) -> str:
+    digest = sha256(
+        f'{fingerprint}\n{key}\n{value_digest}'.encode('utf-8')
+    ).hexdigest()
+    return f'observation.attribute.{asset_id}.{digest}'
+
+
+def _legacy_attribute_subject(asset_id: str, fingerprint: str, key: str) -> str:
     digest = sha256(f'{fingerprint}\n{key}'.encode('utf-8')).hexdigest()[:16]
     return f'observation.attribute.{asset_id}.{digest}'
+
+
+def _attribute_record_key(record: MemoryRecord) -> str:
+    key = next(
+        (
+            item.attributeKey for item in record.evidence
+            if item.attributeKey is not None
+        ),
+        None,
+    )
+    if key is None and '=' in record.text:
+        key = record.text.split('=', 1)[0]
+    asset_id = next(
+        (
+            str(item.assetRef.assetId) for item in record.evidence
+            if item.assetRef is not None
+        ),
+        None,
+    )
+    if key is None or asset_id is None:
+        return f'subject:{record.subject}'
+    return f'{asset_id}\n{key}'
+
+
+def _attribute_value_identity(
+    record: MemoryRecord,
+    allowed: tuple[MemoryEvidence, ...],
+) -> str:
+    digests = {
+        item.attributeDigest for item in allowed
+        if item.attributeDigest is not None
+    }
+    if len(digests) == 1:
+        return next(iter(digests))
+    if not digests:
+        return f'text:{normalize_text(record.text)}'
+    return f'digests:{",".join(sorted(digests))}'
 
 
 def _attribute_text(key: str, canonical: str) -> str:
@@ -639,36 +689,41 @@ def _attribute_drafts(
             existing_attrs.setdefault((str(ref.assetId), ref.fingerprint), []).append((record, allowed))
     drafts: list[MemoryDraft] = []
     for (asset_id, fingerprint), asset_rows in sorted(by_asset.items()):
-        journal_values: dict[str, dict[str, list[MemoryObservationEntry]]] = {}
+        journal_values: dict[str, dict[str, dict]] = {}
         for entry in asset_rows:
             for attr_key in sorted(entry.structured):
                 canonical = json.dumps(
                     entry.structured[attr_key], sort_keys=True, separators=(',', ':'),
                     ensure_ascii=False, allow_nan=False,
                 )
-                journal_values.setdefault(attr_key, {}).setdefault(canonical, []).append(entry)
+                digest = _attribute_value_digest(canonical)
+                group = journal_values.setdefault(attr_key, {}).setdefault(
+                    digest, {'canonical': canonical, 'entries': []},
+                )
+                group['entries'].append(entry)
         matched_existing: dict[str, list[tuple[MemoryRecord, tuple[MemoryEvidence, ...]]]] = {}
         for record, allowed in existing_attrs.get((asset_id, fingerprint), ()):
-            attr_key = next(
-                (
-                    key for key in journal_values
-                    if _attribute_subject(asset_id, fingerprint, key) == record.subject
-                ),
-                None,
-            )
-            if attr_key is None:
-                candidates = [
-                    item.attributeKey for item in allowed if item.attributeKey is not None
-                ]
-                if '=' in record.text:
-                    candidates.append(record.text.split('=', 1)[0])
-                attr_key = next(
-                    (
-                        key for key in candidates
-                        if _attribute_subject(asset_id, fingerprint, key) == record.subject
-                    ),
-                    None,
-                )
+            candidates = [
+                item.attributeKey for item in allowed if item.attributeKey is not None
+            ]
+            if '=' in record.text:
+                candidates.append(record.text.split('=', 1)[0])
+            attr_key = None
+            for key in candidates:
+                if key in journal_values:
+                    attr_key = key
+                    break
+                if _legacy_attribute_subject(asset_id, fingerprint, key) == record.subject:
+                    attr_key = key
+                    break
+                if any(
+                    item.attributeDigest is not None
+                    and _attribute_subject(asset_id, fingerprint, key, item.attributeDigest)
+                    == record.subject
+                    for item in allowed
+                ):
+                    attr_key = key
+                    break
             if attr_key is not None:
                 matched_existing.setdefault(attr_key, []).append((record, allowed))
         for attr_key in sorted(set(journal_values) | set(matched_existing)):
@@ -676,13 +731,33 @@ def _attribute_drafts(
             existing_groups = matched_existing.get(attr_key, [])
             value_groups: dict[str, dict] = {}
             journal_entries: list[MemoryObservationEntry] = []
-            for canonical, group in sorted(journal_groups.items()):
-                text = _attribute_text(attr_key, canonical)
-                slot = value_groups.setdefault(text, {'evidence': (), 'entries': [], 'existing': []})
-                slot['entries'].extend(group)
-                journal_entries.extend(group)
+            for digest, group in sorted(journal_groups.items()):
+                text = _attribute_text(attr_key, group['canonical'])
+                slot = value_groups.setdefault(digest, {
+                    'digest': digest,
+                    'subject': None,
+                    'text': text,
+                    'evidence': (),
+                    'entries': [],
+                    'existing': [],
+                })
+                slot['entries'].extend(group['entries'])
+                journal_entries.extend(group['entries'])
             for record, allowed in existing_groups:
-                slot = value_groups.setdefault(record.text, {'evidence': (), 'entries': [], 'existing': []})
+                digests = sorted({
+                    item.attributeDigest for item in allowed
+                    if item.attributeDigest is not None
+                })
+                digest = digests[0] if len(digests) == 1 else None
+                key = digest if digest is not None else f'legacy:{record.subject}'
+                slot = value_groups.setdefault(key, {
+                    'digest': digest,
+                    'subject': record.subject if digest is None else None,
+                    'text': record.text,
+                    'evidence': (),
+                    'entries': [],
+                    'existing': [],
+                })
                 slot['existing'].append(record.confidence)
                 for item in allowed:
                     slot['evidence'], _ = _merge_evidence(slot['evidence'], item)
@@ -691,7 +766,10 @@ def _attribute_drafts(
                     slot['evidence'], _ = _merge_evidence(
                         slot['evidence'],
                         _observation_evidence(
-                            entry, source='observation-attribute', attribute_key=attr_key,
+                            entry,
+                            source='observation-attribute',
+                            attribute_key=attr_key,
+                            attribute_digest=slot['digest'],
                         ),
                     )
             if (
@@ -701,8 +779,8 @@ def _attribute_drafts(
             ):
                 continue
             conflict = len(value_groups) > 1
-            for text in sorted(value_groups):
-                slot = value_groups[text]
+            for key in sorted(value_groups):
+                slot = value_groups[key]
                 evidence = slot['evidence']
                 if not evidence:
                     continue
@@ -713,10 +791,16 @@ def _attribute_drafts(
                 confidences = [entry.confidence for entry in slot['entries']] or slot['existing']
                 if not confidences:
                     continue
+                subject = slot['subject'] or (
+                    _attribute_subject(asset_id, fingerprint, attr_key, slot['digest'])
+                    if slot['digest'] is not None
+                    else _legacy_attribute_subject(asset_id, fingerprint, attr_key)
+                )
+                text = slot['text']
                 drafts.append(MemoryDraft(
                     project_id=inputs.project_id,
                     kind='observation',
-                    subject=_attribute_subject(asset_id, fingerprint, attr_key),
+                    subject=subject,
                     text=text,
                     summary=_truncate(text, 240),
                     evidence=evidence[0],
@@ -1287,13 +1371,13 @@ def reconcile_attribute_sources(
             and record.subject.startswith('observation.attribute.')
             and record.status in {'active', 'candidate'}
         ):
-            groups.setdefault(record.subject, []).append(record)
+            groups.setdefault(_attribute_record_key(record), []).append(record)
     seq = index.seq
     versions: list[MemoryRecord] = []
-    for subject in sorted(groups):
+    for group in sorted(groups):
         live: list[tuple[MemoryRecord, tuple[MemoryEvidence, ...], bool]] = []
         removed: list[tuple[MemoryRecord, str]] = []
-        for record in sorted(groups[subject], key=lambda item: (item.seq, str(item.id))):
+        for record in sorted(groups[group], key=lambda item: (item.seq, str(item.id))):
             allowed: tuple[MemoryEvidence, ...] = ()
             denials: list[str] = []
             for item in record.evidence:
@@ -1309,7 +1393,10 @@ def reconcile_attribute_sources(
                 ))
                 continue
             live.append((record, allowed, allowed != record.evidence))
-        conflict = len({record.text for record, _, _ in live}) > 1
+        conflict = len({
+            _attribute_value_identity(record, allowed)
+            for record, allowed, _ in live
+        }) > 1
         updates = []
         for record, allowed, changed in live:
             turns = {str(item.turnId) for item in allowed}
