@@ -751,7 +751,6 @@ test("Provider Presets — RunningHub has an independent video preset in both lo
     assert.equal(klingResolution("auto", "higgsfield_open", automatic, both), "1080P");
     assert.equal(klingResolution("auto", "higgsfield_open", { ...automatic, outputs: caps.outputs.slice(0, 1) }, ["auto", "480P"]), "480P");
   }
-  // ImagineArt offers image and video models through one connection
   {
     const preset = PROVIDER_PRESETS.find((item) => item.id === "imagineart")!;
     assert.ok(preset);
