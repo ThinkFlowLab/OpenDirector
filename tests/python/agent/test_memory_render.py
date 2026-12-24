@@ -2667,6 +2667,99 @@ def _feedback_snapshot(assets, *, specs=(), results=(), jobs=()):
     )
 
 
+def _real_feedback_snapshot(ref, *, turn, decision):
+    from opendirector.domain.creation import ProjectSnapshot
+    from opendirector.domain.creation.assets import Asset, AssetProvenance, MediaMetadata
+    from opendirector.domain.creation.generation import (
+        ImageExecution,
+        ImageGenerationSpec,
+        InputSnapshot,
+        Job,
+        ResultFeedback,
+        ResultVersion,
+    )
+    from opendirector.domain.creation.models import ModelSnapshot
+
+    model_id, spec_id, job_id, result_id = uuid4(), uuid4(), uuid4(), uuid4()
+    model = ModelSnapshot(
+        modelConfigId=model_id, kind='image', modelId='example',
+        url='https://models.example/v1', protocol='openai', connectionType='api',
+    )
+    draft = ImageGenerationSpec(
+        id=spec_id, projectId=PROJECT, kind='image', purpose='generation',
+        modelConfigId=model_id, prompt='feedback fixture',
+    )
+    input_snapshot = InputSnapshot(spec=draft, model=model)
+    fingerprint = input_snapshot.fingerprint()
+    job = Job(
+        id=job_id, projectId=PROJECT, inputSnapshot=input_snapshot, inputFingerprint=fingerprint,
+        execution=ImageExecution(kind='image', size='128x128'), status='succeeded',
+        phase='complete', recovery='done', asset=ref, agentRunId=turn, agentCallId='call-1',
+    )
+    output = Asset(
+        id=ref.assetId, projectId=PROJECT, kind=ref.kind, name='shot.png', fingerprint=ref.fingerprint,
+        path=f'assets/{ref.assetId}',
+        metadata=MediaMetadata(mimeType='image/png', size=100, width=128, height=128),
+        provenance=AssetProvenance(source='generated', jobId=job.id, inputFingerprint=fingerprint),
+    )
+    result = ResultVersion(
+        id=result_id, projectId=PROJECT, specId=spec_id, jobId=job.id, asset=ref,
+        inputFingerprint=fingerprint,
+        feedback=ResultFeedback(decision='adopted' if decision == 'adopted' else 'rejected'),
+    )
+    jobs, results = [job], [result]
+    current_id = result.id
+    if decision == 'rejected':
+        other_job_id, other_result_id = uuid4(), uuid4()
+        jobs.append(job.model_copy(update={
+            'id': other_job_id, 'agentRunId': None, 'agentCallId': None,
+        }))
+        results.append(result.model_copy(update={
+            'id': other_result_id, 'jobId': other_job_id, 'feedback': None,
+        }))
+        current_id = other_result_id
+    spec = draft.model_copy(update={'currentResultId': current_id})
+    return ProjectSnapshot(
+        project={'id': PROJECT, 'name': 'feedback fixture'},
+        assets=(output,), generationSpecs=(spec,), jobs=tuple(jobs), results=tuple(results),
+    )
+
+
+def test_feedback_reconciliation_uses_real_snapshot_models_and_keeps_tombstone_count(tmp_path, monkeypatch):
+    from opendirector.domain.creation.assets import AssetRef
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    asset_id = uuid4()
+    fingerprint = 'sha256:' + 'c' * 64
+    ref = AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint, kind='image')
+    for decision, expected in [('adopted', 'active'), ('rejected', 'suppressed')]:
+        root = tmp_path / decision
+        root.mkdir()
+        store = MemoryStore(root)
+        turn = uuid4()
+        record_observation(
+            store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+            observation=_observation(ref), config_fingerprint=FINGERPRINT,
+            now='2026-01-01T00:00:00Z',
+        )
+        result = record_turn(
+            store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+            message={'id': str(turn), 'role': 'user', 'text': decision},
+            reply={'status': 'complete'},
+            snapshot=_real_feedback_snapshot(ref, turn=turn, decision=decision),
+            config_fingerprint=FINGERPRINT, now='2026-01-01T00:00:01Z',
+        )
+        assert result['records'] == 1 and result['tombstoned'] == 0
+        versions, corrupt = store.read_versions()
+        assert not corrupt and len(versions) == 1
+        assert versions[0].status == expected and versions[0].kind == 'observation'
+        events = [
+            json.loads(line)
+            for line in store.events_path.read_text(encoding='utf-8').splitlines()
+        ]
+        assert events[-1]['records'] == 1 and events[-1]['tombstoned'] == 0
+
+
 def test_adoption_and_rejection_facts_promote_or_suppress_observations(tmp_path, monkeypatch):
     from opendirector.domain.creation.assets import AssetRef
 

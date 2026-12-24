@@ -2025,6 +2025,7 @@ def record_turn(
         complete = isinstance(reply, Mapping) and reply.get('status') == 'complete'
         new_versions: list[MemoryRecord] = []
         reconciled: list[MemoryRecord] = []
+        tombstoned = 0
         if complete:
             inputs = MemoryTurnInput(
                 project_id=project_id,
@@ -2043,6 +2044,7 @@ def record_turn(
             drafts = extract_turn(inputs)
             if snapshot is not None:
                 reconciled = reconcile_assets(index, asset_entries(snapshot), now=timestamp)
+                tombstoned = len(reconciled)
                 if reconciled:
                     index = fold([*versions, *reconciled])
                 feedback_updates = reconcile_feedback(index, snapshot, now=timestamp)
@@ -2109,7 +2111,7 @@ def record_turn(
             'turnId': str(turn_id),
             'status': entry.status,
             'records': len(new_versions),
-            'tombstoned': len(reconciled),
+            'tombstoned': tombstoned,
             'compacted': compacted,
             'version': new_state.version,
         })
@@ -2123,7 +2125,7 @@ def record_turn(
             })
         return {
             'records': len(new_versions),
-            'tombstoned': len(reconciled),
+            'tombstoned': tombstoned,
             'journalSeq': journal_seq,
             'version': new_state.version,
             'mode': mode,
