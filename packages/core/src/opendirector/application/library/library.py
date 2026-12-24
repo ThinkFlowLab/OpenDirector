@@ -17,7 +17,6 @@ from opendirector.domain.creation.library import (
     LibrarySubjectSnapshot,
 )
 from opendirector.domain.projects import ProjectError, identifier
-from opendirector.ports.files import CHUNK_BYTES
 from opendirector.ports.gateway import gateway
 
 ALLOWED_ASSET_KINDS = {'image', 'video', 'audio', 'file'}
@@ -153,13 +152,17 @@ class Library:
             raise ProjectError('画布素材内容为空，无法加入资产。', 422)
         if declared_size is not None and declared_size > MAX_LIBRARY_BYTES:
             raise ProjectError('素材超过 500 MiB 上限。', 413)
-        stream, _ = service.open_media(project, asset, purpose='copy')
+        stream, opened = service.open_media(project, asset, purpose='copy')
         with stream:
             writer = self.begin_upload(label, mime,
                 origin=LibraryOrigin(type='canvas', projectId=UUID(project), assetId=UUID(asset)))
             try:
-                while chunk := stream.read(CHUNK_BYTES):
-                    writer.write(chunk)
+                try:
+                    service.copy_stream(stream, opened, writer)
+                except ProjectError as error:
+                    if error.code == 'asset_download_integrity':
+                        raise ProjectError('原件内容已变化，请确认替换。', 409, code='content_changed') from None
+                    raise
                 if writer.size == 0:
                     raise ProjectError('画布素材内容为空，无法加入资产。', 422)
                 return writer.finish()

@@ -51,8 +51,15 @@ def preview_stream(key: str, stream, kind: str, *, mime_type: str | None = None)
     if cached is not None:
         return cached
     rendered = _render_stream(stream, kind, mime_type)
-    if rendered:
-        remember(key, rendered)
+    if not rendered:
+        return rendered
+    check = getattr(stream, 'check', None)
+    if callable(check):
+        try:
+            check()
+        except Exception:
+            return None
+    remember(key, rendered)
     return rendered
 
 
