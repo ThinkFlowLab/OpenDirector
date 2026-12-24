@@ -1,4 +1,3 @@
-"""Keep browser media installs on the checksum-verified shared Linux action."""
 from pathlib import Path
 import re
 
