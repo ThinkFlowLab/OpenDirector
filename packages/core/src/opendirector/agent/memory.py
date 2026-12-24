@@ -618,16 +618,16 @@ def _attribute_record_key(record: MemoryRecord) -> str:
     )
     if key is None and '=' in record.text:
         key = record.text.split('=', 1)[0]
-    asset_id = next(
+    asset = next(
         (
-            str(item.assetRef.assetId) for item in record.evidence
+            item.assetRef for item in record.evidence
             if item.assetRef is not None
         ),
         None,
     )
-    if key is None or asset_id is None:
+    if key is None or asset is None:
         return f'subject:{record.subject}'
-    return f'{asset_id}\n{key}'
+    return f'{asset.assetId}\n{asset.fingerprint}\n{key}'
 
 
 def _attribute_value_identity(

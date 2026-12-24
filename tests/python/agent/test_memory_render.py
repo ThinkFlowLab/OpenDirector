@@ -3414,6 +3414,63 @@ def test_attribute_canonical_collision_downgrades_active_conflict(tmp_path, monk
     }
 
 
+def test_attribute_reconciliation_scopes_conflicts_to_asset_revision(tmp_path, monkeypatch):
+    from opendirector.domain.creation.assets import AssetRef
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = tmp_path / 'attribute-revision-scope'
+    root.mkdir()
+    store = MemoryStore(root)
+    asset_id = uuid4()
+    old_fp = 'sha256:' + '3' * 64
+    current_fp = 'sha256:' + '4' * 64
+    old_ref = AssetRef(assetId=asset_id, revision=1, fingerprint=old_fp, kind='image')
+    current_ref = AssetRef(assetId=asset_id, revision=2, fingerprint=current_fp, kind='image')
+    old_turns = [uuid4(), uuid4()]
+    current_turns = [uuid4(), uuid4()]
+    for offset, (ref, fp, revision, turns, lighting, poses) in enumerate([
+        (old_ref, old_fp, 1, old_turns, 'cool', ('standing', 'sitting')),
+        (current_ref, current_fp, 2, current_turns, 'warm', ('left', 'right')),
+    ]):
+        assets = snapshot(asset(asset_id, fp, revision=revision))
+        for index, (turn, pose) in enumerate(zip(turns, poses)):
+            minute = offset * 2 + index
+            record_observation(
+                store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+                observation=_observation(
+                    ref, structured={'lighting': lighting, 'pose': pose},
+                ),
+                config_fingerprint=FINGERPRINT, now=f'2026-01-01T00:{minute:02d}:00Z',
+            )
+            record_turn(
+                store, project_id=PROJECT, conversation_id=CONVERSATION, turn_id=turn,
+                message={'id': str(turn), 'role': 'user', 'text': 'observe'},
+                reply={'status': 'complete'}, snapshot=assets,
+                config_fingerprint=FINGERPRINT, now=f'2026-01-01T00:{minute:02d}:01Z',
+            )
+    versions = store.read_versions()[0]
+    folded = fold(versions)
+    attributes = {
+        item.text: item for item in folded.records.values()
+        if item.subject.startswith(f'observation.attribute.{asset_id}.')
+    }
+    assert {'lighting=cool', 'lighting=warm'} <= set(attributes)
+    assert attributes['lighting=warm'].status == 'active'
+    assert len(attributes['lighting=warm'].evidence) == 2
+    updates = reconcile_attribute_sources(
+        folded,
+        rejected_facts={(str(asset_id), old_fp, str(old_turns[0]))},
+        now='2026-01-01T00:10:00Z',
+    )
+    reconciled = fold([*versions, *updates])
+    warm = reconciled.records[str(attributes['lighting=warm'].id)]
+    cool = reconciled.records[str(attributes['lighting=cool'].id)]
+    assert warm.status == 'active'
+    assert len(warm.evidence) == 2
+    assert cool.status == 'candidate'
+    assert len(cool.evidence) == 1
+
+
 def test_rejected_result_filters_evidence_in_attributes_and_ordinary_records(tmp_path, monkeypatch):
     from opendirector.domain.creation.assets import AssetRef
 
