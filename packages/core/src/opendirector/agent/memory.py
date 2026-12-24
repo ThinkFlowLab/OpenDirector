@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 import time
 from typing import Iterable, Mapping
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from filelock import Timeout as FileLockTimeout
 
@@ -113,6 +113,7 @@ class MemoryTurnInput:
     config_fingerprint: str = ''
     refs: tuple[dict, ...] = ()
     journal_entries: tuple = ()
+    index: MemoryIndex | None = None
 
 
 @dataclass(frozen=True)
@@ -293,6 +294,7 @@ def _evidence_key(evidence: MemoryEvidence) -> tuple:
     return (
         str(evidence.turnId),
         evidence.source,
+        str(evidence.observationId) if evidence.observationId is not None else None,
         str(ref.assetId) if ref is not None else None,
         ref.revision if ref is not None else None,
         ref.fingerprint if ref is not None else None,
@@ -500,7 +502,10 @@ def _result_feedback_facts(snapshot) -> tuple[set[tuple[str, str, str]], set[tup
 
 
 def _observation_evidence(
-    entry: MemoryObservationEntry, source: str = 'observation-record',
+    entry: MemoryObservationEntry,
+    source: str = 'observation-record',
+    *,
+    attribute_key: str | None = None,
 ) -> MemoryEvidence:
     return MemoryEvidence(
         turnId=entry.turnId,
@@ -509,7 +514,49 @@ def _observation_evidence(
         assetName=entry.assetName,
         configFingerprint=entry.configFingerprint,
         source=source,
+        observationId=entry.id,
+        attributeKey=attribute_key,
     )
+
+
+def _denied_observation_sources(
+    index: MemoryIndex | None,
+) -> tuple[dict[str, str], dict[tuple[str, str, str], str]]:
+    denied_ids: dict[str, str] = {}
+    denied_facts: dict[tuple[str, str, str], str] = {}
+    if index is None:
+        return denied_ids, denied_facts
+    for record in index.records.values():
+        if (
+            record.kind != 'observation'
+            or record.subject.startswith('observation.attribute.')
+            or record.status not in {'suppressed', 'tombstone'}
+        ):
+            continue
+        for item in record.evidence:
+            if item.observationId is not None:
+                identifier = str(item.observationId)
+                if denied_ids.get(identifier) != 'tombstone':
+                    denied_ids[identifier] = record.status
+            elif item.assetRef is not None:
+                fact = (str(item.assetRef.assetId), item.assetRef.fingerprint, str(item.turnId))
+                if denied_facts.get(fact) != 'tombstone':
+                    denied_facts[fact] = record.status
+    return denied_ids, denied_facts
+
+
+def _source_denial(
+    evidence: MemoryEvidence,
+    denied_ids: Mapping[str, str],
+    denied_facts: Mapping[tuple[str, str, str], str],
+) -> str | None:
+    if evidence.observationId is not None:
+        return denied_ids.get(str(evidence.observationId))
+    if evidence.assetRef is None:
+        return None
+    return denied_facts.get((
+        str(evidence.assetRef.assetId), evidence.assetRef.fingerprint, str(evidence.turnId),
+    ))
 
 
 def _observation_text(entry: MemoryObservationEntry) -> str:
@@ -552,54 +599,125 @@ def _attribute_drafts(
     valid_entries: list[MemoryObservationEntry],
     rejected: set[tuple[str, str, str]],
 ) -> list[MemoryDraft]:
+    denied_ids, denied_facts = _denied_observation_sources(inputs.index)
     by_asset: dict[tuple[str, str], list[MemoryObservationEntry]] = {}
     for entry in valid_entries:
         key = (str(entry.assetRef.assetId), entry.assetRef.fingerprint)
-        if (key[0], key[1], str(entry.turnId)) in rejected:
+        fact = (key[0], key[1], str(entry.turnId))
+        if fact in rejected or str(entry.id) in denied_ids or fact in denied_facts:
             continue
         by_asset.setdefault(key, []).append(entry)
+    existing_attrs: dict[tuple[str, str], list[tuple[MemoryRecord, tuple[MemoryEvidence, ...]]]] = {}
+    if inputs.index is not None:
+        for record in inputs.index.records.values():
+            if (
+                record.kind != 'observation'
+                or not record.subject.startswith('observation.attribute.')
+                or record.status not in {'active', 'candidate'}
+            ):
+                continue
+            allowed: tuple[MemoryEvidence, ...] = ()
+            for item in record.evidence:
+                fact = (
+                    (str(item.assetRef.assetId), item.assetRef.fingerprint, str(item.turnId))
+                    if item.assetRef is not None else None
+                )
+                if fact is not None and fact in rejected:
+                    continue
+                if item.source != 'observation-attribute':
+                    continue
+                if _source_denial(item, denied_ids, denied_facts) is not None:
+                    continue
+                allowed, _ = _merge_evidence(allowed, item)
+            ref = next((item.assetRef for item in allowed if item.assetRef is not None), None)
+            if not allowed or ref is None:
+                continue
+            existing_attrs.setdefault((str(ref.assetId), ref.fingerprint), []).append((record, allowed))
     drafts: list[MemoryDraft] = []
     for (asset_id, fingerprint), asset_rows in sorted(by_asset.items()):
-        values: dict[str, dict[str, list[MemoryObservationEntry]]] = {}
+        journal_values: dict[str, dict[str, list[MemoryObservationEntry]]] = {}
         for entry in asset_rows:
             for attr_key in sorted(entry.structured):
                 canonical = json.dumps(
                     entry.structured[attr_key], sort_keys=True, separators=(',', ':'),
                     ensure_ascii=False, allow_nan=False,
                 )
-                values.setdefault(attr_key, {}).setdefault(canonical, []).append(entry)
-        for attr_key in sorted(values):
-            ordered = sorted(values[attr_key].items())
-            all_entries = [entry for _, group in ordered for entry in group]
-            if len({_observation_identity(entry) for entry in all_entries}) <= 1:
+                journal_values.setdefault(attr_key, {}).setdefault(canonical, []).append(entry)
+        matched_existing: dict[str, list[tuple[MemoryRecord, tuple[MemoryEvidence, ...]]]] = {}
+        for record, allowed in existing_attrs.get((asset_id, fingerprint), ()):
+            attr_key = next(
+                (
+                    key for key in journal_values
+                    if _attribute_subject(asset_id, fingerprint, key) == record.subject
+                ),
+                None,
+            )
+            if attr_key is None:
+                candidates = [
+                    item.attributeKey for item in allowed if item.attributeKey is not None
+                ]
+                if '=' in record.text:
+                    candidates.append(record.text.split('=', 1)[0])
+                attr_key = next(
+                    (
+                        key for key in candidates
+                        if _attribute_subject(asset_id, fingerprint, key) == record.subject
+                    ),
+                    None,
+                )
+            if attr_key is not None:
+                matched_existing.setdefault(attr_key, []).append((record, allowed))
+        for attr_key in sorted(set(journal_values) | set(matched_existing)):
+            journal_groups = journal_values.get(attr_key, {})
+            existing_groups = matched_existing.get(attr_key, [])
+            value_groups: dict[str, dict] = {}
+            journal_entries: list[MemoryObservationEntry] = []
+            for canonical, group in sorted(journal_groups.items()):
+                text = _attribute_text(attr_key, canonical)
+                slot = value_groups.setdefault(text, {'evidence': (), 'entries': [], 'existing': []})
+                slot['entries'].extend(group)
+                journal_entries.extend(group)
+            for record, allowed in existing_groups:
+                slot = value_groups.setdefault(record.text, {'evidence': (), 'entries': [], 'existing': []})
+                slot['existing'].append(record.confidence)
+                for item in allowed:
+                    slot['evidence'], _ = _merge_evidence(slot['evidence'], item)
+            for slot in value_groups.values():
+                for entry in sorted(slot['entries'], key=lambda item: (item.seq, str(item.id))):
+                    slot['evidence'], _ = _merge_evidence(
+                        slot['evidence'],
+                        _observation_evidence(
+                            entry, source='observation-attribute', attribute_key=attr_key,
+                        ),
+                    )
+            if (
+                len(value_groups) == 1
+                and len({_observation_identity(entry) for entry in journal_entries}) <= 1
+                and not existing_groups
+            ):
                 continue
-            conflict = len(ordered) > 1
-            for canonical, group in ordered:
-                turns = {str(entry.turnId) for entry in group}
+            conflict = len(value_groups) > 1
+            for text in sorted(value_groups):
+                slot = value_groups[text]
+                evidence = slot['evidence']
+                if not evidence:
+                    continue
+                turns = {str(item.turnId) for item in evidence}
                 if len(turns) < 2 and not conflict:
                     continue
                 status = 'active' if not conflict and len(turns) >= 2 else 'candidate'
-                merged: tuple[MemoryEvidence, ...] = ()
-                seen: set[str] = set()
-                for entry in group:
-                    if str(entry.id) in seen:
-                        continue
-                    seen.add(str(entry.id))
-                    merged, _ = _merge_evidence(
-                        merged, _observation_evidence(entry, source='observation-attribute'),
-                    )
-                if not merged:
+                confidences = [entry.confidence for entry in slot['entries']] or slot['existing']
+                if not confidences:
                     continue
-                text = _attribute_text(attr_key, canonical)
                 drafts.append(MemoryDraft(
                     project_id=inputs.project_id,
                     kind='observation',
                     subject=_attribute_subject(asset_id, fingerprint, attr_key),
                     text=text,
                     summary=_truncate(text, 240),
-                    evidence=merged[0],
-                    extra_evidence=merged[1:],
-                    confidence=min(entry.confidence for entry in group),
+                    evidence=evidence[0],
+                    extra_evidence=evidence[1:],
+                    confidence=min(confidences),
                     source='deterministic:v1:observation-attribute',
                     status=status,
                 ))
@@ -1079,6 +1197,7 @@ def reconcile_feedback(
     index: MemoryIndex,
     snapshot,
     *,
+    config_fingerprint: str | None = None,
     now: str | None = None,
 ) -> list[MemoryRecord]:
     timestamp = now or now_iso()
@@ -1103,6 +1222,10 @@ def reconcile_feedback(
             record.status == 'candidate'
             and not record.subject.startswith('observation.attribute.')
             and facts & adopted_facts
+            and (
+                config_fingerprint is None
+                or record.evidence[-1].configFingerprint == config_fingerprint
+            )
         ):
             status = 'active'
         else:
@@ -1115,6 +1238,72 @@ def reconcile_feedback(
         })
         versions.append(updated)
         current[key] = updated
+    return versions
+
+
+def reconcile_attribute_sources(
+    index: MemoryIndex,
+    *,
+    now: str | None = None,
+) -> list[MemoryRecord]:
+    timestamp = now or now_iso()
+    denied_ids, denied_facts = _denied_observation_sources(index)
+    if not denied_ids and not denied_facts:
+        return []
+    groups: dict[str, list[MemoryRecord]] = {}
+    for record in index.records.values():
+        if (
+            record.kind == 'observation'
+            and record.subject.startswith('observation.attribute.')
+            and record.status in {'active', 'candidate'}
+        ):
+            groups.setdefault(record.subject, []).append(record)
+    seq = index.seq
+    versions: list[MemoryRecord] = []
+    for subject in sorted(groups):
+        live: list[tuple[MemoryRecord, tuple[MemoryEvidence, ...], bool]] = []
+        removed: list[tuple[MemoryRecord, str]] = []
+        for record in sorted(groups[subject], key=lambda item: (item.seq, str(item.id))):
+            allowed: tuple[MemoryEvidence, ...] = ()
+            denials: list[str] = []
+            for item in record.evidence:
+                denial = _source_denial(item, denied_ids, denied_facts)
+                if denial is not None:
+                    denials.append(denial)
+                    continue
+                allowed, _ = _merge_evidence(allowed, item)
+            if not allowed:
+                removed.append((
+                    record,
+                    'tombstone' if 'tombstone' in denials else 'suppressed',
+                ))
+                continue
+            live.append((record, allowed, allowed != record.evidence))
+        conflict = len({record.text for record, _, _ in live}) > 1
+        updates = []
+        for record, allowed, changed in live:
+            turns = {str(item.turnId) for item in allowed}
+            status = (
+                'candidate'
+                if record.status == 'active' and (conflict or len(turns) < 2)
+                else record.status
+            )
+            if not changed and status == record.status:
+                continue
+            updates.append((record, {'evidence': allowed, 'status': status}))
+        for record, status in removed:
+            fields = {'status': status}
+            if status == 'tombstone' and record.tombstonedAt is None:
+                fields['tombstonedAt'] = timestamp
+            updates.append((record, fields))
+        for record, fields in sorted(updates, key=lambda item: (item[0].seq, str(item[0].id))):
+            seq += 1
+            updated = record.model_copy(update={
+                'seq': seq,
+                'updatedAt': timestamp,
+                **fields,
+            })
+            versions.append(updated)
     return versions
 
 
@@ -2027,6 +2216,21 @@ def record_turn(
         reconciled: list[MemoryRecord] = []
         tombstoned = 0
         if complete:
+            if snapshot is not None:
+                reconciled = reconcile_assets(index, asset_entries(snapshot), now=timestamp)
+                tombstoned = len(reconciled)
+                if reconciled:
+                    index = fold([*versions, *reconciled])
+                feedback_updates = reconcile_feedback(
+                    index, snapshot, config_fingerprint=config_fingerprint, now=timestamp,
+                )
+                if feedback_updates:
+                    reconciled = [*reconciled, *feedback_updates]
+                    index = fold([*versions, *reconciled])
+                attribute_updates = reconcile_attribute_sources(index, now=timestamp)
+                if attribute_updates:
+                    reconciled = [*reconciled, *attribute_updates]
+                    index = fold([*versions, *reconciled])
             inputs = MemoryTurnInput(
                 project_id=project_id,
                 conversation_id=conversation_id,
@@ -2040,17 +2244,9 @@ def record_turn(
                 config_fingerprint=config_fingerprint,
                 refs=tuple(refs or ()),
                 journal_entries=tuple(existing_entries),
+                index=index,
             )
             drafts = extract_turn(inputs)
-            if snapshot is not None:
-                reconciled = reconcile_assets(index, asset_entries(snapshot), now=timestamp)
-                tombstoned = len(reconciled)
-                if reconciled:
-                    index = fold([*versions, *reconciled])
-                feedback_updates = reconcile_feedback(index, snapshot, now=timestamp)
-                if feedback_updates:
-                    reconciled = [*reconciled, *feedback_updates]
-                    index = fold([*versions, *reconciled])
             promoted = promote(drafts, index, config_fingerprint=config_fingerprint, now=timestamp)
             new_versions = [*reconciled, *promoted]
         check_deadline(cancel, deadline)
@@ -2222,10 +2418,10 @@ def confirm_observation(
     *,
     project_id: UUID,
     conversation_id: UUID,
-    turn_id: UUID,
+    turn_id: UUID | None = None,
     observation_id: UUID,
     snapshot: object | None,
-    config_fingerprint: str,
+    config_fingerprint: str | None = None,
     guard=None,
     now: str | None = None,
     cancel=None,
@@ -2252,6 +2448,12 @@ def confirm_observation(
             versions, corrupt_tail = store.read_versions()
             index = fold(versions)
             previous = store.read_state()
+            if config_fingerprint is None:
+                config_fingerprint = previous.configFingerprint if previous is not None else None
+            if not config_fingerprint:
+                raise observation_error('observation_stale')
+            if turn_id is None:
+                turn_id = uuid5(UUID(str(observation_id)), 'observation-confirm')
             subject = _observation_subject(entry)
             text = _observation_text(entry)
             draft = MemoryDraft(
@@ -2268,6 +2470,7 @@ def confirm_observation(
                     assetName=entry.assetName,
                     configFingerprint=config_fingerprint,
                     source='observation-confirm',
+                    observationId=entry.id,
                 ),),
                 confidence=entry.confidence,
                 source='deterministic:v1:observation-confirm',
@@ -2297,7 +2500,11 @@ def confirm_observation(
             if (
                 existing is not None
                 and existing.status == 'active'
-                and any(item.source == 'observation-confirm' for item in existing.evidence)
+                and any(
+                    item.source == 'observation-confirm'
+                    and item.observationId == entry.id
+                    for item in existing.evidence
+                )
             ):
                 state = previous or build_state(index, None)
                 if store.read_context_index() is None:
@@ -2314,19 +2521,30 @@ def confirm_observation(
                     'assetId': str(entry.assetRef.assetId),
                     'fingerprint': entry.assetRef.fingerprint,
                     'version': state.version,
+                    'record': existing.model_dump(mode='json'),
                 }
             promoted = promote([draft], index, now=timestamp)
-            if promoted:
+            feedback_updates = (
+                reconcile_feedback(
+                    fold([*versions, *promoted]) if promoted else index,
+                    snapshot,
+                    config_fingerprint=config_fingerprint,
+                    now=timestamp,
+                )
+                if snapshot is not None else []
+            )
+            new_versions = [*promoted, *feedback_updates]
+            if new_versions:
                 if corrupt_tail or not store.records_path.exists():
-                    store.replace_records([*versions, *promoted])
+                    store.replace_records([*versions, *new_versions])
                 else:
-                    for item in promoted:
+                    for item in new_versions:
                         check_deadline(cancel, deadline)
                         store.append_record(item)
-            all_versions = [*versions, *promoted]
+            all_versions = [*versions, *new_versions]
             new_index = fold(all_versions)
             compacted = False
-            if promoted:
+            if new_versions:
                 size = store.records_bytes()
                 if size > RECORD_COMPACT_BYTES or len(all_versions) > RECORD_VERSION_RATIO * max(1, len(new_index.records)):
                     check_deadline(cancel, deadline)
@@ -2339,7 +2557,7 @@ def confirm_observation(
                     if _same_identity(item, draft)
                 ]
                 record = sorted(matches, key=lambda item: (item.seq, str(item.id)))[-1]
-            new_state = build_state(new_index, previous)
+            new_state = build_state(new_index, previous, config_fingerprint=config_fingerprint)
             store.write_state(new_state)
             _refresh_context_index_safe(store, new_index, new_state.version)
             _append_event_safe(store, {
@@ -2371,6 +2589,7 @@ def confirm_observation(
                 'assetId': str(entry.assetRef.assetId),
                 'fingerprint': entry.assetRef.fingerprint,
                 'version': new_state.version,
+                'record': record.model_dump(mode='json'),
             }
 
 
@@ -2407,11 +2626,14 @@ def transition_record(
             'updatedAt': timestamp,
             'tombstonedAt': timestamp if status == 'tombstone' else existing.tombstonedAt,
         })
+        derived = reconcile_attribute_sources(fold([*versions, updated]), now=timestamp)
+        new_records = [updated, *derived]
         if corrupt_tail:
-            store.replace_records([*versions, updated])
+            store.replace_records([*versions, *new_records])
         else:
-            store.append_record(updated)
-        all_versions = [*versions, updated]
+            for item in new_records:
+                store.append_record(item)
+        all_versions = [*versions, *new_records]
         new_index = fold(all_versions)
         compact = False
         if store.records_bytes() > RECORD_COMPACT_BYTES or len(all_versions) > RECORD_VERSION_RATIO * max(1, len(new_index.records)):

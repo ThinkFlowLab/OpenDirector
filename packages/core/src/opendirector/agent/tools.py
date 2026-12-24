@@ -375,7 +375,7 @@ def tools() -> list[dict]:
         {**PromptOptimizationInput.model_json_schema(), 'properties': {
             **PromptOptimizationInput.model_json_schema()['properties'], 'itemId': {'type': 'string', 'format': 'uuid'},
         }, 'required': ['itemId', 'prompt']}))
-    from opendirector.domain.memory import ObservationConfirmInput, ObservationRecordInput
+    from opendirector.domain.memory import ObservationRecordInput
     result.append(tool_schema(
         'observation_record',
         'Record one explicit, bounded media observation for an exact current project asset revision. '
@@ -389,14 +389,6 @@ def tools() -> list[dict]:
         'Select opens the user picker. For relink, folder or consolidate pass current assetId, commandId, '
         'bindingVersion and a stable operationId per target. Query operation by operationId. '
         'Cancel or retry an import by importId. Never pass paths.', LinkedRequest.model_json_schema()))
-    result.append(tool_schema(
-        'observation_confirm',
-        'Confirm one recorded media observation by observationId after explicit user confirmation. '
-        'The server validates the current exact asset revision and model configuration, then promotes that journal observation into active project memory with an auditable confirmation source. '
-        'Repeated confirmation is idempotent. Suppressed or tombstoned observations cannot be restored. '
-        'This tool writes no project asset.',
-        ObservationConfirmInput.model_json_schema(),
-    ))
     result.append(tool_schema('asset_download', 'Save original bytes of an exact asset revision to a new file in the active execution directory. The project stays read-only.', AssetDownloadFile.model_json_schema()))
     result.append(tool_schema('timeline_package_export', 'Export an exact saved timeline revision to a new .timeline.zip file in the active execution directory. No editing session or open editor UI is required.', TimelinePackageExportFile.model_json_schema()))
     result.append(tool_schema('timeline_package_import', 'Import a .timeline.zip file from this execution directory. Reuse operationId and archiveFingerprint on retry. Omit replacement fields to create a new editable timeline.', TimelinePackageImportFile.model_json_schema()))
@@ -677,67 +669,12 @@ class AgentTools:
         except OSError as error:
             raise ProjectError('项目记忆存储不可用，媒体观察未记录。', 409, code='storage_unavailable') from error
 
-    async def _confirm_observation(self, project_id, turn_id, conversation_id, config_fingerprint, arguments):
-        from re import fullmatch
-        from opendirector.agent import memory as agent_memory
-        from opendirector.domain.memory import FINGERPRINT_PATTERN, ObservationConfirmInput
-        from opendirector.infrastructure.memory_store import MemoryCorrupt, MemoryStore
-
-        payload = _tool_input(ObservationConfirmInput, arguments)
-        mode = agent_memory.memory_mode()
-        if mode == 'off':
-            return {'status': 'disabled', 'confirmed': False, 'mode': 'off'}
-        if conversation_id is None:
-            raise observation_error('observation_context_missing')
-        try:
-            conversation_id = UUID(str(conversation_id))
-        except (TypeError, ValueError) as error:
-            raise observation_error('observation_context_invalid') from error
-        if not isinstance(config_fingerprint, str) or fullmatch(FINGERPRINT_PATTERN, config_fingerprint) is None:
-            raise observation_error('observation_config_unavailable')
-        directory, manifest = await asyncio.to_thread(self.projects._published_manifest, project_id)
-        snapshot = await asyncio.to_thread(self.projects.snapshot, project_id)
-        captured_head = manifest.head
-        store = MemoryStore(directory)
-
-        @contextmanager
-        def guard():
-            current_directory, current_manifest = self.projects._published_manifest(project_id)
-            if current_directory != directory or current_manifest.head != captured_head:
-                raise ProjectError('工程在确认观察前已变化，请刷新素材版本后重试。', 409, code='storage_busy')
-            yield
-
-        try:
-            return await asyncio.to_thread(
-                agent_memory.confirm_observation,
-                store,
-                project_id=project_id,
-                conversation_id=conversation_id,
-                turn_id=turn_id,
-                observation_id=payload.observationId,
-                snapshot=snapshot,
-                config_fingerprint=config_fingerprint,
-                guard=guard,
-            )
-        except ProjectError:
-            raise
-        except MemoryCorrupt as error:
-            raise ProjectError('项目记忆存储损坏，媒体观察未确认。', 409, code='storage_unavailable') from error
-        except TimeoutError as error:
-            raise ProjectError('项目记忆存储正忙，请稍后重试。', 409, code='storage_busy') from error
-        except OSError as error:
-            raise ProjectError('项目记忆存储不可用，媒体观察未确认。', 409, code='storage_unavailable') from error
-
     async def _dispatch(self, project_id, turn_id, session, call_id, name, arguments, roots, config, native_runtime,
                         execution_directory, motion_inspect_session, stop_event, preferred_image_model,
                         skill_catalog=None,
                         conversation_id=None, config_fingerprint=None, *, runtime_model=None, thinking='auto'):
         if name == 'observation_record':
             return await self._record_observation(
-                project_id, turn_id, conversation_id, config_fingerprint, arguments,
-            )
-        if name == 'observation_confirm':
-            return await self._confirm_observation(
                 project_id, turn_id, conversation_id, config_fingerprint, arguments,
             )
         if name == 'skill_content':

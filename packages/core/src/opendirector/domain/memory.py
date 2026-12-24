@@ -43,6 +43,8 @@ class MemoryEvidence(MemoryModel):
     assetRole: str | None = Field(default=None, max_length=64)
     configFingerprint: str = Field(pattern=FINGERPRINT_PATTERN)
     source: MemorySource
+    observationId: UUID | None = None
+    attributeKey: str | None = Field(default=None, max_length=512)
 
 
 class MemoryRecord(MemoryModel):
@@ -137,10 +139,6 @@ class ObservationRecordInput(MemoryModel):
     def _bounded_structured(cls, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
         canonical_observation_structured(value)
         return value
-
-
-class ObservationConfirmInput(MemoryModel):
-    observationId: UUID
 
 
 class MemoryJournalEntry(MemoryModel):

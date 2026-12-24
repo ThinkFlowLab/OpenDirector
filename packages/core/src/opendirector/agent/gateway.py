@@ -175,7 +175,6 @@ READ_AND_PLANNING_TOOLS = frozenset({
     'ask_user',
     'update_plan',
     'observation_record',
-    'observation_confirm',
 })
 
 
@@ -482,7 +481,7 @@ class ToolGateway:
                     **({'motion_inspect_session': self.motion_inspect_session} if name == 'motion_inspect' else {}),
                     **({'conversation_id': self.run.conversation_id,
                         'config_fingerprint': self.run.config_fingerprint}
-                       if name in {'observation_record', 'observation_confirm'} else {}))
+                       if name == 'observation_record' else {}))
                 if name in {'execute_command', 'timeline_package_import', 'motion_edit'} and isinstance(value, dict):
                     receipt = value.get('receipt') if name == 'timeline_package_import' else value
                     if receipt and receipt.get('status') == 'applied':
