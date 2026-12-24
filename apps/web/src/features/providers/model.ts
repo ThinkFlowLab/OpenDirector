@@ -1224,7 +1224,8 @@ function applyCanvasCommand(
         };
       }
       if (!node.data.settings) return node;
-      const settings = mapSettingsNodeReferences(node.data.settings, (id) =>
+      const settings = mapSettingsNodeReferences(node.data.settings, (id, key) =>
+        key !== "speechSubjectId" &&
         disconnected.some(
           (edge) => edge.source === id && edge.target === node.id,
         ) &&
@@ -1247,13 +1248,16 @@ function applyCanvasCommand(
 /** Node references are identities, unlike retained timeline/subject source snapshots. */
 export function mapSettingsNodeReferences(
   settings: GenerationSettings,
-  resolve: (id: string) => string | undefined,
+  resolve: (
+    id: string,
+    key?: "firstFrameNodeId" | "lastFrameNodeId" | "speechSubjectId",
+  ) => string | undefined,
 ): GenerationSettings {
   let next = settings;
   for (const key of ["firstFrameNodeId", "lastFrameNodeId", "speechSubjectId"] as const) {
     const before = settings[key];
     if (before === undefined) continue;
-    const after = resolve(before);
+    const after = resolve(before, key);
     if (after === before) continue;
     if (next === settings) next = { ...settings };
     if (after === undefined) delete next[key];

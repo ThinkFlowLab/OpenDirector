@@ -12,6 +12,8 @@ from test_creation_canvas_service import project, send, ver
 from opendirector.application.creation.creation_canvas import asset_ref
 from opendirector.infrastructure.creation_uploads import CreationUploads
 from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector.infrastructure.creation_projects import CreationProjects
+from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.domain.voices import voice_library_capabilities
 
 
@@ -97,6 +99,20 @@ def test_project_commands_inherit_character_voice_and_keep_line_overrides(projec
     reopened = store.snapshot(pid)
     assert next(spec for spec in reopened.generationSpecs if spec.id == first).parameters.voice == inherited
     assert next(spec for spec in reopened.generationSpecs if spec.id == second).parameters.voice == 'Ryan'
+    if scenario == 'deleted_character':
+        reopened_store = CreationProjects(LocalProjects(store.local.repository))
+        hidden = reopened_store.snapshot(pid)
+        character = next(item for item in hidden.canvasItems if item.id == item_id)
+        assert character.visible is False
+        assert send(reopened_store, pid, 'canvas.show', session=session,
+                    versions=[ver('canvas_item', character)],
+                    item=character.model_dump(mode='json')).status == 'applied'
+        shown = reopened_store.snapshot(pid)
+        assert next(item for item in shown.canvasItems if item.id == item_id).visible is True
+        assert shown.editorDocuments == hidden.editorDocuments
+        assert shown.generationSpecs == hidden.generationSpecs
+        assert all(spec.parameters.speechSubjectId == item_id
+                   for spec in shown.generationSpecs if spec.id in {first, second})
 
 
 def test_subject_slot_validation_uses_actual_media_and_fifteen_second_limit(tmp_path):
