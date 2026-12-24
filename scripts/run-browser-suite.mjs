@@ -27,6 +27,7 @@ const workflows = [
   },
   { name: "minimax h3", script: "tests/browser/providers/minimax_h3.mjs" },
   { name: "provider settings", script: "tests/browser/providers/provider_settings.mjs" },
+  { name: "folder picker", script: "tests/browser/providers/folder_picker.mjs" },
   { name: "new model discovery", script: "tests/browser/providers/new_model_discovery.mjs" },
   { name: "model select all", script: "tests/browser/providers/model_select_all.mjs" },
   { name: "shortcut hints", script: "tests/browser/shortcuts.mjs" },

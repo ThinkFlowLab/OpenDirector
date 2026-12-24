@@ -1,6 +1,17 @@
 {
   "scripts": [
     {
+      "file": "providers/live_folders.mjs",
+      "lanes": ["manual"],
+      "note": "Release checks run tests/browser/providers/live_folders.py separately on isolated shard 1/6. Real storage, canvas, draft and wizard, simulated Windows hardware and switch refusal in zh-CN and en-US."
+    },
+    {
+      "file": "providers/folder_picker.mjs",
+      "lanes": ["gate"],
+      "previewSafe": true,
+      "note": "Route-mocked folder settings and browse: bilingual project/model folder pickers, keyboard/mouse drive switching and selection, Cancel/Escape unchanged values, 360/480px narrow windows and deep paths. No host folders touched."
+    },
+    {
       "file": "ci/nextlabs_upload.mjs",
       "lanes": [
         "manual"
@@ -182,6 +193,15 @@
         "extendedFixture"
       ],
       "note": "Needs --assistant-fixture services. Builds a 100-turn session, so it is not preview-safe."
+    },
+    {
+      "file": "agent/trace_audit.mjs",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": [
+        "extendedFixture"
+      ],
+      "note": "Needs --assistant-fixture services. Checks bilingual memory and attachment audit rendering from a seeded timing audit and graceful corrupt-audit handling."
     },
     {
       "file": "agent/double_shift_chat.mjs",
