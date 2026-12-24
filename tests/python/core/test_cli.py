@@ -119,6 +119,56 @@ def check_audio_transcribe_uses_project_tool_tasks(live, select_model, monkeypat
             **({'modelConfigIds': {'audio.transcribe': model}} if select_model else {})))
 
 
+@pytest.mark.parametrize('live', [True, False])
+def test_model_verify_runs_a_pinned_transcription_without_publishing(monkeypatch, live):
+    project, deployment, config, asset, operation, output = [str(uuid4()) for _ in range(6)]
+    client = Mock(live=live, project=project, opened=False, _http=None, operation_id=None)
+    client.path.side_effect = lambda suffix: '/project' + suffix
+    monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
+    recipe = 'qwen3-asr-0.6b-cuda'
+    record = dict(id=deployment, state='stopped', recipeId=recipe, configId=config)
+    model = dict(modelId='Qwen/Qwen3-ASR-0.6B', recipes=[dict(id=recipe, engine='vllm-omni', capabilities=['asr'])])
+    inventory = dict(deployments=[record], models=[model])
+    task = dict(id=operation, projectId=project, tool='audio-transcribe', sourceAssetIds=[asset],
+                sourceFingerprint='source-hash', modelConfigIds={'audio.transcribe': config},
+                status='succeeded', outputs=[{'id': output, 'kind': 'text'}], placement='pending',
+                modelSnapshots={'audio.transcribe': {'modelId': model['modelId'], 'url': 'private-url'}})
+    gateway = client.call if live else client.request
+    gateway.return_value = inventory
+    args = ['model', 'verify', '--deployment', deployment, '--asset-id', asset, '--operation-id', operation]
+    runner = CliRunner()
+    assert runner.invoke(cli.app, args).exit_code != 0
+    client.open.assert_not_called()
+    assert gateway.call_count == 1
+    record['state'] = 'ready'
+    gateway.reset_mock()
+    gateway.side_effect = [inventory, {**task, 'status': 'queued', 'outputs': []}, task]
+    client.query.return_value = {'id': output, 'kind': 'text', 'fingerprint': 'result-hash'}
+    result = runner.invoke(cli.app, args)
+    assert result.exit_code == 0, result.exception
+    receipt = json.loads(result.output)
+    assert receipt['taskId'] == operation and receipt['configId'] == config and receipt['recipeId'] == recipe
+    assert receipt['outputs'] == [{'id': output, 'fingerprint': 'result-hash'}]
+    assert receipt['placement'] == 'pending' and 'private-url' not in result.output
+    assert gateway.call_count == 3
+    if live:
+        client.call.assert_any_call('audio_transcribe', dict(taskId=operation, sourceAssetId=asset,
+                                    modelConfigId=config), identity=UUID(operation))
+        client.request.assert_not_called()
+    else:
+        client.request.assert_any_call('POST', '/project/tool-tasks', json=dict(id=operation,
+            tool='audio-transcribe', sourceAssetIds=[asset], parameters={}, modelConfigIds={'audio.transcribe': config}))
+    gateway.side_effect = [inventory, {**task, 'status': 'running', 'outputs': []}]
+    pending = runner.invoke(cli.app, [*args, '--timeout', '0'])
+    assert pending.exit_code != 0 and json.loads(pending.output)['status'] == 'running'
+    gateway.side_effect = [inventory, {**task, 'status': 'failed', 'outputs': []}]
+    failed = runner.invoke(cli.app, args)
+    assert failed.exit_code != 0 and json.loads(failed.output)['status'] == 'failed'
+    gateway.side_effect = [inventory, {**task, 'modelConfigIds': {'audio.transcribe': str(uuid4())}}]
+    assert isinstance(runner.invoke(cli.app, args).exception, ProjectError)
+    client.query.assert_called_once_with('object.get', objectId=output)
+
+
 def test_transcription_task_cli_uses_the_original_task():
     for action in ['get', 'cancel', 'publish']:
         for live in [False, True]:

@@ -1096,15 +1096,17 @@ def audio_transcribe(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option(
                      model: Annotated[UUID | None, typer.Option(help='Speech recognition model configuration ID; prefers a ready model when omitted.')] = None):
     client = ctx.obj
     client.command = ctx.command_path
+    emit(_submit_transcription(client, asset_id, operation_id, model))
+
+
+def _submit_transcription(client, asset_id, operation_id, model):
     if client.live:
-        value = client.call('audio_transcribe', dict(taskId=str(operation_id), sourceAssetId=str(asset_id),
+        return client.call('audio_transcribe', dict(taskId=str(operation_id), sourceAssetId=str(asset_id),
             **({'modelConfigId': str(model)} if model else {})), identity=operation_id)
-    else:
-        client.open()
-        value = client.request('POST', client.path('/tool-tasks'), json=dict(id=str(operation_id),
-            tool='audio-transcribe', sourceAssetIds=[str(asset_id)], parameters={},
-            **({'modelConfigIds': {'audio.transcribe': str(model)}} if model else {})))
-    emit(value)
+    client.open()
+    return client.request('POST', client.path('/tool-tasks'), json=dict(id=str(operation_id),
+        tool='audio-transcribe', sourceAssetIds=[str(asset_id)], parameters={},
+        **({'modelConfigIds': {'audio.transcribe': str(model)}} if model else {})))
 
 
 @group("audio").command("transcription-task", help="Query a transcription task, request cancellation or publish its outputs.")
@@ -1669,6 +1671,56 @@ def select_model(models, selector):
     return matches[0]
 
 
+def _local_inventory(client, identity=None):
+    if client.live:
+        return _call_with_identity(client.call, 'local_models', {}, identity=identity)
+    return client.request('GET', '/api/local-models/inventory')
+
+
+@group('model').command('verify', help='Transcribe a project asset with a running local ASR model. / 使用本地语音识别模型转写项目素材。')
+def model_verify(ctx: typer.Context, deployment: Annotated[UUID, typer.Option()],
+                 asset_id: Annotated[UUID, typer.Option()], operation_id: Annotated[UUID, typer.Option()],
+                 timeout: Annotated[int, typer.Option(min=0, help='Seconds to wait. / 等待秒数。')] = 120):
+    client = ctx.obj
+    client.command = ctx.command_path
+    inventory = _local_inventory(client)
+    record = next((item for item in inventory['deployments'] if item['id'] == str(deployment)), None)
+    if not record or record['state'] != 'ready' or not record.get('configId'):
+        raise typer.BadParameter('Choose a ready deployment from model local. / 请从 model local 中选择已就绪的部署。')
+    model = next((model for model in inventory['models'] for recipe in model['recipes']
+                  if recipe['id'] == record['recipeId'] and recipe['engine'] == 'vllm-omni'
+                  and 'asr' in recipe['capabilities']), None)
+    if not model:
+        raise typer.BadParameter('Select a speech recognition model. / 请选择语音识别模型。')
+    task = _submit_transcription(client, asset_id, operation_id, record['configId'])
+    deadline = time.monotonic() + timeout
+    while task['status'] in ('queued', 'running'):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(.5, remaining))
+        task = (client.call('transcription_task', dict(taskId=str(operation_id), action='get')) if client.live
+                else client.request('GET', client.path(f'/tool-tasks/{operation_id}')))
+    if (task['id'] != str(operation_id) or task['tool'] != 'audio-transcribe'
+            or (client.project and task['projectId'] != str(client.project))
+            or task['sourceAssetIds'] != [str(asset_id)]
+            or task['modelConfigIds'].get('audio.transcribe') != record['configId']
+            or task['modelSnapshots']['audio.transcribe']['modelId'] != model['modelId']):
+        raise ProjectError('Transcription receipt mismatch. / 转写回执与请求不符。', 409)
+    outputs = []
+    if task['status'] == 'succeeded':
+        for item in task['outputs']:
+            asset = client.query('object.get', objectId=item['id'])
+            if asset['id'] != item['id'] or asset['kind'] != 'text' or not asset.get('fingerprint'):
+                raise ProjectError('Invalid transcript asset. / 转写结果素材无效。', 409)
+            outputs.append({'id': item['id'], 'fingerprint': asset['fingerprint']})
+    emit(dict(projectId=task['projectId'], taskId=task['id'], status=task['status'], placement=task['placement'],
+              deploymentId=record['id'], recipeId=record['recipeId'], configId=record['configId'], modelId=model['modelId'],
+              sourceAssetId=str(asset_id), sourceFingerprint=task['sourceFingerprint'], outputs=outputs))
+    if not outputs:
+        raise typer.Exit(1)
+
+
 @group('model').command('local', help='List local deployments or start and stop an installed model.')
 def model_local(ctx: typer.Context, action: Literal['list', 'start', 'stop'] = 'list',
                 recipe: str | None = None, deployment: str | None = None) -> None:
@@ -1677,8 +1729,7 @@ def model_local(ctx: typer.Context, action: Literal['list', 'start', 'stop'] = '
     if action == 'list':
         if recipe or deployment:
             raise typer.BadParameter('Use --recipe and --deployment with start or stop.')
-        emit(_call_with_identity(client.call, 'local_models', {}, identity=getattr(client, "operation_id", None)) if client.live
-             else client.request('GET', '/api/local-models/inventory'))
+        emit(_local_inventory(client, identity=getattr(client, "operation_id", None)))
         return
     if not recipe or not deployment:
         raise typer.BadParameter('Select --recipe and --deployment from model local.')
