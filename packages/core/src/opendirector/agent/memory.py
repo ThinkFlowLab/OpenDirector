@@ -626,6 +626,8 @@ def _attribute_drafts(
                     continue
                 if item.source != 'observation-attribute':
                     continue
+                if item.configFingerprint != inputs.config_fingerprint:
+                    continue
                 if _source_denial(item, denied_ids, denied_facts) is not None:
                     continue
                 allowed, _ = _merge_evidence(allowed, item)
