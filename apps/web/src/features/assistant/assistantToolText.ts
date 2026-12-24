@@ -28,6 +28,9 @@ const OBSERVATION_BY_CODE: Record<string, MessageKey> = {
   observation_context_invalid: "assistant.reply.observationContextInvalid",
   observation_config_unavailable: "assistant.reply.observationConfigUnavailable",
   observation_asset_mismatch: "assistant.reply.observationAssetMismatch",
+  observation_unknown: "assistant.reply.observationUnknown",
+  observation_stale: "assistant.reply.observationStale",
+  observation_suppressed: "assistant.reply.observationSuppressed",
 };
 
 const DOCUMENT_BY_CODE: Record<string, MessageKey> = {

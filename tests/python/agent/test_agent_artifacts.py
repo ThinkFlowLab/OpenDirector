@@ -858,3 +858,87 @@ async def test_observation_record_tool_validates_asset_and_journals_only(publica
     assert 'purpose' not in accepted and 'structured' not in accepted
     assert 'blue frame' not in json.dumps(audit)
     await gateway.close()
+
+
+@pytest.mark.anyio
+async def test_observation_confirm_tool_validates_and_is_idempotent(publication, monkeypatch):
+    from opendirector.agent.memory import fold, transition_record
+    from opendirector.infrastructure.memory_store import MemoryStore
+
+    business, run, work = publication
+    Image.new('RGB', (12, 8), 'green').save(work / 'confirm.png')
+    published = publish(publication, str(work / 'confirm.png'))
+    run.conversation_id = uuid4()
+    run.config_fingerprint = 'sha256:' + 'a' * 64
+    payload = {
+        'assetRef': published['reference'],
+        'purpose': 'composition',
+        'structured': {'summary': 'green frame'},
+        'confidence': 0.8,
+        'method': 'vision-model',
+    }
+    gateway = ToolGateway(business, run)
+    gateway.execution_directory = work
+    unknown_id = str(uuid4())
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    disabled = await gateway.call(
+        'confirm-off', 'observation_confirm', {'observationId': unknown_id},
+    )
+    assert disabled.error is None
+    assert disabled.value == {'status': 'disabled', 'confirmed': False, 'mode': 'off'}
+    assert not (run.directory / 'memory').exists()
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    run.task_stage = 'planning'
+    recorded = await gateway.call('record-ok', 'observation_record', payload)
+    assert recorded.error is None, recorded
+    unknown = await gateway.call(
+        'confirm-unknown', 'observation_confirm', {'observationId': unknown_id},
+    )
+    assert unknown.error and unknown.value['code'] == 'observation_unknown'
+    observation_id = recorded.value['observationId']
+    confirmed = await gateway.call(
+        'confirm-ok', 'observation_confirm', {'observationId': observation_id},
+    )
+    assert confirmed.error is None, confirmed
+    value = confirmed.value
+    assert value['status'] == 'confirmed' and value['confirmed'] is True
+    assert value['idempotent'] is False
+    assert value['recordStatus'] == 'active'
+    assert value['source'] == 'deterministic:v1:observation-confirm'
+    assert value['observationId'] == observation_id
+    store = MemoryStore(run.directory)
+    versions, corrupt = store.read_versions()
+    assert not corrupt and len(versions) == 1
+    assert versions[0].status == 'active' and versions[0].kind == 'observation'
+    assert store.context_index_path.exists()
+    entries, _ = store.read_journal(run.conversation_id)
+    assert len(entries) == 1
+    replay = await gateway.call(
+        'confirm-replay', 'observation_confirm', {'observationId': observation_id},
+    )
+    assert replay.error is None
+    assert replay.value['idempotent'] is True
+    assert replay.value['recordId'] == value['recordId']
+    assert len(store.read_versions()[0]) == 1
+    transition_record(store, run.project_id, versions[0].id, 'suppressed')
+    suppressed = await gateway.call(
+        'confirm-suppressed', 'observation_confirm', {'observationId': observation_id},
+    )
+    assert suppressed.error and suppressed.value['code'] == 'observation_suppressed'
+    assert fold(store.read_versions()[0]).records[str(versions[0].id)].status == 'suppressed'
+    run.config_fingerprint = None
+    no_config = await gateway.call(
+        'confirm-config', 'observation_confirm', {'observationId': observation_id},
+    )
+    assert no_config.error and no_config.value['code'] == 'observation_config_unavailable'
+    saved_conversation = run.conversation_id
+    run.config_fingerprint = 'sha256:' + 'a' * 64
+    run.conversation_id = None
+    no_context = await gateway.call(
+        'confirm-context', 'observation_confirm', {'observationId': observation_id},
+    )
+    assert no_context.error and no_context.value['code'] == 'observation_context_missing'
+    run.conversation_id = saved_conversation
+    await gateway.close()

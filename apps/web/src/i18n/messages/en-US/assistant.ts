@@ -234,6 +234,12 @@ export const assistant = {
     "The current model configuration fingerprint is unavailable, so the media observation was not recorded.",
   "assistant.reply.observationAssetMismatch":
     "An observation must reference the exact asset revision in this project. The AssetRef is stale, missing, or has the wrong kind.",
+  "assistant.reply.observationUnknown":
+    "The media observation was not found in the current conversation.",
+  "assistant.reply.observationStale":
+    "The media observation references a stale asset revision or model configuration and cannot be confirmed.",
+  "assistant.reply.observationSuppressed":
+    "This media observation was deleted or suppressed by the user and cannot be restored.",
 
   // Attachment cards and hover preview inside the conversation.
   "assistant.media.preview": "Preview {name}",

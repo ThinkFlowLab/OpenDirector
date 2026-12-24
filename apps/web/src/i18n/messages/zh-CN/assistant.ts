@@ -224,6 +224,9 @@ export const assistant = {
   "assistant.reply.observationConfigUnavailable": "无法确定当前模型配置指纹，媒体观察未记录。",
   "assistant.reply.observationAssetMismatch":
     "观察必须引用当前工程中精确匹配的素材版本（AssetRef 已过期、不存在或类型不符）。",
+  "assistant.reply.observationUnknown": "没有找到当前会话中对应的媒体观察记录。",
+  "assistant.reply.observationStale": "媒体观察引用的素材版本或模型配置已过期，无法确认。",
+  "assistant.reply.observationSuppressed": "该媒体观察已被用户删除或抑制，无法恢复。",
 
   // Attachment cards and hover preview inside the conversation.
   "assistant.media.preview": "预览素材 {name}",

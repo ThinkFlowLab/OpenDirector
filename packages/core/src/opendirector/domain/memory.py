@@ -14,7 +14,7 @@ from opendirector.domain.creation.assets import AssetRef
 
 MemoryKind = Literal['constraint', 'preference', 'decision', 'fact', 'observation', 'correction']
 MemoryStatus = Literal['candidate', 'active', 'superseded', 'suppressed', 'tombstone']
-MemorySource = Literal['preference-change', 'published-asset', 'revision', 'decision', 'remember', 'observation-record']
+MemorySource = Literal['preference-change', 'published-asset', 'revision', 'decision', 'remember', 'observation-record', 'observation-confirm', 'observation-attribute']
 FINGERPRINT_PATTERN = r'^sha256:[0-9a-f]{64}$'
 TOOLS_DIGEST = 'sha256:' + sha256(b'opendirector:agent-tools:v1').hexdigest()
 MEMORY_SECTION_NAMES = ('rules', 'observations', 'decisions')
@@ -137,6 +137,10 @@ class ObservationRecordInput(MemoryModel):
     def _bounded_structured(cls, value: dict[str, JsonValue]) -> dict[str, JsonValue]:
         canonical_observation_structured(value)
         return value
+
+
+class ObservationConfirmInput(MemoryModel):
+    observationId: UUID
 
 
 class MemoryJournalEntry(MemoryModel):

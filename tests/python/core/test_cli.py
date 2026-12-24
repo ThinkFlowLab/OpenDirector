@@ -1845,6 +1845,20 @@ def test_observation_record_forwards_payload_and_operation_id(tmp_path, monkeypa
     )
 
 
+def test_observation_confirm_forwards_id_and_operation_id(monkeypatch):
+    operation, observation = uuid4(), uuid4()
+    client = _mock_live_client(monkeypatch)
+    client.call.return_value = {'status': 'confirmed', 'confirmed': True}
+    result = CliRunner().invoke(cli.app, [
+        '--operation-id', str(operation), 'observation', 'confirm', '--id', str(observation),
+    ])
+    assert result.exit_code == 0, result.exception
+    assert json.loads(result.output)['status'] == 'confirmed'
+    client.call.assert_called_once_with(
+        'observation_confirm', {'observationId': str(observation)}, identity=operation,
+    )
+
+
 def test_observation_record_errors_localize_by_code(tmp_path, monkeypatch, capsys):
     from opendirector.domain.memory_errors import OBSERVATION_MESSAGES
 

@@ -2552,6 +2552,21 @@ def observation_record_command(
     emit(client.call("observation_record", payload, identity=client.operation_id))
 
 
+@group("observation").command(
+    "confirm",
+    help="Confirm a recorded media observation by ID and promote it into active project memory.",
+)
+def observation_confirm_command(
+    ctx: typer.Context,
+    observation_id: Annotated[UUID, typer.Option("--id", help="Observation ID returned by observation record.")],
+):
+    from opendirector.domain.memory import ObservationConfirmInput
+    client = ctx.obj
+    client.command = ctx.command_path
+    payload = ObservationConfirmInput(observationId=observation_id).model_dump(mode="json")
+    emit(client.call("observation_confirm", payload, identity=client.operation_id))
+
+
 @group("plan").command(
     "save",
     help=PLAN_SAVE_HELP,

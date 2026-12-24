@@ -38,6 +38,7 @@ from opendirector.domain.memory import (
     normalize_text,
     record_id,
 )
+from opendirector.domain.memory_errors import observation_error
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.memory_store import (
     CONTEXT_INDEX_MAX_BYTES,
@@ -95,6 +96,7 @@ class MemoryDraft:
     source: str
     status: str = 'active'
     supersedes: UUID | None = None
+    extra_evidence: tuple[MemoryEvidence, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -304,6 +306,24 @@ def _merge_evidence(existing: tuple[MemoryEvidence, ...], incoming: MemoryEviden
     return (*existing, incoming), True
 
 
+def _draft_evidence(draft: MemoryDraft) -> tuple[MemoryEvidence, ...]:
+    merged: tuple[MemoryEvidence, ...] = ()
+    for item in (draft.evidence, *draft.extra_evidence):
+        merged, _ = _merge_evidence(merged, item)
+    return merged
+
+
+def _merge_draft_evidence(
+    existing: tuple[MemoryEvidence, ...], draft: MemoryDraft,
+) -> tuple[tuple[MemoryEvidence, ...], bool]:
+    merged = tuple(existing)
+    added = False
+    for item in (draft.evidence, *draft.extra_evidence):
+        merged, changed = _merge_evidence(merged, item)
+        added = added or changed
+    return merged, added
+
+
 def _draft_key(kind: str, subject: str, text: str) -> tuple[str, str, str]:
     return kind, subject, normalize_text(text)
 
@@ -435,11 +455,163 @@ def _strict_published_asset_key(item) -> tuple[str, str] | None:
     return str(raw_id), fingerprint
 
 
+def _result_feedback_facts(snapshot) -> tuple[set[tuple[str, str, str]], set[tuple[str, str, str]]]:
+    if snapshot is None:
+        return set(), set()
+    results = {
+        str(item.id): item
+        for item in (getattr(snapshot, 'results', ()) or ())
+        if getattr(item, 'id', None) is not None
+    }
+    if not results:
+        return set(), set()
+    jobs = {
+        str(item.id): item
+        for item in (getattr(snapshot, 'jobs', ()) or ())
+        if getattr(item, 'id', None) is not None
+    }
+    adopted_ids: set[str] = set()
+    for spec in getattr(snapshot, 'generationSpecs', ()) or ():
+        current_id = getattr(spec, 'currentResultId', None)
+        if current_id is None:
+            continue
+        result = results.get(str(current_id))
+        if result is None or str(getattr(result, 'specId', '')) != str(getattr(spec, 'id', '')):
+            continue
+        adopted_ids.add(str(result.id))
+    adopted: set[tuple[str, str, str]] = set()
+    rejected: set[tuple[str, str, str]] = set()
+    for key, result in results.items():
+        ref = getattr(result, 'asset', None)
+        if ref is None:
+            continue
+        job = jobs.get(str(getattr(result, 'jobId', '')))
+        turn_id = getattr(job, 'agentRunId', None) if job is not None else None
+        if turn_id is None:
+            continue
+        fact = (str(ref.assetId), str(ref.fingerprint), str(turn_id))
+        if key in adopted_ids:
+            adopted.add(fact)
+            continue
+        feedback = getattr(result, 'feedback', None)
+        if feedback is not None and getattr(feedback, 'decision', None) == 'rejected':
+            rejected.add(fact)
+    return adopted, rejected
+
+
+def _observation_evidence(
+    entry: MemoryObservationEntry, source: str = 'observation-record',
+) -> MemoryEvidence:
+    return MemoryEvidence(
+        turnId=entry.turnId,
+        conversationId=entry.conversationId,
+        assetRef=entry.assetRef,
+        assetName=entry.assetName,
+        configFingerprint=entry.configFingerprint,
+        source=source,
+    )
+
+
+def _observation_text(entry: MemoryObservationEntry) -> str:
+    purpose = _clean_line(entry.purpose)
+    detail = _structured_detail(entry.structured)
+    return _truncate(f'{purpose}: {detail}' if detail else purpose, 2000)
+
+
+def _observation_draft(
+    inputs: MemoryTurnInput,
+    entry: MemoryObservationEntry,
+    *,
+    status: str = 'active',
+) -> MemoryDraft:
+    text = _observation_text(entry)
+    return MemoryDraft(
+        project_id=inputs.project_id,
+        kind='observation',
+        subject=_observation_subject(entry),
+        text=text,
+        summary=_truncate(text, 240),
+        evidence=_observation_evidence(entry),
+        confidence=entry.confidence,
+        source=f'deterministic:v1:observation:{entry.method}',
+        status=status,
+    )
+
+
+def _attribute_subject(asset_id: str, fingerprint: str, key: str) -> str:
+    digest = sha256(f'{fingerprint}\n{key}'.encode('utf-8')).hexdigest()[:16]
+    return f'observation.attribute.{asset_id}.{digest}'
+
+
+def _attribute_text(key: str, canonical: str) -> str:
+    return _truncate(_structured_detail({key: json.loads(canonical)}), 2000)
+
+
+def _attribute_drafts(
+    inputs: MemoryTurnInput,
+    valid_entries: list[MemoryObservationEntry],
+    rejected: set[tuple[str, str, str]],
+) -> list[MemoryDraft]:
+    by_asset: dict[tuple[str, str], list[MemoryObservationEntry]] = {}
+    for entry in valid_entries:
+        key = (str(entry.assetRef.assetId), entry.assetRef.fingerprint)
+        if (key[0], key[1], str(entry.turnId)) in rejected:
+            continue
+        by_asset.setdefault(key, []).append(entry)
+    drafts: list[MemoryDraft] = []
+    for (asset_id, fingerprint), asset_rows in sorted(by_asset.items()):
+        values: dict[str, dict[str, list[MemoryObservationEntry]]] = {}
+        for entry in asset_rows:
+            for attr_key in sorted(entry.structured):
+                canonical = json.dumps(
+                    entry.structured[attr_key], sort_keys=True, separators=(',', ':'),
+                    ensure_ascii=False, allow_nan=False,
+                )
+                values.setdefault(attr_key, {}).setdefault(canonical, []).append(entry)
+        for attr_key in sorted(values):
+            ordered = sorted(values[attr_key].items())
+            all_entries = [entry for _, group in ordered for entry in group]
+            if len({_observation_identity(entry) for entry in all_entries}) <= 1:
+                continue
+            conflict = len(ordered) > 1
+            for canonical, group in ordered:
+                turns = {str(entry.turnId) for entry in group}
+                if len(turns) < 2 and not conflict:
+                    continue
+                status = 'active' if not conflict and len(turns) >= 2 else 'candidate'
+                merged: tuple[MemoryEvidence, ...] = ()
+                seen: set[str] = set()
+                for entry in group:
+                    if str(entry.id) in seen:
+                        continue
+                    seen.add(str(entry.id))
+                    merged, _ = _merge_evidence(
+                        merged, _observation_evidence(entry, source='observation-attribute'),
+                    )
+                if not merged:
+                    continue
+                text = _attribute_text(attr_key, canonical)
+                drafts.append(MemoryDraft(
+                    project_id=inputs.project_id,
+                    kind='observation',
+                    subject=_attribute_subject(asset_id, fingerprint, attr_key),
+                    text=text,
+                    summary=_truncate(text, 240),
+                    evidence=merged[0],
+                    extra_evidence=merged[1:],
+                    confidence=min(entry.confidence for entry in group),
+                    source='deterministic:v1:observation-attribute',
+                    status=status,
+                ))
+    return drafts
+
+
 def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
     if not inputs.config_fingerprint:
         return []
     assets = asset_entries(inputs.snapshot)
     journal_entries = tuple(inputs.journal_entries or ())
+    adopted_facts, rejected_facts = _result_feedback_facts(inputs.snapshot)
     complete_turns = {
         str(item.turnId)
         for item in journal_entries
@@ -504,7 +676,7 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
             explicit_key=_strict_published_asset_key(published),
         )
 
-    groups: dict[tuple, list[MemoryObservationEntry]] = {}
+    valid_entries: list[MemoryObservationEntry] = []
     for entry in sorted(entries, key=lambda item: (item.seq, str(item.id))):
         if entry.configFingerprint != inputs.config_fingerprint:
             continue
@@ -513,6 +685,10 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
             current = assets.get(str(ref.assetId))
             if current is None or current['fingerprint'] != ref.fingerprint:
                 continue
+        valid_entries.append(entry)
+
+    groups: dict[tuple, list[MemoryObservationEntry]] = {}
+    for entry in valid_entries:
         groups.setdefault(_observation_identity(entry), []).append(entry)
 
     drafts: list[MemoryDraft] = []
@@ -520,38 +696,26 @@ def _observation_drafts(inputs: MemoryTurnInput) -> list[MemoryDraft]:
         first = group[0]
         key = (str(first.assetRef.assetId), first.assetRef.fingerprint)
         turns = {str(entry.turnId) for entry in group}
+        facts = {(key[0], key[1], str(entry.turnId)) for entry in group}
+        rejected = bool(facts & rejected_facts)
+        adopted = bool(facts & adopted_facts)
         same_turn_reference = (
             inputs.snapshot is not None
             and bool(turns & explicit_reference_turns.get(key, set()))
         )
         if (
-            len(turns) < 2
+            not rejected
+            and not adopted
+            and len(turns) < 2
             and len(reference_turns.get(key, ())) < 2
             and not same_turn_reference
         ):
             continue
         for entry in group:
-            purpose = _clean_line(entry.purpose)
-            detail = _structured_detail(entry.structured)
-            text = _truncate(f'{purpose}: {detail}' if detail else purpose, 2000)
-            drafts.append(MemoryDraft(
-                project_id=inputs.project_id,
-                kind='observation',
-                subject=_observation_subject(entry),
-                text=text,
-                summary=_truncate(text, 240),
-                evidence=MemoryEvidence(
-                    turnId=entry.turnId,
-                    conversationId=entry.conversationId,
-                    assetRef=entry.assetRef,
-                    assetName=entry.assetName,
-                    configFingerprint=entry.configFingerprint,
-                    source='observation-record',
-                ),
-                confidence=entry.confidence,
-                source=f'deterministic:v1:observation:{entry.method}',
-                status='active',
+            drafts.append(_observation_draft(
+                inputs, entry, status='suppressed' if rejected else 'active',
             ))
+    drafts.extend(_attribute_drafts(inputs, valid_entries, rejected_facts))
     return drafts
 
 
@@ -725,7 +889,7 @@ def promote(
             subject=draft.subject,
             text=draft.text,
             summary=draft.summary,
-            evidence=(draft.evidence,),
+            evidence=_draft_evidence(draft),
             confidence=draft.confidence,
             source=draft.source,
             supersedes=supersedes,
@@ -769,6 +933,18 @@ def promote(
                     emit_update(old, status='superseded')
         if existing is not None and existing.status in {'tombstone', 'suppressed'}:
             continue
+        if draft.status == 'suppressed':
+            if existing is None:
+                emit_new(draft)
+                continue
+            merged, _ = _merge_draft_evidence(existing.evidence, draft)
+            emit_update(
+                existing,
+                status='suppressed',
+                evidence=merged,
+                confidence=max(existing.confidence, draft.confidence),
+            )
+            continue
         if existing is not None and existing.status == 'superseded':
             if draft.status != 'active':
                 continue
@@ -786,7 +962,7 @@ def promote(
                 ):
                     emit_update(old, status='superseded')
                     supersedes = old.id
-            merged, _ = _merge_evidence(existing.evidence, draft.evidence)
+            merged, _ = _merge_draft_evidence(existing.evidence, draft)
             emit_update(
                 existing,
                 status='active',
@@ -796,7 +972,14 @@ def promote(
             )
             continue
         if existing is not None and existing.status == 'candidate':
-            merged, added = _merge_evidence(existing.evidence, draft.evidence)
+            merged, added = _merge_draft_evidence(existing.evidence, draft)
+            source = existing.source
+            if (
+                draft.kind == 'observation'
+                and draft.status == 'active'
+                and draft.source == 'deterministic:v1:observation-confirm'
+            ):
+                source = draft.source
             if draft.kind == 'correction':
                 turns = {str(item.turnId) for item in merged}
                 status = 'active' if len(turns) >= 2 or draft.status == 'active' else 'candidate'
@@ -807,18 +990,22 @@ def promote(
             else:
                 status = 'candidate'
                 confidence = min(1.0, round(max(existing.confidence, draft.confidence) + (0.05 if added else 0.0), 3))
-            if status == existing.status and not added and confidence == existing.confidence:
+            if status == existing.status and not added and confidence == existing.confidence and source == existing.source:
                 continue
-            emit_update(existing, status=status, evidence=merged, confidence=confidence)
+            emit_update(existing, status=status, evidence=merged, confidence=confidence, source=source)
             continue
         if existing is not None and existing.status == 'active':
             if draft.kind == 'preference':
                 continue
-            merged, added = _merge_evidence(existing.evidence, draft.evidence)
-            if not added and existing.status == draft.status:
+            merged, added = _merge_draft_evidence(existing.evidence, draft)
+            status = 'candidate' if draft.kind == 'observation' and draft.status == 'candidate' else existing.status
+            source = existing.source
+            if draft.kind == 'observation' and draft.source == 'deterministic:v1:observation-confirm':
+                source = draft.source
+            if not added and status == existing.status and source == existing.source:
                 continue
             confidence = min(1.0, round(max(existing.confidence, draft.confidence) + 0.05, 3))
-            emit_update(existing, evidence=merged, confidence=confidence)
+            emit_update(existing, status=status, evidence=merged, confidence=confidence, source=source)
             continue
         if draft.kind in {'correction', 'fact'} and draft.subject in {'revision', 'remember'}:
             matching = [
@@ -829,7 +1016,7 @@ def promote(
             ]
             if matching:
                 old = sorted(matching, key=lambda item: (item.seq, str(item.id)))[-1]
-                merged, added = _merge_evidence(old.evidence, draft.evidence)
+                merged, added = _merge_draft_evidence(old.evidence, draft)
                 status = old.status
                 if old.kind == 'correction':
                     turns = {str(item.turnId) for item in merged}
@@ -882,6 +1069,49 @@ def reconcile_assets(
             'status': 'tombstone',
             'updatedAt': timestamp,
             'tombstonedAt': timestamp,
+        })
+        versions.append(updated)
+        current[key] = updated
+    return versions
+
+
+def reconcile_feedback(
+    index: MemoryIndex,
+    snapshot,
+    *,
+    now: str | None = None,
+) -> list[MemoryRecord]:
+    timestamp = now or now_iso()
+    adopted_facts, rejected_facts = _result_feedback_facts(snapshot)
+    if not adopted_facts and not rejected_facts:
+        return []
+    seq = index.seq
+    current = dict(index.records)
+    versions: list[MemoryRecord] = []
+    for key in sorted(current):
+        record = current[key]
+        if record.kind != 'observation' or record.status not in {'active', 'candidate'}:
+            continue
+        facts = {
+            (str(item.assetRef.assetId), item.assetRef.fingerprint, str(item.turnId))
+            for item in record.evidence
+            if item.assetRef is not None
+        }
+        if facts & rejected_facts:
+            status = 'suppressed'
+        elif (
+            record.status == 'candidate'
+            and not record.subject.startswith('observation.attribute.')
+            and facts & adopted_facts
+        ):
+            status = 'active'
+        else:
+            continue
+        seq += 1
+        updated = record.model_copy(update={
+            'seq': seq,
+            'status': status,
+            'updatedAt': timestamp,
         })
         versions.append(updated)
         current[key] = updated
@@ -1813,8 +2043,12 @@ def record_turn(
             drafts = extract_turn(inputs)
             if snapshot is not None:
                 reconciled = reconcile_assets(index, asset_entries(snapshot), now=timestamp)
-            if reconciled:
-                index = fold([*versions, *reconciled])
+                if reconciled:
+                    index = fold([*versions, *reconciled])
+                feedback_updates = reconcile_feedback(index, snapshot, now=timestamp)
+                if feedback_updates:
+                    reconciled = [*reconciled, *feedback_updates]
+                    index = fold([*versions, *reconciled])
             promoted = promote(drafts, index, config_fingerprint=config_fingerprint, now=timestamp)
             new_versions = [*reconciled, *promoted]
         check_deadline(cancel, deadline)
@@ -1978,6 +2212,163 @@ def record_observation(
                 'purpose': entry.purpose,
                 'method': entry.method,
                 'confidence': entry.confidence,
+            }
+
+
+def confirm_observation(
+    store: MemoryStore,
+    *,
+    project_id: UUID,
+    conversation_id: UUID,
+    turn_id: UUID,
+    observation_id: UUID,
+    snapshot: object | None,
+    config_fingerprint: str,
+    guard=None,
+    now: str | None = None,
+    cancel=None,
+    deadline: float | None = None,
+) -> dict:
+    check_deadline(cancel, deadline)
+    timestamp = now or now_iso()
+    if not store.exists():
+        raise observation_error('observation_unknown')
+    with memory_lock(store, cancel, deadline, guard):
+        check_deadline(cancel, deadline)
+        with (guard() if guard is not None else nullcontext()):
+            entries, _ = store.read_journal(conversation_id)
+            entry = next(
+                (
+                    item for item in entries
+                    if isinstance(item, MemoryObservationEntry)
+                    and str(item.id) == str(observation_id)
+                ),
+                None,
+            )
+            if entry is None:
+                raise observation_error('observation_unknown')
+            versions, corrupt_tail = store.read_versions()
+            index = fold(versions)
+            previous = store.read_state()
+            subject = _observation_subject(entry)
+            text = _observation_text(entry)
+            draft = MemoryDraft(
+                project_id=project_id,
+                kind='observation',
+                subject=subject,
+                text=text,
+                summary=_truncate(text, 240),
+                evidence=_observation_evidence(entry),
+                extra_evidence=(MemoryEvidence(
+                    turnId=turn_id,
+                    conversationId=conversation_id,
+                    assetRef=entry.assetRef,
+                    assetName=entry.assetName,
+                    configFingerprint=config_fingerprint,
+                    source='observation-confirm',
+                ),),
+                confidence=entry.confidence,
+                source='deterministic:v1:observation-confirm',
+                status='active',
+            )
+            exact_id = str(record_id(project_id, 'observation', subject, text))
+            existing = index.records.get(exact_id)
+            if existing is None:
+                matches = [
+                    record for record in index.records.values()
+                    if _same_identity(record, draft)
+                ]
+                if matches:
+                    existing = sorted(matches, key=lambda item: (item.seq, str(item.id)))[-1]
+            if existing is not None and existing.status in {'tombstone', 'suppressed'}:
+                raise observation_error('observation_suppressed')
+            assets = asset_entries(snapshot) if snapshot is not None else {}
+            current = assets.get(str(entry.assetRef.assetId))
+            if (
+                current is None
+                or int(current['revision']) != int(entry.assetRef.revision)
+                or str(current['fingerprint']) != entry.assetRef.fingerprint
+                or str(current['kind']) != str(entry.assetRef.kind)
+                or entry.configFingerprint != config_fingerprint
+            ):
+                raise observation_error('observation_stale')
+            if (
+                existing is not None
+                and existing.status == 'active'
+                and any(item.source == 'observation-confirm' for item in existing.evidence)
+            ):
+                state = previous or build_state(index, None)
+                if store.read_context_index() is None:
+                    _refresh_context_index_safe(store, index, state.version)
+                return {
+                    'status': 'confirmed',
+                    'confirmed': True,
+                    'idempotent': True,
+                    'mode': memory_mode(),
+                    'observationId': str(entry.id),
+                    'recordId': str(existing.id),
+                    'recordStatus': existing.status,
+                    'source': existing.source,
+                    'assetId': str(entry.assetRef.assetId),
+                    'fingerprint': entry.assetRef.fingerprint,
+                    'version': state.version,
+                }
+            promoted = promote([draft], index, now=timestamp)
+            if promoted:
+                if corrupt_tail or not store.records_path.exists():
+                    store.replace_records([*versions, *promoted])
+                else:
+                    for item in promoted:
+                        check_deadline(cancel, deadline)
+                        store.append_record(item)
+            all_versions = [*versions, *promoted]
+            new_index = fold(all_versions)
+            compacted = False
+            if promoted:
+                size = store.records_bytes()
+                if size > RECORD_COMPACT_BYTES or len(all_versions) > RECORD_VERSION_RATIO * max(1, len(new_index.records)):
+                    check_deadline(cancel, deadline)
+                    store.compact_records(all_versions, new_index.records)
+                    compacted = True
+            record = new_index.records.get(exact_id)
+            if record is None:
+                matches = [
+                    item for item in new_index.records.values()
+                    if _same_identity(item, draft)
+                ]
+                record = sorted(matches, key=lambda item: (item.seq, str(item.id)))[-1]
+            new_state = build_state(new_index, previous)
+            store.write_state(new_state)
+            _refresh_context_index_safe(store, new_index, new_state.version)
+            _append_event_safe(store, {
+                'type': 'confirm',
+                'at': timestamp,
+                'mode': memory_mode(),
+                'conversationId': str(conversation_id),
+                'turnId': str(turn_id),
+                'observationId': str(entry.id),
+                'recordId': str(record.id),
+                'assetId': str(entry.assetRef.assetId),
+                'revision': entry.assetRef.revision,
+                'fingerprint': entry.assetRef.fingerprint,
+                'purpose': entry.purpose,
+                'method': entry.method,
+                'confidence': entry.confidence,
+                'compacted': compacted,
+                'version': new_state.version,
+            })
+            return {
+                'status': 'confirmed',
+                'confirmed': True,
+                'idempotent': False,
+                'mode': memory_mode(),
+                'observationId': str(entry.id),
+                'recordId': str(record.id),
+                'recordStatus': record.status,
+                'source': record.source,
+                'assetId': str(entry.assetRef.assetId),
+                'fingerprint': entry.assetRef.fingerprint,
+                'version': new_state.version,
             }
 
 
