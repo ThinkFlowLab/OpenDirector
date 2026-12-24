@@ -1,4 +1,9 @@
 export const canvasWorkspace = {
+  "canvas.linked.verifying": "جارٍ التحقق من الأصل",
+  "canvas.linked.renewConsent":
+    "استأنف المهمة الأصلية لتأكيد الملفات المرتبطة والوجهة.",
+  "canvas.linked.frozenUnavailable":
+    "تعذّر التحقق من المدخلات المحفوظة. أُوقف الإرسال.",
   "canvas.workspace.preview.mode": "وضع المعاينة",
   "canvas.workspace.preview.request": "التحرير في هذه النافذة",
   "canvas.workspace.help.toggleAssistant":

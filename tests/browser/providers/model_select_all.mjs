@@ -102,7 +102,7 @@ const copy = {
     startSetup: "ابدأ الآن", configureLanguage: "أعدّ نموذج لغة", addLanguage: "إضافة نموذج لغة",
     current: "الحالي", currentAria: id => `استخدام \u2068${id}\u2069 كنموذج حالي`,
     willEnableOne: model => `سيتم تفعيل \u20681\u2069 نموذج؛ المتابعة باستخدام \u2068${model}\u2069`,
-    saveAndContinue: "حفظ ومتابعة", chooseHarness: "اختر بيئة مساعد موجودة",
+    saveAndContinue: "حفظ ومتابعة", chooseMode: "اختر طريقة الإنشاء",
   },
 };
 
