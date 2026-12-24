@@ -707,6 +707,17 @@ def test_bailian_error_codes_are_arabic():
         assert ARABIC_BY_CODE[code] == arabic
 
 
+def test_linked_media_import_error_codes_are_arabic():
+    from opendirector_api.localization import ARABIC_BY_CODE, ENGLISH_BY_CODE
+    expected = {
+        'media_too_large': 'يتجاوز هذا الملف الأصلي حد الذاكرة لهذه العملية. قصّه أولًا أو استخدم أداة بث.',
+        'import_closed': 'لم يعد هذا الإجراء متاحًا لعملية الاستيراد هذه. تحقق من حالتها الحالية.',
+    }
+    for code, arabic in expected.items():
+        assert code in ENGLISH_BY_CODE
+        assert ARABIC_BY_CODE[code] == arabic
+
+
 def test_observation_errors_arabic_primary_subtag_only():
     from opendirector.domain.memory_errors import OBSERVATION_ARABIC, OBSERVATION_MESSAGES
 
