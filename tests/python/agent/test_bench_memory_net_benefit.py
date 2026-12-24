@@ -105,3 +105,9 @@ def test_aggregate_rejects_repeat_mismatch():
     changed['inputBytes'] += 1
     with pytest.raises(AssertionError, match='repeat mismatch'):
         bench._aggregate([off, changed], 'off')
+    drifted = copy.deepcopy(off)
+    drifted['turns'][0]['inputBytes'] += 1
+    drifted['turns'][1]['inputBytes'] -= 1
+    assert drifted['inputBytes'] == off['inputBytes']
+    with pytest.raises(AssertionError, match='repeat mismatch for turn'):
+        bench._aggregate([off, drifted], 'off')

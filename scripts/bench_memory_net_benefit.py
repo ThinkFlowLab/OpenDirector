@@ -15,7 +15,6 @@ from pathlib import Path
 from uuid import UUID, uuid5
 
 HERE = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(HERE / 'packages' / 'core' / 'src'), str(HERE / 'apps' / 'api' / 'src')]
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -508,12 +507,33 @@ def _aggregate(mode_results, mode):
         'definitionCorrectionTurns',
         'failedTurns',
         'correctionOrFailedTurns',
+        'assistantStatuses',
     ]
     first = mode_results[0]
+    first_turns = [
+        {key: value for key, value in turn.items() if key != 'turnLatencyMs'}
+        for turn in first['turns']
+    ]
     for other in mode_results[1:]:
         for key in keys:
             if first[key] != other[key]:
                 raise AssertionError(f'{mode} repeat mismatch for {key}: {first[key]} != {other[key]}')
+        other_turns = [
+            {key: value for key, value in turn.items() if key != 'turnLatencyMs'}
+            for turn in other['turns']
+        ]
+        if len(first_turns) != len(other_turns):
+            raise AssertionError(
+                f'{mode} repeat mismatch for turn count: {len(first_turns)} != {len(other_turns)}')
+        for index, (first_turn, other_turn) in enumerate(zip(first_turns, other_turns)):
+            if first_turn != other_turn:
+                fields = sorted(
+                    key for key in set(first_turn) | set(other_turn)
+                    if first_turn.get(key) != other_turn.get(key)
+                )
+                raise AssertionError(
+                    f'{mode} repeat mismatch for turn {index} {fields}: '
+                    f'{first_turn} != {other_turn}')
     latencies = [value for result in mode_results for value in result['turnLatencyMs']]
     total_turns = sum(result['samples']['turns'] for result in mode_results)
 
