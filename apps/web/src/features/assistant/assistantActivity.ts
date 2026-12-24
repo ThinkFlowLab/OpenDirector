@@ -17,6 +17,14 @@ export function hasPlanWrites(task: DecisionTask): boolean {
   );
 }
 
+export function canReviewPlan(task: DecisionTask): boolean {
+  return task.mode === "ask" || !!task.planOnly || task.stage === "waiting_confirmation" ||
+    !!task.executionContinuationId ||
+    (task.stage === "status_unknown" && !!task.pendingContinuationId &&
+      !!task.plan?.steps.some(step => step.status === "completed")) ||
+    ((task.stage === "answer_saved" || task.stage === "status_unknown") && hasPlanWrites(task));
+}
+
 export function shouldShowPlanConfirmation(
   task: DecisionTask | null | undefined,
   turnId: string | undefined,
@@ -26,7 +34,7 @@ export function shouldShowPlanConfirmation(
     task?.plan &&
       turnId &&
       task.plan.updatedAtTurnId === turnId &&
-      (task.mode === "ask" || task.planOnly) &&
+      canReviewPlan(task) &&
       (!decisionStatus ||
         (task.stage === "answer_saved" && hasPlanWrites(task) &&
           (decisionStatus === "answer_saved" || decisionStatus === "resume_failed")) ||

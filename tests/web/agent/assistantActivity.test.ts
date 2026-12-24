@@ -74,8 +74,6 @@ const plannedTask: DecisionTask = {
 test("plan confirmation is shown for Ask and plan-only tasks, never plain Auto progress plans", () => {
   assert.equal(shouldShowPlanConfirmation(plannedTask, "turn-1"), true);
   assert.equal(shouldShowPlanConfirmation({ ...plannedTask, mode: "auto", planOnly: true }, "turn-1"), true);
-  assert.equal(shouldShowPlanConfirmation({ ...plannedTask, mode: "auto" }, "turn-1"), false);
-  assert.equal(shouldShowPlanConfirmation({ ...plannedTask, mode: "auto", planOnly: false }, "turn-1"), false);
 });
 
 test("plan confirmation belongs only to the segment that last updated the plan", () => {
@@ -85,12 +83,12 @@ test("plan confirmation belongs only to the segment that last updated the plan",
   assert.equal(shouldShowPlanConfirmation(null, "turn-1"), false);
 });
 
-test("Auto progress and answer continuations never expose Ask confirmation", () => {
+test("Auto shows the answered plan on its own turn and hides ordinary progress", () => {
   const task: DecisionTask = {
     ...plannedTask, mode: "auto", taskId: "turn-1", segmentTurnIds: ["turn-1", "resume"],
     plan: { ...plannedTask.plan!, updatedAtTurnId: "resume" },
   };
-  assert.equal(shouldShowPlanConfirmation(task, "resume"), false);
+  assert.equal(shouldShowPlanConfirmation(task, "resume"), true);
   assert.equal(shouldShowPlanConfirmation(task, "turn-1"), false);
   assert.equal(shouldShowPlanConfirmation(task, "resume", "waiting_input"), false);
   assert.equal(shouldShowPlanConfirmation({ ...task, stage: "running", plan: plannedTask.plan }, "turn-1"), false);
@@ -115,6 +113,7 @@ test("an answered question exposes revision controls only for plans with prior w
     assert.equal(shouldShowPlanConfirmation(task, "turn-1", "waiting_input"), false);
     for (const status of ["answer_saved", "resume_failed"] as const) {
       assert.equal(shouldShowPlanConfirmation(task, "turn-1", status), visible, `${receipt} / ${status}`);
+      assert.equal(shouldShowPlanConfirmation({ ...task, mode: "auto" }, "turn-1", status), visible);
       assert.equal(shouldShowPlanConfirmation(task, "earlier-turn", status), false);
     }
   }
@@ -134,13 +133,22 @@ test("an interrupted continuation keeps the partial plan and its manual revision
   };
   assert.equal(shouldShowPlanConfirmation(interrupted, "continuation"), false);
   assert.equal(shouldShowPlanConfirmation(interrupted, "turn-1", "resuming"), false);
+  for (const kind of ["read", "inspection"] as const) {
+    const task: DecisionTask = {
+      ...interrupted, mode: "auto", pendingContinuationId: "continuation",
+      plan: { ...plan, steps: [{ ...plan.steps[0], kind }, plan.steps[1]] },
+      acceptedReceipts: [{ callId: "cli:op", status: "verified" }],
+    };
+    assert.equal(shouldShowPlanConfirmation(task, "turn-1", "status_unknown"), true, kind);
+    assert.equal(shouldShowPlanConfirmation(task, "continuation"), false);
+  }
   const revised: DecisionTask = {
     ...interrupted, stage: "waiting_confirmation", planRevision: 2,
     plan: { ...plan, revision: 2, modelAuthored: false },
   };
   for (const task of [interrupted, revised]) {
     assert.equal(shouldShowPlanConfirmation(task, "turn-1", "status_unknown"), true);
-    assert.equal(shouldShowPlanConfirmation({ ...task, mode: "auto" }, "turn-1", "status_unknown"), false);
+    assert.equal(shouldShowPlanConfirmation({ ...task, mode: "auto" }, "turn-1", "status_unknown"), true);
   }
 });
 
@@ -700,6 +708,30 @@ test("the running turn id stays out of the conversation that drafts are saved fr
   assert.equal(result.activeTurnId, "turn-1");
   assert.equal("activeTurnId" in result.conversation, false);
   assert.equal(result.conversation.messages[0]!.status, "streaming");
+});
+
+test("an interrupted segment resumes after the last complete frame without repeating the POST", async (t) => {
+  const conversation = { conversationId: "chat", messages: [] };
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    calls.push(`${init.method ?? "GET"} ${url.split("/assistant/")[1]}`);
+    return init.method === "POST" ? sse([
+      { seq: 0, type: "start", turnId: "server-turn", conversation },
+      { seq: 1, type: "delta", text: "first" },
+    ]) : sse([{ seq: 2, type: "end", conversation }]);
+  });
+  const events: string[] = [];
+  const record = (event: ChatEvent) => { events.push(event.type); };
+  const { signal } = new AbortController();
+  await streamDecisionContinuation("project", "answer", signal, record);
+  await streamPlanConfirmation("project", "task", 1, signal, record);
+  const resume = "GET turns/server-turn/events?conversationId=chat&after=2";
+  assert.deepEqual(calls, ["POST continuations/answer", resume, "POST tasks/task/confirm-plan", resume]);
+  assert.deepEqual(events, ["start", "delta", "end", "start", "delta", "end"]);
+  const closing = new AbortController();
+  await assert.rejects(streamDecisionContinuation("project", "answer", closing.signal, () => closing.abort()),
+    { name: "AbortError" });
+  assert.equal(calls.length, 5);
 });
 
 test("streaming continuation and plan confirmation recover a lapsed lease once", async (t) => {

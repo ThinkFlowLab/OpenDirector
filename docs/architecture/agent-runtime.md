@@ -152,7 +152,7 @@ Ask 或仅规划任务在正常规划流程中保存计划后进入 `waiting_con
 
 执行中的 Ask 回合可用 `ask_user` 暂停并提出问题。仅提问时保留步骤操作标识和原有回执，撤销执行确认。已完成但脱离当前计划的回执允许这次暂停，实际改版仍需确认保留或重做的步骤。已匹配步骤的待核对写入随暂停保留，未匹配的待核对写入仍阻止含写入步骤的新版。等待回答时，工具网关拒绝 `plan save` 及其他后续工具调用。重放已答复或失效的问题返回已保存的状态，只有待回答的题组触发 Runtime 暂停和 `decision` 事件。
 
-已开启计划修订回合时，明确选择须通过 `expectedTurnId` 指向当前 `latestTurnId`。答复已保存或正在接续时，明确选择须绑定当前计划版本，并通过 `expectedTurnId` 指向 `pendingContinuationId`。存储层校验依赖版本，保留原答案回执、完成该次答复接续，并把新版置为待确认。旧接续不能再写计划。
+已开启计划修订回合时，明确选择须通过 `expectedTurnId` 指向当前 `latestTurnId`。答复接续尚未完成时（包括派发后中断、状态待核对），明确选择须绑定当前计划版本，并通过 `expectedTurnId` 指向 `pendingContinuationId`。存储层校验依赖版本，保留原答案回执、完成该次答复接续，并把新版置为待确认。旧接续不能再写计划。
 
 调整时可通过 `steps` 提交有序的结构化步骤，使用与 `update_plan` 相同的内容和类型字段。这可保留 `read` 和 `inspection` 类型。仅提交 `steps` 时沿用现有计划说明。使用 `prompt` 提交 Markdown 时，列表条目按写入步骤解析。
 
@@ -164,7 +164,7 @@ After a user removes an executed write step, its receipt remains in the executio
 
 An executing Ask turn can pause with `ask_user`. A question without a proposed plan preserves step operation IDs and receipts and revokes execution approval. Detached receipts for completed writes allow this pause. A later plan update still requires the user to choose which steps to retain or rerun. A pause carries unresolved writes that match a current step. Unmatched unresolved writes still block a new revision containing a write. While waiting for the answer, the gateway rejects `plan save` and other follow-up tool calls. Replaying an answered or invalidated question returns its saved status. Only a question awaiting an answer pauses the runtime and emits a `decision` event.
 
-An explicit selection during a planning refinement must set `expectedTurnId` to the current `latestTurnId`. While an answer is saved or resuming, the selection must bind the current plan revision and set `expectedTurnId` to `pendingContinuationId`. The store verifies the recorded dependencies, preserves the answer receipt, completes that continuation, and saves the new revision for confirmation. The old continuation loses plan-save authority.
+An explicit selection during a planning refinement must set `expectedTurnId` to the current `latestTurnId`. While an answer continuation is pending, including after an interruption leaves its status unknown, the selection must bind the current plan revision and set `expectedTurnId` to `pendingContinuationId`. The store verifies the recorded dependencies, preserves the answer receipt, completes that continuation, and saves the new revision for confirmation. The old continuation loses plan-save authority.
 
 An adjustment can provide ordered `steps` with the same content and kind fields as `update_plan`, preserving `read` and `inspection` kinds. Providing `steps` alone keeps the current plan summary. When the adjustment uses `prompt` for Markdown, list items are interpreted as write steps.
 

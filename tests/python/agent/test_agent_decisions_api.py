@@ -821,6 +821,12 @@ def test_plan_actions_use_latest_selection(configured_agent, monkeypatch, action
     ('read', 'reorder', None),
     ('read', 'expand', None),
     ('write', 'replace', False),
+    ('write', 'followup', True),
+    ('write', 'followup', False),
+    ('write', 'stale-followup', True),
+    ('write', 'interrupted', True),
+    ('write', 'interrupted', False),
+    ('write', 'stale-interrupted', True),
     ('write', 'deleted', True),
     ('write', 'deleted', False),
     ('write', 'reorder', True),
@@ -831,11 +837,18 @@ def test_plan_actions_use_latest_selection(configured_agent, monkeypatch, action
 ])
 def test_plan_receipts_follow_selected_inputs(configured_agent, monkeypatch, kind, selection, retain):
     processed, failures = [], []
+    interrupted = selection.endswith('interrupted')
+    followup = interrupted or selection.endswith('followup')
 
     async def stream(runtimes, run):
         gateway = ToolGateway(runtimes.business, run)
         try:
-            if run.task_stage == 'planning':
+            if followup and run.task_stage == 'planning' and run.current_plan:
+                yield await ask_event(gateway, 'duration')
+            elif interrupted and run.task_stage == 'resuming':
+                await run.on_dispatched()
+                raise RuntimeError('Interrupted after dispatch')
+            elif run.task_stage in {'planning', 'resuming'}:
                 saved = await gateway.call('plan', 'update_plan', {
                     'summary': 'Process selected files', 'steps': [{'content': 'Process first file', 'kind': kind}],
                 })
@@ -845,6 +858,8 @@ def test_plan_receipts_follow_selected_inputs(configured_agent, monkeypatch, kin
                     yield {'type': 'task', 'task': saved.value['task']}
             else:
                 step, = run.current_plan['steps']
+                if processed and followup:
+                    assert any('12 seconds' in message['content'] for message in run.messages)
                 if step['status'] != 'completed':
                     name = run.turn_references[0].name
                     processed.append(name)
@@ -871,8 +886,9 @@ def test_plan_receipts_follow_selected_inputs(configured_agent, monkeypatch, kin
     with TestClient(create_app(configured_agent), headers=session_headers()) as client:
         pid, root = open_project(client, 'Receipt inputs')
         a, b = (write_script(client, pid, root, name) for name in ('a', 'b'))
-        initial = [a] if selection in {'replace', 'deleted', 'expand'} else [a, b]
-        replacement = {'replace': [b], 'deleted': [b], 'reorder': [b, a], 'expand': [a, b], 'same': initial}.get(selection, [])
+        replace = followup or selection in {'replace', 'deleted'}
+        initial = [a] if replace or selection == 'expand' else [a, b]
+        replacement = [b] if replace else {'reorder': [b, a], 'expand': [a, b], 'same': initial}.get(selection, [])
         task, = ask_turn(client, root, 'Process the first file', assets=initial)['tasks']
         path = root + f"/assistant/tasks/{task['taskId']}"
         confirm = path + '/confirm-plan'
@@ -887,18 +903,42 @@ def test_plan_receipts_follow_selected_inputs(configured_agent, monkeypatch, kin
                 assert client.get(root + '/assistant').json()['decisions'][0]['status'] == 'invalidated'
         if selection == 'rename':
             rename_script(client, pid, root, a)
-        task, = ask_turn(client, root, 'Use this selection instead', assets=replacement)['tasks']
-        if retain is not None:
+        revised = ask_turn(client, root, 'Use this selection instead', assets=replacement)
+        task, = revised['tasks']
+        if followup:
+            answer = submit_answer(client, root, revised['decisions'][-1], 'duration', 'custom', customText='12 seconds')
+            resumed = frames(client.post(root + f"/assistant/continuations/{answer['continuationId']}"))[-1]
+            task, = resumed['conversation']['tasks']
+            assert task['stage'] == ('status_unknown' if interrupted else 'answer_saved')
+            assert failures == ([] if interrupted else ['plan_step_reexecution_required'])
+        elif retain is not None:
             task, = ask_turn(client, root, 'Use the same steps')['tasks']
             assert failures == ['plan_step_reexecution_required'] * 2
             assert task['stage'] == 'planning' and task['planRevision'] == paused['planRevision']
+        if retain is not None:
             assert client.post(confirm, json={'planRevision': task['planRevision']}).status_code == 409
-            changed = client.post(path + '/adjust-plan', json={
-                'planRevision': task['planRevision'], 'expectedTurnId': task['latestTurnId'],
+            if selection.startswith('stale-'):
+                rename_script(client, pid, root, b)
+            adjustment = {
+                'planRevision': task['planRevision'],
+                'expectedTurnId': task['pendingContinuationId'] if followup else task['latestTurnId'],
                 'retainStepIds': ['step-1'] if retain else [],
-            })
+            }
+            if interrupted:
+                stale = client.post(path + '/adjust-plan', json={**adjustment, 'expectedTurnId': None})
+                assert stale.status_code == 409
+            changed = client.post(path + '/adjust-plan', json=adjustment)
+            if selection.startswith('stale-'):
+                assert changed.status_code == 409 and changed.json()['code'] == 'decision_version_invalidated'
+                assert client.get(root + '/assistant').json()['tasks'][0]['acceptedReceipts'] == [original]
+                return
             assert changed.status_code == 200, changed.text
             task = changed.json()['task']
+            if followup:
+                assert not task['pendingContinuationId'] and not task['activeDecisionId']
+                assert client.get(root + '/assistant').json()['decisions'][-1]['status'] == 'completed'
+            if replace:
+                assert [v['id'] for v in task['plan']['relatedVersions'] if v['objectType'] == 'asset'] == [b]
         else:
             assert not failures
         reuse = selection == 'same' or retain

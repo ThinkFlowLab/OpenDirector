@@ -778,7 +778,7 @@ export function AssistantPanel({
             next?.role === "assistant" &&
             (next.status === "stopped" || next.status === "interrupted") &&
             index === displayed.messages.length - 2 &&
-            !chat.sending &&
+            !chat.sending && !chat.submittingDecision &&
             !browsing;
           const recovery = message.role === "assistant" && codexFailure(message);
           const trace = message.role === "assistant" && (message !== latestReply || recovery) && message.status !== "streaming" &&
@@ -839,7 +839,7 @@ export function AssistantPanel({
                     activeExpandedDecision?.requestId ===
                       messageDecision?.requestId
                   }
-                  busy={locked || chat.changing || chat.sending || chat.peerRunning || chat.submittingDecision}
+                  busy={locked || !!chat.editing || chat.changing || chat.sending || chat.peerRunning || chat.submittingDecision}
                   confirming={
                     Boolean(messageTask) &&
                     chat.confirmingTaskId === messageTask?.taskId

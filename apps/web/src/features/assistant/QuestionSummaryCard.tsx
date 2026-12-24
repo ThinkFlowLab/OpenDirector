@@ -212,8 +212,7 @@ function PlanRevisionEditor({ task, plan, context, busy, edit, drafts, save, can
   const steps = plan.steps.map((step, index) => ({
     kind: step.kind ?? "write", content: contents[index].trim(),
   }));
-  const expectedTurnId = task.stage === "planning" ? task.latestTurnId
-    : task.stage === "answer_saved" ? task.pendingContinuationId : undefined;
+  const expectedTurnId = task.stage === "planning" ? task.latestTurnId : task.pendingContinuationId;
   const retains = plan.steps.filter((_, index) => choices[index]?.action === "keep");
   const canKeep = (index: number) => {
     if (plan.steps[index].status === "failed") return false;
@@ -333,13 +332,11 @@ export function PlanConfirmationCard({
   const disabled = busy || inputMissing || edit?.saving;
   const context = JSON.stringify([task.latestTurnId, task.pendingContinuationId, task.referencedAssetIds]);
   const pendingWrites = !!task.pendingWrites?.length;
-  const executable = task.mode === "ask" && !task.planOnly && !pendingWrites;
+  const executable = !task.planOnly && !pendingWrites;
   const canAdjust = executable && (
-    task.stage === "execution_failed" ||
-    (isWaitingConfirm && plan.modelAuthored === false) ||
-    ((isWaitingConfirm || task.stage === "planning" || task.stage === "answer_saved") && hasPlanWrites(task)) ||
-    (task.stage === "status_unknown" &&
-      steps.some((step) => step.status === "completed")));
+    isWaitingConfirm || task.stage === "execution_failed" ||
+    ((task.stage === "planning" || task.stage === "answer_saved") && hasPlanWrites(task)) ||
+    (task.stage === "status_unknown" && steps.some((step) => step.status === "completed")));
   const stageKey = isWaitingConfirm && task.planOnly ? "assistant.plan.reviewOnly"
     : isWaitingConfirm && pendingWrites ? "assistant.plan.statusUnknown"
     : PLAN_STAGE_KEY[task.stage];

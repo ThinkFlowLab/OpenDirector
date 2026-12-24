@@ -324,7 +324,7 @@ const planTask = {
 
 test("only the current executable revision offers confirmation", () => {
   const render = (overrides: Partial<DecisionTask>) => renderToStaticMarkup(
-    createElement(PlanConfirmationCard, { task: { ...planTask, ...overrides }, onConfirm: () => {} }),
+    createElement(PlanConfirmationCard, { task: { ...planTask, ...overrides }, onConfirm: () => {}, onAdjust: async () => {} }),
   );
   for (const [locale, waiting, review, verify] of [
     ["zh-CN", "待确认执行", "仅供审阅", "执行状态待核对"],
@@ -336,12 +336,14 @@ test("only the current executable revision offers confirmation", () => {
     const unresolved = render({ pendingWrites: [{ callId: "cli:previous" }] });
     assert.ok(executable.includes(waiting));
     assert.match(executable, /data-confirm-plan-button/);
+    assert.match(executable, /data-adjust-plan-button/);
     assert.ok(planOnly.includes(review));
     assert.doesNotMatch(planOnly, /data-confirm-plan-button/);
     assert.doesNotMatch(unresolved, /data-confirm-plan-button/);
     assert.ok(unresolved.includes(verify));
   }
-  assert.doesNotMatch(render({ mode: "auto" }), /data-confirm-plan-button/);
+  assert.match(render({ mode: "auto" }), /data-confirm-plan-button/);
+  assert.doesNotMatch(render({ mode: "auto", stage: "running" }), /data-confirm-plan-button/);
   assert.doesNotMatch(render({ planRevision: 3 }), /data-confirm-plan-button/);
 });
 

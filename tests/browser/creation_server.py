@@ -281,6 +281,7 @@ if args.http_generation_fixture:
 assistant_gate = asyncio.Event()
 assistant_gate.set()
 assistant_contexts = []
+failed_continuations = set()
 if args.assistant_fixture:
     from opendirector.agent.gateway import ToolGateway
     from opendirector_api import agent
@@ -290,6 +291,10 @@ if args.assistant_fixture:
         if run.runtime == 'codex' and not run.runtime_model:
             yield {'type': 'model', 'model': 'gpt-fixture'}
         prompt = run.messages[-1]['content'].partition('\n')[0]
+        retry_question = run.task_stage == 'resuming' and '重试后再问时长' in run.messages[-1]['content']
+        if retry_question and run.turn_id not in failed_continuations:
+            failed_continuations.add(run.turn_id)
+            raise FileNotFoundError('Model failed to start')
         if run.mode == 'ask' or prompt in {'自动询问时长', '自动分步验收'} or run.task_stage in {'resuming', 'executing'}:
             gateway = ToolGateway(self.business, run)
             try:
@@ -305,17 +310,20 @@ if args.assistant_fixture:
                     yield {'type': 'task', 'task': saved.value['task']}
                     if run.task_stage == 'planning':
                         return
-                if run.task_stage == 'planning' and prompt == '请改版计划':
+                if (run.task_stage == 'planning' and prompt == '请改版计划') or (
+                    run.task_stage == 'executing' and plan['summary'] == '执行前调整结尾'
+                ):
                     await assistant_gate.wait()
                     result = await gateway.call('plan', 'update_plan', {
                         'summary': '已保留自定义结尾并改版计划。', 'steps': ['写入结尾'],
                     })
                     assert result.error is None
-                elif run.task_stage in {'planning', 'running'} or (
+                elif retry_question or run.task_stage in {'planning', 'running'} or (
                     run.task_stage == 'executing' and plan['summary'] == '分步验收'
                 ):
                     if run.task_stage == 'executing' or prompt == '自动分步验收':
-                        await assistant_gate.wait()
+                        if run.task_stage == 'executing':
+                            await assistant_gate.wait()
                         step = plan['steps'][0]
                         result = await gateway.call(f"cli:{step['operationId']}", 'execute_command', {
                             'type': 'asset.writeText', 'payload': {'name': 'story.md', 'text': 'Storyboard'},

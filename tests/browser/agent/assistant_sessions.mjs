@@ -1565,16 +1565,17 @@ test("assistant_sessions", async () => {
         uploadGate.resolve();
       }
     };
-    await uploadWhileDisabled(confirmPlan, "plan.txt");
-    await confirmPlan.click();
-    await durationOption.waitFor();
-    await withPausedAssistant(async () => {
+    const stopAfterAnswer = () => withPausedAssistant(async () => {
       await durationOption.click();
       await panel.getByText(/^续跑模型 /).waitFor();
       await stopReply.click();
       await waitForConversation((state) => !state.activeTurnId && state.tasks[0]?.stage === "status_unknown",
         "Stop the dispatched continuation before it saves a new plan");
     });
+    await uploadWhileDisabled(confirmPlan, "plan.txt");
+    await confirmPlan.click();
+    await durationOption.waitFor();
+    await stopAfterAnswer();
     await reloadChat();
     await panel.locator('[data-decision-status="status_unknown"]').waitFor();
     assert.equal(await panel.getByText("本次回复未生成内容。", { exact: true }).count(), 0);
@@ -1617,66 +1618,72 @@ test("assistant_sessions", async () => {
     });
 
     await selectWorkspaceMode("agent");
-    await newAsk("Open a chat for independent questions");
-    await sendPrompt("询问短片时长");
-    await durationOption.waitFor();
-    const earlierDraft = "先保留第一份草稿";
-    await editor.fill(earlierDraft);
+    await create.click();
+    await waitForConversation(state => !state.messages.length, "Open a chat for independent questions");
+    const pendingDraft = "先保留第二份草稿";
     const collapse = panel.locator("[data-question-defer-button]");
+    await sendPrompt("自动询问时长");
+    await durationOption.waitFor();
+    await editor.fill(customAnswer);
     await collapse.click();
-    await mode.click();
-    await panel.locator('[data-assistant-mode-option="auto"]').click();
     await sendPrompt("自动询问时长");
     await durationOption.waitFor();
     const pendingQuestions = await waitForConversation((state) => !state.activeTurnId &&
       state.decisions?.filter((item) => item.status === "waiting_input").length === 2, "Keep both questions pending");
-    const [earlier, later] = pendingQuestions.decisions;
+    const [answered, unanswered] = pendingQuestions.decisions;
     assert.equal(previewReads, 0, "Runs in another chat must not refresh the idle preview");
     await idlePreview.close();
-    assert.notEqual(earlier.taskId, later.taskId);
+    assert.notEqual(unanswered.taskId, answered.taskId);
     const reopen = async (item, draft) => {
       await panel.locator(`button[data-question-summary-card="${item.requestId}"]`).click();
       await panel.locator(`[data-question-answer-panel="${item.requestId}"]`).waitFor();
       await expectComposer(draft);
     };
-    await editor.fill(customAnswer);
+    await editor.fill(pendingDraft);
     for (const afterReload of [false, true]) {
       if (afterReload) await reloadChat();
       await collapse.click();
-      await reopen(earlier, earlierDraft);
-      await reopen(later, customAnswer);
+      await reopen(unanswered, pendingDraft);
+      await reopen(answered, customAnswer);
     }
     const livePreview = await openLivePreview();
     const previewChat = livePreview.locator("#canvas-assistant");
-    const previewQuestion = `[data-question-summary-card="${later.requestId}"]`;
+    const previewQuestion = `[data-question-summary-card="${answered.requestId}"]`;
     await previewChat.locator(`${previewQuestion}[data-decision-status="waiting_input"]`).waitFor();
     const answerRequest = page.waitForRequest(answersPattern);
     await send.click();
-    assert.ok((await answerRequest).url().endsWith(`/decisions/${later.requestId}/answers`));
-    const laterTask = (state) => state.tasks.find((task) => task.taskId === later.taskId);
+    assert.ok((await answerRequest).url().endsWith(`/decisions/${answered.requestId}/answers`));
+    const answeredTask = (state) => state.tasks.find((task) => task.taskId === answered.taskId);
     const planned = await waitForConversation((state) => !state.activeTurnId &&
-      laterTask(state)?.stage === "waiting_confirmation", "Auto continuation requires confirmation");
-    assert.equal(laterTask(planned).mode, "auto");
-    assert.deepEqual(laterTask(planned).acceptedReceipts, []);
+      answeredTask(state)?.stage === "waiting_confirmation", "Auto continuation requires confirmation");
+    assert.equal(answeredTask(planned).mode, "auto");
+    assert.deepEqual(answeredTask(planned).acceptedReceipts, []);
     await previewChat.locator(`${previewQuestion}[data-decision-status="completed"]`).waitFor();
-    const updatedCard = panel.locator(`[data-plan-confirmation-card="${later.taskId}"]`);
+    const updatedCard = panel.locator(`[data-plan-confirmation-card="${answered.taskId}"]`);
     await reloadChat();
-    assert.equal(await updatedCard.count(), 0);
-    await collapse.click();
-    if (await mode.getAttribute("data-mode") !== "ask") await selectAsk();
-    await sendPrompt("请改版计划");
+    await updatedCard.locator("[data-adjust-plan-button]").click();
+    await revisionForm.locator("textarea").first().fill("执行前调整结尾");
+    await lastStep.fill("写入结尾");
+    await saveRevision.click();
     await confirmPlan.waitFor();
-    const revisedAsk = laterTask(await api(path));
-    assert.equal(revisedAsk.mode, "ask");
-    assert.equal(revisedAsk.planRevision, laterTask(planned).planRevision + 1);
-    assert.deepEqual(revisedAsk.acceptedReceipts, []);
-    await previewChat.locator(`[data-plan-confirmation-card="${later.taskId}"][data-plan-revision="${revisedAsk.planRevision}"]`).waitFor();
+    const revisedAuto = answeredTask(await api(path));
+    assert.equal(revisedAuto.mode, "auto");
+    assert.equal(revisedAuto.planRevision, answeredTask(planned).planRevision + 1);
+    assert.deepEqual(revisedAuto.acceptedReceipts, []);
+    await previewChat.locator(`[data-plan-confirmation-card="${answered.taskId}"][data-plan-revision="${revisedAuto.planRevision}"]`).waitFor();
     assert.equal(await previewChat.locator("[data-confirm-plan-button], [data-adjust-plan-button]").count(), 0);
     await confirmPlan.click();
+    const executionRevision = await waitForConversation(state => !state.activeTurnId &&
+      answeredTask(state)?.planRevision === revisedAuto.planRevision + 1, "Agent revised the confirmed Auto plan");
+    assert.equal(answeredTask(executionRevision).stage, "waiting_confirmation");
+    assert.equal(answeredTask(executionRevision).confirmedPlanRevision, null);
+    await reloadChat();
+    await updatedCard.locator("[data-confirm-plan-button]").click();
     const finished = await waitForConversation((state) => !state.activeTurnId &&
-      laterTask(state)?.stage === "completed", "Execute only the explicitly revised Ask plan");
-    assert.equal(finished.decisions.find((item) => item.requestId === earlier.requestId).status, "waiting_input");
-    assert.equal(laterTask(finished).acceptedReceipts.length, 1);
+      answeredTask(state)?.stage === "completed", "Execute only the earlier Auto plan");
+    assert.equal(finished.tasks.length, 2);
+    assert.equal(finished.decisions.find((item) => item.requestId === unanswered.requestId).status, "waiting_input");
+    assert.equal(answeredTask(finished).acceptedReceipts.length, 1);
     const execution = finished.messages.at(-1);
     assert.equal(execution.segmentKind, "execution");
     const written = (await api(projectPath)).assets.find((asset) => asset.provenance.agentRunId === execution.turnId);
@@ -1690,7 +1697,7 @@ test("assistant_sessions", async () => {
       assert.equal(await resultCard.count(), 1);
       assert.equal(await panel.locator("article").filter({ hasText: "已写入结尾。" }).locator(".cw-chat-result").count(), 1);
     }
-    await expectComposer(earlierDraft);
+    await expectComposer(pendingDraft);
     const reuse = resultCard.getByRole("button", { name: "继续引用" });
     assert.equal(await reuse.isDisabled(), true);
     await panel.locator("[data-chat-project-assets]").click();
@@ -1703,23 +1710,26 @@ test("assistant_sessions", async () => {
     assert.equal(await reuse.isEnabled(), true);
     await reuse.click();
     await editor.locator("[data-reference]").waitFor();
-    await reopen(earlier, earlierDraft);
+    await reopen(unanswered, pendingDraft);
     await collapse.click();
     await editor.locator("[data-reference]").waitFor();
-    await uploadWhileDisabled(panel.locator(`button[data-question-summary-card="${earlier.requestId}"]`), "draft.txt");
+    await uploadWhileDisabled(panel.locator(`button[data-question-summary-card="${unanswered.requestId}"]`), "draft.txt");
     const withUpload = await waitForConversation((state) =>
       state.assets.some((asset) => asset.name === "draft.txt"), "Save the upload to the ordinary draft");
-    await reopen(earlier, earlierDraft);
+    await reopen(unanswered, pendingDraft);
     await collapse.click();
     assert.equal(await editor.locator("[data-reference]").count(), 2);
     assert.deepEqual((await api(path)).assets, withUpload.assets);
 
-    const askWithReference = async (prompt, name) => {
-      await newAsk(`Ask with ${name}`);
+    const sendWithReference = async (prompt, name) => {
       await editor.fill(prompt);
       await attachText(name);
       await editor.locator("[data-reference]").waitFor();
       await send.click();
+    };
+    const askWithReference = async (prompt, name) => {
+      await newAsk(`Ask with ${name}`);
+      await sendWithReference(prompt, name);
     };
     const deleteReference = async name => {
       await page.getByRole("button", { name: "资产列表", exact: true }).click();
@@ -1755,6 +1765,37 @@ test("assistant_sessions", async () => {
     await page.route(pollPath(pendingDuration), route => route.fulfill({ status: 503 }), { times: 1 });
     await checkInvalidation("duration.txt", duration);
 
+    const keepWrite = async () => {
+      await adjust.click();
+      await resultChoice.selectOption("keep");
+      await saveRevision.click();
+      await confirmPlan.waitFor();
+      const state = await api(path);
+      assert.equal(state.decisions.at(-1).status, "completed");
+      const [task] = state.tasks;
+      assert.equal(task.plan.steps[0].operationId, task.acceptedReceipts[0].commandId);
+      assert.equal(task.confirmedPlanRevision, null);
+      return task;
+    };
+    for (const outcome of ["failed", "stopped"]) {
+      const original = `original-${outcome}.txt`;
+      await askWithReference("分步验收", original);
+      await confirmPlan.click();
+      await collapse.click();
+      await stopReply.waitFor({ state: "hidden" });
+      await sendWithReference("询问短片时长", `replacement-${outcome}.txt`);
+      await durationOption.waitFor();
+      await stopReply.waitFor({ state: "hidden" });
+      if (outcome === "stopped") await stopAfterAnswer();
+      else {
+        await durationOption.click();
+        await panel.locator('[data-decision-status="resume_failed"]').waitFor();
+      }
+      await deleteReference(original);
+      await reloadChat();
+      await keepWrite();
+    }
+
     await askWithReference("分步验收", "retry-input.txt");
     await withPausedAssistant(async () => {
       await confirmPlan.click();
@@ -1771,23 +1812,50 @@ test("assistant_sessions", async () => {
     assert.equal(await panel.locator(".cw-question-continue-button").count(), 0);
     assert.equal((await api(path)).tasks[0].acceptedReceipts.length, 1);
 
-    for (const action of ["reload", "late-receipt", "reload-stop", "stop-saved", "stop-pending"]) {
+    const resume = panel.locator(".cw-question-continue-button");
+    for (const action of [
+      "reload", "late-receipt", "edit-pending", "reload-stop", "stop-saved", "stop-pending", "reload-retry", "reload-retry-stop",
+    ]) {
       await newAsk(action);
       const stop = action.includes("stop");
-      let continuationId;
-      page.on("request", observe);
-      await withPausedAssistant(async () => {
+      const retry = action.includes("retry");
+      if (retry) {
         await sendPrompt("询问短片时长");
         await durationOption.waitFor();
+        await stopReply.waitFor({ state: "hidden" });
+        await sendPrompt("重试后再问时长");
+        await panel.locator('[data-decision-status="resume_failed"]').waitFor();
+        await mode.click();
+        await panel.locator('[data-assistant-mode-option="auto"]').click();
+        await sendPrompt("你好");
+        await waitForConversation(state => !state.activeTurnId && state.messages.at(-2)?.text === "你好" &&
+          state.messages.at(-1).status === "complete", "Finish a later reply before retrying the earlier continuation");
+      }
+      let continuationId;
+      await withPausedAssistant(async () => {
+        if (retry) await resume.click();
+        else await sendPrompt("询问短片时长");
+        await durationOption.waitFor();
+        if (action === "edit-pending") {
+          await stopReply.click();
+          await stopReply.waitFor({ state: "hidden" });
+        }
+        page.on("request", observe);
         await editor.fill(customAnswer);
         const submit = panel.getByRole("button", { name: "提交回答", exact: true });
         const saved = panel.locator('[data-decision-status="answer_saved"]');
         const held = await holdRequest(answersPattern, submit);
-        if (action === "late-receipt") {
+        if (action === "late-receipt" || action === "edit-pending") {
           const response = await held.fetch();
           const receipt = await response.json();
-          assert.equal(receipt.busy, true);
+          assert.equal(receipt.busy, action === "late-receipt");
           continuationId = receipt.continuationId;
+          if (action === "edit-pending") {
+            await page.keyboard.press("Tab");
+            await page.keyboard.press("Escape");
+            await durationOption.waitFor({ state: "hidden" });
+            assert.equal(await panel.locator(".cw-assistant-message-edit:enabled").count(), 0);
+          }
           await api("/creation-test-assistant-gate", { open: true });
           await stopReply.waitFor({ state: "hidden" });
           await held.fulfill({ response });
@@ -1814,16 +1882,23 @@ test("assistant_sessions", async () => {
           await saved.waitFor();
         }
         const state = await api(path);
-        assert.equal(state.messages.at(-1).status, stop ? "stopped" : "streaming");
-        assert.equal(state.decisions[0].status, "answer_saved");
+        const decision = state.decisions.find(item => item.status === "answer_saved");
+        assert.ok(decision);
+        const parent = retry ? state.messages.find(message => message.turnId === decision.turnId) : state.messages.at(-1);
+        assert.equal(parent.status, stop ? "stopped" : "streaming");
         assert.deepEqual(continuations, []);
-        continuationId = state.decisions[0].continuationId;
+        continuationId = decision.continuationId;
       });
       if (stop) {
         await reloadChat();
-        const resume = panel.locator(".cw-question-continue-button");
         await resume.waitFor();
         assert.deepEqual(continuations, []);
+        if (action === "stop-saved") {
+          await panel.getByRole("button", { name: "编辑并重发", exact: true }).click();
+          await editor.fill("修改后重发的内容");
+          assert.ok(await resume.isDisabled());
+          await panel.getByRole("button", { name: "取消编辑", exact: true }).click();
+        }
         await resume.click();
       }
       await confirmPlan.waitFor();
@@ -1881,16 +1956,35 @@ test("assistant_sessions", async () => {
 
     await create.click();
     await waitForConversation(state => !state.messages.length, "Start ordinary Auto progress");
-    await sendPrompt("自动分步验收");
-    await durationOption.waitFor();
-    assert.equal(await panel.locator("[data-plan-confirmation-card]").count(), 0);
+    await withPausedAssistant(async () => {
+      await sendPrompt("自动分步验收");
+      await durationOption.waitFor();
+      assert.equal(await panel.locator("[data-plan-confirmation-card]").count(), 0);
+      const live = panel.getByText(/^执行模型 /);
+      const text = await live.innerText();
+      for (const delayed of [false, true]) {
+        if (delayed) await page.route(pollPath(await api(path)), async route => {
+          const response = await route.fetch();
+          await api("/creation-test-assistant-gate", { open: true });
+          await stopReply.waitFor({ state: "hidden" });
+          await route.fulfill({ response });
+        }, { times: 1 });
+        await rejectSubmission(answersPattern, durationOption, 503, { detail: "Try again" });
+        await until(() => durationOption.isEnabled(), Boolean, "Retry after the answer failed");
+        assert.equal(await live.count(), 1);
+        assert.equal(await live.innerText(), text);
+      }
+    });
     const progress = (await api(path)).tasks[0];
     assert.equal(progress.mode, "auto");
     assert.equal(progress.planRevision, 1);
     assert.equal(progress.confirmedPlanRevision, null);
     assert.equal(progress.acceptedReceipts.length, 1);
     assert.equal(progress.acceptedReceipts[0].commandId, progress.plan.steps[0].operationId);
-    await collapse.click();
+    await durationOption.click();
+    const retained = await keepWrite();
+    assert.equal(retained.taskId, progress.taskId);
+    assert.deepEqual(retained.acceptedReceipts, progress.acceptedReceipts);
 
     await newAsk("Open a new chat to interrupt initial planning");
     await interruptPlanning(state => state.tasks?.[0]);

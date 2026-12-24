@@ -370,12 +370,12 @@ class DecisionStore:
             return self.projects._current(None, project_id, directory, manifest).snapshot
         return snapshot
 
-    def _plan_inputs_current(self, index, task, snapshot):
+    def _plan_inputs_current(self, index, task, snapshot, *, resolving_answer=False):
         if task['latestTurnId'] in index.superseded_turns(task['conversationId']):
             return False
         if not task.get('referencedAssetIds'):
             return True
-        if task['stage'] == 'planning' and 'previousPlanInputs' in task:
+        if 'previousPlanInputs' in task and (task['stage'] == 'planning' or resolving_answer):
             return self._missing_plan_input(task, snapshot) is None
         return related_versions_valid(snapshot.model_dump(mode='json', include={'assets'}), task, task['plan'])
 
@@ -818,7 +818,7 @@ class DecisionStore:
                 allow_auto_append=stage == 'running' and task.get('mode') == 'auto' and not task.get('planOnly'),
             )
             if (
-                (task.get('mode') == 'ask' or bool(task.get('planOnly')))
+                (stage == 'executing' or task.get('mode') == 'ask' or task.get('planOnly'))
                 and stage != 'waiting_input'
                 and plan_obj.get('updatedAtTurnId') == tid
                 and (stage != 'executing' or task['planRevision'] != previous_revision)
@@ -1266,7 +1266,8 @@ class DecisionStore:
             stage = task['stage']
             running_auto = stage == 'running' and task.get('mode') == 'auto' and not task.get('planOnly')
             resolving_planning = explicit_selection and stage == 'planning'
-            resolving_answer = explicit_selection and stage in {'answer_saved', 'resuming'}
+            stopped_answer = stage == 'status_unknown' and bool(task.get('pendingContinuationId'))
+            resolving_answer = explicit_selection and (stage in {'answer_saved', 'resuming'} or stopped_answer)
             bind_to_turn = resolving_planning or resolving_answer
             resolving_refinement = bind_to_turn or (explicit_selection and running_auto)
             if not task.get('plan') or (
@@ -1284,14 +1285,15 @@ class DecisionStore:
                     jobs = {str(job.id): job for job in snapshot.jobs}
                 execution_outcome(task, jobs, directory)
             if stage == 'status_unknown' and (
-                task.get('pendingWrites') or not any(step['status'] == 'completed' for step in plan['steps'])
+                task.get('pendingWrites') or (stopped_answer and not explicit_selection)
+                or not any(step['status'] == 'completed' for step in plan['steps'])
             ):
                 raise ProjectError('原操作状态待核对，暂不能执行新版计划。', 409, code='continuation_status_unknown')
             adjusted_turn = task['latestTurnId'] if resolving_planning else plan['updatedAtTurnId']
             decision = None
             if resolving_answer:
                 decision = data['decisions'].get(task.get('activeDecisionId'))
-                eligible_statuses = {'resuming'} if stage == 'resuming' else {'answer_saved', 'resume_failed'}
+                eligible_statuses = {'answer_saved', 'resume_failed'} if stage == 'answer_saved' else {stage}
                 if (
                     decision is None or decision['taskId'] != tid or decision['status'] not in eligible_statuses
                     or decision.get('answers') is None or not decision.get('continuationId')
@@ -1309,7 +1311,7 @@ class DecisionStore:
                 adjusted_turn = decision['continuationId']
 
             snapshot = self._plan_snapshot(project_id, directory, task, snapshot)
-            if not self._plan_inputs_current(index, task, snapshot):
+            if not self._plan_inputs_current(index, task, snapshot, resolving_answer=resolving_answer):
                 raise ProjectError('计划版本已变更，请按最新版本调整。', 409, code='plan_revision_stale')
             expected_turn = str(payload.expectedTurnId) if payload.expectedTurnId is not None else None
             if expected_turn != (adjusted_turn if bind_to_turn else None):
@@ -1325,10 +1327,7 @@ class DecisionStore:
                 snapshot=snapshot, retain_step_ids=payload.retainStepIds,
             )
             if decision is not None:
-                decision.update(status='completed', error=None, errorCode=None)
-                task.update(activeDecisionId=None, pendingContinuationId=None)
-                if task.get('pendingModelTurnId') == adjusted_turn:
-                    task.pop('pendingModelTurnId')
+                self._complete_continuation(task, decision)
             adjusted['modelAuthored'] = False
             task.update(stage='running' if running_auto else 'waiting_confirmation', error=None, errorCode=None)
             self._refresh_write_steps(project_id, directory, [task])
