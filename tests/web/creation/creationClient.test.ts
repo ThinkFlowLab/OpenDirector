@@ -617,7 +617,8 @@ class CommandCapture extends CreationClient {
   }
 }
 
-test("hiding a connected character never persists a dialogue unlink", async () => {
+for (const locked of [false, true])
+test(`hiding a connected character never persists a dialogue unlink (locked: ${locked})`, async () => {
   const fixture = structuredClone(projectFixture) as ProjectSnapshot;
   const subject = fixture.canvasItems.find((item) => item.kind === "subject")!;
   const original = fixture.canvasItems.find((item) => item.kind === "audio")!;
@@ -627,7 +628,7 @@ test("hiding a connected character never persists a dialogue unlink", async () =
     prompt: "Existing dialogue", promptContent: null, currentResultId: null,
     parameters: { speechSubjectId: subject.id, voice: "Vivian", mode: "tts" },
   } as AudioGenerationSpec;
-  const audio: CanvasItem = { ...original, binding: {
+  const audio: CanvasItem = { ...original, locked, binding: {
     role: "generation", objectRef: { objectType: "generation_spec", id: spec.id },
     materialOverride: original.binding.role === "material" ? original.binding.objectRef : null,
   } };

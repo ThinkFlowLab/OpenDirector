@@ -6,7 +6,8 @@ import { applyCommand, createDocument, createNode, DEFAULT_SETTINGS } from "../.
 import { deleteSelection, copySelection, pasteFragment } from "../../../apps/web/src/features/canvas/operations.ts";
 import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
 
-test("hiding a connected character preserves dialogue ownership through reopen and show", () => {
+for (const locked of [false, true])
+test(`hiding a connected character preserves dialogue ownership through reopen and show (locked: ${locked})`, () => {
   const subject = createNode("subject", undefined, {
     subject: { description: "", category: "character", auxiliaries: [],
       defaultSpeechVoice: { modelConfigId: "speech", voiceName: "Vivian", voiceSelection: null } },
@@ -15,9 +16,12 @@ test("hiding a connected character preserves dialogue ownership through reopen a
     src: `https://example.test/${voiceName}.mp3`,
     settings: { ...DEFAULT_SETTINGS, modelConfigId: "speech", speechSubjectId: subject.id, voiceName },
   }));
+  lines[1]!.locked = locked;
   const document = { ...createDocument(), nodes: [subject, ...lines], edges: lines.map((line) => ({
     id: crypto.randomUUID(), source: subject.id, target: line.id, intent: "generation_input" as const,
   })) };
+  assert.equal(applyCommand(document, { type: "remove-nodes", ids: [subject.id] })
+    .nodes.some((node) => node.id === subject.id), locked);
   for (const hidden of [
     applyCommand(document, { type: "hide-nodes", ids: [subject.id] }),
     deleteSelection(document, [subject.id], []),

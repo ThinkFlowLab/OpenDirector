@@ -683,6 +683,7 @@ function applyCanvasCommand(
   document: CanvasDocument,
   command: CanvasCommand,
   frames?: FrameCapabilities,
+  hiding = false,
 ): CanvasDocument {
   if (command.type === "batch")
     return command.commands.reduce(
@@ -704,10 +705,10 @@ function applyCanvasCommand(
     };
   }
   if (command.type === "hide-nodes") {
-    const removed = applyCommand(document, {
+    const removed = applyCanvasCommand(document, {
       type: "remove-nodes",
       ids: command.ids,
-    });
+    }, frames, true);
     const visible = new Set(removed.nodes.map((node) => node.id));
     if (visible.size === document.nodes.length) return document;
     return {
@@ -958,6 +959,7 @@ function applyCanvasCommand(
       protectedIds.add(node.id);
       for (const id of node.data.stack?.nodeIds ?? []) protectedIds.add(id);
       for (const key of ["firstFrameNodeId", "lastFrameNodeId", "speechSubjectId"] as const) {
+        if (hiding && key === "speechSubjectId") continue;
         const id = node.data.settings?.[key];
         if (id) protectedIds.add(id);
       }

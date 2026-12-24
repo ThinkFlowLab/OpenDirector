@@ -113,6 +113,18 @@ def test_project_commands_inherit_character_voice_and_keep_line_overrides(projec
         assert shown.generationSpecs == hidden.generationSpecs
         assert all(spec.parameters.speechSubjectId == item_id
                    for spec in shown.generationSpecs if spec.id in {first, second})
+        receipt = send(reopened_store, pid, 'canvas.show', session=session,
+            versions=[ver('generation_spec', next(spec for spec in shown.generationSpecs if spec.id == first))],
+            item=dict(id=uuid4(), projectId=pid, kind='audio', locked=True,
+                      binding=dict(role='empty', draftSpec=dict(id=first))))
+        assert receipt.status == 'applied', receipt
+        character = next(item for item in shown.canvasItems if item.id == item_id)
+        assert send(reopened_store, pid, 'canvas.hide', session=session,
+                    versions=[ver('canvas_item', character)], itemId=item_id).status == 'applied'
+        hidden = CreationProjects(LocalProjects(store.local.repository)).snapshot(pid)
+        assert next(item for item in hidden.canvasItems if item.id == item_id).visible is False
+        assert hidden.editorDocuments == shown.editorDocuments
+        assert hidden.generationSpecs == shown.generationSpecs
 
 
 def test_subject_slot_validation_uses_actual_media_and_fifteen_second_limit(tmp_path):
