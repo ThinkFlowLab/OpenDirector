@@ -716,7 +716,7 @@ test("an interrupted segment resumes after the last complete frame without repea
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     calls.push(`${init.method ?? "GET"} ${url.split("/assistant/")[1]}`);
     return init.method === "POST" ? sse([
-      { seq: 0, type: "start", turnId: "server-turn", conversation },
+      { seq: 0, type: "start", turnId: "server-turn", chainId: "chain", conversation },
       { seq: 1, type: "delta", text: "first" },
     ]) : sse([{ seq: 2, type: "end", conversation }]);
   });
@@ -725,7 +725,7 @@ test("an interrupted segment resumes after the last complete frame without repea
   const { signal } = new AbortController();
   await streamDecisionContinuation("project", "answer", signal, record);
   await streamPlanConfirmation("project", "task", 1, signal, record);
-  const resume = "GET turns/server-turn/events?conversationId=chat&after=2";
+  const resume = "GET turns/server-turn/events?conversationId=chat&after=2&chainId=chain";
   assert.deepEqual(calls, ["POST continuations/answer", resume, "POST tasks/task/confirm-plan", resume]);
   assert.deepEqual(events, ["start", "delta", "end", "start", "delta", "end"]);
   const closing = new AbortController();

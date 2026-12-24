@@ -1050,6 +1050,8 @@ class Chain:
     interruptible: bool = False
     last: dict | None = None
     queued_clients: dict[str, str | None] = field(default_factory=dict)
+    previous_turns: set[UUID] = field(default_factory=set)
+    retried_turn: UUID | None = None
 
 
 def _build_context_messages(
@@ -1873,7 +1875,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 decisions.public_state, project_id, saved['conversationId'], turn_id
             )
             enriched_start = _enrich_conversation(project_id, saved, decisions, turn_id, state=raw_state)
-            chain.events.put({'type': 'start', 'turnId': str(turn_id), 'conversation': enriched_start})
+            chain.events.put({'type': 'start', 'turnId': str(turn_id), 'chainId': str(chain.id),
+                              'conversation': enriched_start})
             reply_id = str(uuid5(turn_id, 'assistant'))
             messages = active_messages(saved['messages'])
             non_queued = [item for item in messages if item.get('status') != 'queued']
@@ -2226,6 +2229,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 previous_session, run_session = run_session, next_session
                 await release_session(previous_session)
                 previous_turn = chain.turn
+                chain.previous_turns.add(previous_turn)
                 chain.turn = UUID(dispatched['message']['id'])
                 saved = chain.last = dispatched['conversation']
                 chain.events.client_id = chain.queued_clients.pop(str(chain.turn), None)
@@ -2265,7 +2269,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         chain = Chain(id=uuid4(), project_id=project_id, events=RunEvents(plan.get('client_id')),
                       session=plan['session'],
                       turn=UUID(plan['message']['id']), conversation_id=conversation_id,
-                      ownership=ownership,
+                      ownership=ownership, retried_turn=plan.get('retried_turn'),
                       is_continuation=plan.get('task_stage') == 'resuming')
         ownership.acquire()
         active.setdefault(project_id, {})[conversation_id] = chain
@@ -2349,13 +2353,17 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
 
     @router.get('/turns/{turn_id}/events')
     async def turn_events(project_id: UUID, turn_id: UUID, after: int = 0, conversationId: UUID | None = None,
+                          chainId: UUID | None = None,
                           accept_language: AcceptLanguage = None, x_opendirector_client_partition: str = Header(default='')):
         await asyncio.to_thread(conversations.path, project_id)
-        chain = next((item for item in active.get(project_id, {}).values() if turn_id in (item.turn, item.id)), None)
-        if chain is None:
+        chain = next((item for item in active.get(project_id, {}).values()
+                      if turn_id in (item.turn, item.id) or turn_id in item.previous_turns), None)
+        if chain is None and not after:
             cid = await asyncio.to_thread(conversations.conversation_of, project_id, turn_id)
             chain = running(project_id, UUID(cid))
-        if chain is None or conversationId is not None and chain.conversation_id != conversationId:
+        if (chain is None or conversationId not in (None, chain.conversation_id)
+                or chainId not in (None, chain.id)
+                or (after > 0 and chainId is None and turn_id == chain.retried_turn)):
             raise ProjectError('这轮回复已结束，请重新读取对话。', 404)
         return StreamingResponse(chain.events.follow(
             after, language=accept_language, client_id=client_partition(x_opendirector_client_partition),
@@ -2502,6 +2510,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         plan['task_stage'] = task_stage
         plan['mode'] = mode
         plan['segment_meta'] = current_segment_meta
+        if any(message.get('turnId') == segment_begin['turnId'] for message in current_conv['messages']):
+            plan['retried_turn'] = segment_turn_id
         plan['message'] = {
             'id': str(segment_turn_id),
             'runtime': params['runtime'],

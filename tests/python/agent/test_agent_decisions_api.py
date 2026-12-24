@@ -2114,6 +2114,7 @@ def test_answers_and_segments_reject_other_conversations_and_preview_windows(fak
 @pytest.mark.parametrize('segment', ['continuation', 'execution'])
 def test_codex_default_model_allows_retry_after_launch_failure(configured_agent, monkeypatch, segment):
     attempts = []
+    retry_started, release = threading.Event(), threading.Event()
 
     async def choices(runtime):
         assert runtime == 'codex'
@@ -2129,6 +2130,8 @@ def test_codex_default_model_allows_retry_after_launch_failure(configured_agent,
             if len(attempts) == 1:
                 raise FileNotFoundError('Codex failed to start')
             await run.on_dispatched()
+            retry_started.set()
+            assert await asyncio.to_thread(release.wait, 5)
         if run.task_stage == 'executing':
             step = run.current_plan['steps'][0]
             result = await gateway.call(f"cli:{step['operationId']}", 'complete_step', {
@@ -2157,7 +2160,8 @@ def test_codex_default_model_allows_retry_after_launch_failure(configured_agent,
             path = root + f"/assistant/tasks/{task['taskId']}/confirm-plan"
             body = {'planRevision': task['planRevision']}
 
-        failure = frames(client.post(path, json=body, headers={'Accept-Language': 'en-US'}))[-1]
+        initial = frames(client.post(path, json=body, headers={'Accept-Language': 'en-US'}))
+        failure = initial[-1]
         assert failure['error']
         failed = failure['conversation']['tasks'][0]
         code = 'continuation_resume_failed' if segment == 'continuation' else 'plan_execution_start_failed'
@@ -2165,7 +2169,16 @@ def test_codex_default_model_allows_retry_after_launch_failure(configured_agent,
         zh = client.get(root + '/assistant', headers={'Accept-Language': 'zh-CN'}).json()['tasks'][0]
         assert zh['errorCode'] == code and '重试' in zh['error']
         assert len(attempts) == 1
-        retry = client.post(path, json=body)
+        events = root + f"/assistant/turns/{initial[0]['turnId']}/events?after=1"
+        with ThreadPoolExecutor() as pool:
+            pending = pool.submit(client.post, path, json=body)
+            try:
+                assert retry_started.wait(5)
+                assert client.get(events + f"&chainId={initial[0]['chainId']}").status_code == 404
+                assert client.get(events).status_code == 404
+            finally:
+                release.set()
+            retry = pending.result(timeout=10)
         assert retry.status_code == 200, retry.text
         end = frames(retry)[-1]
         assert end['error'] is None

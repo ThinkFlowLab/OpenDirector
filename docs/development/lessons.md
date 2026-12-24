@@ -8,6 +8,8 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 
 ## Queued replies share a stream but have separate turn IDs
 
+- [PR #1316](https://github.com/ThinkFlowLab/OpenDirector/pull/1316#discussion_r5049416484) replayed a new chain with the previous chain's cursor. End A, start B in the same chat and reconnect A. Verify B starts at event zero and Stop targets B. Also resume across a queued handoff within one chain. / 同一会话中，A 结束后启动 B，再用 A 的进度重连曾跳过 B 的开头。检查 B 从第零帧恢复且停止按钮指向 B，同时验证同一执行链内的排队回复可以续读。
+
 - In [PR #1316](https://github.com/ThinkFlowLab/OpenDirector/pull/1316), a dropped stream hid Stop while the turn kept running. Cut the connection after a text frame, verify the next frame resumes without another POST, then stop the same turn. Delay an answer receipt and press Escape to check that an edit cannot race the continuation. / 回复流断开后，回合仍在运行，停止按钮却消失了。收到文字后断开连接，检查从下一帧续读且没有重复提交，再停止原回合。延迟回答回执并按 Escape，确认接续前无法进入消息编辑。
 
 - In [PR #1316](https://github.com/ThinkFlowLab/OpenDirector/pull/1316), reloading after the answer receipt lost the pending continuation. Hold the last event, reload and count requests for the saved ID. Repeat with Stop before and after reload. [Retry an earlier turn](../../tests/browser/agent/assistant_sessions.mjs) after a later reply and check completion by the question’s parent turn ID. Rename an input after planning and check that neither confirmation nor adjustment can use the old version. / 在回答回执到达后刷新曾丢失接续。延迟最后一帧，刷新并核对原接续 ID 的请求次数，再分别于刷新前后停止。在后续回复结束后重试较早的回合，按问题所属的回合 ID 核对完成状态。计划生成后重命名素材，验证旧版本无法确认或调整。

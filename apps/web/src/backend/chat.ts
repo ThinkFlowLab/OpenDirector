@@ -203,7 +203,7 @@ export function conversationIsEmpty(value: Conversation) {
 }
 
 export type ChatEvent =
-  | { type: "start"; turnId?: string; conversation: Conversation }
+  | { type: "start"; turnId?: string; chainId?: string; conversation: Conversation }
   | { type: "queued"; message: ChatMessage }
   | { type: "thinking" }
   | { type: "plan"; entries: ChatPlanEntry[] }
@@ -335,10 +335,11 @@ export const saveChatDraft = (id: string, draft: ChatDraft) =>
   storageRequest(path(id) + "/draft", json("PUT", draft));
 export const chatSkills = (id: string, signal?: AbortSignal) =>
   request<ChatSkill[]>(path(id) + "/skills", { signal });
-function threadQuery(conversationId?: string, after = 0) {
+function threadQuery(conversationId?: string, after = 0, chainId?: string) {
   const params = new URLSearchParams();
   if (conversationId) params.set("conversationId", conversationId);
   if (after) params.set("after", String(after));
+  if (chainId) params.set("chainId", chainId);
   return params.size ? `?${params}` : "";
 }
 export const stopChat = (id: string, turn: string, conversationId?: string) =>
@@ -369,8 +370,9 @@ export async function attachChat(
   t: Translate = defaultTranslate,
   conversationId?: string,
   after = 0,
+  chainId?: string,
 ) {
-  const query = threadQuery(conversationId, after);
+  const query = threadQuery(conversationId, after, chainId);
   const response = await sessionFetch(path(id) + `/turns/${turn}/events` + query, { signal });
   if (response.status === 404) throw new ChatTurnEnded();
   await readChatEvents(response, onEvent, t, signal, after ? undefined : id);
@@ -389,6 +391,7 @@ async function readChatEvents(
   const decoder = new TextDecoder();
   let turnId: string | undefined;
   let conversationId: string | undefined;
+  let chainId: string | undefined;
   let after = 0;
   let buffer = "",
     ended = false;
@@ -409,6 +412,7 @@ async function readChatEvents(
           if (event.type === "start") {
             turnId = event.turnId;
             conversationId = event.conversation.conversationId;
+            chainId = event.chainId;
             ended = false;
           }
           if (event.type === "end" && !event.nextTurnId) ended = true;
@@ -427,7 +431,7 @@ async function readChatEvents(
   signal.throwIfAborted();
   if (!reconnectProjectId || !turnId || !conversationId || !after)
     throw new Error(t("assistant.stream.interrupted"));
-  await attachChat(reconnectProjectId, turnId, signal, onEvent, t, conversationId, after);
+  await attachChat(reconnectProjectId, turnId, signal, onEvent, t, conversationId, after, chainId);
 }
 
 export interface RuntimeModel {
