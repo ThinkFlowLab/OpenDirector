@@ -800,6 +800,27 @@ test("Provider Presets — RunningHub has an independent video preset in both lo
     assert.deepEqual(
       matchingConnections([agent], "image", { ...agent, kind: "image", apiKey: "", protocol: "openai", authMode: "bearer" }),
       []);
+    const openRouter = PROVIDER_PRESETS.find((item) => item.id === "openrouter")!;
+    const openRouterSaved = (kind: "image" | "video", modelId: string): ModelConfig => ({
+      ...openRouter, id: `openrouter-${kind}`, providerId: "openrouter-shared", kind, modelId,
+      url: openRouter.url,
+      inputRules: { profile: "", allowedKinds: [], maxImages: 0,
+        maxVideos: 0, maxAudios: 0, videoModes: [] } });
+    const openRouterImage = openRouterSaved("image", "meta/muse-image-2");
+    const openRouterVideo = openRouterSaved("video", "meta/muse-video-2");
+    assert.deepEqual(
+      matchingConnections([openRouterImage], "video",
+        { ...openRouterVideo, apiKey: "", protocol: "openrouter", authMode: "bearer" }),
+      []);
+    assert.deepEqual(
+      matchingConnections([openRouterVideo], "image",
+        { ...openRouterImage, apiKey: "", protocol: "openrouter", authMode: "bearer" }),
+      []);
+    assert.deepEqual(
+      matchingConnections([openRouterImage], "image",
+        { ...openRouterImage, apiKey: "", protocol: "openrouter", authMode: "bearer" })
+        .map((item) => item.id),
+      ["openrouter-image"]);
   }
   // a known provider host matches a modality at its own address
   {

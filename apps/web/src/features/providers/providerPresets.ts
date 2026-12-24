@@ -676,7 +676,8 @@ export function matchingConnections<T extends ModelConfig>(
   const address = value.url.replace(/\/+$/, "");
   const kinds = new Set<ModelKind>([kind]);
   for (const preset of PROVIDER_PRESETS) {
-    if (preset.protocol === value.protocol &&
+    if (preset.protocol === "imagineart" &&
+        preset.protocol === value.protocol &&
         preset.url.replace(/\/+$/, "") === address &&
         preset.kinds.length === 2 &&
         preset.kinds.includes("image") && preset.kinds.includes("video") &&
