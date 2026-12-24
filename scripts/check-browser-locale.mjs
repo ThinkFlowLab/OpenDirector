@@ -22,7 +22,7 @@ const extraScripts = [join(root, "scripts", "verify_creation_browser.mjs")];
 const locales = ["en-US", "zh-CN", "ar-EG"];
 // locale.mjs switches languages on one page: it starts in English, stores a
 // Chinese preference, and asserts both.
-const switching = new Set(["locale.mjs", "bilingual_defaults.mjs", "arabic_rtl.mjs"]);
+const switching = new Set(["locale.mjs", "bilingual_defaults.mjs", "arabic_rtl.mjs", "codex_failure_guidance.mjs"]);
 const cjk = /[\u3400-\u9fff]/;
 const arabic = /[\u0600-\u06ff]/;
 const localeNames = { "zh-CN": "Chinese", "en-US": "English", "ar-EG": "Arabic" };
