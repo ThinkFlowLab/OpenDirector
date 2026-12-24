@@ -272,11 +272,26 @@ if args.assistant_fixture:
     from opendirector.agent.gateway import ToolGateway
     from opendirector_api import agent
 
+    failed_finishes = set()
+    update_conversation = agent.Conversations.update
+
+    def fixture_update(self, *args, **kwargs):
+        if kwargs.get('finish_turn_id') in failed_finishes:
+            failed_finishes.remove(kwargs['finish_turn_id'])
+            raise OSError(28, 'No space left on device')
+        return update_conversation(self, *args, **kwargs)
+
+    agent.Conversations.update = fixture_update
+
     async def fixture_agent(self, run):
         assistant_contexts.append(run.messages)
         if run.runtime == 'codex' and not run.runtime_model:
             yield {'type': 'model', 'model': 'gpt-fixture'}
         prompt = run.messages[-1]['content'].partition('\n')[0]
+        if prompt == 'Test queued save failure':
+            failed_finishes.add(run.turn_id)
+            yield {'type': 'delta', 'text': 'Partial reply before the failed save'}
+            return
         if prompt == '工作区拒绝测试':
             from opendirector.agent.deepseek import access_failure
             raise access_failure(run.work_directory(), 'dsh_workspace_denied')

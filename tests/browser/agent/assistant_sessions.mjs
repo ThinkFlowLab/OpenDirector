@@ -529,6 +529,45 @@ test("assistant_sessions", async () => {
     await until(() => api(path), (value) => value.messages.length === edited.messages.length + 2 &&
       value.messages.at(-1)?.status === "complete", "Complete the manually submitted turn");
 
+    const unsaved = "回复未能保存，请检查后端日志。";
+    const beforeFailure = await api(path);
+    await page.route(/\/assistant\/turns$/, (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const { id, text } = route.request().postDataJSON();
+      const started = {
+        ...beforeFailure,
+        messages: [
+          ...beforeFailure.messages,
+          { id: crypto.randomUUID(), role: "user", text, status: "complete" },
+          { id, role: "assistant", text: "", status: "streaming" },
+        ],
+      };
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: [
+          { type: "start", conversation: started },
+          { type: "delta", text: "断盘前的部分回复" },
+          { type: "end", turnId: id, nextTurnId: null, conversation: null, error: unsaved },
+        ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+      });
+    });
+    await editor.fill("写盘失败");
+    await send.click();
+    await panel.getByRole("alert").filter({ hasText: unsaved }).waitFor();
+    await panel.getByText("断盘前的部分回复", { exact: true }).waitFor();
+    assert.equal(await panel.getByRole("button", { name: "停止回复", exact: true }).count(), 0);
+    await send.waitFor();
+    const failedReply = panel
+      .locator(".cw-assistant-message.is-assistant")
+      .filter({ hasText: "断盘前的部分回复" });
+    assert.equal(
+      await failedReply.locator('.cw-chat-progress[role="status"]').count(),
+      0,
+      "a terminal end without a saved conversation must stop the reply progress indicator",
+    );
+    await page.unroute(/\/assistant\/turns$/);
+
     await history.click();
     await picker.locator(".cw-assistant-session-row").first().waitFor();
     const activeBefore = await until(
@@ -941,10 +980,13 @@ test("assistant_sessions", async () => {
       "Persist failed setup before a retry");
     const directory = "agent-work/" + projectId + "/" + blocked.messages[0].id + "/work";
     await panel.getByRole("log").getByText(/未启动 DeepSeek Harness/).waitFor();
+    await send.waitFor();
+    assert.equal(await panel.locator(".cw-assistant-error").count(), 0);
     await page.getByRole("button", { name: "EN", exact: true }).click();
     const error = page.getByRole("log").getByText(/DeepSeek Harness did not start/);
     await error.waitFor();
     assert.ok((await error.innerText()).includes(directory));
+    assert.equal(await panel.locator(".cw-assistant-error").count(), 0);
     await page.getByRole("button", { name: "中文", exact: true }).click();
     await page.reload();
     await page.getByText("已保存到本机", { exact: true }).waitFor();
@@ -1933,6 +1975,168 @@ test("assistant_revision", async () => {
     assert.equal((await api(path)).draft, "A new unsent draft");
     assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
     console.log(JSON.stringify({ passed: true, checks: 37 }));
+  } finally {
+    await browser.close();
+  }
+});
+
+test("assistant_rejected_retry_draft", async () => {
+  const base = process.env.CREATION_WEB_URL ?? "http://127.0.0.1:5179";
+  const headers = {
+    "X-OpenDirector-Request": "1",
+    "X-OpenDirector-Session": crypto.randomUUID(),
+  };
+  async function api(path, value) {
+    const response = await fetch(base + "/api" + path, {
+      headers: { ...headers, "Content-Type": "application/json" },
+      ...(value ? { method: "POST", body: JSON.stringify(value) } : {}),
+    });
+    assert.ok(response.ok, await response.clone().text());
+    return response.json();
+  }
+  async function until(read, matches, label) {
+    const deadline = Date.now() + 15000;
+    while (true) {
+      const value = await read();
+      if (matches(value)) return value;
+      assert.ok(Date.now() < deadline, `${label}: ${JSON.stringify(value)}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  const health = await api("/creation-test-health");
+  assert.equal(health.isolated, true);
+  assert.equal(health.assistantFixture, true);
+  const projectId = crypto.randomUUID();
+  await api(`/creation/projects/${projectId}/commands`, {
+    type: "project.create",
+    projectId,
+    commandId: crypto.randomUUID(),
+    payload: { name: `修订 ${crypto.randomUUID().slice(0, 8)}` },
+  });
+  const path = `/creation/projects/${projectId}/assistant`;
+
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({
+      locale: "zh-CN",
+      viewport: { width: 1440, height: 1000 },
+    });
+    page.setDefaultTimeout(15000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route(/\/assistant\/runtimes(?:\?.*)?$/, (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: "default",
+            label: "Default",
+            group: "default",
+            modelSource: "settings",
+            available: true,
+            status: "ready",
+            modelOverride: false,
+            supportsSkills: true,
+          },
+        ],
+      }),
+    );
+    await page.addInitScript((id) => {
+      localStorage.setItem("opendirector.lastUnifiedFilesystemProject", id);
+      localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+      localStorage.setItem("opendirector.locale.v1", "zh-CN");
+    }, projectId);
+    await page.goto(base);
+    await page.getByText("已保存到本机", { exact: true }).waitFor({ state: "attached" });
+    headers["X-OpenDirector-Client-Partition"] = await page.evaluate(() =>
+      localStorage.getItem("opendirector.clientPartition.v1") ?? "");
+    const panel = page.getByRole("complementary", { name: "AI 对话", exact: true });
+    const editor = panel.getByRole("textbox", { name: "消息内容", exact: true });
+    const editorText = async () =>
+      (await editor.textContent()).replaceAll("\u200b", "");
+    await page.locator('[data-testid="canvas-workspace"][aria-busy="false"]').waitFor();
+    const openChat = page.getByRole("button", {
+      name: "与 AI 对话",
+      exact: true,
+      expanded: false,
+    });
+    if (await openChat.isVisible()) await openChat.click();
+    await editor.waitFor();
+    await until(
+      () => api(path),
+      (value) => !!value.modelSelections.agent,
+      "Default model must be saved",
+    );
+
+    await api("/creation-test-assistant-gate", { open: true });
+    const turns = new RegExp(path + "/turns$");
+    const assistant = new RegExp(path + "(?:\\?.*)?$");
+    const send = panel.getByRole("button", { name: "发送消息", exact: true });
+    const browserSession = await page.evaluate(() => sessionStorage.getItem("opendirector.session.v1"));
+    assert.ok(browserSession);
+    const openHistory = async () => {
+      await panel.getByRole("button", { name: "历史会话", exact: true }).click();
+      await panel.locator(".cw-assistant-session-row").first().waitFor();
+      await page.keyboard.press("Escape");
+    };
+    let failedAttempt;
+    await page.route(turns, async (route) => {
+      failedAttempt = route.request().postDataJSON();
+      await route.fulfill({ status: 502, json: { detail: "gateway restarted" } });
+    }, { times: 1 });
+    await editor.fill("Result card: timeline");
+    await send.click();
+    await panel.getByRole("alert").waitFor();
+    await editor.press("End");
+    await editor.press("x");
+    await editor.press("Backspace");
+    assert.equal(await editorText(), "Result card: timeline");
+
+    await page.route(assistant, async (route) => {
+      const stale = await route.fetch();
+      const response = await fetch(base + "/api" + path + "/turns", {
+        method: "POST",
+        headers: { ...headers, "X-OpenDirector-Session": browserSession, "Content-Type": "application/json" },
+        body: JSON.stringify(failedAttempt),
+      });
+      assert.ok(response.ok, await response.clone().text());
+      await response.text();
+      await route.fulfill({ response: stale });
+    }, { times: 1 });
+    const retry = page.waitForResponse((response) => turns.test(response.url()));
+    await send.click();
+    const response = await retry;
+    const events = (await response.text()).trim().split(/\r?\n\r?\n/)
+      .map((frame) => JSON.parse(frame.replace(/^data: /, "")));
+    assert.deepEqual(events.map((event) => event.type), ["end"]);
+    assert.equal(events[0].turnId, failedAttempt.id);
+    assert.equal(events[0].conversation, null);
+    assert.ok(events[0].error);
+    assert.equal(response.request().postDataJSON().id, failedAttempt.id);
+    await send.waitFor();
+
+    const draftWrites = [];
+    const recordDraftWrite = (request) => {
+      if (request.method() === "PUT" && new URL(request.url()).pathname === "/api" + path + "/draft") {
+        draftWrites.push(request.postDataJSON().draft);
+      }
+    };
+    page.on("request", recordDraftWrite);
+    await openHistory();
+    assert.equal((await api(path)).draft, "");
+    assert.equal(draftWrites.includes("Result card: timeline"), false);
+
+    await editor.fill("A fresh draft after rejection");
+    await openHistory();
+    assert.equal((await api(path)).draft, "A fresh draft after rejection");
+    assert.ok(draftWrites.includes("A fresh draft after rejection"));
+    await page.reload();
+    await page.locator('[data-testid="canvas-workspace"][aria-busy="false"]').waitFor();
+    if (await openChat.isVisible()) await openChat.click();
+    await editor.waitFor();
+    await until(editorText, (value) => value === "A fresh draft after rejection", "the new draft must survive reload");
+    assert.equal((await api(path)).draft, "A fresh draft after rejection");
+    page.off("request", recordDraftWrite);
+    assert.deepEqual(errors, []);
   } finally {
     await browser.close();
   }

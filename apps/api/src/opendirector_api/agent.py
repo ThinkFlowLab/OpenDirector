@@ -52,7 +52,7 @@ from opendirector.infrastructure.agent_work import prune_work
 from opendirector.infrastructure.local_projects import child
 from opendirector.infrastructure.memory_store import MemoryStore
 from opendirector.integrations.chat_completions import gateway_output_limit
-from opendirector_api.localization import localized_decision_record, localized_error_for_language
+from opendirector_api.localization import localized_decision_record, localized_error_for_language, wants_english_language
 
 logger = logging.getLogger(__name__)
 
@@ -1007,7 +1007,8 @@ class RunEvents:
                 event = self.items[index]
                 if event['type'] == 'end' and event.get('_failure'):
                     event = event.copy()
-                    event['error'] = _localized_failure(event.pop('_failure'), language)['error']
+                    failure = _localized_failure(event.pop('_failure'), language)
+                    event['error'] = '\n'.join(filter(None, (failure.get('error'), failure.get('_saveError'))))
                 if event.get('conversation'):
                     event = {**event, 'conversation': _localized_conversation(event['conversation'], language)}
                 index += 1
@@ -1045,6 +1046,7 @@ class Chain:
     stopped: bool = False
     interruptible: bool = False
     last: dict | None = None
+    unsaved: dict | None = None
     client_id: str | None = None
     queued_clients: dict[str, str | None] = field(default_factory=dict)
 
@@ -1709,7 +1711,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             },
         }
 
-    async def plan_for(project_id: UUID, message: dict, session: str, directory: Path, accept_language: str | None) -> dict:
+    async def plan_for(project_id: UUID, message: dict, session: str, directory: Path) -> dict:
         """Settings for a message that was accepted earlier and is due now.
 
         The message was validated when the user sent it, so this rebuilds the
@@ -1731,7 +1733,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 'model': message.get('model') or 'CLI 默认模型',
                 'model_is_cli_default': bool(message.get('modelIsCliDefault')),
                 'model_selections': model_selections,
-                'preferences': await preferences_for(model_selections), 'accept_language': accept_language,
+                'preferences': await preferences_for(model_selections), 'accept_language': message.get('language'),
                 'thinking': message.get('thinking') or 'auto',
                 'capability': agent_capabilities.turn_capability(spec.id, config),
                 'message': message}
@@ -1756,6 +1758,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         reported_model = None
         run_session = plan['run_session']
         timing: dict = {}
+        chain.unsaved = chain.last = None
         budget_stats: dict | None = None
         attachment_plan = None
         observation_audit: list[dict] = []
@@ -2060,6 +2063,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             for activity in activities:
                 if activity['status'] == 'running':
                     activity['status'] = 'interrupted'
+            cancelled = False
             try:
                 if segment_claimed or (
                     (plan['directory'] / 'agent-runs' / 'decisions.json').is_file()
@@ -2087,7 +2091,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                                     for link in resolved]
                 except Exception:
                     logger.exception('agent.canvas_links.failed')
-                saved = await asyncio.to_thread(conversations.update, project_id, finish={
+                write = asyncio.ensure_future(asyncio.to_thread(conversations.update, project_id, finish={
                     'id': str(uuid5(turn_id, 'assistant')), 'role': 'assistant', 'text': text, 'status': status,
                     'taskId': str(effective_task_id),
                     'turnId': str(turn_id),
@@ -2101,22 +2105,42 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     **(error or {})},
                     conversation_id=chain.conversation_id,
                     finish_turn_id=turn_id, edited_documents=edited_documents,
-                    client_id=chain.client_id)
-                saved = await asyncio.to_thread(_enrich_conversation, project_id, saved, decisions, read_only=False)
-            except Exception as failure:
-                record_failure(failure)
+                    client_id=chain.client_id))
+                try:
+                    saved = await asyncio.shield(write)
+                except asyncio.CancelledError:
+                    cancelled = True
+                    saved = await write
+            except Exception:
                 logger.exception(f'agent.turn.unfinished project_id={project_id} turn_id={turn_id}')
                 saved = None
+                unsaved = ('The reply could not be saved. Check the backend log.'
+                           if wants_english_language(plan.get('accept_language'))
+                           else '回复未能保存，请检查后端日志。')
+                error = {**(error or {}), '_saveError': unsaved}
+                chain.unsaved = error
+                if status == 'complete':
+                    status = 'interrupted'
+            else:
+                try:
+                    saved = await asyncio.to_thread(_enrich_conversation, project_id, saved, decisions, read_only=False)
+                except Exception as failure:
+                    record_failure(failure)
+                    logger.exception('agent.conversation.enrichment.failed')
+                    saved = None
             finally:
                 stop_renewal.set()
                 pending_renewal = in_flight_renewal
                 if renewal is not None:
                     renewal.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await renewal
+                    try:
+                        await asyncio.wait([renewal])
+                    except asyncio.CancelledError:
+                        cancelled = True
                 if pending_renewal is not None:
                     with suppress(Exception, asyncio.CancelledError):
                         await pending_renewal
+                chain.interruptible = True
                 try:
                     config_for_audit = plan.get('config') if isinstance(plan.get('config'), dict) else {}
                     model_for_audit = config_for_audit.get('modelId') or plan.get('model')
@@ -2135,8 +2159,12 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                                             round(time.monotonic() - turn_started, 3),
                                             details=({'contextBudget': budget_stats} if budget_stats else None),
                                             audit=audit)
+                except asyncio.CancelledError:
+                    cancelled = True
                 except Exception:
                     logger.exception(f'agent.turn.timing.failed project_id={project_id} turn_id={turn_id}')
+                finally:
+                    chain.interruptible = False
                 try:
                     await asyncio.to_thread(prune_work, plan['directory'],
                                             projects.local.state_dir / 'agent-work' / str(project_id),
@@ -2158,6 +2186,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                             references=references,
                         ))
             chain.last = saved
+            if cancelled:
+                chain.unsaved = error
+                raise asyncio.CancelledError
         return saved, error, status
 
     async def release_session(session: str) -> None:
@@ -2225,14 +2256,15 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 if chain.stopped:
                     message = dispatched['message']
                     plan = {'message': message, 'directory': plan['directory'],
-                            'model': message.get('model'), 'thinking': message.get('thinking')}
+                            'model': message.get('model'), 'thinking': message.get('thinking'),
+                            'accept_language': message.get('language')}
                 else:
-                    plan = await plan_for(project_id, dispatched['message'], chain.session, plan['directory'], None)
+                    plan = await plan_for(project_id, dispatched['message'], chain.session, plan['directory'])
                 plan['start'] = dispatched['conversation']
                 plan['run_session'] = run_session
                 saved = None
         except asyncio.CancelledError:
-            error = None
+            error = chain.unsaved
             raise
         finally:
             stop_dispatch_renewal.set()
@@ -2698,6 +2730,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         client_id = client_partition(x_opendirector_client_partition)
         async with admit_turn(project_id, session, value.conversationId) as (cid, ownership):
             plan = await prepare(project_id, value, session, accept_language)
+            plan['message']['language'] = 'en' if wants_english_language(accept_language) else 'zh'
             chain = running(project_id, cid)
             if chain is not None and chain.stopped:
                 raise ProjectError('对话正在生成，请稍后重试。', 409)
@@ -2721,7 +2754,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                                                  client_id)
             if dispatched is None:
                 raise ProjectError('这条消息未能开始执行，请重新发送。', 409)
-            started = await plan_for(project_id, dispatched['message'], session, plan['directory'], accept_language)
+            started = await plan_for(project_id, dispatched['message'], session, plan['directory'])
             started['start'] = dispatched['conversation']
             started['run_session'] = start_session
             started['client_id'] = client_id
