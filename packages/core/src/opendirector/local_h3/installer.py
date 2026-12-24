@@ -222,6 +222,9 @@ class Installer:
     def artifact_url(self, artifact: catalog.Artifact) -> str:
         return modelscope.resolve_url(catalog.MODELSCOPE_REPO, catalog.MODELSCOPE_REVISION, artifact.path)
 
+    def artifact_route(self, artifact: catalog.Artifact):
+        return None
+
     def __init__(self, root: Path | None = None, *, client: httpx.Client | None = None):
         self.layout = Layout(Path(root) if root else default_root())
         if root is None:
@@ -252,17 +255,21 @@ class Installer:
         return detail
 
     def _from_source(self, route, transfer):
-        endpoint = asyncio.run(route.select())
-        self.source_host = source_host(endpoint)
-        try:
-            if self.on_output and self.source_host:
-                self.on_output(f'{route.name} · {self.source_host}')
-            return transfer(endpoint)
-        except (LocalH3Error, httpx.HTTPError):
-            route.failed()
-            raise
-        finally:
-            self.source_host = ''
+        while True:
+            endpoint = asyncio.run(route.select())
+            self.source_host = source_host(endpoint)
+            try:
+                if self.on_output and self.source_host:
+                    label = getattr(route, 'current_name', '') or route.name
+                    self.on_output(f'{label} · {self.source_host}')
+                return transfer(endpoint)
+            except (LocalH3Error, httpx.HTTPError):
+                route.failed()
+                if getattr(route, 'retry', False):
+                    continue
+                raise
+            finally:
+                self.source_host = ''
 
     def _package(self, client, prefix, artifact, directory):
         url = prefix + artifact.path
@@ -395,6 +402,15 @@ class Installer:
                 else:
                     remaining = modelscope.remaining_bytes(destination, artifact.size, artifact.sha256)
                     require_space(layout.models, local_hardware.disk_free_bytes(layout.models), remaining)
+                    route = self.artifact_route(artifact)
+                    if route is not None:
+                        def transfer(url):
+                            return modelscope.download(
+                                client, url, destination, size=artifact.size,
+                                sha256=artifact.sha256, progress=report)
+                        results[artifact.path] = self._from_source(route, transfer)
+                        finished += artifact.size
+                        continue
                     name = 'huggingface' if url.startswith(ORIGINS['huggingface'] + '/') else 'modelscope'
                     if name == 'huggingface' and hub_offline():
                         raise LocalH3Error('local_h3_download', path=artifact.path)
