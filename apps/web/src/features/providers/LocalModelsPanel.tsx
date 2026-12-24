@@ -761,16 +761,16 @@ export function LocalModelsPanel({
       int8: "localModels.profile.int8",
       "int8-lowvram": "localModels.profile.lowVram",
     } as const;
+    const osLabel =
+      snapshot!.device.os ??
+      (snapshot!.device.platform === "Darwin"
+        ? "macOS"
+        : snapshot!.device.platform);
     return (
       <dl className="cw-local-facts">
         <div>
           <dt>{t("localModels.device")}</dt>
-          <dd>
-            {snapshot!.device.platform === "Darwin"
-              ? "macOS"
-              : snapshot!.device.platform}{" "}
-            · {snapshot!.device.arch}
-          </dd>
+          <dd>{osLabel} · {snapshot!.device.arch}</dd>
         </div>
         <MemoryFacts key={snapshot!.device.platform} device={snapshot!.device} />
         {wizard?.engine !== "comfyui" && (

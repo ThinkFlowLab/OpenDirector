@@ -136,6 +136,7 @@ export interface LocalModelsSnapshot {
     supported: boolean;
     platform: string;
     arch: string;
+    os?: string;
     memoryBytes: number | null;
     gpuName?: string;
     vramBytes?: number;

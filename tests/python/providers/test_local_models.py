@@ -1673,3 +1673,10 @@ def test_omni_framework_reports_progress_and_blocks_removal_while_installing(tmp
         assert backend.prepare_calls == 1
         assert client.post('/api/local-models/frameworks/vllm-omni-metal/install').status_code == 202
         assert backend.prepare_calls == 1
+
+
+def test_device_snapshot_reports_os_label(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_hardware, 'os_name', lambda system=None: 'Windows 11')
+    with application(tmp_path) as (client, service, backend):
+        device = client.get('/api/local-models').json()['device']
+        assert device['os'] == 'Windows 11'

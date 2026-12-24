@@ -8,6 +8,7 @@ import time
 from uuid import UUID, uuid4, uuid5
 
 from .deployment_logs import DeploymentLogs
+from opendirector import local_hardware
 from opendirector.local_download_sources import download_session
 from opendirector.domain.projects import ProjectError, identifier
 from opendirector.domain.providers.local_models import BUSY, CachedWeight, ProgressEvent, local_error
@@ -94,7 +95,8 @@ class LocalModels:
 
     def status(self):
         return {'revision': self.revision, 'catalogRevision': self.catalog_revision,
-                'device': {**self.device, **self.backend.disk_space()},
+                'device': {**self.device, **self.backend.disk_space(),
+                           'os': local_hardware.os_name(self.device.get('platform'))},
                 'directory': str(self.backend.root), 'modelCacheDirectory': str(self.backend.cache),
                 'runtime': {'id': self.catalog['runtime']['id'], 'state': self.runtime_state, 'shared': True,
                             'progress': self.runtime_progress, 'error': self.runtime_error,
