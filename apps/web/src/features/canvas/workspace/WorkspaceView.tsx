@@ -1,3 +1,4 @@
+import { LeaveWorkspace } from "../folderSwitch";
 import { EditorModeSwitchContext, WorkspaceModeSwitch } from "./WorkspaceModeSwitch";
 import { WorkspacePreview } from "./WorkspacePreview";
 import { EditorHost } from "./EditorHost";
@@ -122,9 +123,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   const readOnly = editingState?.mode === "preview";
   const editHandoffPending = editSession.working && !readOnly;
   const assistantModel = useRef<{ projectId: string; selection: AssistantModelSelection | null }>(null);
+  const reportAssistantRuntime = rt.backendCatalog.reportAssistantRuntime;
   const onAgentModel = useCallback((projectId: string, selection: AssistantModelSelection | null) => {
     assistantModel.current = { projectId, selection };
-  }, []);
+    reportAssistantRuntime(projectId, selection?.runtime ?? null, selection?.runtimeModel);
+  }, [reportAssistantRuntime]);
   const timelineOutput = useTimelineOutput(rt.doc.id, rt.doc.nodes);
   const [framePicker, setFramePicker] = useState<((source: CanvasNode) => void) | undefined>();
   const runLayoutPending = useRef(false);
@@ -428,7 +431,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     canvasEntry.current = null;
   }
   useEffect(() => () => resolveCanvasEntry(false), [doc.id]);
-  const canvasModelReady = () => backendCatalog.connected && !backendCatalog.loading && hasFirstCanvasModel(backendCatalog.models);
+  const canvasModelReady = () => backendCatalog.connected && !backendCatalog.loading && hasFirstCanvasModel(backendCatalog.generationModels);
   function requestCanvasEntry(): boolean | Promise<boolean> {
     if (readOnly || !needsFirstCanvasSetup() || canvasModelReady()) return true;
     if (canvasEntry.current) return false;
@@ -592,42 +595,43 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       return;
     }
     if (switchPending.current) return;
+    importAbort.current?.abort();
+    importAbort.current = null;
+    void leaveWorkspace(async () => {
+      window.location.assign(target);
+      return true;
+    }).catch(error => notify(errorMessage(error)));
+  };
+
+  const leaveWorkspace = async (apply: () => Promise<boolean>) => {
+    if (switchPending.current || pendingRebase || importAbort.current) {
+      throw new Error(t("canvas.workspace.error.switchSaveFailed"));
+    }
     switchPending.current = true;
     setSwitching(true);
     const source = creationClient(doc.id);
     source.pauseDisplayReads();
-    importAbort.current?.abort();
-    importAbort.current = null;
     let leaving = false;
-    void (async () => {
-      try {
-        if (!readOnly) {
-          for (;;) {
-            invalidateScheduledAutosave();
-            if (!(await persistCurrentDocument(
-              () => historyRef.current.present,
-              persist,
-            ))) {
-              notify(t("canvas.workspace.error.switchSaveFailed"));
-              return;
-            }
-            const snapshot = historyRef.current.present;
-            await settleChatDraft(doc.id);
-            if (historyRef.current.present === snapshot) break;
+    try {
+      if (!readOnly) {
+        for (;;) {
+          invalidateScheduledAutosave();
+          if (!(await persistCurrentDocument(() => historyRef.current.present, persist))) {
+            throw new Error(t("canvas.workspace.error.switchSaveFailed"));
           }
-        }
-        window.location.assign(target);
-        leaving = true;
-      } catch (error) {
-        notify(errorMessage(error));
-      } finally {
-        if (!leaving) {
-          source.resumeDisplayReads();
-          switchPending.current = false;
-          setSwitching(false);
+          const snapshot = historyRef.current.present;
+          await settleChatDraft(doc.id);
+          if (historyRef.current.present === snapshot) break;
         }
       }
-    })();
+      leaving = await apply();
+    } finally {
+      if (!leaving) {
+        source.resumeDisplayReads();
+        switchPending.current = false;
+        setSwitching(false);
+      }
+    }
   };
 
   const routedFocus = useRef<string | null>(null);
@@ -2404,7 +2408,9 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   );
   return (
     <>
-      <EditorModeSwitchContext.Provider value={modeSwitch}>{workspace}</EditorModeSwitchContext.Provider>
+      <LeaveWorkspace.Provider value={leaveWorkspace}>
+        <EditorModeSwitchContext.Provider value={modeSwitch}>{workspace}</EditorModeSwitchContext.Provider>
+      </LeaveWorkspace.Provider>
       <WorkspaceOverlayDialogs
         rt={rt}
         readOnly={readOnly}

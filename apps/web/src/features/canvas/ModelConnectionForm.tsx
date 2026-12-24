@@ -8,7 +8,7 @@ import {
   type ConnectionSaveRequest,
   type ModelOptions,
 } from "../../backend/models.ts";
-import type { ModelConfig, ModelKind } from "../../backend/rules.ts";
+import type { ModelConfig, ModelKind, ServiceModelConfig } from "../../backend/rules.ts";
 import { useT } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/types";
 import { CanvasIcon } from "./CanvasIcon";
@@ -23,7 +23,7 @@ import {
 } from "../providers/providerPresets";
 import { connectionSaveAttempt, connectionSaveDraft } from "../providers/connectionSave";
 
-type Protocol = NonNullable<ModelConfig["protocol"]>;
+type Protocol = NonNullable<ServiceModelConfig["protocol"]>;
 type KindState = {
   enabled: boolean;
   protocol: Protocol;
@@ -122,9 +122,7 @@ function supportedProtocol(
   kind: ConnectionKind,
   protocol: ModelConfig["protocol"] | undefined,
 ): Protocol | undefined {
-  return protocol && PROTOCOL_OPTIONS[kind].some(([value]) => value === protocol)
-    ? protocol
-    : undefined;
+  return PROTOCOL_OPTIONS[kind].find(([value]) => value === protocol)?.[0];
 }
 
 function supportedMatch(
