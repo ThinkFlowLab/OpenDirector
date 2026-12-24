@@ -318,6 +318,17 @@ def _draft_evidence(draft: MemoryDraft) -> tuple[MemoryEvidence, ...]:
 def _merge_draft_evidence(
     existing: tuple[MemoryEvidence, ...], draft: MemoryDraft,
 ) -> tuple[tuple[MemoryEvidence, ...], bool]:
+    if draft.kind == 'observation':
+        configs = {
+            item.configFingerprint
+            for item in (draft.evidence, *draft.extra_evidence)
+        }
+        if len(configs) == 1:
+            config = next(iter(configs))
+            existing = tuple(
+                item for item in existing
+                if item.configFingerprint == config
+            )
     merged = tuple(existing)
     added = False
     for item in (draft.evidence, *draft.extra_evidence):
@@ -608,6 +619,11 @@ def _legacy_attribute_subject(asset_id: str, fingerprint: str, key: str) -> str:
     return f'observation.attribute.{asset_id}.{digest}'
 
 
+def _record_config_fingerprint(record: MemoryRecord) -> str:
+    configs = {item.configFingerprint for item in record.evidence}
+    return next(iter(configs)) if len(configs) == 1 else record.evidence[-1].configFingerprint
+
+
 def _attribute_record_key(record: MemoryRecord) -> str:
     key = next(
         (
@@ -627,7 +643,7 @@ def _attribute_record_key(record: MemoryRecord) -> str:
     )
     if key is None or asset is None:
         return f'subject:{record.subject}'
-    config = record.evidence[-1].configFingerprint
+    config = _record_config_fingerprint(record)
     return f'{asset.assetId}\n{asset.fingerprint}\n{config}\n{key}'
 
 
@@ -1119,7 +1135,7 @@ def promote(
             record = current[key]
             if record.status != 'active' or not record.evidence:
                 continue
-            if record.evidence[-1].configFingerprint != config_fingerprint:
+            if _record_config_fingerprint(record) != config_fingerprint:
                 emit_update(record, status='candidate')
 
     for draft in drafts:
@@ -1336,7 +1352,7 @@ def reconcile_feedback(
             and facts & adopted_facts
             and (
                 config_fingerprint is None
-                or evidence[-1].configFingerprint == config_fingerprint
+                or _record_config_fingerprint(record) == config_fingerprint
             )
         ):
             fields['status'] = 'active'
@@ -1440,7 +1456,7 @@ def record_validity(record: MemoryRecord, assets: Mapping[str, object]) -> str:
 def config_mismatch(record: MemoryRecord, current_fingerprint: str | None) -> bool:
     if not current_fingerprint or not record.evidence:
         return False
-    return record.evidence[-1].configFingerprint != current_fingerprint
+    return _record_config_fingerprint(record) != current_fingerprint
 
 
 CARD_MAX_BYTES = 400
