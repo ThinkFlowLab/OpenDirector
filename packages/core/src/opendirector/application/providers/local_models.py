@@ -14,6 +14,7 @@ from opendirector import local_hardware
 from opendirector.local_download_sources import download_session
 from opendirector.domain.projects import ProjectError, identifier
 from opendirector.domain.providers.local_models import BUSY, CachedWeight, ProgressEvent, local_error
+from opendirector.workspace_directories import is_reparse_or_link
 
 
 logger = logging.getLogger(__name__)
@@ -281,7 +282,7 @@ class LocalModels:
                 raise local_error('local_framework_busy')
             target = self.backend.runtime
             try:
-                if target.is_symlink() or (target.exists() and not target.is_dir()):
+                if is_reparse_or_link(target) or (target.exists() and not target.is_dir()):
                     raise OSError('runtime path is not a directory')
                 if target.exists():
                     await asyncio.to_thread(shutil.rmtree, target, onerror=_remove_readonly)

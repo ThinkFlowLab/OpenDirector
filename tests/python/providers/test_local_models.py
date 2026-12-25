@@ -1659,6 +1659,26 @@ def test_omni_framework_remove_blocks_running_model_and_keeps_weights(tmp_path):
         assert backend.prepare_calls == 2
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows junction regression')
+def test_omni_framework_remove_rejects_junction_runtime(tmp_path):
+    with application(tmp_path) as (client, service, backend):
+        runtime = backend.runtime
+        runtime.parent.mkdir(parents=True, exist_ok=True)
+        outside = tmp_path / 'outside'
+        outside.mkdir()
+        sentinel = outside / 'keep.txt'
+        sentinel.write_text('keep', encoding='utf-8')
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(runtime), str(outside)],
+                       check=True, capture_output=True)
+        try:
+            with pytest.raises(ProjectError) as blocked:
+                asyncio.run(service.remove_runtime())
+            assert blocked.value.code == 'local_model_runtime'
+            assert sentinel.read_text(encoding='utf-8') == 'keep'
+        finally:
+            subprocess.run(['cmd', '/c', 'rmdir', str(runtime)], capture_output=True)
+
+
 def test_omni_framework_reports_progress_and_blocks_removal_while_installing(tmp_path):
     with application(tmp_path) as (client, service, backend):
         backend.hold_prepare.clear()

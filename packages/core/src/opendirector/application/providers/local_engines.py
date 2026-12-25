@@ -125,40 +125,54 @@ class LocalEngines:
     def _framework_status(self, framework_id: str) -> dict[str, object] | None:
         return next((item for item in self.frameworks() if item['id'] == framework_id), None)
 
+    def _framework_groups(self, framework_id: str) -> list[list[tuple[object, dict[str, object]]]]:
+        groups: dict[object, list[tuple[object, dict[str, object]]]] = {}
+        for engine in self._framework_engines(framework_id):
+            status = next(item for item in engine.frameworks() if item['id'] == framework_id)
+            directory = status.get('directory')
+            key = (os.path.normcase(os.path.abspath(str(directory)))
+                   if directory else f'engine:{id(engine)}')
+            groups.setdefault(key, []).append((engine, status))
+        return list(groups.values())
+
     async def install_framework(self, framework_id: str) -> dict[str, object]:
-        engines = self._framework_engines(framework_id)
-        if not engines:
+        groups = self._framework_groups(framework_id)
+        if not groups:
             raise local_error('local_model_recipe', 404)
         status = self._framework_status(framework_id)
-        if not status['supported']:
+        if status is None or not status['supported']:
             raise local_error('local_model_platform')
-        if status['installed'] or status['installing']:
-            return status
+        engines = self._framework_engines(framework_id)
         if any(getattr(engine, 'installing', False) for engine in engines):
             raise local_error('local_framework_busy')
-        owner = next((engine for engine in engines if hasattr(engine, 'install_framework')), None)
-        if owner is None:
-            raise local_error('local_model_recipe', 404)
-        result = owner.install_framework(framework_id)
-        if inspect.isawaitable(result):
-            await result
+        for group in groups:
+            if all(item['installed'] or item['installing'] for _, item in group):
+                continue
+            owner = next((engine for engine, _ in group if hasattr(engine, 'install_framework')), None)
+            if owner is None:
+                raise local_error('local_model_recipe', 404)
+            result = owner.install_framework(framework_id)
+            if inspect.isawaitable(result):
+                await result
         return self._framework_status(framework_id) or status
 
     async def remove_framework(self, framework_id: str) -> dict[str, object]:
-        engines = self._framework_engines(framework_id)
+        groups = self._framework_groups(framework_id)
         status = self._framework_status(framework_id)
-        if not engines or status is None:
+        if not groups or status is None:
             raise local_error('local_model_recipe', 404)
         if not status['supported']:
             raise local_error('local_model_platform')
+        engines = self._framework_engines(framework_id)
         if any(getattr(engine, 'framework_busy', lambda _: False)(framework_id) for engine in engines):
             raise local_error('local_framework_busy')
-        owner = next((engine for engine in engines if hasattr(engine, 'remove_framework')), None)
-        if owner is None:
-            raise local_error('local_model_recipe', 404)
-        result = owner.remove_framework(framework_id)
-        if inspect.isawaitable(result):
-            await result
+        for group in groups:
+            owner = next((engine for engine, _ in group if hasattr(engine, 'remove_framework')), None)
+            if owner is None:
+                raise local_error('local_model_recipe', 404)
+            result = owner.remove_framework(framework_id)
+            if inspect.isawaitable(result):
+                await result
         return self._framework_status(framework_id) or status
 
     async def snapshot(self) -> dict[str, object]:
@@ -447,6 +461,9 @@ class ComfyEngine:
         if self.installing or self.runtime_installing:
             return True
         if self.manager.supervisor.running() is not None:
+            return True
+        pids = self.manager.supervisor.pids_in(self.manager.installer.layout.portable)
+        if pids is None or any(pid != os.getpid() for pid in pids):
             return True
         return any(self.busy(item['id']) for item in self.configs.list()
                    if item.get('protocol') == 'comfyui' and item.get('kind') == self.kind)

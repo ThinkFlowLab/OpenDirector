@@ -816,3 +816,47 @@ def test_comfy_framework_remove_is_blocked_while_model_is_deploying(tmp_path, mo
         asyncio.run(LocalEngines(engine).remove_framework('comfyui-cuda'))
     assert blocked.value.code == 'local_framework_busy'
     assert marker.read_bytes() == b'in use'
+
+
+@pytest.mark.parametrize('pids', ([4242], None))
+def test_comfy_framework_remove_rejects_undetected_or_orphaned_processes(tmp_path, monkeypatch, pids):
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    runtime = installer.layout.runtime
+    runtime.mkdir(parents=True, exist_ok=True)
+    marker = runtime / 'marker'
+    marker.write_bytes(b'in use')
+    monkeypatch.setattr(installer, 'runtime_ready', lambda: True)
+    monkeypatch.setattr(engine.manager.supervisor, 'running', lambda: None)
+    monkeypatch.setattr(engine.manager.supervisor, 'pids_in', lambda path: pids)
+    with pytest.raises(ProjectError) as blocked:
+        asyncio.run(LocalEngines(engine).remove_framework('comfyui-cuda'))
+    assert blocked.value.code == 'local_framework_busy'
+    assert marker.read_bytes() == b'in use'
+
+
+def test_comfy_framework_remove_clears_mixed_legacy_and_shared_runtimes(tmp_path, monkeypatch):
+    from opendirector.application.providers.local_engines import H3ImageEngine
+    from opendirector.local_h3.installer import shared_runtime
+    from opendirector.local_h3.manager import LocalH3Manager
+    from opendirector.local_h3.moss_runtime import H3ImageManager
+
+    monkeypatch.delenv('OPENDIRECTOR_LOCAL_H3_ROOT', raising=False)
+    legacy = tmp_path / 'local-h3' / 'runtime'
+    (legacy / f'portable-{catalog.COMFYUI_VERSION}').mkdir(parents=True)
+    managers = [LocalH3Manager(), MossManager(), H3ImageManager()]
+    h3, moss, image = managers
+    assert h3.layout.runtime == legacy
+    assert moss.layout.runtime == image.layout.runtime == shared_runtime()
+    for manager, runtime in ((h3, legacy), (moss, shared_runtime()), (image, shared_runtime())):
+        runtime.mkdir(parents=True, exist_ok=True)
+        (runtime / 'marker').write_text('runtime', encoding='utf-8')
+        monkeypatch.setattr(manager.installer, 'runtime_ready',
+                            lambda runtime=runtime: (runtime / 'marker').exists())
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path), busy=lambda _: False)
+    engines = LocalEngines(ComfyEngine(h3, host), MossEngine(moss, host), H3ImageEngine(image, host))
+    assert engines.frameworks()[0]['installed'] is True
+    result = asyncio.run(engines.remove_framework('comfyui-cuda'))
+    assert result['installed'] is False
+    assert not legacy.exists() and not shared_runtime().exists()
