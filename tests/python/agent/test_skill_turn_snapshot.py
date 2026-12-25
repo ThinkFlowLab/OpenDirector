@@ -342,6 +342,75 @@ def test_queued_turn_binds_current_version_while_active_turn_keeps_v1(tmp_path, 
     client.close()
 
 
+def test_queued_turn_missing_snapshot_surfaces_error_and_keeps_later_queue(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    import_zip(client, 'skill-a', 1)
+    first_started, first_release = threading.Event(), threading.Event()
+    calls = []
+
+    async def stream(self, run):
+        content = str(run.messages[-1].get('content', ''))
+        calls.append(content)
+        if content == 'first':
+            first_started.set()
+            yield {'type': 'delta', 'text': 'first'}
+            await asyncio.to_thread(first_release.wait, 10)
+            yield {'type': 'delta', 'text': ' done'}
+        else:
+            yield {'type': 'delta', 'text': f'reply {content}'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    first, second, third, trigger = (str(uuid4()) for _ in range(4))
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': first, 'runtime': 'default', 'text': 'first', 'skills': ['skill-a']})
+        assert first_started.wait(5)
+        queued_second = client.post(path + '/messages', json={
+            'id': second, 'runtime': 'default', 'text': 'second', 'skills': ['skill-a']})
+        assert queued_second.status_code == 202, queued_second.text
+        import_zip(client, 'skill-b', 1)
+        queued_third = client.post(path + '/messages', json={
+            'id': third, 'runtime': 'default', 'text': 'third', 'skills': ['skill-b']})
+        assert queued_third.status_code == 202, queued_third.text
+        digest = queued_second.json()['queued']['skillSnapshot']['digest']
+        assert digest != queued_third.json()['queued']['skillSnapshot']['digest']
+        snapshot_file = next(tmp_path.rglob(digest.split(':', 1)[1] + '.json'))
+        snapshot_file.unlink()
+        first_release.set()
+        events = frames(running.result(timeout=10))
+
+    ending = [event for event in events if event['type'] == 'end']
+    assert [(event['turnId'], event['nextTurnId']) for event in ending] == [
+        (first, second), (second, None)]
+    assert ending[0]['error'] is None
+    expected = localized_error_for_language(
+        None,
+        chinese='本轮消息保存的技能快照不可用，请重新发送消息并选择技能。',
+        status=409,
+        code='skill_snapshot_unavailable',
+    )
+    assert ending[-1]['error'] == expected
+    messages = client.get(path).json()['messages']
+    failed_reply = next(item for item in messages if item['role'] == 'assistant'
+                        and item.get('turnId') == second)
+    assert failed_reply['status'] == 'interrupted'
+    assert failed_reply['errorCode'] == 'skill_snapshot_unavailable'
+    assert failed_reply['error'] == expected
+    pending = next(item for item in messages if item['role'] == 'user' and item['id'] == third)
+    assert pending['status'] == 'queued'
+
+    resumed = client.post(path + '/messages', json={
+        'id': trigger, 'runtime': 'default', 'text': 'trigger'})
+    assert resumed.status_code == 200, resumed.text
+    resumed_ends = [event for event in frames(resumed) if event['type'] == 'end']
+    assert [(event['turnId'], event['nextTurnId'], event['error']) for event in resumed_ends] == [
+        (third, trigger, None), (trigger, None, None)]
+    assert [item['id'] for item in client.get(path).json()['messages']
+            if item['role'] == 'user' and item.get('status') == 'complete'] == [first, second, third, trigger]
+    assert calls == ['first', 'third', 'trigger']
+    client.close()
+
+
 def test_snapshot_write_rejects_tampered_resource_fingerprint(tmp_path):
     entry = snapshot_entry()
     entry['documentFingerprint'] = 'sha256:' + '0' * 64

@@ -55,6 +55,28 @@ def test_digest_covers_helper_and_template_across_copies(skill, tmp_path):
         shutil.copyfile(skill / path, copy / path)
 
 
+def test_inline_present_matches_filesystem_digest_with_non_presentable_resource(skill):
+    (skill / 'assets').mkdir()
+    (skill / 'assets/poster.png').write_bytes(b'\x89PNG\r\n\x1a\n')
+    rows = catalog(skill)
+    legacy = present(rows, 'example')
+    inline = {
+        'name': 'example', 'description': '用例', 'source': 'project',
+        'document': 'Instructions',
+        'resources': [
+            {'path': 'references/中文.md', 'data': '工作流'.encode('utf-8')},
+            {'path': 'scripts/helper.py', 'data': b'print(42)'},
+            {'path': 'scripts/template.jinja', 'data': b'{{ name }}'},
+            {'path': 'assets/poster.png', 'data': b'\x89PNG\r\n\x1a\n'},
+        ],
+    }
+    projected = present([inline], 'example')
+    assert projected['digest'] == legacy['digest']
+    assert projected['instructions'] == legacy['instructions']
+    assert projected['resources'] == legacy['resources']
+    assert projected['scripts'] == legacy['scripts']
+
+
 def test_block_aliases_and_non_resources(skill, tmp_path):
     directory_link(skill / 'references/alias', tmp_path)
     (tmp_path / 'outside.md').write_text('secret')

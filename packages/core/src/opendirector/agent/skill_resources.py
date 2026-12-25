@@ -150,8 +150,6 @@ def _present_inline(item: dict, name: str, path: str | None) -> dict:
             raise _too_large()
         return {'name': name, 'path': path, 'content': _text(data)}
     digest = sha256()
-    for key in sorted(files):
-        digest.update(key.encode() + b'\0' + sha256(files[key]).digest())
     instructions = ''
     total = 0
     resources, scripts = [], []
@@ -164,6 +162,7 @@ def _present_inline(item: dict, name: str, path: str | None) -> dict:
         total += len(data)
         if total > _MAX_PACKAGE:
             raise _too_large()
+        digest.update(key.encode() + b'\0' + sha256(data).digest())
         if key == 'SKILL.md':
             instructions = _text(data)
         elif item.get('source') == 'builtin' and key.startswith('scripts/') and key.endswith('.py'):

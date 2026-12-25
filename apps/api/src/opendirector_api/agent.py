@@ -1802,6 +1802,17 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 'capability': agent_capabilities.turn_capability(spec.id, config),
                 'message': message}
 
+    def preflight_failed_plan(message: dict, session: str, directory: Path,
+                              accept_language: str | None, failure: Exception) -> dict:
+        return {'session': session, 'directory': directory, 'config': None, 'available': [],
+                'model': message.get('model') or 'CLI 默认模型',
+                'model_is_cli_default': bool(message.get('modelIsCliDefault')),
+                'model_selections': dict(message.get('modelSelections') or {}),
+                'preferences': {}, 'accept_language': accept_language,
+                'thinking': message.get('thinking') or 'auto',
+                'capability': agent_capabilities.turn_capability(message['runtime'], None),
+                'message': message, '_preflight_failure': failure}
+
     async def produce_one(chain: Chain, plan: dict) -> tuple[dict | None, dict | None, str]:
         """Run one turn and persist its reply; the caller decides what runs next."""
         project_id = chain.project_id
@@ -1878,6 +1889,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     in_flight_renewal = None
 
         try:
+            if plan.get('_preflight_failure') is not None:
+                raise plan['_preflight_failure']
             if memory_mode_value != 'off' or image_capability.policy_enabled:
                 try:
                     config_fingerprint_value = await asyncio.to_thread(
@@ -2298,7 +2311,12 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     plan = {'message': message, 'directory': plan['directory'],
                             'model': message.get('model'), 'thinking': message.get('thinking')}
                 else:
-                    plan = await plan_for(project_id, dispatched['message'], chain.session, plan['directory'], None)
+                    directory = plan['directory']
+                    try:
+                        plan = await plan_for(project_id, dispatched['message'], chain.session, directory, None)
+                    except Exception as failure:
+                        plan = preflight_failed_plan(
+                            dispatched['message'], chain.session, directory, None, failure)
                 plan['start'] = dispatched['conversation']
                 plan['run_session'] = run_session
                 saved = None
@@ -2796,7 +2814,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                                                  client_id)
             if dispatched is None:
                 raise ProjectError('这条消息未能开始执行，请重新发送。', 409)
-            started = await plan_for(project_id, dispatched['message'], session, plan['directory'], accept_language)
+            try:
+                started = await plan_for(project_id, dispatched['message'], session, plan['directory'], accept_language)
+            except Exception as failure:
+                started = preflight_failed_plan(
+                    dispatched['message'], session, plan['directory'], accept_language, failure)
             started['start'] = dispatched['conversation']
             started['run_session'] = start_session
             started['client_id'] = client_id
