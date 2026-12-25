@@ -781,13 +781,19 @@ def test_model_preflight_and_status_only_read_the_running_manager(tmp_path, monk
         assert plan['recipes'][0]['downloadBytes'] == service.recipes[recipe]['downloadBytes']
         assert 'adapterBytes' not in plan['recipes'][0]
         assert 'directory' not in plan and 'modelCacheDirectory' not in plan
+        runtime = api.get('/api/local-models').json()['runtime']
+        assert runtime.pop('directory') == str(backend.runtime)
+        assert 'progress' in runtime and 'error' in runtime
+        assert plan['runtime'] == runtime
         assert runner.invoke(cli.app, ['model', 'preflight', '--recipe', '../logs']).exit_code != 0
         assert service.revision == revision and not service.records and not backend.prepare_calls
         assert not backend.downloads and not backend.launched
         record = deploy(api, recipe)
         result = runner.invoke(cli.app, ['model', 'status', '--recipe', recipe])
         assert result.exit_code == 0, result.output
-        assert json.loads(result.output)['deployments'] == [record]
+        status = json.loads(result.output)
+        assert status['deployments'] == [record]
+        assert 'directory' not in status['runtime']
         assert backend.prepare_calls == 1 and len(backend.launched) == 1
         client.live = True
         client.request = Mock()

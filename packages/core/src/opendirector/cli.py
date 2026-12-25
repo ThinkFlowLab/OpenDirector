@@ -1693,6 +1693,7 @@ def _managed_status(ctx, recipe):
     if client.live:
         raise typer.BadParameter('Use model local in an agent session. / 在智能体会话中请使用 model local。')
     status = client.request('GET', '/api/local-models')
+    status['runtime'].pop('directory', None)
     if recipe is not None:
         status['recipes'] = [item for item in status['recipes'] if item['id'] == recipe]
         if not status['recipes']:
