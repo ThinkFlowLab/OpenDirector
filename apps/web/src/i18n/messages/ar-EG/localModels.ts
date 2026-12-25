@@ -220,6 +220,8 @@ export const localModels = {
   "localModels.profile.bf16": "BF16",
   "localModels.profile.int8": "INT8",
   "localModels.profile.lowVram": "INT8 · VRAM منخفضة (تجريبي)",
+  "localModels.h3ImageWindows":
+    "أنشئ الصور أو حرّرها على Windows بمعالج NVIDIA CUDA. تعيد عملية الإعداد استخدام بيئة ComfyUI متوافقة، وتنزّل أوزان نموذج W4A8 ومشفّر نص INT8 من Hugging Face. المرجع الأول هو الصورة المراد تحريرها.",
   "localModels.mossWindows": "تحويل النص إلى صورة على Windows x64 مع NVIDIA CUDA. ينزّل الإعداد الأوزان من Hugging Face. تفعيل Turbo LoRA ينزّل المحوّل عند أول استخدام.",
   "localModels.filterLora": "يدعم تسريع LoRA",
   "localModels.lora": "Turbo LoRA",
@@ -248,4 +250,16 @@ export const localModels = {
   "localModels.deviceUsage": "VRAM المستخدمة من كل العمليات على GPU هذا",
   "localModels.space.weightTrafficHint": "حجم الأوزان ليس حركة أول تشغيل: التنزيل الجديد يحسب فقط الأوزان المحددة غير المتحقق منها في الذاكرة المؤقتة، مضافًا إليها بايتات أرشيف بيئة التشغيل المتبقية للتنزيل. احتياطي البيئة يُحسب في الاستخدام طويل الأجل وذروة التثبيت، لا في التنزيل الجديد.",
   "localModels.space.runtimeArchivesCached": "أرشيفات بيئة التشغيل مخزنة مؤقتًا بالكامل؛ لا يلزم تنزيل لبيئة التشغيل (ما زال فك الضغط يستخدم احتياطي البيئة).",
+  "localModels.frameworkDownload": "تنزيل",
+  "localModels.frameworkDelete": "حذف",
+  "localModels.frameworkInstalledHint":
+    "يمكن نشر النماذج المثبّتة مباشرة من دون تنزيلها من جديد.",
+  "localModels.frameworkNotInstalledHint":
+    "يُنزَّل تلقائيًا عند نشر نموذج مدعوم، أو يمكنك تنزيله منفصلًا من هنا.",
+  "localModels.frameworkUnavailableHint":
+    "التثبيت والاستخدام متاحان فقط على المنصة والجهاز المدعومين.",
+  "localModels.frameworkInUse":
+    "بيئة الاستدلال قيد الاستخدام. أوقف النماذج المرتبطة أولًا.",
+  "localModels.error.frameworkBusy":
+    "بيئة الاستدلال قيد الاستخدام من نموذج أو عملية نشر. أوقف النموذج أو انتظر انتهاء الإعداد، ثم حاول من جديد.",
 } as const;

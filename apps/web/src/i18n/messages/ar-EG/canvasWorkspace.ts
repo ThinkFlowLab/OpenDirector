@@ -1,4 +1,7 @@
 export const canvasWorkspace = {
+  "canvas.linked.confirmExport":
+    "تم التحقق من الوسائط المرتبطة. هل تبدأ تصدير هذا الخط الزمني؟",
+  "canvas.linked.cancelled": "أُلغي",
   "canvas.linked.verifying": "جارٍ التحقق من الأصل",
   "canvas.linked.renewConsent":
     "استأنف المهمة الأصلية لتأكيد الملفات المرتبطة والوجهة.",

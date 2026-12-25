@@ -133,10 +133,9 @@ export const models = {
   "models.localH3.removeTitle": "إزالة النموذج المحلي",
   "models.localH3.removeDescription":
     "اختر ما تريد حذفه. يمكنك النشر مرة أخرى لاحقًا.",
-  "models.localH3.removeFramework":
-    "إلغاء تثبيت إطار الاستدلال (ComfyUI + virtualenv)",
+  "models.localH3.removeFramework": "إزالة نشر هذا النموذج",
   "models.localH3.removeFrameworkHint":
-    "يوقف الخدمة ويحذف بيئة التشغيل؛ وتُحفظ أوزان النموذج.",
+    "يوقف هذه الخدمة ويحتفظ بالبيئة المشتركة والأوزان. ستُحذف بيئة التشغيل الخاصة.",
   "models.localH3.removeModels": "إزالة كل أوزان النموذج (4 إمكانيات)",
   "models.localH3.removeModelsHint":
     "يحذف نحو {size} من الأوزان ويزيل النموذج المحلي من عقد الفيديو.",
