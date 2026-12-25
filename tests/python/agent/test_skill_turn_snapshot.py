@@ -17,6 +17,7 @@ from process_helpers import python_cli
 import pytest
 
 from opendirector import installation
+from opendirector.agent import skill_snapshot, skills as skills_module
 from opendirector.agent.skill_resources import present
 from opendirector.agent.skill_snapshot import (
     _fingerprint,
@@ -347,6 +348,94 @@ def test_snapshot_write_rejects_tampered_resource_fingerprint(tmp_path):
     with pytest.raises(ProjectError) as caught:
         write_skill_snapshot(tmp_path, [entry])
     assert (caught.value.status, caught.value.code) == (409, 'skill_snapshot_unavailable')
+
+
+def test_snapshot_write_and_load_enforce_same_size_limit(tmp_path, monkeypatch):
+    entry = snapshot_entry()
+    ref = write_skill_snapshot(tmp_path, [entry])
+    snapshot_path = next((tmp_path / 'agent-runs/skill-snapshots').glob('*.json'))
+    file_size = snapshot_path.stat().st_size
+    assert load_skill_snapshot(tmp_path, ref)[0]['name'] == 'frozen'
+
+    other = tmp_path / 'other'
+    monkeypatch.setattr(skill_snapshot, '_SNAPSHOT_MAX_BYTES', file_size - 1)
+    with pytest.raises(ProjectError) as caught:
+        write_skill_snapshot(other, [entry])
+    assert (caught.value.status, caught.value.code) == (413, 'skill_too_large')
+    assert not list(other.rglob('*.json'))
+    with pytest.raises(ProjectError) as loaded:
+        load_skill_snapshot(tmp_path, ref)
+    assert (loaded.value.status, loaded.value.code) == (409, 'skill_snapshot_unavailable')
+
+    monkeypatch.setattr(skill_snapshot, '_SNAPSHOT_MAX_BYTES', file_size)
+    assert load_skill_snapshot(tmp_path, ref)[0]['name'] == 'frozen'
+    assert write_skill_snapshot(other, [entry])['digest'] == ref['digest']
+
+
+def test_snapshot_write_skips_invalid_unselected_skill_and_rejects_required(tmp_path):
+    good = snapshot_entry('good', source='project')
+    bad = snapshot_entry('bad', source='project')
+    bad_path = 'bad\x01.md'
+    data = bad['resources'][0]['data']
+    bad['resources'][0]['path'] = bad_path
+    bad['documentFingerprint'] = _fingerprint(bad['document'].encode('utf-8'), [(bad_path, data)])
+    ref = write_skill_snapshot(tmp_path, [bad, good], required_names={'good'})
+    assert [item['name'] for item in ref['skills']] == ['good']
+    assert [item['name'] for item in load_skill_snapshot(tmp_path, ref)] == ['good']
+
+    other = tmp_path / 'other'
+    with pytest.raises(ProjectError) as caught:
+        write_skill_snapshot(other, [bad, good], required_names={'good', 'bad'})
+    assert (caught.value.status, caught.value.code) == (409, 'skill_snapshot_unavailable')
+    assert not list(other.rglob('*.json'))
+
+
+def test_snapshot_resolution_skips_broken_unselected_skill_and_rejects_selected(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    import_zip(client, 'good-skill', 1)
+    import_zip(client, 'broken-skill', 1)
+    original = skills_module._selected_entry
+
+    def selected_entry(library, scope_id, row):
+        if row['name'] == 'broken-skill':
+            raise ProjectError('技能内容校验失败，请重新导入。', 409, code='skill_blob_corrupt')
+        return original(library, scope_id, row)
+
+    monkeypatch.setattr(skills_module, '_selected_entry', selected_entry)
+    runs = []
+
+    async def stream(self, run):
+        runs.append([item['name'] for item in run.skills])
+        yield {'type': 'end', 'error': None}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    response = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'Use the good skill', 'skills': ['good-skill']})
+    assert response.status_code == 200, response.text
+    assert runs == [['good-skill']]
+    messages = client.get(path).json()['messages']
+    accepted = next(item for item in messages if item['role'] == 'user')
+    assert [item['name'] for item in accepted['skillSnapshot']['skills']] == ['good-skill']
+
+    rejected = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'Use the broken skill', 'skills': ['broken-skill']})
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()['code'] == 'skill_blob_corrupt'
+    assert len(client.get(path).json()['messages']) == len(messages)
+    client.close()
+
+
+def test_oversized_snapshot_fails_before_turn_is_accepted(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    import_zip(client, 'sized-skill', 1)
+    monkeypatch.setattr(skill_snapshot, '_SNAPSHOT_MAX_BYTES', 128)
+    rejected = client.post(path + '/messages', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'Use the skill', 'skills': ['sized-skill']})
+    assert rejected.status_code == 413, rejected.text
+    assert rejected.json()['code'] == 'skill_too_large'
+    assert client.get(path).json()['messages'] == []
+    assert not list((tmp_path).rglob('agent-runs/skill-snapshots/*.json'))
+    client.close()
 
 
 def test_inline_prepare_skills_rejects_resource_path_escape(tmp_path):

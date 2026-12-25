@@ -245,19 +245,33 @@ def _snapshot_path(directory: Path, digest: str) -> Path:
     return Path(directory) / 'agent-runs' / 'skill-snapshots' / f'{match.group(1)}.json'
 
 
-def write_skill_snapshot(directory: Path, entries: list[dict]) -> dict:
+def write_skill_snapshot(directory: Path, entries: list[dict], *,
+                         required_names: set[str] | None = None) -> dict:
     """Persist full normalized content for selected skills and return its compact ref."""
-    ordered = sorted(entries, key=lambda item: item['name'])
-    try:
-        serialized = [_serialize_entry(entry) for entry in ordered]
-    except (ValueError, KeyError, TypeError, UnicodeError):
-        raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable') from None
+    required = None if required_names is None else set(required_names)
+    serialized = []
+    for entry in entries:
+        name = entry.get('name') if isinstance(entry, dict) else None
+        try:
+            serialized.append(_serialize_entry(entry))
+        except (ValueError, KeyError, TypeError, UnicodeError):
+            if required is not None and (not isinstance(name, str) or name not in required):
+                continue
+            raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable') from None
+    serialized.sort(key=lambda item: item['name'])
     names = [item['name'].casefold() for item in serialized]
-    if len(set(names)) != len(names):
+    if (len(set(names)) != len(names)
+            or (required is not None and required - {item['name'] for item in serialized})):
         raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable')
     payload = {'schemaVersion': 1, 'skills': serialized}
     digest = 'sha256:' + hashlib.sha256(_canonical(payload)).hexdigest()
     stored = {**payload, 'digest': digest}
+    try:
+        stored_size = len(json.dumps(stored, ensure_ascii=False, indent=2).encode('utf-8'))
+    except (UnicodeError, TypeError, ValueError):
+        raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable') from None
+    if stored_size > _SNAPSHOT_MAX_BYTES:
+        raise ProjectError('技能目录超过快照大小上限，请移除过大的技能后重试。', 413, code='skill_too_large')
     target = _snapshot_path(directory, digest)
     try:
         _snapshot_directory(directory)
@@ -269,7 +283,7 @@ def write_skill_snapshot(directory: Path, entries: list[dict]) -> dict:
         raise
     except OSError:
         raise ProjectError('技能快照存储不可用。', 503, code='skill_snapshot_unavailable') from None
-    return {'digest': digest, 'skills': [compact_skill(item) for item in ordered]}
+    return {'digest': digest, 'skills': [compact_skill(item) for item in serialized]}
 
 
 def _load_payload(path: Path) -> dict:

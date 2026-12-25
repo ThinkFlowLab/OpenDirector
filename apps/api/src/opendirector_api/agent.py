@@ -1663,11 +1663,15 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 if isinstance(discovered, SkillCatalog):
                     entries = await asyncio.to_thread(
                         resolve_skill_entries, projects.local.repository, directory, project_id,
-                        discovered, all_names,
+                        discovered, all_names, required_names=set(selected_names),
                     )
                 else:
-                    entries = await asyncio.to_thread(legacy_skill_entries, discovered, all_names)
-                skill_snapshot_ref = await asyncio.to_thread(write_skill_snapshot, directory, entries)
+                    entries = await asyncio.to_thread(
+                        legacy_skill_entries, discovered, all_names, required_names=set(selected_names))
+                skill_snapshot_ref = await asyncio.to_thread(
+                    write_skill_snapshot, directory, entries, required_names=set(selected_names))
+                kept = {item['name'] for item in skill_snapshot_ref['skills']}
+                entries = [item for item in entries if item.get('name') in kept]
             available = entries
         snapshot = await asyncio.to_thread(projects.snapshot, project_id)
         model = config['modelId'] if config else runtime_model

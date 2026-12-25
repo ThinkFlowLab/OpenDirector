@@ -69,6 +69,8 @@ _DIRECTORY_IGNORE = {'__pycache__', 'node_modules'}
 _ZIP_MAGIC = (b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08')
 READONLY_CACHE_LIMIT = 256
 READONLY_SNAPSHOT_ATTEMPTS = 3
+SKILL_MAX_READONLY_RESOURCES = 512
+SKILL_MAX_READONLY_BYTES = 16 * 1024 * 1024
 
 
 class _InvalidDocument(ValueError):
@@ -668,6 +670,10 @@ def _build_readonly_snapshots(root: Path, file_entries, dir_entries):
     skills = []
     for owner in sorted(skill_dirs, key=str):
         files = sorted(group_files[owner], key=lambda item: item[0])
+        resources = [info for rel, _, info in files if rel != 'SKILL.md']
+        if (len(resources) > SKILL_MAX_READONLY_RESOURCES
+                or sum(info.st_size for info in resources) > SKILL_MAX_READONLY_BYTES):
+            continue
         files_sig = tuple((rel, _stat_values(info)) for rel, _, info in files)
         dirs_sig = tuple(sorted(group_dirs[owner], key=lambda item: item[0]))
         skills.append((skill_dirs[owner], files, (files_sig, dirs_sig)))

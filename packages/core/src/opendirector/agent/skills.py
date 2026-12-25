@@ -192,8 +192,10 @@ def _selected_entry(library: _ScopedSkillLibrary, scope_id: str, row: dict) -> d
 
 
 def resolve_skill_entries(repository: Path, directory: Path, project_id,
-                          catalog: list[dict], names: list[str]) -> list[dict]:
+                          catalog: list[dict], names: list[str], *,
+                          required_names: set[str] | None = None) -> list[dict]:
     library, scope_id = _library_for(repository, directory, project_id)
+    required = set(names) if required_names is None else set(required_names)
     lookup = {}
     for item in catalog:
         lookup.setdefault(item['name'], item)
@@ -201,8 +203,16 @@ def resolve_skill_entries(repository: Path, directory: Path, project_id,
     for name in names:
         row = lookup.get(name)
         if row is None:
-            raise _stale()
-        entries.append(_selected_entry(library, scope_id, row))
+            if name in required:
+                raise _stale()
+            continue
+        try:
+            entries.append(_selected_entry(library, scope_id, row))
+        except (ProjectError, OSError, ValueError, TypeError, KeyError) as error:
+            if name in required:
+                if isinstance(error, ProjectError):
+                    raise
+                raise _stale() from None
     return entries
 
 
@@ -325,7 +335,9 @@ def _legacy_entry(row: dict) -> dict:
     }
 
 
-def legacy_skill_entries(rows: list[dict], names: list[str]) -> list[dict]:
+def legacy_skill_entries(rows: list[dict], names: list[str], *,
+                         required_names: set[str] | None = None) -> list[dict]:
+    required = set(names) if required_names is None else set(required_names)
     lookup = {}
     for item in rows:
         if isinstance(item, dict) and isinstance(item.get('name'), str):
@@ -334,6 +346,14 @@ def legacy_skill_entries(rows: list[dict], names: list[str]) -> list[dict]:
     for name in names:
         row = lookup.get(name)
         if row is None:
-            raise _stale()
-        entries.append(_legacy_entry(row))
+            if name in required:
+                raise _stale()
+            continue
+        try:
+            entries.append(_legacy_entry(row))
+        except (ProjectError, OSError, ValueError, TypeError, KeyError) as error:
+            if name in required:
+                if isinstance(error, ProjectError):
+                    raise
+                raise _snapshot_unavailable() from None
     return entries
