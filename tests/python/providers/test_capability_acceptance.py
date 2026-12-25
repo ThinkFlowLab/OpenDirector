@@ -760,7 +760,9 @@ def test_model_preflight_and_status_only_read_the_running_manager(tmp_path, monk
     from test_local_models import application, deploy
 
     backend = FakeBackend(tmp_path)
-    backend.catalog = {**backend.catalog, 'models': [{**backend.catalog['models'][0], 'mergedBytes': 123}]}
+    image = {**backend.catalog['models'][0], 'mergedBytes': 123}
+    image.pop('optionalAdapter', None)
+    backend.catalog = {**backend.catalog, 'models': [image]}
     with application(tmp_path, backend) as (api, service, _):
         client = Mock(live=False, opened=False, _http=None)
         client.request.side_effect = lambda method, path: api.request(method, path).raise_for_status().json()
@@ -777,6 +779,7 @@ def test_model_preflight_and_status_only_read_the_running_manager(tmp_path, monk
         assert plan['device']['weightsFreeBytes'] == 40 << 30
         assert plan['recipes'][0]['mergedBytes'] == 123
         assert plan['recipes'][0]['downloadBytes'] == service.recipes[recipe]['downloadBytes']
+        assert 'adapterBytes' not in plan['recipes'][0]
         assert 'directory' not in plan and 'modelCacheDirectory' not in plan
         assert runner.invoke(cli.app, ['model', 'preflight', '--recipe', '../logs']).exit_code != 0
         assert service.revision == revision and not service.records and not backend.prepare_calls
@@ -793,10 +796,13 @@ def test_model_preflight_and_status_only_read_the_running_manager(tmp_path, monk
         client.request.assert_not_called()
 
 
-def test_preflight_matches_settings_for_metal_recipes_without_requirements(tmp_path, monkeypatch):
+@pytest.mark.parametrize('cached', [False, True])
+def test_preflight_matches_settings_for_metal_recipes_without_requirements(tmp_path, monkeypatch, cached):
     from test_local_models import application
 
     with application(tmp_path) as (api, service, backend):
+        if cached:
+            monkeypatch.setattr(backend, 'acceleration', lambda item: 'available')
         client = Mock(live=False, opened=False, _http=None)
         client.request.side_effect = lambda method, path: api.request(method, path).raise_for_status().json()
         monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
@@ -805,11 +811,17 @@ def test_preflight_matches_settings_for_metal_recipes_without_requirements(tmp_p
         assert result.exit_code == 0, result.output
         client.request.assert_called_once_with('GET', '/api/local-models')
         settings = api.get('/api/local-models?library=true').json()
-        requirements = {item['id']: item['requirement'] for model in settings['library']
-                        for item in model['recipes'] if item['backend'] == 'metal'}
-        plan = {item['id']: item['requirement'] for item in json.loads(result.output)['recipes']}
-        assert plan == requirements
-        assert plan['moss-image-base'] == 'macOS 15+ · Apple Silicon · Python 3.12'
-        assert 'requirement' not in service.recipes['moss-image-base']
+        metal = {item['id']: item for model in settings['library'] for item in model['recipes'] if item['backend'] == 'metal'}
+        plan = {item['id']: item for item in json.loads(result.output)['recipes']}
+        assert plan.keys() == metal.keys()
+        for key, item in plan.items():
+            assert item['requirement'] == metal[key]['requirement']
+            assert item['downloadBytes'] == metal[key]['downloadBytes']
+            assert item.get('adapterBytes') == metal[key].get('adapterBytes')
+        base = service.recipes['moss-image-base']
+        assert 'requirement' not in base and plan[base['id']]['requirement'] == 'macOS 15+ · Apple Silicon · Python 3.12'
+        extra = 0 if cached else base['optionalAdapter']['bytes']
+        assert plan[base['id']]['downloadBytes'] == base['downloadBytes'] + extra
+        assert plan[base['id']].get('adapterBytes', 0) == extra
         assert service.revision == revision and not service.tasks and not service.records
-        assert not backend.prepare_calls and not backend.downloads and not backend.launched
+        assert not backend.prepare_calls and not backend.downloads and not backend.adapter_downloads and not backend.launched

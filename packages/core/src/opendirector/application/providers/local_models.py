@@ -86,16 +86,30 @@ class LocalModels:
         if affects_catalog:
             self.catalog_revision += 1
 
+    def recipe_download(self, item):
+        acceleration = None
+        if 'optionalAdapter' in item and item['id'] in self.recipes:
+            acceleration = self.backend.acceleration(item)
+        adapter_bytes = item['optionalAdapter']['bytes'] if acceleration == 'missing' else 0
+        return item['downloadBytes'] + adapter_bytes, adapter_bytes, acceleration
+
     def status(self):
         runtime = self.catalog['runtime']
-        fields = ('id', 'name', 'modelId', 'kind', 'operation', 'downloadBytes', 'mergedBytes', 'experimental', 'referenceAudio')
+        fields = ('id', 'name', 'modelId', 'kind', 'operation', 'mergedBytes', 'experimental', 'referenceAudio')
+        recipes = []
+        for item in self.recipes.values():
+            download, adapter, _ = self.recipe_download(item)
+            recipe = {key: item[key] for key in fields if key in item}
+            recipe.update(requirement=recipe_requirement(item), downloadBytes=download)
+            if adapter:
+                recipe['adapterBytes'] = adapter
+            recipes.append(recipe)
         return {'revision': self.revision, 'catalogRevision': self.catalog_revision,
                 'device': {**self.device, **self.backend.disk_space()},
                 'directory': str(self.backend.root), 'modelCacheDirectory': str(self.backend.cache),
                 'runtime': {'id': runtime['id'], 'state': self.runtime_state, 'shared': True,
                             'python': runtime['python'], 'uvVersion': runtime['uvVersion'], 'versions': runtime['versions']},
-                'recipes': [{**{key: item[key] for key in fields if key in item}, 'requirement': recipe_requirement(item)}
-                            for item in self.recipes.values()],
+                'recipes': recipes,
                 'deployments': self.deployments()}
 
     def deployments(self) -> list[dict[str, object]]:
