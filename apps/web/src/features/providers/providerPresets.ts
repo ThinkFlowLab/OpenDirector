@@ -1,6 +1,8 @@
 import type { ModelConfigInput } from "../../backend/models.ts";
 import type { ModelConfig, ModelKind } from "../../backend/rules.ts";
-import { getActiveLocale } from "../../i18n/messages.ts";
+import { getActiveLocale, tNow } from "../../i18n/messages.ts";
+import type { MessageKey } from "../../i18n/types";
+import { BAILIAN_CANONICAL_PATTERN, BAILIAN_DEFAULT_URL, BAILIAN_WORKSPACE_PATTERN, bailianUrlRegion, type BailianRegion } from "../canvas/bailianWorkspace.ts";
 
 /** Preset labels are product copy; ids, protocols and URLs stay stable. */
 const EN_NAMES: Record<string, string> = {
@@ -10,7 +12,6 @@ const EN_NAMES: Record<string, string> = {
   "MiniMax（国际站）": "MiniMax (Global)",
   "MiniMax 官方视频": "MiniMax official video",
   "智谱 BigModel": "Zhipu BigModel",
-  "阿里云百炼": "Alibaba Cloud Model Studio",
   "阿里云百炼（北京）": "Alibaba Cloud Model Studio (Beijing)",
   "月之暗面 Kimi 开放平台": "Moonshot Kimi Open Platform",
   "月之暗面 Kimi Code 订阅": "Moonshot Kimi Code subscription",
@@ -39,6 +40,17 @@ function providerName(value: string): string {
   return getActiveLocale() === "en-US" ? (EN_NAMES[value] ?? value) : value;
 }
 
+function bailianProviderName(region: BailianRegion): string {
+  const regionLabel = tNow(`models.service.bailianRegion.${region}` as MessageKey);
+  return getActiveLocale() === "en-US"
+    ? `Alibaba Cloud Model Studio (${regionLabel})`
+    : `阿里云百炼（${regionLabel}）`;
+}
+
+export function providerNameForBailian(input: string): string {
+  return bailianProviderName(bailianUrlRegion(input) ?? "cn-beijing");
+}
+
 function optionLabel(value: string): string {
   return getActiveLocale() === "en-US"
     ? (EN_OPTION_LABELS[value] ?? value)
@@ -63,8 +75,10 @@ export interface ProviderPreset {
   optionLabel?: string;
   kinds: ModelKind[];
   url: string;
+  urlPattern?: RegExp;
   workspaceUrlPattern?: RegExp;
   protocol: ModelConfigInput["protocol"];
+  protocolsByKind?: Partial<Record<ModelKind, ModelConfigInput["protocol"]>>;
   connectionType: ModelConfigInput["connectionType"];
   authMode: ModelConfigInput["authMode"];
   modelsByKind?: Partial<Record<ModelKind, readonly string[]>>;
@@ -81,7 +95,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     protocol: "higgsfield_open",
     connectionType: "api",
     authMode: "bearer",
-    modelsByKind: { video: ["sand/magi-2", "kling-video/v4.5-preview"] },
+    modelsByKind: { video: ["sand/magi-2", "kling-video/v4.5-preview", "meta/muse-video-2.0"] },
   },
   {
     id: "bigmodel-video",
@@ -200,17 +214,6 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     },
   },
   {
-    id: "bailian-video",
-    name: "阿里云百炼",
-    logoOrganization: "Wan-AI",
-    kinds: ["video"],
-    url: "",
-    protocol: "happywan_video",
-    connectionType: "api",
-    authMode: "bearer",
-    modelsByKind: { video: ["happywan", "happywan-prime"] },
-  },
-  {
     id: "runninghub",
     logoOrganization: "RunningHub",
     name: "RunningHub",
@@ -246,13 +249,25 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     id: "bailian-beijing",
     logoOrganization: "Qwen",
     name: "阿里云百炼（北京）",
-    kinds: ["agent"],
-    url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    workspaceUrlPattern: /^https:\/\/[a-z0-9-]+\.cn-beijing\.maas\.aliyuncs\.com\/compatible-mode\/v1$/,
+    kinds: ["agent", "image", "video", "audio"],
+    url: BAILIAN_DEFAULT_URL,
+    urlPattern: BAILIAN_CANONICAL_PATTERN,
+    workspaceUrlPattern: BAILIAN_WORKSPACE_PATTERN,
     protocol: "openai",
+    protocolsByKind: {
+      agent: "openai",
+      image: "bailian_image",
+      video: "happywan_video",
+      audio: "bailian_audio",
+    },
     connectionType: "api",
     authMode: "bearer",
-    modelsByKind: { agent: ["qwen3.8-max"] },
+    modelsByKind: {
+      agent: ["qwen3.8-max"],
+      image: ["qwen-image-3.0-pro", "qwen-image-3.0", "qwen-image-2.1-pro", "qwen-image-2.1-turbo"],
+      video: ["happywan", "happywan-prime"],
+      audio: ["qwen3-tts-flash"],
+    },
   },
   {
     // Token billing on the open platform; keys come from platform.kimi.com.
@@ -362,6 +377,17 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     },
   },
   {
+    id: "sandai-magi-2",
+    logoOrganization: "SandAI",
+    name: "Sand AI",
+    kinds: ["video"],
+    url: "https://api.sandai.cn",
+    protocol: "sandai_magi",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: { video: ["magi-2"] },
+  },
+  {
     id: "opendev-magi-2",
     logoOrganization: "OpenDev",
     name: "OpenDev 视频",
@@ -457,6 +483,17 @@ export function needsObjectStorage(
 
 export const LOCAL_OMNI_PRESET_ID = "vllm-omni-local";
 
+const LEGACY_LOCAL_PRESET_IDS = new Set([
+  "vllm-omni-image",
+  "vllm-omni-speech",
+  "vllm-omni-music",
+  "vllm-omni-score",
+  "vllm-omni-video",
+  "vllm-omni-segmentation",
+  "vllm-omni-depth",
+  "vllm-omni-bodies",
+]);
+
 export function presetStages(
   preset: ProviderPreset | undefined,
   kind: ModelKind,
@@ -465,18 +502,51 @@ export function presetStages(
 }
 
 export function presetProtocol(
+  preset: ProviderPreset,
+  kind: ModelKind,
+  protocol?: ModelConfig["protocol"] | null,
+): ModelConfigInput["protocol"];
+export function presetProtocol(
   preset: ProviderPreset | undefined,
   kind: ModelKind,
-  protocol?: ModelConfigInput["protocol"] | null,
+  protocol?: ModelConfig["protocol"] | null,
+): ModelConfigInput["protocol"] | undefined;
+export function presetProtocol(
+  preset: ProviderPreset | undefined,
+  kind: ModelKind,
+  protocol?: ModelConfig["protocol"] | null,
 ): ModelConfigInput["protocol"] | undefined {
+  if (!preset) return undefined;
   const stages = presetStages(preset, kind);
-  if (protocol && stages.some((stage) => stage.protocol === protocol))
-    return protocol;
-  return stages[0]?.protocol ?? preset?.protocol;
+  const matched = protocol && stages.find((stage) => stage.protocol === protocol);
+  if (matched) return matched.protocol;
+  return stages[0]?.protocol ?? preset.protocolsByKind?.[kind] ?? preset.protocol;
+}
+
+export function presetMatchesUrl(preset: ProviderPreset, url: string): boolean {
+  const normalized = url.replace(/\/+$/, "");
+  return (
+    preset.url.replace(/\/+$/, "") === normalized ||
+    Boolean(preset.urlPattern?.test(normalized)) ||
+    Boolean(preset.workspaceUrlPattern?.test(normalized))
+  );
+}
+
+function localPresetForLegacyIdentity(model: ModelConfig): ProviderPreset | undefined {
+  if (!model.presetId || !LEGACY_LOCAL_PRESET_IDS.has(model.presetId))
+    return undefined;
+  const local = PROVIDER_PRESETS.find((preset) => preset.id === LOCAL_OMNI_PRESET_ID);
+  if (!local || model.connectionType !== local.connectionType ||
+      !local.kinds.includes(model.kind))
+    return undefined;
+  return presetStages(local, model.kind).some((stage) => stage.protocol === model.protocol)
+    ? local
+    : undefined;
 }
 
 export function providerPresetFor(model: ModelConfig): string {
-  const saved = PROVIDER_PRESETS.find((preset) => preset.id === model.presetId);
+  const savedId = localPresetForLegacyIdentity(model)?.id ?? model.presetId;
+  const saved = PROVIDER_PRESETS.find((preset) => preset.id === savedId);
   if (saved && saved.kinds.includes(model.kind) &&
       model.connectionType === saved.connectionType &&
       presetStages(saved, model.kind).some((stage) => stage.protocol === model.protocol))
@@ -485,13 +555,12 @@ export function providerPresetFor(model: ModelConfig): string {
   const candidates = PROVIDER_PRESETS.filter(
     (preset) =>
       preset.connectionType === "api" &&
-      preset.protocol !== "openai" &&
-      preset.protocol === model.protocol &&
+      presetProtocol(preset, model.kind) !== "openai" &&
+      presetProtocol(preset, model.kind) === model.protocol &&
       preset.kinds.includes(model.kind),
   );
   const explicit =
-    candidates.find((preset) => preset.url.replace(/\/+$/, "") === url) ??
-    candidates[0];
+    candidates.find((preset) => presetMatchesUrl(preset, url)) ?? candidates[0];
   if (explicit) return explicit.id;
   const staged = PROVIDER_PRESETS.find(
     (preset) =>
@@ -515,8 +584,8 @@ export function providerPresetFor(model: ModelConfig): string {
     PROVIDER_PRESETS.find(
       (preset) =>
         preset.kinds.includes(model.kind) &&
-        preset.protocol === model.protocol &&
-        (preset.url === url || preset.workspaceUrlPattern?.test(url)),
+        presetProtocol(preset, model.kind) === model.protocol &&
+        presetMatchesUrl(preset, url),
     )?.id ?? "custom"
   );
 }
@@ -540,7 +609,7 @@ export function providerOptions(
   "id" | "name" | "logoOrganization" | "group" | "optionLabel"
 >[] {
   return PROVIDER_PRESETS.filter((preset) => preset.kinds.includes(kind) &&
-    (!allowProtocol || allowProtocol(preset.protocol) ||
+    (!allowProtocol || allowProtocol(presetProtocol(preset, kind)) ||
       presetStages(preset, kind).some((stage) => allowProtocol(stage.protocol)))).map(
     (preset) => ({
       ...preset,
@@ -559,18 +628,20 @@ export function providerLabel(model: ModelConfig) {
   if (model.protocol === "comfyui") {
     return getActiveLocale() === "en-US" ? "Local model" : "本地模型";
   }
+  const presetId = providerPresetFor(model);
+  if (presetId === "bailian-beijing") {
+    return bailianProviderName(bailianUrlRegion(model.url) ?? "cn-beijing");
+  }
   return (
-    providerOptions(model.kind).find(
-      (item) => item.id === providerPresetFor(model),
-    )?.name ??
+    providerOptions(model.kind).find((item) => item.id === presetId)?.name ??
     (getActiveLocale() === "en-US" ? "Custom service" : "未预设服务")
   );
 }
 
-export function reusableServices(
-  models: readonly ModelConfig[],
+export function reusableServices<T extends ModelConfig>(
+  models: readonly T[],
   allowedSources: readonly { kind: string; protocol: string }[],
-): ModelConfig[] {
+): T[] {
   const seen = new Set<string>();
   return models.filter((model) => {
     if (!allowedSources.some(({ kind, protocol }) =>
@@ -615,11 +686,9 @@ export function servicePreset(
   if (saved?.protocol) return { protocol: saved.protocol, url };
   const exact = PROVIDER_PRESETS.find(
     (preset) =>
-      preset.kinds.includes(kind) &&
-      (normalizedUrl(preset.url) === normalized ||
-        preset.workspaceUrlPattern?.test(normalized)),
+      preset.kinds.includes(kind) && presetMatchesUrl(preset, normalized),
   );
-  if (exact) return { protocol: exact.protocol, url };
+  if (exact) return { protocol: presetProtocol(exact, kind), url };
   const host = urlHost(normalized);
   if (!host) return undefined;
   const siblings = PROVIDER_PRESETS.filter(
@@ -628,11 +697,11 @@ export function servicePreset(
       preset.url &&
       urlHost(preset.url) === host,
   );
-  if (new Set(siblings.map((preset) => preset.protocol)).size !== 1) {
+  if (new Set(siblings.map((preset) => presetProtocol(preset, kind))).size !== 1) {
     return undefined;
   }
   return {
-    protocol: siblings[0].protocol,
+    protocol: presetProtocol(siblings[0], kind),
     url: siblings.length === 1 ? siblings[0].url : url,
   };
 }
@@ -648,8 +717,8 @@ export function protocolServiceUrl(
     PROVIDER_PRESETS.some(
       (preset) =>
         preset.kinds.includes(kind) &&
-        preset.protocol === protocol &&
-        preset.workspaceUrlPattern?.test(normalized),
+        presetProtocol(preset, kind) === protocol &&
+        presetMatchesUrl(preset, normalized),
     )
   ) {
     return url;
@@ -659,20 +728,32 @@ export function protocolServiceUrl(
   return PROVIDER_PRESETS.find(
     (preset) =>
       preset.kinds.includes(kind) &&
-      preset.protocol === protocol &&
+      presetProtocol(preset, kind) === protocol &&
       preset.url &&
       urlHost(preset.url) === host,
   )?.url;
 }
 
-export function matchingConnections(
-  models: ModelConfig[],
+export function matchingConnections<T extends ModelConfig>(
+  models: T[],
   kind: ModelKind,
   value: ModelConfigInput,
-): ModelConfig[] {
+): T[] {
   const address = value.url.replace(/\/+$/, "");
   return reusableServices(models, [{ kind, protocol: value.protocol }])
     .filter((model) => model.url.replace(/\/+$/, "") === address);
+}
+
+export function randomModelChoice(
+  models: readonly string[],
+  random: () => number = Math.random,
+): string | undefined {
+  if (!models.length) return undefined;
+  const index = Math.min(
+    models.length - 1,
+    Math.max(0, Math.floor(random() * models.length)),
+  );
+  return models[index];
 }
 
 export function discoveredModelSelection(

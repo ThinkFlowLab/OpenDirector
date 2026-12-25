@@ -207,6 +207,178 @@ test("generation_feedback", async () => {
           "PASS video: immediate feedback, double click, effective mode, result and reload",
         );
       }
+      {
+        const { page, id, state, submit, cancel, overlay } = await setup();
+        const assetBytes = async (assetId) => {
+          const response = await fetch(
+            `${api}/api/creation/projects/${id}/assets/${assetId}/content`,
+            { headers: { "X-OpenDirector-Request": "1" } },
+          );
+          assert.ok(response.ok, await response.clone().text());
+          return [...new Uint8Array(await response.arrayBuffer())];
+        };
+        const displayedBytes = async () =>
+          until(async () => {
+            const src = await page.evaluate(() => {
+              const image = document.querySelector(
+                ".react-flow__node .cw-image-preview",
+              );
+              return image instanceof HTMLImageElement &&
+                image.complete &&
+                image.naturalWidth > 0
+                ? image.src
+                : null;
+            });
+            if (!src) return null;
+            return page.evaluate(async (source) => {
+              const response = await fetch(source);
+              return [...new Uint8Array(await response.arrayBuffer())];
+            }, src);
+          });
+        const publishActivity = (jobId, stage, confirmedAt) =>
+          call("/api/creation-test-activity", {
+            projectId: id,
+            jobId,
+            ...(stage ? { stage } : {}),
+            ...(confirmedAt === undefined ? {} : { confirmedAt }),
+          });
+        await call("/api/creation-test-gate", { open: false, imageColor: "orange" });
+        await submit.click();
+        const firstJob = await until(async () => {
+          const snapshot = await state();
+          const job = snapshot.jobs[0];
+          return job?.externalTaskId?.startsWith("fixture-") ? job : null;
+        });
+        await overlay.waitFor();
+        await until(
+          async () => (await overlay.getAttribute("data-liveness")) === "confirmed",
+        );
+        const elapsed = overlay.locator(".cw-generating-elapsed");
+        await elapsed.waitFor();
+        const firstElapsed = await elapsed.textContent();
+        assert.match(firstElapsed, /^\d{2}:\d{2}$/);
+        await until(async () => (await elapsed.textContent()) !== firstElapsed);
+        assert.match(
+          await overlay.locator(".cw-generating-liveness").textContent(),
+          /最近确认/,
+        );
+        assert.ok(await cancel.isVisible());
+        if (await submit.count()) assert.equal(await submit.isEnabled(), false);
+
+        await publishActivity(firstJob.id, "queued", Date.now());
+        await until(async () => (await overlay.getAttribute("data-phase")) === "queued");
+        assert.equal(await overlay.getAttribute("data-service-stage"), "queued");
+        await overlay.getByText("排队中", { exact: true }).waitFor();
+        assert.equal((await state()).jobs[0].liveStage, "queued");
+
+        await publishActivity(firstJob.id, "running", Date.now());
+        await until(
+          async () =>
+            (await overlay.getAttribute("data-phase")) === "generating" &&
+            (await overlay.getAttribute("data-service-stage")) === "running",
+        );
+        await overlay.getByText("模型服务正在执行任务", { exact: true }).waitFor();
+        assert.equal((await state()).jobs[0].liveStage, "running");
+
+        await publishActivity(
+          firstJob.id,
+          "running",
+          Date.now() - 60_000,
+        );
+        await until(async () => (await overlay.getAttribute("data-liveness")) === "stale");
+        assert.match(
+          await overlay.locator(".cw-generating-liveness").textContent(),
+          /仍在检查/,
+        );
+        assert.ok(await cancel.isVisible());
+
+        await call("/api/creation-test-gate", { open: true });
+        await until(async () => (await state()).jobs[0]?.status === "succeeded");
+        await overlay.waitFor({ state: "hidden" });
+        let snapshot = await state();
+        const firstSpec = snapshot.generationSpecs.find(
+          (spec) => spec.id === snapshot.jobs[0].inputSnapshot.spec.id,
+        );
+        const firstResult = snapshot.results.find(
+          (result) => result.id === firstSpec.currentResultId,
+        );
+        assert.ok(firstResult);
+        assert.equal(snapshot.jobs[0].adopted, true);
+        assert.equal(snapshot.jobs[0].liveStage, undefined);
+        assert.equal(snapshot.jobs[0].liveConfirmedAt, undefined);
+        const firstBytes = await assetBytes(firstResult.asset.assetId);
+        assert.deepEqual(await displayedBytes(), firstBytes);
+
+        await call("/api/creation-test-gate", { open: false, imageColor: "blue" });
+        await submit.click();
+        const secondJob = await until(async () => {
+          const current = await state();
+          const job = current.jobs[1];
+          return current.jobs.length === 2 &&
+            job?.externalTaskId?.startsWith("fixture-")
+            ? job
+            : null;
+        });
+        await overlay.waitFor();
+        assert.ok(
+          (await overlay.getAttribute("class")).includes("cw-generating-with-asset"),
+        );
+        await until(
+          async () => (await overlay.getAttribute("data-liveness")) === "confirmed",
+        );
+        await overlay.locator(".cw-generating-elapsed").waitFor();
+        await publishActivity(secondJob.id, "running", Date.now());
+        await until(
+          async () => (await overlay.getAttribute("data-service-stage")) === "running",
+        );
+        await call("/api/creation-test-gate", { open: true });
+        await until(async () => (await state()).jobs[1]?.status === "succeeded");
+        await overlay.waitFor({ state: "hidden" });
+        snapshot = await state();
+        const secondSpec = snapshot.generationSpecs.find(
+          (spec) => spec.id === snapshot.jobs[1].inputSnapshot.spec.id,
+        );
+        const secondResult = snapshot.results.find(
+          (result) => result.id === secondSpec.currentResultId,
+        );
+        assert.ok(secondResult);
+        const secondBytes = await assetBytes(secondResult.asset.assetId);
+        assert.notDeepEqual(firstBytes, secondBytes);
+        assert.deepEqual(await displayedBytes(), secondBytes);
+
+        await call("/api/creation-test-gate", { open: false, failNextImage: true });
+        await submit.click();
+        const failedJob = await until(async () => {
+          const current = await state();
+          const job = current.jobs[2];
+          return current.jobs.length === 3 &&
+            job?.externalTaskId?.startsWith("fixture-")
+            ? job
+            : null;
+        });
+        await overlay.waitFor();
+        await overlay.locator(".cw-generating-elapsed").waitFor();
+        await until(
+          async () => (await overlay.getAttribute("data-liveness")) === "confirmed",
+        );
+        await call("/api/creation-test-gate", { open: true });
+        await until(async () => (await state()).jobs[2]?.status === "failed");
+        await overlay.waitFor({ state: "hidden" });
+        snapshot = await state();
+        assert.match(snapshot.jobs[2].errorDetails?.message ?? "", /Fixture image failure/);
+        assert.equal(
+          snapshot.generationSpecs.find(
+            (spec) => spec.id === snapshot.jobs[1].inputSnapshot.spec.id,
+          ).currentResultId,
+          secondSpec.currentResultId,
+        );
+        assert.deepEqual(await displayedBytes(), secondBytes);
+        await until(() => submit.isEnabled());
+        await page.close();
+        console.log(
+          "PASS image feedback: elapsed, confirmed stages, stale hint, repeat, failure and displayed/saved image parity",
+        );
+      }
       // Accepted jobs and their terminal status do not wait for unrelated tool reads.
       {
         const { page, state, submit, cancel, overlay } = await setup();
@@ -516,7 +688,8 @@ test("generation_feedback", async () => {
       assert.deepEqual((await state()).jobs, completedJobs);
       await page.getByRole("button", { name: "生成历史", exact: true }).click();
       console.log("PASS history locale change: existing jobs translate without changing execution records");
-      await page.getByRole("button", { name: "扩图", exact: true }).click();
+      await page.getByRole("button", { name: "工具", exact: true }).click();
+      await page.getByRole("menuitem", { name: "扩图", exact: true }).click();
       const editor = page.getByRole("region", {
         name: "扩图编辑器",
         exact: true,
@@ -865,11 +1038,17 @@ test("new_image_node_outputs", async () => {
   });
   // The user has chosen this image model in the assistant model picker, which
   // is the model a new node takes. Release the session so the page can edit.
+  const partition = crypto.randomUUID();
   {
     const session = crypto.randomUUID();
-    const scoped = { "X-OpenDirector-Session": session };
+    const scoped = {
+      "X-OpenDirector-Session": session,
+      "X-OpenDirector-Client-Partition": partition,
+    };
     assert.ok((await raw(project + "/open", { method: "POST", headers: scoped })).ok);
-    const { conversationId } = await call(project + "/assistant");
+    const conversation = await raw(project + "/assistant", { headers: scoped });
+    assert.ok(conversation.ok, await conversation.clone().text());
+    const { conversationId } = await conversation.json();
     const draft = await raw(project + "/assistant/draft", {
       method: "PUT",
       headers: scoped,
@@ -896,9 +1075,10 @@ test("new_image_node_outputs", async () => {
       failedCanvas.push(response.status());
   });
   try {
-    await page.addInitScript(() =>
-      localStorage.setItem("opendirector.modelSetup.v1", "dismissed"),
-    );
+    await page.addInitScript((partition) => {
+      localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+      localStorage.setItem("opendirector.clientPartition.v1", partition);
+    }, partition);
     await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
     await page
       .getByText("已保存到本机", { exact: true })
@@ -1924,9 +2104,14 @@ test("reference_picker", async () => {
         2,
       );
       assert.equal(
-        await picker.getByRole("option").count(),
+        await picker.locator('[role="option"][aria-disabled="false"]').count(),
         2,
-        "Only the two independent visible sources belong in this picker",
+        "Only the two independent visible sources are selectable in this picker",
+      );
+      assert.equal(
+        await picker.getByRole("option").count(),
+        kind === "图片" ? 2 : 3,
+        "An earlier empty generated node remains visible with its disabled no-asset reason",
       );
       assert.equal(
         await picker.getByText("女王.jpg.jpg", { exact: true }).count(),
@@ -2103,7 +2288,11 @@ test("reference_picker", async () => {
     });
     await editor.fill("新素材 @");
     await picker.getByRole("option").first().waitFor({ timeout: 1500 });
-    assert.equal(await picker.getByRole("option").count(), 1);
+    assert.equal(await picker.getByRole("option").count(), 2);
+    assert.equal(
+      await picker.locator('[role="option"][aria-disabled="false"]').count(),
+      1,
+    );
     const addedId = crypto.randomUUID();
     const asset = snapshot.assets[0];
     await mutate("canvas.show", {
@@ -2130,11 +2319,111 @@ test("reference_picker", async () => {
     await picker
       .getByRole("option", { name: "新加入.png 图片 · 画布素材", exact: true })
       .waitFor();
-    assert.equal(await picker.getByRole("option").count(), 2);
+    assert.equal(await picker.getByRole("option").count(), 3);
+    assert.equal(
+      await picker.locator('[role="option"][aria-disabled="false"]').count(),
+      2,
+    );
     assert.equal(
       catalogReads,
       1,
       "Canvas changes must not require a catalog read",
+    );
+    const connectSnapshot = await call(`/api/creation/projects/${projectId}`);
+    const connectTarget = [...connectSnapshot.canvasItems]
+      .reverse()
+      .find((item) => item.kind === "video" && item.visible !== false);
+    assert.ok(connectTarget, "Missing video generation target");
+    const connectSpecId =
+      connectTarget.binding.role === "generation"
+        ? connectTarget.binding.objectRef?.id
+        : connectTarget.binding.draftSpec?.id;
+    const connectSpec = connectSnapshot.generationSpecs.find(
+      (spec) => spec.id === connectSpecId,
+    );
+    assert.ok(connectSpec, "Missing video generation spec");
+    const connectVersions = [
+      {
+        objectType: "generation_spec",
+        id: connectSpec.id,
+        revision: connectSpec.revision,
+      },
+    ];
+    if (connectTarget.binding.role === "empty")
+      connectVersions.push({
+        objectType: "canvas_item",
+        id: connectTarget.id,
+        revision: connectTarget.revision,
+      });
+    await mutate(
+      "reference.add",
+      {
+        reference: {
+          id: crypto.randomUUID(),
+          projectId,
+          targetSpecId: connectSpec.id,
+          source: { objectType: "canvas_item", id: addedId },
+          binding: "follow_current",
+          role: "reference",
+          order:
+            Math.max(
+              -1,
+              ...connectSnapshot.references
+                .filter(
+                  (ref) => ref.active && ref.targetSpecId === connectSpec.id,
+                )
+                .map((ref) => ref.order),
+            ) + 1,
+        },
+      },
+      connectVersions,
+    );
+    await picker
+      .getByRole("option", {
+        name: "新加入.png 已连接 · 图片 · 画布素材",
+        exact: true,
+      })
+      .waitFor();
+    assert.equal(await picker.getByRole("option").count(), 3);
+    assert.equal(
+      await picker.locator('[role="option"][aria-disabled="false"]').count(),
+      2,
+    );
+    const connectedOptions = await picker.getByRole("option").allTextContents();
+    assert.ok(
+      connectedOptions[0]?.includes("新加入.png") &&
+        connectedOptions[0]?.includes("已连接") &&
+        connectedOptions[0]?.includes("图片 · 画布素材"),
+      JSON.stringify(connectedOptions),
+    );
+    assert.ok(
+      connectedOptions[1]?.includes("女王.jpg") &&
+        connectedOptions[1]?.includes("图片 · 画布素材") &&
+        !connectedOptions[1]?.includes("已连接"),
+      JSON.stringify(connectedOptions),
+    );
+    await editor.press("ArrowRight");
+    assert.equal(
+      await picker
+        .getByRole("tab", { name: "图片", exact: true })
+        .getAttribute("aria-selected"),
+      "true",
+    );
+    const filteredOptions = await picker.getByRole("option").allTextContents();
+    assert.ok(
+      filteredOptions[0]?.includes("新加入.png") &&
+        filteredOptions[0]?.includes("已连接") &&
+        filteredOptions[0]?.includes("图片 · 画布素材"),
+      JSON.stringify(filteredOptions),
+    );
+    await editor.press("ArrowLeft");
+    await editor.press("Enter");
+    await picker.waitFor({ state: "hidden" });
+    const connectedChip = editor.locator("[data-reference]").last();
+    await connectedChip.waitFor();
+    assert.equal(
+      JSON.parse(await connectedChip.getAttribute("data-reference")).nodeId,
+      addedId,
     );
     assert.deepEqual(errors, []);
     console.log(
@@ -2151,6 +2440,7 @@ test("reference_picker", async () => {
         catalogReadIndependent: true,
         catalogReads,
         liveCanvasChanges: true,
+        connectedPriority: true,
         openingCheckMs: openingTimes,
         errors,
       }),

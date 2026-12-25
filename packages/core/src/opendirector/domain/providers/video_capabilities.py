@@ -81,11 +81,13 @@ def seedance_25_variant(model):
 
 
 def preset_capabilities(profile, model=''):
+    if profile == higgsfield.MUSE_PROFILE:
+        return higgsfield.muse_capabilities()
     if profile == higgsfield.KLING_PROFILE:
         return higgsfield.kling_capabilities()
     if profile == openrouter.VIDEO_PROFILE:
         return openrouter.video_capabilities(model)
-    if profile in {'higgsfield-magi-2', opendev_magi.PROFILE}:
+    if profile in {'higgsfield-magi-2', opendev_magi.PROFILE, opendev_magi.SAND_PROFILE}:
         return magi2_capabilities()
     if profile == 'bigmodel-cogvideox-3':
         return cogvideo_capabilities(model)
@@ -158,9 +160,9 @@ def capability_fields(config, rules):
         validate_cogvideo_outputs(capabilities)
     if rules['profile'] == 'kling-official':
         validate_kling_outputs(capabilities, config['modelId'])
-    if rules['profile'] == higgsfield.KLING_PROFILE:
+    if rules['profile'] in (higgsfield.KLING_PROFILE, higgsfield.MUSE_PROFILE):
         higgsfield.validate_outputs(capabilities, config['modelId'])
-    if rules['profile'] in {'higgsfield-magi-2', opendev_magi.PROFILE}:
+    if rules['profile'] in {'higgsfield-magi-2', opendev_magi.PROFILE, opendev_magi.SAND_PROFILE}:
         validate_magi2_outputs(capabilities)
     if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni', 'comfyui-h3'}:
         rules['fractionalDuration'] = True
@@ -206,7 +208,7 @@ def check_video_config(kind, protocol, adapter, capabilities, model_id=None):
         if protocol == 'higgsfield_open':
             higgsfield.validate_outputs(capabilities, model_id)
             return capabilities
-        if protocol == opendev_magi.PROTOCOL:
+        if protocol in {opendev_magi.PROTOCOL, opendev_magi.SAND_PROTOCOL}:
             validate_magi2_outputs(capabilities)
             return capabilities
         if protocol == 'happywan_video':

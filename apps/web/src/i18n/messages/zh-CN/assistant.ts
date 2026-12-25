@@ -1,3 +1,5 @@
+export const storedCodexFailure = "codex 运行失败，请检查登录、模型或原生轨迹。";
+
 /** Assistant panel, reply activity, pickers, references and chat transport. */
 export const assistant = {
   "assistant.reply.sourceUnavailable": "来源不可用",
@@ -181,8 +183,23 @@ export const assistant = {
   "assistant.reply.task": "任务：",
   "assistant.reply.plan": "执行计划",
   "assistant.reply.empty": "本次回复未生成内容。",
+  "assistant.codex.login": "Codex 未登录或凭据被拒绝。请在运行 OpenDirector 的电脑上打开终端，执行 codex login。使用自定义服务时，请检查该服务的凭据。",
+  "assistant.codex.configuration": "Codex 无法读取配置。请在运行 OpenDirector 的电脑上执行 codex login status，按终端提示修正 config.toml 后重新检查。",
+  "assistant.codex.model": "Codex 无法使用所选模型。请选择其他可用模型或改用 CLI 默认模型。",
+  "assistant.codex.failed": "Codex 未能完成本轮对话。请查看本轮轨迹了解详情，或重新检查 Codex 状态。",
+  "assistant.codex.exit": "Codex 在本轮对话结束前退出。请在本轮轨迹中查看退出码。",
+  "assistant.codex.output": "OpenDirector 无法识别 Codex 的回复。请检查 CLI 版本并查看本轮轨迹。",
+  "assistant.codex.unknown": "无法确认 Codex 状态。请在运行 OpenDirector 的电脑上打开终端，执行 codex login status 查看详情。",
+  "assistant.codex.install": "未找到 Codex CLI。请在运行 OpenDirector 的电脑上安装后重试。",
+  "assistant.codex.check": "重新检查 Codex",
+  "assistant.codex.choose": "选择 Codex 模型",
+  "assistant.codex.trace": "查看本轮轨迹",
+  "assistant.codex.checked": "Codex 登录检查通过。请确认模型可用后再发送消息。",
   "assistant.failure.login":
     "Agent 命令行未登录或凭据被拒绝：先用该命令行登录，或在助手面板改用其他运行时。",
+  "assistant.failure.dsh.workspace": "工作目录准备被拒，未启动 DeepSeek Harness，未提交生成任务。请仅检查当前账户对该目录的读写权限，恢复后选择「编辑并重发」。",
+  "assistant.failure.dsh.launch": "系统拒绝启动 dsh，未提交生成任务。请检查当前账户能否在此目录运行 dsh，恢复后选择「编辑并重发」。",
+  "assistant.failure.dsh.sandbox": "DeepSeek Harness 工具无法使用工作目录。请检查沙箱能否启动及该目录的读写授权，先核对已有任务，确认没有重复提交风险后再选择「编辑并重发」。",
   "assistant.failure.cleanup":
     "无法确认 Agent CLI 进程树已退出，可能仍有进程在运行。请检查系统进程后再重试。",
   "assistant.failure.exit":
@@ -216,6 +233,11 @@ export const assistant = {
   "assistant.reply.toolModelUnavailable": "所选模型不可用。",
   "assistant.reply.toolUnknown": "未知业务工具。",
   "assistant.reply.toolForbidden": "批量命令包含未开放的 Agent 操作。",
+  "assistant.reply.observationContextMissing": "缺少当前会话上下文，无法记录媒体观察。",
+  "assistant.reply.observationContextInvalid": "当前会话标识无效，无法记录媒体观察。",
+  "assistant.reply.observationConfigUnavailable": "无法确定当前模型配置指纹，媒体观察未记录。",
+  "assistant.reply.observationAssetMismatch":
+    "观察必须引用当前工程中精确匹配的素材版本（AssetRef 已过期、不存在或类型不符）。",
 
   // Attachment cards and hover preview inside the conversation.
   "assistant.media.preview": "预览素材 {name}",
@@ -249,6 +271,7 @@ export const assistant = {
   "assistant.modelPicker.tabs": "模型类型",
   "assistant.modelPicker.empty": "暂无{kind}模型",
   "assistant.modelPicker.add": "添加模型",
+  "assistant.modelPicker.reselect": "已选模型暂不可用，请重新选择或检查模型接入。",
   "assistant.modelPicker.listAria": "{kind}模型",
   "assistant.choice.aria": "{label}：{value}",
   "assistant.choice.unset": "未配置",

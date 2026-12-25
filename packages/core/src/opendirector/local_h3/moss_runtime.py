@@ -10,13 +10,14 @@ from opendirector.domain.providers.local_models import local_error
 from opendirector.local_h3 import catalog, hardware, moss
 from opendirector.local_h3.client import ComfyUIClient
 from opendirector.local_h3.errors import LocalH3Error
-from opendirector.local_h3.installer import Installer, _base_dir, _read_json
+from opendirector.local_h3.installer import Installer, _read_json, managed_runtime_root
 from opendirector.local_h3.manager import LocalH3Manager
 from opendirector.local_h3.supervisor import Running, Supervisor
 
 
 class MossInstaller(Installer):
     common = ()
+    verify_space_cache = True
     artifact_url = staticmethod(moss.url)
 
     @staticmethod
@@ -49,6 +50,36 @@ class MossInstaller(Installer):
         files = self.profile.artifacts
         return list(files if capabilities and 'accelerated' in capabilities else files[:-1])
 
+    def installed_space_capabilities(self) -> list[str]:
+        enabled = self._enabled_capabilities()
+        stored = _read_json(self.layout.state).get('enabledCapabilities')
+        installed = []
+        if ('t2i' in enabled
+                and all(self.layout.has_weight(item) for item in self.model_files(['t2i']))):
+            installed.append('t2i')
+        if (isinstance(stored, list) and 'accelerated' in stored
+                and all(self.layout.has_weight(item)
+                        for item in self.model_files(['t2i', 'accelerated']))):
+            installed.append('accelerated')
+        return installed
+
+    def space_plan(self, files: list[catalog.Artifact], *,
+                   capabilities: list[str] | tuple[str, ...] | None = None) -> dict[str, object]:
+        selected = tuple(files)
+        if capabilities is None:
+            capabilities = ('t2i', 'accelerated') if any(
+                item.path == moss.LORA.path for item in selected) else ('t2i',)
+        installed = self.installed_space_capabilities()
+        retained = list(selected)
+        if 't2i' in installed:
+            retained.extend(self.model_files(['t2i']))
+        if 'accelerated' in installed:
+            retained.append(moss.LORA)
+        return hardware.artifact_space_plan(
+            self.layout.root, self.layout.models, selected, retained=retained,
+            runtime_ready=self.runtime_ready(), verify=self.verify_space_cache,
+            capabilities=capabilities, installed_capabilities=installed)
+
     def check_device(self) -> local_hardware.NvidiaGpu:
         device = self._device() if self.platform_ok else None
         if not device:
@@ -63,7 +94,7 @@ class MossManager(LocalH3Manager):
     installer: MossInstaller
 
     def __init__(self, root: Path | None = None):
-        installer = MossInstaller(root or _base_dir() / 'local-moss-sft')
+        installer = MossInstaller(root or managed_runtime_root('local-moss-sft'))
         supervisor = Supervisor(installer, port=18288, extra_args_env='OPENDIRECTOR_LOCAL_MOSS_ARGS')
         super().__init__(installer=installer, supervisor=supervisor)
 
@@ -97,6 +128,13 @@ class MossManager(LocalH3Manager):
             raise local_error('local_model_runtime')
         return super().client()
 
+    def check_cuda(self) -> None:
+        try:
+            self.installer._run([self.layout.python, '-s', '-c',
+                                 'import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)'])
+        except (LocalH3Error, OSError):
+            raise local_error('local_moss_cuda') from None
+
     def start(self, accelerated: bool | None = None) -> Running:
         mode = self.accelerated if accelerated is None else accelerated
         gpu = self.installer.check_device()
@@ -109,11 +147,7 @@ class MossManager(LocalH3Manager):
             if mode != self.accelerated:
                 raise local_error('local_model_busy')
             return self.supervisor.start(cuda_uuid=gpu.uuid, vram_args=profile.vram_args)
-        try:
-            self.installer._run([self.layout.python, '-s', '-c',
-                                 'import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)'])
-        except (LocalH3Error, OSError):
-            raise local_error('local_moss_cuda') from None
+        self.check_cuda()
         if mode:
             try:
                 self.installer.ensure_models(capabilities=['accelerated'])

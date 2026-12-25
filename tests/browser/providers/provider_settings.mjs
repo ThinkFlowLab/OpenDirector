@@ -312,6 +312,46 @@ try {
   );
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
+  const legacy = await call("/api/model-configs", {
+    kind: "video",
+    url: "http://127.0.0.1:8000/v1",
+    modelId: "legacy-omni-video",
+    apiKey: "",
+    connectionType: "self_hosted",
+    protocol: "vllm_omni",
+    authMode: "none",
+    presetId: "vllm-omni-video",
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Model connections", exact: true }).click();
+  await page.locator(".cw-model-setup-row").filter({ hasText: "Image model" }).getByRole("button").click();
+  await modelCategories.getByRole("button", { name: "Video", exact: true }).click();
+  const legacyService = page.locator(".cw-model-service").filter({ hasText: "legacy-omni-video" });
+  await legacyService.waitFor();
+  assert.match(await legacyService.innerText(), /vLLM-Omni local service/);
+  await legacyService.getByRole("button", { name: "Manage", exact: true }).click();
+  assert.equal(
+    await page.getByRole("combobox", { name: "Provider", exact: true }).innerText(),
+    "vLLM-Omni local service",
+  );
+  assert.equal(
+    await page.getByRole("combobox", { name: "Stage", exact: true }).locator("option:checked").innerText(),
+    "Async /videos API (including vLLM-Omni)",
+  );
+  assert.equal(
+    await page.getByRole("checkbox", { name: "legacy-omni-video", exact: true }).isChecked(),
+    true,
+  );
+  await page.getByRole("button", { name: "Save service", exact: true }).click();
+  await page.getByRole("button", { name: "Add service", exact: true }).waitFor();
+  const migratedLegacy = (await call("/api/model-configs")).find(
+    (model) => model.id === legacy.id,
+  );
+  assert.equal(migratedLegacy.presetId, "vllm-omni-local");
+  assert.equal(migratedLegacy.protocol, "vllm_omni");
+  assert.equal(migratedLegacy.modelId, "legacy-omni-video");
+
   await modelCategories.getByRole("button", { name: "Audio", exact: true }).click();
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await page.getByRole("combobox", { name: "Provider", exact: true }).click();
@@ -543,6 +583,7 @@ try {
         "reusing a local-service connection restores its preset and stage",
         "chat endpoint note is shown for the single local-service stage",
         "saved speech-recognition stage survives reload",
+        "legacy vLLM-Omni preset identity maps to the local service and stage",
         "changing Stage on a saved adapted video connection resets adapter and capabilities",
       ],
     }),

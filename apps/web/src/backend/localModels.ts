@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, json, request } from "./api.ts";
+import type { LocalH3SpacePlan } from "./localH3.ts";
 
 export type LocalAction = "deploy" | "start" | "stop" | "restart" | "remove";
 export type DeploymentState =
@@ -55,10 +56,13 @@ export interface LocalDeployment {
   revision: string | null;
   totalBytes: number | null;
   progress: {
+    step?: string;
     percent?: number;
     phase?: string;
     phaseStartedAt?: number;
     artifact?: string;
+    sourceHost?: string;
+    fileHost?: string;
     completedBytes?: number;
     totalBytes?: number;
     bytesPerSecond?: number | null;
@@ -248,4 +252,30 @@ export function deleteWeights({ modelId, revision }: CachedWeight) {
     "/local-models/weights/remove",
     json("POST", { modelId, revision, confirm: true }),
   );
+}
+
+export function useInstallationSpace(id: string | undefined, accelerated: boolean) {
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<{ key: string; plan: LocalH3SpacePlan | null }>();
+  const key = id ? [id, accelerated, revision].join(":") : "";
+  useEffect(() => {
+    if (!id) {
+      setResult(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    void request<LocalH3SpacePlan>(`/local-models/recipes/${encodeURIComponent(id)}/space?accelerated=${accelerated}`, {
+      signal, cache: "no-store",
+    }).catch(() => null).then(plan => {
+      if (!signal.aborted) setResult({ key, plan });
+    });
+    return () => controller.abort();
+  }, [key, id, accelerated]);
+  const plan = result?.key === key ? result.plan : undefined;
+  return {
+    plan,
+    blocked: Boolean(id && (!plan || !plan.ok)),
+    recheck: () => setRevision(value => value + 1),
+  };
 }

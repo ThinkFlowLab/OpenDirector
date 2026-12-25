@@ -265,6 +265,7 @@ def test_plugin_paths_use_the_full_range(tmp_path_factory):
     for event in ['pull_request', 'push', 'merge_group']:
         for name, relevant in [
         ('plugins/deepseek-harness/test/example.mjs', True),
+        ('.github/workflows/dsh-local-smoke.yml', True),
         ('.github/workflows/dsh-plugin.yml', True), ('.github/workflows/dsh-npm-release.yml', True),
         ('scripts/ci/verify_dsh_install.sh', True), ('plugins/deepseek-harness/.nvmrc', True),
         ('scripts/ci/select_checks.py', True), ('docs/guide.md', False), ('src/app.py', False),
@@ -337,30 +338,36 @@ def test_all_queue_workflows_report_without_event_path_filters():
     gate = next(step for step in static if step.get('name') == 'Check static configuration')
     assert gate['env']['MERGE_GROUP_BASE_SHA'] == '${{ github.event.merge_group.base_sha }}'
     assert '--from-ref "$MERGE_GROUP_BASE_SHA" --to-ref HEAD' in gate['run']
-    assert static[-1]['env']['MERGE_GROUP_BASE_SHA'] == '${{ github.event.merge_group.base_sha }}'
+    assert next(step for step in static if step.get('id') == 'scope')['env']['MERGE_GROUP_BASE_SHA'] == '${{ github.event.merge_group.base_sha }}'
 
 
 def test_workflow_wires_every_heavy_lane_to_successful_static_scope():
     jobs = yaml.safe_load((ROOT / '.github/workflows/release-checks.yml').read_text(encoding='utf-8'))['jobs']
-    assert jobs['static']['steps'][-1]['id'] == 'scope'
-    assert jobs['static']['steps'][-1]['run'] == 'python scripts/ci/select_checks.py'
+    scope_step = next(step for step in jobs['static']['steps'] if step.get('id') == 'scope')
+    assert scope_step['run'] == 'python scripts/ci/select_checks.py'
     assert set(jobs['static']['outputs']) == {'run-heavy', 'run-desktop', 'scope-reason', 'changed-files'}
     for lane in ['python', 'python-native', 'windows-cli', 'frontend', 'browser']:
         assert jobs[lane]['needs'] == 'static'
+        assert '!inputs.review-first-wait' in jobs[lane]['if']
         assert "needs.static.result == 'success' && needs.static.outputs.run-heavy != 'false'" in jobs[lane]['if']
         assert "!inputs.static-checks && needs.static.result == 'skipped'" in jobs[lane]['if']
     shards = json.loads((ROOT / 'scripts/ci/python_shards.json').read_text(encoding='utf-8'))['shards']
     windows = jobs['windows-cli']
     assert windows['runs-on'] == 'windows-latest'
     assert any('pytest tests/python/desktop/test_launcher.py' in step.get('run', '') for step in windows['steps'])
-    for case in ('test_assistant_conversations.py::test_windows_stop_bounds_failed_taskkill',
+    for case in ('test_deepseek_runtime.py::test_install_dsh_while_welcome_is_open',
+                 'test_deepseek_runtime.py::test_workspace_denial_keeps_input_for_explicit_retry',
+                 'test_owner_rights.py::TestWindowsOwnerRights::test_original_root_and_outside_acl_survive',
+                 'test_owner_rights.py::TestWindowsOwnerRights::test_partial_preparation_is_rolled_back',
+                 'test_assistant_conversations.py::test_windows_stop_bounds_failed_taskkill',
                  'test_native_runtime.py::test_windows_stop_parent_exits_during_taskkill'):
         assert any(case in step.get('run', '') for step in windows['steps'])
     assert jobs['python']['strategy']['fail-fast'] is False
     assert jobs['python']['strategy']['matrix']['shard'] == list(shards)
     assert jobs['checks']['if'] == 'always()'
     assert set(jobs['checks']['needs']) == {'static', 'python', 'python-native', 'windows-cli', 'frontend', 'browser', 'desktop'}
-    checkout, summarize = jobs['checks']['steps']
+    checkout, wait, summarize = jobs['checks']['steps']
+    assert 'review-first-wait' in wait['if'] and 'exit 1' in wait['run']
     assert checkout['uses'].startswith('actions/checkout@')
     assert summarize['run'] == 'python scripts/ci/summarize_checks.py'
     assert summarize['env']['CHECK_RESULTS'] == '${{ toJSON(needs) }}'
@@ -375,6 +382,7 @@ def test_ci_and_release_share_read_only_installer_checks():
 
     desktop = workflow('release-checks')['jobs']['desktop']
     assert desktop['needs'] == 'static'
+    assert '!inputs.review-first-wait' in desktop['if']
     assert "needs.static.outputs.run-desktop != 'false'" in desktop['if']
     assert '!inputs.static-checks' in desktop['if']
     assert desktop['uses'] == workflow('desktop-release')['jobs']['installers']['uses']

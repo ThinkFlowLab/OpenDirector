@@ -23,6 +23,10 @@ import { classifyImportFile, readEditorResource } from "../../../apps/web/src/fe
 import { uploadIssue } from "../../../apps/web/src/features/library/uploadPolicy.ts";
 import { assetDisplayName } from "../../../apps/web/src/features/library/assetNames.ts";
 import {
+  getActiveLocale,
+  setActiveLocale,
+} from "../../../apps/web/src/i18n/messages.ts";
+import {
   insertMention,
   isCaretNavigationKey,
   mentionCategories,
@@ -37,6 +41,7 @@ import {
   pendingReferenceInsertion,
   samePendingReferences,
   sameStagedPendingReferences,
+  suppressProgrammaticPendingReferences,
   unreferencedPendingItems,
 } from "../../../apps/web/src/features/canvas/pendingCanvasReferences.ts";
 import {
@@ -813,7 +818,6 @@ test("Reference Mentions — asset labels collapse repeated media extensions but
       "@视频 ",
     );
   }
-  // upstream references exclude blank/missing/timeline nodes and include subjects
   {
     const image = createNode("image", undefined, {
       title: "图片一",
@@ -833,27 +837,221 @@ test("Reference Mentions — asset labels collapse repeated media extensions but
       src: "missing",
       assetState: "missing",
     });
+    const blank = createNode("video", undefined, { title: "空白视频" });
     const options = nodeMentionOptions(
       [
         image,
         subject,
         text,
         missing,
-        createNode("video"),
+        blank,
         createNode("timeline"),
       ],
       (node) => (node.type === "text" ? "模型不支持" : null),
     );
     assert.deepEqual(
       options.map((option) => option.kind),
-      ["image", "subject", "text"],
+      ["image", "subject", "text", "video"],
     );
     assert.equal(options[1]!.thumbnail, image.data.src);
+    assert.equal(options[2]!.disabledReason, "模型不支持");
+    assert.match(options[3]!.disabledReason!, /尚无已保存/);
+    const imageBlank = createNode("image", undefined, { title: "空白图片" });
+    assert.match(
+      nodeMentionOptions([imageBlank])[0]!.disabledReason!,
+      /尚无已保存/,
+    );
+    imageBlank.data.src = "data:image/png;base64,AA==";
+    assert.equal(nodeMentionOptions([imageBlank])[0]!.disabledReason, null);
     assert.deepEqual(mentionCategories(options), ["all", "image", "subject"]);
     assert.deepEqual(mentionCategories([]), ["all"]);
   }
 });
 
+
+test("Reference Mentions — connected sources sort first with their marker while chat candidates stay unchanged", () => {
+  const image = (src: string) =>
+    createNode("image", undefined, { title: "女王.jpg", src });
+  const subject = (src: string) =>
+    createNode("subject", undefined, {
+      title: "主角",
+      subject: {
+        description: "",
+        category: "person",
+        auxiliaries: [],
+        main: { id: "main", title: "肖像", kind: "image", src },
+      },
+    });
+  const imageA = image("a"), imageB = image("b"), imageC = image("c");
+  const videoA = createNode("video", undefined, { title: "视频", src: "video-a" });
+  const videoB = createNode("video", undefined, { title: "视频", src: "video-b" });
+  const audio = createNode("audio", undefined, { title: "音频", src: "audio" });
+  const text = createNode("text", undefined, { title: "文本", text: "正文" });
+  const subjectNode = subject("subject");
+  const nodes = [
+    imageA, imageB, imageC, videoA, videoB, audio, text, subjectNode,
+  ];
+  const connected = new Set([
+    imageB.id, videoB.id, audio.id, text.id, subjectNode.id,
+  ]);
+  const original = getActiveLocale();
+  try {
+    setActiveLocale("zh-CN");
+    const choices = referenceCandidates(nodes, [], () => null, connected);
+    assert.deepEqual(
+      choices.map((choice) => choice.id),
+      [
+        `node:${imageB.id}`,
+        `node:${videoB.id}`,
+        `node:${audio.id}`,
+        `node:${text.id}`,
+        `node:${subjectNode.id}`,
+        `node:${imageA.id}`,
+        `node:${imageC.id}`,
+        `node:${videoA.id}`,
+      ],
+    );
+    assert.equal(new Set(choices.map((choice) => choice.id)).size, nodes.length);
+    assert.deepEqual(
+      choices.filter((choice) => choice.kind === "image").map((choice) => choice.title),
+      ["女王.jpg", "女王.jpg", "女王.jpg"],
+    );
+    assert.equal(
+      choices.find((choice) => choice.id === `node:${imageB.id}`)!.connected,
+      true,
+    );
+    assert.equal(
+      choices.find((choice) => choice.id === `node:${imageA.id}`)!.connected,
+      undefined,
+    );
+    assert.equal(
+      choices.find((choice) => choice.id === `node:${imageB.id}`)!.detail,
+      "图片 · 画布素材",
+    );
+    assert.equal(
+      choices.find((choice) => choice.id === `node:${imageA.id}`)!.detail,
+      "图片 · 画布素材",
+    );
+    assert.equal(
+      choices.find((choice) => choice.id === `node:${videoB.id}`)!.connected,
+      true,
+    );
+    assert.equal(
+      choices.find((choice) => choice.id === `node:${videoB.id}`)!.detail,
+      "视频 · 画布素材",
+    );
+    assert.deepEqual(mentionCategories(choices), [
+      "all", "image", "video", "audio", "text", "subject",
+    ]);
+
+    setActiveLocale("en-US");
+    const english = referenceCandidates(nodes, [], () => null, connected);
+    assert.equal(
+      english.find((choice) => choice.id === `node:${imageB.id}`)!.connected,
+      true,
+    );
+    assert.equal(
+      english.find((choice) => choice.id === `node:${imageB.id}`)!.detail,
+      "Images · Canvas media",
+    );
+    assert.equal(
+      english.find((choice) => choice.id === `node:${imageA.id}`)!.detail,
+      "Images · Canvas media",
+    );
+    assert.equal(
+      english.find((choice) => choice.id === `node:${videoB.id}`)!.detail,
+      "Video · Canvas media",
+    );
+
+    setActiveLocale("zh-CN");
+    const chat = referenceCandidates(nodes, []);
+    assert.deepEqual(
+      chat.map((choice) => choice.id),
+      nodes.map((node) => `node:${node.id}`),
+    );
+    assert.ok(
+      chat.every(
+        (choice) =>
+          choice.detail.endsWith(" · 画布素材") &&
+          !choice.detail.includes("已连接") &&
+          choice.connected === undefined,
+      ),
+    );
+    assert.equal(new Set(chat.map((choice) => choice.id)).size, nodes.length);
+  } finally {
+    setActiveLocale(original);
+  }
+});
+
+test("Reference Mentions — connected picker priority follows live generation input edges only", async () => {
+  const { incomingReferenceNodes } =
+    await import("../../../apps/web/src/features/canvas/generationReferenceContent.ts");
+  const { doc, source, target } = fixture();
+  const live = createNode("image", undefined, {
+    title: source.data.title,
+    src: "live",
+  });
+  const pinned = createNode("image", undefined, {
+    title: source.data.title,
+    src: "pinned",
+  });
+  const history = createNode("image", undefined, {
+    title: source.data.title,
+    src: "history",
+  });
+  const document = {
+    ...doc,
+    nodes: [pinned, live, history, target],
+    edges: [
+      {
+        id: "pinned",
+        source: pinned.id,
+        target: target.id,
+        intent: "generation_input" as const,
+        referenceBinding: "pinned" as const,
+      },
+      {
+        id: "live",
+        source: live.id,
+        target: target.id,
+        intent: "generation_input" as const,
+      },
+      {
+        id: "history",
+        source: history.id,
+        target: target.id,
+        intent: "post_edit_result" as const,
+      },
+    ],
+  };
+  const original = getActiveLocale();
+  try {
+    setActiveLocale("zh-CN");
+    const incoming = incomingReferenceNodes(document, target.id);
+    assert.deepEqual(incoming.map((node) => node.id), [live.id]);
+    const choices = referenceCandidates(
+      document.nodes,
+      [],
+      () => null,
+      new Set(incoming.map((node) => node.id)),
+    );
+    assert.deepEqual(
+      choices.map((choice) => choice.id),
+      [`node:${live.id}`, `node:${pinned.id}`, `node:${history.id}`, `node:${target.id}`],
+    );
+    assert.equal(new Set(choices.map((choice) => choice.id)).size, 4);
+    assert.equal(choices[0]!.connected, true);
+    assert.equal(choices[1]!.connected, undefined);
+    assert.equal(choices[2]!.connected, undefined);
+    assert.equal(choices[3]!.connected, undefined);
+    assert.match(choices[3]!.disabledReason!, /尚无已保存/);
+    assert.equal(choices[0]!.detail, "图片 · 画布素材");
+    assert.equal(choices[1]!.detail, "图片 · 画布素材");
+    assert.equal(choices[2]!.detail, "图片 · 画布素材");
+  } finally {
+    setActiveLocale(original);
+  }
+});
 
 test("Reference Mentions — skill slash commands follow the caret after text and atomic references", () => {
   // skill slash commands follow the caret after text and atomic references
@@ -1182,6 +1380,50 @@ test("Pending Canvas References — createNode / pendingCanvasReferences", () =>
   }
 });
 
+test("programmatic first-run selection stays suppressed across publication and chat opening until explicitly selected", () => {
+  const node = createNode("image", undefined, { title: "空白图片" });
+  const suppression = { projectId: "project-1", nodeIds: [node.id] };
+  assert.deepEqual(
+    suppressProgrammaticPendingReferences(
+      pendingCanvasReferences([]),
+      "project-1",
+      suppression,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    suppressProgrammaticPendingReferences(
+      pendingCanvasReferences([node]),
+      "project-1",
+      suppression,
+    ),
+    [],
+  );
+  assert.match(
+    suppressProgrammaticPendingReferences(
+      pendingCanvasReferences([node]),
+      "project-2",
+      suppression,
+    )[0]!.error!,
+    /尚无已保存/,
+  );
+  const released = suppressProgrammaticPendingReferences(
+    pendingCanvasReferences([node]),
+    "project-1",
+    null,
+  );
+  assert.match(released[0]!.error!, /尚无已保存/);
+  const mixed = createNode("image", undefined, { title: "已有素材", src: "fixture" });
+  assert.deepEqual(
+    suppressProgrammaticPendingReferences(
+      pendingCanvasReferences([node, mixed]),
+      "project-1",
+      suppression,
+    ).map((item) => item.nodeId),
+    [mixed.id],
+  );
+});
+
 test("a mixed selection stays fresh while its referenced item is already in the draft", () => {
   const referencedNode = createNode("text", undefined, {
     title: "已有参考",
@@ -1350,4 +1592,16 @@ test("mixed kinds, missing sources and locked nodes cannot partially connect", (
     batchCreationKinds(document, [a.id, b.id], ["text", "image", "video"]),
     ["text", "video"],
   );
+});
+
+test("generation mentions rank connected identities first without changing other pickers", () => {
+  const nodes = ["one", "two", "three"].map((src) =>
+    createNode("image", undefined, { title: "same.png", mediaRole: "asset", src }),
+  );
+  const original = referenceCandidates(nodes, []);
+  const linked = referenceCandidates(nodes, [], () => null, new Set([nodes[2]!.id]));
+  assert.deepEqual(linked.map((item) => item.id), [2, 0, 1].map((index) => original[index]!.id));
+  assert.equal(linked[0]!.connected, true);
+  assert.equal(original[2]!.connected, undefined);
+  assert.deepEqual(linked.slice(1), original.slice(0, 2));
 });
