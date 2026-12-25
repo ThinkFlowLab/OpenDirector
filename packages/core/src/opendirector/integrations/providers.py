@@ -325,6 +325,12 @@ class GenerationProviders(VolcengineGeneration):
                                 continue_from=prepared.get('continueFrom'), continue_size=prepared.get('continueSize'))
                             form.update({key: str(value) for key, value in values.items()})
                             form['extra_params'] = json.dumps(extra)
+                        elif config['protocol'] == 'vllm_omni':
+                            # The vLLM-Omni job API rejects a submission that does not name
+                            # its task: an uploaded first frame is image-to-video, a bare
+                            # prompt is text-to-video.
+                            form['extra_params'] = json.dumps({'task': 'fl2va' if any(
+                                upload['kind'] == 'image' for upload in prepared['uploads']) else 't2va'})
                         guide_fields, guide_files = timeline_guide_parts(prepared)
                         form.update(guide_fields)
                         files.extend(guide_files)
