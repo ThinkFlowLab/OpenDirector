@@ -791,7 +791,7 @@ ARABIC_BY_CODE = {
     'openrouter_prompt': 'أدخل موجّه OpenRouter حتى 20,000 حرف.',
     'openrouter_video_cancel': 'لا يوفر OpenRouter نقطة نهاية موحدة لإلغاء الفيديو عن بُعد. قد تستمر المهمة في التشغيل وتترتب عليها رسوم.',
     'execution_file_link': 'يجب ألا تحتوي ملفات التنفيذ على روابط صلبة.',
-    'kling_preview_mode': 'يدعم Kling 4.5 Preview النص أو الإطارين الأول والأخير فقط.',
+    'kling_preview_mode': 'يقبل Kling 4.5 Preview حتى 9 صور مرجعية.',
     'kling_preview_prompt': 'أدخل موجّه Kling 4.5. تسمح الإنجليزية بـ52,000 حرف والنصوص الأخرى بـ22,000. يتقاسم النص المختلط الحدود تناسبيًا.',
     'kling_draft_account': 'استعد اتصال Kling Open Platform الأصلي ومفتاح API لهذه المسودة.',
     'kling_model': 'لا يدعم بروتوكول Kling هذا النموذج المحدد.',
