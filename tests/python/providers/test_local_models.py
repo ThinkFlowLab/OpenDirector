@@ -112,7 +112,7 @@ class FakeBackend(MetalInferenceBackend):
         held = self.download_holds.get(recipe['id'], self.hold_download)
         while not held.is_set():
             await asyncio.sleep(.01)
-        return str(self.root / 'models' / recipe['id']), recipe['revision']
+        return str(self.snapshot_directory(recipe)), recipe['revision']
 
     async def download_adapter(self, recipe: ModelRecipe, on_progress: Progress, *, log_id: str | None = None) -> None:
         self.adapter_downloads.append(recipe['id'])
@@ -869,7 +869,7 @@ def test_library_reports_platform_support_without_starting_deployments(
         response = client.get('/api/local-models/catalog')
         assert response.status_code == 200
         models = response.json()['models']
-        assert len(models) == 8
+        assert len(models) == 8 + int(h3_supported)
         cuda = [r for model in models for r in model['recipes']
                 if r['engine'] == 'vllm-omni' and r['backend'] == 'cuda']
         assert len(cuda) == 7
@@ -879,6 +879,9 @@ def test_library_reports_platform_support_without_starting_deployments(
         recipes = {recipe['id']: recipe for model in models for recipe in model['recipes']}
         assert ('moss-image-sft-comfyui' in recipes) is h3_supported
         if h3_supported:
+            image = recipes['comfyui-h3-image']
+            assert image['capabilities'] == ['t2i', 'i2i']
+            assert image['downloadBytes'] == 40_859_641_994
             windows = recipes['moss-image-sft-comfyui']
             assert windows['capabilities'] == ['t2i']
             assert windows['acceleration'] == 'available'
@@ -1129,6 +1132,7 @@ def test_comfy_preserves_files_when_the_runtime_stays_running(
 
 
 def test_reference_only_install_registers_without_a_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENDIRECTOR_LOCAL_MODELS_ROOT", str(tmp_path))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
     monkeypatch.setattr(Installer, 'env_ready', lambda self: True)
     monkeypatch.setattr(Installer, '_version', lambda self: catalog.COMFYUI_VERSION)
@@ -1403,6 +1407,7 @@ def test_cuda_catalog_keeps_metal_visible_without_authorizing_metal(tmp_path, mo
 @pytest.fixture(autouse=True)
 def isolated_h3_cache(tmp_path, monkeypatch):
     monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'hub'))
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'appdata'))
 
 
 def test_memory_endpoint_samples_without_refreshing_catalog(tmp_path, monkeypatch):
@@ -1560,3 +1565,39 @@ def test_shared_runtime_repair_waits_for_active_model_then_retries(tmp_path):
         assert client.post(f"/api/local-models/{first['id']}/stop").status_code == 204
         assert deploy(client, 'yue2-3b')['id'] == second['id']
         assert backend.prepare_calls == 2 and service.runtime_state == 'ready'
+
+
+def test_comfyui_deployment_logs_split_install_and_service_output(tmp_path):
+    from opendirector.application.providers.deployment_logs import DeploymentLogs
+
+    logs = DeploymentLogs(tmp_path, 'moss-image-sft-comfyui', comfy=True)
+    logs.mark('environment', begin=True)
+    (tmp_path / 'runtime.log').write_text('$ uv pip install torch\nResolved 3 packages\n', encoding='utf-8')
+    logs.mark('download')
+    with (tmp_path / 'runtime.log').open('a', encoding='utf-8') as stream:
+        stream.write('weights: model.safetensors: ready\n')
+    logs.mark('service')
+    (tmp_path / 'comfyui.log').write_text('Starting server\n', encoding='utf-8')
+    data = logs.read()
+    assert [part['phase'] for part in data['parts']] == ['environment', 'download', 'service']
+    assert [part['file'] for part in data['parts']] == ['runtime.log', 'runtime.log', 'comfyui.log']
+    assert data['parts'][0]['rows'] == [['info', '$ uv pip install torch'], ['info', 'Resolved 3 packages']]
+    assert data['parts'][1]['rows'] == [['info', 'weights: model.safetensors: ready']]
+    assert data['parts'][2]['rows'] == [['info', 'Starting server']]
+
+
+def test_interrupted_comfy_attempt_keeps_original_log_after_upgrade(tmp_path):
+    from opendirector.application.providers.deployment_logs import DeploymentLogs
+
+    logs = DeploymentLogs(tmp_path, 'moss-image-sft-comfyui', comfy=True)
+    previous = 'a' * 32
+    logs.index.write_text(json.dumps([dict(id=previous, started=1, parts=[
+        dict(phase='environment', start=0, end=4), dict(phase='download', start=4)])]))
+    (tmp_path / 'comfyui.log').write_bytes(b'old\nweights\n')
+    logs.mark('environment', begin=True)
+    logs.append_runtime_line('new environment')
+    with (tmp_path / 'comfyui.log').open('ab') as stream:
+        stream.write(b'new server\n')
+    assert logs.read()['parts'][0]['rows'] == [['info', 'new environment']]
+    assert [part['rows'] for part in logs.read(previous)['parts']] == [
+        [['info', 'old']], [['info', 'weights']]]

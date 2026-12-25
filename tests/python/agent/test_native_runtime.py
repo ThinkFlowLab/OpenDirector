@@ -348,12 +348,42 @@ def test_codex_isolation_preserves_windows_workspace_sandbox(tmp_path, monkeypat
     assert '--dangerously-bypass-approvals-and-sandbox' not in args
 
 
+def test_codex_terminal_authentication_error_without_turn_completion():
+    notice = {'type': 'error', 'error': {'codexErrorInfo': 'unauthorized'}}
+    native.check_cli_login('codex', notice)
+    native.check_cli_login('codex', {**notice, 'willRetry': True})
+    with pytest.raises(ProjectError) as error:
+        native.check_cli_login('codex', {**notice, 'willRetry': False})
+    assert error.value.code == 'agent_cli_login'
+
+
 def test_codex_reconnect_does_not_end_turn():
     assert native.text_events('codex', {'type': 'error', 'message': 'Reconnecting...'}) == []
+    assert native.text_events('codex', {'type': 'error', 'error': {'codexErrorInfo': 'unauthorized'}}) == []
     assert native.text_events('codex', {'type': 'item.completed', 'item': {
         'type': 'agent_message', 'text': 'Connected'}}) == [{'type': 'delta', 'text': 'Connected'}]
-    with pytest.raises(ProjectError):
+    with pytest.raises(ProjectError) as caught:
         native.text_events('codex', {'type': 'turn.failed'})
+    assert caught.value.code == 'agent_cli_turn_failed'
+
+
+@pytest.mark.parametrize(('error', 'code'), [
+    ({'code': 'invalid_api_key'}, 'agent_cli_login'),
+    ({'code': 'model_not_found'}, 'agent_cli_model'),
+    ({'message': "The 'example' model is not supported when using Codex with a ChatGPT account."},
+     'agent_cli_model'),
+    ({'message': 'Model metadata for the selected model not found. Defaulting to fallback metadata.'},
+     'agent_cli_turn_failed'),
+    ({'message': 'The model parameter is not supported.'}, 'agent_cli_turn_failed'),
+    ({'message': 'Invalid configuration: unexpected field'}, 'agent_cli_configuration'),
+    ({'message': 'Unable to reach the service. Check your login, model or config.toml.'}, 'agent_cli_turn_failed'),
+    ({'code': [], 'message': {'login': 'failed'}}, 'agent_cli_turn_failed'),
+])
+def test_codex_requires_terminal_evidence_for_specific_guidance(error, code):
+    assert native.text_events('codex', {'type': 'error', **error}) == []
+    with pytest.raises(ProjectError) as caught:
+        native.text_events('codex', {'type': 'turn.failed', 'error': error})
+    assert caught.value.code == code
 
 
 def test_an_event_matches_its_runtime_contract():
@@ -422,7 +452,11 @@ def test_failed_turn_does_not_save_native_session(tmp_path, monkeypatch, runtime
             assert error.value.code == 'pi_context_limit'
         else:
             assert deltas == ['partial']
-            assert '运行失败' in str(error.value)
+            if runtime == 'codex':
+                assert error.value.code == 'agent_cli_turn_failed'
+                assert '未能完成本轮对话' in str(error.value)
+            else:
+                assert '运行失败' in str(error.value)
 
     asyncio.run(consume())
     assert not (run.native_session_path() / 'session.json').exists()
@@ -620,8 +654,13 @@ def test_real_opencode_default_hello_saves_direct_reply(tmp_path, monkeypatch, r
         assistant = saved['messages'][-1]
         assert assistant['text'] == reply and assistant['status'] == 'complete'
         assert assistant.get('tools', []) == []
-        disk = json.loads(next(file for file in local.root.glob('**/agent-runs/conversations/*.json') if file.name != 'index.json').read_text(encoding='utf-8'))
-        assert disk['messages'] == saved['messages']
+        conversations_root = next(local.root.glob('**/agent-runs/conversations'))
+        state = json.loads((conversations_root / 'state.json').read_text(encoding='utf-8'))
+        stream = conversations_root / 'streams' / f"{state['activeId']}.jsonl"
+        blocks = [json.loads(line) for line in stream.read_text(encoding='utf-8').splitlines() if line]
+        from opendirector.agent.conversations import _fold_blocks
+        disk_messages, _ = _fold_blocks(blocks)
+        assert disk_messages == saved['messages']
         snapshot = client.get(path).json()
         assert snapshot['assets'] == [] and snapshot['jobs'] == []
         trace = next(local.root.rglob(f"{turn['id']}.opencode.jsonl"))
@@ -1230,14 +1269,7 @@ sys.stdin.read()
 print(json.dumps({'type': 'log', 'level': 'error', 'message': 'provider unavailable'}), flush=True)
 '''
 
-REJECTED_LOGIN = '''import json, sys
-sys.stdin.read()
-print(json.dumps({'type':'assistant','error':'authentication_failed',
-                  'message':{'content':[]}}))
-'''
-
-
-def broken_cli_turn(tmp_path, monkeypatch, script, runtime='opencode', runtime_model='test-model'):
+def broken_cli_turn(tmp_path, monkeypatch, script, runtime='opencode', runtime_model='test-model', language='zh-CN'):
     local = LocalProjects(tmp_path)
     source = tmp_path / 'broken_cli.py'
     source.write_text(script)
@@ -1247,10 +1279,67 @@ def broken_cli_turn(tmp_path, monkeypatch, script, runtime='opencode', runtime_m
     with TestClient(create_app(local), headers={'X-OpenDirector-Request': '1',
             'X-OpenDirector-Session': str(uuid4())}) as client:
         path = project(client)
-        response = client.post(path + '/assistant/turns', json={'id': str(uuid4()),
+        response = client.post(path + '/assistant/turns', headers={'Accept-Language': language}, json={'id': str(uuid4()),
             'runtime': runtime, 'runtimeModel': runtime_model, 'text': 'hello'})
         events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
         return path, client, events
+
+
+@pytest.mark.parametrize(('message', 'expected', 'language', 'text'), [
+    ('unexpected status 401 Unauthorized: Incorrect API key provided: test-secret',
+     'agent_cli_login', 'zh-CN', 'codex login status'),
+    ('The model `test-secret` does not exist or you do not have access to it.',
+     'agent_cli_model', 'en-US', 'another model'),
+    ('unexpected status 503 Service Unavailable, url: https://example.invalid/?key=test-secret',
+     'agent_cli_turn_failed', 'en-US', 'trace'),
+])
+def test_codex_failed_turn_receipt_and_trace(tmp_path, monkeypatch, message, expected, language, text):
+    script = f"""import json, sys
+sys.stdin.read()
+print(json.dumps({{'type': 'item.completed', 'item': {{'type': 'error', 'id': 'item_0',
+                  'message': {message!r}, 'details': {{'token': 'test-secret'}}}}}}))
+print(json.dumps({{'type': 'error', 'message': {message!r}}}))
+print(json.dumps({{'type': 'turn.failed', 'error': {{'message': {message!r}}}}}))
+sys.exit(1)
+"""
+    path, client, events = broken_cli_turn(tmp_path, monkeypatch, script, runtime='codex', language=language)
+    end = events[-1]
+    reply = end['conversation']['messages'][-1]
+    assert (reply['runtime'], reply['status'], reply['errorCode']) == ('codex', 'interrupted', expected)
+    assert text in reply['error'] == end['error']
+    assert client.get(path + '/assistant', headers={'Accept-Language': language}).json()['messages'][-1] == reply
+    other = 'zh-CN' if language == 'en-US' else 'en-US'
+    translated = client.get(path + '/assistant', headers={'Accept-Language': other}).json()['messages'][-1]
+    assert translated['error'] and translated['error'] != reply['error']
+    assert translated == {**reply, 'error': translated['error']}
+    trace = client.get(path + '/assistant/traces/' + end['turnId'] + '/codex').text
+    assert 'turn.failed' in trace
+    assert json.loads(trace.splitlines()[0])['native']['item']['id'] == 'item_0'
+    assert ('HTTP 503' if expected == 'agent_cli_turn_failed' else expected) in trace
+    assert 'test-secret' not in trace + json.dumps(events)
+
+
+@pytest.mark.parametrize(('failure', 'expected'), [
+    ('Error loading config.toml:\nconfig.toml:1:3: invalid key', 'agent_cli_configuration'),
+    ('Unexpected exit while contacting the service', 'agent_cli_exit'),
+])
+def test_codex_startup_error_uses_private_diagnostics(tmp_path, monkeypatch, failure, expected):
+    script = f"""import sys
+sys.stdin.read()
+print({failure!r}, file=sys.stderr)
+print("api_key = test-secret", file=sys.stderr)
+sys.exit(1)
+"""
+    path, client, events = broken_cli_turn(tmp_path, monkeypatch, script, runtime='codex', language='en-US')
+    end = events[-1]
+    reply = end['conversation']['messages'][-1]
+    assert reply['errorCode'] == expected
+    assert ('codex login status' if expected == 'agent_cli_configuration' else 'exited') in reply['error']
+    trace = client.get(path + '/assistant/traces/' + end['turnId'] + '/codex').text
+    assert json.loads(trace)['native']['exitCode'] == 1
+    if expected == 'agent_cli_configuration':
+        assert 'config.toml:1:3' in trace
+    assert 'test-secret' not in trace + json.dumps(events)
 
 
 def test_a_cli_that_exits_stores_its_own_reason(tmp_path, monkeypatch):
@@ -1290,8 +1379,22 @@ def test_a_cli_that_prints_only_typed_log_json_stores_its_own_reason(tmp_path, m
     assert reloaded['errorCode'] == 'agent_cli_output_invalid'
 
 
-def test_a_rejected_login_is_stored_with_its_cause(tmp_path, monkeypatch):
-    path, client, events = broken_cli_turn(tmp_path, monkeypatch, REJECTED_LOGIN, runtime='claude')
+@pytest.mark.parametrize('engine,event', [
+    ('claude', {'type': 'assistant', 'error': 'authentication_failed', 'message': {'content': []}}),
+    ('codex', {'type': 'turn.failed', 'error': {'codexErrorInfo': 'unauthorized'}}),
+])
+def test_a_rejected_login_is_stored_with_its_cause(tmp_path, monkeypatch, engine, event):
+    configs = ModelConfigs(tmp_path)
+    for runtime, kinds in [('claude', ['agent']), ('codex', ['agent', 'image'])]:
+        configs.save_harness_capabilities(runtime, kinds)
+        for kind in kinds:
+            _, revision = configs.harness_for_verification(runtime, kind)
+            configs.mark_harness_verified(runtime, kind, revision, 'proof')
+    script = f"import sys\nsys.stdin.read()\nprint({json.dumps(event)!r})"
+    path, client, events = broken_cli_turn(tmp_path, monkeypatch, script, runtime=engine)
+    remaining = ModelConfigs(tmp_path).harness_sources()
+    expected = {('harness://codex', 'agent'), ('harness://codex', 'image'), ('harness://claude', 'agent')}
+    assert {(item['url'], item['kind']) for item in remaining} == {row for row in expected if row[0] != f'harness://{engine}'}
     reply = events[-1]['conversation']['messages'][-1]
     assert reply['errorCode'] == 'agent_cli_login', reply
     assert reply['text'] == ''
@@ -1375,3 +1478,79 @@ def test_native_stop_drains_full_queue_and_releases_blocked_producers():
         await asyncio.wait_for(asyncio.gather(*producers), 1)
         assert queue.empty()
     asyncio.run(run())
+
+
+def test_media_launch_failure_stops_only_that_tool_for_the_turn(tmp_path):
+    from opendirector.agent.windows_media import run_tool
+
+    calls = []
+
+    def launch(args):
+        calls.append(args)
+        return 0xc0000142 if args[0] == 'broken' else 1
+
+    marker = tmp_path / 'ffmpeg.failed'
+    assert run_tool('broken', ['-version'], marker, launch) == 126
+    assert run_tool('broken', ['-version'], marker, launch) == 126
+    assert len(calls) == 1
+    for _ in range(2):
+        assert run_tool('healthy', ['two words'], tmp_path / 'ffprobe.failed', launch) == 1
+    assert len(calls) == 3
+    assert calls[-1] == ['healthy', 'two words']
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows media launcher')
+def test_windows_media_launcher_preserves_arguments_and_exit_status(tmp_path):
+    from opendirector.agent.windows_media import configure
+
+    import shutil
+
+    env = dict(os.environ)
+    configure(tmp_path, env)
+    for tool in ('ffmpeg', 'ffprobe'):
+        launcher = tmp_path / (tool + '.exe')
+        if not shutil.which(tool + '.exe'):
+            continue
+        assert launcher.is_file()
+        result = subprocess.run([launcher, '-version'], env=env, capture_output=True, timeout=15)
+        assert result.returncode == 0 and tool.encode() in result.stdout
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows media launcher')
+def test_codex_media_launchers_inherit_work_directory_access_and_expire(tmp_path):
+    from opendirector.agent.windows_media import turn_launchers
+
+    env = native.codex_environment()
+    with turn_launchers(tmp_path, env) as directory:
+        assert directory.parent == tmp_path
+        assert Path(env['PATH'].split(os.pathsep)[0]) == directory
+        (directory / 'ffmpeg.failed').write_text('0xc0000142', encoding='utf-8')
+    assert not directory.exists()
+    with turn_launchers(tmp_path, native.codex_environment()) as next_directory:
+        assert next_directory != directory
+        assert not (next_directory / 'ffmpeg.failed').exists()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows media launcher')
+def test_concurrent_media_launchers_share_one_failed_start(tmp_path):
+    from opendirector.agent.windows_media import turn_launchers
+
+    calls = tmp_path / 'starts'
+    python_cli(tmp_path / 'ffmpeg', """
+import ctypes, os, time
+with open(os.environ['MEDIA_CALLS'], 'a') as calls:
+    calls.write('started\\n')
+time.sleep(0.6)
+ctypes.windll.kernel32.ExitProcess(0xc0000142)
+""")
+    env = dict(os.environ, MEDIA_CALLS=str(calls), PATH=str(tmp_path) + os.pathsep + os.environ['PATH'])
+    with turn_launchers(tmp_path, env) as directory:
+        def invoke():
+            return subprocess.run([directory / 'ffmpeg.exe', '-version'], env=env, capture_output=True, timeout=20)
+
+        with ThreadPoolExecutor(2) as pool:
+            results = [pool.submit(invoke) for _ in range(2)]
+        for result in results:
+            assert result.result().returncode == 126
+            assert b'0xc0000142' in result.result().stderr
+        assert calls.read_text().splitlines() == ['started']

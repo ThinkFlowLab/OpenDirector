@@ -1,5 +1,7 @@
 /** Composer, generation state, model choice and generation rules. */
 export const generation = {
+  "generation.magiLinks.frames": "Choose a first frame before adding a last frame. Remove reference links in frame mode.",
+  "generation.magiLinks.combinedLimit": "Use up to 10 images, 5 videos and 5 audio clips across local files and links.",
   "generation.seedance.videoRequired": "Editing requires a 4–30 second video. Extension requires a 2–30 second video.",
   "generation.seedance.referenceRequired": "Add reference media or choose Automatic.",
   "generation.seedance.priority": "Queue priority",
@@ -236,6 +238,10 @@ export const generation = {
   "generation.field.mossVoiceHelp":
     "Choose a voice in the MOSS voice library, open its menu, copy its Voice ID, and paste it into the Voice ID field.",
   "generation.field.mossVoiceLibrary": "MOSS voice library",
+  "generation.field.speechSubject": "Dialogue character",
+  "generation.field.saveSubjectVoice": "Save as character default",
+  "generation.field.clearSubjectVoice": "Clear character default",
+  "generation.field.subjectVoiceUnavailable": "Character voice is unavailable for this model.",
   "generation.field.voiceLibrary": "Voice library",
   "generation.field.signature": "Generation settings",
 
@@ -246,6 +252,7 @@ export const generation = {
   "generation.agent.settings": "Agent settings",
   "generation.agent.thinking": "Thinking level",
   "generation.agent.thinkingLabel": "Agent thinking level",
+  "generation.agent.targetLength": "Target length (tokens)",
   "generation.agent.maxOutput": "Maximum output length",
   "generation.agent.maxOutputLabel": "Agent maximum output length",
   "generation.thinking.low": "Low",
@@ -323,6 +330,7 @@ export const generation = {
   "generation.frame.missingOriginal":
     "The original media is not connected. Choose it again.",
   "generation.frame.unavailableTag": " (media unavailable)",
+  "generation.frame.projectImages": "Project images",
   "generation.frame.addImage": "Add image reference…",
   "generation.reference.add": "Add reference",
   "generation.reference.addMusic": "Add reference music",
@@ -350,7 +358,10 @@ export const generation = {
   "generation.activity.preparing": "Preparing references",
   "generation.activity.submitting": "Submitting to the model service",
   "generation.activity.queued": "Queued",
-  "generation.activity.generating": "Generating with the model service",
+  "generation.activity.generating": "Waiting for the model service",
+  "generation.activity.running": "The model service is running the task",
+  "generation.activity.confirmed": "Last confirmed {seconds}s ago",
+  "generation.activity.stale": "No update from the model service for {seconds}s; still checking",
   "generation.activity.finishing": "Reading and saving the result",
 
   "generation.history.draft": "Request draft",
@@ -373,6 +384,9 @@ export const generation = {
   "generation.history.empty": "No generation history of this type.",
   "generation.history.selectJob": "Select history {title}",
   "generation.history.readingPreview": "Reading result preview…",
+  "generation.history.source": "Source: {source}",
+  "generation.history.executionModel": "Execution model: {model}",
+  "generation.history.selectedModel": "Selected model: {model}",
   "generation.history.requestedDuration": "Requested duration: {seconds} s",
   "generation.history.resultDuration": "Result duration: {seconds} s",
   "generation.runninghub.chooseFrame": "Choose a first or last frame. To use text only, disconnect the images.",
@@ -529,6 +543,9 @@ export const generation = {
   "generation.role.subject": "Subject reference",
   "generation.role.tool": "Tool parameter context",
   "generation.role.unsupported": "Unsupported reference",
+  "generation.mode.museReference": "Text / references",
+  "generation.muse.edit": "Connect one source video and optional images. Duration sets the length of the edited video.",
+  "generation.muse.extend": "Extend the first video at its original aspect ratio. Duration sets the length of the new footage. Other inputs are references.",
   "generation.mode.edit": "Edit video",
   "generation.mode.extend": "Extend video",
   "generation.duration.autoVideo": "Automatic duration",

@@ -132,7 +132,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
   }, [ready, panel, doc.id]);
 
   /** Copies a picked resource onto the current canvas as independent nodes. */
-  const importCanvasResource = async (resource: CanvasResource) => {
+  const importCanvasResource = async (resource: CanvasResource, pickFrame?: (source: CanvasNode) => void) => {
     const current = historyRef.current.present;
     const where = center();
     const node = createNode(
@@ -140,6 +140,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
       { x: where.x - 160, y: where.y - 140 },
       resourceNodeData(resource),
     );
+    if (pickFrame) return pickFrame(node);
     const next = applyCommand(current, { type: "add-nodes", nodes: [node] });
     if (!(await persist(next)))
       throw new Error(saveError.current || t("canvas.workspace.error.importUnsaved"));
@@ -174,7 +175,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
     else notify(t("canvas.linkImport.done", { title }));
   };
 
-  const insertLibraryItems = async (items: LibraryItem[]) => {
+  const insertLibraryItems = async (items: LibraryItem[], pickFrame?: (source: CanvasNode) => void) => {
     const client = creationClient(doc.id);
     let placed = 0;
     const issues: string[] = [];
@@ -194,7 +195,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
         resource.assetId = ref.assetId;
         resource.src = await client.mediaUrl(ref.assetId);
 
-        await importCanvasResource(resource);
+        await importCanvasResource(resource, pickFrame);
         placed += 1;
       } catch (reason) {
         issues.push(
@@ -363,8 +364,14 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
   const importCanvasSource = async (
     originProjectId: string,
     source: CanvasSource,
+    pickFrame?: (source: CanvasNode) => void,
   ) => {
     const projectId = historyRef.current.present.id;
+    if (pickFrame && originProjectId === projectId) {
+      const node = historyRef.current.present.nodes.find((item) => item.id === source.nodeId);
+      if (!node) throw new Error(t("generation.error.sourceMissing"));
+      return pickFrame(node);
+    }
     if (
       !(await persistCurrentDocument(() => historyRef.current.present, persist))
     )
@@ -406,7 +413,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
       if (!(await persist(next)))
         throw new Error(saveError.current || t("canvas.workspace.error.importFailed"));
       change((latest) => mergeLibrarySubjectImport(latest, current, next));
-    } else await importCanvasResource(copied.resource);
+    } else await importCanvasResource(copied.resource, pickFrame);
   };
 
   const backupLibrarySubject = async () => {
@@ -889,8 +896,10 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
               expected?.node.type,
             );
           validate(classifyImportFile(file).kind);
-          let resource = await workspaceProjection(importDocumentId).importFile(file, signal);
+          const projection = workspaceProjection(importDocumentId);
+          let resource = await projection.importFile(file, signal);
           validate(resource.kind);
+          if (!target) await projection.stageCanvasFile(file, resource, signal);
           if (expected?.node.type === "subject") {
             // Validate the slot before registering, then retain the canonical
             // project resource so a later projection cannot change its identity.
@@ -1033,9 +1042,10 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
               )
               .join(t("canvas.workspace.list.separator")),
           })}`
-        : t("canvas.workspace.toast.importedAssetsSaved", {
-            count: successes.length,
-          });
+        : t(
+            waitForSave ? "canvas.workspace.toast.importedAssetsSaved" : "canvas.workspace.toast.importedAssets",
+            { count: successes.length },
+          );
       if (waitForSave && !commands.length) throw new Error(importSummary);
       notify(`${importSummary}${linked.issue}`);
       return commands.length > 0;

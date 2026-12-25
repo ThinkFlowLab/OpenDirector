@@ -5,11 +5,13 @@ import { buildCanvasArchive, readCanvasArchive } from "../../../apps/web/src/fea
 import { createDocument, createNode, type CanvasDocument } from "../../../apps/web/src/features/providers/model.ts";
 import { crc32, createZip, readZip } from "../../../apps/web/src/features/library/zipArchive.ts";
 import { readFileSync } from "node:fs";
-import { CreationClient, type CreationOperation } from "../../../apps/web/src/backend/creationClient.ts";
+import { assetReference, CreationClient, type CreationOperation } from "../../../apps/web/src/backend/creationClient.ts";
 import { CreationProjection } from "../../../apps/web/src/backend/creationProjection.ts";
 import { assembleNode } from "../../../apps/web/src/features/media-tools/editorAssembly.ts";
+import { createCanvasToolTask } from "../../../apps/web/src/features/media-tools/toolCatalog.ts";
 import type { ObjectVersion, ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
 import { parseDocument, serializeDocument } from "../../../apps/web/src/features/canvas/storage.ts";
+import { addTimelineClip } from "../../../apps/web/src/features/timeline/timeline.ts";
 
 // Canvas Archive
 interface Entry {
@@ -75,6 +77,12 @@ async function openEntries(blob: Blob): Promise<Entry[]> {
 }
 
 const decode = (entry: Entry) => new TextDecoder().decode(entry.bytes);
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const pngDataUrl = (bytes: Uint8Array) =>
+  `data:image/png;base64,${Buffer.from(bytes).toString("base64")}`;
+const dataUrlBytes = (url: string) =>
+  new Uint8Array(Buffer.from(url.slice(url.indexOf(",") + 1), "base64"));
 
 test("Canvas Archive — createDocument / createNode", async () => {
   // archive reads carry the original MIME type and propagate missing-original errors
@@ -327,6 +335,14 @@ test("Canvas Archive — an unreadable asset aborts the export instead of writin
     assert.deepEqual(saved.nodes[0].data.generationEvidence.references, {
       "reference-1": "asset-1",
     });
+    const restored = await readCanvasArchive(archive.blob);
+    assert.equal(restored.assets, 2);
+    const restoredVideo = restored.document.nodes[0]!;
+    assert.equal(restoredVideo.data.src, "data:video/mp4;base64,c291cmNl");
+    assert.equal(
+      restoredVideo.data.generationEvidence?.output,
+      "data:video/mp4;base64,b3V0cHV0",
+    );
   }
   // an exported archive imports back with its media, settings and edges
   {
@@ -839,7 +855,845 @@ test("Canvas Archive — readCanvasArchive / buildCanvasArchive", async () => {
       );
     }
   }
+  // image nodes with long titles and surrogate pairs round trip with their media
+  {
+    const titles = [78, 79, 80].flatMap((count) =>
+      ["🎬片场", "𠮷片场", "幕片场"].map(
+        (suffix, suffixIndex) => ({
+          title: `${"镜".repeat(count)}${suffix}`,
+          bytes: Uint8Array.from([
+            0x89,
+            0x50,
+            0x4e,
+            0x47,
+            count,
+            suffixIndex,
+          ]),
+        }),
+      ),
+    );
+    for (const { title, bytes } of titles) {
+      const document = createDocument("长标题往返");
+      document.nodes = [
+        createNode(
+          "image",
+          { x: 0, y: 0 },
+          { src: pngDataUrl(bytes), mimeType: "image/png", title },
+        ),
+      ];
+      const archive = await buildCanvasArchive(document, {
+        read: async () => new Blob([bytes as BlobPart], { type: "image/png" }),
+      });
+      assert.equal(archive.assets.length, 1);
+      const assetName = archive.assets[0]!.slice("assets/".length);
+      assert.doesNotMatch(assetName, LONE_SURROGATE, title);
+      assert.ok([...assetName].length <= 80, `${title} stays within 80 code points`);
+      const contents = await readCanvasArchive(archive.blob);
+      const restored = contents.document.nodes[0]!;
+      assert.equal(restored.data.title, title);
+      assert.deepEqual(
+        dataUrlBytes((restored.data as { src: string }).src),
+        bytes,
+        title,
+      );
+    }
+  }
+  // different media bytes stay distinct when long titles truncate to the same name
+  {
+    const prefix = "镜".repeat(79);
+    const cases = [
+      { title: `${prefix}🎬甲`, bytes: Uint8Array.from([1, 2, 3]) },
+      { title: `${prefix}🎬乙`, bytes: Uint8Array.from([4, 5, 6]) },
+    ];
+    const document = createDocument("同名截断");
+    document.nodes = cases.map(({ title, bytes }, index) =>
+      createNode(
+        "image",
+        { x: index * 300, y: 0 },
+        { src: pngDataUrl(bytes), mimeType: "image/png", title },
+      ),
+    );
+    const archive = await buildCanvasArchive(document, {
+      read: async (src) =>
+        new Blob([dataUrlBytes(src) as BlobPart], { type: "image/png" }),
+    });
+    assert.equal(archive.assets.length, 2);
+    assert.equal(new Set(archive.assets).size, 2);
+    for (const path of archive.assets)
+      assert.doesNotMatch(path, LONE_SURROGATE);
+    const contents = await readCanvasArchive(archive.blob);
+    for (const [index, expected] of cases.entries()) {
+      const restored = contents.document.nodes[index]!;
+      assert.equal(restored.data.title, expected.title);
+      assert.deepEqual(
+        dataUrlBytes((restored.data as { src: string }).src),
+        expected.bytes,
+        expected.title,
+      );
+    }
+  }
+  // media file names normalize lone surrogates into valid archive references
+  {
+    const cases = [
+      { title: "前\ud83c后", path: "assets/前\uFFFD后.png" },
+      { title: "前\udf3c后", path: "assets/前\uFFFD后.png" },
+      {
+        title: `${"镜".repeat(79)}\ud83c片场`,
+        path: `assets/${"镜".repeat(79)}\uFFFD`,
+      },
+    ];
+    for (const [index, expected] of cases.entries()) {
+      const bytes = Uint8Array.from([7, index, 9]);
+      const document = createDocument("孤立代理码元");
+      document.nodes = [
+        createNode(
+          "image",
+          { x: 0, y: 0 },
+          {
+            src: pngDataUrl(bytes),
+            mimeType: "image/png",
+            title: expected.title,
+          },
+        ),
+      ];
+      const archive = await buildCanvasArchive(document, {
+        read: async () => new Blob([bytes as BlobPart], { type: "image/png" }),
+      });
+      assert.deepEqual(archive.assets, [expected.path]);
+      assert.ok((await readZip(archive.blob)).has(expected.path));
+      const contents = await readCanvasArchive(archive.blob);
+      const restored = contents.document.nodes[0]!;
+      assert.equal(restored.data.title, expected.title);
+      assert.deepEqual(
+        dataUrlBytes((restored.data as { src: string }).src),
+        bytes,
+      );
+    }
+  }
+  // import still reports missing media for a long-title archive with a deleted asset
+  {
+    const title = `${"镜".repeat(79)}🎬片场`;
+    const bytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47]);
+    const document = createDocument("缺失校验");
+    document.nodes = [
+      createNode(
+        "image",
+        { x: 0, y: 0 },
+        { src: pngDataUrl(bytes), mimeType: "image/png", title },
+      ),
+    ];
+    const archive = await buildCanvasArchive(document, {
+      read: async () => new Blob([bytes as BlobPart], { type: "image/png" }),
+    });
+    const files = await readZip(archive.blob);
+    files.delete(archive.assets[0]!);
+    const rebuilt = await createZip(
+      [...files].map(([path, data]) => ({ path, data })),
+    );
+    await assert.rejects(
+      readCanvasArchive(rebuilt),
+      /画布引用的素材缺失|missing/,
+    );
+  }
 });
+
+test("Canvas Archive — generated text evidence", async () => {
+  {
+    const body = "Fixture generated: 末班车刚刚离开。\n第二行\n\n第三行";
+    const document = createDocument("生成文本");
+    document.nodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "台词",
+          text: body,
+          mediaRole: "generation",
+          generationEvidence: {
+            output: body,
+            references: {
+              output: "sha256:reference-source",
+              "ref-1": "sha256:source",
+            },
+          },
+        },
+      ),
+    ];
+    const archive = await buildCanvasArchive(document, {
+      read: async (src) => {
+        assert.fail(`generated text body was read as media: ${src}`);
+      },
+    });
+    assert.deepEqual(archive.assets, []);
+    const restored = await readCanvasArchive(archive.blob);
+    assert.equal(restored.assets, 0);
+    const node = restored.document.nodes[0]!;
+    assert.equal(node.type, "text");
+    assert.equal(node.data.text, body);
+    assert.deepEqual(node.data.generationEvidence, {
+      output: body,
+      references: {
+        output: "sha256:reference-source",
+        "ref-1": "sha256:source",
+      },
+    });
+  }
+
+  {
+    const originalText = "Original generated line";
+    const originalUrl = "data:text/plain;base64,b3JpZ2luYWw=";
+    const editedBody = "编辑后的正文\n第二行";
+    const document = createDocument("编辑稿");
+    document.nodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "文本记录",
+          text: editedBody,
+          mediaRole: "generation",
+          generationEvidence: {
+            output: originalText,
+            references: { output: "sha256:source" },
+          },
+        },
+      ),
+      createNode(
+        "text",
+        { x: 320, y: 0 },
+        {
+          title: "媒体形状记录",
+          text: editedBody,
+          mediaRole: "generation",
+          generationEvidence: { output: originalUrl, references: {} },
+        },
+      ),
+    ];
+    const archive = await buildCanvasArchive(document, {
+      read: async (src) => {
+        assert.fail(`edited text archive read media: ${src}`);
+      },
+    });
+    assert.deepEqual(archive.assets, []);
+    const restored = await readCanvasArchive(archive.blob);
+    assert.equal(restored.assets, 0);
+    const first = restored.document.nodes[0]!;
+    assert.equal(first.data.text, editedBody);
+    assert.equal(first.data.generationEvidence?.output, originalText);
+    assert.deepEqual(first.data.generationEvidence?.references, {
+      output: "sha256:source",
+    });
+    const second = restored.document.nodes[1]!;
+    assert.equal(second.data.text, editedBody);
+    assert.equal(second.data.generationEvidence?.output, originalUrl);
+  }
+
+  {
+    const document = createDocument("隐藏文本标记");
+    document.hiddenNodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "隐藏文本",
+          text: "正文",
+          mediaRole: "generation",
+          generationEvidence: { output: "正文", references: {} },
+        },
+      ),
+    ];
+    const archive = await buildCanvasArchive(document);
+    const files = await readZip(archive.blob);
+    const manifest = JSON.parse(
+      new TextDecoder().decode(files.get("manifest.json")),
+    );
+    assert.equal(manifest.textEvidence, "literal");
+  }
+
+  {
+    const editedBody = "编辑后的正文";
+    const assetPath = "assets/图片.png";
+    const imageData = "data:image/png;base64,aGVsbG8=";
+    const read = async (src: string) =>
+      new Blob(
+        [Uint8Array.from(atob(src.split(",")[1]!), (c) => c.charCodeAt(0))],
+        { type: "image/png" },
+      );
+    const document = createDocument("同名素材");
+    document.nodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "台词",
+          text: editedBody,
+          mediaRole: "generation",
+          generationEvidence: {
+            output: assetPath,
+            references: { output: "sha256:source" },
+          },
+        },
+      ),
+      createNode(
+        "image",
+        { x: 320, y: 0 },
+        { title: "图片.png", src: imageData, mimeType: "image/png" },
+      ),
+    ];
+    const archive = await buildCanvasArchive(document, { read });
+    const files = await readZip(archive.blob);
+    const manifest = JSON.parse(
+      new TextDecoder().decode(files.get("manifest.json")),
+    );
+    assert.equal(manifest.textEvidence, "literal");
+    assert.deepEqual(archive.assets, [assetPath]);
+
+    const restored = await readCanvasArchive(archive.blob);
+    assert.equal(restored.assets, 1);
+    assert.equal(restored.document.nodes[0]!.data.text, editedBody);
+    assert.equal(
+      restored.document.nodes[0]!.data.generationEvidence?.output,
+      assetPath,
+    );
+    assert.deepEqual(restored.document.nodes[0]!.data.generationEvidence?.references, {
+      output: "sha256:source",
+    });
+    assert.equal(restored.document.nodes[1]!.data.src, imageData);
+
+    const reexported = await buildCanvasArchive(restored.document, { read });
+    const reread = await readCanvasArchive(reexported.blob);
+    assert.equal(reread.assets, 1);
+    assert.equal(reread.document.nodes[0]!.data.text, editedBody);
+    assert.equal(
+      reread.document.nodes[0]!.data.generationEvidence?.output,
+      assetPath,
+    );
+    assert.equal(reread.document.nodes[1]!.data.src, imageData);
+  }
+
+  {
+    const body = "assets/台词.txt";
+    const document = createDocument("正文形似路径");
+    document.nodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "正文",
+          text: body,
+          mediaRole: "generation",
+          generationEvidence: { output: body, references: {} },
+        },
+      ),
+    ];
+    const archive = await buildCanvasArchive(document, {
+      read: async (src) => {
+        assert.fail(`text body was read as media: ${src}`);
+      },
+    });
+    assert.deepEqual(archive.assets, []);
+    const restored = await readCanvasArchive(archive.blob);
+    assert.equal(restored.assets, 0);
+    assert.equal(restored.document.nodes[0]!.data.text, body);
+    assert.equal(
+      restored.document.nodes[0]!.data.generationEvidence?.output,
+      body,
+    );
+  }
+
+  {
+    const visibleBody = "data:text/plain;base64,SGVsbG8=\n保留为正文";
+    const hiddenBody = "opendirector-asset://project/asset\n不读取";
+    const document = createDocument("文本形似媒体");
+    document.nodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "可见文本",
+          text: visibleBody,
+          mediaRole: "generation",
+          generationEvidence: { output: visibleBody, references: {} },
+        },
+      ),
+    ];
+    document.hiddenNodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "隐藏文本",
+          text: hiddenBody,
+          mediaRole: "generation",
+          generationEvidence: { output: hiddenBody, references: {} },
+        },
+      ),
+    ];
+    const archive = await buildCanvasArchive(document, {
+      read: async (src) => {
+        assert.fail(`text body was read as media: ${src}`);
+      },
+    });
+    assert.deepEqual(archive.assets, []);
+    const restored = await readCanvasArchive(archive.blob);
+    assert.equal(restored.assets, 0);
+    assert.equal(restored.document.nodes[0]!.data.text, visibleBody);
+    assert.equal(restored.document.hiddenNodes![0]!.data.text, hiddenBody);
+    assert.equal(
+      restored.document.nodes[0]!.data.generationEvidence?.output,
+      visibleBody,
+    );
+    assert.equal(
+      restored.document.hiddenNodes![0]!.data.generationEvidence?.output,
+      hiddenBody,
+    );
+  }
+
+  {
+    const generatedBody = "blob:https://example.com/generated\n正文";
+    const manualBody = "blob:http://127.0.0.1:8000/manual";
+    const document = createDocument("blob 正文");
+    document.nodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "生成文本",
+          text: generatedBody,
+          mediaRole: "generation",
+          generationEvidence: { output: generatedBody, references: {} },
+        },
+      ),
+      createNode("text", { x: 320, y: 0 }, { title: "手动文本", text: manualBody }),
+    ];
+    const archive = await buildCanvasArchive(document, {
+      read: async (src) => {
+        assert.fail(`blob-shaped text body was read as media: ${src}`);
+      },
+    });
+    assert.deepEqual(archive.assets, []);
+    const restored = await readCanvasArchive(archive.blob);
+    assert.equal(restored.assets, 0);
+    assert.equal(restored.document.nodes[0]!.data.text, generatedBody);
+    assert.equal(
+      restored.document.nodes[0]!.data.generationEvidence?.output,
+      generatedBody,
+    );
+    assert.equal(restored.document.nodes[1]!.data.text, manualBody);
+  }
+
+  {
+    const document = createDocument("motion literal blob");
+    const motion = createNode("motion", { x: 0, y: 0 });
+    motion.data.motion!.web!.html = [
+      "<div>blob: is a URL scheme</div>",
+      '<div>Use "blob:https://example.com/x" carefully</div>',
+      '<div>src="blob:https://example.com/display-only"</div>',
+      '<img src="blob:https://example.com/display-only">',
+      '<script>const s = "blob:";</script>',
+      '<script>const scheme = "blob:https://";</script>',
+      '<script>if (src.startsWith("blob:https://")) clear();</script>',
+    ].join("\n");
+    motion.data.motion!.web!.css =
+      '/* blob: is a scheme; background: url(blob:null/display-only); content: "blob:https://example.com/x" */';
+    motion.data.motion!.web!.script =
+      'const scheme = "blob:https://"; const src = "blob:https://example.com/display-only"; if (src.startsWith("blob:https://")) clear();';
+    document.nodes = [motion];
+    const archive = await buildCanvasArchive(document);
+    assert.deepEqual(archive.assets, []);
+    const restored = await readCanvasArchive(archive.blob);
+    const web = restored.document.nodes[0]!.data.motion!.web!;
+    assert.match(web.html, /blob: is a URL scheme/);
+    assert.match(web.html, /Use "blob:https:\/\/example\.com\/x" carefully/);
+    assert.match(web.html, /src="blob:https:\/\/example\.com\/display-only"/);
+    assert.match(web.html, /const s = "blob:";/);
+    assert.match(web.html, /const scheme = "blob:https:\/\/";/);
+    assert.match(web.html, /src\.startsWith\("blob:https:\/\/"\)/);
+    assert.match(web.css, /url\(blob:null\/display-only\)/);
+    assert.equal(web.script, motion.data.motion!.web!.script);
+  }
+
+  {
+    const document = createDocument("nested blob");
+    document.nodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "文本",
+          text: "正文",
+          mediaRole: "generation",
+          generationEvidence: {
+            output: "正文",
+            references: { output: "blob:https://example.com/dangling" },
+          },
+        },
+      ),
+    ];
+    await assert.rejects(
+      buildCanvasArchive(document),
+      /临时地址|transient/i,
+    );
+  }
+
+  {
+    const body = "末班车刚刚离开。\n下一站见。";
+    const imageData = "data:image/png;base64,aGVsbG8=";
+    const document = createDocument("文本与图片");
+    document.nodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "生成台词",
+          text: body,
+          mediaRole: "generation",
+          generationEvidence: { output: body, references: {} },
+        },
+      ),
+      createNode(
+        "image",
+        { x: 320, y: 0 },
+        {
+          title: "参考图.png",
+          src: imageData,
+          mimeType: "image/png",
+          generationEvidence: { output: imageData, references: {} },
+        },
+      ),
+    ];
+    const archive = await buildCanvasArchive(document, {
+      read: async (src) =>
+        new Blob(
+          [Uint8Array.from(atob(src.split(",")[1]!), (c) => c.charCodeAt(0))],
+          { type: /^data:([^;]+)/.exec(src)![1] },
+        ),
+    });
+    assert.deepEqual(archive.assets, ["assets/参考图.png"]);
+    const restored = await readCanvasArchive(archive.blob);
+    assert.equal(restored.assets, 1);
+    assert.equal(restored.document.nodes[0]!.data.text, body);
+    assert.equal(
+      restored.document.nodes[0]!.data.generationEvidence?.output,
+      body,
+    );
+    const restoredImage = restored.document.nodes[1]!;
+    assert.equal(restoredImage.data.src, imageData);
+    assert.equal(restoredImage.data.generationEvidence?.output, imageData);
+  }
+
+  {
+    const body = "生成正文\n第二行";
+    const imageData = "data:image/png;base64,aGVsbG8=";
+    const document = createDocument("缺失媒体");
+    document.nodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "文本",
+          text: body,
+          mediaRole: "generation",
+          generationEvidence: { output: body, references: {} },
+        },
+      ),
+      createNode(
+        "image",
+        { x: 320, y: 0 },
+        {
+          title: "图片.png",
+          src: imageData,
+          mimeType: "image/png",
+        },
+      ),
+    ];
+    const archive = await buildCanvasArchive(document, {
+      read: async (src) =>
+        new Blob(
+          [Uint8Array.from(atob(src.split(",")[1]!), (c) => c.charCodeAt(0))],
+          { type: "image/png" },
+        ),
+    });
+    const files = await readZip(archive.blob);
+    files.delete(archive.assets[0]!);
+    const manifest = JSON.parse(
+      new TextDecoder().decode(files.get("manifest.json")),
+    );
+    manifest.assets = manifest.assets.filter(
+      (asset: { path: string }) => asset.path !== archive.assets[0],
+    );
+    files.set("manifest.json", new TextEncoder().encode(JSON.stringify(manifest)));
+    const broken = await createZip([...files].map(([path, data]) => ({ path, data })));
+    await assert.rejects(
+      readCanvasArchive(broken),
+      /素材缺失：assets\/图片\.png/,
+    );
+  }
+});
+
+test("Canvas Archive — legacy text evidence migration", async () => {
+  {
+    const body = "data:text/plain;base64,SGVsbG8=";
+    const assetPath = "assets/台词.txt";
+    const bytes = new TextEncoder().encode("Hello");
+    const provenance = {
+      source: "generated" as const,
+      jobId: "6f1d1f3e-0000-4000-8000-000000000000",
+      inputFingerprint: "a".repeat(64),
+    };
+    const document = createDocument("旧归档生成文本");
+    const node = createNode(
+      "text",
+      { x: 0, y: 0 },
+      {
+        title: "台词",
+        text: body,
+        mediaRole: "generation",
+        generationProvenance: provenance,
+        generationEvidence: {
+          output: assetPath,
+          references: {
+            output: "sha256:reference-source",
+            "ref-1": "sha256:source",
+          },
+        },
+      },
+    );
+    document.nodes = [node];
+    const manifest = {
+      magic: "opendirector-canvas",
+      formatVersion: 2,
+      name: document.title,
+      exportedAt: "2026-11-02T01:30:18.000Z",
+      document: "canvas.json",
+      assets: [
+        {
+          path: assetPath,
+          mimeType: "text/plain",
+          byteSize: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          provenance,
+        },
+      ],
+    };
+    const archive = await createZip([
+      {
+        path: "manifest.json",
+        data: new TextEncoder().encode(JSON.stringify(manifest)),
+        compress: true,
+      },
+      {
+        path: "canvas.json",
+        data: new TextEncoder().encode(JSON.stringify(document)),
+        compress: true,
+      },
+      { path: assetPath, data: bytes },
+    ]);
+    const contents = await readCanvasArchive(archive);
+    assert.equal(contents.assets, 1);
+    const restored = contents.document.nodes[0]!;
+    assert.equal(restored.data.text, body);
+    assert.equal(restored.data.generationEvidence?.output, body);
+    assert.deepEqual(restored.data.generationEvidence?.references, {
+      output: "sha256:reference-source",
+      "ref-1": "sha256:source",
+    });
+    assert.deepEqual(contents.provenance.get(body), provenance);
+  }
+
+  {
+    const assetPath = "assets/earlier.txt";
+    const bytes = new TextEncoder().encode("Hello");
+    const document = createDocument("旧归档空正文");
+    document.nodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "空台词",
+          text: "",
+          mediaRole: "generation",
+          generationEvidence: { output: assetPath, references: {} },
+        },
+      ),
+    ];
+    const manifest = {
+      magic: "opendirector-canvas",
+      formatVersion: 2,
+      name: document.title,
+      exportedAt: "2026-11-02T01:30:18.000Z",
+      document: "canvas.json",
+      assets: [
+        {
+          path: assetPath,
+          mimeType: "text/plain",
+          byteSize: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        },
+      ],
+    };
+    const archive = await createZip([
+      {
+        path: "manifest.json",
+        data: new TextEncoder().encode(JSON.stringify(manifest)),
+        compress: true,
+      },
+      {
+        path: "canvas.json",
+        data: new TextEncoder().encode(JSON.stringify(document)),
+        compress: true,
+      },
+      { path: assetPath, data: bytes },
+    ]);
+    const restored = await readCanvasArchive(archive);
+    const recoveredUrl = "data:text/plain;base64,SGVsbG8=";
+    assert.equal(restored.assets, 1);
+    const node = restored.document.nodes[0]!;
+    assert.equal(node.data.text, "");
+    assert.equal(node.data.generationEvidence?.output, recoveredUrl);
+
+    const reexported = await buildCanvasArchive(restored.document);
+    const reread = await readCanvasArchive(reexported.blob);
+    const nodeAgain = reread.document.nodes[0]!;
+    assert.equal(nodeAgain.data.text, "");
+    assert.equal(nodeAgain.data.generationEvidence?.output, recoveredUrl);
+  }
+
+  {
+    const editedBody = "编辑后的正文";
+    const assetPath = "assets/图片.png";
+    const imageData = "data:image/png;base64,aGVsbG8=";
+    const bytes = new TextEncoder().encode("hello");
+    const document = createDocument("旧合同名素材");
+    document.nodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "台词",
+          text: editedBody,
+          mediaRole: "generation",
+          generationEvidence: {
+            output: assetPath,
+            references: { output: "sha256:source" },
+          },
+        },
+      ),
+      createNode(
+        "image",
+        { x: 320, y: 0 },
+        { title: "图片.png", src: assetPath, mimeType: "image/png" },
+      ),
+    ];
+    const manifest = {
+      magic: "opendirector-canvas",
+      formatVersion: 3,
+      requiredCapabilities: ["timeline.text.v1"],
+      name: document.title,
+      exportedAt: "2026-11-02T01:30:18.000Z",
+      document: "canvas.json",
+      assets: [
+        {
+          path: assetPath,
+          mimeType: "image/png",
+          byteSize: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        },
+      ],
+    };
+    const archive = await createZip([
+      {
+        path: "manifest.json",
+        data: new TextEncoder().encode(JSON.stringify(manifest)),
+        compress: true,
+      },
+      {
+        path: "canvas.json",
+        data: new TextEncoder().encode(JSON.stringify(document)),
+        compress: true,
+      },
+      { path: assetPath, data: bytes },
+    ]);
+    const restored = await readCanvasArchive(archive);
+    assert.equal(restored.assets, 1);
+    assert.equal(restored.document.nodes[0]!.data.text, editedBody);
+    assert.equal(
+      restored.document.nodes[0]!.data.generationEvidence?.output,
+      imageData,
+    );
+    assert.deepEqual(restored.document.nodes[0]!.data.generationEvidence?.references, {
+      output: "sha256:source",
+    });
+    assert.equal(restored.document.nodes[1]!.data.src, imageData);
+  }
+
+  {
+    const original = "Original generated";
+    const originalUrl = `data:text/plain;base64,${Buffer.from(original).toString("base64")}`;
+    const editedBody = "编辑后的正文\n第二行";
+    const assetPath = "assets/original.txt";
+    const bytes = new TextEncoder().encode(original);
+    const document = createDocument("旧归档编辑稿");
+    document.nodes = [
+      createNode(
+        "text",
+        { x: 0, y: 0 },
+        {
+          title: "编辑台词",
+          text: editedBody,
+          mediaRole: "generation",
+          generationEvidence: {
+            output: assetPath,
+            references: { output: "sha256:source" },
+          },
+        },
+      ),
+    ];
+    const manifest = {
+      magic: "opendirector-canvas",
+      formatVersion: 2,
+      name: document.title,
+      exportedAt: "2026-11-02T01:30:18.000Z",
+      document: "canvas.json",
+      assets: [
+        {
+          path: assetPath,
+          mimeType: "text/plain",
+          byteSize: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        },
+      ],
+    };
+    const archive = await createZip([
+      {
+        path: "manifest.json",
+        data: new TextEncoder().encode(JSON.stringify(manifest)),
+        compress: true,
+      },
+      {
+        path: "canvas.json",
+        data: new TextEncoder().encode(JSON.stringify(document)),
+        compress: true,
+      },
+      { path: assetPath, data: bytes },
+    ]);
+    const contents = await readCanvasArchive(archive);
+    assert.equal(contents.assets, 1);
+    const restored = contents.document.nodes[0]!;
+    assert.equal(restored.data.text, editedBody);
+    assert.equal(restored.data.generationEvidence?.output, originalUrl);
+    assert.deepEqual(restored.data.generationEvidence?.references, {
+      output: "sha256:source",
+    });
+
+    const reexported = await buildCanvasArchive(contents.document);
+    const reread = await readCanvasArchive(reexported.blob);
+    const nodeAgain = reread.document.nodes[0]!;
+    assert.equal(nodeAgain.data.text, editedBody);
+    assert.equal(nodeAgain.data.generationEvidence?.output, originalUrl);
+  }
+});
+
 
 // Archive Generation Import
 /** An empty project that an archive is about to be imported into. */
@@ -862,7 +1716,6 @@ function emptyProject() {
   const client = new CreationClient(snapshot.project.id);
   client.install(snapshot);
   client.mediaUrl = async (id) => `blob:${id}`;
-  client.assetForSource = () => undefined;
   client.view = async () => ({
     projectId: client.id,
     clientId: crypto.randomUUID(),
@@ -977,6 +1830,256 @@ for (const withProvenance of [true, false]) {
   });
 }
 
+async function importArchive(document: CanvasDocument) {
+  const { client, batches, snapshot } = emptyProject();
+  const uploaded: { name: string; kind: string; importedFrom?: string }[] = [];
+  client.importBlob = async (_blob, name, kind, _handle, importedFrom) => {
+    uploaded.push({ name, kind, importedFrom });
+    const template = snapshot.assets.find((entry) => entry.kind === kind)!;
+    const asset: ProjectSnapshot["assets"][number] = {
+      ...template,
+      id: crypto.randomUUID(),
+      name,
+      provenance: {
+        ...template.provenance,
+        source: importedFrom ? "imported" : "upload",
+        importedFrom: importedFrom ?? null,
+      },
+    };
+    client.install({ ...client.snapshot, assets: [...client.snapshot.assets, asset] });
+    return assetReference(asset);
+  };
+  const projection = new CreationProjection(client);
+  projection.baseline = await projection.read();
+  projection.basis = snapshot;
+  document.id = client.id;
+  const archive = await buildCanvasArchive(document);
+  await projection.save((await readCanvasArchive(archive.blob)).document);
+  return { uploaded, operations: batches[0]!.operations, assets: client.snapshot.assets };
+}
+
+for (const hidden of ["generation", "asset"] as const) {
+  test(`identical archived images retain their own sources (hidden: ${hidden})`, async () => {
+    const document = archiveDocument("generation", crypto.randomUUID());
+    const generated = document.nodes[0]!;
+    const plain = archiveDocument("asset", document.id).nodes[0]!;
+    const subject = assembleNode(generated, createNode("subject", { x: 500, y: 0 }));
+    document.nodes = [hidden === "generation" ? plain : generated, subject.node];
+    document.hiddenNodes = [hidden === "generation" ? generated : plain];
+    document.edges = [{
+      id: crypto.randomUUID(), source: generated.id, target: subject.node.id,
+      intent: "assembly_input", assemblySlotId: subject.slotId,
+    }];
+
+    const { uploaded, operations, assets } = await importArchive(document);
+    assert.equal(uploaded.length, 2);
+    const items = operations.filter((op) => op.type === "canvas.show").map((op) => op.payload.item);
+    const output = items.find((item) => item.id === generated.id)?.binding;
+    const input = items.find((item) => item.id === plain.id)?.binding;
+    assert.ok(output?.role === "generation" && output.materialOverride);
+    assert.ok(input?.role === "material");
+    assert.equal(assets.find((asset) => asset.id === output.materialOverride?.assetId)?.provenance.importedFrom, "generated");
+    assert.equal(assets.find((asset) => asset.id === input.objectRef.assetId)?.provenance.source, "upload");
+    const editor = operations.find((op) => op.type === "editor.create")?.payload.document;
+    assert.ok(editor?.kind === "subject");
+    assert.deepEqual(editor.data.main, output.materialOverride);
+    assert.deepEqual(editor.inputConnections?.[0]?.asset, output.materialOverride);
+  });
+}
+
+for (const copy of ["none", "before", "after"] as const) {
+  test(`an archived dubbing draft and unlinked timeline share the dubbed video (plain copy: ${copy})`, async () => {
+    const document = createDocument("Dubbing");
+    const video = { src: "data:video/mp4;base64,aGVsbG8=", mimeType: "video/mp4" };
+    const assetId = crypto.randomUUID();
+    const dubbed = createNode("audio", { x: 0, y: 0 }, {
+      ...video,
+      backendAssetId: assetId,
+      title: "Dubbing.wav",
+      mediaRole: "generation",
+      generationProvenance: { source: "generated" },
+      settings: { ...document.settings, mode: "audio", audioTask: "dubbing", targetLanguage: "en" },
+    });
+    const tool = copy === "none" ? "audio-transcribe" : "audio-separation";
+    dubbed.data.taskDraft = createCanvasToolTask(
+      tool, [dubbed.id], tool === "audio-separation" ? { mode: "voice" } : {},
+    );
+    document.nodes = [dubbed];
+    if (copy !== "none") {
+      const clip = createNode("video", { x: 450, y: 0 }, {
+        ...video, backendAssetId: crypto.randomUUID(), title: "Clip.mp4", mediaRole: "asset",
+      });
+      document.nodes = copy === "before" ? [clip, dubbed] : [dubbed, clip];
+    }
+    const timeline = createNode("timeline", { x: 900, y: 0 });
+    timeline.data.timeline = addTimelineClip(timeline.data.timeline!, {
+      ...video, id: crypto.randomUUID(), assetId, title: "Dubbing.mp4", kind: "video", durationSeconds: 5,
+    });
+    document.nodes.unshift(timeline);
+    const { uploaded, operations } = await importArchive(document);
+    assert.equal(uploaded.length, copy === "none" ? 1 : 2);
+    assert.deepEqual(uploaded.find((entry) => entry.importedFrom), {
+      name: "Dubbing.mp4", kind: "video", importedFrom: "generated",
+    });
+    const show = operations.find(
+      (op) => op.type === "canvas.show" && op.payload.item.kind === "audio",
+    );
+    assert.ok(show && show.type === "canvas.show");
+    const item = show.payload.item;
+    assert.equal(item.kind, "audio");
+    assert.equal(item.binding.role, "generation");
+    assert.equal(item.binding.materialOverride?.kind, "video");
+    const editors = operations.filter((op) => op.type === "editor.create").map((op) => op.payload.document);
+    const sequence = editors.find((doc) => doc.kind === "timeline");
+    assert.ok(sequence);
+    assert.deepEqual(sequence.inputConnections, []);
+    assert.deepEqual(sequence.data.importedAssets?.[0]?.asset, item.binding.materialOverride);
+    const clip = sequence.data.tracks.flatMap((track) => track.clips)[0]!;
+    assert.deepEqual(clip.resource.asset, item.binding.materialOverride);
+    const editor = editors.find((doc) => doc.kind === "media_edit");
+    assert.ok(editor?.kind === "media_edit");
+    assert.equal(editor.data.tool, tool);
+    assert.deepEqual(editor.data.parameters, dubbed.data.taskDraft.parameters);
+    assert.deepEqual(editor.data.sourceItems, [item.id]);
+    assert.deepEqual(editor.data.sources, [item.binding.materialOverride]);
+    if (copy === "none") return;
+    assert.deepEqual(uploaded.find((entry) => !entry.importedFrom), {
+      name: "Clip.mp4", kind: "video", importedFrom: undefined,
+    });
+    const plain = operations.find((op) => op.type === "canvas.show" && op.payload.item.kind === "video");
+    assert.ok(plain?.type === "canvas.show" && plain.payload.item.binding?.role === "material");
+    assert.notEqual(plain.payload.item.binding.objectRef.assetId, item.binding.materialOverride?.assetId);
+  });
+}
+
+for (const shared of [true, false]) {
+  test(`an archived timeline preserves dubbed video identities (shared: ${shared})`, async () => {
+    const document = createDocument("Dubbing");
+    const video = {
+      src: "data:video/mp4;base64,aGVsbG8=", mimeType: "video/mp4",
+      generationProvenance: { source: "generated" as const },
+    };
+    const dub = (title: string) => createNode("audio", { x: 0, y: 0 }, {
+      ...video, title, backendAssetId: crypto.randomUUID(), mediaRole: "generation",
+      settings: { ...document.settings, mode: "audio", audioTask: "dubbing", targetLanguage: "en" },
+    });
+    const first = dub("A");
+    const second = shared
+      ? createNode("video", { x: 450, y: 0 }, {
+          ...video, title: "Copy", backendAssetId: first.data.backendAssetId, mediaRole: "asset",
+        })
+      : dub("B");
+    if (!shared) second.data.src = "data:video/mp4,hello";
+    const timeline = createNode("timeline", { x: 900, y: 0 });
+    for (const { data } of [first, second]) {
+      timeline.data.timeline = addTimelineClip(timeline.data.timeline!, {
+        id: data.backendAssetId!, assetId: data.backendAssetId, title: data.title,
+        src: data.src, mimeType: video.mimeType, kind: "video", durationSeconds: 5,
+      });
+    }
+    for (const order of [[first, second], [second, first]]) {
+      document.nodes = [timeline, ...order];
+      const { uploaded, operations } = await importArchive(document);
+      assert.equal(uploaded.length, shared ? 1 : 2);
+      const items = operations.filter((op) => op.type === "canvas.show").map((op) => op.payload.item);
+      const assets = [first, second].map((node) => {
+        const binding = items.find((item) => item.id === node.id)?.binding;
+        assert.ok(binding?.role === "generation" || binding?.role === "material");
+        return binding.role === "material" ? binding.objectRef : binding.materialOverride!;
+      });
+      assert.equal(assets[0]!.assetId === assets[1]!.assetId, shared);
+      const editor = operations.find((op) => op.type === "editor.create")?.payload.document;
+      assert.ok(editor?.kind === "timeline");
+      assert.deepEqual(editor.data.importedAssets?.map((entry) => entry.asset), shared ? assets.slice(0, 1) : assets);
+      const clips = editor.data.tracks.flatMap((track) => track.clips ?? []);
+      assert.deepEqual(clips.map((clip) => clip.resource.asset), assets);
+    }
+  });
+}
+
+for (const kind of ["timeline", "motion", "subject"] as const) {
+  for (const state of ["unlinked", "replaced", "detached"] as const) {
+    test(`an archived ${kind} preserves its original video when ${state}`, async () => {
+      const document = createDocument("Dubbing");
+      const video = {
+        backendAssetId: crypto.randomUUID(), src: "data:video/mp4;base64,AAAA",
+        mimeType: "video/mp4", media: { durationSeconds: 5 },
+      };
+      const original = createNode("video", { x: 0, y: 0 }, {
+        ...video, mediaRole: "asset", generationProvenance: { source: "generated" },
+      });
+      const source = createNode("video", { x: 400, y: 0 }, { ...video, mediaRole: "asset" });
+      const { node, slotId } = assembleNode(source, createNode(kind, { x: 800, y: 0 }));
+      if (state !== "unlinked") {
+        document.edges = [{
+          id: crypto.randomUUID(), source: source.id, target: node.id,
+          intent: "assembly_input", assemblySlotId: slotId,
+        }];
+      }
+      source.data.backendAssetId = crypto.randomUUID();
+      document.nodes = state === "detached" ? [node, source] : [node, source, original];
+      const { uploaded, operations } = await importArchive(document);
+      const editor = operations.find((op) => op.type === "editor.create")?.payload.document;
+      assert.ok(editor && editor.kind === kind);
+      assert.deepEqual(editor.inputConnections, []);
+      assert.equal(uploaded.length, 2);
+      const asset = editor.kind === "timeline"
+        ? editor.data.tracks.flatMap((track) => track.clips ?? [])[0]?.resource.asset
+        : editor.kind === "motion" ? editor.data.inputs?.[0]?.asset : editor.data.main;
+      assert.ok(asset);
+      for (const op of operations) {
+        if (op.type !== "canvas.show" || op.payload.item.binding?.role !== "material") continue;
+        assert.equal(op.payload.item.binding.objectRef.assetId === asset.assetId, op.payload.item.id === original.id);
+      }
+    });
+  }
+}
+
+test("an unlinked timeline keeps its own asset when the same ID carries different bytes", async () => {
+  const { document, source } = assembledTimeline(crypto.randomUUID(), crypto.randomUUID());
+  document.edges = [];
+  source.data.src = "data:video/mp4;base64,AQID";
+  const { uploaded, operations } = await importArchive(document);
+  assert.equal(uploaded.length, 2);
+  const editor = operations.find((op) => op.type === "editor.create")?.payload.document;
+  const show = operations.find((op) => op.type === "canvas.show" && op.payload.item.kind === "video");
+  assert.ok(editor?.kind === "timeline");
+  assert.ok(show?.type === "canvas.show" && show.payload.item.binding?.role === "material");
+  const clip = editor.data.tracks.flatMap((track) => track.clips)[0]!;
+  assert.notEqual(clip.resource.asset.assetId, show.payload.item.binding.objectRef.assetId);
+  assert.deepEqual(editor.data.importedAssets?.[0]?.asset, clip.resource.asset);
+});
+
+test("an archived timeline shares the generated clip with its source", async () => {
+  const { document, source } = assembledTimeline(crypto.randomUUID());
+  source.data.mediaRole = "generation";
+  source.data.generationProvenance = { source: "generated" };
+  const { uploaded, operations } = await importArchive(document);
+  assert.equal(uploaded.length, 1);
+  const editor = operations.find((op) => op.type === "editor.create")?.payload.document;
+  assert.ok(editor?.kind === "timeline");
+  const clip = editor.data.tracks.flatMap((track) => track.clips)[0]!;
+  assert.deepEqual(clip.resource.asset, editor.inputConnections?.[0]?.asset);
+  assert.deepEqual(editor.data.importedAssets?.[0]?.asset, clip.resource.asset);
+});
+
+test("an archived smart edit keeps its generated image as the source", async () => {
+  const document = archiveDocument("generation", crypto.randomUUID());
+  const image = document.nodes[0]!;
+  image.data.taskDraft = {
+    version: 1,
+    tool: "smart-edit",
+    sourceNodeIds: [image.id],
+    parameters: { prompt: "edit next" },
+  };
+  const { uploaded, operations } = await importArchive(document);
+  assert.equal(uploaded.length, 1);
+  const show = operations.find((op) => op.type === "canvas.show");
+  const editor = operations.find((op) => op.type === "editor.create")?.payload.document;
+  assert.ok(show?.payload.item.binding?.role === "generation" && editor?.kind === "media_edit");
+  assert.deepEqual(editor.data.sources, [show.payload.item.binding.materialOverride]);
+});
+
 test("an imported group is created before the members that name it", async () => {
   // Documents list nodes in visual order, so a group can come after its own
   // members. A batch applies in sequence: the member would then name a parent
@@ -1030,10 +2133,11 @@ test("an imported group is created before the members that name it", async () =>
 });
 
 /** A timeline whose single clip was assembled from `source`. */
-function assembledTimeline(projectId: string) {
+function assembledTimeline(projectId: string, backendAssetId?: string) {
   const document: CanvasDocument = createDocument("装配");
   document.id = projectId;
   const source = createNode("video", { x: 0, y: 0 }, {
+    backendAssetId,
     src: "data:video/mp4;base64,AAAA",
     mimeType: "video/mp4",
     media: { durationSeconds: 5 },

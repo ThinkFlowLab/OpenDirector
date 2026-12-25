@@ -237,6 +237,12 @@ def test_create_speech_replays_after_model_removal(speech_cli, selector):
     assert item["position"] == {"x": 120, "y": 30}
     assert spec["modelConfigId"] == speech["id"] and not snapshot["jobs"]
     submit = shlex.split(receipt["next"]["command"])
+    assert receipt["next"]["arguments"] == {
+        "operationId": submit[submit.index("--operation-id") + 1],
+        "specId": spec["id"], "expectedSpecRevision": spec["revision"], "originItemId": item["id"],
+        "expectedVersions": [next(v for v in receipt["changed"] if v["objectType"] == kind)
+                             for kind in ("generation_spec", "canvas_item")],
+    }
     for flag in ("--url", "--session", "--project"):
         assert submit[submit.index(flag) + 1] == prefix[prefix.index(flag) + 1]
     assert f"canvas_item:{item['id']}:{item['revision']}" in submit
@@ -2015,6 +2021,63 @@ def test_asset_download_forwards_step_identity(monkeypatch):
         {'assetId': str(asset), 'revision': 1, 'path': 'source.mp4'}, identity=operation)
 
 
+def test_observation_record_forwards_payload_and_operation_id(tmp_path, monkeypatch):
+    operation, asset = uuid4(), uuid4()
+    fingerprint = 'sha256:' + 'a' * 64
+    source = tmp_path / 'observation.json'
+    source.write_text(
+        '{"assetRef":{"assetId":"%s","revision":2,"fingerprint":"%s","kind":"image"},'
+        '"purpose":"composition","structured":{"summary":"centered"},"confidence":0.75,'
+        '"method":"vision-model"}' % (asset, fingerprint),
+        encoding='utf-8',
+    )
+    client = _mock_live_client(monkeypatch)
+    client.call.return_value = {'status': 'recorded', 'recorded': True}
+    result = CliRunner().invoke(cli.app, ['--operation-id', str(operation), 'observation', 'record',
+                                          '--file', str(source)])
+    assert result.exit_code == 0, result.exception
+    assert json.loads(result.output)['status'] == 'recorded'
+    client.call.assert_called_once_with(
+        'observation_record',
+        {
+            'assetRef': {'assetId': str(asset), 'revision': 2, 'fingerprint': fingerprint, 'kind': 'image'},
+            'purpose': 'composition',
+            'structured': {'summary': 'centered'},
+            'confidence': 0.75,
+            'method': 'vision-model',
+        },
+        identity=operation,
+    )
+
+
+def test_observation_record_errors_localize_by_code(tmp_path, monkeypatch, capsys):
+    from opendirector.domain.memory_errors import OBSERVATION_MESSAGES
+
+    asset = uuid4()
+    fingerprint = 'sha256:' + 'a' * 64
+    source = tmp_path / 'observation.json'
+    source.write_text(
+        '{"assetRef":{"assetId":"%s","revision":2,"fingerprint":"%s","kind":"image"},'
+        '"purpose":"composition","structured":{"summary":"centered"},"confidence":0.75,'
+        '"method":"vision-model"}' % (asset, fingerprint),
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(sys, 'argv', ['opendirector', 'observation', 'record', '--file', str(source)])
+    for code, (chinese, english) in OBSERVATION_MESSAGES.items():
+        client = _mock_live_client(monkeypatch)
+        client.call.side_effect = ProjectError(chinese, 409, code=code)
+        monkeypatch.setenv('OPENDIRECTOR_LANGUAGE', 'en-US')
+        with pytest.raises(SystemExit) as exited:
+            cli.main()
+        assert exited.value.code == 1
+        assert json.loads(capsys.readouterr().out) == {'error': english, 'code': code}
+        monkeypatch.setenv('OPENDIRECTOR_LANGUAGE', 'zh-CN')
+        with pytest.raises(SystemExit) as exited:
+            cli.main()
+        assert exited.value.code == 1
+        assert json.loads(capsys.readouterr().out) == {'error': chinese, 'code': code}
+
+
 def test_agent_job_wait_uses_step_identity_only_for_successful_terminal_read():
     for terminal, exit_code in [('succeeded', 0), ('failed', 1)]:
         with pytest.MonkeyPatch.context() as monkeypatch:
@@ -2178,6 +2241,22 @@ def check_cli_rejects_invalid_remote_updates(monkeypatch, tmp_path, change):
     result = CliRunner().invoke(cli.app, ["--url", "http://server.test", "update", "--json"])
     assert result.exit_code == 1
     assert json.loads(result.output) == {"error": "invalid"}
+
+
+def test_muse_video_keeps_source_order_and_edit_duration():
+    client = Mock(operation_id=uuid4())
+    client.models.return_value = [dict(id=str(uuid4()), kind='video', modelId='meta/muse-video-2.0',
+                                       inputRules={'profile': 'higgsfield-muse-video-2.0', 'videoModes': ['edit', 'extend']})]
+    items = [dict(id=str(uuid4()), kind=k) for k in ('video', 'image', 'video', 'audio')]
+    client.snapshot.return_value = dict(project=dict(id=str(uuid4())), canvasItems=items)
+    client.execute.return_value = dict(changed=[dict(objectType=k, revision=1, id=str(uuid4()))
+                                                for k in ('canvas_item', 'generation_spec')])
+    for mode, refs in [('edit', items[:2]), ('extend', items)]:
+        cli.video_create(Mock(obj=client), 'meta/muse-video-2.0', 'Sail away', 7, 0, 0, video_operation=mode,
+                         reference_item=[UUID(i['id']) for i in refs])
+        payload = client.execute.call_args.args[1]
+        assert [r['source']['id'] for r in payload['references']] == [i['id'] for i in refs]
+        assert payload['spec']['parameters'] == {'videoMode': mode, 'durationSeconds': 7}
 
 
 def test_happywan_edit_preserves_mixed_canvas_references():
