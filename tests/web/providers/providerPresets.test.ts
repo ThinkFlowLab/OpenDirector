@@ -563,6 +563,58 @@ test("Provider Presets — Kling is an optional official video service with a st
   }
 });
 
+test("Provider Presets — MartLLM preset offers chat, images and speech through one OpenAI-compatible key", () => {
+  // MartLLM preset uses the OpenAI-compatible routes for agent chat, images and speech
+  {
+    const preset = PROVIDER_PRESETS.find((item) => item.id === "martllm");
+    assert.ok(preset);
+    assert.equal(preset.name, "MartLLM");
+    assert.equal(preset.logoOrganization, "MartLLM");
+    assert.equal(preset.url, "https://api.martllm.com/v1");
+    assert.equal(preset.protocol, "openai");
+    assert.equal(preset.connectionType, "api");
+    assert.equal(preset.authMode, "bearer");
+    assert.deepEqual(preset.kinds, ["agent", "image", "audio"]);
+    assert.equal(preset.modelsByKind?.agent, undefined);
+    assert.deepEqual(preset.modelsByKind?.image, ["google/nano-banana-3", "bytedance/seedream-v5-5"]);
+    assert.deepEqual(preset.modelsByKind?.audio, ["venice/kokoro-tts"]);
+    for (const kind of ["agent", "image", "audio"] as const)
+      assert.ok(providerOptions(kind).some((item) => item.id === "martllm"));
+    for (const kind of ["video", "vision"] as const)
+      assert.ok(!providerOptions(kind).some((item) => item.id === "martllm"));
+  }
+  // MartLLM provider label is the same in both display languages
+  {
+    const previous = getActiveLocale();
+    try {
+      for (const locale of ["zh-CN", "en-US"] as const) {
+        setActiveLocale(locale);
+        assert.equal(providerOptions("image").find((item) => item.id === "martllm")?.name, "MartLLM");
+      }
+    } finally {
+      setActiveLocale(previous);
+    }
+  }
+  // saved MartLLM connections reopen with their provider identity for each kind
+  {
+    const preset = PROVIDER_PRESETS.find((item) => item.id === "martllm")!;
+    const saved = [
+      ["agent", "anthropic/claude-sonnet-5.5"],
+      ["image", "google/nano-banana-3"],
+      ["audio", "venice/kokoro-tts"],
+    ] as const;
+    for (const [kind, modelId] of saved) {
+      const model: ModelConfig = {
+        ...preset, id: `saved-martllm-${kind}`, kind, modelId,
+        url: `${preset.url}/`,
+        inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+      };
+      assert.equal(providerPresetFor(model), "martllm");
+      assert.equal(providerPresetFor({ ...model, url: "https://other.test/v1" }), "custom");
+    }
+  }
+});
+
 test("Provider Presets — Atlas Cloud preset offers agent chat through the OpenAI-compatible gateway", () => {
   // Atlas Cloud preset offers agent chat through the OpenAI-compatible gateway
   {

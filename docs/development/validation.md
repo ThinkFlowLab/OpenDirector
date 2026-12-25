@@ -753,6 +753,15 @@ node --test tests/providerPresets.test.ts
 
 The Python cases check that only the high thinking level sends reasoning_effort. The gateway serves several model families and some reject low and medium with a 400, so the other levels use the model default. The Node cases check the preset shape, the label in both display languages and the saved connection identity. Neither calls api.atlascloud.ai. Real streaming and model discovery additionally require network access, and chat requires an Atlas Cloud API key; keep the discovered model count, the reply and the status codes as evidence.
 
+MartLLM uses the existing OpenAI-compatible adapters for agent chat, images and speech; it adds no protocol code. Agent models are discovered from the public `/v1/models` endpoint, which lists the chat models. Image and speech connections start from the preset's suggested model ids, because that endpoint lists media models only with `?type=image` or `?type=speech`. An edit sent with a text-to-image id such as `google/nano-banana-3` is answered by the same model's edit version, and `venice/kokoro-tts` accepts the adapter's default `alloy` voice; other speech models answer 400 with the voices they accept.
+
+```sh
+node --test tests/web/providers/providerPresets.test.ts
+npm run check:brands
+```
+
+The Node cases check the preset shape, the suggested image and speech models, the label in both display languages and the saved connection identity for each kind. The brand check covers the `ML` badge. Neither calls api.martllm.com. Real chat, image and speech calls require a MartLLM API key and are billed per request; keep the reply, the image, the MP3 and the status codes as evidence.
+
 ### Voice library / 音色库
 
 The voice browser workflow uses a separate isolated fixture. It runs the real shared voice service, media probing, project storage and generation acceptance with mocked provider HTTP; it does not contact MOSS or a GPU service.
