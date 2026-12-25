@@ -40,9 +40,7 @@ for (const first of [true, false]) {
   assert.equal(state.connected.kind, 'desktop')
   assert.equal(state.desktopControl.external, false)
   if (first) {
-    const shell = process.arch === 'arm64'
-      ? join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-      : 'pwsh.exe'
+    const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command', `
 $ErrorActionPreference = 'Stop'
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
