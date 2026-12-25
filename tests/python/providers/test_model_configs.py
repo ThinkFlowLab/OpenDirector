@@ -2294,3 +2294,25 @@ def test_bailian_connection_retry_preserves_saved_preset_identity(api):
     listed = client.get("/api/model-configs").json()
     assert len(listed) == 1
     assert listed[0]["id"] == saved["id"] and listed[0]["presetId"] == "bailian-beijing"
+
+
+def test_changing_comfyui_video_protocol_preserves_saved_credential(api):
+    client, store = api
+    legacy = client.post("/api/model-configs", json={
+        "kind": "video", "url": "https://video.example/v1", "modelId": "video-gen",
+        "apiKey": "saved-legacy-secret", "connectionType": "self_hosted",
+        "protocol": "comfyui", "authMode": "bearer", "capabilityAutoCheck": False,
+    })
+    assert legacy.status_code == 200, legacy.text
+    repaired = client.post("/api/model-configs/batch", json={
+        "kind": "video", "url": "https://video.example/v1", "modelIds": ["video-gen"],
+        "modelOptions": {}, "apiKey": "", "connectionType": "self_hosted",
+        "protocol": "vllm_omni", "authMode": "bearer", "presetId": "vllm-omni-local",
+        "configId": legacy.json()["id"], "storage": None,
+    })
+    assert repaired.status_code == 200, repaired.text
+    row = repaired.json()[0]
+    assert row["id"] == legacy.json()["id"]
+    assert row["protocol"] == "vllm_omni" and row["presetId"] == "vllm-omni-local"
+    raw = json.loads((store.state_dir / "models.json").read_text())
+    assert raw["services"][row["providerId"]]["apiKey"] == "saved-legacy-secret"

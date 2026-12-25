@@ -413,7 +413,6 @@ import projectFixture from "../../fixtures/creation-project.json" with { type: "
         /扒谱模型仅用于/,
       );
     }
-    // an audio speech recognition model is rejected for generation
     {
       const asr = {
         id: crypto.randomUUID(),

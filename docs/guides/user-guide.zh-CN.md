@@ -74,7 +74,7 @@ WorkBuddy Code 使用 `codebuddy` 或 `cbc` 可执行程序。可独立安装 np
 
 服务地址和 Model ID 应与自己的模型服务一致。自部署服务的地址通常包含 `/v1`，Model ID 使用服务实际公开的模型名称；第三方服务按其提供的信息填写。
 
-自部署视频服务默认使用异步 `/videos` 接口。若旧的 vLLM-Omni 服务误显示为本地 H3，打开“设置 → 模型接入 → 视频模型 → 管理”，选择“vLLM-Omni 视频接口”并保存。原地址、密钥和模型选择会保留。
+自部署视频服务默认使用异步 `/videos` 接口。若旧的 vLLM-Omni 服务误显示为本地 H3，打开“设置 → 模型接入 → 视频模型 → 管理”，选择“vLLM-Omni 本地服务”，确认接口类型为“异步 /videos 接口（含 vLLM-Omni）”并保存。原地址、密钥和模型选择会保留。
 
 使用 MiniMax 对话模型时，打开**设置 → 模型接入 → 对话 → 添加服务**，选择 **MiniMax（中国站）**或 **MiniMax（国际站）**。预设会选中 `MiniMax-M4` 和 `MiniMax-M3.1-Flash`，并填入对应的 `https://api.minimax.cn/v1` 或 `https://api.minimax.io/v1`。填写对应平台的 API Key，测试并保存需要的模型，然后在内置助手中选择使用。思考强度选**自动**时使用 MiniMax 的默认档位。[MiniMax OpenAI SDK 指南](https://platform.minimax.cn/docs/api-reference/text-openai-api)
 
