@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.application.library.linked_changes import LinkedChanges, LinkedRequest
+from opendirector.application.timeline.linked_render import TimelineRenders
 from opendirector.domain.creation.assets import MediaMetadata
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.projects import ProjectError
@@ -50,8 +51,10 @@ class LinkedImports:
         self.pick = pick
         self.projects = projects
         self.bindings = projects.media_bindings
+        self.bindings.renders = TimelineRenders(projects)
         self.assets = CreationAssets(projects)
         self.changes = LinkedChanges(projects)
+        self.archives = None
         self.publish = publish
         self.lock = RLock()
         self.tasks = {}
@@ -292,10 +295,14 @@ class LinkedImports:
     def preparing_count(self):
         with self.lock:
             active = sum(t.status in {'preparing', 'ready'} for t in self.tasks.values()) + self._settling
-        return active + self.changes.active_count()
+        return (active + self.changes.active_count() + self.bindings.renders.active_count()
+                + (self.archives.active_count() if self.archives else 0))
 
     def release(self, session=None):
         if session is not None:
+            self.bindings.renders.release(session)
+            if self.archives:
+                self.archives.release(session)
             self.changes.release(session)
         with self.lock:
             for key, task in list(self.tasks.items()):
@@ -311,6 +318,9 @@ class LinkedImports:
             self.release()
             while self._settling:
                 self._settled.wait()
+        self.bindings.renders.close()
+        if self.archives:
+            self.archives.close()
         self.changes.close()
         self.probes.shutdown(wait=True, cancel_futures=True)
         self.verifiers.shutdown(wait=True, cancel_futures=True)
