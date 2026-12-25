@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, json, request } from "./api.ts";
+import type { LocalH3SpacePlan } from "./localH3.ts";
 
 export type LocalAction = "deploy" | "start" | "stop" | "restart" | "remove";
 export type DeploymentState =
@@ -71,6 +72,21 @@ export interface LocalDeployment {
     unit?: string;
   } | null;
 }
+export interface LocalFramework {
+  id: string;
+  engine: string;
+  backend: string;
+  name: string;
+  version?: string | null;
+  requirement: string;
+  supported: boolean;
+  installed: boolean;
+  installing: boolean;
+  state: string;
+  progress?: LocalDeployment["progress"];
+  error?: string | null;
+  directory?: string | null;
+}
 interface DeviceMemory {
   gpuName: string | null;
   totalBytes: number;
@@ -120,6 +136,7 @@ export interface LocalModelsSnapshot {
     supported: boolean;
     platform: string;
     arch: string;
+    os?: string;
     memoryBytes: number | null;
     gpuName?: string;
     vramBytes?: number;
@@ -128,7 +145,14 @@ export interface LocalModelsSnapshot {
   };
   directory: string;
   modelCacheDirectory: string;
-  runtime: { id: string; state: string; shared: boolean };
+  runtime: {
+    id: string;
+    state: string;
+    shared: boolean;
+    progress?: LocalDeployment["progress"];
+    error?: string | null;
+    directory?: string | null;
+  };
   library?: LibraryModel[];
   directories?: Record<
     string,
@@ -136,6 +160,7 @@ export interface LocalModelsSnapshot {
   >;
   recipes: LocalRecipe[];
   deployments: LocalDeployment[];
+  frameworks?: LocalFramework[];
 }
 export function deploymentBusy(state: DeploymentState) {
   return ["preparing", "downloading", "starting", "stopping"].includes(state);
@@ -179,7 +204,7 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
           poll,
           current.current?.deployments.some((item) =>
             deploymentBusy(item.state),
-          )
+          ) || current.current?.frameworks?.some((item) => item.installing)
             ? 1000
             : 5000,
         );
@@ -226,6 +251,14 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
     error,
     refresh,
     start: (id: string) => act(`/local-models/${id}/start`, { method: "POST" }),
+    installFramework: (id: string) =>
+      act(`/local-models/frameworks/${encodeURIComponent(id)}/install`, {
+        method: "POST",
+      }),
+    removeFramework: (id: string) =>
+      act(`/local-models/frameworks/${encodeURIComponent(id)}/remove`, {
+        method: "POST",
+      }),
   };
 }
 
@@ -253,18 +286,9 @@ export function deleteWeights({ modelId, revision }: CachedWeight) {
   );
 }
 
-interface SpaceVolume {
-  volume: string;
-  runtimeBytes: number;
-  weightsBytes: number;
-  freeBytes: number;
-  requiredBytes: number;
-  deficitBytes: number;
-}
-
 export function useInstallationSpace(id: string | undefined, accelerated: boolean) {
   const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState<{ key: string; rows: SpaceVolume[] | null }>();
+  const [result, setResult] = useState<{ key: string; plan: LocalH3SpacePlan | null }>();
   const key = id ? [id, accelerated, revision].join(":") : "";
   useEffect(() => {
     if (!id) {
@@ -273,17 +297,17 @@ export function useInstallationSpace(id: string | undefined, accelerated: boolea
     }
     const controller = new AbortController();
     const { signal } = controller;
-    void request<SpaceVolume[]>(`/local-models/recipes/${encodeURIComponent(id)}/space?accelerated=${accelerated}`, {
+    void request<LocalH3SpacePlan>(`/local-models/recipes/${encodeURIComponent(id)}/space?accelerated=${accelerated}`, {
       signal, cache: "no-store",
-    }).catch(() => null).then(rows => {
-      if (!signal.aborted) setResult({ key, rows });
+    }).catch(() => null).then(plan => {
+      if (!signal.aborted) setResult({ key, plan });
     });
     return () => controller.abort();
   }, [key, id, accelerated]);
-  const rows = result?.key === key ? result.rows : undefined;
+  const plan = result?.key === key ? result.plan : undefined;
   return {
-    rows,
-    blocked: Boolean(id && (!rows || rows.some(row => row.deficitBytes > 0))),
+    plan,
+    blocked: Boolean(id && (!plan || !plan.ok)),
     recheck: () => setRevision(value => value + 1),
   };
 }
