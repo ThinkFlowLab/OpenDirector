@@ -803,6 +803,31 @@ def test_snapshot_compact_manifest_accepts_large_catalog_for_empty_and_small_sel
     assert len(next(item for item in selected_loaded if item['name'] == 'big-0')['resources'][0]['data']) == 13 * 1024 * 1024
 
 
+def test_large_description_catalog_preview_is_linear(tmp_path, monkeypatch):
+    description_size = 20_000
+    count = 120
+
+    def entries():
+        for index in range(count):
+            entry = snapshot_entry(f'large-{index}', source='project')
+            entry['description'] = f'{index:04d}' + 'x' * (description_size - 4)
+            yield entry
+
+    original_dumps = json.dumps
+    measured_work = [0]
+
+    def measured_dumps(value, *args, **kwargs):
+        text = original_dumps(value, *args, **kwargs)
+        if isinstance(value, dict) and isinstance(value.get('skills'), list):
+            measured_work[0] += sum(len(item.get('description', '')) for item in value['skills'])
+        return text
+
+    monkeypatch.setattr(skill_snapshot.json, 'dumps', measured_dumps)
+    ref = write_skill_snapshot(tmp_path, entries())
+    assert len(ref['skills']) == count
+    assert measured_work[0] <= description_size * count * 2
+
+
 def test_snapshot_write_peak_memory_stays_bounded_per_entry(tmp_path):
     def entries():
         for index in range(4):
@@ -816,6 +841,38 @@ def test_snapshot_write_peak_memory_stays_bounded_per_entry(tmp_path):
         tracemalloc.stop()
     assert len(ref['skills']) == 4
     assert peak < 80 * 1024 * 1024, f'snapshot write peak {peak} bytes'
+
+
+def test_failed_snapshot_write_keeps_blob_shared_with_accepted_snapshot(tmp_path, monkeypatch):
+    shared = snapshot_entry('shared', source='project')
+    failing = snapshot_entry('failing', source='project')
+    original_entry_content = skill_snapshot._entry_content
+    holding = threading.Event()
+    release = threading.Event()
+
+    def controlled_entry_content(entry):
+        if entry.get('name') == 'failing':
+            holding.set()
+            if not release.wait(5):
+                raise RuntimeError('barrier timeout')
+            raise ValueError('controlled failure')
+        return original_entry_content(entry)
+
+    monkeypatch.setattr(skill_snapshot, '_entry_content', controlled_entry_content)
+    with ThreadPoolExecutor() as pool:
+        failed = pool.submit(write_skill_snapshot, tmp_path, [shared, failing],
+                             required_names={'shared', 'failing'})
+        try:
+            assert holding.wait(5)
+            accepted = write_skill_snapshot(tmp_path, [shared])
+        finally:
+            release.set()
+        with pytest.raises(ProjectError) as caught:
+            failed.result(timeout=5)
+    assert caught.value.code == 'skill_snapshot_unavailable'
+    loaded = load_skill_snapshot(tmp_path, accepted)
+    assert [item['name'] for item in loaded] == ['shared']
+    assert loaded[0]['resources'][0]['data'] == b'reference data\n'
 
 
 def test_snapshot_blob_tamper_and_missing_are_rejected(tmp_path):
