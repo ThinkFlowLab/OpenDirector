@@ -1,6 +1,84 @@
 /** Desktop lifecycle signals; business commands stay on the shared API. */
+export type MediaSelection = {
+  project: string; session: string; multiple: boolean; expectedKind?: "image" | "video" | "audio";
+};
+export type MediaTask = {
+  importId: string; assetId: string; name: string; kind: MediaSelection["expectedKind"];
+  bytesRead: number; metadata?: { size: number }; preview: boolean; previewId?: string; errorCode?: string; retryable: boolean;
+  status: "preparing" | "ready" | "registering" | "registered" | "completed" | "cancelled" | "failed";
+};
+type SelectionResult = { tasks?: MediaTask[]; errorCode?: string };
+export type RelinkTarget = {
+  operationId: string; commandId: string; assetId: string; bindingVersion: number | null;
+};
+export type MediaChange = {
+  operationId: string; assetId: string; status: "queued" | "running" | "succeeded" | "failed"; errorCode?: string;
+  action?: "consolidate" | "file" | "folder";
+};
+
+export function nextWholeFileSource(useWholeFile: boolean, source?: string | null): string | undefined {
+  return useWholeFile && source ? source : undefined;
+}
+
+export async function reconcileLateLinkedSelection(
+  tasks: MediaTask[],
+  cancel: (importId: string) => Promise<unknown>,
+  refresh: () => Promise<unknown>,
+) {
+  let needsRefresh = tasks.some((task) =>
+    task.status === "registering" || task.status === "registered" || task.status === "completed");
+  await Promise.all(tasks.map(async (task) => {
+    try {
+      await cancel(task.importId);
+    } catch {
+      needsRefresh = true;
+    }
+  }));
+  if (needsRefresh) await refresh().catch(() => {});
+}
+
+export async function resolvePlaybackMedia(opts: {
+  pinned: boolean;
+  linkedEnabled: boolean;
+  wholeFile: boolean;
+  stream: () => Promise<string | undefined>;
+  isLinked: () => Promise<boolean>;
+  wholeFileUrl: () => Promise<string>;
+}): Promise<{ src: string; streaming: boolean } | undefined> {
+  if (opts.pinned && !opts.wholeFile) {
+    const src = await opts.stream();
+    if (src) return { src, streaming: true };
+  }
+  if (opts.pinned && opts.linkedEnabled && await opts.isLinked()) {
+    if (opts.wholeFile) {
+      const src = await opts.stream();
+      return src ? { src, streaming: true } : undefined;
+    }
+    return undefined;
+  }
+  const src = await opts.wholeFileUrl();
+  return { src, streaming: false };
+}
+
+export function linkedOriginalState(status: string, task?: MediaTask, operation?: MediaChange) {
+  const busy = operation?.status === "queued" || operation?.status === "running";
+  return {
+    visible: !task || task.status === "completed" || task.status === "registered",
+    status: busy ? "running" : status,
+    error: operation?.status === "failed" ? operation.errorCode : undefined,
+    mismatch: operation?.status === "failed" && operation.errorCode === "content_changed" &&
+      operation.action !== "consolidate",
+    busy,
+  };
+}
+
 export interface DesktopBridge {
   confirmMedia?(request: { project: string; session: string; command: unknown }): Promise<boolean>;
+  selectLinkedMedia?(request: MediaSelection): Promise<SelectionResult>;
+  dropLinkedMedia?(request: MediaSelection, files: File[]): Promise<SelectionResult>;
+  importPreview?(project: string, session: string, task: string, previewId: string): Promise<string | undefined>;
+  relinkMedia?(request: { project: string; session: string } & (RelinkTarget | { targets: RelinkTarget[] })):
+    Promise<MediaChange | MediaChange[] | { errorCode: string } | undefined>;
   saveCanvas?(context: { project: string; session: string },
     plan: import("./features/library/canvasArchive.ts").CanvasPlan): Promise<{ saved?: boolean; errorCode?: string; message?: string }>;
   openCanvas?(context: { project: string; session: string }, file: File): Promise<
