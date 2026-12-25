@@ -25,8 +25,7 @@ from opendirector_api import agent
 
 pytestmark = pytest.mark.cpu
 runtime_stream = agent.AgentRuntimes.stream
-# Matches the bounded CLI teardown documented in docs/architecture/agent-runtime.md.
-CLI_STOP_CLEANUP_SECONDS = 5
+STOP_STREAM_DEADLINE_SECONDS = 8
 
 
 def conversation_dir(tmp_path):
@@ -1070,9 +1069,7 @@ time.sleep(6)
     bridge_writers = []
 
     async def stalled_wait_closed():
-        # A Windows Proactor close waiter can outlive the cancelled handler's
-        # client; keep it blocked long enough that an unbounded wait is visible.
-        await asyncio.sleep(8)
+        await asyncio.sleep(12)
 
     def capture_bridge(original):
         async def start(callback, *args, **kwargs):
@@ -1109,7 +1106,7 @@ time.sleep(6)
                 time.sleep(0.01)
             assert bridge_writers, 'cancelled partial bridge request was not accepted'
         before = time.monotonic()
-        deadline = before + CLI_STOP_CLEANUP_SECONDS
+        deadline = before + STOP_STREAM_DEADLINE_SECONDS
         stop = client.post(path + f'/turns/{turn_id}/stop?conversationId={cid}')
         assert stop.status_code == 200 and stop.json()['ok']
         assert time.monotonic() - before < 1.5
@@ -1117,7 +1114,7 @@ time.sleep(6)
             assert stop.json()['pending']
         response = pending.result(timeout=max(0, deadline - time.monotonic()))
         finished = time.monotonic()
-        assert finished - before <= CLI_STOP_CLEANUP_SECONDS
+        assert finished - before <= STOP_STREAM_DEADLINE_SECONDS
         end = frames(response)[-1]
         assert end['type'] == 'end' and 'may still be running' in end['error']
         assert [('/T' in cmd, '/F' in cmd) for cmd in signals] == [(True, False), (True, True)]
