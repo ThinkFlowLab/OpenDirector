@@ -42,7 +42,9 @@ with TestClient(app, headers=headers) as client:
     }).raise_for_status()
     client.post(path + '/open').raise_for_status()
     turn = {'id': str(uuid4()), 'runtime': 'default', 'modelId': config['id'], 'text': prompt}
-    response = client.post(path + '/assistant/turns', json=turn).raise_for_status()
+    response = client.post(path + '/assistant/turns', json=turn)
+    if response.is_error:
+        raise AssertionError(f'Assistant turn failed: {response.status_code} {response.text}')
     events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
     assert events and events[-1]['type'] == 'end', 'Missing assistant end event'
     if events[-1]['error'] is not None:
