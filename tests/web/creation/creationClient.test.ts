@@ -18,6 +18,7 @@ import {
   CreationCommandError,
   MEDIA_PRIORITY,
   assetReference,
+  itemSpec,
   type CreationOperation,
 } from "../../../apps/web/src/backend/creationClient.ts";
 import { rebaseCanvasDocument } from "../../../apps/web/src/backend/canvasRebase.ts";
@@ -78,6 +79,53 @@ test("canvas upload survives retaking editing ownership and reuses the new handl
   assert.equal(uploads.length, 2);
   assert.notEqual(uploads[0], uploads[1]);
   assert.deepEqual(attempts, [uploads[1], uploads[1]]);
+});
+
+test("result commands send structured reasons only when chosen and include current object versions", async (t) => {
+  const snapshot = structuredClone(projectFixture) as ProjectSnapshot;
+  const result = snapshot.results[0]!;
+  const spec = snapshot.generationSpecs.find((item) => item.id === result.specId)!;
+  const owners = snapshot.canvasItems.filter((item) => itemSpec(snapshot, item)?.id === spec.id);
+  assert.ok(owners.length > 0);
+  const client = new CreationClient(snapshot.project.id);
+  client.install(snapshot);
+  t.after(() => client.close());
+  const calls: { type: string; payload: unknown; versions: readonly ObjectVersion[] }[] = [];
+  t.mock.method(client, "command", async (
+    type: string, payload: unknown, versions: readonly ObjectVersion[],
+  ) => {
+    calls.push({ type, payload, versions });
+    return { status: "applied", eventCursor: 1, changed: [] };
+  });
+  const objectVersions = (includeResult: boolean) => [
+    { objectType: "generation_spec", id: spec.id, revision: spec.revision },
+    ...(includeResult ? [{ objectType: "result", id: result.id, revision: result.revision }] : []),
+    ...owners.map((item) => ({ objectType: "canvas_item", id: item.id, revision: item.revision })),
+  ];
+
+  await client.selectResult(spec.id, result.id);
+  await client.selectResult(spec.id, result.id, { code: "poor_quality" });
+  await client.rejectResult(spec.id, result.id);
+  await client.rejectResult(spec.id, result.id, { code: "other", detail: "Too similar" });
+
+  assert.deepEqual(calls, [
+    { type: "result.select", payload: { specId: spec.id, resultId: result.id }, versions: objectVersions(false) },
+    {
+      type: "result.select",
+      payload: { specId: spec.id, resultId: result.id, reason: { code: "poor_quality" } },
+      versions: objectVersions(true),
+    },
+    { type: "result.reject", payload: { specId: spec.id, resultId: result.id }, versions: objectVersions(true) },
+    {
+      type: "result.reject",
+      payload: { specId: spec.id, resultId: result.id, reason: { code: "other", detail: "Too similar" } },
+      versions: objectVersions(true),
+    },
+  ]);
+  assert.equal("reason" in (calls[0]!.payload as object), false);
+  assert.equal("reason" in (calls[2]!.payload as object), false);
+  await assert.rejects(client.selectResult(crypto.randomUUID(), result.id), /unavailable|素材/);
+  await assert.rejects(client.rejectResult(spec.id, crypto.randomUUID()), /unavailable|素材/);
 });
 
 for (const [outcome, losesRetryResponse] of [

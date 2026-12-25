@@ -27,6 +27,7 @@ import { needsAgentModel } from "../../../apps/web/src/features/assistant/assist
 import {
   assistantResultsByTurn,
   withPublishedAssistantResults,
+  withResultReasons,
 } from "../../../apps/web/src/features/assistant/assistantResults.ts";
 import {
   deliveredTimelineState,
@@ -41,6 +42,13 @@ import projectFixture from "../../fixtures/creation-project.json" with { type: "
 import { getActiveLocale, setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
 import { assistantFailureText, codexFailure, codexSetupHint } from "../../../apps/web/src/features/assistant/assistantFailure.ts";
 import { defaultTranslate as tNow } from "../../../apps/web/src/features/assistant/assistantTranslate.ts";
+import {
+  RESULT_FEEDBACK_CODES,
+  RESULT_FEEDBACK_KEYS,
+  resultFeedbackAvailable,
+  resultFeedbackReasonLabel,
+} from "../../../apps/web/src/features/assistant/resultFeedback.ts";
+import { readTurnFeedback } from "../../../apps/web/src/features/assistant/traceFeedback.ts";
 import { turnRequest } from "../../../apps/web/src/features/assistant/chatTurnRequest.ts";
 import { assistantCitationFormatter } from "../../../apps/web/src/features/assistant/assistantCitations.ts";
 import { assistantToolText } from "../../../apps/web/src/features/assistant/assistantToolText.ts";
@@ -364,7 +372,8 @@ test("Assistant Results — only the submitting turn gets its registered result,
     const cards = assistantResultsByTurn({ ...project, jobs: [job] });
     assert.deepEqual([...cards.keys()], [job.agentRunId]);
     assert.deepEqual(cards.get(job.agentRunId), [{
-      assetId: output.id, asset: output, resultId: result.id, status: "current", itemId: owner.id,
+      assetId: output.id, asset: output, specId: result.specId, resultId: result.id,
+      role: "primary", decision: "adopted", reason: null, status: "current", itemId: owner.id,
     }]);
   }
   // candidate and historical cards keep their produced asset when the owner shows another version
@@ -436,7 +445,10 @@ test("Assistant Results — only the submitting turn gets its registered result,
     assert.equal(withPublishedAssistantResults(live, messages, snapshot), live);
     const deleted = { ...snapshot, assets: [] };
     const empty = assistantResultsByTurn(deleted);
-    const missing = { assetId: id, name, asset: null, resultId: null, itemId: null, status: "asset" };
+    const missing = {
+      assetId: id, name, asset: null, specId: null, resultId: null, itemId: null,
+      role: null, decision: null, reason: null, status: "asset",
+    };
     assert.deepEqual(withPublishedAssistantResults(empty, messages, deleted).get("turn"), [missing]);
     const replaced = { ...snapshot, assets: [{ ...asset, fingerprint: "other-content" }] };
     assert.deepEqual(withPublishedAssistantResults(assistantResultsByTurn(replaced), messages, replaced).get("turn"), [missing]);
@@ -446,6 +458,142 @@ test("Assistant Results — only the submitting turn gets its registered result,
     }), empty);
     assert.equal(withPublishedAssistantResults(empty, messages.slice(1), snapshot), empty);
   }
+});
+
+test("Assistant Results — effective feedback drives current, rejected, historical and side-output cards", () => {
+  const spec = project.generationSpecs.find((item) => item.id === result.specId)!;
+  const card = (
+    feedback: NonNullable<typeof result.feedback> | null | undefined,
+    options: { currentResultId?: string | null; adopted?: boolean; role?: typeof result.role } = {},
+  ) => assistantResultsByTurn({
+    ...project,
+    generationSpecs: project.generationSpecs.map((item) => item.id === spec.id
+      ? { ...item, currentResultId: options.currentResultId === undefined ? result.id : options.currentResultId } : item),
+    results: project.results.map((item) => item.id === result.id
+      ? { ...item, feedback, role: options.role ?? "primary" } : item),
+    jobs: [{ ...job, adopted: options.adopted ?? job.adopted }],
+  }).get(job.agentRunId)![0];
+
+  const current = card({ decision: "rejected", reason: { code: "poor_quality", detail: "old" } });
+  assert.equal(current.status, "current");
+  assert.equal(current.decision, "adopted");
+  assert.equal(current.reason, null);
+  assert.equal(current.role, "primary");
+  assert.equal(resultFeedbackAvailable(current), true);
+
+  const adopted = card({ decision: "adopted", reason: { code: "other", detail: "Best match" } });
+  assert.equal(adopted.status, "current");
+  assert.equal(adopted.decision, "adopted");
+  assert.deepEqual(adopted.reason, { code: "other", detail: "Best match" });
+
+  const rejected = card({ decision: "rejected", reason: { code: "blurry" } }, { currentResultId: null, adopted: true });
+  assert.equal(rejected.status, "rejected");
+  assert.equal(rejected.decision, "rejected");
+  assert.deepEqual(rejected.reason, { code: "blurry" });
+
+  const superseded = card({ decision: "adopted", reason: { code: "poor_quality" } }, { currentResultId: "other-result" });
+  assert.equal(superseded.status, "historical");
+  assert.equal(superseded.decision, "adopted");
+  assert.deepEqual(superseded.reason, { code: "poor_quality" });
+
+  const candidate = card(null, { currentResultId: null, adopted: false });
+  assert.equal(candidate.status, "candidate");
+  assert.equal(candidate.decision, null);
+  assert.equal(candidate.reason, null);
+
+  const side = card({ decision: "rejected", reason: { code: "too_slow" } }, {
+    currentResultId: null, role: "dubbed_video",
+  });
+  assert.equal(side.role, "dubbed_video");
+  assert.equal(side.status, "rejected");
+  assert.deepEqual(side.reason, { code: "too_slow" });
+  assert.equal(resultFeedbackAvailable(side), false);
+  assert.equal(resultFeedbackAvailable({ ...current, resultId: null }), false);
+  assert.equal(resultFeedbackAvailable({ ...current, specId: null }), false);
+});
+
+test("Assistant Results — derived turn reasons replace stale stored adoption reasons", () => {
+  const spec = project.generationSpecs.find((item) => item.id === result.specId)!;
+  const reason = { code: "other" as const, detail: "Best match" };
+  const snapshot = {
+    ...project,
+    generationSpecs: project.generationSpecs.map((item) => item.id === spec.id
+      ? { ...item, currentResultId: result.id } : item),
+    results: project.results.map((item) => item.id === result.id
+      ? { ...item, feedback: { decision: "adopted" as const, reason } } : item),
+    jobs: [job],
+  };
+  const turns = assistantResultsByTurn(snapshot);
+  assert.deepEqual(turns.get(job.agentRunId)![0].reason, reason);
+  const cleared = withResultReasons(turns, new Map([[result.id, null]]));
+  assert.equal(cleared.get(job.agentRunId)![0].reason, null);
+  assert.deepEqual(turns.get(job.agentRunId)![0].reason, reason);
+  assert.equal(withResultReasons(turns, new Map()), turns);
+  assert.equal(withResultReasons(turns, new Map([[result.id, reason]])), turns);
+  const detailed = withResultReasons(turns, new Map([[result.id, { code: "other", detail: "Updated" }]]));
+  assert.deepEqual(detailed.get(job.agentRunId)![0].reason, { code: "other", detail: "Updated" });
+});
+
+test("Result Feedback — bilingual labels cover every reason code and optional detail", () => {
+  assert.deepEqual([...RESULT_FEEDBACK_CODES], [
+    "ignored_instruction", "poor_quality", "duplicate_content", "text_error", "blurry",
+    "unable_to_generate", "too_slow", "ignored_reference", "other",
+  ]);
+  for (const code of RESULT_FEEDBACK_CODES) {
+    const en = inLocale("en-US", () => resultFeedbackReasonLabel({ code }, tNow));
+    const zh = inLocale("zh-CN", () => resultFeedbackReasonLabel({ code }, tNow));
+    assert.equal(en, inLocale("en-US", () => tNow(RESULT_FEEDBACK_KEYS[code])));
+    assert.equal(zh, inLocale("zh-CN", () => tNow(RESULT_FEEDBACK_KEYS[code])));
+    assert.ok(en && zh && en !== zh, code);
+  }
+  assert.equal(
+    inLocale("zh-CN", () => resultFeedbackReasonLabel({ code: "other", detail: "节奏太慢" }, tNow)),
+    inLocale("zh-CN", () => `${tNow(RESULT_FEEDBACK_KEYS.other)} · 节奏太慢`),
+  );
+  assert.equal(inLocale("en-US", () => resultFeedbackReasonLabel(null, tNow)), null);
+  assert.equal(inLocale("zh-CN", () => resultFeedbackReasonLabel(undefined, tNow)), null);
+});
+
+test("Trace Feedback — accepts derived feedback rows and rejects malformed responses", async () => {
+  const row = {
+    specId: "spec-1", jobId: "job-1", resultId: "result-1", assetId: "asset-1",
+    role: "primary", decision: "rejected", reason: { code: "other", detail: "Custom reason" },
+  };
+  const body = { turnId: "turn-1", summary: row, results: [row] };
+  const parsed = await readTurnFeedback(Response.json(body));
+  assert.deepEqual(parsed, body);
+  assert.deepEqual(await readTurnFeedback(Response.json({ turnId: "turn-1", results: [] })),
+    { turnId: "turn-1", results: [] });
+  assert.equal(await readTurnFeedback(Response.json({ detail: "missing" }, { status: 404 })), null);
+  assert.equal(await readTurnFeedback({
+    ok: true,
+    json: async () => { throw new SyntaxError("bad json"); },
+  }), null);
+  for (const invalid of [
+    null,
+    [],
+    { turnId: 1, results: [] },
+    { turnId: "turn-1", results: {} },
+    { turnId: "turn-1", results: [row], summary: { ...row, decision: "maybe" } },
+    { turnId: "turn-1", results: [{ ...row, decision: "maybe" }] },
+    { turnId: "turn-1", results: [{ ...row, resultId: null }] },
+    { turnId: "turn-1", results: [{ ...row, reason: { code: "unknown" } }] },
+    { turnId: "turn-1", results: [{ ...row, reason: { code: "other", detail: 7 } }] },
+  ]) {
+    assert.equal(await readTurnFeedback(Response.json(invalid)), null);
+  }
+  assert.deepEqual(
+    await readTurnFeedback(Response.json({
+      turnId: "turn-1",
+      summary: { ...row, decision: "adopted", reason: null },
+      results: [{ ...row, decision: "adopted", reason: null }],
+    })),
+    {
+      turnId: "turn-1",
+      summary: { ...row, decision: "adopted", reason: null },
+      results: [{ ...row, decision: "adopted", reason: null }],
+    },
+  );
 });
 
 test("Assistant Results — result editors bind the actual item and immutable media; a changed owner never redirects editing", async () => {

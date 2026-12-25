@@ -2320,6 +2320,20 @@ export interface TransformFrameInput extends ContractInput {
   readonly value: StageTransformInput;
 }
 
+export interface TurnResultFeedbackInput extends ContractInput {
+  readonly turnId: string;
+  readonly summary?: TurnResultFeedbackSummaryInput | null;
+  readonly results?: ReadonlyArray<ResultFeedbackEntryInput>;
+}
+
+export interface TurnResultFeedbackSummaryInput extends ContractInput {
+  readonly decision: "adopted" | "rejected";
+  readonly reason?: ResultFeedbackReasonInput | null;
+  readonly specId: string;
+  readonly jobId: string;
+  readonly resultId: string;
+}
+
 export interface UploadInfoInput extends ContractInput {
   readonly id: string;
   readonly projectId: string;
@@ -4934,6 +4948,20 @@ export interface TransformFrame extends Contract {
   readonly id: string;
   readonly time: number;
   readonly value: StageTransform;
+}
+
+export interface TurnResultFeedback extends Contract {
+  readonly turnId: string;
+  readonly summary?: TurnResultFeedbackSummary | null;
+  readonly results: ReadonlyArray<ResultFeedbackEntry>;
+}
+
+export interface TurnResultFeedbackSummary extends Contract {
+  readonly decision: "adopted" | "rejected";
+  readonly reason?: ResultFeedbackReason | null;
+  readonly specId: string;
+  readonly jobId: string;
+  readonly resultId: string;
 }
 
 export interface UploadInfo extends Contract {

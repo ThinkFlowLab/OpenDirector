@@ -15,6 +15,7 @@ import type {
   ObjectVersion,
   ProjectEvent,
   ProjectSnapshot,
+  ResultFeedbackReasonInput,
   ViewState,
 } from "../contracts/generated.ts";
 import {
@@ -1232,14 +1233,33 @@ export class CreationClient {
       }
     });
   }
-  async selectResult(specId: string, resultId: string) {
-    const spec = this.snapshot.generationSpecs.find((s) => s.id === specId)!;
-    return this.command("result.select", { specId, resultId }, [
+  private resultCommandVersions(specId: string, resultId: string, includeResult: boolean) {
+    const spec = this.snapshot.generationSpecs.find((s) => s.id === specId);
+    const result = this.snapshot.results.find((r) => r.id === resultId);
+    if (!spec || !result) throw new Error(tNow("assistant.result.unavailable"));
+    return [
       objectVersion("generation_spec", spec),
+      ...(includeResult ? [objectVersion("result", result)] : []),
       ...this.snapshot.canvasItems
         .filter((item) => itemSpec(this.snapshot, item)?.id === specId)
         .map((item) => objectVersion("canvas_item", item)),
-    ]);
+    ];
+  }
+  async selectResult(specId: string, resultId: string, reason?: ResultFeedbackReasonInput) {
+    const versions = this.resultCommandVersions(specId, resultId, reason !== undefined);
+    return this.command(
+      "result.select",
+      reason === undefined ? { specId, resultId } : { specId, resultId, reason },
+      versions,
+    );
+  }
+  async rejectResult(specId: string, resultId: string, reason?: ResultFeedbackReasonInput) {
+    const versions = this.resultCommandVersions(specId, resultId, true);
+    return this.command(
+      "result.reject",
+      reason === undefined ? { specId, resultId } : { specId, resultId, reason },
+      versions,
+    );
   }
   async finalizeDraft(sourceDraftJobId: string, confirmedUnknownJobId?: string) {
     await this.refresh();

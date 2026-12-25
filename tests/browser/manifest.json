@@ -244,6 +244,17 @@
       "note": "Exercises output cards with actual Agent jobs and isolated assistant and generation providers."
     },
     {
+      "file": "agent/assistant_result_feedback.mjs",
+      "scenario": "assistant_result_feedback",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": [
+        "extendedFixture",
+        "production"
+      ],
+      "note": "Exercises result adopt/reject reasons, card and canvas sync, bilingual labels, read-only controls and trace feedback with gated Agent fixture jobs."
+    },
+    {
       "file": "agent/assistant_sessions.mjs",
       "scenario": "assistant_turn_timing",
       "fixture": true,

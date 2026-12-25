@@ -1549,12 +1549,11 @@ class CreationCanvas:
         return generation.precheck(snapshot, spec_ids, active_harness=active_harness, harness_model=harness_model)
 
     @staticmethod
-    def result_feedback(snapshot, query):
+    def result_feedback_rows(snapshot, spec_id=None):
         current = {spec.id: spec.currentResultId for spec in snapshot.generationSpecs}
-        counts = {}
         rows = []
         for result in snapshot.results:
-            if query.specId is not None and result.specId != query.specId:
+            if spec_id is not None and result.specId != spec_id:
                 continue
             feedback = result.feedback
             adopted = current.get(result.specId) == result.id
@@ -1566,16 +1565,23 @@ class CreationCanvas:
             else:
                 decision = feedback.decision
                 reason = feedback.reason
-            code = reason.code if reason is not None else None
-            counts[(decision, code)] = counts.get((decision, code), 0) + 1
             rows.append(ResultFeedbackEntry(
                 specId=result.specId, jobId=result.jobId, resultId=result.id, assetId=result.asset.assetId,
                 role=result.role, decision=decision, reason=reason))
+        return tuple(rows)
+
+    @staticmethod
+    def result_feedback(snapshot, query):
+        rows = CreationCanvas.result_feedback_rows(snapshot, query.specId)
+        counts = {}
+        for row in rows:
+            code = row.reason.code if row.reason is not None else None
+            counts[(row.decision, code)] = counts.get((row.decision, code), 0) + 1
         ordered_counts = tuple(
             ResultFeedbackCount(decision=decision, reasonCode=code, count=count)
             for (decision, code), count in sorted(
                 counts.items(), key=lambda item: (item[0][0], item[0][1] or '')))
-        return ResultFeedbackResult(specId=query.specId, counts=ordered_counts, results=tuple(rows))
+        return ResultFeedbackResult(specId=query.specId, counts=ordered_counts, results=rows)
 
     async def query(self, query: Query, *, generation=None, availability=None, active_harness=None, harness_model=None) -> JsonValue:
         if query.type == 'canvas.status':

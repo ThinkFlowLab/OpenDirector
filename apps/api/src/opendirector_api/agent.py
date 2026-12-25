@@ -1347,6 +1347,11 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                      errorDetails=job.errorDetails, asset=job.asset, adopted=job.adopted)
                 for job in jobs]
 
+    @router.get('/turns/{turn_id}/result-feedback')
+    def turn_result_feedback(project_id: UUID, turn_id: UUID):
+        from opendirector.application.creation.creation_history import CreationHistory
+        return CreationHistory(projects).turn_result_feedback(project_id, turn_id)
+
     if active is None:
         active = {}
     launching: dict[tuple[UUID, UUID], UUID] = {}
