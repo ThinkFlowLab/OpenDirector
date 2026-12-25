@@ -41,6 +41,7 @@ from opendirector.domain.creation.assets import (
 )
 from opendirector.domain.creation.commands import COMMAND_MODELS, command_fingerprint, parse_command
 from opendirector.domain.creation.generation import VoiceSelection
+from opendirector.domain.voices import missing_voice_choice
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_message, kebab
 from opendirector.domain.memory_errors import observation_error_message
 from opendirector.domain.projects import ProjectError
@@ -178,7 +179,7 @@ def timeline_export(ctx: typer.Context, editor_id: Annotated[UUID, typer.Option(
 
 
 def _cli_motion_msg(zh: str, en: str) -> str:
-    return zh if os.environ.get("OPENDIRECTOR_LANGUAGE", "en-US").lower().startswith("zh") else en
+    return cli_text(en, zh)
 
 
 def _motion_api_request(client, method: str, path: str, **kwargs):
@@ -2430,10 +2431,15 @@ def audio_create_speech(ctx: typer.Context,
     operation = client.operation_id or uuid4()
     spec_id = str(uuid5(operation, f"speech:{model}"))
     item_id = str(uuid5(operation, "item"))
-    saved = next((s for s in snapshot["generationSpecs"] if s["id"] == spec_id), None)
+    implicit_id = str(uuid5(operation, f"speech-default:{model}"))
+    lookup = (spec_id, implicit_id) if voice is None else (spec_id,)
+    saved = next((s for s in snapshot["generationSpecs"] if s["id"] in lookup), None)
     if saved is not None:
+        spec_id = saved["id"]
         original = saved if saved["revision"] == 1 else client.query("object.get", objectId=spec_id, revision=1)
         model_id = original["modelConfigId"]
+        if spec_id == implicit_id:
+            parameters["voice"] = original["parameters"]["voice"]
     else:
         from opendirector.integrations.model_adapters import capabilities_of
 
@@ -2441,9 +2447,17 @@ def audio_create_speech(ctx: typer.Context,
         config = select_model([m for m in models if m["kind"] == "audio"], model)
         rules = config.get("inputRules") or {}
         if "audio.speech" not in capabilities_of(config):
-            raise ProjectError(cli_text("Select a text-to-speech model. See opendirector model list --kind audio.",
-                                        "请选择文本转语音模型。可运行 opendirector model list --kind audio 查看。"))
-        if selection and selection.connectionId != (rules.get("voiceLibrary") or {}).get("connectionId"):
+            raise ProjectError(cli_text("Select a text-to-speech model with audio.speech support. See opendirector model list --kind audio.",
+                                        "请选择支持 audio.speech 的文本转语音模型。可运行 opendirector model list --kind audio 查看。"))
+        if voice is None and rules.get("defaultVoice"):
+            spec_id = implicit_id
+            parameters["voice"] = rules["defaultVoice"]
+        library = rules.get("voiceLibrary") or {}
+        chosen = parameters.get("voice")
+        if (not chosen and rules.get("voiceRequired")) or missing_voice_choice(library, chosen):
+            raise ProjectError(cli_text("Choose an available voice with --voice or --voice-selection.",
+                                        "请通过 --voice 或 --voice-selection 选择可用音色。"))
+        if selection and selection.connectionId not in (library.get("connectionId"), library.get("legacyConnectionId")):
             raise ProjectError(cli_text("Choose a voice from this model connection.", "请选择此模型连接中的音色。"))
         model_id = config["id"]
     receipt = client.execute("canvas.createGeneration", {

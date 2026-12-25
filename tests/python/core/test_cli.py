@@ -196,6 +196,7 @@ def check_agent_voice_create_forwards_recording_path(tmp_path, monkeypatch):
 
 @pytest.fixture
 def speech_cli(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENDIRECTOR_LANGUAGE", "en-US")
     api = TestClient(create_app(LocalProjects(tmp_path)), headers={"X-OpenDirector-Request": "1"})
     original = httpx.Client
 
@@ -324,6 +325,88 @@ def test_create_speech_with_provider_tts(speech_cli, tmp_path, url, model, voice
     assert spec["parameters"]["mode"] == "tts" and spec["parameters"]["voice"] == voice
     assert spec["parameters"]["voiceSelection"]["connectionId"] == selection["connectionId"]
     assert not state["jobs"]
+
+
+@pytest.mark.parametrize("url,model,default", [
+    ("https://open.bigmodel.cn/api/paas/v4", "glm-tts", "tongtong"),
+    ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3-tts-flash", "Cherry"),
+])
+def test_speech_default_survives_edit_and_model_removal(speech_cli, url, model, default):
+    invoke, _, configs, _ = speech_cli
+    protocol = "openai" if model == "glm-tts" else "bailian_audio"
+    config = configs.save("audio", url, model, "test-key", protocol=protocol, capability_auto_check=False)
+    args = ["--operation-id", str(uuid4()), "audio", "create-speech", "--model", config["id"],
+            "--text", "Read.", "--x", "0", "--y", "0"]
+    receipt = invoke(args)
+    spec, = invoke(["project", "show"])["generationSpecs"]
+    assert spec["parameters"]["voice"] == default
+    assert invoke(["generation", "precheck", "--spec-id", spec["id"]])["allReady"]
+    invoke([*args, "--voice", "other"], ok=False)
+    invoke(["generation-spec", "update", "--spec", json.dumps({**spec, "prompt": "Edited."}),
+            "--expected-version", f"generation_spec:{spec['id']}:{spec['revision']}"])
+    configs.delete(config["id"])
+    assert invoke(args) == receipt
+    assert not invoke(["project", "show"])["jobs"]
+
+
+@pytest.mark.parametrize("url,model", [
+    ("https://api.mosi.cn/v1", "moss-tts-1.5-flash"), ("https://api.minimax.cn/v1", "speech-2.8-hd"),
+])
+def test_speech_requires_voice_before_write(speech_cli, url, model):
+    invoke, _, configs, _ = speech_cli
+    config = configs.save("audio", url, model, "test-key", protocol="openai", capability_auto_check=False)
+    args = ["audio", "create-speech", "--model", config["id"], "--text", "Read.", "--x", "0", "--y", "0"]
+    assert "--voice" in str(invoke(args, ok=False).exception)
+    snapshot = invoke(["project", "show"])
+    assert not snapshot["generationSpecs"] and not snapshot["canvasItems"] and not snapshot["jobs"]
+
+
+@pytest.mark.parametrize("model,voice", [
+    ("Qwen/Qwen3-TTS-12Hz-1.7B-Base", None),
+    ("Qwen/Qwen3-TTS-12Hz-1.7B-Base", "default"),
+    ("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", None),
+    ("OpenMOSS/Drama3-8B", None),
+])
+def test_speech_requires_library_voice_before_write(speech_cli, model, voice):
+    invoke, _, configs, _ = speech_cli
+    config = configs.save("audio", "http://127.0.0.1:9192/v1", model, "", connection_type="self_hosted",
+                          protocol="openai", auth_mode="none", capability_auto_check=False)
+    args = ["--operation-id", str(uuid4()), "audio", "create-speech", "--model", config["id"],
+            "--text", "Read.", "--x", "0", "--y", "0"]
+    assert "--voice" in str(invoke(args + (["--voice", voice] if voice else []), ok=False).exception)
+    snapshot = invoke(["project", "show"])
+    assert not snapshot["generationSpecs"] and not snapshot["canvasItems"] and not snapshot["jobs"]
+    receipt = invoke([*args, "--voice", "narrator"])
+    assert invoke([*args, "--voice", "narrator"]) == receipt
+
+
+def test_speech_optional_library_voice(speech_cli):
+    invoke, _, _, model = speech_cli
+    receipt = invoke(["audio", "create-speech", "--model", model["id"], "--text", "Read.", "--x", "0", "--y", "0"])
+    assert invoke(["generation", "precheck", "--spec-id", receipt["specId"]])["allReady"]
+
+
+def test_create_speech_accepts_the_published_keyless_voice_identity(speech_cli, tmp_path):
+    invoke, _, _, model = speech_cli
+    library = model["inputRules"]["voiceLibrary"]
+    record = {"connectionId": library["legacyConnectionId"], "voiceId": "Vivian",
+              "name": "Vivian", "source": "builtin", "hasReferenceAudio": False}
+    file = tmp_path / "saved.json"
+    file.write_text(json.dumps(record))
+    invoke(["audio", "create-speech", "--model", model["id"], "--voice-selection", str(file),
+            "--text", "Hello", "--x", "0", "--y", "0"])
+    spec, = invoke(["project", "show"])["generationSpecs"]
+    assert spec["parameters"]["voiceSelection"]["connectionId"] == record["connectionId"]
+
+
+def test_create_speech_requires_adapter_speech_capability(speech_cli):
+    invoke, _, configs, _ = speech_cli
+    ark = configs.save("audio", "https://ark.cn-beijing.volces.com/api/plan/v3", "seed-tts-2.0",
+                       "test-key", protocol="volcengine", capability_auto_check=False)
+    result = invoke(["audio", "create-speech", "--model", ark["id"], "--text", "Hi",
+                     "--x", "0", "--y", "0"], ok=False)
+    assert "audio.speech" in str(result.exception)
+    assert not invoke(["project", "show"])["generationSpecs"]
 
 
 def test_create_speech_validates_voice_selection(speech_cli, tmp_path, monkeypatch):
