@@ -160,6 +160,10 @@ def shared_runtime() -> Path:
     return managed_runtime_root('engines') / f'comfyui-nvidia-{catalog.COMFYUI_VERSION}-{PORTABLE.sha256[:12]}'
 
 
+def runtime_lock_path(layout: Layout) -> Path:
+    return layout.runtime.parent / f'.comfyui-portable-{catalog.COMFYUI_VERSION}.lock'
+
+
 def default_root() -> Path:
     explicit = os.environ.get('OPENDIRECTOR_LOCAL_H3_ROOT')
     if explicit:
@@ -331,6 +335,34 @@ class Installer:
         except (OSError, httpx.HTTPError) as error:
             raise LocalH3Error('local_h3_source', detail=type(error).__name__) from error
 
+    def ensure_runtime(self, progress: Callable[[str], None] | None = None) -> str:
+        runtime = self.layout.runtime
+        runtime.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(runtime_lock_path(self.layout)), timeout=900, thread_local=False):
+            runtime.mkdir(parents=True, exist_ok=True)
+            if self.runtime_ready():
+                if progress:
+                    progress('installed')
+                return self._version()
+            if progress:
+                progress('source')
+            if self.layout.shared and self.layout.portable.exists():
+                from opendirector.local_h3.supervisor import Supervisor
+                if Supervisor.pids_in(self.layout.portable) != []:
+                    raise local_error('local_runtime_in_use')
+            version = self.ensure_source()
+            if version != catalog.COMFYUI_VERSION:
+                raise LocalH3Error('local_h3_source', detail=f'ComfyUI {version} != {catalog.COMFYUI_VERSION}')
+            if progress:
+                progress('environment')
+            if not self.env_ready():
+                self.ensure_env()
+            if not self.runtime_ready():
+                raise LocalH3Error('local_h3_python', detail='runtime readiness check failed')
+            if progress:
+                progress('installed')
+            return version
+
     def _version(self) -> str:
         path = self.layout.source / 'comfyui_version.py'
         try:
@@ -405,10 +437,21 @@ class Installer:
                     route = self.artifact_route(artifact)
                     if route is not None:
                         def transfer(url):
-                            return modelscope.download(
-                                client, url, destination, size=artifact.size,
-                                sha256=artifact.sha256, progress=report)
+                            meter = DownloadTransfer(url, weight=artifact.path)
+
+                            def update(done, size):
+                                meter.update(offset + done, total)
+                                self.transfer = meter
+                                report(done, size)
+
+                            try:
+                                return modelscope.download(
+                                    client, url, destination, size=artifact.size,
+                                    sha256=artifact.sha256, progress=update)
+                            finally:
+                                self.transfer = None
                         results[artifact.path] = self._from_source(route, transfer)
+                        remember_verified_weight(destination, artifact)
                         finished += artifact.size
                         continue
                     name = 'huggingface' if url.startswith(ORIGINS['huggingface'] + '/') else 'modelscope'
@@ -551,8 +594,9 @@ class Installer:
 
         emit('source')
         runtime = self.layout.runtime
-        runtime.mkdir(parents=True, exist_ok=True)
-        with FileLock(str(runtime / 'prepare.lock')):
+        runtime.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(runtime_lock_path(self.layout))):
+            runtime.mkdir(parents=True, exist_ok=True)
             if not self.runtime_ready():
                 if self.layout.shared and self.layout.portable.exists():
                     from opendirector.local_h3.supervisor import Supervisor

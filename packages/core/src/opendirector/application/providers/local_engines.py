@@ -20,8 +20,10 @@ from opendirector.domain.providers.local_models import CachedWeight, local_error
 from opendirector.domain.projects import ProjectError
 from opendirector.local_h3 import catalog, h3_image, moss
 from opendirector.local_h3.errors import LocalH3Error
+from opendirector.local_h3.installer import runtime_lock_path
 from opendirector.local_h3.manager import LocalH3Manager
 from opendirector.local_h3.moss_runtime import ComfyImageManager
+from opendirector.workspace_directories import is_reparse_or_link
 
 
 logger = logging.getLogger(__name__)
@@ -436,7 +438,7 @@ class ComfyEngine:
             'requirement': recipe.requirement, 'supported': recipe.platform_supported,
             'installed': installed, 'installing': installing, 'state': state,
             'progress': self._framework_progress() if installing else None,
-            'error': self.runtime_failure, 'directory': str(installer.layout.runtime_root),
+            'error': self.runtime_failure, 'directory': str(installer.layout.runtime),
         }]
 
     def framework_busy(self, framework_id: str) -> bool:
@@ -492,9 +494,9 @@ class ComfyEngine:
             raise local_error('local_model_platform')
         if self.framework_busy(framework_id):
             raise local_error('local_framework_busy')
-        runtime = self.manager.installer.layout.runtime_root
+        runtime = self.manager.installer.layout.runtime
         if runtime.exists() or runtime.is_symlink():
-            lock_path = runtime.parent / f'.comfyui-portable-{catalog.COMFYUI_VERSION}.lock'
+            lock_path = runtime_lock_path(self.manager.installer.layout)
             try:
                 lock = FileLock(str(lock_path), timeout=0, thread_local=False)
                 lock.acquire(timeout=0)
@@ -503,7 +505,7 @@ class ComfyEngine:
             try:
                 if self.framework_busy(framework_id):
                     raise local_error('local_framework_busy')
-                if runtime.is_symlink() or not runtime.is_dir():
+                if is_reparse_or_link(runtime) or not runtime.is_dir():
                     raise OSError('runtime path is not a directory')
                 shutil.rmtree(runtime, onerror=_remove_readonly)
             except OSError as error:

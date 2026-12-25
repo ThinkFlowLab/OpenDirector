@@ -173,7 +173,8 @@ def test_moss_lifecycle_with_range_download_and_persisted_modes(tmp_path, monkey
             return httpx.Response(206, headers={'content-range': 'bytes 0-0/6'}, content=content[:1])
         progress = engine.progress()
         assert progress['phase'] == 'downloading_weights'
-        if request.url.path.endswith(moss.LORA.filename):
+        if any(request.url.path.endswith(path.rsplit('/', 1)[-1])
+               for path in moss.source_paths(moss.LORA).values()):
             assert (progress['completedBytes'], progress['totalBytes']) == (0, 6)
         else:
             assert progress['totalBytes'] == 6 * (len(files) - 1)
@@ -762,7 +763,7 @@ def test_comfy_framework_install_and_remove_are_independent_of_model_weights(tmp
     engine = engine_for(tmp_path)
     engines = LocalEngines(engine)
     installer = engine.manager.installer
-    runtime = installer.layout.runtime_root
+    runtime = installer.layout.runtime
     runtime.mkdir(parents=True, exist_ok=True)
     ready = runtime / 'portable-ready'
     calls = []
@@ -805,7 +806,7 @@ def test_comfy_framework_install_and_remove_are_independent_of_model_weights(tmp
 def test_comfy_framework_remove_is_blocked_while_model_is_deploying(tmp_path, monkeypatch):
     engine = engine_for(tmp_path)
     installer = engine.manager.installer
-    runtime = installer.layout.runtime_root
+    runtime = installer.layout.runtime
     runtime.mkdir(parents=True, exist_ok=True)
     marker = runtime / 'marker'
     marker.write_bytes(b'in use')
