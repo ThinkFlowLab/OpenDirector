@@ -112,11 +112,19 @@ export async function change(action) {
 }
 `
 
-const runtimeTools = `const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const runtimeTools = `import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export async function privateTool(root, tool, install) {
-  if (!install) return undefined
-  await delay(2000)
+  if (install) throw Error('unexpected tool install')
+  const marker = join(process.env.FAKE_SMOKE_DIR, 'marker.json')
+  const deadline = Date.now() + 10000
+  while (!existsSync(marker)) {
+    if (Date.now() >= deadline) throw Error('preview did not settle')
+    await delay(25)
+  }
   throw Error('stop-after-cleanup')
 }
 `
@@ -126,7 +134,7 @@ test('local-service smoke waits for the reopened runtime preview before deleting
   t.after(async () => {
     try {
       const home = await readFile(join(dir, 'home.txt'), 'utf8')
-      await rm(home, { recursive: true, force: true })
+      await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     } catch {}
     await rm(dir, { recursive: true, force: true })
   })
