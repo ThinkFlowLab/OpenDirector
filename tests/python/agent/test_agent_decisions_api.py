@@ -15,6 +15,7 @@ from opendirector.agent.context import RunContext
 from opendirector.agent.decisions import AskUserInput, DecisionAnswerSubmit, DecisionStore, UpdatePlanInput, step_operation_id
 from opendirector.agent.gateway import ToolGateway
 from opendirector.agent.references import TurnReference
+from opendirector.agent.skill_snapshot import write_skill_snapshot
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
@@ -1463,10 +1464,12 @@ def begin_answer_continuation(fake_default_agent, mode, *, interrupt_first=False
         projects = CreationProjects(fake_default_agent)
         store = DecisionStore(projects)
         if interrupt_first:
+            snapshot = write_skill_snapshot(
+                agent.Conversations(projects).path(project_id, headers['X-OpenDirector-Session']), [])
             started = agent.Conversations(projects).update(
                 project_id, headers['X-OpenDirector-Session'],
                 begin={'id': str(task_id), 'role': 'user', 'text': 'Plan', 'mode': mode,
-                       'runtime': 'default', 'model': 'test-model'},
+                       'runtime': 'default', 'model': 'test-model', 'skillSnapshot': snapshot},
             )
             store.begin_task(project_id, UUID(started['conversationId']), task_id,
                              mode=mode, runtime='default', referenced_asset_ids=[])
@@ -1822,10 +1825,12 @@ def test_segment_rechecks_inputs_before_dispatch(configured_agent, monkeypatch, 
             path, body = root + f'/assistant/tasks/{task_id}/confirm-plan', {'planRevision': 1}
             code = 'plan_revision_stale'
 
-        async def prepare(*args):
+        original_load = agent.load_skill_snapshot
+
+        def prepare(directory, ref):
             if checkpoint == 'preparation':
-                await asyncio.to_thread(delete_script, client, pid, root, removed)
-            return []
+                delete_script(client, pid, root, removed)
+            return original_load(directory, ref)
 
         async def stream(runtimes, run):
             if checkpoint != 'preparation':
@@ -1835,7 +1840,7 @@ def test_segment_rechecks_inputs_before_dispatch(configured_agent, monkeypatch, 
             async for event in note_stream(runtimes, run):
                 yield event
 
-        monkeypatch.setattr(agent, 'skills', prepare)
+        monkeypatch.setattr(agent, 'load_skill_snapshot', prepare)
         monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
         result = client.post(path, json=body)
         task = DecisionStore(CreationProjects(configured_agent)).get_task(UUID(pid), task_id)

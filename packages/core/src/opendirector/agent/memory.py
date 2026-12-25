@@ -2983,7 +2983,7 @@ def build_turn_audit(
                         list(skill_reads or ())[:TURN_AUDIT_ITEM_LIMIT])
         if row is not None
     ]
-    if selected or snapshot is not None or reads:
+    if selected or resolved or reads:
         section = {'selected': selected, 'resolved': resolved, 'reads': reads}
         if snapshot is not None and isinstance(snapshot.get('digest'), str):
             section['snapshotDigest'] = snapshot['digest']
