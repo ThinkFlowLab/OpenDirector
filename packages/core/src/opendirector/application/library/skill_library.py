@@ -605,14 +605,14 @@ def _collect_readonly_root(root: Path):
                 if entry.is_symlink():
                     continue
                 if entry.is_dir(follow_symlinks=False):
-                    info = entry.stat(follow_symlinks=False)
+                    info = os.lstat(entry.path)
                     if not stat.S_ISDIR(info.st_mode):
                         continue
                     relative = prefix + name
                     dir_entries.append((relative, entry.path, info))
                     stack.append((entry.path, relative + '/'))
                 elif entry.is_file(follow_symlinks=False):
-                    info = entry.stat(follow_symlinks=False)
+                    info = os.lstat(entry.path)
                     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                         continue
                     file_entries.append((prefix + name, entry.path, info))

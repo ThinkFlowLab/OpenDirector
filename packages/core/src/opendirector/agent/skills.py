@@ -289,7 +289,7 @@ def _legacy_resources(root: Path) -> list[tuple[str, bytes]]:
                     continue
                 if not entry.is_file(follow_symlinks=False):
                     continue
-                info = entry.stat(follow_symlinks=False)
+                info = os.lstat(entry.path)
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or relative == 'SKILL.md':
                     continue
                 try:

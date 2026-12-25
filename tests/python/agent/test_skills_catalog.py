@@ -1,6 +1,7 @@
 """Pure-Python skill discovery keeps large and concurrent catalogs complete."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import os
 import subprocess
 from uuid import uuid4
@@ -169,6 +170,45 @@ def test_discovery_cache_reuses_parsed_metadata_and_invalidates_on_change(env, m
     assert changed[0]['description'] == 'second description'
     assert len(parsed) == 2
     assert folder.joinpath('SKILL.md').is_file()
+
+
+def test_windows_zero_identity_direntry_stats_still_resolve_skills_and_resources(env, monkeypatch):
+    local, client, root, project_id, directory, _ = env
+    project_skills = directory / '.opendirector' / 'skills'
+    folder = write_skill(project_skills, 'windows-skill', 'windows description')
+    references = folder / 'references'
+    references.mkdir()
+    (references / 'guide.md').write_text('guide', encoding='utf-8')
+    original = os.scandir
+
+    class Entry:
+        def __init__(self, entry):
+            self._entry = entry
+
+        def __getattr__(self, name):
+            return getattr(self._entry, name)
+
+        def stat(self, *, follow_symlinks=True):
+            values = list(self._entry.stat(follow_symlinks=follow_symlinks))
+            values[1] = values[2] = values[3] = 0
+            return os.stat_result(values)
+
+    @contextmanager
+    def zeroed(path):
+        with original(path) as scan:
+            yield [Entry(entry) for entry in scan]
+
+    monkeypatch.setattr(skill_library.os, 'scandir', zeroed)
+    catalog = asyncio.run(skills(local.repository, directory, project_id))
+    assert [(row['name'], row['source']) for row in catalog] == [('windows-skill', 'project')]
+    entries = list(skills_module.resolve_skill_entries(
+        local.repository, directory, project_id, list(catalog), ['windows-skill']))
+    assert [resource['path'] for resource in entries[0]['resources']] == ['references/guide.md']
+    legacy = skills_module.legacy_skill_entries([{
+        'name': 'windows-skill', 'description': 'windows description',
+        'source': 'project', 'filePath': str(folder / 'SKILL.md'),
+    }], ['windows-skill'])
+    assert [resource['path'] for resource in legacy[0]['resources']] == ['references/guide.md']
 
 
 def test_large_catalog_and_concurrent_requests_complete_without_subprocesses(env, monkeypatch):
