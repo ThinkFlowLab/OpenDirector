@@ -169,7 +169,7 @@ opendirector --project PROJECT audio transcription-task TASK
 
 验证命令用选定的模型配置提交普通转写任务，默认最多等待 120 秒。JSON 回执包含任务、输入指纹、模型和已保存的文本素材。用 `opendirector --project PROJECT asset read --id OUTPUT` 检查转写内容。需要放到画布时，另行执行 `opendirector --project PROJECT audio transcription-task TASK --action publish`。
 
-如果命令以非零状态退出且回执仍显示任务处理中，说明等待已结束，任务仍会继续。可查询原任务查看进度或错误。用同一 UUID 重复提交相同请求会复用原结果。要重新推理请换用新的 UUID。回执成功只表示技术流程完成，采用前请核对文本。
+`--timeout` 限制提交后的轮询时间。使用 `--timeout 0` 可在提交后立即返回。等待超时时，命令以非零状态退出并输出最后一份已核对的 `queued` 或 `running` 回执，服务端任务仍会继续。轮询通信中断时，回执还会包含 `"pollError": "unavailable"`。可查询原任务确认当前状态。用同一 UUID 重复提交相同请求会复用原结果。要重新推理请换用新的 UUID。回执成功只表示技术流程完成，采用前请核对文本。
 
 ## 兼容性与诊断
 

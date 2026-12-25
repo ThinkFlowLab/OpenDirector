@@ -1262,15 +1262,16 @@ class Client:
             raise ProjectError("Select a project with --project UUID.")
         return f"/api/creation/projects/{self.project}{suffix}"
 
-    def call(self, name, arguments, *, identity=None):
+    def call(self, name, arguments, *, identity=None, timeout=None):
         global _STARTUP_REPORTED
         if not self.live:
             raise ProjectError("This operation requires an active agent execution context.")
         endpoint = self.gateway.get("OPENDIRECTOR_AGENT_HOST")
-        connection = (socket.create_connection((endpoint, int(self.gateway["OPENDIRECTOR_AGENT_PORT"])), timeout=15)
+        timeout = SOCKET_TIMEOUT if timeout is None else min(timeout, SOCKET_TIMEOUT)
+        connection = (socket.create_connection((endpoint, int(self.gateway["OPENDIRECTOR_AGENT_PORT"])), timeout=min(15, timeout))
                       if endpoint else socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
         with connection:
-            connection.settimeout(SOCKET_TIMEOUT)
+            connection.settimeout(timeout)
             if not endpoint:
                 connection.connect(self.gateway["OPENDIRECTOR_AGENT_SOCKET"])
             first = not _STARTUP_REPORTED
@@ -1382,6 +1383,20 @@ class Client:
         return result
 
 
+def _release_session(client, *, best_effort=False):
+    if not (client.opened and client.owns_session):
+        return
+    client.opened = False
+    path = f"/api/creation/sessions/{client.session}"
+    if not best_effort:
+        client.request("DELETE", path)
+        return
+    try:
+        _request_before(time.monotonic() + .1, lambda remaining: client.request("DELETE", path, timeout=remaining))
+    except (OSError, httpx.HTTPError, ValueError, ProjectError):
+        pass
+
+
 @app.callback()
 def options(ctx: typer.Context,
             project: Annotated[UUID | None, typer.Option(envvar="OPENDIRECTOR_PROJECT_ID", help="Target project UUID.")] = None,
@@ -1402,8 +1417,7 @@ def options(ctx: typer.Context,
 
     def close():
         try:
-            if client.opened and client.owns_session:
-                client.request("DELETE", f"/api/creation/sessions/{client.session}")
+            _release_session(client)
         finally:
             if client._http is not None:
                 client._http.close()
@@ -1680,10 +1694,41 @@ def _local_inventory(client, identity=None):
     return client.request('GET', '/api/local-models/inventory')
 
 
+def _request_before(deadline, request, fallback=None):
+    from concurrent.futures import Future, wait
+    from threading import Thread
+
+    result = Future()
+
+    def run():
+        try:
+            remaining = deadline - time.monotonic()
+            result.set_result(request(remaining) if remaining > 0 else fallback)
+        except Exception as error:
+            result.set_exception(error)
+
+    Thread(target=run, daemon=True).start()
+    done, _ = wait([result], timeout=max(0, deadline - time.monotonic()))
+    if not done or time.monotonic() >= deadline:
+        return fallback
+    return result.result()
+
+
+def _poll_transcription(client, previous, deadline):
+    task_id = previous['id']
+
+    def poll(remaining):
+        if client.live:
+            return client.call('transcription_task', dict(taskId=task_id, action='get'), timeout=remaining)
+        return client.request('GET', client.path(f'/tool-tasks/{task_id}'), timeout=min(120, remaining))
+
+    return _request_before(deadline, poll, previous)
+
+
 @group('model').command('verify', help='Transcribe a project asset with a running local ASR model. / 使用本地语音识别模型转写项目素材。')
 def model_verify(ctx: typer.Context, deployment: Annotated[UUID, typer.Option()],
                  asset_id: Annotated[UUID, typer.Option()], operation_id: Annotated[UUID, typer.Option()],
-                 timeout: Annotated[int, typer.Option(min=0, help='Seconds to wait. / 等待秒数。')] = 120):
+                 timeout: Annotated[int, typer.Option(min=0, help='Seconds to wait after submission. / 提交后的等待秒数。')] = 120):
     client = ctx.obj
     client.command = ctx.command_path
     inventory = _local_inventory(client)
@@ -1695,26 +1740,40 @@ def model_verify(ctx: typer.Context, deployment: Annotated[UUID, typer.Option()]
                   and 'asr' in recipe['capabilities']), None)
     if not model:
         raise typer.BadParameter('Select a speech recognition model. / 请选择语音识别模型。')
+
+    def checked(task):
+        if (task['id'] != str(operation_id) or task['tool'] != 'audio-transcribe'
+                or (client.project and task['projectId'] != str(client.project))
+                or task['sourceAssetIds'] != [str(asset_id)]
+                or task['modelConfigIds'].get('audio.transcribe') != record['configId']
+                or task['modelSnapshots']['audio.transcribe']['modelId'] != model['modelId']):
+            raise ProjectError('Transcription receipt mismatch. / 转写回执与请求不符。', 409)
+        return task
+
+    poll_error = False
     try:
-        task = _submit_transcription(client, asset_id, operation_id, record['configId'])
+        task = checked(_submit_transcription(client, asset_id, operation_id, record['configId']))
         deadline = time.monotonic() + timeout
         while task['status'] in ('queued', 'running'):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
             time.sleep(min(.5, remaining))
-            task = (client.call('transcription_task', dict(taskId=str(operation_id), action='get')) if client.live
-                    else client.request('GET', client.path(f'/tool-tasks/{operation_id}')))
+            if time.monotonic() >= deadline:
+                break
+            try:
+                update = _poll_transcription(client, task, deadline)
+            except (OSError, httpx.RequestError, json.JSONDecodeError, ProjectError) as error:
+                if isinstance(error, ProjectError) and (error.details or isinstance(error, _CliCallError)
+                                                        or (not client.live and error.status < 500)):
+                    raise
+                poll_error = True
+                break
+            task = checked(update)
     except ProjectError as error:
         if not client.live or not error.details:
             raise
-        task = error.details
-    if (task['id'] != str(operation_id) or task['tool'] != 'audio-transcribe'
-            or (client.project and task['projectId'] != str(client.project))
-            or task['sourceAssetIds'] != [str(asset_id)]
-            or task['modelConfigIds'].get('audio.transcribe') != record['configId']
-            or task['modelSnapshots']['audio.transcribe']['modelId'] != model['modelId']):
-        raise ProjectError('Transcription receipt mismatch. / 转写回执与请求不符。', 409)
+        task = checked(error.details)
     outputs = []
     if task['status'] == 'succeeded':
         for item in task['outputs']:
@@ -1722,9 +1781,13 @@ def model_verify(ctx: typer.Context, deployment: Annotated[UUID, typer.Option()]
             if asset['id'] != item['id'] or asset['kind'] != 'text' or not asset.get('fingerprint'):
                 raise ProjectError('Invalid transcript asset. / 转写结果素材无效。', 409)
             outputs.append({'id': item['id'], 'fingerprint': asset['fingerprint']})
-    emit(dict(projectId=task['projectId'], taskId=task['id'], status=task['status'], placement=task['placement'],
-              deploymentId=record['id'], recipeId=record['recipeId'], configId=record['configId'], modelId=model['modelId'],
-              sourceAssetId=str(asset_id), sourceFingerprint=task['sourceFingerprint'], outputs=outputs))
+    receipt = dict(projectId=task['projectId'], taskId=task['id'], status=task['status'], placement=task['placement'],
+                   deploymentId=record['id'], recipeId=record['recipeId'], configId=record['configId'], modelId=model['modelId'],
+                   sourceAssetId=str(asset_id), sourceFingerprint=task['sourceFingerprint'], outputs=outputs)
+    if poll_error:
+        receipt['pollError'] = 'unavailable'
+    _release_session(client, best_effort=True)
+    emit(receipt)
     if not outputs:
         raise typer.Exit(1)
 

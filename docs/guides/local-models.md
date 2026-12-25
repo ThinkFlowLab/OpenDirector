@@ -183,7 +183,7 @@ opendirector --project PROJECT audio transcription-task TASK
 
 Verification submits an ordinary transcription task with the selected configuration. It waits up to 120 seconds by default. The JSON receipt identifies the task, input fingerprint, model and saved text assets. Check the transcript with `opendirector --project PROJECT asset read --id OUTPUT`. To place it on the canvas, run `opendirector --project PROJECT audio transcription-task TASK --action publish` separately.
 
-A nonzero exit with a pending receipt means the wait ended while the task was still running. Query the same task to check progress or errors. Repeating the same request with the same UUID reuses its result. Use a fresh UUID for a new inference. A successful receipt confirms technical completion. Review the text before adopting it.
+`--timeout` limits polling after submission. Use `--timeout 0` to return immediately after submission. If the wait expires, the CLI exits with a nonzero status and prints the last verified `queued` or `running` receipt. The server keeps the task. If the poll loses its connection, the receipt also includes `"pollError": "unavailable"`. Query the same task to check its current state. Repeating the same request with the same UUID reuses its result. Use a fresh UUID for a new inference. A successful receipt confirms technical completion. Review the text before adopting it.
 
 ## Compatibility and diagnostics
 

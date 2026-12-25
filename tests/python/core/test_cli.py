@@ -169,19 +169,146 @@ def test_model_verify_runs_a_pinned_transcription_without_publishing(monkeypatch
     client.query.assert_called_once_with('object.get', objectId=output)
 
 
-@pytest.mark.parametrize('poll', [False, True])
-def test_model_verify_preserves_failed_agent_task_receipts(monkeypatch, poll):
-    from io import BytesIO
-    from unittest.mock import MagicMock
-
+def _verification_case():
     project, deployment, config, asset, operation = [str(uuid4()) for _ in range(5)]
     recipe = dict(id='qwen3-asr-0.6b-cuda', engine='vllm-omni', capabilities=['asr'])
     model = 'Qwen/Qwen3-ASR-0.6B'
     inventory = dict(deployments=[dict(id=deployment, state='ready', recipeId=recipe['id'], configId=config)],
                      models=[dict(modelId=model, recipes=[recipe])])
-    task = dict(id=operation, projectId=project, tool='audio-transcribe', status='failed', placement='pending',
+    task = dict(id=operation, projectId=project, tool='audio-transcribe', status='queued', placement='pending',
                 sourceAssetIds=[asset], sourceFingerprint='source', modelConfigIds={'audio.transcribe': config},
-                modelSnapshots={'audio.transcribe': {'modelId': model}}, outputs=[], error='private failure')
+                modelSnapshots={'audio.transcribe': {'modelId': model}}, outputs=[])
+    args = ['--project', project, 'model', 'verify', '--deployment', deployment, '--asset-id', asset,
+            '--operation-id', operation]
+    return args, inventory, task
+
+
+@pytest.mark.parametrize('live', [False, True])
+@pytest.mark.parametrize('delay', ['sleep', 'poll', 'late-response', 'early-error', 'disconnect'])
+def test_model_verify_bounds_polling_and_keeps_the_last_task(monkeypatch, live, delay):
+    from types import SimpleNamespace
+
+    args, inventory, queued = _verification_case()
+    client = cli.Client(queued['projectId'], 'http://localhost', None, None)
+    client.live = live
+    client.open = Mock()
+    monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
+    now = 0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(cli, 'time', SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    calls = []
+
+    def respond(name, budget):
+        calls.append(name)
+        if len(calls) == 1:
+            return inventory
+        if len(calls) == 2:
+            return queued
+        assert len(calls) == 3
+        if delay == 'sleep':
+            sleep(.25)
+            return {**queued, 'status': 'running'}
+        if delay in ('poll', 'late-response'):
+            assert budget == .5
+            sleep(budget)
+            if delay == 'late-response':
+                return {**queued, 'status': 'failed'}
+        if delay == 'disconnect':
+            raise ConnectionResetError('private endpoint') if live else httpx.ReadError('private endpoint')
+        raise TimeoutError('stalled read') if live else httpx.ReadTimeout('stalled read')
+
+    if live:
+        from unittest.mock import MagicMock
+        client.gateway = dict(OPENDIRECTOR_AGENT_HOST='localhost', OPENDIRECTOR_AGENT_PORT='1234')
+
+        def connect(address, timeout):
+            sock = MagicMock()
+
+            def read(limit):
+                name = json.loads(sock.sendall.call_args.args[0])['name']
+                budget = sock.settimeout.call_args.args[0]
+                if name == 'transcription_task' and delay == 'poll':
+                    assert timeout <= .5
+                return json.dumps({'value': respond(name, budget)}).encode()
+
+            sock.makefile.return_value.__enter__.return_value.readline.side_effect = read
+            return sock
+
+        monkeypatch.setattr(cli.socket, 'create_connection', connect)
+    else:
+        def forward(request):
+            value = respond(request.method, request.extensions['timeout']['read'])
+            return httpx.Response(200, json=value)
+        client.http = httpx.Client(base_url='http://localhost', timeout=120, transport=httpx.MockTransport(forward))
+
+    result = CliRunner().invoke(cli.app, [*args, '--timeout', '1'])
+    assert calls == (['local_models', 'audio_transcribe', 'transcription_task'] if live else ['GET', 'POST', 'GET'])
+    assert result.exit_code == 1, result.exception
+    receipt = json.loads(result.output)
+    assert receipt['taskId'] == queued['id']
+    assert receipt['status'] == ('running' if delay == 'sleep' else 'queued')
+    assert receipt['outputs'] == []
+    if delay in ('early-error', 'disconnect'):
+        assert now == .5 and receipt['pollError'] == 'unavailable'
+        assert 'private endpoint' not in result.output
+    else:
+        assert now == 1 and 'pollError' not in receipt
+
+
+@pytest.mark.parametrize('cleanup', ['offline', 'stalled'])
+def test_model_verify_emits_one_receipt_when_session_release_fails(monkeypatch, capsys, cleanup):
+    from threading import Event
+    from time import monotonic
+
+    args, inventory, queued = _verification_case()
+    for name in ('OPENDIRECTOR_AGENT_HOST', 'OPENDIRECTOR_AGENT_SOCKET', 'OPENDIRECTOR_SESSION'):
+        monkeypatch.delenv(name, raising=False)
+    original = httpx.Client
+    releases = []
+    finished = Event()
+
+    def forward(request):
+        path = request.url.path
+        if path.endswith('/inventory'):
+            return httpx.Response(200, json=inventory)
+        if path.endswith('/open'):
+            return httpx.Response(200, json={})
+        if path.endswith('/tool-tasks'):
+            return httpx.Response(200, json=queued)
+        if request.method == 'DELETE':
+            assert path == '/api/creation/sessions/' + request.headers['X-OpenDirector-Session']
+            releases.append((request.extensions['timeout']['read'], monotonic()))
+            if cleanup == 'stalled':
+                finished.wait(2)
+                return httpx.Response(200, json={})
+        raise httpx.ConnectError('private endpoint')
+
+    monkeypatch.setattr(cli.httpx, 'Client', lambda **kwargs: original(**kwargs, transport=httpx.MockTransport(forward)))
+    monkeypatch.setattr(sys, 'argv', ['opendirector', *args, '--timeout', '1'])
+    try:
+        with pytest.raises(SystemExit) as result:
+            cli.main()
+    finally:
+        finished.set()
+    assert result.value.code == 1
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt['taskId'] == queued['id'] and receipt['status'] == 'queued'
+    assert receipt['pollError'] == 'unavailable'
+    assert len(releases) == 1 and 0 < releases[0][0] <= .25
+    assert monotonic() - releases[0][1] < 1
+
+
+@pytest.mark.parametrize('poll', [False, True])
+def test_model_verify_preserves_failed_agent_task_receipts(monkeypatch, poll):
+    from io import BytesIO
+    from unittest.mock import MagicMock
+
+    args, inventory, queued = _verification_case()
+    task = {**queued, 'status': 'failed', 'error': 'private failure'}
     monkeypatch.setenv('OPENDIRECTOR_AGENT_HOST', 'localhost')
     monkeypatch.setenv('OPENDIRECTOR_AGENT_PORT', '1234')
 
@@ -191,9 +318,7 @@ def test_model_verify_preserves_failed_agent_task_receipts(monkeypatch, poll):
         sock.makefile.return_value.__enter__.return_value = BytesIO((json.dumps(wire) + '\n').encode())
         return sock
 
-    prefix = [inventory, {'status': 'queued'}] if poll else [inventory]
-    args = ['--project', project, 'model', 'verify', '--deployment', deployment, '--asset-id', asset,
-            '--operation-id', operation]
+    prefix = [inventory, queued] if poll else [inventory]
     for value in (task, {'error': 'gateway unavailable'}, {**task, 'id': str(uuid4())}):
         sockets = [connection(item) for item in [*prefix, value]]
         monkeypatch.setattr(cli.socket, 'create_connection', Mock(side_effect=sockets))
@@ -201,8 +326,12 @@ def test_model_verify_preserves_failed_agent_task_receipts(monkeypatch, poll):
         assert result.exit_code == 1
         if value is task:
             receipt = json.loads(result.output)
-            assert receipt['taskId'] == operation and receipt['status'] == 'failed'
+            assert receipt['taskId'] == task['id'] and receipt['status'] == 'failed'
             assert receipt['placement'] == 'pending' and 'private failure' not in result.output
+        elif poll:
+            receipt = json.loads(result.output)
+            assert receipt['taskId'] == queued['id'] and receipt['status'] == 'queued'
+            assert receipt['pollError'] == 'unavailable' and 'private failure' not in result.output
         else:
             assert isinstance(result.exception, ProjectError) and not result.output
 
