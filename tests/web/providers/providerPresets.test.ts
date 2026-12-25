@@ -596,7 +596,7 @@ test("Provider Presets — MartLLM preset offers chat, images and speech through
   {
     const preset = PROVIDER_PRESETS.find((item) => item.id === "martllm")!;
     const saved = [
-      ["agent", "anthropic/claude-sonnet-5.5"],
+      ["agent", "deepseek/deepseek-v4.1-flash"],
       ["image", "google/nano-banana-3"],
       ["audio", "venice/kokoro-tts"],
     ] as const;
