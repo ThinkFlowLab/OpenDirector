@@ -1713,7 +1713,7 @@ def model_availability(ctx: typer.Context,
 def model_deploy(ctx: typer.Context,
                  recipe: Annotated[str, typer.Option(help='Recipe ID from model local. / model local 中的配方 ID。')],
                  action: Literal['deploy', 'status', 'retry', 'stop'] = 'deploy',
-                 deployment: Annotated[UUID | None, typer.Option(help='Required for retry and stop. / 重试和停止时必填。')] = None,
+                 deployment: Annotated[UUID | None, typer.Option(help='vLLM-Omni only. UUID required for retry and stop. / 仅限 vLLM-Omni，重试和停止时须提供部署 UUID。')] = None,
                  accept_license: Annotated[bool, typer.Option('--accept-license', help='Accept the selected recipe license. / 接受所选配方的许可协议。')] = False,
                  capability: Annotated[list[str] | None, typer.Option(help='H3 mode, repeat as needed. / H3 模式，可重复。')] = None):
     client = ctx.obj
@@ -1723,7 +1723,7 @@ def model_deploy(ctx: typer.Context,
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}', recipe):
         raise typer.BadParameter('Choose a recipe from model local. / 请从 model local 中选择配方。')
     if (action in ('retry', 'stop')) != (deployment is not None):
-        raise typer.BadParameter('Use --deployment only and always with retry or stop. / 仅重试和停止时必须指定 --deployment。')
+        raise typer.BadParameter('Use --deployment <UUID> only for vLLM-Omni retry or stop. / 仅 vLLM-Omni 重试和停止时须指定 --deployment <UUID>。')
     if action != 'deploy' and (accept_license or capability):
         raise typer.BadParameter('License and capability options require deploy. / 许可和模式选项仅用于部署。')
     path = f'/api/local-models/recipes/{recipe}'

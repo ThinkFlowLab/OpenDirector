@@ -99,9 +99,18 @@ opendirector model deploy --recipe qwen3-asr-0.6b-cuda
 opendirector model deploy --recipe qwen3-asr-0.6b-cuda --action status
 ```
 
-Read `deployment.progress` and `errorCode` in the JSON response. A status query returns the server’s fields unchanged. Wait for `ready` before inference. Keep the returned deployment ID. For vLLM-Omni, add `--action stop --deployment <id>` to cancel setup or stop an idle service, or `--action retry --deployment <id>` to resume after a failure, cancellation or host restart. Retry uses the same model configuration and the manager’s cache checks. A repeated request while busy does not launch a second copy.
+Check `deployment.progress`, `deployment.state` and `deployment.errorCode` in the response. Agent sessions retain their existing list, start and stop permissions.
 
-A license is never accepted automatically. For Windows H3 Lite, read the license in Settings and, only if you agree, run `opendirector model deploy --recipe comfyui-h3-lite --capability t2v --accept-license`. Repeat `--capability` for more modes. Run the same command to retry that installation. Omit both flags for vLLM-Omni. Agent sessions retain their existing list, start and stop permissions.
+**vLLM-Omni** starts the model as part of deployment. Wait for `ready` before inference. Keep the deployment UUID. Use `--action stop --deployment <UUID>` to cancel setup or stop an idle service. After a failure, cancellation or host restart, use `--action retry --deployment <UUID>` to reuse the configuration and cache checks. Repeating a request while busy does not launch a second copy. Omit `--accept-license` and `--capability` for this engine.
+
+**Windows H3 Lite** installs the selected modes separately from starting the service. Read the license in Settings. Only if you agree, run `opendirector model deploy --recipe comfyui-h3-lite --capability t2v --accept-license`. Repeat `--capability` for more modes. To retry installation, repeat the install command.
+
+Check `opendirector model deploy --recipe comfyui-h3-lite --action status`. When `deployment.installed` is `true` and the state is `stopped`, start H3 using its recipe ID as the deployment ID. Check for `running` before inference. The workflow loads weights on demand.
+
+```sh
+opendirector model local --action start --recipe comfyui-h3-lite --deployment comfyui-h3-lite
+opendirector model deploy --recipe comfyui-h3-lite --action status
+```
 
 ## Apple Silicon
 

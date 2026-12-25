@@ -99,9 +99,18 @@ opendirector model deploy --recipe qwen3-asr-0.6b-cuda
 opendirector model deploy --recipe qwen3-asr-0.6b-cuda --action status
 ```
 
-查看 JSON 回执中的 `deployment.progress` 和 `errorCode`。状态查询原样返回服务端字段。请等状态变成 `ready` 再推理，并保存返回的部署 ID。对于 vLLM-Omni，加 `--action stop --deployment <id>` 可取消部署或停止空闲服务。失败、取消或主机重启后，加 `--action retry --deployment <id>` 可沿用同一模型配置和管理器的缓存校验再次启动。任务执行中重复请求不会启动第二个实例。
+查看回执中的 `deployment.progress`、`deployment.state` 和 `deployment.errorCode`。智能体会话仍只允许列出模型、启动或停止已安装的模型。
 
-命令不会自动接受许可。安装 Windows H3 Lite 时，请先在设置中阅读许可协议。仅在同意后执行 `opendirector model deploy --recipe comfyui-h3-lite --capability t2v --accept-license`。可重复指定 `--capability` 选择更多模式。重试该安装时再次执行相同命令。vLLM-Omni 不传这两个参数。智能体会话仍只允许列出模型、启动或停止已安装的模型。
+**vLLM-Omni** 部署时会自动启动模型。请等状态变成 `ready` 再推理，并保留部署 UUID。加 `--action stop --deployment <UUID>` 可取消部署或停止空闲服务。失败、取消或主机重启后，加 `--action retry --deployment <UUID>` 可沿用原配置和缓存校验重试。任务执行中重复请求不会启动第二个实例。此引擎不传 `--accept-license` 和 `--capability`。
+
+**Windows H3 Lite** 分两步安装和启动。先在设置中阅读许可协议，仅在同意后执行 `opendirector model deploy --recipe comfyui-h3-lite --capability t2v --accept-license`。可重复指定 `--capability` 选择更多模式。重试安装时再次执行相同命令。
+
+用 `opendirector model deploy --recipe comfyui-h3-lite --action status` 查询状态。当 `deployment.installed` 为 `true` 且状态为 `stopped` 时，用配方 ID 作为部署 ID 启动 H3。确认状态变成 `running` 后再推理。工作流会按需加载权重。
+
+```sh
+opendirector model local --action start --recipe comfyui-h3-lite --deployment comfyui-h3-lite
+opendirector model deploy --recipe comfyui-h3-lite --action status
+```
 
 ## Apple Silicon
 
