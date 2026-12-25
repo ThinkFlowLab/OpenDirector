@@ -719,7 +719,7 @@ export function ModelServiceForm({
         {allowedStages.length > 0 && (
           <fieldset
             className="cw-model-connection cw-provider-stage"
-            disabled={locked}
+            disabled={locked || reuseOnly}
             aria-label={t("models.service.stage")}
           >
             <div className="cw-model-connection-field">

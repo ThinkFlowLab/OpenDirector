@@ -1689,6 +1689,29 @@ test("a saved generic self-hosted OpenAI connection stays custom", () => {
   }
 });
 
+test("a generic OpenAI API connection on the local URL stays custom", () => {
+  const local = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  const rules = { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] };
+  const previous = getActiveLocale();
+  try {
+    for (const kind of ["agent", "image", "audio"] as const) {
+      const model: ModelConfig = {
+        ...local, id: "saved-generic-api", kind, protocol: "openai", connectionType: "api",
+        authMode: "bearer", modelId: "m", inputRules: rules,
+      };
+      assert.equal(providerPresetFor(model), "custom");
+      assert.equal(providerPresetFor({ ...model, presetId: LOCAL_OMNI_PRESET_ID }), "custom");
+      assert.equal(presetIdentityForReuse(model, kind), null);
+      setActiveLocale("en-US");
+      assert.equal(providerLabel(model), "OpenAI compatible");
+      setActiveLocale("zh-CN");
+      assert.equal(providerLabel(model), "OpenAI 兼容");
+    }
+  } finally {
+    setActiveLocale(previous);
+  }
+});
+
 test("the music setup keeps the local service and its music stage", () => {
   const options = providerOptions("audio", (protocol) =>
     firstRunModelKind({ kind: "audio", protocol }, "lyrics_to_music"));

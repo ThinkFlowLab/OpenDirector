@@ -585,7 +585,8 @@ export function providerPresetFor(model: ModelConfig): string {
       (preset) =>
         preset.kinds.includes(model.kind) &&
         presetProtocol(preset, model.kind) === model.protocol &&
-        presetMatchesUrl(preset, url),
+        presetMatchesUrl(preset, url) &&
+        (preset.connectionType === "api" || model.protocol !== "openai"),
     )?.id ?? "custom"
   );
 }

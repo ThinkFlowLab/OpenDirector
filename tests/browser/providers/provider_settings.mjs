@@ -238,6 +238,42 @@ try {
   await page.getByRole("button", { name: "Add service", exact: true }).click();
   await page.getByRole("combobox", { name: "Provider", exact: true }).click();
   await page.getByRole("option", { name: "OpenAI compatible", exact: true }).click();
+  await page.getByLabel("Service URL (Base URL)", { exact: true }).fill("http://127.0.0.1:8000/v1");
+  await page.getByRole("checkbox", { name: "No key required", exact: true }).check();
+  await addModel("generic-api-loopback");
+  await page.getByRole("button", { name: "Save service", exact: true }).click();
+  await page.getByRole("button", { name: "Add service", exact: true }).waitFor();
+  const genericApi = (await call("/api/model-configs")).filter(
+    (model) => model.modelId === "generic-api-loopback",
+  );
+  assert.equal(genericApi.length, 1);
+  assert.equal(genericApi[0].connectionType, "api");
+  assert.equal(genericApi[0].protocol, "openai");
+  assert.equal("presetId" in genericApi[0], false);
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Model connections", exact: true }).click();
+  await page.locator(".cw-model-setup-row").filter({ hasText: "Image model" }).getByRole("button").click();
+  const genericApiService = page.locator(".cw-model-service").filter({ hasText: "generic-api-loopback" });
+  await genericApiService.waitFor();
+  assert.match(await genericApiService.innerText(), /OpenAI compatible/);
+  await genericApiService.getByRole("button", { name: "Manage", exact: true }).click();
+  assert.equal(
+    await page.getByRole("combobox", { name: "Provider", exact: true }).innerText(),
+    "OpenAI compatible",
+  );
+  assert.equal(await page.getByRole("combobox", { name: "Stage", exact: true }).count(), 0);
+  assert.equal(
+    await page.getByLabel("Service URL (Base URL)", { exact: true }).inputValue(),
+    "http://127.0.0.1:8000/v1",
+  );
+  await page.getByRole("checkbox", { name: "generic-api-loopback", exact: true }).waitFor();
+  assert.equal(await page.getByRole("checkbox", { name: "generic-api-loopback", exact: true }).isChecked(), true);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await page.getByRole("button", { name: "Add service", exact: true }).click();
+  await page.getByRole("combobox", { name: "Provider", exact: true }).click();
+  await page.getByRole("option", { name: "OpenAI compatible", exact: true }).click();
   await page
     .getByLabel("Service URL (Base URL)", { exact: true })
     .fill("http://127.0.0.1:8000/v1");
@@ -565,6 +601,48 @@ try {
     assert.ok(await icon.evaluate((image) => image.naturalWidth > 0));
   }
   await page.screenshot({ path: "/tmp/harness-logos-fixed.png" });
+
+  const setupPage = await browser.newPage({ locale: "en-US", viewport: { width: 1280, height: 800 } });
+  setupPage.setDefaultTimeout(15000);
+  await setupPage.addInitScript(() => {
+    localStorage.setItem("opendirector.locale.v1", "en-US");
+  });
+  await setupPage.route("**/assistant/runtimes/default/status", (route) => route.fulfill({
+    json: { id: "default", label: "Default", group: "default", modelSource: "settings", modelOverride: false, available: true, status: "ready" },
+  }));
+  await setupPage.route(/\/api\/model-configs$/, async (route) => {
+    const response = await route.fetch();
+    const configs = await response.json();
+    await route.fulfill({
+      response,
+      json: configs.filter((item) => ["fixture-agent", "fixture-image", "omni-image"].includes(item.modelId)),
+    });
+  });
+  const setupProjectId = crypto.randomUUID();
+  await call(`/api/creation/projects/${setupProjectId}/commands`, {
+    commandId: crypto.randomUUID(), projectId: setupProjectId,
+    type: "project.create", payload: { name: `Setup reuse ${setupProjectId.slice(0, 8)}` },
+  });
+  await setupPage.goto(`${base}/ai-tool/ai-canvas/${setupProjectId}?setup=welcome&from=onboarding`);
+  const setupWelcome = setupPage.locator("dialog.cw-welcome");
+  await setupWelcome.getByRole("heading", { name: "Welcome to OpenDirector" }).waitFor();
+  await setupWelcome.getByRole("button", { name: "Get started", exact: true }).click();
+  await setupWelcome.getByRole("heading", { name: "Connect an LLM" }).waitFor();
+  await setupWelcome.getByRole("button", { name: "Set up a language model", exact: true }).click();
+  await setupWelcome.getByRole("button", { name: /^fixture-agent/ }).click();
+  await setupWelcome.getByRole("heading", { name: "Choose how to create" }).waitFor();
+  await setupWelcome.getByRole("button", { name: "Create on canvas", exact: true }).click();
+  await setupWelcome.getByRole("heading", { name: "How would you like to start your canvas?" }).waitFor();
+  await setupWelcome.getByRole("checkbox", { name: "Generate an image" }).check();
+  await setupWelcome.getByRole("button", { name: "Start creating", exact: true }).waitFor();
+  await setupWelcome.getByRole("button", { name: "Add a model", exact: true }).click();
+  const setupForm = setupWelcome.locator("form.cw-model-editor");
+  await setupForm.waitFor();
+  await setupWelcome.getByRole("button", { name: "Reuse saved connection · omni-image", exact: true }).click();
+  const stageFieldset = setupForm.locator("fieldset.cw-provider-stage");
+  await stageFieldset.waitFor();
+  assert.equal(await stageFieldset.evaluate((element) => element.disabled), true);
+  await setupPage.close();
   console.log(
     JSON.stringify({
       passed: true,
@@ -585,6 +663,8 @@ try {
         "saved speech-recognition stage survives reload",
         "legacy vLLM-Omni preset identity maps to the local service and stage",
         "changing Stage on a saved adapted video connection resets adapter and capabilities",
+        "a generic OpenAI API connection on the local URL stays OpenAI compatible",
+        "setup reuse keeps the Stage control locked",
       ],
     }),
   );
