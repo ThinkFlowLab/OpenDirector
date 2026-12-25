@@ -36,6 +36,11 @@ import {
   CHAT_REFERENCE_RULES,
   referenceInsertion,
 } from "./chatReferenceInsertion.ts";
+import {
+  confirmInsertCaret,
+  confirmRestoreCaret,
+  shouldRestoreEditorFocus,
+} from "./composerConfirm.ts";
 import { presetPart, withoutPresetParts, withPresetPart } from "./promptSkill.ts";
 import type { ReferenceRules } from "./chatReferenceInsertion.ts";
 import {
@@ -105,7 +110,10 @@ export interface ChatReferenceEditorHandle {
     range?: Caret,
     deduplicate?: boolean,
     instruction?: DraftInstruction,
+    pendingConfirm?: boolean,
   ) => boolean;
+  /** Resolve after the current IME composition ends (or immediately). */
+  whenNotComposing: (signal?: AbortSignal) => Promise<void>;
 }
 interface Props {
   scope: string;
@@ -225,6 +233,7 @@ export function ChatReferenceEditor({
     future = useRef<Snapshot[]>([]),
     lastEdit = useRef(0);
   const composing = useRef(false),
+    compositionWaiters = useRef<Array<() => void>>([]),
     choosing = useRef(false),
     alive = useRef(true);
   const preparation = useRef<AbortController | null>(null),
@@ -489,11 +498,16 @@ export function ChatReferenceEditor({
     at = rangeRef.current ?? caret(),
     deduplicate = false,
     instruction?: DraftInstruction,
+    pendingConfirm = false,
   ) {
     try {
+      const target = pendingConfirm
+        ? confirmInsertCaret(at, editingText(current.current).length)
+        : at;
+      const liveCaret = pendingConfirm && root.current ? selection(root.current) : null;
       const next = referenceInsertion(
         instruction?.refresh ? currentReferences(current.current, added) : current.current,
-        at,
+        target,
         added,
         latest.current.assets,
         rules,
@@ -508,14 +522,28 @@ export function ChatReferenceEditor({
         next.content = editContent(next.content, next.caret, suffix);
         const end = next.caret.end + editingText(suffix).length;
         next.caret = { start: end, end };
+      } else if (pendingConfirm) {
+        next.caret = confirmRestoreCaret(
+          target.end,
+          Math.max(0, next.caret.end - target.end),
+          liveCaret,
+          next.caret,
+        );
       }
       if (!publish(next.content, next.caret, true, false, added)) return false;
       rangeRef.current = null;
       setRange(null);
       dismissed.current = null;
-      // Preparing assets may disable editing until the next React commit.
+      const restore = next.caret;
       requestAnimationFrame(() => {
-        if (alive.current) focus(next.caret);
+        if (!alive.current) return;
+        if (
+          pendingConfirm &&
+          root.current &&
+          !shouldRestoreEditorFocus(document.activeElement, root.current)
+        )
+          return;
+        focus(restore);
       });
       return true;
     } catch (error) {
@@ -815,6 +843,31 @@ export function ChatReferenceEditor({
         focus();
       }
     },
+    whenNotComposing: (signal) => {
+      if (!composing.current) return Promise.resolve();
+      return new Promise<void>((resolve, reject) => {
+        const finish = () => {
+          signal?.removeEventListener("abort", onAbort);
+          compositionWaiters.current = compositionWaiters.current.filter(
+            (waiter) => waiter !== onReady,
+          );
+        };
+        const onReady = () => {
+          finish();
+          resolve();
+        };
+        const onAbort = () => {
+          finish();
+          reject(new DOMException("Aborted", "AbortError"));
+        };
+        if (signal?.aborted) {
+          onAbort();
+          return;
+        }
+        signal?.addEventListener("abort", onAbort, { once: true });
+        compositionWaiters.current.push(onReady);
+      });
+    },
   }));
   useLayoutEffect(() => {
     if (
@@ -905,6 +958,8 @@ export function ChatReferenceEditor({
     return () => {
       alive.current = false;
       preparation.current?.abort();
+      const waiters = compositionWaiters.current.splice(0);
+      for (const waiter of waiters) waiter();
     };
   }, []);
   useEffect(() => {
@@ -1063,6 +1118,8 @@ export function ChatReferenceEditor({
           composing.current = false;
           if (root.current) delete root.current.dataset.composing;
           input();
+          const waiters = compositionWaiters.current.splice(0);
+          for (const waiter of waiters) waiter();
         }}
         onInput={input}
         onFocus={(event) => {
