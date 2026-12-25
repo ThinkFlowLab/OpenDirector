@@ -1154,6 +1154,8 @@ class SkillLibrary:
         file_refs = tuple((rel, Path(abs_path)) for rel, abs_path, _ in sorted_files)
         meta = None
         try:
+            if skill_info.st_size > SKILL_MAX_DOCUMENT_BYTES:
+                raise _InvalidDocument('SKILL.md exceeds the size limit')
             document = _normalize_text(Path(skill_path_text).read_bytes())
             document_bytes = document.encode('utf-8')
             metadata, _, _ = _parse_metadata(document, require_body=False)
@@ -1194,6 +1196,8 @@ class SkillLibrary:
             raw_files: dict[str, bytes] = {}
             for rel, path in files:
                 raw_files[rel] = path.read_bytes()
+            if len(raw_files['SKILL.md']) > SKILL_MAX_DOCUMENT_BYTES:
+                raise _InvalidDocument('SKILL.md exceeds the size limit')
             document = _normalize_text(raw_files['SKILL.md'])
             document_bytes = document.encode('utf-8')
             metadata, _, normalized = _parse_metadata(document, require_body=False)

@@ -680,8 +680,12 @@ class AgentTools:
         if name == 'skill_content':
             query = TypeAdapter(dict[str, str]).validate_python(arguments, strict=True)
             snapshots = {root.name: root for root in reversed(roots)}
-            catalog = [dict(item, filePath=str(snapshots[item['name']] / 'SKILL.md'))
-                       for item in skill_catalog or () if item['name'] in snapshots]
+            catalog = []
+            for item in skill_catalog or ():
+                if 'document' in item and 'resources' in item:
+                    catalog.append(item)
+                elif item['name'] in snapshots:
+                    catalog.append(dict(item, filePath=str(snapshots[item['name']] / 'SKILL.md')))
             return await asyncio.to_thread(present_skills, catalog, query.get('name'), query.get('path'))
         if name in {'audio_transcribe', 'video_compress', 'video_matting', 'video_depth_capture', 'video_mask_composite',
                     'video_structure_reference', 'video_blockout', *TASK_TOOLS}:

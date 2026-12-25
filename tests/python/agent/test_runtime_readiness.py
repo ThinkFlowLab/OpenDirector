@@ -259,32 +259,27 @@ def test_bundled_readiness_runs_binary(tmp_path, monkeypatch, content, expected)
     assert asyncio.run(runtime.runtime_readiness('default')) == expected
 
 
-def test_skill_endpoint_reports_incomplete_bundled_install(tmp_path, monkeypatch):
+def test_skill_endpoint_does_not_require_bundled_runtime_install(tmp_path, monkeypatch):
     from uuid import uuid4
 
     from fastapi.testclient import TestClient
     from opendirector.infrastructure.local_projects import LocalProjects
     from opendirector_api.main import create_app
 
-    binary = tmp_path / 'opencode.exe'
+    binary = tmp_path / 'opencode'
     binary.write_text('echo "postinstall was not run"\nexit 1\n')
     binary.chmod(0o755)
-    monkeypatch.setattr('opendirector.agent.skills.executable', lambda _: str(binary))
+    monkeypatch.setenv('PATH', str(tmp_path))
     pid = str(uuid4())
     path = f'/api/creation/projects/{pid}'
     with TestClient(create_app(LocalProjects(tmp_path)), headers={
         'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
         assert client.post(path + '/commands', json={'type': 'project.create', 'projectId': pid,
-            'commandId': str(uuid4()), 'payload': {'name': 'Incomplete install'}}).status_code == 200
+            'commandId': str(uuid4()), 'payload': {'name': 'No bundled CLI'}}).status_code == 200
         response = client.get(path + '/assistant/skills')
-        assert response.status_code == 503
-        assert response.json()['code'] == 'agent_dependency_unavailable'
-        assert 'pip install' in response.json()['detail']
-        english = client.get(path + '/assistant/skills', headers={'Accept-Language': 'en-US'})
-        assert english.status_code == 503
-        assert 'pip install' in english.json()['detail']
-        assert 'Bundled Agent' in english.json()['detail']
-        assert '磁盘空间' not in response.json()['detail']
+        assert response.status_code == 200
+        assert isinstance(response.json(), list)
+        assert all(set(item) == {'name', 'description', 'source'} for item in response.json())
 
 def test_jiuwenswarm_readiness_uses_the_executable_installation_resolved(monkeypatch):
     """Only runtime.installation() is mocked: the resolved path must reach the CLI call."""

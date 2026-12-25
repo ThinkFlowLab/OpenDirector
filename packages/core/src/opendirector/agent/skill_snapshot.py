@@ -1,10 +1,23 @@
-"""Per-turn skill copies shared by native runtime adapters."""
-from pathlib import Path
+"""Per-turn skill copies and immutable accepted-turn skill snapshots."""
+import base64
+import binascii
+import hashlib
+import json
 import os
+from pathlib import Path
+import re
 import shutil
 import stat
+from uuid import UUID
 
 from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure.local_projects import read_json, write_json
+
+SKILL_MAX_DOCUMENT_BYTES = 64 * 1024
+_SNAPSHOT_MAX_BYTES = 64 * 1024 * 1024
+_DIGEST = re.compile(r'^sha256:([0-9a-f]{64})$')
+_COMPACT_FIELDS = ('name', 'description', 'source', 'layer', 'skillId', 'version', 'documentFingerprint')
+_LAYERS = {'builtin', 'user', 'project', 'workspace'}
 
 
 def _copy_path(path: Path) -> str:
@@ -22,6 +35,53 @@ def _is_link(path: Path) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & 0x400)
 
 
+def _exists_or_link(path: Path) -> bool:
+    try:
+        path.lstat()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def _unavailable() -> ProjectError:
+    return ProjectError('本轮消息保存的技能快照不可用，请重新发送消息并选择技能。', 409,
+                        code='skill_snapshot_unavailable')
+
+
+def _invalid_path() -> ProjectError:
+    return ProjectError('技能名称不能包含路径。')
+
+
+def _resource_path(path: str) -> str:
+    if not isinstance(path, str) or not path or '\0' in path or '\\' in path or path.startswith('/'):
+        raise ValueError('invalid resource path')
+    if re.match(r'^[A-Za-z]:', path):
+        raise ValueError('absolute resource path')
+    parts = path.split('/')
+    if any(part in {'', '.', '..'} or part.startswith('.') or ':' in part
+           or part in {'__pycache__', 'node_modules'}
+           or any(ord(ch) < 32 or ord(ch) == 127 for ch in part) for part in parts):
+        raise ValueError('unsafe resource path')
+    return '/'.join(parts)
+
+
+def _skill_name(name) -> str:
+    if (not isinstance(name, str) or not name or name in {'.', '..'} or Path(name).name != name
+            or '\\' in name or '/' in name or '\0' in name):
+        raise ValueError('invalid skill name')
+    return name
+
+
+def _fingerprint(document: bytes, resources: list[tuple[str, bytes]]) -> str:
+    files = {'SKILL.md': document}
+    for path, data in resources:
+        files[path] = data
+    digest = hashlib.sha256()
+    for path in sorted(files):
+        digest.update(path.encode('utf-8') + b'\0' + hashlib.sha256(files[path]).digest())
+    return 'sha256:' + digest.hexdigest()
+
+
 def copy_skill_tree(source: Path, destination: Path) -> None:
     """Copy a selected skill's resources without following filesystem aliases."""
     if _is_link(source):
@@ -30,20 +90,284 @@ def copy_skill_tree(source: Path, destination: Path) -> None:
         ignore=lambda parent, names: [name for name in names if _is_link(Path(parent, name))])
 
 
+def _write_inline_skill(destination: Path, item: dict) -> None:
+    _skill_name(item['name'])
+    Path(_copy_path(destination)).mkdir(parents=True)
+    document = item.get('document')
+    if not isinstance(document, str):
+        raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable')
+    document_bytes = document.encode('utf-8')
+    if len(document_bytes) > SKILL_MAX_DOCUMENT_BYTES:
+        raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable')
+    resources = item.get('resources')
+    if not isinstance(resources, list):
+        raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable')
+    seen: set[str] = set()
+    files: list[tuple[str, bytes]] = []
+    for resource in resources:
+        if not isinstance(resource, dict) or not isinstance(resource.get('data'), (bytes, bytearray)):
+            raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable')
+        try:
+            path = _resource_path(resource.get('path'))
+        except ValueError:
+            raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable') from None
+        if path == 'SKILL.md' or path in seen:
+            raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable')
+        seen.add(path)
+        data = bytes(resource['data'])
+        files.append((path, data))
+    if item.get('documentFingerprint') and _fingerprint(document_bytes, files) != item['documentFingerprint']:
+        raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable')
+    target = Path(_copy_path(destination / 'SKILL.md'))
+    target.write_bytes(document_bytes)
+    for path, data in files:
+        target_path = destination.joinpath(*path.split('/'))
+        parent = target_path.parent
+        Path(_copy_path(parent)).mkdir(parents=True, exist_ok=True)
+        if _is_link(parent) or parent.resolve() != parent.absolute():
+            raise ProjectError('技能快照目录不能是符号链接。')
+        Path(_copy_path(target_path)).write_bytes(data)
+
+
 def prepare_skills(directory: Path, catalog: list[dict]) -> list[Path]:
     root = directory / '.agents/skills'
-    if any((path.exists() or path.is_symlink()) and _is_link(path) for path in (root.parent, root)):
+    if any(_exists_or_link(path) and _is_link(path) for path in (root.parent, root)):
         raise ProjectError('技能快照目录不能是符号链接。')
     if root.is_dir():
-        shutil.rmtree(root)
-    root.mkdir(parents=True)
+        shutil.rmtree(_copy_path(root))
+    Path(_copy_path(root)).mkdir(parents=True)
     for item in catalog:
-        source = Path(item['filePath']).parent
-        if _is_link(Path(item['filePath'])):
-            raise ProjectError('技能入口不能是符号链接。')
-        name = item['name']
-        if name in {'.', '..'} or Path(name).name != name or '\\' in name:
-            raise ProjectError('技能名称不能包含路径。')
+        name = _skill_name(item.get('name'))
         destination = root / name
-        copy_skill_tree(source, destination)
+        if 'document' in item and 'resources' in item:
+            try:
+                _write_inline_skill(destination, item)
+            except ValueError:
+                raise _invalid_path() from None
+            continue
+        entry = Path(item['filePath'])
+        try:
+            if _is_link(entry) or _is_link(entry.parent):
+                raise ProjectError('技能入口不能是符号链接。')
+        except OSError:
+            raise ProjectError('技能入口不可用。') from None
+        copy_skill_tree(entry.parent, destination)
     return [path for path in root.iterdir() if path.is_dir()]
+
+
+def compact_skill(entry: dict) -> dict:
+    return {key: entry[key] for key in _COMPACT_FIELDS}
+
+
+def _canonical(payload: dict) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+
+
+def _serialize_entry(entry: dict) -> dict:
+    if not isinstance(entry, dict):
+        raise ValueError('entry')
+    name = _skill_name(entry.get('name'))
+    description = entry.get('description')
+    source, layer = entry.get('source'), entry.get('layer')
+    if (not isinstance(description, str) or not description or source not in _LAYERS or layer not in _LAYERS
+            or source != layer):
+        raise ValueError('metadata')
+    skill_id = entry.get('skillId')
+    UUID(str(skill_id))
+    version = entry.get('version')
+    if type(version) is not int or version < 1:
+        raise ValueError('version')
+    document = entry.get('document')
+    if not isinstance(document, str) or len(document.encode('utf-8')) > SKILL_MAX_DOCUMENT_BYTES:
+        raise ValueError('document')
+    document_bytes = document.encode('utf-8')
+    resources = entry.get('resources')
+    if not isinstance(resources, list):
+        raise ValueError('resources')
+    serialized_resources = []
+    files: list[tuple[str, bytes]] = []
+    seen: set[str] = set()
+    for resource in resources:
+        if not isinstance(resource, dict) or not isinstance(resource.get('data'), (bytes, bytearray)):
+            raise ValueError('resource')
+        path = _resource_path(resource.get('path'))
+        if path == 'SKILL.md' or path in seen:
+            raise ValueError('duplicate resource')
+        seen.add(path)
+        data = bytes(resource['data'])
+        digest = hashlib.sha256(data).hexdigest()
+        if resource.get('digest') != digest or resource.get('size') != len(data):
+            raise ValueError('resource digest')
+        files.append((path, data))
+        serialized_resources.append({
+            'path': path, 'digest': digest, 'size': len(data),
+            'data': base64.b64encode(data).decode('ascii'),
+        })
+    fingerprint = entry.get('documentFingerprint')
+    if fingerprint != _fingerprint(document_bytes, files):
+        raise ValueError('fingerprint')
+    return {
+        'name': name, 'description': description, 'source': source, 'layer': layer,
+        'skillId': str(skill_id), 'version': version, 'documentFingerprint': fingerprint,
+        'document': document, 'resources': serialized_resources,
+    }
+
+
+def _comparable_compact(value) -> dict:
+    if not isinstance(value, dict) or set(value) != set(_COMPACT_FIELDS):
+        raise ValueError('compact ref')
+    UUID(str(value['skillId']))
+    if (not isinstance(value['name'], str) or not isinstance(value['description'], str)
+            or value['source'] not in _LAYERS or value['layer'] not in _LAYERS
+            or type(value['version']) is not int or value['version'] < 1
+            or not isinstance(value['documentFingerprint'], str)
+            or _DIGEST.fullmatch(value['documentFingerprint']) is None):
+        raise ValueError('compact metadata')
+    return {key: value[key] for key in _COMPACT_FIELDS}
+
+
+def _snapshot_directory(directory: Path) -> Path:
+    base = Path(directory)
+    for path in (base, base / 'agent-runs', base / 'agent-runs' / 'skill-snapshots'):
+        if _exists_or_link(path) and (_is_link(path) or not path.is_dir()):
+            raise ProjectError('技能快照目录不能是符号链接。', 409, code='storage_unavailable')
+    target = base / 'agent-runs' / 'skill-snapshots'
+    target.mkdir(parents=True, exist_ok=True)
+    if _is_link(target) or target.resolve() != target.absolute():
+        raise ProjectError('技能快照目录不能是符号链接。', 409, code='storage_unavailable')
+    return target
+
+
+def _snapshot_path(directory: Path, digest: str) -> Path:
+    match = _DIGEST.fullmatch(digest) if isinstance(digest, str) else None
+    if match is None:
+        raise _unavailable()
+    return Path(directory) / 'agent-runs' / 'skill-snapshots' / f'{match.group(1)}.json'
+
+
+def write_skill_snapshot(directory: Path, entries: list[dict]) -> dict:
+    """Persist full normalized content for selected skills and return its compact ref."""
+    ordered = sorted(entries, key=lambda item: item['name'])
+    try:
+        serialized = [_serialize_entry(entry) for entry in ordered]
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable') from None
+    names = [item['name'].casefold() for item in serialized]
+    if len(set(names)) != len(names):
+        raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable')
+    payload = {'schemaVersion': 1, 'skills': serialized}
+    digest = 'sha256:' + hashlib.sha256(_canonical(payload)).hexdigest()
+    stored = {**payload, 'digest': digest}
+    target = _snapshot_path(directory, digest)
+    try:
+        _snapshot_directory(directory)
+    except OSError:
+        raise ProjectError('技能快照目录不可用。', 503, code='skill_snapshot_unavailable') from None
+    try:
+        write_json(target, stored)
+    except ProjectError:
+        raise
+    except OSError:
+        raise ProjectError('技能快照存储不可用。', 503, code='skill_snapshot_unavailable') from None
+    return {'digest': digest, 'skills': [compact_skill(item) for item in ordered]}
+
+
+def _load_payload(path: Path) -> dict:
+    try:
+        info = path.lstat()
+        if (stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_size > _SNAPSHOT_MAX_BYTES):
+            raise _unavailable()
+    except OSError:
+        raise _unavailable() from None
+    parent = path.parent
+    for folder in (parent.parent, parent):
+        try:
+            if _is_link(folder):
+                raise _unavailable()
+        except OSError:
+            raise _unavailable() from None
+    try:
+        data = read_json(path)
+    except (ProjectError, OSError, ValueError, TypeError, UnicodeDecodeError):
+        raise _unavailable() from None
+    if not isinstance(data, dict) or data.get('schemaVersion') != 1 or not isinstance(data.get('skills'), list):
+        raise _unavailable()
+    digest = data.get('digest')
+    if not isinstance(digest, str) or _DIGEST.fullmatch(digest) is None:
+        raise _unavailable()
+    payload = {'schemaVersion': 1, 'skills': data['skills']}
+    if 'sha256:' + hashlib.sha256(_canonical(payload)).hexdigest() != digest:
+        raise _unavailable()
+    return data
+
+
+def _deserialize_entry(raw: dict) -> dict:
+    if not isinstance(raw, dict) or set(raw) != {
+            *_COMPACT_FIELDS, 'document', 'resources'}:
+        raise ValueError('entry fields')
+    name = _skill_name(raw.get('name'))
+    description = raw.get('description')
+    source, layer = raw.get('source'), raw.get('layer')
+    if (not isinstance(description, str) or not description or source not in _LAYERS or layer not in _LAYERS
+            or source != layer):
+        raise ValueError('metadata')
+    UUID(str(raw.get('skillId')))
+    version = raw.get('version')
+    if type(version) is not int or version < 1:
+        raise ValueError('version')
+    document = raw.get('document')
+    if not isinstance(document, str) or len(document.encode('utf-8')) > SKILL_MAX_DOCUMENT_BYTES:
+        raise ValueError('document')
+    document_bytes = document.encode('utf-8')
+    resources = raw.get('resources')
+    if not isinstance(resources, list):
+        raise ValueError('resources')
+    seen: set[str] = set()
+    files: list[tuple[str, bytes]] = []
+    loaded_resources = []
+    for resource in resources:
+        if not isinstance(resource, dict) or set(resource) != {'path', 'digest', 'size', 'data'}:
+            raise ValueError('resource fields')
+        path = _resource_path(resource.get('path'))
+        if path == 'SKILL.md' or path in seen:
+            raise ValueError('duplicate resource')
+        seen.add(path)
+        if resource.get('data') is None or not isinstance(resource.get('data'), str):
+            raise ValueError('resource data')
+        try:
+            data = base64.b64decode(resource['data'], validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError('resource base64') from None
+        digest = hashlib.sha256(data).hexdigest()
+        if resource.get('digest') != digest or resource.get('size') != len(data):
+            raise ValueError('resource digest')
+        files.append((path, data))
+        loaded_resources.append({'path': path, 'digest': digest, 'size': len(data), 'data': data})
+    fingerprint = raw.get('documentFingerprint')
+    if fingerprint != _fingerprint(document_bytes, files):
+        raise ValueError('fingerprint')
+    return {
+        'name': name, 'description': description, 'source': source, 'layer': layer,
+        'skillId': str(raw['skillId']), 'version': version, 'documentFingerprint': fingerprint,
+        'document': document, 'resources': loaded_resources,
+    }
+
+
+def load_skill_snapshot(directory: Path, ref: dict) -> list[dict]:
+    """Read one accepted turn's exact skill snapshot without touching current sources."""
+    if not isinstance(ref, dict) or not isinstance(ref.get('digest'), str) or not isinstance(ref.get('skills'), list):
+        raise _unavailable()
+    path = _snapshot_path(directory, ref['digest'])
+    data = _load_payload(path)
+    if data.get('digest') != ref['digest']:
+        raise _unavailable()
+    try:
+        entries = [_deserialize_entry(raw) for raw in data['skills']]
+        actual = [compact_skill(entry) for entry in sorted(entries, key=lambda item: item['name'])]
+        expected = [_comparable_compact(item) for item in ref['skills']]
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        raise _unavailable() from None
+    if actual != expected:
+        raise _unavailable()
+    return entries

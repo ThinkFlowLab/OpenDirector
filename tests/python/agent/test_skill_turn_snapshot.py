@@ -1,0 +1,600 @@
+"""Selected skills are frozen per accepted turn and survive source mutations."""
+import asyncio
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+from io import BytesIO
+import json
+from pathlib import Path
+import shutil
+import threading
+import time
+from uuid import uuid4
+import zipfile
+
+from fastapi.testclient import TestClient
+from process_helpers import python_cli
+import pytest
+
+from opendirector import installation
+from opendirector.agent.skill_resources import present
+from opendirector.agent.skill_snapshot import (
+    _fingerprint,
+    load_skill_snapshot,
+    prepare_skills,
+    write_skill_snapshot,
+)
+from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector.wiring import configure_runtime
+from opendirector_api import agent
+from opendirector_api.main import create_app
+from opendirector_api.localization import localized_error_for_language
+
+pytestmark = pytest.mark.cpu
+
+
+def frames(response):
+    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+
+
+def skill_doc(name, description, body):
+    return f'---\nname: {name}\ndescription: {description}\n---\n\n{body}'
+
+
+def skill_zip(name, description, body, resource='v1 resource\n'):
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('SKILL.md', skill_doc(name, description, body))
+        archive.writestr('references/guide.md', resource)
+    return buffer.getvalue()
+
+
+def import_zip(client, name, version, *, skill_id=None, expected_version=None,
+               description=None, body=None):
+    payload = {
+        'content': base64.b64encode(skill_zip(
+            name,
+            description or f'Version {version}',
+            body or f'Body {version}\n',
+        )).decode('ascii'),
+        'encoding': 'base64', 'format': 'zip', 'operationId': str(uuid4()),
+    }
+    if skill_id is not None:
+        payload['skillId'] = skill_id
+        payload['expectedVersion'] = expected_version
+    response = client.post('/api/library/skills/import', json=payload)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def snapshot_entry(name='frozen', source='user'):
+    document = skill_doc(name, 'Frozen skill', 'Frozen body\n')
+    data = b'reference data\n'
+    document_bytes = document.encode('utf-8')
+    fingerprint = _fingerprint(document_bytes, [('references/guide.md', data)])
+    return {
+        'name': name, 'description': 'Frozen skill', 'source': source, 'layer': source,
+        'skillId': str(uuid4()), 'version': 1, 'documentFingerprint': fingerprint,
+        'document': document,
+        'resources': [{'path': 'references/guide.md', 'digest': hashlib.sha256(data).hexdigest(),
+                       'size': len(data), 'data': data}],
+    }
+
+
+def make_environment(tmp_path, monkeypatch):
+    configure_runtime()
+    builtin = tmp_path / 'builtin'
+    builtin.mkdir()
+    monkeypatch.setattr(installation, 'builtin_skills', lambda: builtin)
+    config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
+              'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
+    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, **kwargs: dict(config))
+    monkeypatch.setattr(ModelConfigs, 'list', lambda self: [dict(config)])
+    monkeypatch.setattr(agent, 'runtime_available', lambda _: True)
+    local = LocalProjects(tmp_path)
+    client = TestClient(create_app(local), headers={
+        'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())})
+    project_id = str(uuid4())
+    root = f'/api/creation/projects/{project_id}'
+    assert client.post(root + '/commands', json={
+        'type': 'project.create', 'projectId': project_id, 'commandId': str(uuid4()),
+        'payload': {'name': 'Snapshot'}}).status_code == 200
+    assert client.post(root + '/open').status_code == 200
+    return client, root + '/assistant', local, project_id
+
+
+def wait_until(condition, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_snapshot_roundtrip_materializes_inline_skills_and_rejects_tampering(tmp_path):
+    entry = snapshot_entry()
+    ref = write_skill_snapshot(tmp_path, [entry])
+    assert ref['skills'][0]['name'] == 'frozen'
+    assert set(ref['skills'][0]) == {
+        'name', 'description', 'source', 'layer', 'skillId', 'version', 'documentFingerprint'}
+    loaded = load_skill_snapshot(tmp_path, ref)
+    assert len(loaded) == 1
+    assert loaded[0]['document'] == entry['document']
+    assert loaded[0]['resources'][0]['data'] == b'reference data\n'
+
+    work = tmp_path / 'work'
+    roots = prepare_skills(work, loaded)
+    assert [root.name for root in roots] == ['frozen']
+    assert (work / '.agents/skills/frozen/SKILL.md').read_text(encoding='utf-8') == entry['document']
+    assert (work / '.agents/skills/frozen/references/guide.md').read_bytes() == b'reference data\n'
+
+    assert present(loaded) == {
+        'skills': [{'name': 'frozen', 'description': 'Frozen skill', 'source': 'user'}]}
+    manifest = present(loaded, 'frozen')
+    assert manifest['instructions'] == entry['document']
+    assert manifest['resources'] == ['references/guide.md']
+    assert present(loaded, 'frozen', 'references/guide.md')['content'] == 'reference data\n'
+
+    snapshot_path = next((tmp_path / 'agent-runs/skill-snapshots').glob('*.json'))
+    stored = json.loads(snapshot_path.read_text(encoding='utf-8'))
+    stored['skills'][0]['description'] = 'tampered'
+    snapshot_path.write_text(json.dumps(stored), encoding='utf-8')
+    with pytest.raises(ProjectError) as caught:
+        load_skill_snapshot(tmp_path, ref)
+    assert (caught.value.status, caught.value.code) == (409, 'skill_snapshot_unavailable')
+
+
+def test_turn_uses_frozen_v1_snapshot_when_skill_is_updated_during_run(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    created = import_zip(client, 'evolving', 1)
+    skill_id = created['skillId']
+    started, release = threading.Event(), threading.Event()
+    runs, reads = [], []
+    discovery_calls = []
+    discover = agent.skills
+
+    async def counted_discovery(*args, **kwargs):
+        discovery_calls.append(1)
+        return await discover(*args, **kwargs)
+
+    monkeypatch.setattr(agent, 'skills', counted_discovery)
+
+    async def stream(self, run):
+        runs.append({
+            'skills': [{**item, 'resources': [
+                {**resource, 'data': bytes(resource['data'])} for resource in item.get('resources', [])]}
+                for item in run.skills],
+            'selected': list(run.selected_skills), 'messages': list(run.messages),
+        })
+        from opendirector.agent.gateway import ToolGateway
+        gateway = ToolGateway(self.business, run)
+        try:
+            manifest = await gateway.call('manifest-read', 'skill_content', {'name': 'evolving'})
+            resource = await gateway.call('resource-read', 'skill_content', {
+                'name': 'evolving', 'path': 'references/guide.md'})
+        finally:
+            await gateway.close()
+        reads.append((manifest.value, resource.value, list(run.skill_reads)))
+        started.set()
+        yield {'type': 'delta', 'text': 'running'}
+        await asyncio.to_thread(release.wait, 10)
+        yield {'type': 'delta', 'text': ' done'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    turn_id = str(uuid4())
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': turn_id, 'runtime': 'default', 'text': 'Use the skill', 'skills': ['evolving']})
+        assert started.wait(5), 'turn did not reach the harness'
+        assert len(discovery_calls) == 1
+        updated = import_zip(client, 'evolving', 2, skill_id=skill_id, expected_version=1)
+        assert updated['version'] == 2
+        assert client.get(path + '/skills', params={'name': 'evolving'}).json()['instructions'].endswith('Body 2\n')
+        release.set()
+        response = running.result(timeout=10)
+    assert response.status_code == 200, response.text
+    ending = [event for event in frames(response) if event['type'] == 'end']
+    assert ending and ending[-1]['error'] is None, ending
+
+    frozen = runs[0]['skills'][0]
+    assert runs[0]['selected'] == ['evolving']
+    assert frozen['version'] == 1 and frozen['description'] == 'Version 1'
+    assert frozen['document'].endswith('Body 1\n')
+    assert bytes(frozen['resources'][0]['data']) == b'v1 resource\n'
+    manifest, resource, recorded = reads[0]
+    assert manifest['instructions'].endswith('Body 1\n')
+    assert manifest['resources'] == ['references/guide.md']
+    assert resource['content'] == 'v1 resource\n'
+    assert [item['kind'] for item in recorded] == ['manifest', 'resource']
+    assert all(item['documentFingerprint'] == frozen['documentFingerprint'] for item in recorded)
+
+    audit = client.get(path + f'/turns/{turn_id}/audit').json()
+    assert audit['skills']['selected'] == ['evolving']
+    assert audit['skills']['snapshotDigest'].startswith('sha256:')
+    assert audit['skills']['resolved'][0]['version'] == 1
+    assert audit['skills']['resolved'][0]['documentFingerprint'] == frozen['documentFingerprint']
+    assert [item['kind'] for item in audit['skills']['reads']] == ['manifest', 'resource']
+    assert 'Frozen body' not in json.dumps(audit) and 'v1 resource' not in json.dumps(audit)
+
+    second_started, second_release = threading.Event(), threading.Event()
+    second_runs = []
+
+    async def second_stream(self, run):
+        second_runs.append([
+            {**item, 'resources': [{**resource, 'data': bytes(resource['data'])}
+                                   for resource in item.get('resources', [])]}
+            for item in run.skills])
+        second_started.set()
+        yield {'type': 'delta', 'text': 'second'}
+        await asyncio.to_thread(second_release.wait, 10)
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', second_stream)
+    before_second = len(discovery_calls)
+    with ThreadPoolExecutor() as pool:
+        second = pool.submit(client.post, path + '/turns', json={
+            'id': str(uuid4()), 'runtime': 'default', 'text': 'Use it again', 'skills': ['evolving']})
+        assert second_started.wait(5)
+        second_release.set()
+        assert second.result(timeout=10).status_code == 200
+    assert len(discovery_calls) == before_second + 1
+    assert second_runs[0][0]['version'] == 2
+    assert second_runs[0][0]['document'].endswith('Body 2\n')
+    assert bytes(second_runs[0][0]['resources'][0]['data']) == b'v1 resource\n'
+
+    latest = client.get(path + '/skills', params={'name': 'evolving'}).json()
+    assert latest['instructions'].endswith('Body 2\n')
+    fetched = client.get(path + '/skills', params={'name': 'evolving', 'path': 'references/guide.md'})
+    assert fetched.status_code == 200
+    client.close()
+
+
+def test_deleted_skill_does_not_affect_running_turn_and_rejects_next_selection(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    created = import_zip(client, 'vanishing', 1)
+    skill_id = created['skillId']
+    started, release = threading.Event(), threading.Event()
+    runs = []
+
+    async def stream(self, run):
+        runs.append([{
+            'version': item['version'], 'document': item['document'],
+            'fingerprint': item['documentFingerprint'],
+            'resources': [{**resource, 'data': bytes(resource['data'])} for resource in item.get('resources', [])],
+        } for item in run.skills])
+        started.set()
+        yield {'type': 'delta', 'text': 'frozen'}
+        await asyncio.to_thread(release.wait, 10)
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': str(uuid4()), 'runtime': 'default', 'text': 'Use before delete', 'skills': ['vanishing']})
+        assert started.wait(5)
+        deleted = client.request('DELETE', f'/api/library/skills/{skill_id}', json={
+            'operationId': str(uuid4()), 'expectedVersion': 1})
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json()['state'] == 'deleted'
+        release.set()
+        response = running.result(timeout=10)
+    assert response.status_code == 200, response.text
+    assert [event['error'] for event in frames(response) if event['type'] == 'end'][0] is None
+    assert runs[0][0]['version'] == 1
+    assert runs[0][0]['document'].endswith('Body 1\n')
+    assert bytes(runs[0][0]['resources'][0]['data']) == b'v1 resource\n'
+
+    rejected = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'Use after delete', 'skills': ['vanishing']},
+        headers={'Accept-Language': 'en-US'})
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()['code'] == 'skill_stale'
+    assert rejected.json()['detail'] == (
+        'The selected skill is no longer available. Choose it again and resend.')
+    assert localized_error_for_language('en-US', chinese='技能已失效，请重新选择。', status=409,
+                                        code='skill_stale') == rejected.json()['detail']
+    assert localized_error_for_language('zh-CN', chinese='技能已失效，请重新选择。', status=409,
+                                        code='skill_stale') == '技能已失效，请重新选择。'
+    client.close()
+
+
+def test_queued_turn_binds_current_version_while_active_turn_keeps_v1(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    created = import_zip(client, 'queued-skill', 1)
+    skill_id = created['skillId']
+    first_started, first_release = threading.Event(), threading.Event()
+    seen = []
+
+    async def stream(self, run):
+        item = run.skills[0]
+        seen.append((item['version'], item['document']))
+        if len(seen) == 1:
+            first_started.set()
+            yield {'type': 'delta', 'text': 'first'}
+            await asyncio.to_thread(first_release.wait, 10)
+        else:
+            yield {'type': 'delta', 'text': 'second'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    first = str(uuid4())
+    second = str(uuid4())
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': first, 'runtime': 'default', 'text': 'first', 'skills': ['queued-skill']})
+        assert first_started.wait(5)
+        updated = import_zip(client, 'queued-skill', 2, skill_id=skill_id, expected_version=1)
+        assert updated['version'] == 2
+        queued = client.post(path + '/messages', json={
+            'id': second, 'runtime': 'default', 'text': 'second', 'skills': ['queued-skill']})
+        assert queued.status_code == 202, queued.text
+        assert queued.json()['queued']['status'] == 'queued'
+        first_release.set()
+        events = frames(running.result(timeout=10))
+    assert [event['turnId'] for event in events if event['type'] == 'end'] == [first, second]
+    assert all(event['error'] is None for event in events if event['type'] == 'end')
+    assert seen[0][0] == 1 and seen[0][1].endswith('Body 1\n')
+    assert seen[1][0] == 2 and seen[1][1].endswith('Body 2\n')
+    messages = client.get(path).json()['messages']
+    user = next(item for item in messages if item['role'] == 'user' and item['id'] == second)
+    assert user['skillSnapshot']['skills'][0]['version'] == 2
+    client.close()
+
+
+def test_snapshot_write_rejects_tampered_resource_fingerprint(tmp_path):
+    entry = snapshot_entry()
+    entry['documentFingerprint'] = 'sha256:' + '0' * 64
+    with pytest.raises(ProjectError) as caught:
+        write_skill_snapshot(tmp_path, [entry])
+    assert (caught.value.status, caught.value.code) == (409, 'skill_snapshot_unavailable')
+
+
+def test_inline_prepare_skills_rejects_resource_path_escape(tmp_path):
+    entry = snapshot_entry()
+    entry['resources'][0]['path'] = '../escape.md'
+    entry['documentFingerprint'] = _fingerprint(
+        entry['document'].encode('utf-8'), [('../escape.md', b'reference data\n')])
+    with pytest.raises(ProjectError) as caught:
+        write_skill_snapshot(tmp_path, [entry])
+    assert (caught.value.status, caught.value.code) == (409, 'skill_snapshot_unavailable')
+
+    work = tmp_path / 'work'
+    with pytest.raises(ProjectError) as materialize:
+        prepare_skills(work, [entry])
+    assert (materialize.value.status, materialize.value.code) == (409, 'skill_snapshot_unavailable')
+    assert not (work / '.agents/skills/frozen/SKILL.md').exists()
+    assert not (tmp_path / 'escape.md').exists()
+
+
+def test_legacy_skill_materialization_isolated_from_source_links_and_mutation(tmp_path):
+    source = tmp_path / 'source' / 'legacy-skill'
+    source.mkdir(parents=True)
+    document = skill_doc('legacy-skill', 'Legacy skill', 'Legacy body\n')
+    entry_file = source / 'SKILL.md'
+    entry_file.write_text(document, encoding='utf-8')
+    deep = source
+    for index in range(6):
+        deep = deep / (f'directory-{index}-' + 'x' * 45)
+    deep.mkdir(parents=True)
+    deep_file = deep / 'guide.md'
+    deep_file.write_text('deep v1\n', encoding='utf-8')
+    assert len(str(deep_file)) > 260
+    outside = tmp_path / 'outside-secret.txt'
+    outside.write_text('secret', encoding='utf-8')
+    (source / 'link.md').symlink_to(outside)
+    nested = source / 'nested'
+    nested.mkdir()
+    (nested / 'linked').symlink_to(tmp_path, target_is_directory=True)
+
+    work = tmp_path / 'work'
+    roots = prepare_skills(work, [{
+        'name': 'legacy-skill', 'description': 'Legacy skill', 'source': 'project',
+        'filePath': str(entry_file),
+    }])
+    destination = work / '.agents/skills/legacy-skill'
+    assert [root.name for root in roots] == ['legacy-skill']
+    assert (destination / 'SKILL.md').read_text(encoding='utf-8') == document
+    assert not (destination / 'link.md').exists()
+    assert not (destination / 'nested' / 'linked').exists()
+    assert not any(path.is_symlink() for path in (work / '.agents/skills').rglob('*'))
+    relative = deep_file.relative_to(source)
+    assert (destination / relative).read_text(encoding='utf-8') == 'deep v1\n'
+
+    entry_file.write_text('mutated', encoding='utf-8')
+    deep_file.unlink()
+    shutil.rmtree(source)
+    assert (destination / 'SKILL.md').read_text(encoding='utf-8') == document
+    assert (destination / relative).read_text(encoding='utf-8') == 'deep v1\n'
+
+    alias = tmp_path / 'alias-skill'
+    alias.symlink_to(tmp_path / 'missing-target', target_is_directory=True)
+    with pytest.raises(ProjectError):
+        prepare_skills(tmp_path / 'work-alias', [{
+            'name': 'legacy-skill', 'description': 'Legacy skill', 'source': 'project',
+            'filePath': str(alias / 'SKILL.md'),
+        }])
+
+
+def test_controlled_harness_turn_freezes_skill_and_ignores_running_update_delete(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    created = import_zip(client, 'harness-skill', 1)
+    skill_id = created['skillId']
+    capture = tmp_path / 'capture'
+    capture.mkdir()
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    source = f"""import json, os, sys, time
+from pathlib import Path
+prompt = sys.stdin.read()
+capture = Path({str(capture)!r})
+(capture / 'started').write_text('1', encoding='utf-8')
+(capture / 'argv.json').write_text(json.dumps(sys.argv[1:]), encoding='utf-8')
+(capture / 'prompt.txt').write_text(prompt, encoding='utf-8')
+work = Path(prompt.split('Execution directory: ', 1)[1].split('\\n', 1)[0])
+skill = work / '.agents' / 'skills' / 'harness-skill'
+(capture / 'v1.SKILL.md').write_bytes((skill / 'SKILL.md').read_bytes())
+(capture / 'v1.guide.md').write_bytes((skill / 'references' / 'guide.md').read_bytes())
+while not (capture / 'release').exists():
+    time.sleep(0.02)
+(capture / 'after.SKILL.md').write_bytes((skill / 'SKILL.md').read_bytes())
+(capture / 'after.guide.md').write_bytes((skill / 'references' / 'guide.md').read_bytes())
+print(json.dumps({{'type': 'assistant', 'session_id': 'harness-session',
+    'message': {{'content': [{{'type': 'text', 'text': 'frozen complete'}}]}}}}), flush=True)
+print(json.dumps({{'type': 'result', 'subtype': 'success', 'session_id': 'harness-session',
+    'is_error': False, 'result': 'frozen complete'}}), flush=True)
+"""
+    python_cli(bin_dir / 'claude', source)
+    monkeypatch.setenv('PATH', str(bin_dir))
+    monkeypatch.setenv('CAPTURE_DIR', str(capture))
+    assert shutil.which('opencode') is None and shutil.which('pi') is None
+    assert shutil.which('claude') == str(bin_dir / 'claude')
+
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': str(uuid4()), 'runtime': 'claude', 'text': 'Run the selected skill',
+            'skills': ['harness-skill'],
+        })
+        assert wait_until((capture / 'started').exists)
+        updated = import_zip(client, 'harness-skill', 2, skill_id=skill_id, expected_version=1)
+        assert updated['version'] == 2
+        (capture / 'release').write_text('1', encoding='utf-8')
+        response = running.result(timeout=20)
+    assert response.status_code == 200, response.text
+    ending = [event for event in frames(response) if event['type'] == 'end']
+    assert ending and ending[-1]['error'] is None, ending
+    assert ending[-1]['conversation']['messages'][-1]['text'] == 'frozen complete'
+
+    argv = json.loads((capture / 'argv.json').read_text(encoding='utf-8'))
+    assert 'debug' not in argv and 'skill' not in argv
+    prompt = (capture / 'prompt.txt').read_text(encoding='utf-8')
+    assert prompt.startswith('/opendirector:harness-skill\n')
+    expected_document = skill_doc('harness-skill', 'Version 1', 'Body 1\n').encode('utf-8')
+    assert (capture / 'v1.SKILL.md').read_bytes() == expected_document
+    assert (capture / 'v1.guide.md').read_bytes() == b'v1 resource\n'
+    assert (capture / 'after.SKILL.md').read_bytes() == expected_document
+    assert (capture / 'after.guide.md').read_bytes() == b'v1 resource\n'
+
+    deleted = client.request('DELETE', f'/api/library/skills/{skill_id}', json={
+        'operationId': str(uuid4()), 'expectedVersion': 2})
+    assert deleted.status_code == 200, deleted.text
+    rejected = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'claude', 'text': 'Run deleted skill',
+        'skills': ['harness-skill'],
+    }, headers={'Accept-Language': 'en-US'})
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()['code'] == 'skill_stale'
+    assert rejected.json()['detail'] == (
+        'The selected skill is no longer available. Choose it again and resend.')
+    client.close()
+
+
+def test_turn_without_selection_freezes_visible_catalog_for_auto_selection(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    created = import_zip(client, 'auto-skill', 1)
+    started, release = threading.Event(), threading.Event()
+    runs = []
+
+    async def stream(self, run):
+        runs.append({
+            'selected': list(run.selected_skills),
+            'skills': {item['name']: (item['skillId'], item['version'], item['document'])
+                       for item in run.skills},
+        })
+        started.set()
+        yield {'type': 'delta', 'text': 'running'}
+        await asyncio.to_thread(release.wait, 10)
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': str(uuid4()), 'runtime': 'default', 'text': 'Auto choose a skill'})
+        assert started.wait(5)
+        updated = import_zip(client, 'auto-skill', 2, skill_id=created['skillId'], expected_version=1)
+        assert updated['version'] == 2
+        deleted = client.request('DELETE', f"/api/library/skills/{created['skillId']}", json={
+            'operationId': str(uuid4()), 'expectedVersion': 2})
+        assert deleted.status_code == 200, deleted.text
+        release.set()
+        response = running.result(timeout=10)
+    assert response.status_code == 200, response.text
+    assert runs[0]['selected'] == []
+    skill_id, version, document = runs[0]['skills']['auto-skill']
+    assert skill_id == created['skillId'] and version == 1
+    assert document.endswith('Body 1\n')
+    client.close()
+
+
+def test_recovered_queue_executes_frozen_old_skill_not_recreated_same_name(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    created = import_zip(client, 'recover-skill', 1)
+    old_id = created['skillId']
+    headers = {
+        'X-OpenDirector-Request': client.headers['X-OpenDirector-Request'],
+        'X-OpenDirector-Session': client.headers['X-OpenDirector-Session'],
+    }
+    started, release = threading.Event(), threading.Event()
+    seen = []
+
+    async def stream(self, run):
+        text = str(run.messages[-1].get('content', ''))
+        if 'first crashes' in text:
+            started.set()
+            await asyncio.to_thread(release.wait, 10)
+            raise RuntimeError('controlled harness failure')
+        seen.append({
+            'text': text,
+            'skills': {
+                item['name']: {
+                    'skillId': item['skillId'], 'version': item['version'],
+                    'document': item['document'],
+                }
+                for item in run.skills
+            },
+        })
+        yield {'type': 'delta', 'text': 'recovered'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    first = str(uuid4())
+    queued_id = str(uuid4())
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': first, 'runtime': 'default', 'text': 'first crashes',
+            'skills': ['recover-skill']})
+        assert started.wait(5)
+        queued = client.post(path + '/messages', json={
+            'id': queued_id, 'runtime': 'default', 'text': 'recover queued',
+            'skills': ['recover-skill']})
+        assert queued.status_code == 202, queued.text
+        deleted = client.request('DELETE', f'/api/library/skills/{old_id}', json={
+            'operationId': str(uuid4()), 'expectedVersion': 1})
+        assert deleted.status_code == 200, deleted.text
+        recreated = import_zip(
+            client, 'recover-skill', 1, description='Recreated', body='Recreated body\n')
+        new_id = recreated['skillId']
+        assert new_id != old_id
+        release.set()
+        response = running.result(timeout=10)
+    assert response.status_code == 200, response.text
+    client.close()
+
+    recovered = TestClient(create_app(local), headers=headers)
+    trigger = str(uuid4())
+    resumed = recovered.post(path + '/messages', json={
+        'id': trigger, 'runtime': 'default', 'text': 'trigger recovery'})
+    assert resumed.status_code == 200, resumed.text
+    ending = [event for event in frames(resumed) if event['type'] == 'end']
+    assert [event['turnId'] for event in ending] == [queued_id, trigger]
+    assert all(event['error'] is None for event in ending)
+    assert len(seen) == 2
+    assert seen[0]['skills']['recover-skill']['skillId'] == old_id
+    assert seen[0]['skills']['recover-skill']['version'] == 1
+    assert seen[0]['skills']['recover-skill']['document'].endswith('Body 1\n')
+    assert seen[1]['skills']['recover-skill']['skillId'] == new_id
+    assert seen[1]['skills']['recover-skill']['document'].endswith('Recreated body\n')
+    fresh = recovered.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'new selection',
+        'skills': ['recover-skill']})
+    assert fresh.status_code == 200, fresh.text
+    assert seen[2]['skills']['recover-skill']['skillId'] == new_id
+    assert seen[2]['skills']['recover-skill']['document'].endswith('Recreated body\n')
+    recovered.close()

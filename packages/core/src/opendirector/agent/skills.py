@@ -1,16 +1,28 @@
-"""Discover skills from the approved project, workspace and bundled roots."""
+"""Discover skills from project, workspace, user and bundled layers."""
 import asyncio
-import json
+from collections import OrderedDict
+import hashlib
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
+import stat
+import threading
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import yaml
 
-from opendirector.agent.native import BUNDLED_INSTALL_ERROR, bundled_engine, executable
-from opendirector.agent.process import terminate
-from opendirector.installation import builtin_skills
+from opendirector.application.library.skill_library import SkillLibrary
+from opendirector.agent.skill_snapshot import _fingerprint, _is_link, _resource_path
 from opendirector.domain.projects import ProjectError
+from opendirector.installation import builtin_skills
+from opendirector.ports.gateway import gateway
+
+_CACHE_LIMIT = 32
+_LIBRARIES: 'OrderedDict[tuple, SkillLibrary]' = OrderedDict()
+_LIBRARIES_LOCK = threading.RLock()
+
+
+class SkillCatalog(list):
+    """Catalog rows produced by SkillLibrary discovery for turn capture."""
 
 
 def _desktop_skills(roots: list[Path], directory: Path | None) -> list[dict[str, str]]:
@@ -42,43 +54,286 @@ def installed_catalog() -> list[dict[str, str]]:
     return _desktop_skills([builtin_skills()], None)
 
 
-async def skills(repository: Path, directory: Path) -> list[dict[str, str]]:
-    binary = executable('default')
-    if binary is None:
-        raise ProjectError(BUNDLED_INSTALL_ERROR, 503, code='agent_dependency_unavailable')
-    roots = [path for path in [directory / '.opendirector/skills',
-        repository / '.opendirector/skills', builtin_skills()] if path.is_dir() and path.resolve() == path]
-    if bundled_engine() == 'pi':
-        return await asyncio.to_thread(_desktop_skills, roots, directory)
-    with TemporaryDirectory(prefix='od-skills-') as temporary:
-        env = {**os.environ, 'XDG_CONFIG_HOME': temporary, 'XDG_DATA_HOME': temporary,
-               'XDG_CACHE_HOME': temporary, 'XDG_STATE_HOME': temporary,
-               'OPENCODE_DISABLE_EXTERNAL_SKILLS': '1', 'OPENCODE_DISABLE_CLAUDE_CODE_SKILLS': '1',
-               'OPENCODE_CONFIG_CONTENT': json.dumps({'skills': {'paths': list(map(str, roots))}})}
-        output = Path(temporary) / 'stdout'
-        errors = Path(temporary) / 'stderr'
+class _ScopedProjects:
+    def __init__(self, repository: Path, directory: Path, scope_id: str):
+        self.repository = Path(repository)
+        self.directory = Path(directory)
+        self.scope_id = scope_id
+        self.library_state_dir = self.repository / '.opendirector'
+        self.root = self.repository / '.opendirector' / '.scoped-skill-projects'
+
+    def list_projects(self, *, navigation: bool = False):
+        return {'projects': [{'id': self.scope_id, 'path': str(self.directory)}]}
+
+
+class _ScopedSkillLibrary(SkillLibrary):
+    def __init__(self, projects: _ScopedProjects):
+        super().__init__(projects)
+        self.scope_id = projects.scope_id
+        self.scope_directory = projects.directory
+
+    def _project_rows(self):
+        return [(self.scope_id, self.scope_directory)]
+
+    def _scan_readonly(self, root: Path, source: str, layer: str, project_id: str | None):
         try:
-            with output.open('wb') as stdout, errors.open('wb') as stderr:
-                process = await asyncio.create_subprocess_exec(binary, 'debug', 'skill', '--pure',
-                    cwd=temporary, env=env, stdin=asyncio.subprocess.DEVNULL,
-                    stdout=stdout, stderr=stderr)
-        except OSError as error:
-            raise ProjectError(BUNDLED_INSTALL_ERROR, 503, code='agent_dependency_unavailable') from error
+            if not root.is_dir() or root.is_symlink() or root.resolve() != root.absolute():
+                return []
+        except OSError:
+            return []
+        return super()._scan_readonly(root, source, layer, project_id)
+
+
+def _scope_id(directory: Path, project_id) -> str:
+    if project_id is not None and str(project_id):
+        return str(project_id)
+    manifest = Path(directory) / 'project.json'
+    try:
+        if not manifest.is_symlink() and manifest.is_file():
+            data = gateway().read_json(manifest)
+            if isinstance(data, dict) and data.get('id'):
+                return str(data['id'])
+    except (ProjectError, OSError, ValueError, TypeError):
+        pass
+    return str(uuid5(NAMESPACE_URL, f'opendirector-skill-scope:{Path(directory).resolve()}'))
+
+
+def _library_for(repository: Path, directory: Path, project_id) -> tuple[_ScopedSkillLibrary, str]:
+    repository = Path(repository).resolve()
+    directory = Path(directory).resolve()
+    scope_id = _scope_id(directory, project_id)
+    key = (id(gateway()), str(repository), str(directory), scope_id, str(builtin_skills()))
+    with _LIBRARIES_LOCK:
+        library = _LIBRARIES.get(key)
+        if library is None:
+            library = _ScopedSkillLibrary(_ScopedProjects(repository, directory, scope_id))
+            _LIBRARIES[key] = library
+            _LIBRARIES.move_to_end(key)
+            while len(_LIBRARIES) > _CACHE_LIMIT:
+                _LIBRARIES.popitem(last=False)
+        else:
+            _LIBRARIES.move_to_end(key)
+    return library, scope_id
+
+
+def _stale() -> ProjectError:
+    return ProjectError('技能已失效，请重新选择。', 409, code='skill_stale')
+
+
+def _discover(repository: Path, directory: Path, project_id) -> SkillCatalog:
+    library, scope_id = _library_for(repository, directory, project_id)
+    rows = []
+    cursor = None
+    while True:
+        page = library.list(source='all', project_id=scope_id, limit=200, cursor=cursor)
+        for summary in page.items:
+            rows.append({
+                'name': summary.name,
+                'description': summary.description,
+                'source': summary.layer,
+                'layer': summary.layer,
+                'skillId': str(summary.id),
+                'version': summary.version,
+                'documentFingerprint': summary.documentFingerprint,
+            })
+        if page.nextCursor is None:
+            break
+        cursor = page.nextCursor
+    return SkillCatalog(rows)
+
+
+async def skills(repository: Path, directory: Path, project_id=None) -> SkillCatalog:
+    return await asyncio.to_thread(_discover, repository, directory, project_id)
+
+
+def _selected_entry(library: _ScopedSkillLibrary, scope_id: str, row: dict) -> dict:
+    skill_id, version = row.get('skillId'), row.get('version')
+    fingerprint = row.get('documentFingerprint')
+    if not skill_id or type(version) is not int or not isinstance(fingerprint, str):
+        raise _stale()
+    try:
+        key = UUID(str(skill_id))
+    except (ValueError, TypeError):
+        raise _stale() from None
+    try:
+        index = library.store.read()
+        entry = index.entries.get(key)
+        if entry is not None:
+            if entry.state != 'active':
+                raise _stale()
+            latest = entry.versions[-1]
+            if latest.version != version or latest.documentFingerprint != fingerprint:
+                raise _stale()
+        content = library._resolve_content(index, key, version, project_id=scope_id, allow_deleted=False)
+    except ProjectError as error:
+        if error.code in {'skill_not_found', 'skill_version_not_found'}:
+            raise _stale() from None
+        raise
+    if (content.state != 'active' or content.version != version or content.metadata.name != row.get('name')
+            or content.fingerprint != fingerprint):
+        raise _stale()
+    if row.get('layer') not in {None, content.layer} or row.get('source') not in {None, content.layer}:
+        raise _stale()
+    return {
+        'name': content.metadata.name,
+        'description': content.metadata.description,
+        'source': content.layer,
+        'layer': content.layer,
+        'skillId': str(content.id),
+        'version': content.version,
+        'documentFingerprint': content.fingerprint,
+        'document': content.document,
+        'resources': [
+            {'path': resource.path, 'digest': resource.digest, 'size': resource.size,
+             'data': bytes(resource.data)}
+            for resource in content.resources
+        ],
+    }
+
+
+def resolve_skill_entries(repository: Path, directory: Path, project_id,
+                          catalog: list[dict], names: list[str]) -> list[dict]:
+    library, scope_id = _library_for(repository, directory, project_id)
+    lookup = {}
+    for item in catalog:
+        lookup.setdefault(item['name'], item)
+    entries = []
+    for name in names:
+        row = lookup.get(name)
+        if row is None:
+            raise _stale()
+        entries.append(_selected_entry(library, scope_id, row))
+    return entries
+
+
+def _snapshot_unavailable() -> ProjectError:
+    return ProjectError('技能内容不可用，请重新选择。', 409, code='skill_stale')
+
+
+def _normalized_text(data: bytes, *, required: bool) -> bytes | None:
+    try:
+        text = data.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        if required:
+            raise _snapshot_unavailable() from None
+        return data
+    return text.replace('\r\n', '\n').replace('\r', '\n').encode('utf-8')
+
+
+def _legacy_description(document: str) -> str:
+    lines = document.splitlines()
+    if lines and lines[0].strip() == '---':
         try:
-            await asyncio.wait_for(process.wait(), 20)
-            if process.returncode:
-                raise ProjectError(BUNDLED_INSTALL_ERROR, 503, code='agent_dependency_unavailable')
-            data = output.read_bytes()
-            try:
-                catalog = json.loads(data)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                raise ProjectError("OpenCode 返回了无效的技能目录，请检查 CLI 版本。", 503) from None
-            found = []
-            for item in catalog:
-                path = Path(item['location']).resolve()
-                if any(path.is_relative_to(root) for root in roots) and path.is_file() and path.stat().st_size <= 65536:
-                    source = 'builtin' if path.is_relative_to(builtin_skills()) else 'project' if path.is_relative_to(directory / '.opendirector/skills') else 'workspace'
-                    found.append({'name': item['name'], 'description': item['description'], 'filePath': str(path), 'source': source})
-            return found
-        finally:
-            await terminate(process)
+            end = lines.index('---', 1)
+            metadata = yaml.safe_load('\n'.join(lines[1:end]))
+        except (ValueError, yaml.YAMLError, RecursionError):
+            metadata = None
+        if isinstance(metadata, dict):
+            description = metadata.get('description')
+            if isinstance(description, str) and description.strip():
+                return description.strip()
+    raise _snapshot_unavailable()
+
+
+def _legacy_resources(root: Path) -> list[tuple[str, bytes]]:
+    files: list[tuple[str, bytes]] = []
+    pending = [(root, '')]
+    try:
+        while pending:
+            folder, prefix = pending.pop()
+            with os.scandir(folder) as scan:
+                entries = sorted(scan, key=lambda entry: entry.name)
+            for entry in entries:
+                name = entry.name
+                if (name.startswith('.') or name in {'__pycache__', 'node_modules'}
+                        or any(ch in name for ch in '\\:') or '\0' in name):
+                    continue
+                if entry.is_symlink():
+                    continue
+                relative = prefix + name
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append((Path(entry.path), relative + '/'))
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or relative == 'SKILL.md':
+                    continue
+                try:
+                    _resource_path(relative)
+                except ValueError:
+                    continue
+                data = Path(entry.path).read_bytes()
+                normalized = _normalized_text(data, required=False)
+                files.append((relative, normalized))
+    except OSError:
+        raise _snapshot_unavailable() from None
+    files.sort(key=lambda item: item[0])
+    return files
+
+
+def _legacy_entry(row: dict) -> dict:
+    if not isinstance(row, dict):
+        raise _stale()
+    name = row.get('name')
+    file_path = row.get('filePath')
+    if not isinstance(name, str) or not name or not isinstance(file_path, str):
+        raise _stale()
+    path = Path(file_path)
+    root = path.parent
+    try:
+        info = path.lstat()
+        if (path.name != 'SKILL.md' or _is_link(path) or not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1 or root.is_symlink() or root.resolve() != root.absolute()):
+            raise _snapshot_unavailable()
+        document_bytes = _normalized_text(path.read_bytes(), required=True)
+    except OSError:
+        raise _snapshot_unavailable() from None
+    document = document_bytes.decode('utf-8')
+    description = row.get('description')
+    if not isinstance(description, str) or not description.strip():
+        description = _legacy_description(document)
+    else:
+        description = description.strip()
+    source = row.get('source')
+    if source not in {'builtin', 'user', 'project', 'workspace'}:
+        source = 'project'
+    resources = _legacy_resources(root)
+    skill_id = row.get('skillId')
+    try:
+        UUID(str(skill_id))
+    except (ValueError, TypeError):
+        skill_id = uuid5(NAMESPACE_URL, f'opendirector-legacy-skill:{root.resolve()}')
+    version = row.get('version')
+    if type(version) is not int or version < 1:
+        version = 1
+    fingerprint = _fingerprint(document_bytes, resources)
+    return {
+        'name': name,
+        'description': description,
+        'source': source,
+        'layer': source,
+        'skillId': str(skill_id),
+        'version': version,
+        'documentFingerprint': fingerprint,
+        'document': document,
+        'resources': [
+            {'path': resource_path, 'digest': hashlib.sha256(data).hexdigest(),
+             'size': len(data), 'data': data}
+            for resource_path, data in resources
+        ],
+    }
+
+
+def legacy_skill_entries(rows: list[dict], names: list[str]) -> list[dict]:
+    lookup = {}
+    for item in rows:
+        if isinstance(item, dict) and isinstance(item.get('name'), str):
+            lookup.setdefault(item['name'], item)
+    entries = []
+    for name in names:
+        row = lookup.get(name)
+        if row is None:
+            raise _stale()
+        entries.append(_legacy_entry(row))
+    return entries

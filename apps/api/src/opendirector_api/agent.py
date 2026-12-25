@@ -41,8 +41,11 @@ from opendirector.domain.creation.chat import ChatCanvasLink
 from opendirector.agent.references import TurnReference, resolve_turn_references
 from opendirector.agent.citations import referenced_sources, with_trace_sources
 from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog_cached, runtime_status
-from opendirector.agent.skills import skills
+from opendirector.agent.skills import (
+    SkillCatalog, legacy_skill_entries, resolve_skill_entries, skills,
+)
 from opendirector.agent.skill_resources import present as present_skills
+from opendirector.agent.skill_snapshot import load_skill_snapshot, write_skill_snapshot
 from opendirector.application.providers.model_availability import requests_for
 from opendirector.domain.creation.base import agent_call_command_id, agent_command_id
 from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES
@@ -1567,7 +1570,12 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
     @router.get('/skills')
     async def catalog(project_id: UUID, name: str | None = None, path: str | None = None):
         directory = await asyncio.to_thread(conversations.path, project_id)
-        found = await skills(projects.local.repository, directory)
+        found = await skills(projects.local.repository, directory, project_id)
+        if (name is not None and isinstance(found, SkillCatalog)
+                and any(item['name'] == name for item in found)):
+            found = await asyncio.to_thread(
+                resolve_skill_entries, projects.local.repository, directory, project_id, found, [name],
+            )
         result = await asyncio.to_thread(present_skills, found, name, path)
         return result['skills'] if name is None else result
 
@@ -1606,6 +1614,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         model_selections: dict[str, str | None],
         selected_skills: list[str],
         mode: InteractionMode,
+        skill_snapshot: dict | None = None,
     ) -> dict:
         directory = await asyncio.to_thread(conversations.path, project_id, session)
         if mode == 'ask' and not runtime_spec(runtime_name).supportsAsk:
@@ -1625,9 +1634,41 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             current = await asyncio.to_thread(configs.agent, str(resolved_model_id))
             generation.availability.require(current, _assistant_request(current, thinking), prepared)
             config = current
-        available = await skills(projects.local.repository, directory) if spec.supportsSkills else []
-        if set(selected_skills) - {item['name'] for item in available}:
-            raise ProjectError('技能已失效，请重新选择。', 409)
+        available = []
+        skill_snapshot_ref = None
+        selected_names = list(selected_skills)
+        if len(selected_names) != len(set(selected_names)):
+            raise ProjectError('技能已失效，请重新选择。', 409, code='skill_stale')
+        if skill_snapshot is not None:
+            frozen = await asyncio.to_thread(load_skill_snapshot, directory, skill_snapshot)
+            frozen_names = {item['name'] for item in frozen}
+            if set(selected_names) - frozen_names:
+                raise ProjectError(
+                    '本轮消息保存的技能快照不可用，请重新发送消息并选择技能。',
+                    409,
+                    code='skill_snapshot_unavailable',
+                )
+            available = frozen
+            skill_snapshot_ref = skill_snapshot
+        else:
+            discovered = await skills(
+                projects.local.repository, directory, project_id,
+            ) if spec.supportsSkills else []
+            names = {item['name'] for item in discovered}
+            if set(selected_names) - names:
+                raise ProjectError('技能已失效，请重新选择。', 409, code='skill_stale')
+            entries = []
+            if discovered:
+                all_names = [item['name'] for item in discovered]
+                if isinstance(discovered, SkillCatalog):
+                    entries = await asyncio.to_thread(
+                        resolve_skill_entries, projects.local.repository, directory, project_id,
+                        discovered, all_names,
+                    )
+                else:
+                    entries = await asyncio.to_thread(legacy_skill_entries, discovered, all_names)
+                skill_snapshot_ref = await asyncio.to_thread(write_skill_snapshot, directory, entries)
+            available = entries
         snapshot = await asyncio.to_thread(projects.snapshot, project_id)
         model = config['modelId'] if config else runtime_model
         model_is_cli_default = spec.modelSource == 'cli' and not model
@@ -1638,6 +1679,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             'prepared': prepared,
             'config_id': str(resolved_model_id) if resolved_model_id is not None else None,
             'available': available,
+            'skill_snapshot': skill_snapshot_ref,
             'model': model,
             'model_is_cli_default': model_is_cli_default,
             'model_selections': dict(model_selections),
@@ -1668,6 +1710,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             mode=value.mode,
         )
         snapshot = base.pop('snapshot')
+        skill_snapshot_ref = base.pop('skill_snapshot', None)
         assets = {str(asset.id): asset for asset in snapshot.assets}
         turn_refs = resolve_turn_references(snapshot, value.id, value.content or (), value.assets)
         attachment_ids = dict.fromkeys(str(ref.asset.assetId) for ref in turn_refs)
@@ -1692,6 +1735,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 ],
                 'turnReferences': [ref.model_dump(mode='json', exclude_none=True) for ref in turn_refs],
                 'skills': value.skills,
+                **({'skillSnapshot': skill_snapshot_ref} if skill_snapshot_ref is not None else {}),
                 'runtime': value.runtime,
                 'runtimeModel': value.runtimeModel,
                 'modelSelections': dict(value.modelSelections),
@@ -1725,7 +1769,25 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             except Exception:
                 logger.warning('agent.queue.model_missing project_id=%s message_id=%s',
                                project_id, message.get('id'))
-        available = await skills(projects.local.repository, directory) if spec.supportsSkills else []
+        selected_names = list(message.get('skills') or [])
+        if message.get('skillSnapshot') is not None:
+            frozen = await asyncio.to_thread(load_skill_snapshot, directory, message['skillSnapshot'])
+            frozen_names = {item['name'] for item in frozen}
+            if len(selected_names) != len(set(selected_names)) or set(selected_names) - frozen_names:
+                raise ProjectError(
+                    '本轮消息保存的技能快照不可用，请重新发送消息并选择技能。',
+                    409,
+                    code='skill_snapshot_unavailable',
+                )
+            available = frozen
+        elif selected_names:
+            raise ProjectError(
+                '本轮消息保存的技能快照不可用，请重新发送消息并选择技能。',
+                409,
+                code='skill_snapshot_unavailable',
+            )
+        else:
+            available = []
         model_selections = dict(message.get('modelSelections') or {})
         return {'session': session, 'directory': directory, 'config': config, 'available': available,
                 'model': message.get('model') or 'CLI 默认模型',
@@ -1759,6 +1821,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         budget_stats: dict | None = None
         attachment_plan = None
         observation_audit: list[dict] = []
+        skill_reads: list[dict] = []
         memory_context = None
         turn_started = time.monotonic()
         renewal: asyncio.Task | None = None
@@ -1997,6 +2060,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 image_capability=image_capability,
                 image_attachments=tuple(attachment_plan.selected),
                 observation_audit=observation_audit,
+                skill_reads=skill_reads,
                 edited_documents=edited_documents,
                 turn_references=tuple(TurnReference.model_validate(ref) for ref in references),
                 earlier_references=tuple(TurnReference.model_validate(ref) for item in earlier_messages
@@ -2130,6 +2194,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         observation_audit=observation_audit,
                         attachment_plan=attachment_plan,
                         budget=budget_stats,
+                        selected_skills=message.get('skills') or [],
+                        skill_snapshot=message.get('skillSnapshot'),
+                        skill_reads=skill_reads,
                     )
                     await asyncio.to_thread(agent_timing.write, plan['directory'], turn_id, timing,
                                             round(time.monotonic() - turn_started, 3),
@@ -2403,6 +2470,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             'automaticImageSelection': selection.get('automaticImageSelection', False),
             'thinking': thinking,
             'skills': selected_skills,
+            'skillSnapshot': initial_user.get('skillSnapshot'),
             'modelId': model_id,
         }
 
@@ -2450,8 +2518,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             model_selections=params['modelSelections'],
             selected_skills=params['skills'],
             mode=mode,
+            skill_snapshot=params.get('skillSnapshot'),
         )
         plan.pop('snapshot')
+        plan.pop('skill_snapshot', None)
         check = revalidate(plan)
         if claim_execution is not None:
             if check is not None:
@@ -2493,6 +2563,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             'runtimeModel': params['runtimeModel'],
             'automaticImageSelection': params['automaticImageSelection'],
             'skills': params['skills'],
+            **({'skillSnapshot': params['skillSnapshot']} if params.get('skillSnapshot') is not None else {}),
             'mode': mode,
             'planOnly': False,
             'assets': [],

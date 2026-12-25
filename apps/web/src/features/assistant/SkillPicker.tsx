@@ -1,14 +1,8 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
 import { chatSkills, type ChatSkill } from "../../backend/chat.ts";
 import { useT } from "../../i18n/I18nProvider.tsx";
-import type { MessageKey } from "../../i18n/types.ts";
 import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
-
-const SOURCE_LABELS: Record<NonNullable<ChatSkill["source"]>, MessageKey> = {
-  builtin: "assistant.skills.source.builtin",
-  workspace: "assistant.skills.source.workspace",
-  project: "assistant.skills.source.project",
-};
+import { SKILL_SOURCE_LABELS } from "./skillSources.ts";
 
 export function useSkillCatalog(projectId: string) {
   const t = useT();
@@ -253,7 +247,7 @@ export function SkillPicker({
                 >
                   <CanvasIcon name="sparkle" size={16} />
                   <span>
-                    <span className="cw-skill-title"><strong>{skill.name}</strong>{skill.source && <em>{t(SOURCE_LABELS[skill.source])}</em>}</span>
+                    <span className="cw-skill-title"><strong>{skill.name}</strong>{skill.source && <em>{t(SKILL_SOURCE_LABELS[skill.source])}</em>}</span>
                     <small title={skill.description}>{skill.description}</small>
                   </span>
                   {selected.includes(skill.name) && (

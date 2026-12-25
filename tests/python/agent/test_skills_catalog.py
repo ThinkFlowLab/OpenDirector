@@ -1,101 +1,205 @@
-"""OpenCode skill catalog discovery must preserve large and concurrent output."""
+"""Pure-Python skill discovery keeps large and concurrent catalogs complete."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import os
+import subprocess
 from uuid import uuid4
 
-import pytest
 from fastapi.testclient import TestClient
-from process_helpers import python_cli
+import pytest
 
-from opendirector.agent.skills import skills
-from opendirector.domain.projects import ProjectError
-
+from opendirector import installation
+from opendirector.application.library import skill_library
+from opendirector.agent import skills as skills_module
+from opendirector.agent.skills import SkillCatalog, skills
+from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.wiring import configure_runtime
+from opendirector_api.main import create_app
+from project_paths import project_dir
 
 pytestmark = pytest.mark.cpu
 
-COUNT = 96
-FAKE_OPENCODE = r'''import json, os, stat, sys
-from pathlib import Path
-
-assert sys.argv[1:] == ['debug', 'skill', '--pure'], sys.argv
-mode = os.environ.get('SKILLS_TEST_MODE', 'large')
-if mode == 'large':
-    root = Path(json.loads(os.environ['OPENCODE_CONFIG_CONTENT'])['skills']['paths'][0])
-    count = int(os.environ['SKILLS_TEST_COUNT'])
-    pad = 'description-' + 'x' * 1000
-    catalog = [{'name': f'fixture-{index:03d}', 'description': f'{pad}-{index}',
-                'location': str(root / f'fixture-{index:03d}' / 'SKILL.md')}
-               for index in range(count)]
-    data = json.dumps(catalog).encode('utf-8')
-elif mode == 'invalid_utf8':
-    data = b'[{"name": "\xff"}]'
-else:
-    data = b'[{"name": "fixture"'
-if not stat.S_ISREG(os.fstat(1).st_mode):
-    data = data[:65536]
-sys.stdout.buffer.write(data)
-sys.stdout.buffer.flush()
-'''
+COUNT = 100
+PADDED = 5
 
 
-def _setup_cli(tmp_path, monkeypatch, mode='large'):
-    binary = python_cli(tmp_path / 'opencode-skills', FAKE_OPENCODE)
-    directory = tmp_path / 'project'
-    repository = tmp_path / 'repository'
-    repository.mkdir()
-    root = directory / '.opendirector/skills'
-    root.mkdir(parents=True)
-    expected = []
-    if mode == 'large':
-        for index in range(COUNT):
-            path = root / f'fixture-{index:03d}' / 'SKILL.md'
-            path.parent.mkdir()
-            path.write_text('---\nname: fixture\ndescription: fixture\n---\n', encoding='utf-8')
-            expected.append({'name': f'fixture-{index:03d}',
-                'description': 'description-' + 'x' * 1000 + f'-{index}',
-                'filePath': str(path.resolve()), 'source': 'project'})
-    monkeypatch.setattr('opendirector.agent.skills.executable', lambda _: str(binary))
-    monkeypatch.setattr('opendirector.agent.skills.bundled_engine', lambda: 'opencode')
-    monkeypatch.setenv('SKILLS_TEST_MODE', mode)
-    monkeypatch.setenv('SKILLS_TEST_COUNT', str(COUNT))
-    return repository, directory, expected
+def document(name: str, description: str, body: str = 'Use this skill.\n') -> str:
+    return f'---\nname: {name}\ndescription: {description}\n---\n\n{body}'
 
 
-def test_large_opencode_catalog_is_parsed_completely(tmp_path, monkeypatch):
-    repository, directory, expected = _setup_cli(tmp_path, monkeypatch)
-    assert sum(len(item['description']) for item in expected) > 65536
-    assert asyncio.run(skills(repository, directory)) == expected
+def write_skill(root, name: str, description: str, body: str = 'Use this skill.\n'):
+    folder = root / name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'SKILL.md').write_text(document(name, description, body), encoding='utf-8')
+    return folder
 
 
-def test_concurrent_large_opencode_catalogs_are_complete(tmp_path, monkeypatch):
-    repository, directory, expected = _setup_cli(tmp_path, monkeypatch)
+def import_user(client, name: str, description: str):
+    response = client.post('/api/library/skills/import', json={
+        'content': document(name, description),
+        'operationId': str(uuid4()),
+    })
+    assert response.status_code == 200, response.text
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    configure_runtime()
+    builtin = tmp_path / 'builtin'
+    builtin.mkdir()
+    monkeypatch.setattr(installation, 'builtin_skills', lambda: builtin)
+    local = LocalProjects(tmp_path)
+    client = TestClient(create_app(local), headers={
+        'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())})
+    project_id = str(uuid4())
+    root = f'/api/creation/projects/{project_id}'
+    assert client.post(root + '/commands', json={
+        'type': 'project.create', 'projectId': project_id, 'commandId': str(uuid4()),
+        'payload': {'name': 'Skill catalog'}}).status_code == 200
+    directory = project_dir(tmp_path, project_id)
+    yield local, client, root, project_id, directory, builtin
+    client.close()
+
+
+def forbid_processes(monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError('skill discovery spawned a subprocess')
+    monkeypatch.setattr(subprocess, 'Popen', fail)
+    monkeypatch.setattr(subprocess, 'run', fail)
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', fail)
+    monkeypatch.setenv('PATH', '')
+    for key in list(os.environ):
+        if key.startswith('OPENCODE_') or key.startswith('SKILLS_TEST_'):
+            monkeypatch.delenv(key, raising=False)
+
+
+def test_skill_discovery_is_pure_python_and_layer_priority(env, monkeypatch):
+    local, client, root, project_id, directory, builtin = env
+    forbid_processes(monkeypatch)
+    assert not hasattr(skills_module, 'executable')
+    workspace = local.repository / '.opendirector' / 'skills'
+    project_skills = directory / '.opendirector' / 'skills'
+    write_skill(builtin, 'builtin-only', 'builtin shared')
+    write_skill(workspace, 'shared', 'workspace shared')
+    project_skills.mkdir(parents=True)
+    import_user(client, 'shared', 'user shared')
+    import_user(client, 'user-only', 'user only')
+    write_skill(project_skills, 'shared', 'project shared')
+    write_skill(project_skills, 'project-only', 'project only')
+    write_skill(workspace, 'workspace-only', 'workspace only')
+
+    catalog = asyncio.run(skills(local.repository, directory, project_id))
+    assert isinstance(catalog, SkillCatalog)
+    rows = {row['name']: row for row in catalog}
+    assert rows['shared']['source'] == 'project'
+    assert rows['shared']['description'] == 'project shared'
+    assert {key for key in rows['shared']} >= {
+        'name', 'description', 'source', 'layer', 'skillId', 'version', 'documentFingerprint'}
+    assert {row['source'] for row in catalog} == {'project', 'workspace', 'user', 'builtin'}
+
+    response = client.get(root + '/assistant/skills')
+    assert response.status_code == 200, response.text
+    public = {row['name']: row for row in response.json()}
+    assert set(public) == {'shared', 'project-only', 'workspace-only', 'builtin-only', 'user-only'}
+    assert public['user-only']['source'] == 'user'
+    assert all(set(row) == {'name', 'description', 'source'} for row in public.values())
+    assert public['shared']['source'] == 'project'
+    assert public['builtin-only']['source'] == 'builtin'
+    detailed = client.get(root + '/assistant/skills', params={'name': 'shared'})
+    assert detailed.status_code == 200, detailed.text
+    detail = detailed.json()
+    assert detail['source'] == 'project'
+    assert detail['instructions'] == document('shared', 'project shared')
+    assert detail['resources'] == [] and detail['scripts'] == []
+
+    (project_skills / 'shared' / 'SKILL.md').unlink()
+    rows = {row['name']: row for row in asyncio.run(skills(local.repository, directory, project_id))}
+    assert rows['shared']['source'] == 'workspace'
+    assert rows['shared']['description'] == 'workspace shared'
+    (workspace / 'shared' / 'SKILL.md').unlink()
+    rows = {row['name']: row for row in asyncio.run(skills(local.repository, directory, project_id))}
+    assert rows['shared']['source'] == 'user'
+    assert rows['shared']['description'] == 'user shared'
+    assert client.get(root + '/assistant/skills', params={'name': 'shared'}).json()['source'] == 'user'
+
+
+def test_skill_discovery_ignores_symlinks_invalid_names_and_oversized_documents(env, monkeypatch):
+    local, client, root, project_id, directory, _ = env
+    forbid_processes(monkeypatch)
+    project_skills = directory / '.opendirector' / 'skills'
+    project_skills.mkdir(parents=True)
+    outside = local.repository / 'outside'
+    outside.mkdir()
+    (outside / 'SKILL.md').write_text(document('outside', 'outside'), encoding='utf-8')
+    os.symlink(outside, project_skills / 'linked-directory')
+    linked_file = project_skills / 'linked-file'
+    linked_file.mkdir()
+    os.symlink(outside / 'SKILL.md', linked_file / 'SKILL.md')
+    write_skill(project_skills, 'invalid-name', 'invalid', '/')
+    (project_skills / 'invalid-name' / 'SKILL.md').write_text(
+        document('../escape', 'invalid'), encoding='utf-8')
+    (project_skills / 'too-large').mkdir()
+    body = '---\nname: too-large\ndescription: too large\n---\n\n' + 'x' * 65536
+    (project_skills / 'too-large' / 'SKILL.md').write_text(body, encoding='utf-8')
+    write_skill(project_skills, 'valid', 'valid skill')
+    names = [row['name'] for row in asyncio.run(skills(local.repository, directory, project_id))]
+    assert names == ['valid']
+
+
+def test_discovery_cache_reuses_parsed_metadata_and_invalidates_on_change(env, monkeypatch):
+    local, client, root, project_id, directory, _ = env
+    project_skills = directory / '.opendirector' / 'skills'
+    folder = write_skill(project_skills, 'cached', 'first description')
+    parsed = []
+    original = skill_library._parse_metadata
+
+    def counted(*args, **kwargs):
+        parsed.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(skill_library, '_parse_metadata', counted)
+    first = asyncio.run(skills(local.repository, directory, project_id))
+    assert first[0]['description'] == 'first description'
+    assert len(parsed) == 1
+    second = asyncio.run(skills(local.repository, directory, project_id))
+    assert second[0]['description'] == 'first description'
+    assert len(parsed) == 1
+    write_skill(project_skills, 'cached', 'second description')
+    changed = asyncio.run(skills(local.repository, directory, project_id))
+    assert changed[0]['description'] == 'second description'
+    assert len(parsed) == 2
+    assert folder.joinpath('SKILL.md').is_file()
+
+
+def test_large_catalog_and_concurrent_requests_complete_without_subprocesses(env, monkeypatch):
+    local, client, root, project_id, directory, _ = env
+    forbid_processes(monkeypatch)
+    project_skills = directory / '.opendirector' / 'skills'
+    project_skills.mkdir(parents=True)
+    pad = 'description-' + 'x' * 800
+    for index in range(COUNT):
+        name = f'fixture-{index:03d}'
+        if index < PADDED:
+            body = 'Use this skill.\n' + 'b' * (60 * 1024)
+        else:
+            body = 'Use this skill.\n'
+        write_skill(project_skills, name, f'{pad}-{index}', body)
+
+    catalog = asyncio.run(skills(local.repository, directory, project_id))
+    assert len(catalog) == COUNT
+    assert sum(len(row['description']) for row in catalog) > 65536
+    sizes = [(project_skills / f'fixture-{index:03d}' / 'SKILL.md').stat().st_size
+             for index in range(PADDED)]
+    assert all(size > 60 * 1024 for size in sizes)
+
     async def load():
-        return await asyncio.gather(*(skills(repository, directory) for _ in range(30)))
+        return await asyncio.gather(*(skills(local.repository, directory, project_id) for _ in range(30)))
+
     catalogs = asyncio.run(load())
     assert len(catalogs) == 30
-    assert all(catalog == expected for catalog in catalogs)
+    assert all(len(catalog) == COUNT for catalog in catalogs)
 
-
-@pytest.mark.parametrize('mode', ['invalid_utf8', 'invalid_json'])
-def test_invalid_opencode_catalog_raises_503_project_error(tmp_path, monkeypatch, mode):
-    repository, directory, _ = _setup_cli(tmp_path, monkeypatch, mode)
-    with pytest.raises(ProjectError) as caught:
-        asyncio.run(skills(repository, directory))
-    assert caught.value.status == 503
-    assert str(caught.value) == 'OpenCode 返回了无效的技能目录，请检查 CLI 版本。'
-
-
-@pytest.mark.parametrize('mode', ['invalid_utf8', 'invalid_json'])
-def test_skill_endpoint_maps_invalid_catalog_to_503(tmp_path, monkeypatch, mode):
-    from opendirector.infrastructure.local_projects import LocalProjects
-    from opendirector_api.main import create_app
-
-    _setup_cli(tmp_path, monkeypatch, mode)
-    pid = str(uuid4())
-    path = f'/api/creation/projects/{pid}'
-    with TestClient(create_app(LocalProjects(tmp_path)), raise_server_exceptions=False, headers={
-            'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
-        assert client.post(path + '/commands', json={'type': 'project.create', 'projectId': pid,
-            'commandId': str(uuid4()), 'payload': {'name': 'Invalid catalog'}}).status_code == 200
-        response = client.get(path + '/assistant/skills')
-        assert response.status_code == 503
-        assert response.json()['detail'] == 'OpenCode 返回了无效的技能目录，请检查 CLI 版本。'
+    with ThreadPoolExecutor(max_workers=30) as pool:
+        responses = list(pool.map(lambda _: client.get(root + '/assistant/skills'), range(30)))
+    assert all(response.status_code == 200 for response in responses)
+    assert all(len(response.json()) == COUNT for response in responses)

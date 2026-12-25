@@ -494,7 +494,6 @@ class NativeRuntime:
                     if git.returncode:
                         raise ProjectError(f'无法初始化画布执行目录：{error.decode(errors="replace").strip()}', 503)
                 roots = prepare_skills(work, catalog)
-                roots += [Path(item['filePath']).resolve().parent for item in catalog]
                 gateway.roots = roots
                 endpoint = str(Path(temporary) / 'cli.sock')
                 server, bridge_env = await cli_transport.start_server(gateway, queue, endpoint, pending)

@@ -79,6 +79,14 @@ Every mutation carries a client `operationId`. A successful write stores its ful
 
 Transactions publish and fsync `index.json` only when they actually changed the index; replaying an existing receipt or rejecting a request does not write or fsync storage. Concurrent same-name imports use a file lock and in-process lock around the transaction; exactly one active entry can be created for a name. Concurrent identical `operationId` requests replay one committed receipt, and concurrent distinct requests conflict without lost updates.
 
+## Assistant discovery and turn snapshots
+
+`GET /api/creation/projects/{project_id}/assistant/skills` and `GET /api/creation/projects/{project_id}/assistant/skills?name=...` discover skills in pure Python from the built-in, user, project and workspace layers with `project > workspace > user > builtin` precedence. Discovery does not invoke opencode, pi or another external executable; read-only metadata is cached by source signature and invalidated when files change. The response exposes only `name`, `description` and `source`, while the detail query resolves normalized instructions, resources and scripts.
+
+When a turn is accepted, the complete visible catalog is resolved and stored as an immutable content-addressed snapshot under `agent-runs/skill-snapshots/<digest>.json`. The accepted user message records only the snapshot digest plus compact refs (`name`, `description`, `source`, `layer`, `skillId`, `version`, `documentFingerprint`); document and resource bodies stay in the snapshot. Queued, retried and recovered turns load the recorded snapshot without rescanning current sources, and materialize one turn's `.agents/skills/<name>` directory from it so external coding harnesses read exactly the accepted versions. Updating or deleting a skill after acceptance does not change an accepted turn; waiting turns bind the catalog current when they are accepted. Selecting an unavailable skill fails with `skill_stale`, and a missing or tampered snapshot fails with `skill_snapshot_unavailable`.
+
+Runtime `skill_content` reads append metadata-only evidence to the turn audit as `skills.selected`, `skills.resolved`, `skills.reads` (`manifest` or `resource` with name, path, skill identity, version, fingerprint and digest) and `skills.snapshotDigest`; audit records omit document and resource bodies.
+
 ## HTTP API
 
 All routes inherit the local/loopback host check, cross-origin rejection, `X-OpenDirector-Request: 1` requirement, CSRF convention and bilingual error presentation of `/api/*`. Every skill route and skill error response sets `Cache-Control: no-store`.
@@ -117,3 +125,5 @@ Stable lowercase snake_case codes are returned with Chinese and English (`ENGLIS
 | `skill_blob_missing` / `skill_blob_corrupt` | Stored blob is missing or fails SHA-256 verification |
 | `skill_export_unsupported` | Read-only resource tree/path cannot be represented as a portable user skill without dropping content |
 | `skill_project_required` | Project layer query omitted `projectId` |
+| `skill_stale` | A selected assistant skill is no longer available |
+| `skill_snapshot_unavailable` | The saved skill snapshot for a turn is missing, invalid or tampered |

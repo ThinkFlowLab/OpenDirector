@@ -79,6 +79,14 @@
 
 事务仅在索引实际发生变化时才发布并 `fsync` `index.json`；重放已有回执或被拒绝的请求不会写入或 `fsync` 存储。并发同名导入由文件锁与进程内锁保护事务，同一名称只会有一个活动条目成功创建。并发的相同 `operationId` 请求重放同一已提交回执，不同请求并发时明确冲突，不丢失更新。
 
+## 助手技能发现与回合快照
+
+`GET /api/creation/projects/{project_id}/assistant/skills` 与带 `name` 查询参数的同一路由以纯 Python 从内置、用户、工程和工作区四层发现技能，优先级为 `project > workspace > user > builtin`。发现不调用 opencode、pi 或其他外部可执行文件；只读元数据按源签名缓存，文件变化时失效。列表响应只返回 `name`、`description` 与 `source`，详情查询才解析规范化指令、资源与脚本。
+
+接受一个回合时，系统解析完整可见目录并保存为 `agent-runs/skill-snapshots/<digest>.json` 下的不可变内容寻址快照。已接受用户消息只记录快照摘要与紧凑引用（`name`、`description`、`source`、`layer`、`skillId`、`version`、`documentFingerprint`）；文档与资源正文保存在快照中。排队、重试和恢复的回合直接读取该快照而不重新扫描当前源，并从快照生成该回合的 `.agents/skills/<name>` 目录，使外部编码 Harness 读取的正是已接受版本。接受后更新或删除技能不会影响已接受回合；排队回合绑定其被接受时的当前目录。选择已不可用的技能返回 `skill_stale`，快照缺失或被篡改返回 `skill_snapshot_unavailable`。
+
+运行时 `skill_content` 读取会把纯元数据证据追加到回合审计的 `skills.selected`、`skills.resolved`、`skills.reads`（`manifest` 或 `resource`，含名称、路径、技能身份、版本、指纹与摘要）及 `skills.snapshotDigest`；审计记录不包含文档与资源正文。
+
 ## HTTP API
 
 所有路由沿用 `/api/*` 的本机/回环主机校验、跨站 Origin 拒绝、`X-OpenDirector-Request: 1` 要求、CSRF 约定与双语错误呈现。所有技能路由及技能错误响应都设置 `Cache-Control: no-store`。
@@ -117,3 +125,5 @@
 | `skill_blob_missing` / `skill_blob_corrupt` | 存储 blob 缺失或 SHA-256 校验失败 |
 | `skill_export_unsupported` | 只读资源树或路径无法在不丢失内容的前提下表示为可移植用户技能 |
 | `skill_project_required` | 工程层查询缺少 `projectId` |
+| `skill_stale` | 选中的助手技能已不可用 |
+| `skill_snapshot_unavailable` | 回合保存的技能快照缺失、无效或被篡改 |
