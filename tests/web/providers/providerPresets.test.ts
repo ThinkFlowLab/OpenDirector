@@ -564,7 +564,6 @@ test("Provider Presets — Kling is an optional official video service with a st
 });
 
 test("Provider Presets — MartLLM preset offers chat, images and speech through one OpenAI-compatible key", () => {
-  // MartLLM preset uses the OpenAI-compatible routes for agent chat, images and speech
   {
     const preset = PROVIDER_PRESETS.find((item) => item.id === "martllm");
     assert.ok(preset);
@@ -583,7 +582,6 @@ test("Provider Presets — MartLLM preset offers chat, images and speech through
     for (const kind of ["video", "vision"] as const)
       assert.ok(!providerOptions(kind).some((item) => item.id === "martllm"));
   }
-  // MartLLM provider label is the same in both display languages
   {
     const previous = getActiveLocale();
     try {
@@ -595,7 +593,6 @@ test("Provider Presets — MartLLM preset offers chat, images and speech through
       setActiveLocale(previous);
     }
   }
-  // saved MartLLM connections reopen with their provider identity for each kind
   {
     const preset = PROVIDER_PRESETS.find((item) => item.id === "martllm")!;
     const saved = [
