@@ -1610,5 +1610,6 @@ def test_cuda_preflight_explains_the_manager_device_decision(tmp_path, monkeypat
         status = client.get('/api/local-models').json()
         assert status['device']['supported'] is (reason is None)
         assert status['device'].get('unsupportedReason') == reason
+        assert status['recipes'][0]['requirement'] == 'Linux x86_64 · NVIDIA CUDA · 24 GiB'
         assert status['runtime']['versions']['vllm'] == backend.spec['versions']['vllm']
         assert not service.tasks and not service.records and not backend.runtime.exists()

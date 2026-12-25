@@ -65,7 +65,7 @@ opendirector model status --recipe qwen3-asr-0.6b-cuda --json
 
 两条命令均输出 JSON。加 `--json` 可输出单行，加 `--recipe` 可指定主机上的某个配方。部署列表为空表示尚无匹配的部署。再次查询可获取当前状态、进度及错误码。
 
-预检显示检测到的 GPU 与驱动、内存、运行环境与权重缓存各自可用的字节数，以及计划安装的 Python、uv 和依赖版本。`downloadBytes` 是未扣除缓存的完整模型下载估算。四步图像模型还需要在权重目录为合并结果预留 `mergedBytes`。Linux 上的 `unsupportedReason` 区分平台不支持、无可见 GPU（含探测失败）和总显存不足。部署前还需单独核对驱动兼容性和当前空闲显存。
+预检显示检测到的 GPU 与驱动、内存、运行环境与权重缓存各自可用的字节数，以及计划安装的 Python、uv 和依赖版本。`downloadBytes` 是未扣除缓存的完整模型下载估算。每个配方显示与设置页一致的平台要求。CUDA 四步图像模型还需要在权重目录为合并结果预留 `mergedBytes`。Linux 上的 `unsupportedReason` 区分平台不支持、无可见 GPU（含探测失败）和总显存不足。部署前还需单独核对驱动兼容性和当前空闲显存。
 
 ## Linux 单用户局域网验证
 

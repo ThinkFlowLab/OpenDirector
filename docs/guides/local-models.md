@@ -53,7 +53,7 @@ opendirector model status --recipe qwen3-asr-0.6b-cuda --json
 
 Both commands print JSON. Add `--json` for one line and `--recipe` to select one host recipe. An empty deployment list means no matching deployment exists. Repeat the status query to read the current state, progress and any error code.
 
-Preflight reports the GPU and driver when detected, RAM, free bytes for the runtime and weight cache separately, and the runtime’s pinned Python, uv and package versions. The pins describe the planned environment. `downloadBytes` estimates a full model download before cache reuse. For four-step images, allow another `mergedBytes` in the weights folder. On Linux, `unsupportedReason` distinguishes an unsupported platform, no visible GPU (including a failed probe) and insufficient total VRAM. Check driver compatibility and current free VRAM separately before deployment.
+Preflight reports the GPU and driver when detected, RAM, free bytes for the runtime and weight cache separately, and the runtime’s pinned Python, uv and package versions. The pins describe the planned environment. `downloadBytes` estimates a full model download before cache reuse. Each recipe shows the same platform requirements as Settings. For CUDA four-step images, allow another `mergedBytes` in the weights folder. On Linux, `unsupportedReason` distinguishes an unsupported platform, no visible GPU (including a failed probe) and insufficient total VRAM. Check driver compatibility and current free VRAM separately before deployment.
 
 ## Linux GPU setup
 

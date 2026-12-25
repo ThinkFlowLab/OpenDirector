@@ -9,7 +9,7 @@ from uuid import UUID, uuid4, uuid5
 from .deployment_logs import DeploymentLogs
 from opendirector.local_download_sources import download_session
 from opendirector.domain.projects import ProjectError, identifier
-from opendirector.domain.providers.local_models import BUSY, CachedWeight, ProgressEvent, local_error
+from opendirector.domain.providers.local_models import BUSY, CachedWeight, ProgressEvent, local_error, recipe_requirement
 
 
 logger = logging.getLogger(__name__)
@@ -88,13 +88,13 @@ class LocalModels:
 
     def status(self):
         runtime = self.catalog['runtime']
+        fields = ('id', 'name', 'modelId', 'kind', 'operation', 'downloadBytes', 'mergedBytes', 'experimental', 'referenceAudio')
         return {'revision': self.revision, 'catalogRevision': self.catalog_revision,
                 'device': {**self.device, **self.backend.disk_space()},
                 'directory': str(self.backend.root), 'modelCacheDirectory': str(self.backend.cache),
                 'runtime': {'id': runtime['id'], 'state': self.runtime_state, 'shared': True,
                             'python': runtime['python'], 'uvVersion': runtime['uvVersion'], 'versions': runtime['versions']},
-                'recipes': [{key: item[key] for key in ('id', 'name', 'modelId', 'kind', 'operation', 'requirement',
-                            'downloadBytes', 'mergedBytes', 'experimental', 'referenceAudio') if key in item}
+                'recipes': [{**{key: item[key] for key in fields if key in item}, 'requirement': recipe_requirement(item)}
                             for item in self.recipes.values()],
                 'deployments': self.deployments()}
 

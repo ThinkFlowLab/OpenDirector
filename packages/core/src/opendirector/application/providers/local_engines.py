@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .deployment_logs import DeploymentLogs
 from opendirector.application.providers.local_models import LocalModels
 from opendirector.domain.providers.local_catalog import ActionName, Recipe, model_library
-from opendirector.domain.providers.local_models import CachedWeight, local_error
+from opendirector.domain.providers.local_models import CachedWeight, local_error, recipe_requirement
 from opendirector.domain.projects import ProjectError
 from opendirector.local_h3 import catalog, moss
 from opendirector.local_h3.errors import LocalH3Error
@@ -175,7 +175,7 @@ class OmniEngine:
             recipes.append(Recipe(id=item['id'], model_id=item['modelId'], name=item['name'], kind=item['kind'],
                    engine='vllm-omni', backend=item.get('backend', 'metal'), capabilities=(item['operation'],),
                    actions=('deploy', 'start', 'stop', 'restart', 'remove'),
-                   requirement=item.get('requirement', 'macOS 15+ · Apple Silicon · Python 3.12'),
+                   requirement=recipe_requirement(item),
                    setup=item.get('setup', 'standard'),
                    platform_supported=is_local and self.service.device['supported'],
                    download_bytes=item['downloadBytes'] + adapter_bytes, adapter_bytes=adapter_bytes,

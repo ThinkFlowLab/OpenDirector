@@ -791,3 +791,25 @@ def test_model_preflight_and_status_only_read_the_running_manager(tmp_path, monk
         for action in ('preflight', 'status'):
             assert runner.invoke(cli.app, ['model', action]).exit_code != 0
         client.request.assert_not_called()
+
+
+def test_preflight_matches_settings_for_metal_recipes_without_requirements(tmp_path, monkeypatch):
+    from test_local_models import application
+
+    with application(tmp_path) as (api, service, backend):
+        client = Mock(live=False, opened=False, _http=None)
+        client.request.side_effect = lambda method, path: api.request(method, path).raise_for_status().json()
+        monkeypatch.setattr(cli, 'Client', Mock(return_value=client))
+        revision = service.revision
+        result = CliRunner().invoke(cli.app, ['model', 'preflight', '--json'])
+        assert result.exit_code == 0, result.output
+        client.request.assert_called_once_with('GET', '/api/local-models')
+        settings = api.get('/api/local-models?library=true').json()
+        requirements = {item['id']: item['requirement'] for model in settings['library']
+                        for item in model['recipes'] if item['backend'] == 'metal'}
+        plan = {item['id']: item['requirement'] for item in json.loads(result.output)['recipes']}
+        assert plan == requirements
+        assert plan['moss-image-base'] == 'macOS 15+ · Apple Silicon · Python 3.12'
+        assert 'requirement' not in service.recipes['moss-image-base']
+        assert service.revision == revision and not service.tasks and not service.records
+        assert not backend.prepare_calls and not backend.downloads and not backend.launched
