@@ -146,7 +146,7 @@ async def skills(repository: Path, directory: Path, project_id=None) -> SkillCat
     return await asyncio.to_thread(_discover, repository, directory, project_id)
 
 
-def _selected_entry(library: _ScopedSkillLibrary, scope_id: str, row: dict) -> dict:
+def _validated_row(row: dict) -> dict:
     skill_id, version = row.get('skillId'), row.get('version')
     fingerprint = row.get('documentFingerprint')
     if not skill_id or type(version) is not int or not isinstance(fingerprint, str):
@@ -155,22 +155,13 @@ def _selected_entry(library: _ScopedSkillLibrary, scope_id: str, row: dict) -> d
         key = UUID(str(skill_id))
     except (ValueError, TypeError):
         raise _stale() from None
-    try:
-        index = library.store.read()
-        entry = index.entries.get(key)
-        if entry is not None:
-            if entry.state != 'active':
-                raise _stale()
-            latest = entry.versions[-1]
-            if latest.version != version or latest.documentFingerprint != fingerprint:
-                raise _stale()
-        content = library._resolve_content(index, key, version, project_id=scope_id, allow_deleted=False)
-    except ProjectError as error:
-        if error.code in {'skill_not_found', 'skill_version_not_found'}:
-            raise _stale() from None
-        raise
-    if (content.state != 'active' or content.version != version or content.metadata.name != row.get('name')
-            or content.fingerprint != fingerprint):
+    return {'skillId': key, 'version': version, 'fingerprint': fingerprint}
+
+
+def _content_entry(row: dict, content) -> dict:
+    if (content.state != 'active' or content.version != row.get('version')
+            or content.metadata.name != row.get('name')
+            or content.fingerprint != row.get('documentFingerprint')):
         raise _stale()
     if row.get('layer') not in {None, content.layer} or row.get('source') not in {None, content.layer}:
         raise _stale()
@@ -193,13 +184,13 @@ def _selected_entry(library: _ScopedSkillLibrary, scope_id: str, row: dict) -> d
 
 def resolve_skill_entries(repository: Path, directory: Path, project_id,
                           catalog: list[dict], names: list[str], *,
-                          required_names: set[str] | None = None) -> list[dict]:
+                          required_names: set[str] | None = None):
     library, scope_id = _library_for(repository, directory, project_id)
     required = set(names) if required_names is None else set(required_names)
     lookup = {}
     for item in catalog:
         lookup.setdefault(item['name'], item)
-    entries = []
+    selected = []
     for name in names:
         row = lookup.get(name)
         if row is None:
@@ -207,13 +198,45 @@ def resolve_skill_entries(repository: Path, directory: Path, project_id,
                 raise _stale()
             continue
         try:
-            entries.append(_selected_entry(library, scope_id, row))
-        except (ProjectError, OSError, ValueError, TypeError, KeyError) as error:
+            ref = _validated_row(row)
+        except (ProjectError, OSError, ValueError, TypeError, KeyError):
             if name in required:
-                if isinstance(error, ProjectError):
-                    raise
                 raise _stale() from None
-    return entries
+            continue
+        selected.append((name, row, ref))
+    requests = [ref for _, _, ref in selected]
+
+    def generate():
+        iterator = iter(library.iter_snapshot_contents(scope_id, requests))
+        broken = None
+        for name, row, _ in selected:
+            if broken is None:
+                try:
+                    content, error = next(iterator)
+                except StopIteration:
+                    broken = _stale()
+                except (ProjectError, OSError, ValueError, TypeError, KeyError) as failure:
+                    broken = failure if isinstance(failure, ProjectError) else _stale()
+                else:
+                    if error is not None:
+                        if error.code in {'skill_not_found', 'skill_version_not_found'}:
+                            error = _stale()
+                        if name in required:
+                            raise error
+                        continue
+                    try:
+                        yield _content_entry(row, content)
+                    except ProjectError:
+                        if name in required:
+                            raise
+                    except (OSError, ValueError, TypeError, KeyError):
+                        if name in required:
+                            raise _stale() from None
+                    continue
+            if name in required:
+                raise broken
+
+    return generate()
 
 
 def _snapshot_unavailable() -> ProjectError:

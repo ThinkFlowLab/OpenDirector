@@ -83,7 +83,7 @@
 
 `GET /api/creation/projects/{project_id}/assistant/skills` 与带 `name` 查询参数的同一路由以纯 Python 从内置、用户、工程和工作区四层发现技能，优先级为 `project > workspace > user > builtin`。发现不调用 opencode、pi 或其他外部可执行文件；只读元数据按源签名缓存，文件变化时失效。列表响应只返回 `name`、`description` 与 `source`，详情查询才解析规范化指令、资源与脚本。
 
-接受一个回合时，系统解析完整可见目录并保存为 `agent-runs/skill-snapshots/<digest>.json` 下的不可变内容寻址快照。已接受用户消息只记录快照摘要与紧凑引用（`name`、`description`、`source`、`layer`、`skillId`、`version`、`documentFingerprint`）；文档与资源正文保存在快照中。排队、重试和恢复的回合直接读取该快照而不重新扫描当前源，并从快照生成该回合的 `.agents/skills/<name>` 目录，使外部编码 Harness 读取的正是已接受版本。接受后更新或删除技能不会影响已接受回合；排队回合绑定其被接受时的当前目录。选择已不可用的技能返回 `skill_stale`，快照缺失或被篡改返回 `skill_snapshot_unavailable`。未选中的技能若无法解析或序列化会被排除在快照之外，选中的不可用技能会在消息接受前失败；快照上限为 64 MiB，目录过大时在消息接受前返回 `skill_too_large`（413）。
+接受一个回合时，系统在一次技能库索引读取与每个唯一只读根一次目录扫描内解析完整可见目录（沿用同一有界重试预算），并保存为 `agent-runs/skill-snapshots/` 下的不可变快照：紧凑清单 `<digest>.json` 仅包含模式版本 2 与按名称排序的紧凑引用（`name`、`description`、`source`、`layer`、`skillId`、`version`、`documentFingerprint`、`contentDigest`），而每个技能正文独立保存为 `blobs/<contentDigest>.json` 下的内容寻址 blob。已接受用户消息只记录清单摘要与这些紧凑引用；文档与资源正文保存在 blob 中。清单会在读取或编码任何条目正文前预估大小，并限制在 64 MiB 内，因此包含大量各自合法的大技能目录在接收阶段不会累计全部编码字节；每个条目正文沿用只读技能 16 MiB 资源上限，并以有界流式内存写入，复用已验证的既有 blob，失败时清理新建 blob。排队、重试和恢复的回合读取该快照、校验清单与 blob 摘要及有界大小，并从快照生成该回合的 `.agents/skills/<name>` 目录，使外部编码 Harness 读取的正是已接受版本。接受后更新或删除技能不会影响已接受回合；即使原始工程源文件被删除，恢复仍可从持久化 blob 成功执行；排队回合绑定其被接受时的当前目录。选择已不可用的技能返回 `skill_stale`，快照缺失（包括升级前消息未保存快照）、无效或被篡改返回 `skill_snapshot_unavailable`。未选中的技能若无法解析或序列化会被排除在快照之外，选中的不可用技能会在消息接受前失败；紧凑清单过大时在消息接受前返回 `skill_too_large`（413）。每个受支持的运行时都会写入空目录清单，即使当前没有可见技能。升级前已选择技能但没有 `skillSnapshot` 的排队消息，以及没有快照的升级前任务续跑，会明确返回 `skill_snapshot_unavailable`，而不会静默扫描当前源或替换为新内容；用户需要重新发送消息或新建任务。
 
 运行时 `skill_content` 读取会把纯元数据证据追加到回合审计的 `skills.selected`、`skills.resolved`、`skills.reads`（`manifest` 或 `resource`，含名称、路径、技能身份、版本、指纹与摘要）及 `skills.snapshotDigest`；审计记录不包含文档与资源正文。
 
@@ -117,7 +117,7 @@
 | `skill_builtin_name_conflict` | 内置技能已使用该名称 |
 | `skill_read_only` | 尝试更新或删除内置/工程只读技能 |
 | `skill_format_invalid` | 文本、YAML、ZIP、路径或容器结构非法 |
-| `skill_too_large` | 输入、请求体、项数、资源数、规范化大小或回合快照大小超过限制 |
+| `skill_too_large` | 输入、请求体、项数、资源数、规范化大小或回合紧凑快照清单大小超过限制 |
 | `skill_cursor_stale` | 游标格式错误或列表视图已变化 |
 | `skill_source_stale` | 只读技能源文件在有界快照重试期间持续变化 |
 | `skill_operation_conflict` | `operationId` 被用于不同请求内容 |
@@ -126,4 +126,4 @@
 | `skill_export_unsupported` | 只读资源树或路径无法在不丢失内容的前提下表示为可移植用户技能 |
 | `skill_project_required` | 工程层查询缺少 `projectId` |
 | `skill_stale` | 选中的助手技能已不可用 |
-| `skill_snapshot_unavailable` | 回合保存的技能快照缺失、无效或被篡改 |
+| `skill_snapshot_unavailable` | 回合保存的技能快照缺失（包括升级前未保存快照的消息）、无效或被篡改 |

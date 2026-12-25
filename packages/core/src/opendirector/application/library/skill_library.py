@@ -1462,6 +1462,108 @@ class SkillLibrary:
                 raise ProjectError('内置或工程技能为只读，不能更新或删除。', 409, code='skill_read_only')
         raise ProjectError('找不到该技能。', 404, code='skill_not_found')
 
+    def _readonly_content(self, meta: _ReadOnlyMeta) -> _SkillContent:
+        item = self._materialize_readonly(meta)
+        return _SkillContent(
+            id=item.id, source=item.source, layer=item.layer, state='active',
+            metadata=item.metadata, version=1, created_at=item.created_at,
+            document=item.document, document_bytes=item.document_bytes,
+            resources=item.resources, fingerprint=item.fingerprint,
+            project_id=item.project_id, read_only=True, versions=(1,),
+        )
+
+    def _snapshot_roots(self, project_id) -> list[tuple[Path, str, str, str | None]]:
+        roots = [(self._builtin_root(), 'builtin', 'builtin', None)]
+        if project_id is not None:
+            roots.extend(self._project_layer_roots(project_id))
+        else:
+            roots.extend(self._all_project_layer_roots())
+        unique = []
+        seen = set()
+        for root, source, layer, pid in roots:
+            key = (str(root), source, layer, pid)
+            if key not in seen:
+                seen.add(key)
+                unique.append((root, source, layer, pid))
+        return unique
+
+    def iter_snapshot_contents(self, project_id, requests):
+        index = self.store.read()
+        roots = self._snapshot_roots(project_id)
+        readonly = None
+
+        def scan_readonly():
+            nonlocal readonly
+            found = {}
+            for root, source, layer, pid in roots:
+                for meta in self._scan_readonly(root, source, layer, pid):
+                    found.setdefault(meta.id, meta)
+            readonly = found
+
+        for request in requests:
+            skill_id = request['skillId']
+            version = request['version']
+            fingerprint = request['fingerprint']
+            if skill_id.version == 5:
+                if readonly is None:
+                    try:
+                        scan_readonly()
+                    except ProjectError as error:
+                        yield None, error
+                        continue
+                meta = readonly.get(skill_id)
+                if meta is None:
+                    yield None, ProjectError('找不到该技能。', 404, code='skill_not_found')
+                    continue
+                if version != 1:
+                    yield None, ProjectError('找不到该技能版本。', 404, code='skill_version_not_found')
+                    continue
+                attempts = READONLY_SNAPSHOT_ATTEMPTS
+                content = None
+                error = None
+                while True:
+                    try:
+                        content = self._readonly_content(meta)
+                        break
+                    except _ReadOnlySnapshotChanged:
+                        attempts -= 1
+                        if attempts <= 0:
+                            error = _source_stale()
+                            break
+                        try:
+                            scan_readonly()
+                        except ProjectError as failure:
+                            error = failure
+                            break
+                        meta = readonly.get(skill_id)
+                        if meta is None:
+                            error = ProjectError('找不到该技能。', 404, code='skill_not_found')
+                            break
+                if content is None:
+                    yield None, error
+                else:
+                    yield content, None
+                continue
+            entry = index.entries.get(skill_id)
+            if entry is None:
+                yield None, ProjectError('找不到该技能。', 404, code='skill_not_found')
+                continue
+            if entry.state != 'active':
+                yield None, ProjectError('技能已失效，请重新选择。', 409, code='skill_stale')
+                continue
+            latest = entry.versions[-1] if entry.versions else None
+            if (latest is None or latest.version != version
+                    or latest.documentFingerprint != fingerprint):
+                yield None, ProjectError('技能已失效，请重新选择。', 409, code='skill_stale')
+                continue
+            try:
+                content = self._resolve_content(index, skill_id, version, project_id=project_id,
+                                                allow_deleted=False)
+            except ProjectError as error:
+                yield None, error
+                continue
+            yield content, None
+
     def _resolve_content(self, index: SkillIndex, skill_id: UUID, version: int | None,
                          project_id, *, allow_deleted: bool) -> _SkillContent:
         entry = index.entries.get(skill_id)

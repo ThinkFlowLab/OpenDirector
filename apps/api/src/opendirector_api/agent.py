@@ -1615,6 +1615,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         selected_skills: list[str],
         mode: InteractionMode,
         skill_snapshot: dict | None = None,
+        require_skill_snapshot: bool = False,
     ) -> dict:
         directory = await asyncio.to_thread(conversations.path, project_id, session)
         if mode == 'ask' and not runtime_spec(runtime_name).supportsAsk:
@@ -1651,28 +1652,35 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             available = frozen
             skill_snapshot_ref = skill_snapshot
         else:
+            if require_skill_snapshot and spec.supportsSkills:
+                raise ProjectError(
+                    '本轮消息保存的技能快照不可用，请重新发送消息并选择技能。',
+                    409,
+                    code='skill_snapshot_unavailable',
+                )
             discovered = await skills(
                 projects.local.repository, directory, project_id,
             ) if spec.supportsSkills else []
             names = {item['name'] for item in discovered}
             if set(selected_names) - names:
                 raise ProjectError('技能已失效，请重新选择。', 409, code='skill_stale')
-            entries = []
-            if discovered:
+            available = []
+            if spec.supportsSkills:
                 all_names = [item['name'] for item in discovered]
-                if isinstance(discovered, SkillCatalog):
-                    entries = await asyncio.to_thread(
-                        resolve_skill_entries, projects.local.repository, directory, project_id,
-                        discovered, all_names, required_names=set(selected_names),
-                    )
-                else:
-                    entries = await asyncio.to_thread(
-                        legacy_skill_entries, discovered, all_names, required_names=set(selected_names))
-                skill_snapshot_ref = await asyncio.to_thread(
-                    write_skill_snapshot, directory, entries, required_names=set(selected_names))
-                kept = {item['name'] for item in skill_snapshot_ref['skills']}
-                entries = [item for item in entries if item.get('name') in kept]
-            available = entries
+
+                def persist():
+                    if isinstance(discovered, SkillCatalog):
+                        resolved = resolve_skill_entries(
+                            projects.local.repository, directory, project_id,
+                            discovered, all_names, required_names=set(selected_names))
+                    else:
+                        resolved = legacy_skill_entries(
+                            discovered, all_names, required_names=set(selected_names))
+                    return write_skill_snapshot(
+                        directory, resolved, required_names=set(selected_names))
+
+                skill_snapshot_ref = await asyncio.to_thread(persist)
+                available = None
         snapshot = await asyncio.to_thread(projects.snapshot, project_id)
         model = config['modelId'] if config else runtime_model
         model_is_cli_default = spec.modelSource == 'cli' and not model
@@ -1889,6 +1897,14 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     in_flight_renewal = None
 
         try:
+            if plan.get('available') is None:
+                try:
+                    plan['available'] = await asyncio.to_thread(
+                        load_skill_snapshot, plan['directory'],
+                        plan.get('skill_snapshot') or message.get('skillSnapshot'))
+                except ProjectError as failure:
+                    plan['available'] = []
+                    plan['_preflight_failure'] = failure
             if plan.get('_preflight_failure') is not None:
                 raise plan['_preflight_failure']
             if memory_mode_value != 'off' or image_capability.policy_enabled:
@@ -2541,6 +2557,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             selected_skills=params['skills'],
             mode=mode,
             skill_snapshot=params.get('skillSnapshot'),
+            require_skill_snapshot=True,
         )
         plan.pop('snapshot')
         plan.pop('skill_snapshot', None)

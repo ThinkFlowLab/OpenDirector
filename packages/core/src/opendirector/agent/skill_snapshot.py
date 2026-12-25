@@ -14,9 +14,13 @@ from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import read_json, write_json
 
 SKILL_MAX_DOCUMENT_BYTES = 64 * 1024
+SKILL_MAX_SNAPSHOT_RESOURCE_BYTES = 16 * 1024 * 1024
 _SNAPSHOT_MAX_BYTES = 64 * 1024 * 1024
+_ENTRY_MAX_BYTES = 32 * 1024 * 1024
+_SNAPSHOT_SCHEMA_VERSION = 2
 _DIGEST = re.compile(r'^sha256:([0-9a-f]{64})$')
 _COMPACT_FIELDS = ('name', 'description', 'source', 'layer', 'skillId', 'version', 'documentFingerprint')
+_MANIFEST_FIELDS = (*_COMPACT_FIELDS, 'contentDigest')
 _LAYERS = {'builtin', 'user', 'project', 'workspace'}
 
 
@@ -159,11 +163,15 @@ def compact_skill(entry: dict) -> dict:
     return {key: entry[key] for key in _COMPACT_FIELDS}
 
 
-def _canonical(payload: dict) -> bytes:
-    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+def _canonical_digest(payload: dict) -> str:
+    digest = hashlib.sha256()
+    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    for chunk in encoder.iterencode(payload):
+        digest.update(chunk.encode('utf-8'))
+    return 'sha256:' + digest.hexdigest()
 
 
-def _serialize_entry(entry: dict) -> dict:
+def _entry_metadata(entry: dict) -> dict:
     if not isinstance(entry, dict):
         raise ValueError('entry')
     name = _skill_name(entry.get('name'))
@@ -177,6 +185,16 @@ def _serialize_entry(entry: dict) -> dict:
     version = entry.get('version')
     if type(version) is not int or version < 1:
         raise ValueError('version')
+    fingerprint = entry.get('documentFingerprint')
+    if not isinstance(fingerprint, str) or _DIGEST.fullmatch(fingerprint) is None:
+        raise ValueError('fingerprint')
+    return {
+        'name': name, 'description': description, 'source': source, 'layer': layer,
+        'skillId': str(skill_id), 'version': version, 'documentFingerprint': fingerprint,
+    }
+
+
+def _entry_content(entry: dict) -> dict:
     document = entry.get('document')
     if not isinstance(document, str) or len(document.encode('utf-8')) > SKILL_MAX_DOCUMENT_BYTES:
         raise ValueError('document')
@@ -187,6 +205,7 @@ def _serialize_entry(entry: dict) -> dict:
     serialized_resources = []
     files: list[tuple[str, bytes]] = []
     seen: set[str] = set()
+    total = 0
     for resource in resources:
         if not isinstance(resource, dict) or not isinstance(resource.get('data'), (bytes, bytearray)):
             raise ValueError('resource')
@@ -195,6 +214,9 @@ def _serialize_entry(entry: dict) -> dict:
             raise ValueError('duplicate resource')
         seen.add(path)
         data = bytes(resource['data'])
+        total += len(data)
+        if total > SKILL_MAX_SNAPSHOT_RESOURCE_BYTES:
+            raise ValueError('resource size')
         digest = hashlib.sha256(data).hexdigest()
         if resource.get('digest') != digest or resource.get('size') != len(data):
             raise ValueError('resource digest')
@@ -206,11 +228,7 @@ def _serialize_entry(entry: dict) -> dict:
     fingerprint = entry.get('documentFingerprint')
     if fingerprint != _fingerprint(document_bytes, files):
         raise ValueError('fingerprint')
-    return {
-        'name': name, 'description': description, 'source': source, 'layer': layer,
-        'skillId': str(skill_id), 'version': version, 'documentFingerprint': fingerprint,
-        'document': document, 'resources': serialized_resources,
-    }
+    return {'document': document, 'resources': serialized_resources}
 
 
 def _comparable_compact(value) -> dict:
@@ -226,6 +244,40 @@ def _comparable_compact(value) -> dict:
     return {key: value[key] for key in _COMPACT_FIELDS}
 
 
+def _manifest_skill(value) -> dict:
+    if not isinstance(value, dict) or set(value) != set(_MANIFEST_FIELDS):
+        raise ValueError('manifest entry')
+    compact = _comparable_compact({key: value[key] for key in _COMPACT_FIELDS})
+    content_digest = value['contentDigest']
+    if not isinstance(content_digest, str) or _DIGEST.fullmatch(content_digest) is None:
+        raise ValueError('content digest')
+    return {**compact, 'contentDigest': content_digest}
+
+
+def _placeholder_digest() -> str:
+    return 'sha256:' + '0' * 64
+
+
+def _manifest_payload(skills: list[dict]) -> dict:
+    return {'schemaVersion': _SNAPSHOT_SCHEMA_VERSION,
+            'skills': sorted(skills, key=lambda item: item['name'])}
+
+
+def _stored_manifest(payload: dict, digest: str) -> dict:
+    return {**payload, 'digest': digest}
+
+
+def _stored_manifest_size(stored: dict) -> int:
+    return len(json.dumps(stored, ensure_ascii=False, indent=2).encode('utf-8'))
+
+
+def _preview_manifest_size(skills: list[dict]) -> int:
+    placeholder = _placeholder_digest()
+    preview = [{**skill, 'contentDigest': placeholder} for skill in skills]
+    payload = _manifest_payload(preview)
+    return _stored_manifest_size(_stored_manifest(payload, placeholder))
+
+
 def _snapshot_directory(directory: Path) -> Path:
     base = Path(directory)
     for path in (base, base / 'agent-runs', base / 'agent-runs' / 'skill-snapshots'):
@@ -238,6 +290,17 @@ def _snapshot_directory(directory: Path) -> Path:
     return target
 
 
+def _blob_directory(directory: Path) -> Path:
+    snapshot = _snapshot_directory(directory)
+    target = snapshot / 'blobs'
+    if _exists_or_link(target) and (_is_link(target) or not target.is_dir()):
+        raise ProjectError('技能快照目录不能是符号链接。', 409, code='storage_unavailable')
+    target.mkdir(exist_ok=True)
+    if _is_link(target) or target.resolve() != target.absolute():
+        raise ProjectError('技能快照目录不能是符号链接。', 409, code='storage_unavailable')
+    return target
+
+
 def _snapshot_path(directory: Path, digest: str) -> Path:
     match = _DIGEST.fullmatch(digest) if isinstance(digest, str) else None
     if match is None:
@@ -245,73 +308,165 @@ def _snapshot_path(directory: Path, digest: str) -> Path:
     return Path(directory) / 'agent-runs' / 'skill-snapshots' / f'{match.group(1)}.json'
 
 
-def write_skill_snapshot(directory: Path, entries: list[dict], *,
+def _blob_path(directory: Path, digest: str) -> Path:
+    match = _DIGEST.fullmatch(digest) if isinstance(digest, str) else None
+    if match is None:
+        raise _unavailable()
+    return Path(directory) / 'agent-runs' / 'skill-snapshots' / 'blobs' / f'{match.group(1)}.json'
+
+
+def _blob_ready(path: Path) -> bool:
+    try:
+        info = path.lstat()
+        return stat.S_ISREG(info.st_mode) and not stat.S_ISLNK(info.st_mode) and info.st_nlink == 1
+    except OSError:
+        return False
+
+
+def _remove_blobs(paths: list[Path]) -> None:
+    for path in paths:
+        try:
+            if _exists_or_link(path) and not _is_link(path) and path.is_file():
+                path.unlink()
+        except OSError:
+            pass
+
+
+def write_skill_snapshot(directory: Path, entries, *,
                          required_names: set[str] | None = None) -> dict:
     """Persist full normalized content for selected skills and return its compact ref."""
     required = None if required_names is None else set(required_names)
-    serialized = []
-    for entry in entries:
-        name = entry.get('name') if isinstance(entry, dict) else None
+    manifest_skills: list[dict] = []
+    preview_metadata: list[dict] = []
+    seen: set[str] = set()
+    created_blobs: list[Path] = []
+    blob_root = None
+    try:
+        for entry in entries:
+            name = entry.get('name') if isinstance(entry, dict) else None
+            try:
+                metadata = _entry_metadata(entry)
+            except (ValueError, KeyError, TypeError, UnicodeError):
+                if required is not None and (not isinstance(name, str) or name not in required):
+                    continue
+                raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
+                                   code='skill_snapshot_unavailable') from None
+            key = metadata['name'].casefold()
+            if key in seen:
+                raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
+                                   code='skill_snapshot_unavailable')
+            if _preview_manifest_size([*preview_metadata, metadata]) > _SNAPSHOT_MAX_BYTES:
+                raise ProjectError('技能目录超过快照大小上限，请移除过大的技能后重试。', 413,
+                                   code='skill_too_large')
+            try:
+                content = _entry_content(entry)
+            except (ValueError, KeyError, TypeError, UnicodeError):
+                if required is not None and metadata['name'] not in required:
+                    continue
+                raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
+                                   code='skill_snapshot_unavailable') from None
+            content_digest = _canonical_digest(content)
+            blob_path = _blob_path(directory, content_digest)
+            existed = _exists_or_link(blob_path)
+            if blob_root is None:
+                try:
+                    blob_root = _blob_directory(directory)
+                except ProjectError:
+                    raise
+                except OSError:
+                    raise ProjectError('技能快照存储不可用。', 503,
+                                       code='skill_snapshot_unavailable') from None
+            reusable = existed and _blob_ready(blob_path)
+            if reusable:
+                try:
+                    _load_blob(directory, content_digest)
+                except ProjectError:
+                    reusable = False
+            if not reusable:
+                try:
+                    write_json(blob_path, content)
+                    if not existed:
+                        created_blobs.append(blob_path)
+                except ProjectError:
+                    raise
+                except OSError:
+                    raise ProjectError('技能快照存储不可用。', 503,
+                                       code='skill_snapshot_unavailable') from None
+            seen.add(key)
+            preview_metadata.append(metadata)
+            manifest_skills.append({**metadata, 'contentDigest': content_digest})
+        if required is not None and required - {item['name'] for item in manifest_skills}:
+            raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
+                               code='skill_snapshot_unavailable')
+        payload = _manifest_payload(manifest_skills)
+        digest = _canonical_digest(payload)
+        stored = _stored_manifest(payload, digest)
+        if _stored_manifest_size(stored) > _SNAPSHOT_MAX_BYTES:
+            raise ProjectError('技能目录超过快照大小上限，请移除过大的技能后重试。', 413,
+                               code='skill_too_large')
+        target = _snapshot_path(directory, digest)
         try:
-            serialized.append(_serialize_entry(entry))
-        except (ValueError, KeyError, TypeError, UnicodeError):
-            if required is not None and (not isinstance(name, str) or name not in required):
-                continue
-            raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable') from None
-    serialized.sort(key=lambda item: item['name'])
-    names = [item['name'].casefold() for item in serialized]
-    if (len(set(names)) != len(names)
-            or (required is not None and required - {item['name'] for item in serialized})):
-        raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable')
-    payload = {'schemaVersion': 1, 'skills': serialized}
-    digest = 'sha256:' + hashlib.sha256(_canonical(payload)).hexdigest()
-    stored = {**payload, 'digest': digest}
-    try:
-        stored_size = len(json.dumps(stored, ensure_ascii=False, indent=2).encode('utf-8'))
-    except (UnicodeError, TypeError, ValueError):
-        raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable') from None
-    if stored_size > _SNAPSHOT_MAX_BYTES:
-        raise ProjectError('技能目录超过快照大小上限，请移除过大的技能后重试。', 413, code='skill_too_large')
-    target = _snapshot_path(directory, digest)
-    try:
-        _snapshot_directory(directory)
-    except OSError:
-        raise ProjectError('技能快照目录不可用。', 503, code='skill_snapshot_unavailable') from None
-    try:
-        write_json(target, stored)
-    except ProjectError:
+            _snapshot_directory(directory)
+        except OSError:
+            raise ProjectError('技能快照目录不可用。', 503, code='skill_snapshot_unavailable') from None
+        try:
+            write_json(target, stored)
+        except ProjectError:
+            raise
+        except OSError:
+            raise ProjectError('技能快照存储不可用。', 503, code='skill_snapshot_unavailable') from None
+    except BaseException:
+        _remove_blobs(created_blobs)
         raise
-    except OSError:
-        raise ProjectError('技能快照存储不可用。', 503, code='skill_snapshot_unavailable') from None
-    return {'digest': digest, 'skills': [compact_skill(item) for item in serialized]}
+    return {'digest': digest, 'skills': [{key: item[key] for key in _COMPACT_FIELDS}
+                                         for item in payload['skills']]}
 
 
-def _load_payload(path: Path) -> dict:
+def _load_json_bounded(path: Path, limit: int, ancestors: tuple[Path, ...]) -> dict:
     try:
         info = path.lstat()
         if (stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                or info.st_size > _SNAPSHOT_MAX_BYTES):
+                or info.st_size > limit):
             raise _unavailable()
     except OSError:
         raise _unavailable() from None
-    parent = path.parent
-    for folder in (parent.parent, parent):
+    for folder in ancestors:
         try:
-            if _is_link(folder):
+            if _is_link(folder) or not folder.is_dir():
                 raise _unavailable()
         except OSError:
             raise _unavailable() from None
     try:
-        data = read_json(path)
+        return read_json(path)
     except (ProjectError, OSError, ValueError, TypeError, UnicodeDecodeError):
         raise _unavailable() from None
-    if not isinstance(data, dict) or data.get('schemaVersion') != 1 or not isinstance(data.get('skills'), list):
+
+
+def _load_payload(path: Path) -> dict:
+    parent = path.parent
+    data = _load_json_bounded(path, _SNAPSHOT_MAX_BYTES, (parent.parent, parent))
+    if (not isinstance(data, dict)
+            or set(data) != {'schemaVersion', 'skills', 'digest'}
+            or data.get('schemaVersion') != _SNAPSHOT_SCHEMA_VERSION
+            or not isinstance(data.get('skills'), list)):
         raise _unavailable()
     digest = data.get('digest')
     if not isinstance(digest, str) or _DIGEST.fullmatch(digest) is None:
         raise _unavailable()
-    payload = {'schemaVersion': 1, 'skills': data['skills']}
-    if 'sha256:' + hashlib.sha256(_canonical(payload)).hexdigest() != digest:
+    payload = {'schemaVersion': _SNAPSHOT_SCHEMA_VERSION, 'skills': data['skills']}
+    if _canonical_digest(payload) != digest:
+        raise _unavailable()
+    return data
+
+
+def _load_blob(directory: Path, digest: str) -> dict:
+    path = _blob_path(directory, digest)
+    parent = path.parent
+    data = _load_json_bounded(path, _ENTRY_MAX_BYTES,
+                              (parent.parent.parent, parent.parent, parent))
+    if not isinstance(data, dict) or set(data) != {'document', 'resources'}:
+        raise _unavailable()
+    if _canonical_digest(data) != digest:
         raise _unavailable()
     return data
 
@@ -340,6 +495,7 @@ def _deserialize_entry(raw: dict) -> dict:
     seen: set[str] = set()
     files: list[tuple[str, bytes]] = []
     loaded_resources = []
+    total = 0
     for resource in resources:
         if not isinstance(resource, dict) or set(resource) != {'path', 'digest', 'size', 'data'}:
             raise ValueError('resource fields')
@@ -353,6 +509,9 @@ def _deserialize_entry(raw: dict) -> dict:
             data = base64.b64decode(resource['data'], validate=True)
         except (binascii.Error, ValueError):
             raise ValueError('resource base64') from None
+        total += len(data)
+        if total > SKILL_MAX_SNAPSHOT_RESOURCE_BYTES:
+            raise ValueError('resource size')
         digest = hashlib.sha256(data).hexdigest()
         if resource.get('digest') != digest or resource.get('size') != len(data):
             raise ValueError('resource digest')
@@ -377,8 +536,16 @@ def load_skill_snapshot(directory: Path, ref: dict) -> list[dict]:
     if data.get('digest') != ref['digest']:
         raise _unavailable()
     try:
-        entries = [_deserialize_entry(raw) for raw in data['skills']]
-        actual = [compact_skill(entry) for entry in sorted(entries, key=lambda item: item['name'])]
+        manifest = [_manifest_skill(raw) for raw in data['skills']]
+        names = [item['name'] for item in manifest]
+        if names != sorted(names) or len({name.casefold() for name in names}) != len(names):
+            raise ValueError('manifest order')
+        entries = []
+        for item in manifest:
+            blob = _load_blob(directory, item['contentDigest'])
+            raw = {**{key: item[key] for key in _COMPACT_FIELDS}, **blob}
+            entries.append(_deserialize_entry(raw))
+        actual = [{key: entry[key] for key in _COMPACT_FIELDS} for entry in entries]
         expected = [_comparable_compact(item) for item in ref['skills']]
     except (ValueError, KeyError, TypeError, UnicodeError):
         raise _unavailable() from None

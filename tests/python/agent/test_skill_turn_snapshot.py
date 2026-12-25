@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import threading
 import time
+import tracemalloc
 from uuid import uuid4
 import zipfile
 
@@ -32,6 +33,7 @@ from opendirector.wiring import configure_runtime
 from opendirector_api import agent
 from opendirector_api.main import create_app
 from opendirector_api.localization import localized_error_for_language
+from project_paths import project_dir
 
 pytestmark = pytest.mark.cpu
 
@@ -463,14 +465,14 @@ def test_snapshot_resolution_skips_broken_unselected_skill_and_rejects_selected(
     client, path, local, project_id = make_environment(tmp_path, monkeypatch)
     import_zip(client, 'good-skill', 1)
     import_zip(client, 'broken-skill', 1)
-    original = skills_module._selected_entry
+    original = skills_module._content_entry
 
-    def selected_entry(library, scope_id, row):
+    def content_entry(row, content):
         if row['name'] == 'broken-skill':
             raise ProjectError('技能内容校验失败，请重新导入。', 409, code='skill_blob_corrupt')
-        return original(library, scope_id, row)
+        return original(row, content)
 
-    monkeypatch.setattr(skills_module, '_selected_entry', selected_entry)
+    monkeypatch.setattr(skills_module, '_content_entry', content_entry)
     runs = []
 
     async def stream(self, run):
@@ -756,3 +758,291 @@ def test_recovered_queue_executes_frozen_old_skill_not_recreated_same_name(tmp_p
     assert seen[2]['skills']['recover-skill']['skillId'] == new_id
     assert seen[2]['skills']['recover-skill']['document'].endswith('Recreated body\n')
     recovered.close()
+
+
+def large_snapshot_entry(index, size):
+    document = skill_doc(f'big-{index}', f'Big skill {index}', f'Big body {index}\n')
+    data = bytes([65 + index]) * size
+    document_bytes = document.encode('utf-8')
+    return {
+        'name': f'big-{index}', 'description': f'Big skill {index}',
+        'source': 'project', 'layer': 'project',
+        'skillId': str(uuid4()), 'version': 1,
+        'documentFingerprint': _fingerprint(document_bytes, [('references/guide.md', data)]),
+        'document': document,
+        'resources': [{'path': 'references/guide.md', 'digest': hashlib.sha256(data).hexdigest(),
+                       'size': len(data), 'data': data}],
+    }
+
+
+def test_snapshot_compact_manifest_accepts_large_catalog_for_empty_and_small_selection(tmp_path):
+    def big_entries():
+        for index in range(4):
+            yield large_snapshot_entry(index, 13 * 1024 * 1024)
+
+    empty_ref = write_skill_snapshot(tmp_path, big_entries())
+    assert [item['name'] for item in empty_ref['skills']] == [f'big-{index}' for index in range(4)]
+    manifest_dir = tmp_path / 'agent-runs/skill-snapshots'
+    manifest_path = manifest_dir / (empty_ref['digest'].split(':', 1)[1] + '.json')
+    assert manifest_path.stat().st_size < 4096
+    assert len(list((manifest_dir / 'blobs').glob('*.json'))) == 4
+    loaded = load_skill_snapshot(tmp_path, empty_ref)
+    assert [item['name'] for item in loaded] == [f'big-{index}' for index in range(4)]
+    assert all(len(item['resources'][0]['data']) == 13 * 1024 * 1024 for item in loaded)
+
+    small = snapshot_entry('small', source='project')
+    selected_ref = write_skill_snapshot(
+        tmp_path, [*big_entries(), small], required_names={'small'})
+    assert [item['name'] for item in selected_ref['skills']] == [
+        'big-0', 'big-1', 'big-2', 'big-3', 'small']
+    assert len(list((manifest_dir / 'blobs').glob('*.json'))) == 5
+    selected_loaded = load_skill_snapshot(tmp_path, selected_ref)
+    small_loaded = next(item for item in selected_loaded if item['name'] == 'small')
+    assert small_loaded['document'] == small['document']
+    assert small_loaded['resources'][0]['data'] == b'reference data\n'
+    assert len(next(item for item in selected_loaded if item['name'] == 'big-0')['resources'][0]['data']) == 13 * 1024 * 1024
+
+
+def test_snapshot_write_peak_memory_stays_bounded_per_entry(tmp_path):
+    def entries():
+        for index in range(4):
+            yield large_snapshot_entry(index, 12 * 1024 * 1024)
+
+    tracemalloc.start()
+    try:
+        ref = write_skill_snapshot(tmp_path, entries())
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(ref['skills']) == 4
+    assert peak < 80 * 1024 * 1024, f'snapshot write peak {peak} bytes'
+
+
+def test_snapshot_blob_tamper_and_missing_are_rejected(tmp_path):
+    ref = write_skill_snapshot(tmp_path, [snapshot_entry()])
+    blobs = list((tmp_path / 'agent-runs/skill-snapshots/blobs').glob('*.json'))
+    assert len(blobs) == 1
+    blob_path = blobs[0]
+    blob = json.loads(blob_path.read_text(encoding='utf-8'))
+    blob['document'] += 'tampered'
+    blob_path.write_text(json.dumps(blob, ensure_ascii=False, indent=2), encoding='utf-8')
+    with pytest.raises(ProjectError) as tampered:
+        load_skill_snapshot(tmp_path, ref)
+    assert (tampered.value.status, tampered.value.code) == (409, 'skill_snapshot_unavailable')
+    blob_path.unlink()
+    with pytest.raises(ProjectError) as missing:
+        load_skill_snapshot(tmp_path, ref)
+    assert (missing.value.status, missing.value.code) == (409, 'skill_snapshot_unavailable')
+
+
+def test_turn_admission_accepts_catalog_over_manifest_limit_without_or_small_selection(
+        tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    monkeypatch.setattr(skill_snapshot, '_SNAPSHOT_MAX_BYTES', 8192)
+    directory = project_dir(tmp_path, project_id)
+    skills_root = directory / '.opendirector' / 'skills'
+    for index in range(4):
+        folder = skills_root / f'big-{index}'
+        (folder / 'references').mkdir(parents=True)
+        (folder / 'SKILL.md').write_text(
+            skill_doc(f'big-{index}', f'Big skill {index}', f'Big body {index}\n'),
+            encoding='utf-8')
+        (folder / 'references/guide.md').write_bytes(b'x' * 4096)
+    small_folder = skills_root / 'small'
+    (small_folder / 'references').mkdir(parents=True)
+    (small_folder / 'SKILL.md').write_text(
+        skill_doc('small', 'Small skill', 'Small body\n'), encoding='utf-8')
+    (small_folder / 'references/guide.md').write_bytes(b'small\n')
+    runs = []
+
+    async def stream(self, run):
+        runs.append(sorted(item['name'] for item in run.skills))
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    plain = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'plain chat'})
+    assert plain.status_code == 200, plain.text
+    assert runs[-1] == ['big-0', 'big-1', 'big-2', 'big-3', 'small']
+    selected = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'small skill', 'skills': ['small']})
+    assert selected.status_code == 200, selected.text
+    assert runs[-1] == ['big-0', 'big-1', 'big-2', 'big-3', 'small']
+    messages = client.get(path).json()['messages']
+    users = [item for item in messages if item['role'] == 'user']
+    assert len(users) == 2
+    assert all(len(item['skillSnapshot']['skills']) == 5 for item in users)
+    client.close()
+
+
+def test_queued_snapshot_recovers_project_skill_after_source_deleted(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    directory = project_dir(tmp_path, project_id)
+    source = directory / '.opendirector' / 'skills' / 'frozen-project'
+    (source / 'references').mkdir(parents=True)
+    document = skill_doc('frozen-project', 'Frozen project skill', 'Project body 1\n')
+    (source / 'SKILL.md').write_text(document, encoding='utf-8')
+    (source / 'references/guide.md').write_text('project resource v1\n', encoding='utf-8')
+    headers = {
+        'X-OpenDirector-Request': client.headers['X-OpenDirector-Request'],
+        'X-OpenDirector-Session': client.headers['X-OpenDirector-Session'],
+    }
+    started, release = threading.Event(), threading.Event()
+    seen = []
+
+    async def stream(self, run):
+        text = str(run.messages[-1].get('content', ''))
+        if 'first crashes' in text:
+            started.set()
+            await asyncio.to_thread(release.wait, 10)
+            raise RuntimeError('controlled harness failure')
+        if text == 'trigger recovery':
+            yield {'type': 'delta', 'text': 'triggered'}
+            return
+        item = next(item for item in run.skills if item['name'] == 'frozen-project')
+        seen.append((text, item['document'], bytes(item['resources'][0]['data'])))
+        yield {'type': 'delta', 'text': 'recovered'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    first, queued_id = str(uuid4()), str(uuid4())
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': first, 'runtime': 'default', 'text': 'first crashes',
+            'skills': ['frozen-project']})
+        assert started.wait(5)
+        queued = client.post(path + '/messages', json={
+            'id': queued_id, 'runtime': 'default', 'text': 'recover project skill',
+            'skills': ['frozen-project']})
+        assert queued.status_code == 202, queued.text
+        assert [item['name'] for item in queued.json()['queued']['skillSnapshot']['skills']] == ['frozen-project'], queued.json()
+        shutil.rmtree(source)
+        assert not source.exists()
+        release.set()
+        running.result(timeout=10)
+    client.close()
+
+    recovered = TestClient(create_app(local), headers=headers)
+    trigger = str(uuid4())
+    resumed = recovered.post(path + '/messages', json={
+        'id': trigger, 'runtime': 'default', 'text': 'trigger recovery'})
+    assert resumed.status_code == 200, resumed.text
+    ending = [event for event in frames(resumed) if event['type'] == 'end']
+    assert [event['turnId'] for event in ending] == [queued_id, trigger]
+    assert all(event['error'] is None for event in ending), ending
+    assert seen == [('recover project skill', document, b'project resource v1\n')], seen
+    recovered.close()
+
+
+def test_pre_upgrade_queued_message_without_snapshot_fails_without_using_new_version(
+        tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    created = import_zip(client, 'legacy-queue', 1)
+    first_started, first_release = threading.Event(), threading.Event()
+    calls = []
+
+    async def stream(self, run):
+        text = str(run.messages[-1].get('content', ''))
+        calls.append(text)
+        if text == 'first':
+            first_started.set()
+            yield {'type': 'delta', 'text': 'first'}
+            await asyncio.to_thread(first_release.wait, 10)
+            yield {'type': 'delta', 'text': ' done'}
+        else:
+            yield {'type': 'delta', 'text': 'second ran'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    first, second = str(uuid4()), str(uuid4())
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json={
+            'id': first, 'runtime': 'default', 'text': 'first',
+            'skills': ['legacy-queue']})
+        assert first_started.wait(5)
+        original_queue = agent.Conversations.queue
+
+        def legacy_queue(self, project_id, session, message, *args, **kwargs):
+            legacy = {key: value for key, value in message.items() if key != 'skillSnapshot'}
+            return original_queue(self, project_id, session, legacy, *args, **kwargs)
+
+        monkeypatch.setattr(agent.Conversations, 'queue', legacy_queue)
+        queued = client.post(path + '/messages', json={
+            'id': second, 'runtime': 'default', 'text': 'second',
+            'skills': ['legacy-queue']})
+        assert queued.status_code == 202, queued.text
+        assert 'skillSnapshot' not in queued.json()['queued']
+        import_zip(client, 'legacy-queue', 2, skill_id=created['skillId'], expected_version=1)
+        first_release.set()
+        events = frames(running.result(timeout=10))
+    ending = [event for event in events if event['type'] == 'end']
+    assert [event['turnId'] for event in ending] == [first, second]
+    assert ending[0]['error'] is None
+    expected = localized_error_for_language(
+        None,
+        chinese='本轮消息保存的技能快照不可用，请重新发送消息并选择技能。',
+        status=409,
+        code='skill_snapshot_unavailable',
+    )
+    assert ending[1]['error'] == expected
+    assert calls == ['first']
+    messages = client.get(path).json()['messages']
+    failed = next(item for item in messages if item['role'] == 'assistant'
+                  and item.get('turnId') == second)
+    assert failed['status'] == 'interrupted'
+    assert failed['errorCode'] == 'skill_snapshot_unavailable'
+    client.close()
+
+
+def test_pre_upgrade_task_continuation_without_snapshot_is_rejected(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    created = import_zip(client, 'legacy-task', 1)
+    calls = []
+
+    async def stream(self, run):
+        calls.append([item['name'] for item in run.skills])
+        from opendirector.agent.gateway import ToolGateway
+        gateway = ToolGateway(self.business, run)
+        try:
+            saved = await gateway.call('plan', 'update_plan', {
+                'summary': 'Plan the video',
+                'steps': [{'content': 'Inspect the brief', 'kind': 'inspection'}],
+            })
+            assert saved.error is None, saved.error
+            yield {'type': 'task', 'task': saved.value['task']}
+            yield {'type': 'delta', 'text': 'plan ready'}
+        finally:
+            await gateway.close()
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    task_id = str(uuid4())
+    original_update = agent.Conversations.update
+
+    def legacy_update(self, project_id, session=None, **kwargs):
+        begin = kwargs.get('begin')
+        if isinstance(begin, dict) and begin.get('id') == task_id:
+            kwargs['begin'] = {key: value for key, value in begin.items() if key != 'skillSnapshot'}
+        return original_update(self, project_id, session, **kwargs)
+
+    monkeypatch.setattr(agent.Conversations, 'update', legacy_update)
+    asked = client.post(path + '/turns', json={
+        'id': task_id, 'runtime': 'default', 'mode': 'ask', 'text': 'Plan the video',
+        'skills': ['legacy-task']})
+    assert asked.status_code == 200, asked.text
+    ending = [event for event in frames(asked) if event['type'] == 'end']
+    assert ending[0]['error'] is None
+    conversation = ending[0]['conversation']
+    initial = next(item for item in conversation['messages'] if item.get('id') == task_id)
+    assert 'skillSnapshot' not in initial
+    task = conversation['tasks'][0]
+    assert task['planRevision'] == 1
+    assert calls[0] == ['legacy-task']
+    import_zip(client, 'legacy-task', 2, skill_id=created['skillId'], expected_version=1)
+    confirm = client.post(path + f"/tasks/{task['taskId']}/confirm-plan", json={
+        'planRevision': task['planRevision']}, headers={
+            'Accept-Language': 'en-US',
+            'X-OpenDirector-Request': client.headers['X-OpenDirector-Request'],
+            'X-OpenDirector-Session': client.headers['X-OpenDirector-Session'],
+        })
+    assert confirm.status_code == 409, confirm.text
+    assert confirm.json()['code'] == 'skill_snapshot_unavailable'
+    assert len(calls) == 1
+    client.close()
