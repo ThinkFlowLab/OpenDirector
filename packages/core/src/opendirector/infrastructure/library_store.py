@@ -63,6 +63,24 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
 
 
+def _unlink_lock_file(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _release_staging_lock(lock: FileLock, path: Path) -> None:
+    if os.name == 'nt':
+        lock.release()
+        _unlink_lock_file(path)
+        return
+    try:
+        _unlink_lock_file(path)
+    finally:
+        lock.release()
+
+
 class LibraryStore:
     """Reads and writes the global library index and its blobs."""
 
@@ -72,11 +90,10 @@ class LibraryStore:
         self.index_path = self.root / INDEX
         self.root.mkdir(parents=True, exist_ok=True)
         self.blobs.mkdir(parents=True, exist_ok=True)
-        self.lock = FileLock(self.root / LOCK, timeout=15)
+        self.lock = FileLock(self.root / LOCK, timeout=15, preserve_lock_file=True)
         self._maintenance_guard = threading.RLock()
         self._maintenance_failures = 0
         self._maintenance_next_attempt = 0.0
-        self._maintenance_lock_timeout = None
         self.maintenance_pending = True
         if maintain:
             self.maintain()
@@ -266,7 +283,7 @@ class LibraryStore:
             return None
         try:
             index = self._read_valid_index(require_blobs=True)
-            removed = self.collect(index)
+            removed = self._collect_locked(index)
         except Exception:
             self._record_maintenance_failure()
             return None
@@ -279,9 +296,7 @@ class LibraryStore:
 
     def maintain(self) -> list[str] | None:
         with self._maintenance_guard:
-            timeout = self._maintenance_lock_timeout
-            self._maintenance_lock_timeout = None
-            return self._attempt_maintenance(lock_timeout=timeout)
+            return self._attempt_maintenance(lock_timeout=None)
 
     def ensure_maintained(self) -> bool:
         if not self.maintenance_pending:
@@ -293,21 +308,12 @@ class LibraryStore:
                 return True
             if time.monotonic() < self._maintenance_next_attempt:
                 return False
-            self._maintenance_lock_timeout = 0.0
-            previous_failures = self._maintenance_failures
             try:
-                self.maintain()
-                if not self.maintenance_pending:
-                    return True
-                if self._maintenance_failures == previous_failures:
-                    self._record_maintenance_failure()
-                return False
+                self._attempt_maintenance(lock_timeout=0.0)
             except Exception:
-                if self._maintenance_failures == previous_failures:
-                    self._record_maintenance_failure()
+                self._record_maintenance_failure()
                 return False
-            finally:
-                self._maintenance_lock_timeout = None
+            return not self.maintenance_pending
         finally:
             self._maintenance_guard.release()
 
@@ -316,51 +322,48 @@ class LibraryStore:
 
         Must be called with a persisted index so a crash cannot orphan bytes.
         """
-        removed = []
         with self.lock:
             persisted = self._read_valid_index(require_blobs=True)
             if index != persisted:
                 raise ProjectError('库索引与回收参数不一致。', 409, code='library_index_invalid')
-            keep = persisted.referenced()
-            entries = list(self.blobs.iterdir())
-            for path in entries:
-                if not path.is_file() or path.is_symlink() or not self._is_managed_blob(path.name):
-                    continue
-                if path.name not in keep:
-                    path.unlink(missing_ok=True)
-                    removed.append(path.name)
-            for path in entries:
-                if not path.is_file() or path.is_symlink() or not self._is_new_staging(path.name):
-                    continue
-                lock_path = self._staging_lock_path(path)
-                staging_lock = FileLock(lock_path)
-                try:
-                    staging_lock.acquire(timeout=0)
-                except Timeout:
-                    continue
-                try:
-                    path.unlink(missing_ok=True)
-                    removed.append(path.name)
-                finally:
-                    try:
-                        staging_lock.release()
-                    finally:
-                        lock_path.unlink(missing_ok=True)
-            for path in entries:
-                if not path.is_file() or path.is_symlink() or not self._is_staging_lock(path.name):
-                    continue
-                temporary = path.with_name(path.name[:-len('.lock')])
-                if temporary.exists():
-                    continue
-                staging_lock = FileLock(path)
-                try:
-                    staging_lock.acquire(timeout=0)
-                except Timeout:
-                    continue
-                try:
-                    staging_lock.release()
-                finally:
-                    path.unlink(missing_ok=True)
+            return self._collect_locked(persisted)
+
+    def _collect_locked(self, persisted: LibraryIndex) -> list[str]:
+        removed = []
+        keep = persisted.referenced()
+        entries = list(self.blobs.iterdir())
+        for path in entries:
+            if not path.is_file() or path.is_symlink() or not self._is_managed_blob(path.name):
+                continue
+            if path.name not in keep:
+                path.unlink(missing_ok=True)
+                removed.append(path.name)
+        for path in entries:
+            if not path.is_file() or path.is_symlink() or not self._is_new_staging(path.name):
+                continue
+            lock_path = self._staging_lock_path(path)
+            staging_lock = FileLock(lock_path, preserve_lock_file=True)
+            try:
+                staging_lock.acquire(timeout=0)
+            except Timeout:
+                continue
+            try:
+                path.unlink(missing_ok=True)
+                removed.append(path.name)
+            finally:
+                _release_staging_lock(staging_lock, lock_path)
+        for path in entries:
+            if not path.is_file() or path.is_symlink() or not self._is_staging_lock(path.name):
+                continue
+            temporary = path.with_name(path.name[:-len('.lock')])
+            if temporary.exists():
+                continue
+            staging_lock = FileLock(path, preserve_lock_file=True)
+            try:
+                staging_lock.acquire(timeout=0)
+            except Timeout:
+                continue
+            _release_staging_lock(staging_lock, path)
         return removed
 
     # -- item construction -------------------------------------------------
@@ -396,9 +399,9 @@ class BlobWriter:
             token = uuid4().hex
             path = store.blobs / f'{STAGING_PREFIX}{token}{STAGING_SUFFIX}'
             lock_path = store._staging_lock_path(path)
-            staging_lock = FileLock(lock_path, thread_local=False)
+            staging_lock = FileLock(lock_path, timeout=0, thread_local=False, preserve_lock_file=True)
             try:
-                staging_lock.acquire(timeout=0)
+                staging_lock.acquire()
             except Timeout:
                 continue
             try:
@@ -408,12 +411,10 @@ class BlobWriter:
                     0o600,
                 )
             except FileExistsError:
-                staging_lock.release()
-                lock_path.unlink(missing_ok=True)
+                _release_staging_lock(staging_lock, lock_path)
                 continue
             except BaseException:
-                staging_lock.release()
-                lock_path.unlink(missing_ok=True)
+                _release_staging_lock(staging_lock, lock_path)
                 raise
             self.path = path
             self.lock_path = lock_path
@@ -433,15 +434,8 @@ class BlobWriter:
         if staging_lock is None:
             return
         self._staging_lock = None
-        try:
-            if staging_lock.is_locked:
-                staging_lock.release()
-        finally:
-            if lock_path is not None:
-                try:
-                    lock_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        if lock_path is not None:
+            _release_staging_lock(staging_lock, lock_path)
 
     def commit(self) -> str:
         self.stream.flush()

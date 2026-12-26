@@ -26,6 +26,7 @@ from opendirector.infrastructure.creation_uploads import CreationUploads
 from opendirector.infrastructure.library_store import LibraryStore, digest
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector_api.main import create_app
+from process_helpers import held_file_lock
 from project_paths import project_dir
 
 
@@ -494,6 +495,48 @@ def test_startup_collect_waits_for_library_lock(tmp_path):
     assert not stale.exists()
 
 
+def test_startup_collect_respects_native_cross_process_library_lock(tmp_path, monkeypatch):
+    state = tmp_path / '.opendirector'
+    seed = LibraryStore(state)
+    seed.write(LibraryIndex())
+    orphan = seed.blobs / ('8' * 64)
+    orphan.write_bytes(b'orphan')
+    clock = [1000.0]
+    monkeypatch.setattr(library_store_module.time, 'monotonic', lambda: clock[0])
+    store = LibraryStore(state, maintain=False)
+    lock_path = store.root / library_store_module.LOCK
+
+    with held_file_lock(lock_path):
+        assert store.ensure_maintained() is False
+        assert store.maintenance_pending is True
+        assert orphan.is_file()
+
+    clock[0] = store._maintenance_next_attempt
+    assert store.ensure_maintained() is True
+    assert store.maintenance_pending is False
+    assert not orphan.exists()
+    assert lock_path.is_file()
+
+
+def test_startup_collect_respects_cross_process_staging_lock(tmp_path):
+    state = tmp_path / '.opendirector'
+    store = LibraryStore(state)
+    store.write(LibraryIndex())
+    active = store.blobs / '.library-stage-active.tmp'
+    active.write_bytes(b'partial')
+    sidecar = store._staging_lock_path(active)
+
+    with held_file_lock(sidecar):
+        reopened = LibraryStore(state)
+        assert reopened.maintenance_pending is False
+        assert active.is_file()
+        assert sidecar.is_file()
+
+    LibraryStore(state)
+    assert not active.exists()
+    assert not sidecar.exists()
+
+
 def test_startup_collect_fails_closed_on_unreadable_index(tmp_path):
     state = tmp_path / '.opendirector'
     store = LibraryStore(state)
@@ -628,6 +671,52 @@ def test_startup_collect_fails_closed_without_complete_persisted_index(tmp_path,
     assert arbitrary.read_bytes() == b'keep arbitrary'
     assert restored.read_blob(active['blob']) == active_payload
     assert restored.read_blob(trashed['blob']) == trashed_payload
+
+
+def test_startup_collect_reads_persisted_index_once(tmp_path, monkeypatch):
+    state = tmp_path / '.opendirector'
+    seed = LibraryStore(state)
+    seed.write(LibraryIndex())
+    orphan = seed.blobs / ('9' * 64)
+    orphan.write_bytes(b'orphan')
+    calls = []
+    original = LibraryStore._read_valid_index
+
+    def counted(self, *, require_blobs):
+        calls.append(require_blobs)
+        return original(self, require_blobs=require_blobs)
+
+    monkeypatch.setattr(LibraryStore, '_read_valid_index', counted)
+    reopened = LibraryStore(state)
+    assert calls == [True]
+    assert reopened.maintenance_pending is False
+    assert not orphan.exists()
+
+
+def test_maintenance_release_failure_remains_pending_and_recovers(tmp_path, monkeypatch):
+    state = tmp_path / '.opendirector'
+    seed = LibraryStore(state)
+    seed.write(LibraryIndex())
+    orphan = seed.blobs / ('7' * 64)
+    orphan.write_bytes(b'orphan')
+    clock = [1000.0]
+    monkeypatch.setattr(library_store_module.time, 'monotonic', lambda: clock[0])
+    store = LibraryStore(state, maintain=False)
+    original_release = store.lock.release
+
+    def failing_release():
+        original_release()
+        raise OSError('release failed')
+
+    monkeypatch.setattr(store.lock, 'release', failing_release)
+    assert store.ensure_maintained() is False
+    assert store.maintenance_pending is True
+    assert not orphan.exists()
+
+    monkeypatch.setattr(store.lock, 'release', original_release)
+    clock[0] = store._maintenance_next_attempt
+    assert store.ensure_maintained() is True
+    assert store.maintenance_pending is False
 
 
 def test_startup_collect_reclaims_orphan_from_initialized_empty_index(tmp_path, monkeypatch):
@@ -782,7 +871,7 @@ def test_blocked_library_maintenance_does_not_block_other_library(tmp_path, monk
     library_root_a = (root_a / '.opendirector' / 'library').resolve()
     started = threading.Event()
     release = threading.Event()
-    original_collect = LibraryStore.collect
+    original_collect = LibraryStore._collect_locked
 
     def blocking_collect(self, index):
         if self.root.resolve() == library_root_a:
@@ -790,7 +879,7 @@ def test_blocked_library_maintenance_does_not_block_other_library(tmp_path, monk
             assert release.wait(timeout=5)
         return original_collect(self, index)
 
-    monkeypatch.setattr(LibraryStore, 'collect', blocking_collect)
+    monkeypatch.setattr(LibraryStore, '_collect_locked', blocking_collect)
     opened_a = []
     opened_b = []
     errors = []
@@ -888,7 +977,7 @@ def test_maintenance_retry_single_flight_skips_duplicate_attempt(tmp_path, monke
     started = threading.Event()
     release = threading.Event()
     calls = []
-    original_collect = LibraryStore.collect
+    original_collect = LibraryStore._collect_locked
 
     def blocking_collect(self, index):
         calls.append(self.root)
@@ -896,7 +985,7 @@ def test_maintenance_retry_single_flight_skips_duplicate_attempt(tmp_path, monke
         assert release.wait(timeout=5)
         return original_collect(self, index)
 
-    monkeypatch.setattr(LibraryStore, 'collect', blocking_collect)
+    monkeypatch.setattr(LibraryStore, '_collect_locked', blocking_collect)
     result = []
 
     def run():
