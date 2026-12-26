@@ -869,7 +869,7 @@ def test_library_reports_platform_support_without_starting_deployments(
         response = client.get('/api/local-models/catalog')
         assert response.status_code == 200
         models = response.json()['models']
-        assert len(models) == 8 + int(h3_supported)
+        assert len(models) == 8 + 2 * int(h3_supported)
         cuda = [r for model in models for r in model['recipes']
                 if r['engine'] == 'vllm-omni' and r['backend'] == 'cuda']
         assert len(cuda) == 7
@@ -878,7 +878,16 @@ def test_library_reports_platform_support_without_starting_deployments(
                            json={'action': 'deploy'}).status_code == 409
         recipes = {recipe['id']: recipe for model in models for recipe in model['recipes']}
         assert ('moss-image-sft-comfyui' in recipes) is h3_supported
+        qwen_id = 'comfyui-qwen-image-21-turbo'
+        assert (qwen_id in recipes) is h3_supported
         if h3_supported:
+            qwen = recipes[qwen_id]
+            assert qwen['capabilities'] == ['t2i', 'i2i']
+            assert qwen['downloadBytes'] == 17_283_095_877
+            assert qwen['license'] == 'https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE'
+            endpoint = f'/api/local-models/recipes/{qwen_id}'
+            assert client.post(endpoint + '/actions', json={'action': 'deploy'}).status_code == 422
+            assert client.get(endpoint + '/space').json()['totals']['newDownloadBytes'] >= qwen['downloadBytes']
             image = recipes['comfyui-h3-image']
             assert image['capabilities'] == ['t2i', 'i2i']
             assert image['downloadBytes'] == 40_859_641_994
@@ -1710,3 +1719,19 @@ def test_device_snapshot_reports_os_label(tmp_path, monkeypatch):
     with application(tmp_path) as (client, service, backend):
         device = client.get('/api/local-models').json()['device']
         assert device['os'] == 'Windows 11'
+
+
+@pytest.mark.parametrize(('vram', 'reason'), [(None, 'no_visible_gpu'), (16384, 'insufficient_vram'), (24576, None)])
+def test_cuda_preflight_explains_the_manager_device_decision(tmp_path, monkeypatch, vram, reason):
+    monkeypatch.setattr(local_hardware, 'host', lambda: SimpleNamespace(system='Linux', arch='x86_64', memory_bytes=1))
+    monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: ())
+    backend = CudaInferenceBackend(tmp_path)
+    if vram:
+        backend.gpu = local_hardware.NvidiaGpu(uuid='GPU-test', name='Test', vram_mb=vram, driver='620')
+    with application(tmp_path, backend) as (client, service, _):
+        status = client.get('/api/local-models').json()
+        assert status['device']['supported'] is (reason is None)
+        assert status['device'].get('unsupportedReason') == reason
+        assert status['recipes'][0]['requirement'] == 'Linux x86_64 · NVIDIA CUDA · 24 GiB'
+        assert status['runtime']['versions']['vllm'] == backend.spec['versions']['vllm']
+        assert not service.tasks and not service.records and not backend.runtime.exists()

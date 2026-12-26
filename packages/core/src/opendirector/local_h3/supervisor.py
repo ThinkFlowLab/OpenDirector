@@ -23,6 +23,7 @@ from opendirector.local_h3.errors import LocalH3Cancelled, LocalH3Error
 from opendirector.local_h3.installer import Installer, Layout, runtime_lock_path
 
 logger = logging.getLogger(__name__)
+DEFAULT_START_TIMEOUT = 240.0
 
 _AUTH_NODE = '''"""Loopback token gate for the managed OpenDirector runtime."""
 import os
@@ -237,7 +238,7 @@ class Supervisor:
         if cancel is not None and cancel.is_set():
             raise LocalH3Cancelled()
 
-    def start(self, *, timeout: float = 240.0, cuda_uuid: str | None = None,
+    def start(self, *, timeout: float = DEFAULT_START_TIMEOUT, cuda_uuid: str | None = None,
               vram_args: tuple[str, ...] | None = None,
               cancel: threading.Event | None = None) -> Running:
         if cancel is None:
@@ -251,10 +252,14 @@ class Supervisor:
             raise LocalH3Error('local_h3_not_installed')
         self.layout.runtime.parent.mkdir(parents=True, exist_ok=True)
         lock = FileLock(str(runtime_lock_path(self.layout)))
+        deadline = time.monotonic() + timeout
         while True:
             self._check_cancel(cancel)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise LocalH3Error('local_model_busy')
             try:
-                lock.acquire(timeout=0.05)
+                lock.acquire(timeout=min(0.05, remaining))
                 break
             except Timeout:
                 continue
