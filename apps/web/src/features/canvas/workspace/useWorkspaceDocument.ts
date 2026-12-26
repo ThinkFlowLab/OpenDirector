@@ -236,8 +236,8 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
   const end = useCallback(() => setHistory(commitTransaction), []);
 
   const storageFailed = useRef(false);
-  const backUp = (snapshot: CanvasDocument, baseline: CanvasDocument) => {
-    const failed = !writeCanvasDraft(snapshot.id, snapshot, baseline);
+  const backUp = (snapshot: CanvasDocument, baseline: CanvasDocument, submitted?: CanvasDocument) => {
+    const failed = !writeCanvasDraft(snapshot.id, snapshot, baseline, submitted);
     if (failed && !storageFailed.current) notify(t("canvas.workspace.draft.canvasStorageFailed"));
     storageFailed.current = failed;
   };
@@ -613,8 +613,9 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
         getPendingRebase()?.projectId === doc.id) return;
     const baseline = workspaceProjection(doc.id).baseline;
     if (!baseline) return;
-    if (!sameCanvasContent(doc, baseline)) backUp(doc, baseline);
-    else if (!saveQueue.current?.busy) clearCanvasDraft(doc.id);
+    const submitted = saveQueue.current?.activeSave?.snapshot;
+    if (submitted || !sameCanvasContent(doc, baseline)) backUp(doc, baseline, submitted);
+    else clearCanvasDraft(doc.id);
   }, [doc.id, doc.nodes, doc.hiddenNodes, doc.edges, ready, switching, interacting, rt.history.transaction, readOnly]);
   useEffect(() => {
     if (!ready || workshopOpen) return;

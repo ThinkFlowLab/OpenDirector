@@ -110,8 +110,9 @@ test("chat draft backups restore after a failed save and stay scoped to the brow
   }
 });
 
-const { createNode } = await import("../../../apps/web/src/features/providers/model.ts");
-const { resolveNodeConflicts } = await import("../../../apps/web/src/backend/canvasRebase.ts");
+const { SaveQueue } = await import("../../../apps/web/src/features/canvas/saveQueue.ts");
+const { applyCommand, createNode } = await import("../../../apps/web/src/features/providers/model.ts");
+const { rebaseCanvasDocument, resolveNodeConflicts } = await import("../../../apps/web/src/backend/canvasRebase.ts");
 
 test("canvas recovery keeps only the edited objects and rebases against newer server fields", () => {
   const projectId = crypto.randomUUID();
@@ -187,6 +188,91 @@ test("canvas recovery protects newer server links and retains a new hidden refer
   assert.equal(restored.merged.hiddenNodes?.[0].id, source.id);
   assert.deepEqual(restored.merged.edges, [edge]);
   clearCanvasDraft(projectId);
+});
+
+test("a recovered local link conflicts with remote deletion of its source", () => {
+  const id = crypto.randomUUID();
+  const source = createNode("image", undefined, { src: "blob:image", backendAssetId: crypto.randomUUID() });
+  const target = createNode("video");
+  const base = { ...document(id), nodes: [source, target] };
+  const local = applyCommand(base, {
+    type: "add-edge", edge: { id: "ref", source: source.id, target: target.id },
+  });
+  const remote = { ...base, nodes: [target] };
+  assert.deepEqual(rebaseCanvasDocument(base, local, remote).conflicts.map(entry => entry.nodeId), [source.id]);
+  assert.equal(writeCanvasDraft(id, local, base), true);
+  const result = readCanvasDraft(remote)!;
+  assert.deepEqual(result.conflicts.map(entry => entry.nodeId), [source.id]);
+  assert.deepEqual(result.merged.edges, []);
+  const restored = resolveNodeConflicts(result, { [source.id]: "keepMine" });
+  assert.deepEqual(restored.edges, local.edges);
+  assert.ok(restored.nodes.some(node => node.id === source.id));
+  clearCanvasDraft(id);
+});
+
+test("handoff backs up an undo while a submitted canvas save awaits acknowledgement", async () => {
+  const id = crypto.randomUUID();
+  const node = createNode("text", undefined, { title: "Original" });
+  const base = { ...document(id), nodes: [node] };
+  const submitted = { ...base, nodes: [{ ...node, data: { ...node.data, title: "Submitted" } }] };
+  installEditingState(id, { mode: "edit" });
+  const projection = workspaceProjection(id);
+  projection.baseline = base;
+  assert.equal(writeCanvasDraft(id, submitted, base), true);
+  let acknowledge!: () => void;
+  let commit!: (snapshot: typeof submitted) => void;
+  const receipt = new Promise<void>(resolve => { acknowledge = resolve; });
+  const committed = new Promise<typeof submitted>(resolve => { commit = resolve; });
+  const queue = new SaveQueue<{ snapshot: typeof base }>(async ({ snapshot }) => {
+    commit(snapshot);
+    await receipt;
+    projection.baseline = snapshot;
+    return true;
+  });
+  const persist = (snapshot: typeof base) => queue.enqueue({ snapshot });
+  const saving = persist(submitted);
+  const server = await committed;
+  const runtime = runtimeFor(id, base, { saveQueue: { current: queue }, persist });
+  const handoff = prepareWorkspaceHandoff(runtime);
+  try {
+    const restored = readCanvasDraft(server)!;
+    assert.deepEqual(restored.conflicts, []);
+    assert.equal(restored.merged.nodes[0].data.title, "Original");
+    const remote = { ...base, nodes: [{ ...node, data: { ...node.data, title: "Later edit" } }] };
+    const conflict = readCanvasDraft(remote)!;
+    assert.equal(conflict.merged.nodes[0].data.title, "Later edit");
+    assert.equal(conflict.conflicts[0].localNode?.data.title, "Original");
+  } finally {
+    acknowledge();
+    await saving;
+    await handoff;
+  }
+  assert.deepEqual(await handoff, { ok: true });
+  assert.equal(queue.activeSave, undefined);
+  assert.equal(readCanvasDraft(projection.baseline), undefined);
+  assert.equal(readCanvasDraft(server), undefined);
+});
+
+test("partial undo retains pending fields and other objects whether the save committed or failed", () => {
+  const id = crypto.randomUUID();
+  const a = createNode("text", undefined, { title: "Original" });
+  const b = createNode("image");
+  const added = createNode("video");
+  const base = { ...document(id), nodes: [a, b] };
+  const moved = { ...a, position: { x: 100, y: 200 } };
+  const submitted = { ...base, nodes: [{ ...moved, data: { ...moved.data, title: "Submitted" } }, added] };
+  const local = { ...base, nodes: [moved, b] };
+  assert.equal(writeCanvasDraft(id, local, base, submitted), true);
+  for (const server of [base, submitted]) {
+    const remote = { ...server, nodes: [{ ...server.nodes[0], color: "#cafeba" }, ...server.nodes.slice(1)] };
+    const restored = readCanvasDraft(remote)!;
+    assert.deepEqual(restored.conflicts, []);
+    assert.deepEqual(restored.merged.nodes.map(node => node.id), [a.id, b.id]);
+    assert.equal(restored.merged.nodes[0].data.title, "Original");
+    assert.equal(restored.merged.nodes[0].color, "#cafeba");
+    assert.deepEqual(restored.merged.nodes[0].position, moved.position);
+  }
+  clearCanvasDraft(id);
 });
 
 test("undo and a failed replacement cannot leave a stale canvas draft to replay", () => {

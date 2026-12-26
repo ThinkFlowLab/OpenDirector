@@ -74,7 +74,7 @@ async function flushWorkspace(rt: WorkspaceRuntime, signal: AbortSignal): Promis
 
   try {
     const snapshot = rt.historyRef.current.present;
-    if (canvasDirty() && !writeCanvasDraft(projectId, snapshot, projection.baseline))
+    if (canvasDirty() && !writeCanvasDraft(projectId, snapshot, projection.baseline, rt.saveQueue.current?.activeSave?.snapshot))
       rt.notify(tNow("canvas.workspace.draft.canvasStorageFailed"));
     const saveNotes = async () => {
       await waitChatDraft(projectId);

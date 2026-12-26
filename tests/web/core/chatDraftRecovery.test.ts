@@ -206,3 +206,59 @@ test("a storage-busy reply cannot retry an old draft into the next editing sessi
   assert.equal(readChatDraftBackup(project, saved.conversationId)?.draft, "old owner");
   assert.ok(chatDraftConflict(project));
 });
+
+test("undo during a delayed receipt stays recoverable without replacing unrelated server edits", async (t) => {
+  const sent = deferred();
+  const release = deferred();
+  t.mock.method(globalThis, "fetch", async () => {
+    sent.resolve();
+    await release.promise;
+    return Response.json({});
+  });
+  const project = crypto.randomUUID();
+  const original = conversation("");
+  const intermediate = { ...original, draft: "temporary" };
+  primeChatDraft(project, original);
+  rememberChat(project, intermediate);
+  const saving = flushChatDraft(project);
+  await sent.promise;
+  rememberChat(project, original);
+  const remote = { ...intermediate, modelSelections: { image: "remote" } };
+  assert.deepEqual(primeChatDraft(project, remote), remote);
+  assert.ok(chatDraftConflict(project));
+  release.resolve();
+  await saving;
+  const recovered = resolveChatDraft(project, true)!;
+  assert.equal(recovered.draft, "");
+  assert.deepEqual(recovered.modelSelections, remote.modelSelections);
+  assert.equal(readChatDraftBackup(project, original.conversationId)?.draft, "");
+  await flushChatDraft(project);
+  assert.equal(readChatDraftBackup(project, original.conversationId), undefined);
+});
+
+test("a queued undo preserves pending fields and leaves unchanged server fields alone", async (t) => {
+  const sent = deferred();
+  const release = deferred();
+  t.mock.method(globalThis, "fetch", async () => {
+    sent.resolve();
+    await release.promise;
+    return Response.json({});
+  });
+  const project = crypto.randomUUID();
+  const saved = conversation("original");
+  primeChatDraft(project, saved);
+  rememberChat(project, { ...saved, draft: "sent" });
+  const sending = flushChatDraft(project);
+  await sent.promise;
+  rememberChat(project, saved);
+  const queued = flushChatDraft(project);
+  rememberChat(project, { ...saved, modelSelections: { image: "local" } });
+  const remote = { ...saved, draft: "other window" };
+  primeChatDraft(project, remote);
+  assert.ok(chatDraftConflict(project));
+  release.resolve();
+  await Promise.all([sending, queued]);
+  const local = resolveChatDraft(project, true)!;
+  assert.equal(local.draft, saved.draft);
+  assert.deepEqual(local.modelSelections, { image: "local" });
+});

@@ -8,6 +8,7 @@ type Backup = {
   clientId: string;
   draft: ChatDraft;
   base?: ChatDraft;
+  pendingEdits?: (keyof ChatDraft)[];
 };
 
 type DraftState = {
@@ -64,7 +65,8 @@ function readBackup(projectId: string, conversationId?: string): Backup | undefi
       item.modelSelections && typeof item.modelSelections === "object" &&
       Array.isArray(item.assets) && (item.draftContent == null || Array.isArray(item.draftContent));
     if (record.projectId === projectId && record.clientId === clientPartitionId &&
-        typeof record.generation === "string" && valid(record.draft) && (!record.base || valid(record.base)))
+        typeof record.generation === "string" && (!record.pendingEdits || Array.isArray(record.pendingEdits)) &&
+        valid(record.draft) && (!record.base || valid(record.base)))
       return record;
   } catch {
   }
@@ -105,13 +107,18 @@ const fields = [
   ["runtime", "runtimeModel", "harnessModels"],
 ] as const;
 
-function reconcile(server: Conversation, { draft, base }: Backup, preferLocal = false) {
+function fieldSignature(value: ChatDraft, group: readonly (keyof ChatDraft)[]) {
+  return JSON.stringify(group.map(key => value[key]));
+}
+
+function reconcile(server: Conversation, { draft, base, pendingEdits }: Backup, preferLocal = false) {
   const merged = { ...server };
   for (const group of fields) {
-    const signature = (value: ChatDraft) => JSON.stringify(group.map(key => value[key]));
-    const local = signature(draft);
-    if (local === signature(server) || (base && local === signature(base))) continue;
-    if (!preferLocal && (!base || signature(base) !== signature(server))) return;
+    const local = fieldSignature(draft, group);
+    const remote = fieldSignature(server, group);
+    const original = base && fieldSignature(base, group);
+    if (local === remote || (local === original && !pendingEdits?.includes(group[0]))) continue;
+    if (!preferLocal && original !== remote) return;
     for (const key of group) Object.assign(merged, { [key]: draft[key] });
   }
   return merged;
@@ -176,6 +183,12 @@ export function rememberChat(projectId: string, value: Conversation) {
   const next: DraftState = { value, session, submitted: false };
   if (draft.conversationId && (pending.has(projectId) || signature(value) !== JSON.stringify(session.saved))) {
     next.backup = { projectId, generation: crypto.randomUUID(), clientId: clientPartitionId, draft, base: session.saved };
+    if (same && pending.has(projectId)) {
+      next.backup.pendingEdits = fields
+        .filter(group => previous.backup?.pendingEdits?.includes(group[0]) ||
+          fieldSignature(previous.value, group) !== fieldSignature(draft, group))
+        .map(group => group[0]);
+    }
     store(next.backup, same ? previous.backup : undefined);
   } else if (same) {
     remove(previous.backup);

@@ -1,9 +1,9 @@
 import { clientPartitionId } from "./api.ts";
-import { rebaseCanvasDocument } from "./canvasRebase.ts";
+import { canvasDraftNodeBase, rebaseCanvasDocument } from "./canvasRebase.ts";
 import { sameCanvasContent, sameCanvasEdge, sameCanvasNode } from "../features/canvas/history.ts";
 import type { CanvasDocument, CanvasEdge, CanvasNode } from "../features/providers/model.ts";
 
-type Change<T> = { before?: T; after?: T };
+type Change<T> = { before?: T; after?: T; submitted?: T | null };
 type CanvasDraft = {
   projectId: string;
   clientId: string;
@@ -14,24 +14,47 @@ type CanvasDraft = {
 
 const canvasDraftKey = (projectId: string) => `opendirector.canvasDraft.v2:${clientPartitionId}:${projectId}`;
 
+function changeId<T extends { id: string }>(change: Change<T>) {
+  return (change.before ?? change.after ?? change.submitted)!.id;
+}
+
 function incidentEdges(nodes: Change<CanvasNode>[]) {
-  const ids = new Set(nodes.map(change => (change.before ?? change.after)!.id));
+  const ids = new Set(nodes.map(changeId));
   return (edge: CanvasEdge) => ids.has(edge.source) || ids.has(edge.target);
 }
 
 function changes<T extends { id: string }>(
-  base: T[], edited: T[], equal: (a: T, b: T) => boolean, include?: (item: T) => boolean,
+  base: T[], edited: T[], equal: (a: T, b: T) => boolean, submitted?: T[], include?: (item: T) => boolean,
 ) {
-  if (base === edited && !include) return [];
+  if (base === edited && !submitted && !include) return [];
   const previous = new Map(base.map(item => [item.id, item]));
+  const pending = submitted && new Map(submitted.map(item => [item.id, item]));
   const result: Change<T>[] = [];
-  for (const after of edited) {
-    const before = previous.get(after.id);
-    if (!before || include?.(before) || !equal(before, after)) result.push({ before, after });
-    previous.delete(after.id);
-  }
-  for (const before of previous.values()) result.push({ before });
+  const record = (id: string, after?: T) => {
+    const before = previous.get(id), sent = pending?.get(id);
+    const differs = (item?: T) => sent !== item && (!sent || !item || !equal(sent, item));
+    const intermediate = pending && differs(before) && differs(after);
+    if (intermediate || !before || !after || include?.(before) || !equal(before, after))
+      result.push({ before, after, submitted: intermediate ? sent ?? null : undefined });
+    previous.delete(id);
+    pending?.delete(id);
+  };
+  for (const after of edited) record(after.id, after);
+  for (const id of previous.keys()) record(id);
+  if (pending) for (const id of pending.keys()) record(id);
   return result;
+}
+
+function resolveSubmitted<T extends { id: string }>(
+  changes: Change<T>[], server: T[],
+  select: (before?: T, after?: T, submitted?: T, remote?: T) => T | undefined,
+) {
+  if (!changes.some(change => change.submitted !== undefined)) return;
+  const remote = new Map(server.map(item => [item.id, item]));
+  for (const change of changes) {
+    if (change.submitted !== undefined)
+      change.before = select(change.before, change.after, change.submitted ?? undefined, remote.get(changeId(change)));
+  }
 }
 
 function apply<T extends { id: string }>(current: T[], edits: Change<T>[], side: "before" | "after") {
@@ -40,21 +63,34 @@ function apply<T extends { id: string }>(current: T[], edits: Change<T>[], side:
   for (const change of edits) {
     const value = change[side];
     if (value) result.set(value.id, value);
-    else result.delete((change.before ?? change.after)!.id);
+    else result.delete(changeId(change));
   }
   return [...result.values()];
 }
 
-export function writeCanvasDraft(projectId: string, document: CanvasDocument, baseline?: CanvasDocument): boolean {
+export function writeCanvasDraft(
+  projectId: string, document: CanvasDocument, baseline?: CanvasDocument, submitted?: CanvasDocument,
+): boolean {
   if (!baseline || document.id !== projectId || baseline.id !== projectId) return false;
   try {
-    const nodes = changes(baseline.nodes, document.nodes, sameCanvasNode);
+    const pending = submitted?.id === projectId && submitted !== document ? submitted : undefined;
+    const edges = changes(baseline.edges, document.edges, sameCanvasEdge, pending?.edges);
+    const endpoints = new Set<string>();
+    for (const change of edges) {
+      for (const edge of [change.before, change.after, change.submitted]) {
+        if (!edge) continue;
+        endpoints.add(edge.source);
+        endpoints.add(edge.target);
+      }
+    }
+    const nodes = changes(baseline.nodes, document.nodes, sameCanvasNode, pending?.nodes,
+      endpoints.size ? node => endpoints.has(node.id) : undefined);
     const draft: CanvasDraft = {
       projectId,
       clientId: clientPartitionId,
       nodes,
-      hidden: changes(baseline.hiddenNodes ?? [], document.hiddenNodes ?? [], sameCanvasNode),
-      edges: changes(baseline.edges, document.edges, sameCanvasEdge, nodes.length ? incidentEdges(nodes) : undefined),
+      hidden: changes(baseline.hiddenNodes ?? [], document.hiddenNodes ?? [], sameCanvasNode, pending && (pending.hiddenNodes ?? [])),
+      edges: nodes.length ? changes(baseline.edges, document.edges, sameCanvasEdge, pending?.edges, incidentEdges(nodes)) : edges,
     };
     if (!draft.nodes.length && !draft.hidden.length && !draft.edges.length) {
       sessionStorage.removeItem(canvasDraftKey(projectId));
@@ -75,6 +111,10 @@ export function readCanvasDraft(server: CanvasDocument) {
     const draft = JSON.parse(raw) as CanvasDraft;
     if (draft.projectId !== server.id || draft.clientId !== clientPartitionId ||
         !Array.isArray(draft.nodes) || !Array.isArray(draft.hidden) || !Array.isArray(draft.edges)) return;
+    resolveSubmitted(draft.nodes, server.nodes, canvasDraftNodeBase);
+    resolveSubmitted(draft.hidden, server.hiddenNodes ?? [], canvasDraftNodeBase);
+    resolveSubmitted(draft.edges, server.edges, (before, after, submitted, remote) =>
+      sameCanvasEdge(before, after) || sameCanvasEdge(submitted, remote) ? submitted : before);
     const incident = incidentEdges(draft.nodes);
     const unaffectedEdges = server.edges.filter(edge => !incident(edge));
     const reconstruct = (side: "before" | "after") => ({

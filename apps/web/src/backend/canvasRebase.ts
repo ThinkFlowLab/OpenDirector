@@ -74,6 +74,21 @@ function assemble(values: ReturnType<typeof parts>) {
   return { ...result.outer, data: result.inner } as CanvasNode;
 }
 
+export function canvasDraftNodeBase(
+  before?: CanvasNode, after?: CanvasNode, submitted?: CanvasNode, remote?: CanvasNode,
+) {
+  if (equal(before, after) || equal(submitted, remote)) return submitted;
+  if (!before || !after || !submitted || !remote) return before;
+  const base = parts(before), local = parts(after), sent = parts(submitted), server = parts(remote);
+  for (const key of new Set([...base.keys(), ...sent.keys()])) {
+    const value = sent.get(key);
+    if (!equal(base.get(key), local.get(key)) && !equal(value, server.get(key))) continue;
+    if (value) base.set(key, value);
+    else base.delete(key);
+  }
+  return assemble(base);
+}
+
 const byId = <T extends { id: string }>(values: T[]) => new Map(values.map((v) => [v.id, v]));
 
 function offset(node: CanvasNode, nodes: Map<string, CanvasNode>) {
