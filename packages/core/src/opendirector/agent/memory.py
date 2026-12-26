@@ -2463,13 +2463,6 @@ def prepare_memory_context(
 ) -> MemoryContext:
     if mode not in {'shadow', 'auto'} or not store.exists():
         return MemoryContext('', 0, None, {})
-    if config_fingerprint is None:
-        try:
-            state = store.read_state()
-        except Exception:
-            state = None
-        if state is not None:
-            config_fingerprint = state.configFingerprint
     try:
         snapshot = store.read_context_index()
     except (OSError, ValueError, TypeError):

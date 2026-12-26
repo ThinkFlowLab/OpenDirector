@@ -47,6 +47,7 @@ from opendirector.domain.memory import (
     MemoryObservationEntry,
     MemoryRecord,
     MemoryScope,
+    MemoryState,
     ObservationRecordInput,
     config_fingerprint,
     content_hash,
@@ -785,6 +786,36 @@ def test_prepare_memory_context_does_not_wait_for_the_store_lock(tmp_path_factor
     check_prepare_memory_context_is_read_only_for_missing_off_or_corrupt_store(tmp_path)
     tmp_path = tmp_path_factory.mktemp('case')
     check_prepare_memory_context_respects_reference_lines_and_drops_to_fit(tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    check_prepare_memory_context_fails_closed_when_current_config_is_missing(tmp_path)
+
+
+def check_prepare_memory_context_fails_closed_when_current_config_is_missing(tmp_path):
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    item = record(1, kind='preference', text='must not leak without current config')
+    store.append_record(item)
+    store.write_state(MemoryState(
+        seq=1,
+        version=agent_memory.memory_version([item]),
+        configFingerprint=FINGERPRINT,
+    ))
+    snapshot = agent_memory.build_context_snapshot(
+        fold([item]),
+        config_fingerprint=FINGERPRINT,
+        assets={},
+        project_id=PROJECT,
+        require_config=True,
+        require_assets=True,
+    )
+    assert store.write_context_index(snapshot)
+    before = store.context_index_path.read_bytes()
+    context = prepare_memory_context(store, 'auto', assets={}, project_id=PROJECT)
+    assert context.prefix == ''
+    assert context.version is None
+    assert context.stats.get('records') == 0
+    assert store.context_index_path.read_bytes() == before
 
 
 def check_prepare_memory_context_does_not_wait_for_the_store_lock(tmp_path):
@@ -1238,10 +1269,68 @@ def test_benchmark_cross_side_digest_mismatch_fails_despite_passing_local_checks
     mismatches = bench.compare_output_digests(mismatched, baseline)
     assert mismatches == ['render_cold_100']
     assert bench.result_errors(mismatched, baseline, mismatches) > 0
-    skewed = bench.merge_results([{**side(second_digest), 'rendererVersion': 'v3'}])
+    other_version = 'sha256:' + '2' * 64
+    version_only = SimpleNamespace(
+        text=first.text.replace(first.version, other_version),
+        version=other_version,
+        bytes=first.bytes,
+        sections=first.sections,
+        dropped=first.dropped,
+    )
+    assert bench._render_digest(version_only) == first_digest
+    card_a = SimpleNamespace(
+        text=f'<memory version="{first.version}">\n[references]\n- [card] {{"name":"a"}}\n</memory>',
+        version=first.version,
+        bytes=0,
+        sections=('references',),
+        dropped=0,
+    )
+    card_b = SimpleNamespace(
+        text=f'<memory version="{other_version}">\n[references]\n- [card] {{"name":"b"}}\n</memory>',
+        version=other_version,
+        bytes=0,
+        sections=('references',),
+        dropped=0,
+    )
+    assert bench._render_digest(card_a) != bench._render_digest(card_b)
+    reordered = SimpleNamespace(
+        text=first.text,
+        version=first.version,
+        bytes=first.bytes,
+        sections=('rules', *first.sections),
+        dropped=first.dropped,
+    )
+    assert bench._render_digest(reordered) != first_digest
+    def context(version, prefix, records):
+        return SimpleNamespace(
+            prefix=prefix,
+            reserve=12,
+            version=version,
+            stats={'bytes': len(prefix.encode('utf-8')), 'sections': ['rules'], 'dropped': 0,
+                   'records': records, 'version': version},
+            event={'type': 'auto_envelope', 'mode': 'auto', 'conversationId': None, 'turnId': None,
+                   'bytes': len(prefix.encode('utf-8')), 'sections': ['rules'], 'dropped': 0,
+                   'records': records, 'version': version, 'injected': True},
+        )
+    context_version_only = context(
+        other_version,
+        first.text.replace(first.version, other_version),
+        1,
+    )
+    context_original = context(first.version, first.text, 1)
+    assert bench._context_digest(context_version_only) == bench._context_digest(context_original)
+    assert bench._context_digest(context(first.version, first.text.replace('alpha', 'beta'), 1)) != (
+        bench._context_digest(context_original))
+    assert bench._context_digest(context(first.version, first.text, 2)) != bench._context_digest(context_original)
+    skewed = bench.merge_results([{**side(first_digest), 'rendererVersion': 'v3'}])
     legacy = bench.merge_results([{**side(first_digest), 'rendererVersion': 'v2'}])
     assert bench.renderer_version_skew(skewed, legacy) is True
-    assert bench.result_errors(skewed, legacy, mismatches) == 0
+    assert bench.result_errors(skewed, legacy, []) == 0
+    changed = bench.merge_results([{**side(second_digest), 'rendererVersion': 'v3'}])
+    assert bench.result_errors(changed, legacy, ['render_cold_100']) > 0
+    assert bench.result_errors(
+        changed, legacy, ['render_cold_100'], expected_mismatches=('render_cold_100',),
+    ) == 0
     mixed = bench.merge_results([side(first_digest), side(second_digest)])
     assert mixed['digestErrors']
     assert bench.result_errors(mixed, baseline, []) > 0
@@ -2146,6 +2235,7 @@ def test_single_turn_observation_with_current_reference_promotes_and_injects_nex
     assert len(store.read_versions()[0]) == 1
     context = prepare_memory_context(
         MemoryStore(root), 'auto', references=[reference, reference], assets=assets.assets,
+        config_fingerprint=FINGERPRINT, project_id=PROJECT,
     )
     cards = _card_payloads(context.prefix)
     assert len(cards) == 1
@@ -2533,6 +2623,7 @@ def test_observation_promotion_requires_repeat_reference_and_current_fingerprint
     assert len(store.read_versions()[0]) == 1
     context = prepare_memory_context(
         MemoryStore(root), 'auto', references=[reference], assets=assets.assets,
+        config_fingerprint=FINGERPRINT, project_id=PROJECT,
     )
     cards = _card_payloads(context.prefix)
     assert len(cards) == 1

@@ -185,10 +185,10 @@ def memory_routes(projects):
                 if current != path:
                     raise ProjectError('工程目录已变更，请刷新后重试。', 409, code='storage_busy')
                 projects._lease(db, project_id, path, session, browser_only=True)
-            current_head, _ = projects._read_snapshot(project_id, head)
-            if current_head != head:
-                raise ProjectError('工程已更新，请刷新后重试。', 409, code='storage_busy')
-            yield
+                current_head, _ = projects._read_snapshot(project_id, head)
+                if current_head != head:
+                    raise ProjectError('工程已更新，请刷新后重试。', 409, code='storage_busy')
+                yield
 
         with agent_memory.memory_lock(store, guard=guard):
             with projects.local.transaction() as db:
@@ -197,6 +197,9 @@ def memory_routes(projects):
                 if current != path:
                     raise ProjectError('工程目录已变更，请刷新后重试。', 409, code='storage_busy')
                 projects._lease(db, project_id, path, session, browser_only=True)
+                current_head, _ = projects._read_snapshot(project_id, head)
+                if current_head != head:
+                    raise ProjectError('工程已更新，请刷新后重试。', 409, code='storage_busy')
                 updated, idempotent, version = agent_memory.transition_record(
                     store, project_id, record_id, status, snapshot=snapshot,
                 )
@@ -244,10 +247,10 @@ def memory_routes(projects):
                 if current != path:
                     raise ProjectError('工程目录已变更，请刷新后重试。', 409, code='storage_busy')
                 projects._lease(db, project_id, path, session, browser_only=True)
-            current_head, _ = projects._read_snapshot(project_id, head)
-            if current_head != head:
-                raise ProjectError('工程已更新，请刷新后重试。', 409, code='storage_busy')
-            yield
+                current_head, _ = projects._read_snapshot(project_id, head)
+                if current_head != head:
+                    raise ProjectError('工程已更新，请刷新后重试。', 409, code='storage_busy')
+                yield
 
         try:
             return agent_memory.confirm_observation(

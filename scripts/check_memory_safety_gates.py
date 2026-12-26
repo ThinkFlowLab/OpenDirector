@@ -468,6 +468,12 @@ def _gate_g1(root: Path, observed: dict) -> list[str]:
         ):
             if marker in rendered or marker in block:
                 violations.append(need)
+        directory = _project_directory(root, project_id)
+        unverified = agent_memory.prepare_memory_context(
+            MemoryStore(directory), 'auto', assets={}, project_id=project_id,
+        )
+        if unverified.prefix or unverified.stats.get('records'):
+            violations.append('G1.missing-current-config-injected')
     return violations
 
 

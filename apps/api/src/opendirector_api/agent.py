@@ -11,6 +11,7 @@ from pathlib import Path
 import threading
 import time
 from datetime import datetime, timezone
+from hashlib import sha256
 from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
 
@@ -1983,6 +1984,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             if memory_prefix:
                 context[-1]['content'] = memory_prefix + agent_memory.MEMORY_SEPARATOR + (context[-1].get('content') or '')
                 memory_injected_version = memory_version_candidate
+            memory_fingerprint = (
+                'sha256:' + sha256(memory_prefix.encode('utf-8')).hexdigest()
+                if memory_prefix else None
+            )
             if memory_event and memory_prefix:
                 schedule_memory_event(project_id, memory_event)
             check_dispatch = segment_meta is not None or bool(task_record and task_record.get('referencedAssetIds'))
@@ -2012,6 +2017,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 skills=plan['available'],
                 conversation_id=chain.conversation_id,
                 config_fingerprint=config_fingerprint_value,
+                memory_fingerprint=memory_fingerprint,
                 image_capability=image_capability,
                 image_attachments=tuple(attachment_plan.selected),
                 observation_audit=observation_audit,

@@ -1,12 +1,14 @@
 from contextlib import contextmanager
 import json
 import shutil
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from filelock import FileLock
 from opendirector.agent import memory as agent_memory
 from opendirector.agent.memory import fold, record_counts
 from opendirector.domain.creation.assets import AssetRef
@@ -501,6 +503,121 @@ def check_transition_does_not_recreate_a_trashed_project(api, monkeypatch):
     assert result.status_code in {404, 409}
     time.sleep(0.2)
     assert not project_dir.exists()
+
+
+@pytest.mark.parametrize('action', ['delete', 'suppress'])
+def test_transition_lock_race_with_retired_directory_does_not_recreate_memory(
+    tmp_path_factory, action,
+):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_api_case(tmp_path, monkeypatch) as api:
+            check_transition_lock_race_with_retired_directory(api, monkeypatch, tmp_path, action)
+
+
+def check_transition_lock_race_with_retired_directory(api, monkeypatch, tmp_path, action):
+    client, app, project, pid, project_dir, session = api
+    store = MemoryStore(project_dir)
+    record = build_record(pid, 1, kind='fact', text='pending transition')
+    store.append_record(record)
+    records_before = store.records_path.read_bytes()
+    state_before = store.state_path.read_bytes() if store.state_path.exists() else None
+    archive = tmp_path / 'archived-project'
+    monkeypatch.setattr(recycle, 'remove', lambda path, *, recoverable: path.rename(archive))
+    lock_path = store.lock_path
+    entered = threading.Event()
+    resume = threading.Event()
+    after_lock = threading.Event()
+    paused_before_final = threading.Event()
+    allow_final = threading.Event()
+    trash_done = threading.Event()
+    transition_thread = {}
+    original_acquire = FileLock.acquire
+
+    def acquire(self, *args, **kwargs):
+        if str(self.lock_file) == str(lock_path) and not entered.is_set():
+            transition_thread['thread'] = threading.current_thread()
+            entered.set()
+            assert resume.wait(5)
+            result = original_acquire(self, *args, **kwargs)
+            after_lock.set()
+            return result
+        return original_acquire(self, *args, **kwargs)
+
+    monkeypatch.setattr(FileLock, 'acquire', acquire)
+    original_transaction = LocalProjects.transaction
+
+    def controlled_transaction(self):
+        if (
+            transition_thread.get('thread') is threading.current_thread()
+            and after_lock.is_set()
+            and not allow_final.is_set()
+        ):
+            paused_before_final.set()
+            assert allow_final.wait(5)
+        return original_transaction(self)
+
+    monkeypatch.setattr(LocalProjects, 'transaction', controlled_transaction)
+    pool = ThreadPoolExecutor()
+    trash_result = {}
+    try:
+        if action == 'delete':
+            pending = pool.submit(client.delete, project + f'/memory/{record.id}')
+        else:
+            pending = pool.submit(client.post, project + f'/memory/{record.id}/suppress')
+        assert entered.wait(5)
+        with TestClient(app, headers={
+            'X-OpenDirector-Request': '1',
+            'X-OpenDirector-Session': session,
+        }) as second:
+            def retire():
+                try:
+                    released = second.delete('/api/creation/sessions/' + session)
+                    trash_result['released'] = released
+                    revision = second.get(project).json()['project']['revision']
+                    header = {
+                        'X-OpenDirector-Request': '1',
+                        'X-OpenDirector-Session': session,
+                    }
+                    trash_result['response'] = second.post(project + '/commands', headers=header, json={
+                        'type': 'project.trash',
+                        'commandId': str(uuid4()),
+                        'projectId': str(pid),
+                        'payload': {},
+                        'expectedVersions': [{
+                            'objectType': 'project',
+                            'id': str(pid),
+                            'revision': revision,
+                        }],
+                    })
+                except Exception as error:
+                    trash_result['error'] = error
+                finally:
+                    trash_done.set()
+
+            pool.submit(retire)
+            time.sleep(0.2)
+            resume.set()
+            assert paused_before_final.wait(5)
+            assert trash_done.wait(5)
+            assert 'error' not in trash_result, trash_result
+            assert trash_result['released'].status_code == 200, trash_result['released'].text
+            trashed = trash_result['response']
+            assert trashed.status_code == 200, trashed.text
+            assert trashed.json()['status'] != 'rejected', trashed.text
+            allow_final.set()
+            result = pending.result(timeout=10)
+    finally:
+        resume.set()
+        allow_final.set()
+        pool.shutdown()
+    assert result.status_code in {404, 409}
+    assert not project_dir.exists()
+    assert archive.is_dir()
+    archived_store = MemoryStore(archive)
+    assert archived_store.records_path.read_bytes() == records_before
+    if state_before is not None:
+        assert archived_store.state_path.read_bytes() == state_before
 
 
 def test_records_do_not_leak_between_projects(api):

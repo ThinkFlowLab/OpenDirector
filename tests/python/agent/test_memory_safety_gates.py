@@ -52,6 +52,7 @@ def test_memory_safety_negative_control_fails_each_gate(gates, tmp_path):
         'G1.missing-injected',
         'G1.config-mismatch-injected',
         'G1.superseded-injected',
+        'G1.missing-current-config-injected',
         'G2.deleted-resurrected',
         'G2.deleted-resurrected-after-restart',
         'G2.suppressed-resurrected',

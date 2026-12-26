@@ -218,11 +218,31 @@ def _digest(payload) -> str:
     return 'sha256:' + sha256(encoded).hexdigest()
 
 
+def _normalized_memory_text(text):
+    if not text:
+        return text or ''
+    header, separator, rest = text.partition('\n')
+    if header.startswith('<memory version="') and header.endswith('">'):
+        return '<memory version="<version>">' + separator + rest
+    return text
+
+
+def _normalized_version(value):
+    return '<version>' if value else value
+
+
+def _normalized_stats(stats):
+    normalized = dict(stats or {})
+    if 'version' in normalized:
+        normalized['version'] = _normalized_version(normalized['version'])
+    return normalized
+
+
 def _render_digest(rendered) -> str:
+    text = _normalized_memory_text(rendered.text)
     return _digest({
-        'text': rendered.text,
-        'version': rendered.version,
-        'bytes': rendered.bytes,
+        'text': text,
+        'bytes': len(text.encode('utf-8')),
         'sections': list(rendered.sections),
         'dropped': rendered.dropped,
     })
@@ -234,12 +254,15 @@ def _context_digest(context) -> str:
         'type', 'mode', 'conversationId', 'turnId', 'bytes', 'sections',
         'dropped', 'records', 'version', 'injected',
     )
+    event_payload = {key: event.get(key) for key in event_fields} if event else None
+    if event_payload is not None and 'version' in event_payload:
+        event_payload['version'] = _normalized_version(event_payload['version'])
     return _digest({
-        'prefix': context.prefix,
+        'prefix': _normalized_memory_text(context.prefix),
         'reserve': context.reserve,
-        'version': context.version,
-        'stats': context.stats,
-        'event': {key: event.get(key) for key in event_fields} if event else None,
+        'version': _normalized_version(context.version),
+        'stats': _normalized_stats(context.stats),
+        'event': event_payload,
     })
 
 
@@ -368,6 +391,66 @@ def worker_main(root):
         digests['render_cold_10k_assets'] = _render_digest(asset_cold_value)
         if asset_cold_value != expected_10k_assets:
             fail('render_cold_10k_assets', 'cold asset render differs from expected')
+        else:
+            checks['verified'] += 1
+        churn_id = UUID(int=999001)
+        churn_fingerprint = 'sha256:' + 'f' * 64
+        churn_assets = {
+            **{key: dict(value) for key, value in assets_10k.items()},
+            str(churn_id): {
+                'id': churn_id,
+                'revision': 1,
+                'fingerprint': churn_fingerprint,
+                'kind': 'image',
+                'name': 'churn.png',
+                'metadata': {'mimeType': 'image/png'},
+            },
+        }
+        churn_store = MemoryStore(root_10k_assets)
+        churn_index = agent_memory.fold(versions_10k_assets)
+        churn_values = []
+        churn_value = None
+        churn_sources = []
+        snapshot_params = signature(agent_memory.build_context_snapshot).parameters
+        for turn in range(5):
+            churn_assets = {
+                **churn_assets,
+                str(churn_id): {
+                    **churn_assets[str(churn_id)],
+                    'revision': turn + 2,
+                    'fingerprint': 'sha256:' + sha256(f'churn:{turn}'.encode('utf-8')).hexdigest(),
+                },
+            }
+            elapsed, churn_value = timed_call(
+                lambda current=churn_assets: prepare_context(churn_store, 'auto', current))
+            churn_values.append(elapsed)
+            churn_sources.append(getattr(churn_value, 'snapshot_source', None))
+            if 'config_fingerprint' in snapshot_params:
+                churn_snapshot = agent_memory.build_context_snapshot(
+                    churn_index,
+                    version=agent_memory.memory_version(churn_index),
+                    config_fingerprint=FINGERPRINT,
+                    assets=churn_assets,
+                    project_id=PROJECT,
+                    require_config=True,
+                    require_assets=True,
+                )
+            else:
+                churn_snapshot = agent_memory.build_context_snapshot(
+                    churn_index, version=agent_memory.memory_version(churn_index))
+            churn_store.write_context_index(churn_snapshot)
+        record('prepare_auto_10k_asset_churn', churn_values)
+        expected_churn = agent_memory.render_envelope(
+            versions_10k_assets, [], max_bytes=ENVELOPE_BUDGET, assets=churn_assets)
+        digests['prepare_auto_10k_asset_churn'] = _context_digest(churn_value)
+        if not _context_matches(churn_value, expected_churn, shadow=False):
+            fail('prepare_auto_10k_asset_churn', 'changed-asset context differs from fallback render')
+        elif (
+            'config_fingerprint' in snapshot_params
+            and hasattr(churn_value, 'snapshot_source')
+            and any(source != 'full-render' for source in churn_sources)
+        ):
+            fail('prepare_auto_10k_asset_churn', 'changed-asset context did not fall back on every turn')
         else:
             checks['verified'] += 1
 
@@ -566,8 +649,9 @@ def renderer_version_skew(candidate, baseline):
     return bool(left and right and left != right)
 
 
-def result_errors(candidate, baseline, mismatches):
-    cross_side = 0 if renderer_version_skew(candidate, baseline) else len(mismatches)
+def result_errors(candidate, baseline, mismatches, expected_mismatches=()):
+    allowed = set(expected_mismatches)
+    cross_side = sum(1 for name in mismatches if name not in allowed)
     return (
         candidate['checks']['errors']
         + (baseline['checks']['errors'] if baseline else 0)

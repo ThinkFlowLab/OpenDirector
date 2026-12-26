@@ -2411,6 +2411,61 @@ def test_context_budget_does_not_resume_native_session_after_trimming(assistant,
     assert resumed == [None, None, None]
 
 
+@pytest.mark.parametrize('action', ['delete', 'suppress'])
+def test_native_session_reuse_resets_when_memory_changes(tmp_path_factory, action):
+    tmp_path = tmp_path_factory.mktemp(action)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_native_session_reuse_resets_when_memory_changes(assistant, monkeypatch, tmp_path, action)
+
+
+def check_native_session_reuse_resets_when_memory_changes(assistant, monkeypatch, tmp_path, action):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = _memory_project(client, f'Memory Native {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    record = _seed_preference(directory, pid)
+    calls = []
+
+    async def stream(self, run):
+        saved = run.native_session({})
+        calls.append({
+            'fingerprint': run.memory_fingerprint,
+            'resumed': saved['sessionId'] if saved else None,
+            'messages': [dict(item) for item in run.messages],
+        })
+        run.save_native_session('native-session', {})
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    first = frames(_memory_turn(client, path, cid, 'first turn'))
+    assert first[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    second = frames(_memory_turn(client, path, cid, 'second turn'))
+    assert second[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert '<memory' in calls[0]['messages'][-1]['content']
+    assert 'image → Model X' in calls[0]['messages'][-1]['content']
+    assert calls[0]['fingerprint'] and calls[0]['fingerprint'].startswith('sha256:')
+    assert calls[0]['resumed'] is None
+    assert calls[1]['fingerprint'] == calls[0]['fingerprint']
+    assert calls[1]['resumed'] == 'native-session'
+    if action == 'delete':
+        removed = client.delete(root + f'/memory/{record.id}')
+    else:
+        removed = client.post(root + f'/memory/{record.id}/suppress')
+    assert removed.status_code == 200, removed.text
+    third = frames(_memory_turn(client, path, cid, 'third turn'))
+    assert third[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert calls[2]['fingerprint'] is None
+    assert calls[2]['resumed'] is None
+    assert all('<memory' not in str(item.get('content', '')) for item in calls[2]['messages'])
+    assert calls[2]['messages'][-1]['content'].endswith('third turn')
+    assert len(calls[2]['messages']) > len(calls[0]['messages'])
+    saved = json.loads((directory / 'agent-runs' / 'default-sessions' / cid / 'session.json').read_text())
+    assert saved['memoryFingerprint'] is None
+
+
 @pytest.mark.parametrize('sender,reader', [('zh-CN', 'en-US'), ('en-US', 'zh-CN')])
 @pytest.mark.parametrize('mode', ['auto', 'ask'])
 def test_turn_failure_follows_reader_language(assistant, monkeypatch, sender, reader, mode):
