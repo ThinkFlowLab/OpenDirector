@@ -1,18 +1,18 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
 import { chatSkills, type ChatSkill } from "../../backend/chat.ts";
-import { useT } from "../../i18n/I18nProvider.tsx";
+import { useI18n } from "../../i18n/I18nProvider.tsx";
 import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
 import { SKILL_SOURCE_LABELS, skillDisplayName, skillMatches } from "./skillSources.ts";
 
 export function useSkillCatalog(projectId: string) {
-  const t = useT();
+  const { locale, t } = useI18n();
   const [skills, setSkills] = useState<ChatSkill[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     setSkills([]);
-  }, [projectId]);
+  }, [projectId, locale]);
   useEffect(() => {
     const abort = new AbortController();
     setLoading(true);
@@ -33,7 +33,7 @@ export function useSkillCatalog(projectId: string) {
         if (!abort.signal.aborted) setLoading(false);
       });
     return () => abort.abort();
-  }, [projectId, attempt]);
+  }, [projectId, attempt, locale]);
 
   return { skills, error, loading, refresh: () => setAttempt(value => value + 1) };
 }
@@ -53,7 +53,7 @@ export function SkillPicker({
   disabled: boolean;
   onChange: (names: string[], fromSlash: boolean) => void;
 }) {
-  const t = useT();
+  const { t } = useI18n();
   const { skills, error, loading, refresh } = catalog;
   const [manual, setManual] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -229,6 +229,7 @@ export function SkillPicker({
                   id={`${list}-${position}`}
                   key={skill.name}
                   aria-selected={selected.includes(skill.name)}
+                  data-skill-name={skill.name}
                   className={position === index ? "is-active" : ""}
                   onFocus={() => setActive(position)}
                   onMouseEnter={() => setActive(position)}

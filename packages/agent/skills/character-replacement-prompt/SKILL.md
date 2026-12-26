@@ -11,7 +11,7 @@ Prompt-format dependency: read the official [MiniMax H3 prompt-writing skill](ht
 
 ## Planning prerequisite
 
-For new footage or a new multi-segment workflow, complete the vision-based shot/person timelines and segment plan in video-segment.md (`character-replacement-segment` skill) before writing prompts. Use each planned range's actual visible people and actions, including later entrants. For an existing segment correction, inspect its footage and preserve the plan unless a boundary or mapping needs revision.
+For new footage or a new multi-segment workflow, complete the vision-based shot/person timelines and segment plan in the `character-replacement-segment` skill before writing prompts. Use each planned range's actual visible people and actions, including later entrants. For an existing segment correction, inspect its footage and preserve the plan unless a boundary or mapping needs revision.
 
 ## Establish the mapping
 
@@ -59,7 +59,7 @@ For two people, define two target appearances and two source tracks, then state 
 
 ## Segment prompts
 
-For segmented work, use the plan from video-segment.md (`character-replacement-segment` skill). Inspect each segment's actual inputs independently: define only its supplied references and selected source tracks. Appearance references define identity; continuation guides establish inherited composition and pose. State what remains visible and what exits when that affects identity.
+For segmented work, use the plan from the `character-replacement-segment` skill. Inspect each segment's actual inputs independently: define only its supplied references and selected source tracks. Appearance references define identity; continuation guides establish inherited composition and pose. State what remains visible and what exits when that affects identity.
 
 ## Diagnose and verify
 

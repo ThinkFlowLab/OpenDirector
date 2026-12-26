@@ -71,11 +71,11 @@ Case03's B/A/C/D/E order, reverse generation, five-person mappings and 24-FPS fr
 
 ## Write and connect segments
 
-Only after the visual timelines and segment plan are complete, write each segment's prompt using [prompt-writing.md (`character-replacement-prompt` skill). Include segment-local entrance/exit timing only when supported by inspection; map it from global source time and account for reversed generation where applicable. Define only references connected for that segment and maintain the same real-person assignment across segments even if local reference indices change. Preserve the same reference appearance through continuation; guide frames supply inherited pose and composition.
+Only after the visual timelines and segment plan are complete, write each segment's prompt using the `character-replacement-prompt` skill. Include segment-local entrance/exit timing only when supported by inspection; map it from global source time and account for reversed generation where applicable. Define only references connected for that segment and maintain the same real-person assignment across segments even if local reference indices change. Preserve the same reference appearance through continuation; guide frames supply inherited pose and composition.
 
 ## Handoff to execution
 
-The plan is ready when source ranges cover the requested edit, each selected person has a supported reference mapping, guide indices are in bounds, and trim/keep ranges remove overlap exactly once. Record frame coordinate systems and separate generation dependencies from assembly order. Follow [workflow.md (`character-replacement-workflow` skill) to prepare inputs, configure/export the ComfyUI graph, execute and review results.
+The plan is ready when source ranges cover the requested edit, each selected person has a supported reference mapping, guide indices are in bounds, and trim/keep ranges remove overlap exactly once. Record frame coordinate systems and separate generation dependencies from assembly order. Follow the `character-replacement-workflow` skill to prepare inputs, configure/export the ComfyUI graph, execute and review results.
 
 ## Check frame coverage before building the graph
 

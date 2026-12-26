@@ -53,7 +53,7 @@ For a local example, run these commands.
 
 ```sh
 opendirector skill show character-replacement
-opendirector skill read character-replacement workflow.md
+opendirector skill read character-replacement-workflow references/workflow.md
 ```
 
 Read linked files as needed using paths relative to the chosen skill.
