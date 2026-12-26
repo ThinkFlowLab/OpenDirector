@@ -1219,8 +1219,11 @@ def test_browser_edit_handoff_waits_for_old_editor_and_rejects_late_writes(api):
         'X-OpenDirector-Client-Partition': 'profile-a',
         'X-OpenDirector-Page': 'page-other',
     }
-    conflict = client.post(path + '/edit-session', headers=other)
+    conflict = client.post(path + '/edit-session',
+                           headers={**other, 'Accept-Language': 'en-US'})
     assert conflict.status_code == 409 and conflict.json()['code'] == 'edit_handoff_in_progress'
+    assert conflict.json()['detail'] == (
+        'Another window is already waiting to take over editing. Try again shortly.')
 
     # The old editor keeps its lease until it confirms the save.
     assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
@@ -1319,3 +1322,81 @@ def test_browser_edit_handoff_keeps_accepted_agent_session(api):
     from opendirector.infrastructure.creation_projects import CreationProjects
     assert CreationProjects(local).renew_agent_turn_lease(
         project_id, agent_session, project_directory) is True
+
+
+def test_browser_edit_handoff_requester_close_cancels_and_keeps_owner_editing(api):
+    client, local = api
+    path, command, _ = create(client)
+    owner, requester = _open_preview_pair(client, path)
+    project_id = UUID(command['projectId'])
+    # A preview window has a finite presence row while waiting; closing it must
+    # cancel the pending handoff even after its session row is gone.
+    with local.lease_db_read() as db:
+        preview = db.execute('SELECT editing, expires FROM sessions WHERE id=?',
+                             (requester['X-OpenDirector-Session'],)).fetchone()
+        assert preview['editing'] == 0 and preview['expires'] < float('inf')
+    first = _start_handoff(client, path, requester)['handoff']
+    released = client.delete('/api/creation/sessions/' + requester['X-OpenDirector-Session'],
+                             headers=requester)
+    assert released.is_success
+    status = client.get(path + f'/edit-session/handoffs/{first["id"]}', headers=requester).json()
+    assert status == {'id': first['id'], 'status': 'rejected', 'reason': 'canceled'}
+    # Old editor remains in control and can still complete a fresh handoff.
+    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
+    assert client.post(
+        path + f'/edit-session/handoffs/{first["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'edit'}
+    retry = _start_handoff(client, path, requester)['handoff']
+    assert retry['id'] != first['id']
+    assert client.post(
+        path + f'/edit-session/handoffs/{retry["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'preview'}
+    assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'edit'}
+    # Releasing the former editor after the transfer leaves the new editor intact.
+    assert client.delete('/api/creation/sessions/' + owner['X-OpenDirector-Session'],
+                         headers=owner).is_success
+    assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'edit'}
+    assert client.delete('/api/creation/sessions/' + requester['X-OpenDirector-Session'],
+                         headers=requester).is_success
+
+    # A pending handoff whose requester disappears without DELETE cannot be
+    # confirmed into an infinite lease; the old editor keeps its lease.
+    owner, requester = _open_preview_pair(client, path)
+    pending = _start_handoff(client, path, requester)['handoff']
+    with local.transaction() as db:
+        db.execute('DELETE FROM sessions WHERE id=?', (requester['X-OpenDirector-Session'],))
+    assert client.post(
+        path + f'/edit-session/handoffs/{pending["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'edit'}
+    status = client.get(path + f'/edit-session/handoffs/{pending["id"]}', headers=requester).json()
+    assert status == {'id': pending['id'], 'status': 'rejected', 'reason': 'canceled'}
+    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
+    # An expired requester presence is treated the same way.
+    pending = _start_handoff(client, path, requester)['handoff']
+    with local.transaction() as db:
+        db.execute('UPDATE sessions SET expires=0 WHERE id=?', (requester['X-OpenDirector-Session'],))
+    assert client.post(
+        path + f'/edit-session/handoffs/{pending["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'edit'}
+    assert client.get(path + f'/edit-session/handoffs/{pending["id"]}', headers=requester).json() == {
+        'id': pending['id'], 'status': 'rejected', 'reason': 'canceled'}
+    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
+
+    # Releasing a requester whose session row is already gone still cancels
+    # its pending handoff through the fallback path.
+    pending = _start_handoff(client, path, requester)['handoff']
+    with local.transaction() as db:
+        db.execute('DELETE FROM sessions WHERE id=?', (requester['X-OpenDirector-Session'],))
+    assert client.delete('/api/creation/sessions/' + requester['X-OpenDirector-Session'],
+                         headers=requester).is_success
+    status = client.get(path + f'/edit-session/handoffs/{pending["id"]}', headers=requester).json()
+    assert status == {'id': pending['id'], 'status': 'rejected', 'reason': 'canceled'}
+    assert client.post(
+        path + f'/edit-session/handoffs/{pending["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'edit'}
+    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}

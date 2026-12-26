@@ -129,7 +129,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
             raise ProjectError('修改工程需要已打开的会话。', 409)
         identifier(session)
         agent_key = session if browser_only else self.local.agent_session_key(session)
-        lease = db.execute('SELECT path, kind FROM sessions WHERE id IN (?,?) AND project_id=? AND expires>?',
+        lease = db.execute('SELECT path, kind FROM sessions WHERE id IN (?,?) AND project_id=? AND editing=1 AND expires>?',
                            (session, agent_key, str(project_id), time.time())).fetchone()
         if lease is None:
             # A stable code lets the page renew its lease and resend instead of failing every save.
@@ -205,7 +205,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
 
     def _closed(self, db, project_id, snapshot, verb):
         pid = UUID(str(project_id))
-        if db.execute('SELECT 1 FROM sessions WHERE project_id=? AND expires>?', (str(project_id), time.time())).fetchone():
+        if db.execute('SELECT 1 FROM sessions WHERE project_id=? AND editing=1 AND expires>?', (str(project_id), time.time())).fetchone():
             raise ProjectError(f'请先保存并关闭工程后再{verb}。', 409)
         if any(job.status in {'queued', 'running'} for job in snapshot.jobs):
             raise ProjectError(f'工程仍在生成素材，请等待或取消任务后再{verb}。', 409)
