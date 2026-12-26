@@ -193,3 +193,7 @@ After updating source, rerun `py -3.12 scripts/install_source.py` on Windows or 
 ### Large generated videos
 
 Set **Settings → General → Generated video save limit** for original vLLM-Omni and FastH3-Omni MP4 results. The default is 256 MiB and the maximum is 1 GiB. If a saved result is too large, open the limit setting from generation history, change it, and resume the original task without regenerating. Other providers and media keep their existing limits. Allow roughly three times the result size in free space for caching, staging, and final publication. Self-hosted administrators can set `OPENDIRECTOR_GENERATED_VIDEO_MAX_MIB` (an integer from 1 to 1024) on the Host as a fallback when no user preference is saved.
+
+### Upload staging retention
+
+Creation upload staging handles and their lock files are kept for 7 days after their last activity. Imported handle content is removed from staging immediately while its handle metadata stays until that retention window ends, so `GET/DELETE /uploads/{handle}` and cancelled-upload retry recovery keep working. Imported project assets are never deleted by this cleanup. Removing a project clears its unlocked staging handles and locks immediately, and startup sweeps expired entries. Self-hosted administrators can set `OPENDIRECTOR_CREATION_UPLOAD_RETENTION_DAYS` (an integer from 1 to 3650) before starting the Host.
