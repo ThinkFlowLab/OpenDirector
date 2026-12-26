@@ -1,7 +1,9 @@
 import asyncio
 import hashlib
+import json
 import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -467,6 +469,387 @@ def test_moss_bad_hash_does_not_publish_weights(tmp_path, monkeypatch):
             installer.ensure_models(capabilities=['accelerated'])
     assert error.value.code == 'local_h3_integrity'
     assert not (installer.layout.models / bad.path).exists()
+
+
+def test_moss_progress_state_is_atomic_monotonic_and_retains_trusted_snapshot(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import installer as installer_module
+
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+    first = catalog.Artifact('first.bin', 4, hashlib.sha256(b'aaaa').hexdigest())
+    second = catalog.Artifact('second.bin', 6, hashlib.sha256(b'bbbbbb').hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [first, second])
+    monkeypatch.setattr(installer_module, 'require_space', lambda *args, **kwargs: None)
+    monkeypatch.setattr(installer, 'ensure_runtime', lambda *args, **kwargs: catalog.COMFYUI_VERSION)
+    events = []
+
+    def ensure_models(*, capabilities=None, progress=None):
+        for name, done in [('first.bin', 0), ('first.bin', 4), ('second.bin', 4), ('second.bin', 7)]:
+            progress(name, done, 10)
+            events.append(json.loads(installer.layout.state.read_text(encoding='utf-8')))
+        return {}
+
+    monkeypatch.setattr(installer, 'ensure_models', ensure_models)
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    installer.install(accept_license=True)
+    assert [item['artifact'] for item in events] == ['first.bin', 'first.bin', 'second.bin', 'second.bin']
+    assert [item['downloaded'] for item in events] == [0, 4, 4, 7]
+    assert [item['percent'] for item in events] == [0, 40, 40, 70]
+    for item in events:
+        assert item['step'] == 'weights'
+        assert isinstance(item['sampledAt'], int) and isinstance(item['phaseStartedAt'], int)
+        assert isinstance(item['attemptStartedAt'], int)
+    assert not any(entry.name.endswith('.tmp') for entry in installer.layout.root.iterdir())
+    installer.publish_state({
+        'created': 'keep', 'startedAt': 100, 'attemptStartedAt': 123456,
+        'step': 'weights', 'artifact': 'first.bin', 'downloaded': 43, 'total': 100,
+        'percent': 43, 'sampledAt': 1700000000000, 'phaseStartedAt': 1699999999000,
+    })
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert record['state'] == 'downloading'
+    progress = record['progress']
+    assert progress['phase'] == 'downloading_weights'
+    assert progress['completedBytes'] == 43 and progress['totalBytes'] == 100
+    assert progress['sampledAt'] == 1700000000000 and progress['phaseStartedAt'] == 1699999999000
+    restored = MossInstaller(installer.layout.root)
+    assert restored.read_state()['downloaded'] == 43
+    original_read = Path.read_text
+
+    def unavailable(path, *args, **kwargs):
+        if path == installer.layout.state:
+            raise OSError('sharing violation')
+        return original_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', unavailable)
+    assert installer.read_state()['downloaded'] == 43
+    assert engine.progress()['downloaded'] == 43
+    monkeypatch.setattr(Path, 'read_text', original_read)
+    installer.layout.state.write_text('{"step": "wei', encoding='utf-8')
+    assert installer.read_state()['downloaded'] == 43
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert record['progress']['completedBytes'] == 43
+    installer._write_enabled({'t2i'})
+    stored = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+    assert stored['created'] == 'keep' and stored['downloaded'] == 43
+    assert stored['enabledCapabilities'] == ['t2i']
+    engine.failure = 'local_model_download'
+    failed = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert failed['state'] == 'failed' and failed['errorCode'] == 'local_model_download'
+    assert failed['progress'] is None
+    engine.failure = None
+
+    def broken_runtime(*args, **kwargs):
+        raise ComfyUIError('local_h3_source')
+
+    monkeypatch.setattr(installer, 'ensure_runtime', broken_runtime)
+    with pytest.raises(ComfyUIError):
+        installer.install(accept_license=True)
+    reset = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+    assert reset['step'] == 'source'
+    assert not any(key in reset for key in ('artifact', 'downloaded', 'total', 'percent'))
+    assert reset['enabledCapabilities'] == ['t2i']
+
+
+def test_state_publish_is_atomic_under_concurrent_reads(tmp_path):
+    from opendirector.local_comfyui.installer import ComfyUIInstaller
+
+    installer = ComfyUIInstaller(tmp_path)
+    installer.layout.ensure()
+    installer.publish_state({'step': 'weights', 'downloaded': 0, 'total': 200, 'percent': 0})
+    failures = []
+    finished = threading.Event()
+
+    def write():
+        for index in range(1, 200):
+            installer.publish_state({'step': 'weights', 'downloaded': index,
+                                     'total': 200, 'percent': index // 2})
+        finished.set()
+
+    def read():
+        while not finished.is_set():
+            try:
+                value = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+                assert value['step'] == 'weights'
+            except (OSError, ValueError) as error:
+                failures.append(error)
+
+    writer = threading.Thread(target=write)
+    readers = [threading.Thread(target=read) for _ in range(3)]
+    for thread in readers:
+        thread.start()
+    writer.start()
+    writer.join(5)
+    for thread in readers:
+        thread.join(5)
+    assert not failures
+
+
+def test_shared_comfy_progress_uses_trusted_snapshot_after_transient_read_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path / 'configs'), busy=lambda _: False)
+    engine = H3LiteEngine(H3LiteManager(tmp_path / 'h3'), host)
+    installer = engine.manager.installer
+    installer.layout.ensure()
+    installer.publish_state({'step': 'weights', 'artifact': 'h3.bin', 'downloaded': 50,
+                             'total': 100, 'percent': 50, 'sampledAt': 1234,
+                             'phaseStartedAt': 1200, 'attemptStartedAt': 1000})
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    recipe, = engine.recipes()
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['state'] == 'downloading'
+    assert record['progress']['downloaded'] == 50
+    installer.layout.state.unlink()
+    assert engine.progress()['downloaded'] == 50
+    assert engine.progress()['sampledAt'] == 1234
+
+def test_retry_clears_previous_progress_before_space_preflight(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import installer as installer_module
+
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+    artifact = catalog.Artifact('retry.bin', 10, hashlib.sha256(b'retry').hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [artifact])
+    monkeypatch.setattr(installer, 'ensure_runtime', lambda *args, **kwargs: catalog.COMFYUI_VERSION)
+    monkeypatch.setattr(installer, 'ensure_models', lambda **kwargs: {})
+    installer.layout.ensure()
+    installer.publish_state({
+        'step': 'weights', 'artifact': 'retry.bin', 'downloaded': 43, 'total': 100,
+        'percent': 43, 'attemptStartedAt': 500, 'sampledAt': 1000,
+        'phaseStartedAt': 900, 'enabledCapabilities': ['t2i'],
+    })
+    observed = {}
+
+    def require_space(*args, **kwargs):
+        observed['snapshot'] = installer.progress_state()
+        observed['disk'] = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+        observed['progress'] = engine.progress()
+
+    monkeypatch.setattr(installer_module, 'require_space', require_space)
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    installer.install(accept_license=True)
+    for state in (observed['snapshot'], observed['disk']):
+        assert state['step'] == 'source'
+        assert state['attemptStartedAt'] != 500
+        assert not any(key in state for key in (
+            'artifact', 'downloaded', 'total', 'percent', 'sampledAt', 'phaseStartedAt'))
+        assert state['enabledCapabilities'] == ['t2i']
+    progress = observed['progress']
+    assert progress['step'] == 'source'
+    assert progress['attemptStartedAt'] != 500
+    assert not any(key in progress for key in ('artifact', 'downloaded', 'total', 'percent'))
+
+
+def test_partial_state_file_and_transient_replace_failure_keep_trusted_progress(tmp_path, monkeypatch):
+    import os
+    from opendirector.local_comfyui.installer import ComfyUIInstaller
+
+    installer = ComfyUIInstaller(tmp_path)
+    installer.layout.ensure()
+    installer.publish_state({
+        'step': 'weights', 'downloaded': 43, 'total': 100, 'percent': 43,
+        'attemptStartedAt': 500, 'sampledAt': 1700000000000,
+        'phaseStartedAt': 1699999999000,
+    })
+    installer.layout.state.write_text('{"step": "weights"}', encoding='utf-8')
+    assert installer.read_state()['downloaded'] == 43
+    assert installer.progress_state()['downloaded'] == 43
+    original_replace = os.replace
+    attempts = []
+
+    def flaky_replace(source, target):
+        attempts.append(target)
+        if len(attempts) <= 2:
+            raise PermissionError('sharing violation')
+        return original_replace(source, target)
+
+    monkeypatch.setattr(os, 'replace', flaky_replace)
+    installer.publish_state({
+        'step': 'weights', 'downloaded': 44, 'total': 100, 'percent': 44,
+        'attemptStartedAt': 500, 'sampledAt': 1700000000500,
+        'phaseStartedAt': 1699999999000,
+    })
+    assert len(attempts) == 3
+    assert installer.read_state()['downloaded'] == 44
+    assert not any(entry.name.endswith('.tmp') for entry in installer.layout.root.iterdir())
+
+    def unavailable_replace(source, target):
+        raise PermissionError('still locked')
+
+    monkeypatch.setattr(os, 'replace', unavailable_replace)
+    with pytest.raises(PermissionError):
+        installer.publish_state({
+            'step': 'weights', 'downloaded': 45, 'total': 100, 'percent': 45,
+            'attemptStartedAt': 500, 'sampledAt': 1700000001000,
+            'phaseStartedAt': 1699999999000,
+        })
+    assert installer.read_state()['downloaded'] == 44
+    assert not any(entry.name.endswith('.tmp') for entry in installer.layout.root.iterdir())
+
+
+def test_install_progress_publish_failures_do_not_abort_download(tmp_path, monkeypatch):
+    import os
+    from opendirector.local_comfyui import installer as installer_module
+
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+    first = catalog.Artifact('first.bin', 4, hashlib.sha256(b'aaaa').hexdigest())
+    second = catalog.Artifact('second.bin', 6, hashlib.sha256(b'bbbbbb').hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [first, second])
+    monkeypatch.setattr(installer_module, 'require_space', lambda *args, **kwargs: None)
+    installer.layout.ensure()
+    trusted = {
+        'step': 'installed', 'installedAt': 1, 'enabledCapabilities': ['t2i'],
+    }
+    installer.publish_state(trusted)
+
+    def ensure_runtime(*, progress=None, lock_timeout=None):
+        if progress:
+            progress('environment')
+        return catalog.COMFYUI_VERSION
+
+    models_calls = []
+
+    def ensure_models(*, capabilities=None, progress=None):
+        models_calls.append(capabilities)
+        for name, done in [('first.bin', 0), ('first.bin', 4), ('second.bin', 7)]:
+            progress(name, done, 10)
+        return {}
+
+    monkeypatch.setattr(installer, 'ensure_runtime', ensure_runtime)
+    monkeypatch.setattr(installer, 'ensure_models', ensure_models)
+    replace_attempts = []
+
+    def unavailable_replace(source, target):
+        replace_attempts.append(target)
+        raise PermissionError('sharing violation')
+
+    monkeypatch.setattr(os, 'replace', unavailable_replace)
+    progress_events = []
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    with pytest.raises(PermissionError):
+        installer.install(accept_license=True, progress=progress_events.append)
+
+    assert models_calls == [None]
+    steps = [event['step'] for event in progress_events]
+    assert 'source' in steps and 'environment' in steps
+    weights = [event for event in progress_events if event['step'] == 'weights']
+    assert [event['downloaded'] for event in weights] == [0, 0, 4, 7]
+    assert [event['percent'] for event in weights] == [0, 0, 40, 70]
+    assert len(replace_attempts) > 4
+    assert json.loads(installer.layout.state.read_text(encoding='utf-8')) == trusted
+    assert installer.progress_state() == trusted
+    assert not any(entry.name.endswith('.tmp') for entry in installer.layout.root.iterdir())
+
+
+def test_install_progress_publishes_again_after_replace_recovers(tmp_path, monkeypatch):
+    import os
+    from opendirector.local_comfyui import installer as installer_module
+
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+    first = catalog.Artifact('first.bin', 4, hashlib.sha256(b'aaaa').hexdigest())
+    second = catalog.Artifact('second.bin', 6, hashlib.sha256(b'bbbbbb').hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [first, second])
+    monkeypatch.setattr(installer_module, 'require_space', lambda *args, **kwargs: None)
+
+    def ensure_runtime(*, progress=None, lock_timeout=None):
+        if progress:
+            progress('environment')
+        return catalog.COMFYUI_VERSION
+
+    installer.layout.ensure()
+    installer.publish_state({'step': 'installed', 'enabledCapabilities': ['t2i']})
+    original_replace = os.replace
+    failed = {'on': False}
+
+    def flaky_replace(source, target):
+        if failed['on']:
+            raise PermissionError('sharing violation')
+        return original_replace(source, target)
+
+    monkeypatch.setattr(os, 'replace', flaky_replace)
+    observed = {}
+
+    def ensure_models(*, capabilities=None, progress=None):
+        before = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+        failed['on'] = True
+        progress('first.bin', 0, 10)
+        observed['after_failure'] = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+        observed['snapshot_after_failure'] = installer.progress_state()
+        failed['on'] = False
+        progress('first.bin', 4, 10)
+        observed['after_recovery'] = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+        observed['snapshot_after_recovery'] = installer.progress_state()
+        observed['before_failure'] = before
+        return {}
+
+    monkeypatch.setattr(installer, 'ensure_runtime', ensure_runtime)
+    monkeypatch.setattr(installer, 'ensure_models', ensure_models)
+    progress_events = []
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    installer.install(accept_license=True, progress=progress_events.append)
+
+    assert observed['after_failure'] == observed['before_failure'] == observed['snapshot_after_failure']
+    assert observed['after_recovery']['step'] == 'weights'
+    assert observed['after_recovery']['artifact'] == 'first.bin'
+    assert observed['after_recovery']['downloaded'] == 4
+    assert observed['after_recovery']['percent'] == 40
+    assert observed['snapshot_after_recovery'] == observed['after_recovery']
+    final_state = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+    assert final_state['step'] == 'installed'
+    assert final_state['enabledCapabilities'] == ['t2i']
+    assert [event['step'] for event in progress_events][-1] == 'installed'
+    assert not any(entry.name.endswith('.tmp') for entry in installer.layout.root.iterdir())
+
+
+def test_install_retry_clear_replace_failure_stops_before_download(tmp_path, monkeypatch):
+    import os
+    from opendirector.local_comfyui import installer as installer_module
+
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+    artifact = catalog.Artifact('retry.bin', 10, hashlib.sha256(b'retry').hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [artifact])
+    installer.layout.ensure()
+    trusted = {
+        'step': 'weights', 'artifact': 'retry.bin', 'downloaded': 43, 'total': 100,
+        'percent': 43, 'attemptStartedAt': 500, 'sampledAt': 1000,
+        'phaseStartedAt': 900, 'enabledCapabilities': ['t2i'],
+    }
+    installer.publish_state(trusted)
+    calls = []
+
+    def ensure_runtime(*, progress=None, lock_timeout=None):
+        calls.append('runtime')
+        return catalog.COMFYUI_VERSION
+
+    def ensure_models(*, capabilities=None, progress=None):
+        calls.append('models')
+        return {}
+
+    monkeypatch.setattr(installer, 'ensure_runtime', ensure_runtime)
+    monkeypatch.setattr(installer, 'ensure_models', ensure_models)
+    monkeypatch.setattr(installer_module, 'require_space', lambda *args, **kwargs: calls.append('space'))
+
+    def unavailable_replace(source, target):
+        raise PermissionError('sharing violation')
+
+    monkeypatch.setattr(os, 'replace', unavailable_replace)
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    with pytest.raises(PermissionError):
+        installer.install(accept_license=True)
+
+    assert calls == []
+    assert json.loads(installer.layout.state.read_text(encoding='utf-8')) == trusted
+    assert installer.progress_state() == trusted
+    assert not any(entry.name.endswith('.tmp') for entry in installer.layout.root.iterdir())
 
 
 def _small_runtime(monkeypatch, extra_bytes=8 * 1024 * 1024):

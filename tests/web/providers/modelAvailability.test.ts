@@ -28,7 +28,16 @@ import {
   availabilitySummary,
   presentedAvailability,
 } from "../../../apps/web/src/features/providers/availabilityPresentation.ts";
-import { comfySetupStage, formatTransferBytes, localProgressMetrics } from "../../../apps/web/src/backend/localModelProgress.ts";
+import {
+  comfySetupStage,
+  formatTransferBytes,
+  hasLocalProgress,
+  isProgressReset,
+  localProgressAgeSeconds,
+  localProgressKey,
+  localProgressMetrics,
+  reconcileLocalProgress,
+} from "../../../apps/web/src/backend/localModelProgress.ts";
 import type { LocalDeployment } from "../../../apps/web/src/backend/localModels.ts";
 
 // Model Availability
@@ -730,4 +739,446 @@ test("Local Model Progress — localProgressMetrics", () => {
     deployment.progress = { completedBytes: 110, totalBytes: 100 };
     assert.equal(localProgressMetrics(deployment).percent, 100);
   }
+});
+
+test("Local Model Progress — retain, update, clear and timestamp trusted progress", () => {
+  const deployment = (changes: Partial<LocalDeployment> = {}): LocalDeployment => ({
+    id: "moss",
+    recipeId: "moss-image-sft-comfyui",
+    configId: null,
+    state: "downloading",
+    errorCode: null,
+    installed: false,
+    revision: null,
+    totalBytes: null,
+    progress: null,
+    ...changes,
+  });
+  const weights = {
+    step: "weights",
+    phase: "downloading_weights",
+    completedBytes: 43,
+    totalBytes: 100,
+    percent: 43,
+    sampledAt: 10000,
+    attemptStartedAt: 1000,
+  };
+  let result = reconcileLocalProgress({}, [deployment({ progress: weights })], 11000);
+  let current = result.deployments[0];
+  assert.equal(localProgressKey(current), "moss-image-sft-comfyui:moss");
+  assert.equal(current.progressRetained, false);
+  assert.equal(current.progressUpdatedAt, 10000);
+  assert.equal(current.progressNotice, null);
+  assert.equal(hasLocalProgress({}), false);
+  assert.equal(hasLocalProgress(null), false);
+  assert.equal(hasLocalProgress(weights), true);
+  result = reconcileLocalProgress(result.cache, [deployment({ progress: null })], 16000);
+  current = result.deployments[0];
+  assert.equal(current.progressRetained, true);
+  assert.equal(current.progress, weights);
+  assert.equal(current.progressUpdatedAt, 10000);
+  assert.equal(current.progressNotice, null);
+  assert.equal(localProgressAgeSeconds(current.progressUpdatedAt, 16000), 6);
+  result = reconcileLocalProgress(result.cache, [deployment({ progress: {} as LocalDeployment["progress"] })], 17000);
+  current = result.deployments[0];
+  assert.equal(current.progressRetained, true);
+  assert.equal(current.progress, weights);
+  const recovered = { ...weights, completedBytes: 44, percent: 44, sampledAt: 20000 };
+  result = reconcileLocalProgress(result.cache, [deployment({ progress: recovered })], 21000);
+  current = result.deployments[0];
+  assert.equal(current.progressRetained, false);
+  assert.equal(current.progress, recovered);
+  assert.equal(current.progressUpdatedAt, 20000);
+  assert.equal(current.progressNotice, null);
+  assert.equal(
+    reconcileLocalProgress(result.cache, [deployment({ progress: { ...recovered, sampledAt: undefined } })], 25000)
+      .deployments[0].progressUpdatedAt,
+    25000,
+  );
+  const failed = reconcileLocalProgress(result.cache, [
+    deployment({ state: "failed", errorCode: "local_model_download", progress: recovered }),
+  ], 26000).deployments[0];
+  assert.equal(failed.progress, null);
+  assert.equal(failed.progressRetained, false);
+  assert.equal(failed.progressUpdatedAt, null);
+  assert.equal(failed.progressNotice, "failed");
+  const stillFailed = reconcileLocalProgress(result.cache, [
+    deployment({ state: "failed", errorCode: "local_model_download", progress: recovered }),
+  ], 27000);
+  assert.equal(stillFailed.deployments[0].progressNotice, "failed");
+  const retried = reconcileLocalProgress(stillFailed.cache, [deployment({ progress: null })], 28000);
+  assert.equal(retried.deployments[0].progress, null);
+  assert.equal(retried.deployments[0].progressNotice, "reset");
+  const restarted = reconcileLocalProgress(stillFailed.cache, [
+    deployment({ progress: { ...weights, completedBytes: 0, percent: 0, attemptStartedAt: 2000, sampledAt: 28000 } }),
+  ], 28000);
+  assert.equal(restarted.deployments[0].progress!.completedBytes, 0);
+  assert.equal(restarted.deployments[0].progressNotice, "reset");
+  const lower = reconcileLocalProgress(result.cache, [
+    deployment({ progress: { ...recovered, completedBytes: 12, percent: 12, attemptStartedAt: 1000 } }),
+  ], 30000).deployments[0];
+  assert.equal(lower.progress!.completedBytes, 12);
+  assert.equal(lower.progressNotice, null);
+  assert.equal(isProgressReset(recovered, { ...recovered, completedBytes: 12 }), false);
+  assert.equal(isProgressReset(recovered, { ...recovered, attemptStartedAt: 2000 }), true);
+  assert.equal(isProgressReset(recovered, { ...recovered, phase: "creating_environment" }), false);
+  assert.equal(isProgressReset(recovered, { ...recovered, completedBytes: 50 }), false);
+  for (const [state, notice] of [
+    ["stopped", "stopped"],
+    ["stopping", "stopping"],
+    ["ready", null],
+    ["running", null],
+  ] as const) {
+    const cleared = reconcileLocalProgress(result.cache, [
+      deployment({ state, progress: recovered }),
+    ], 30000).deployments[0];
+    assert.equal(cleared.progress, null);
+    assert.equal(cleared.progressRetained, false);
+    assert.equal(cleared.progressNotice, notice);
+  }
+});
+
+test("Local Model Progress — multi-package, stage and adapter transitions are not resets", () => {
+  const deployment = (changes: Partial<LocalDeployment> = {}): LocalDeployment => ({
+    id: "moss",
+    recipeId: "moss-image-sft-comfyui",
+    configId: null,
+    state: "downloading",
+    errorCode: null,
+    installed: false,
+    revision: null,
+    totalBytes: null,
+    progress: null,
+    ...changes,
+  });
+  const packageA = {
+    phase: "downloading_package",
+    artifact: "torch-2.13.0.whl",
+    completedBytes: 1000,
+    totalBytes: 4096,
+    percent: 24,
+    sampledAt: 1000,
+    attemptStartedAt: 500,
+  };
+  let result = reconcileLocalProgress({}, [deployment({ progress: packageA })], 2000);
+  const packageB = {
+    phase: "downloading_package",
+    artifact: "comfyui-portable.7z",
+    completedBytes: 0,
+    totalBytes: 8192,
+    percent: 0,
+    sampledAt: 2000,
+    attemptStartedAt: 500,
+  };
+  result = reconcileLocalProgress(result.cache, [deployment({ progress: packageB })], 2100);
+  assert.equal(result.deployments[0].progressNotice, null);
+  assert.equal(result.deployments[0].progress!.artifact, "comfyui-portable.7z");
+  assert.equal(result.deployments[0].progress!.completedBytes, 0);
+  assert.equal(isProgressReset(packageA, packageB), false);
+  const environment = {
+    step: "environment",
+    phase: "creating_environment",
+    sampledAt: 3000,
+    attemptStartedAt: 500,
+  };
+  result = reconcileLocalProgress(result.cache, [
+    deployment({ state: "preparing", progress: environment }),
+  ], 3100);
+  assert.equal(result.deployments[0].progressNotice, null);
+  assert.equal(result.deployments[0].progress!.phase, "creating_environment");
+  assert.equal(result.deployments[0].progress!.completedBytes, undefined);
+  assert.equal(isProgressReset(packageB, environment), false);
+  const weights = {
+    step: "weights",
+    phase: "downloading_weights",
+    artifact: "OpenMOSS-Team/MOSS-Image-SFT",
+    completedBytes: 43,
+    totalBytes: 100,
+    percent: 43,
+    sampledAt: 4000,
+    attemptStartedAt: 500,
+  };
+  result = reconcileLocalProgress(result.cache, [
+    deployment({ state: "downloading", progress: weights }),
+  ], 4100);
+  const adapter = {
+    phase: "downloading_dependency",
+    artifact: "adapter/model",
+    completedBytes: 0,
+    totalBytes: 100,
+    percent: 0,
+    sampledAt: 5000,
+    attemptStartedAt: 500,
+  };
+  result = reconcileLocalProgress(result.cache, [deployment({ progress: adapter })], 5100);
+  assert.equal(result.deployments[0].progressNotice, null);
+  assert.equal(result.deployments[0].progress!.phase, "downloading_dependency");
+  assert.equal(result.deployments[0].progress!.completedBytes, 0);
+  assert.equal(isProgressReset(weights, adapter), false);
+  const retried = { ...weights, attemptStartedAt: 600, sampledAt: 6000 };
+  const reset = reconcileLocalProgress(result.cache, [
+    deployment({ progress: retried }),
+  ], 6100).deployments[0];
+  assert.equal(reset.progressNotice, "reset");
+  assert.equal(isProgressReset(weights, retried), true);
+});
+
+test("Local Model Progress — partial heartbeat keeps trusted byte evidence", () => {
+  const deployment = (changes: Partial<LocalDeployment> = {}): LocalDeployment => ({
+    id: "moss",
+    recipeId: "moss-image-sft-comfyui",
+    configId: null,
+    state: "downloading",
+    errorCode: null,
+    installed: false,
+    revision: null,
+    totalBytes: null,
+    progress: null,
+    ...changes,
+  });
+  const weights = {
+    step: "weights",
+    phase: "downloading_weights",
+    completedBytes: 43,
+    totalBytes: 100,
+    percent: 43,
+    sampledAt: 10000,
+    attemptStartedAt: 1000,
+  };
+  let result = reconcileLocalProgress({}, [deployment({ progress: weights })], 11000);
+  const heartbeat = {
+    phase: "downloading_weights",
+    sampledAt: 15000,
+    attemptStartedAt: 1000,
+  };
+  result = reconcileLocalProgress(result.cache, [deployment({ progress: heartbeat })], 16000);
+  let current = result.deployments[0];
+  assert.equal(current.progressRetained, true);
+  assert.equal(current.progressUpdatedAt, 10000);
+  assert.equal(current.progress!.completedBytes, 43);
+  assert.equal(current.progress!.totalBytes, 100);
+  assert.equal(current.progress!.percent, 43);
+  assert.equal(current.progress!.sampledAt, 10000);
+  assert.equal(current.progressNotice, null);
+  assert.equal(localProgressMetrics(current).percent, 43);
+  const timestampOnly = { phase: "downloading_weights", sampledAt: 17000 };
+  result = reconcileLocalProgress(result.cache, [deployment({ progress: timestampOnly })], 18000);
+  current = result.deployments[0];
+  assert.equal(current.progressRetained, true);
+  assert.equal(current.progressUpdatedAt, 10000);
+  assert.equal(current.progress!.completedBytes, 43);
+  const recovered = { ...weights, completedBytes: 44, percent: 44, sampledAt: 20000 };
+  result = reconcileLocalProgress(result.cache, [deployment({ progress: recovered })], 21000);
+  current = result.deployments[0];
+  assert.equal(current.progressRetained, false);
+  assert.equal(current.progressUpdatedAt, 20000);
+  assert.equal(current.progress!.completedBytes, 44);
+  assert.equal(current.progressNotice, null);
+});
+
+test("Local Model Progress — cumulative weights keep bytes across artifacts while packages switch", () => {
+  const deployment = (changes: Partial<LocalDeployment> = {}): LocalDeployment => ({
+    id: "moss",
+    recipeId: "moss-image-sft-comfyui",
+    configId: null,
+    state: "downloading",
+    errorCode: null,
+    installed: false,
+    revision: null,
+    totalBytes: null,
+    progress: null,
+    ...changes,
+  });
+  const weightsA = {
+    step: "weights",
+    phase: "downloading_weights",
+    artifact: "artifact-A",
+    completedBytes: 43,
+    totalBytes: 100,
+    percent: 43,
+    sampledAt: 10000,
+    attemptStartedAt: 1000,
+  };
+  let result = reconcileLocalProgress({}, [deployment({ progress: weightsA })], 11000);
+  const weightsBPartial = {
+    step: "weights",
+    phase: "downloading_weights",
+    artifact: "artifact-B",
+    sampledAt: 15000,
+    attemptStartedAt: 1000,
+  };
+  result = reconcileLocalProgress(result.cache, [
+    deployment({ progress: weightsBPartial }),
+  ], 16000);
+  let current = result.deployments[0];
+  assert.equal(current.progressNotice, null);
+  assert.equal(current.progressRetained, true);
+  assert.equal(current.progressUpdatedAt, 10000);
+  assert.equal(current.progress!.artifact, "artifact-B");
+  assert.equal(current.progress!.completedBytes, 43);
+  assert.equal(current.progress!.totalBytes, 100);
+  assert.equal(current.progress!.percent, 43);
+  assert.equal(current.progress!.sampledAt, 10000);
+  const resetPartial = {
+    step: "weights",
+    phase: "downloading_weights",
+    artifact: "artifact-B",
+    sampledAt: 18000,
+    attemptStartedAt: 2000,
+  };
+  const reset = reconcileLocalProgress(result.cache, [
+    deployment({ progress: resetPartial }),
+  ], 19000).deployments[0];
+  assert.equal(reset.progressNotice, "reset");
+  assert.equal(reset.progressRetained, false);
+  assert.equal(reset.progress!.completedBytes, undefined);
+  const packageA = {
+    phase: "downloading_package",
+    artifact: "pkg-A",
+    completedBytes: 1000,
+    totalBytes: 4096,
+    percent: 24,
+    sampledAt: 20000,
+    attemptStartedAt: 1000,
+  };
+  let packages = reconcileLocalProgress({}, [deployment({ progress: packageA })], 21000);
+  const packageBPartial = {
+    phase: "downloading_package",
+    artifact: "pkg-B",
+    sampledAt: 22000,
+    attemptStartedAt: 1000,
+  };
+  packages = reconcileLocalProgress(packages.cache, [
+    deployment({ progress: packageBPartial }),
+  ], 23000);
+  current = packages.deployments[0];
+  assert.equal(current.progressNotice, null);
+  assert.equal(current.progressRetained, false);
+  assert.equal(current.progress!.artifact, "pkg-B");
+  assert.equal(current.progress!.completedBytes, undefined);
+  assert.equal(current.progressUpdatedAt, 22000);
+});
+
+test("Local Model Progress — percent-only fallback preserves observation age", () => {
+  const deployment = (changes: Partial<LocalDeployment> = {}): LocalDeployment => ({
+    id: "moss",
+    recipeId: "moss-image-sft-comfyui",
+    configId: null,
+    state: "downloading",
+    errorCode: null,
+    installed: false,
+    revision: null,
+    totalBytes: null,
+    progress: null,
+    ...changes,
+  });
+  const percentOnly = {
+    step: "weights",
+    phase: "downloading_weights",
+    percent: 43,
+    sampledAt: 10000,
+    attemptStartedAt: 1000,
+  };
+  let result = reconcileLocalProgress({}, [deployment({ progress: percentOnly })], 11000);
+  let current = result.deployments[0];
+  assert.equal(current.progressRetained, false);
+  assert.equal(current.progressUpdatedAt, 10000);
+  assert.equal(current.progressNotice, null);
+  assert.equal(localProgressMetrics(current).percent, null);
+  const heartbeat = {
+    step: "weights",
+    phase: "downloading_weights",
+    sampledAt: 17000,
+    attemptStartedAt: 1000,
+  };
+  result = reconcileLocalProgress(result.cache, [deployment({ progress: heartbeat })], 18000);
+  current = result.deployments[0];
+  assert.equal(current.progressRetained, true);
+  assert.equal(current.progressUpdatedAt, 10000);
+  assert.equal(current.progress!.percent, 43);
+  assert.equal(current.progress!.sampledAt, 10000);
+  assert.equal(current.progressNotice, null);
+  assert.equal(localProgressAgeSeconds(current.progressUpdatedAt, 18000), 8);
+  const freshPercent = { ...percentOnly, sampledAt: 18000 };
+  result = reconcileLocalProgress(result.cache, [deployment({ progress: freshPercent })], 19000);
+  current = result.deployments[0];
+  assert.equal(current.progressRetained, false);
+  assert.equal(current.progressUpdatedAt, 18000);
+  assert.equal(current.progress!.percent, 43);
+  assert.equal(current.progress!.sampledAt, 18000);
+  assert.equal(current.progressNotice, null);
+  const freshBytes = {
+    step: "weights",
+    phase: "downloading_weights",
+    completedBytes: 50,
+    totalBytes: 100,
+    sampledAt: 20000,
+    attemptStartedAt: 1000,
+  };
+  result = reconcileLocalProgress(result.cache, [deployment({ progress: freshBytes })], 21000);
+  current = result.deployments[0];
+  assert.equal(current.progressRetained, false);
+  assert.equal(current.progressUpdatedAt, 20000);
+  assert.equal(current.progress!.sampledAt, 20000);
+  assert.equal(localProgressMetrics(current).percent, 50);
+  assert.equal(current.progressNotice, null);
+  const retried = {
+    step: "weights",
+    phase: "downloading_weights",
+    percent: 0,
+    sampledAt: 21000,
+    attemptStartedAt: 2000,
+  };
+  const reset = reconcileLocalProgress(result.cache, [deployment({ progress: retried })], 22000).deployments[0];
+  assert.equal(reset.progressNotice, "reset");
+  assert.equal(reset.progressRetained, false);
+  assert.equal(reset.progress!.percent, 0);
+  assert.equal(reset.progress!.sampledAt, 21000);
+  assert.equal(reset.progressUpdatedAt, 21000);
+});
+
+test("Local Model Progress — total-only heartbeat preserves byte observation age", () => {
+  const deployment = (changes: Partial<LocalDeployment> = {}): LocalDeployment => ({
+    id: "moss",
+    recipeId: "moss-image-sft-comfyui",
+    configId: null,
+    state: "downloading",
+    errorCode: null,
+    installed: false,
+    revision: null,
+    totalBytes: null,
+    progress: null,
+    ...changes,
+  });
+  const moving = {
+    step: "weights",
+    phase: "downloading_weights",
+    artifact: "artifact-A",
+    completedBytes: 43,
+    totalBytes: 100,
+    percent: 43,
+    bytesPerSecond: 1024,
+    sampledAt: 10000,
+    attemptStartedAt: 1000,
+  };
+  let result = reconcileLocalProgress({}, [deployment({ progress: moving })], 11000);
+  const totalOnly = {
+    step: "weights",
+    phase: "downloading_weights",
+    artifact: "artifact-A",
+    totalBytes: 100,
+    sampledAt: 17000,
+    attemptStartedAt: 1000,
+  };
+  result = reconcileLocalProgress(result.cache, [deployment({ progress: totalOnly })], 18000);
+  const current = result.deployments[0];
+  assert.equal(current.progressNotice, null);
+  assert.equal(current.progressRetained, true);
+  assert.equal(current.progressUpdatedAt, 10000);
+  assert.equal(current.progress!.completedBytes, 43);
+  assert.equal(current.progress!.totalBytes, 100);
+  assert.equal(current.progress!.percent, 43);
+  assert.equal(current.progress!.bytesPerSecond, 1024);
+  assert.equal(current.progress!.sampledAt, 10000);
+  assert.equal(localProgressMetrics(current, 18000).speed, 0);
 });

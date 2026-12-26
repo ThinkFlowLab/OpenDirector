@@ -1,6 +1,5 @@
 """Bind image recipes to independent ComfyUI installations and servers."""
 from opendirector.local_comfyui.image_base import ComfyImageManager, FixedImageInstaller, FixedImageManager
-from opendirector.local_comfyui.installer import _read_json
 from opendirector.local_comfyui.models import h3_image, moss, qwen_image
 
 
@@ -23,7 +22,7 @@ class MossManager(ComfyImageManager):
 
     @property
     def accelerated(self) -> bool:
-        return _read_json(self.layout.state).get('accelerated', True) is True
+        return self.installer.read_state().get('accelerated', True) is True
 
     def local_capabilities(self):
         return moss.capabilities(self.accelerated, self.memory_profile)

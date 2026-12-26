@@ -1,6 +1,5 @@
 import asyncio
 import inspect
-import json
 import logging
 import os
 import shutil
@@ -556,14 +555,15 @@ class ComfyEngine:
         if transfer is not None:
             return dict(transfer.snapshot) if transfer.snapshot else {'step': 'dependencies', 'phase': 'installing_dependencies',
                                          'sourceHost': transfer.index}
-        try:
-            value = json.loads(self.manager.installer.layout.state.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
+        value = self.manager.installer.progress_state()
+        if not value:
             return None
-        progress = {key: value[key] for key in ('step', 'artifact', 'downloaded', 'total', 'percent') if key in value}
+        progress = {key: value[key] for key in (
+            'step', 'artifact', 'downloaded', 'total', 'percent',
+            'sampledAt', 'phaseStartedAt', 'attemptStartedAt') if key in value}
         if host := self.manager.installer.source_host:
             progress['sourceHost'] = host
-        return progress
+        return progress or None
 
     def connections(self) -> list[dict[str, object]]:
         return [item for item in self.configs.list() if self.recipe_for_config(item)]
@@ -763,9 +763,11 @@ class ComfyImageEngine(ComfyEngine):
                 record.update(state='starting', progress={'phase': 'launching_process'})
                 return record
             if self.failure:
-                record.update(state='failed', errorCode=self.failure)
-            if progress := record.get('progress'):
+                record.update(state='failed', errorCode=self.failure, progress=None)
+            elif progress := record.get('progress'):
                 step = progress.get('step')
+                timestamps = {key: progress[key] for key in (
+                    'sampledAt', 'phaseStartedAt', 'attemptStartedAt') if key in progress}
                 if step == 'weights':
                     progress.update(phase='downloading_weights', completedBytes=progress.get('downloaded'),
                                     totalBytes=progress.get('total'))
@@ -774,10 +776,12 @@ class ComfyImageEngine(ComfyEngine):
                 elif step == 'dependencies':
                     record['state'] = 'preparing'
                 elif step == 'installed':
-                    record.update(state='starting', progress={'phase': 'launching_process'})
+                    record.update(state='starting',
+                                  progress={'phase': 'launching_process', **timestamps})
                 else:
-                    record.update(state='preparing', progress={'phase': 'creating_environment',
-                                                              'sourceHost': progress.get('sourceHost', '')})
+                    record.update(state='preparing',
+                                  progress={'phase': 'creating_environment',
+                                            'sourceHost': progress.get('sourceHost', ''), **timestamps})
         return record
 
     def install(self, accelerated: bool) -> None:

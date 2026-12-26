@@ -1,5 +1,4 @@
 """Common CUDA checks, installation and start-up for Windows image models."""
-import json
 from pathlib import Path
 
 import httpx
@@ -9,7 +8,7 @@ from opendirector.domain.providers.local_models import local_error
 from opendirector.local_comfyui.client import ComfyUIClient
 from opendirector.local_comfyui.errors import ComfyUIError
 from opendirector.local_comfyui import catalog, hardware
-from opendirector.local_comfyui.installer import ComfyUIInstaller, _read_json, managed_runtime_root
+from opendirector.local_comfyui.installer import ComfyUIInstaller, managed_runtime_root
 from opendirector.local_comfyui.manager import ComfyUIManager
 from opendirector.local_comfyui.supervisor import DEFAULT_START_TIMEOUT, Running, Supervisor
 
@@ -74,7 +73,7 @@ class ComfyImageManager(ComfyUIManager):
 
     @property
     def removed(self) -> bool:
-        return _read_json(self.layout.state).get('enabledCapabilities') == []
+        return self.installer.read_state().get('enabledCapabilities') == []
 
     def remove(self, *, models: bool, framework: bool) -> None:
         self.uninstall(models=models, framework=framework)
@@ -119,12 +118,10 @@ class ComfyImageManager(ComfyUIManager):
                 raise local_error('local_model_download') from error
         running = self.supervisor.start(**launch)
         try:
-            state = _read_json(self.layout.state)
+            state = self.installer.read_state()
             state['accelerated'] = mode
             state['memoryProfile'] = self.memory_profile
-            temporary = self.layout.state.with_suffix('.tmp')
-            temporary.write_text(json.dumps(state), encoding='utf-8')
-            temporary.replace(self.layout.state)
+            self.installer.publish_state(state)
         except OSError:
             self.stop()
             raise local_error('local_model_state') from None
