@@ -464,6 +464,7 @@ ENGLISH_BY_CODE = {
     "motion_empty_message": "Enter a motion instruction before sending.",
     "motion_output_length_limit": "The generated motion code exceeded the model's single-turn output limit and was truncated. Try lowering Thinking effort (or turning it off), or break the request into smaller steps.",
     "motion_thinking_length_limit": "Model reasoning exhausted the single-turn output limit before producing motion code. Lower Thinking effort to Off or Low and try again.",
+    "chat_reasoning_effort_rejected": "The model gateway rejected the reasoning effort parameter (reasoning_effort). Set the thinking level to Auto or choose a gateway or model that supports it.",
     "chat_thinking_length_limit": "The model's reasoning exhausted the maximum output token limit before producing a reply. Increase the max output tokens or lower the thinking effort and try again.",
     "chat_output_length_limit": "The model response reached the maximum output token limit and was truncated. Increase the max output tokens and try again.",
     "chat_content_filtered": "The model response was blocked by the provider's content safety rules. Adjust the prompt and try again.",
@@ -706,6 +707,8 @@ def localized_error_for_language(
         from opendirector.domain.voices import VOICE_MESSAGES
         detail = chinese.removeprefix(VOICE_MESSAGES[code]).strip()
         return specific + (' ' + detail if detail else '')
+    if code == 'chat_reasoning_effort_rejected' and '原提示词已保留' in chinese:
+        return specific + ' Your original prompt was kept.'
     return (
         specific
         or ENGLISH_BY_STATUS.get(status)

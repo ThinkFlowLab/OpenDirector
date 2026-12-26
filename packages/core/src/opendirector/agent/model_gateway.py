@@ -17,7 +17,15 @@ import httpx
 from opendirector.agent.attachments import attach_openai_images
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers import bailian
-from opendirector.integrations.chat_completions import gateway_chat_payload
+from opendirector.integrations.chat_completions import (
+    ERROR_BODY_LIMIT,
+    classify_reasoning_effort_rejection_scope,
+    gateway_chat_payload,
+    reasoning_effort_fallback_allowed,
+    reasoning_effort_rejection_remembered,
+    remember_reasoning_effort_rejection_scope,
+)
+from opendirector.integrations.generation_errors import REASONING_EFFORT_REJECTED_CODE
 from opendirector.integrations.http_settings import (
     MODEL_HTTP_HOOKS,
     MODEL_JOB_CONTEXT,
@@ -166,6 +174,25 @@ def _merge_usage(previous: dict[str, int] | None, observed: dict[str, int] | Non
     if prompt is not None and cached is not None and "cacheMissPromptTokens" not in observed:
         merged["cacheMissPromptTokens"] = max(0, prompt - cached)
     return merged
+
+
+async def _read_error_prefix(response: httpx.Response, limit: int = ERROR_BODY_LIMIT):
+    iterator = response.aiter_bytes()
+    chunks: list[bytes] = []
+    preview = bytearray()
+    while len(preview) < limit:
+        try:
+            chunk = await anext(iterator)
+        except StopAsyncIteration:
+            break
+        if not chunk:
+            continue
+        chunks.append(chunk)
+        remaining = limit - len(preview)
+        preview.extend(chunk[:remaining])
+        if len(chunk) > remaining:
+            break
+    return bytes(preview), chunks, iterator
 
 
 class ModelGateway:
@@ -333,92 +360,140 @@ class ModelGateway:
                 payload.update(updated)
                 payload["model"] = self.config["modelId"]
                 url = bailian.compatible_api_base(self.config["url"]).rstrip("/") + "/chat/completions"
-                request_id = secrets.token_hex(8)
-                self.request_count += 1
-                if self.trace_path is not None:
-                    self.trace("model.request", request_id, payload=self._traced_payload(payload))
-                usage: dict[str, int] | None = None
-                response_status = 0
+                fallback_allowed = reasoning_effort_fallback_allowed(self.config)
+                if reasoning_effort_rejection_remembered(self.config, payload.get("reasoning_effort")):
+                    payload.pop("reasoning_effort", None)
                 async with httpx.AsyncClient(
                     transport=self.transport,
                     event_hooks=MODEL_HTTP_HOOKS,
                     trust_env=trust_environment(url, config=self.config),
                     timeout=httpx.Timeout(120, connect=15),
                 ) as client:
-                    async with client.stream(
-                        "POST",
-                        url,
-                        headers=auth_headers(self.config),
-                        json=payload,
-                    ) as response:
-                        response_status = response.status_code
-                        self.trace(
-                            "model.response", request_id,
-                            status=response.status_code,
-                            elapsedMs=round((monotonic() - started) * 1000),
-                        )
-                        content_type = response.headers.get(
-                            "content-type", "application/json"
-                        )
-                        writer.write(
-                            f"HTTP/1.1 {response.status_code} Response\r\nContent-Type: {content_type}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".encode()
-                        )
-                        status_sent = True
-                        await writer.drain()
-                        is_sse = "text/event-stream" in content_type
-                        collect_json = (
-                            not is_sse
-                            and 200 <= response.status_code < 300
-                            and "json" in content_type.lower()
-                        )
-                        json_body = bytearray() if collect_json else None
-                        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-                        buffer = ""
-                        event_lines = []
-                        async for chunk in response.aiter_bytes():
-                            if not chunk:
-                                continue
-                            # Frame decoded upstream bytes, not the provider's wire chunks.
-                            writer.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+                    for attempt in range(2):
+                        sent_effort = payload.get("reasoning_effort")
+                        request_id = secrets.token_hex(8)
+                        self.request_count += 1
+                        if self.trace_path is not None:
+                            self.trace("model.request", request_id, payload=self._traced_payload(payload))
+                        usage: dict[str, int] | None = None
+                        response_status = 0
+                        async with client.stream(
+                            "POST",
+                            url,
+                            headers=auth_headers(self.config),
+                            json=payload,
+                        ) as response:
+                            response_status = response.status_code
+                            self.trace(
+                                "model.response", request_id,
+                                status=response_status,
+                                elapsedMs=round((monotonic() - started) * 1000),
+                            )
+                            replay_chunks = None
+                            remaining = None
+                            synthetic_body = None
+                            content_type = response.headers.get(
+                                "content-type", "application/json"
+                            )
+                            if (response_status == 400 and fallback_allowed
+                                    and ("reasoning_effort" in payload or attempt == 1)):
+                                preview, replay_chunks, remaining = await _read_error_prefix(response)
+                                rejected, rejected_value, scope = classify_reasoning_effort_rejection_scope(
+                                    response_status, preview)
+                                if rejected:
+                                    remember_value = rejected_value
+                                    if remember_value is None and scope != "blanket":
+                                        remember_value = sent_effort
+                                    remember_reasoning_effort_rejection_scope(self.config, scope, remember_value)
+                                    if attempt == 0:
+                                        payload = {
+                                            key: item for key, item in payload.items()
+                                            if key != "reasoning_effort"
+                                        }
+                                        continue
+                                    synthetic_body = json.dumps({
+                                        "error": {
+                                            "code": REASONING_EFFORT_REJECTED_CODE,
+                                            "type": "invalid_request_error",
+                                            "message": (
+                                                f"{REASONING_EFFORT_REJECTED_CODE}: "
+                                                "The model gateway rejected the reasoning effort parameter (reasoning_effort)."
+                                            ),
+                                        }
+                                    }, ensure_ascii=False).encode("utf-8")
+                                    content_type = "application/json"
+                            writer.write(
+                                f"HTTP/1.1 {response_status} Response\r\nContent-Type: {content_type}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".encode()
+                            )
+                            status_sent = True
                             await writer.drain()
-                            forwarded_bytes += len(chunk)
-                            if json_body is not None:
-                                if len(json_body) + len(chunk) <= MAX_JSON_USAGE_BYTES:
-                                    json_body.extend(chunk)
+                            is_sse = "text/event-stream" in content_type
+                            collect_json = (
+                                not is_sse
+                                and 200 <= response_status < 300
+                                and "json" in content_type.lower()
+                            )
+                            json_body = bytearray() if collect_json else None
+                            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+                            buffer = ""
+                            event_lines = []
+
+                            async def chunks():
+                                if synthetic_body is not None:
+                                    yield synthetic_body
+                                elif remaining is not None:
+                                    for chunk in replay_chunks:
+                                        yield chunk
+                                    async for chunk in remaining:
+                                        yield chunk
                                 else:
-                                    json_body = None
-                                continue
-                            if not is_sse:
-                                continue
-                            buffer += decoder.decode(chunk)
-                            while "\n" in buffer:
-                                line, _, buffer = buffer.partition("\n")
-                                line = line.rstrip("\r")
-                                if line.startswith("data:"):
-                                    event_lines.append(line[5:].lstrip(" "))
-                                elif not line and event_lines:
+                                    async for chunk in response.aiter_bytes():
+                                        yield chunk
+
+                            async for chunk in chunks():
+                                if not chunk:
+                                    continue
+                                writer.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+                                await writer.drain()
+                                forwarded_bytes += len(chunk)
+                                if json_body is not None:
+                                    if len(json_body) + len(chunk) <= MAX_JSON_USAGE_BYTES:
+                                        json_body.extend(chunk)
+                                    else:
+                                        json_body = None
+                                    continue
+                                if not is_sse:
+                                    continue
+                                buffer += decoder.decode(chunk)
+                                while "\n" in buffer:
+                                    line, _, buffer = buffer.partition("\n")
+                                    line = line.rstrip("\r")
+                                    if line.startswith("data:"):
+                                        event_lines.append(line[5:].lstrip(" "))
+                                    elif not line and event_lines:
+                                        data = "\n".join(event_lines)
+                                        event_lines.clear()
+                                        if data != "[DONE]":
+                                            observed = self.trace_reasoning(request_id, data)
+                                            usage = _merge_usage(usage, observed)
+                            if is_sse:
+                                buffer += decoder.decode(b"", final=True)
+                                for line in buffer.splitlines():
+                                    line = line.rstrip("\r")
+                                    if line.startswith("data:"):
+                                        event_lines.append(line[5:].lstrip(" "))
+                                if event_lines:
                                     data = "\n".join(event_lines)
                                     event_lines.clear()
                                     if data != "[DONE]":
                                         observed = self.trace_reasoning(request_id, data)
                                         usage = _merge_usage(usage, observed)
-                        if is_sse:
-                            buffer += decoder.decode(b"", final=True)
-                            for line in buffer.splitlines():
-                                line = line.rstrip("\r")
-                                if line.startswith("data:"):
-                                    event_lines.append(line[5:].lstrip(" "))
-                            if event_lines:
-                                data = "\n".join(event_lines)
-                                event_lines.clear()
-                                if data != "[DONE]":
-                                    observed = self.trace_reasoning(request_id, data)
-                                    usage = _merge_usage(usage, observed)
-                        elif json_body:
-                            with suppress(UnicodeDecodeError, json.JSONDecodeError):
-                                parsed = json.loads(json_body.decode("utf-8"))
-                                if isinstance(parsed, dict):
-                                    usage = normalize_usage(parsed.get("usage"))
+                            elif json_body:
+                                with suppress(UnicodeDecodeError, json.JSONDecodeError):
+                                    parsed = json.loads(json_body.decode("utf-8"))
+                                    if isinstance(parsed, dict):
+                                        usage = normalize_usage(parsed.get("usage"))
+                        break
                 # Only successful exhaustion and cleanup may terminate this response.
                 # Sending this in finally would disguise a truncated body as complete.
                 writer.write(b"0\r\n\r\n")
