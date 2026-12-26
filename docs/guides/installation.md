@@ -193,3 +193,7 @@ After updating source, rerun `py -3.12 scripts/install_source.py` on Windows or 
 ### Large generated videos
 
 Set **Settings → General → Generated video save limit** for original vLLM-Omni and FastH3-Omni MP4 results. The default is 256 MiB and the maximum is 1 GiB. If a saved result is too large, open the limit setting from generation history, change it, and resume the original task without regenerating. Other providers and media keep their existing limits. Allow roughly three times the result size in free space for caching, staging, and final publication. Self-hosted administrators can set `OPENDIRECTOR_GENERATED_VIDEO_MAX_MIB` (an integer from 1 to 1024) on the Host as a fallback when no user preference is saved.
+
+### Timeline package staging cleanup
+
+Failed timeline package imports keep their staged archive and receipt for retry and replay for 7 days. The backend removes expired staging operation directories at startup and through project-level maintenance, and only removes an operation while it can acquire its lock; active operations are skipped. Applied or rejected operations keep their receipt for replay during the same period, while leftover archive copies are removed earlier. Self-hosted administrators can set `OPENDIRECTOR_TIMELINE_PACKAGE_IMPORT_TTL_DAYS` (an integer from 1 to 3650) to change the retention period. Imported project assets and timeline content are never removed by this cleanup.
