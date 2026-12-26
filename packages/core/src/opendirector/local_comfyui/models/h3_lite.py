@@ -383,9 +383,13 @@ class H3LiteManager(ComfyUIManager):
                 self._users -= 1
                 self._relocating = False
 
-    def start(self) -> Running:
-        with self.runtime_access():
-            return self.supervisor.start(vram_args=low_vram_args)
+    def start(self, *, cancel: threading.Event | None = None) -> Running:
+        if cancel is None:
+            with self.runtime_access():
+                return self.supervisor.start(vram_args=low_vram_args)
+        with self.installer._using_cancel(cancel):
+            with self.runtime_access():
+                return self.supervisor.start(vram_args=low_vram_args)
 
     def status(self, capabilities=None) -> dict:
         running = self.supervisor.running()

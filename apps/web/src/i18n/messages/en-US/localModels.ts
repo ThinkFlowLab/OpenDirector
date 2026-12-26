@@ -125,6 +125,8 @@ export const localModels = {
   "localModels.state.ready": "Running",
   "localModels.state.stopping": "Stopping",
   "localModels.state.stopped": "Stopped",
+  "localModels.state.cancelling": "Cancelling",
+  "localModels.state.cancelled": "Cancelled",
   "localModels.state.failed": "Needs attention",
   "localModels.sizeUnknown": "Size checked during download",
   "localModels.setUp": "Set up model",
@@ -133,6 +135,9 @@ export const localModels = {
   "localModels.stop": "Stop model",
   "localModels.resume": "Resume setup",
   "localModels.cancelDeployment": "Cancel setup",
+  "localModels.cancelling": "Cancelling…",
+  "localModels.cancelledHint": "Setup was cancelled. Downloaded content was kept and resumes from the existing progress.",
+  "localModels.resumePercent": "About {percent}% of the download was kept.",
   "localModels.details": "Details",
   "localModels.remove": "Remove",
   "localModels.removeHint":
@@ -191,6 +196,8 @@ export const localModels = {
     "The inference environment could not be prepared.",
   "localModels.error.download":
     "The download did not finish. Retry to resume it.",
+  "localModels.error.cancel":
+    "Could not cancel the setup. Try again shortly.",
   "localModels.error.start":
     "The service did not become ready. Check the model log and this device's compatibility.",
   "localModels.error.generic": "Setup did not finish. Check the log and retry.",

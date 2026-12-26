@@ -10,6 +10,7 @@ COMFYUI_MESSAGES_ZH = {
     'local_moss_output': 'ComfyUI 未返回符合要求的 PNG 图片。',
     'local_moss_mode': 'MOSS 显存配置或加速模式已变化，请复核任务后重试。',
     'local_model_busy': ERRORS['local_model_busy'][0],
+    'local_model_cancel': ERRORS['local_model_cancel'][0],
     'local_h3_capabilities': '所选本地 H3 能力无效。',
     'local_h3_uninstall_empty': '请至少选择一项要卸载的内容。',
     'local_h3_path': '无法使用该安装路径：{detail}',
@@ -18,6 +19,7 @@ COMFYUI_MESSAGES_ZH = {
     'local_h3_space': '磁盘剩余空间不足，需要约 {needed} GiB。',
     'local_h3_license': '安装会下载并运行 ComfyUI（GPL-3.0）与 MiniMax H3 权重，请先确认许可。',
     'local_h3_download': '模型文件下载失败：{path}',
+    'local_h3_cancelled': '本地模型部署已取消。',
     'local_h3_integrity': '模型文件校验失败：{path}',
     'local_h3_source': 'ComfyUI 源码获取失败：{detail}',
     'local_h3_python': 'Python 运行环境安装失败：{detail}',
@@ -36,10 +38,12 @@ COMFYUI_MESSAGES_EN = {
     'local_moss_output': 'ComfyUI did not return the requested PNG image.',
     'local_moss_mode': 'The MOSS memory profile or acceleration mode changed. Review the task before retrying.',
     'local_model_busy': ERRORS['local_model_busy'][1],
+    'local_model_cancel': ERRORS['local_model_cancel'][1],
     'local_h3_platform': 'The local H3 runtime only supports Windows x64.',
     'local_h3_space': 'Not enough free disk space; about {needed} GiB is required.',
     'local_h3_license': 'Installing downloads and runs ComfyUI (GPL-3.0) and the MiniMax H3 weights. Confirm the license first.',
     'local_h3_download': 'Model download failed: {path}',
+    'local_h3_cancelled': 'The local model setup was cancelled.',
     'local_h3_integrity': 'Model file verification failed: {path}',
     'local_h3_source': 'Could not obtain the ComfyUI source: {detail}',
     'local_h3_python': 'Could not install the Python environment: {detail}',
@@ -65,6 +69,11 @@ class ComfyUIError(RuntimeError):
         self.params = params
         template = COMFYUI_MESSAGES_ZH.get(code, code)
         super().__init__(template.format(**params) if params else template)
+
+
+class ComfyUICancelled(ComfyUIError):
+    def __init__(self, **params):
+        super().__init__('local_h3_cancelled', **params)
 
 
 def english_message(code: str, params=None) -> str:

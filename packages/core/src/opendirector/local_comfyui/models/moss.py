@@ -163,6 +163,19 @@ class MossInstaller(ComfyImageInstaller):
         files = self.profile.artifacts
         return list(files if capabilities and 'accelerated' in capabilities else files[:-1])
 
+    def scoped_model_files(self):
+        state = _read_json(self.layout.state)
+        if not any(key in state for key in ('memoryProfile', 'accelerated', 'capabilities')):
+            return list(self.all_files)
+        saved = state.get('memoryProfile')
+        profile = MemoryProfile(saved) if saved in PROFILES else self.profile
+        files = list(profile.artifacts)
+        accelerated = state.get('accelerated')
+        if accelerated is None:
+            capabilities = state.get('capabilities')
+            accelerated = 'accelerated' in capabilities if isinstance(capabilities, list) else True
+        return files if accelerated is True else files[:-1]
+
     def installed_space_capabilities(self) -> list[str]:
         enabled = self._enabled_capabilities()
         stored = _read_json(self.layout.state).get('enabledCapabilities')

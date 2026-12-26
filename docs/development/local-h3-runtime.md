@@ -110,7 +110,7 @@ API with the prefix `/api/local-models/recipes/comfyui-h3-lite`. Send the
 
 | Method and path after the prefix | Purpose |
 | --- | --- |
-| `GET /setup` | Read `catalog`, `status` and installation progress in `status.install`. |
+| `GET /setup` | Read `catalog`, `status` and installation progress in `status.install` (`state`: `running`, `cancelling`, `cancelled`, `failed`). |
 | `GET /hardware?capabilities=t2v,r2v` | Check hardware and get a per-volume `space` plan in bytes. Omitting the query selects the three frame capabilities. An empty `capabilities=` requests no new download and retains installed usage. |
 | `POST /pick-folder` | Open the native Windows folder picker on the API host. |
 | `PUT /root` | Change the H3 directory using an absolute `path` and a boolean `move` flag. |
@@ -132,8 +132,13 @@ for subsequent actions. For H3 Lite a start request looks like this.
 {"action":"start","deploymentId":"comfyui-h3-lite"}
 ```
 
-Use `stop` or `restart` with the same ID. To remove only the reference
-capability, send `{"action":"remove","deploymentId":"comfyui-h3-lite","capabilities":["r2v"]}`.
+Use `stop` or `restart` with the same ID. Sending `stop` while a deployment is
+installing cancels that deployment only: it signals that deployment's cancel
+event, terminates the active installer subprocess and waits for the worker to
+exit. Downloaded chunks, `.part` files and their sidecars stay on disk for
+resume; verified files and other deployments are untouched. Stopping during
+active generation requests still returns `local_model_busy`. To remove only
+the reference capability, send `{"action":"remove","deploymentId":"comfyui-h3-lite","capabilities":["r2v"]}`.
 The image recipes expose their space plans via
 `GET /api/local-models/recipes/{recipe_id}/space`. MOSS accepts
 `?accelerated=true` to include its acceleration adapter.
@@ -151,7 +156,9 @@ Choose **Details** on the model card to change installed capabilities.
 - **Full reference** (`r2v`) downloads the `ref2va` diffusion model and its
   4-step LoRA, and unlocks reference mode in the video node.
 
-The dialog shows hardware checks and progress for each capability. It counts
+The dialog shows hardware checks and progress for each capability. During
+installation it also shows a cancel action and the cancelling, cancelled and
+failed states; cancelling keeps resumable files. It counts
 shared weights once. The space plan reports new downloads, long-term usage,
 additional space needed at the install peak, cached bytes and any deficit on
 each volume. Windows image models use the same measurements.
@@ -212,7 +219,7 @@ stay while another enabled capability still needs them. For example, the
 installer removes the `fl2va` diffusion model only after you remove the last
 of `t2v`, `i2v` and `flf2v`. The common text encoder and VAEs remain available.
 
-Removing a deployment stops its service and clears its enabled capabilities. Shared engines stay installed. A legacy private runtime is removed with its deployment. Weight deletion is optional.
+Removing a deployment stops its service and clears its enabled capabilities. Shared engines stay installed. Per-deployment removal leaves shared runtime partial downloads in place, and interrupted shared partial progress is reported only by the deployment named in a verifiable `runtime-owner.json` marker under the shared runtime. Before shared runtime source or package bytes are downloaded, setup must durably replace or clear the previous owner marker; framework-only setup clears the previous marker, never claims deployment ownership, and leaves no owner marker on success or failure. If marker update cannot be confirmed, setup aborts before downloading and leaves a `runtime-owner.invalid` marker so every reader fails closed. Without a matching marker, a deployment reports only its frozen cancelled snapshot or an unknown state, never another deployment's growing shared bytes. A legacy private runtime is removed with its deployment. Weight deletion is optional.
 
 ## Port conflicts
 

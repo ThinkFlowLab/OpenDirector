@@ -1,5 +1,9 @@
 import hashlib
+import asyncio
 import json
+from pathlib import Path
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from types import SimpleNamespace
@@ -7,6 +11,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from filelock import FileLock
 from PIL import Image
 
 from generation_helpers import command, new_project, settled
@@ -14,18 +19,20 @@ from test_creation_canvas_service import image_material
 from test_creation_generation_service import anyio_backend  # noqa: F401
 from opendirector.agent.tools import AgentTools
 from opendirector.application.creation.creation_generation import CreationGeneration
-from opendirector.application.providers.local_engines import H3ImageEngine, LocalEngines
+from opendirector.application.providers.local_engines import H3ImageEngine, H3LiteEngine, LocalEngines, MossEngine
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.model_configs import ModelConfigs
-from opendirector.local_comfyui import catalog, supervisor
+from opendirector.local_comfyui import catalog, modelscope, supervisor
 from opendirector.local_comfyui.client import ComfyUIClient
-from opendirector.local_comfyui.errors import ComfyUIError
+from opendirector.local_comfyui.errors import ComfyUICancelled, ComfyUIError
 from opendirector.local_comfyui.image_runtime import H3ImageManager, MossManager, QwenImageManager
 from opendirector.local_comfyui.installer import ComfyUIInstaller, MSVC_LIBRARIES, runtime_lock_path
 from opendirector.local_comfyui.models import h3_image, h3_lite, moss, qwen_image
 from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller, H3LiteManager
 from opendirector.local_comfyui.supervisor import Supervisor
 
+
+Installer = ComfyUIInstaller
 
 pytestmark = pytest.mark.cpu
 
@@ -288,3 +295,618 @@ def test_fresh_shared_start_does_not_create_runtime(tmp_path, monkeypatch, suppo
         manager.start()
     assert error.value.code == code
     assert not manager.layout.runtime.exists()
+
+
+def test_shared_runtime_lock_wait_honors_cancel(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'video'))
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'weights'))
+    monkeypatch.setattr(Installer, 'platform_ok', True)
+    monkeypatch.setattr('opendirector.local_comfyui.installer.require_space', lambda *args: None)
+    manager = H3LiteManager()
+    runtime = manager.layout.runtime
+    runtime.mkdir(parents=True, exist_ok=True)
+    held = FileLock(str(runtime_lock_path(manager.layout)))
+    held.acquire()
+    source_called = []
+    monkeypatch.setattr(Installer, 'ensure_source',
+                        lambda self: source_called.append(1) or catalog.COMFYUI_VERSION)
+    monkeypatch.setattr(Installer, 'ensure_env', lambda self: None)
+    cancel = threading.Event()
+    started = threading.Event()
+    result = {}
+
+    def run():
+        started.set()
+        try:
+            manager.installer.install(accept_license=True, capabilities=['t2v'], cancel=cancel)
+        except BaseException as error:
+            result['error'] = error
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    try:
+        assert started.wait(2)
+        time.sleep(0.1)
+        cancel.set()
+        worker.join(2)
+        assert not worker.is_alive()
+    finally:
+        held.release()
+        worker.join(2)
+    assert isinstance(result.get('error'), ComfyUICancelled)
+    assert source_called == []
+
+
+def test_shared_runtime_partials_ignored_by_peer_status_and_removal(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'video'))
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'weights'))
+    monkeypatch.setattr(Installer, 'platform_ok', True)
+    monkeypatch.setattr('opendirector.local_comfyui.installer.require_space', lambda *args: None)
+    downloading = H3LiteManager()
+    peer = MossManager()
+    assert downloading.layout.shared == peer.layout.shared is not None
+    runtime = downloading.layout.runtime
+    artifact = catalog.RUNTIME_ARTIFACTS[0]
+    partial = runtime / (artifact.filename + '.part')
+    sidecar = partial.with_name(partial.name + '.json')
+    started = threading.Event()
+    release = threading.Event()
+    result = {}
+
+    def source(self):
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        partial.write_bytes(b'shared-runtime-partial')
+        sidecar.write_text(json.dumps({
+            'size': artifact.size, 'sha256': artifact.sha256, 'done': []}), encoding='utf-8')
+        started.set()
+        while not release.is_set():
+            time.sleep(0.01)
+        raise ComfyUICancelled()
+
+    monkeypatch.setattr(Installer, 'ensure_source', source)
+
+    def download():
+        try:
+            downloading.installer.install(accept_license=True, capabilities=['t2v'])
+        except BaseException as error:
+            result['error'] = error
+
+    worker = threading.Thread(target=download, daemon=True)
+    worker.start()
+    try:
+        assert started.wait(2)
+        assert downloading.installer.status().runtime_partial_bytes == 0
+        assert peer.installer.status().runtime_partial_bytes == 0
+        peer.installer.uninstall(framework=True)
+        assert partial.read_bytes() == b'shared-runtime-partial' and sidecar.is_file()
+        peer.installer.uninstall()
+        assert partial.read_bytes() == b'shared-runtime-partial' and sidecar.is_file()
+    finally:
+        release.set()
+        worker.join(5)
+    assert isinstance(result.get('error'), ComfyUICancelled)
+    assert partial.read_bytes() == b'shared-runtime-partial' and sidecar.is_file()
+
+    private = H3LiteInstaller(tmp_path / 'private')
+    private.layout.ensure()
+    private_partial = private.layout.runtime / (artifact.filename + '.part')
+    private_partial.parent.mkdir(parents=True, exist_ok=True)
+    private_partial.write_bytes(b'private-runtime-partial')
+    private_partial.with_name(private_partial.name + '.json').write_text('{}', encoding='utf-8')
+    assert private.status().runtime_partial_bytes == len(b'private-runtime-partial')
+    private.uninstall(framework=True)
+    assert not private_partial.exists()
+    assert not private_partial.with_name(private_partial.name + '.json').exists()
+
+
+def test_shared_start_lock_wait_honors_cancel(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'video'))
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'weights'))
+    monkeypatch.setattr(Installer, 'platform_ok', True)
+    manager = H3LiteManager()
+    runtime = manager.layout.runtime
+    runtime.mkdir(parents=True, exist_ok=True)
+    starts = []
+    monkeypatch.setattr(manager.supervisor, '_start',
+                        lambda *args, **kwargs: starts.append((args, kwargs)))
+    preset = threading.Event()
+    preset.set()
+    with pytest.raises(ComfyUICancelled):
+        manager.supervisor.start(cancel=preset)
+    manager.installer.cancel_event = preset
+    try:
+        with pytest.raises(ComfyUICancelled):
+            manager.supervisor.start()
+    finally:
+        manager.installer.cancel_event = None
+    held = FileLock(str(runtime_lock_path(manager.layout)))
+    held.acquire()
+    cancel = threading.Event()
+    result = {}
+
+    def run():
+        try:
+            manager.supervisor.start(cancel=cancel)
+        except BaseException as error:
+            result['error'] = error
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    try:
+        time.sleep(0.15)
+        assert worker.is_alive()
+        cancel.set()
+        worker.join(2)
+        assert not worker.is_alive()
+    finally:
+        held.release()
+        worker.join(2)
+    assert isinstance(result.get('error'), ComfyUICancelled)
+    assert starts == []
+
+
+def test_shared_start_checks_cancel_before_spawn(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'video'))
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'weights'))
+    monkeypatch.setattr(Installer, 'platform_ok', True)
+    manager = H3LiteManager()
+    manager.layout.runtime.mkdir(parents=True, exist_ok=True)
+    cancel = threading.Event()
+    spawned = []
+
+    def status(*args, **kwargs):
+        cancel.set()
+        return SimpleNamespace(installed=True)
+
+    monkeypatch.setattr(manager.installer, 'status', status)
+    import opendirector.local_comfyui.supervisor as supervisor_module
+    monkeypatch.setattr(supervisor_module.subprocess, 'Popen',
+                        lambda *args, **kwargs: spawned.append((args, kwargs)))
+    with pytest.raises(ComfyUICancelled):
+        manager.supervisor.start(timeout=1, cancel=cancel)
+    assert spawned == []
+
+
+def test_removed_and_peer_engines_ignore_peer_shared_runtime_partial(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'video'))
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'weights'))
+    monkeypatch.setattr(Installer, 'platform_ok', True)
+    monkeypatch.setattr('opendirector.local_comfyui.installer.require_space', lambda *args: None)
+    downloading = MossManager()
+    peer_h3 = H3LiteManager()
+    peer_image = H3ImageManager()
+    assert downloading.layout.shared == peer_h3.layout.shared == peer_image.layout.shared is not None
+    for manager in (peer_h3, peer_image):
+        manager.layout.ensure()
+    peer_h3.layout.state.write_text(json.dumps({'step': 'source', 'artifact': 'stale'}), encoding='utf-8')
+    peer_image.layout.state.write_text(json.dumps({
+        'step': 'source', 'artifact': 'stale', 'enabledCapabilities': []}), encoding='utf-8')
+    artifact = catalog.RUNTIME_ARTIFACTS[0]
+    partial = downloading.layout.runtime / (artifact.filename + '.part')
+    sidecar = partial.with_name(partial.name + '.json')
+    started = threading.Event()
+    release = threading.Event()
+    result = {}
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path / 'configs'), busy=lambda _: False)
+
+    def source(self):
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        partial.write_bytes(b'shared-runtime-partial')
+        sidecar.write_text(json.dumps({
+            'size': artifact.size, 'sha256': artifact.sha256, 'done': []}), encoding='utf-8')
+        started.set()
+        while not release.is_set():
+            time.sleep(0.01)
+        raise ComfyUICancelled()
+
+    monkeypatch.setattr(Installer, 'ensure_source', source)
+
+    def download():
+        try:
+            downloading.installer.install(accept_license=True, capabilities=['t2i'])
+        except BaseException as error:
+            result['error'] = error
+
+    worker = threading.Thread(target=download, daemon=True)
+    worker.start()
+    try:
+        assert started.wait(2)
+        own = downloading.installer.interrupted_progress()
+        assert own and own['step'] == 'package' and own['artifact'] == artifact.filename
+        assert peer_h3.installer.interrupted_progress() is None
+        assert peer_image.installer.interrupted_progress() is None
+        assert asyncio.run(H3LiteEngine(peer_h3, host).deployment('comfyui-h3-lite')) is None
+        assert asyncio.run(H3ImageEngine(peer_image, host).deployment(h3_image.RECIPE_ID)) is None
+        peer_h3.installer.clear_interrupted()
+        cleared = json.loads(peer_h3.layout.state.read_text(encoding='utf-8'))
+        assert not {'step', 'artifact', 'downloaded', 'total', 'percent'} & set(cleared)
+        assert peer_h3.installer.interrupted_progress() is None
+    finally:
+        release.set()
+        worker.join(5)
+    assert isinstance(result.get('error'), ComfyUICancelled)
+    assert partial.is_file() and sidecar.is_file()
+    downloading.installer.uninstall(framework=True)
+    assert partial.is_file() and sidecar.is_file()
+    assert downloading.installer.interrupted_progress() is None
+    assert asyncio.run(MossEngine(downloading, host).deployment('moss-image-sft-comfyui')) is None
+
+
+def _shared_managers(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'video'))
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'weights'))
+    monkeypatch.setattr(Installer, 'platform_ok', True)
+    owner, peer = H3LiteManager(), MossManager()
+    assert owner.layout.shared == peer.layout.shared is not None
+    return owner, peer
+
+
+def _shared_runtime_partial(runtime):
+    artifact = catalog.RUNTIME_ARTIFACTS[0]
+    partial = runtime / (artifact.filename + '.part')
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    with partial.open('wb') as stream:
+        stream.truncate(artifact.size)
+    chunk = min(modelscope.CHUNK_BYTES, artifact.size)
+    partial.with_name(partial.name + '.json').write_text(json.dumps({
+        'size': artifact.size, 'sha256': artifact.sha256,
+        'done': [[0, 0, chunk - 1]],
+    }), encoding='utf-8')
+    return artifact, partial
+
+
+def _interrupted_state(manager, frozen, capabilities):
+    manager.layout.ensure()
+    manager.layout.state.write_text(json.dumps({
+        'interrupted': True,
+        'interruptedProgress': frozen,
+        'step': 'source',
+        'enabledCapabilities': capabilities,
+    }), encoding='utf-8')
+
+
+@pytest.mark.parametrize('marker', [None, '{broken', json.dumps({'root': 5}),
+                                    json.dumps({'root': '/elsewhere/shared'})])
+def test_shared_runtime_partial_requires_matching_owner_marker(tmp_path, monkeypatch, marker):
+    owner, peer = _shared_managers(tmp_path, monkeypatch)
+    artifact, partial = _shared_runtime_partial(owner.layout.runtime)
+    if marker is not None:
+        (owner.layout.runtime / 'runtime-owner.json').write_text(marker, encoding='utf-8')
+    frozen_owner = {'step': 'package', 'phase': 'downloading_package', 'artifact': 'owner-frozen.bin',
+                    'completedBytes': 11, 'totalBytes': 22, 'percent': 50}
+    frozen_peer = {'step': 'package', 'phase': 'downloading_package', 'artifact': 'peer-frozen.bin',
+                   'completedBytes': 3, 'totalBytes': 4, 'percent': 75}
+    _interrupted_state(owner, frozen_owner, ['t2v'])
+    _interrupted_state(peer, frozen_peer, ['t2i'])
+    assert owner.installer.interrupted_progress() == frozen_owner
+    assert peer.installer.interrupted_progress() == frozen_peer
+    assert partial.is_file()
+
+
+def test_shared_runtime_owner_write_failure_reports_frozen_snapshot(tmp_path, monkeypatch):
+    owner, peer = _shared_managers(tmp_path, monkeypatch)
+    artifact, partial = _shared_runtime_partial(owner.layout.runtime)
+    marker = owner.layout.runtime / 'runtime-owner.json'
+    marker.write_text(json.dumps({'root': str(owner.layout.root)}), encoding='utf-8')
+    real_write_text = Path.write_text
+
+    def fail_marker(path, data, *args, **kwargs):
+        if path.name == 'runtime-owner.json.tmp':
+            raise OSError('read only')
+        return real_write_text(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'write_text', fail_marker)
+    monkeypatch.setattr('opendirector.local_comfyui.installer.require_space', lambda *args: None)
+    called = []
+
+    def source(self):
+        called.append(1)
+        raise ComfyUICancelled()
+
+    monkeypatch.setattr(Installer, 'ensure_source', source)
+    with pytest.raises(ComfyUIError) as error:
+        owner.installer.install(accept_license=True, capabilities=['t2v'], cancel=threading.Event())
+    assert error.value.code == 'local_h3_source'
+    assert called == []
+    assert not marker.exists()
+    assert owner.installer._runtime_owner_failed
+    assert owner.installer._runtime_owner_invalid_path.exists()
+    frozen_owner = {'step': 'package', 'phase': 'downloading_package', 'artifact': 'owner-frozen.bin',
+                    'completedBytes': 11, 'totalBytes': 22, 'percent': 50}
+    _interrupted_state(owner, frozen_owner, ['t2v'])
+    assert owner.installer.interrupted_progress() == frozen_owner
+    assert partial.is_file()
+    assert owner.installer.interrupted_progress().get('artifact') != artifact.filename
+
+
+def test_shared_runtime_owner_invalidation_failure_stops_before_source(tmp_path, monkeypatch):
+    owner, peer = _shared_managers(tmp_path, monkeypatch)
+    artifact, partial = _shared_runtime_partial(owner.layout.runtime)
+    marker = owner.layout.runtime / 'runtime-owner.json'
+    old_marker = json.dumps({'root': str(owner.layout.root)})
+    marker.write_text(old_marker, encoding='utf-8')
+    frozen_owner = {'step': 'package', 'phase': 'downloading_package', 'artifact': 'owner-frozen.bin',
+                    'completedBytes': 11, 'totalBytes': 22, 'percent': 50}
+    _interrupted_state(owner, frozen_owner, ['t2v'])
+    real_replace = Path.replace
+    real_unlink = Path.unlink
+
+    def fail_replace(path, target):
+        if path.name == 'runtime-owner.json.tmp':
+            raise OSError('marker locked')
+        return real_replace(path, target)
+
+    def fail_unlink(path, *args, **kwargs):
+        if path.name == 'runtime-owner.json':
+            raise OSError('marker locked')
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'replace', fail_replace)
+    monkeypatch.setattr(Path, 'unlink', fail_unlink)
+    monkeypatch.setattr('opendirector.local_comfyui.installer.require_space', lambda *args: None)
+    called = []
+
+    def source(self):
+        called.append(1)
+        raise ComfyUICancelled()
+
+    monkeypatch.setattr(Installer, 'ensure_source', source)
+    before_sidecar = partial.with_name(partial.name + '.json').read_text(encoding='utf-8')
+    with pytest.raises(ComfyUIError) as error:
+        peer.installer.install(accept_license=True, capabilities=['t2i'], cancel=threading.Event())
+    assert error.value.code == 'local_h3_source'
+    assert called == []
+    assert marker.read_text(encoding='utf-8') == old_marker
+    assert partial.stat().st_size > 0
+    assert partial.with_name(partial.name + '.json').read_text(encoding='utf-8') == before_sidecar
+    assert peer.installer._runtime_owner_failed
+    assert peer.installer._runtime_owner_invalid_path.exists()
+    sidecar = partial.with_name(partial.name + '.json')
+    meta = json.loads(sidecar.read_text(encoding='utf-8'))
+    meta['done'].append([1, modelscope.CHUNK_BYTES,
+                         min(2 * modelscope.CHUNK_BYTES, artifact.size) - 1])
+    sidecar.write_text(json.dumps(meta), encoding='utf-8')
+    reopened_owner = H3LiteManager()
+    assert reopened_owner.installer.interrupted_progress() == frozen_owner
+    assert partial.is_file()
+
+
+def test_shared_runtime_owner_clear_failure_aborts_before_weights(tmp_path, monkeypatch):
+    owner, peer = _shared_managers(tmp_path, monkeypatch)
+    marker = owner.layout.runtime / 'runtime-owner.json'
+    real_unlink = Path.unlink
+
+    def fail_unlink(path, *args, **kwargs):
+        if path.name == 'runtime-owner.json':
+            raise OSError('marker locked')
+        return real_unlink(path, *args, **kwargs)
+
+    def source(self):
+        self.layout.source.mkdir(parents=True, exist_ok=True)
+        (self.layout.source / 'main.py').touch()
+        (self.layout.source / 'comfyui_version.py').write_text(
+            f'__version__ = "{catalog.COMFYUI_VERSION}"', encoding='utf-8')
+        return catalog.COMFYUI_VERSION
+
+    def env(self):
+        self.layout.python.parent.mkdir(parents=True, exist_ok=True)
+        self.layout.python.touch()
+        for name in MSVC_LIBRARIES:
+            self.layout.python.with_name(name).touch()
+        (self.layout.portable / 'ready').touch()
+
+    monkeypatch.setattr('opendirector.local_comfyui.installer.require_space', lambda *args: None)
+    monkeypatch.setattr(Installer, 'ensure_source', source)
+    monkeypatch.setattr(Installer, 'ensure_env', env)
+    weights = []
+    monkeypatch.setattr(Installer, 'ensure_models', lambda *args, **kwargs: weights.append(1))
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'unlink', fail_unlink)
+        with pytest.raises(ComfyUIError) as error:
+            owner.installer.install(accept_license=True, capabilities=['t2v'], cancel=threading.Event())
+    assert error.value.code == 'local_h3_source'
+    assert marker.exists() and owner.installer._runtime_owner_invalid_path.exists()
+    assert owner.installer._runtime_owner_failed
+    assert weights == []
+    owner.installer.install(accept_license=True, capabilities=['t2v'], cancel=threading.Event())
+    assert owner.installer.runtime_ready()
+    assert not marker.exists() and not owner.installer._runtime_owner_invalid_path.exists()
+    assert weights == [1]
+
+
+def test_shared_runtime_partial_owner_only_after_reopen_with_both_interrupted(tmp_path, monkeypatch):
+    owner, peer = _shared_managers(tmp_path, monkeypatch)
+    artifact, partial = _shared_runtime_partial(owner.layout.runtime)
+    (owner.layout.runtime / 'runtime-owner.json').write_text(
+        json.dumps({'root': str(owner.layout.root)}), encoding='utf-8')
+    frozen_owner = {'step': 'package', 'phase': 'downloading_package', 'artifact': 'owner-frozen.bin',
+                    'completedBytes': 11, 'totalBytes': 22, 'percent': 50}
+    frozen_peer = {'step': 'package', 'phase': 'downloading_package', 'artifact': 'peer-frozen.bin',
+                   'completedBytes': 3, 'totalBytes': 4, 'percent': 75}
+    _interrupted_state(owner, frozen_owner, ['t2v'])
+    _interrupted_state(peer, frozen_peer, ['t2i'])
+    reopened_owner, reopened_peer = H3LiteManager(), MossManager()
+    owner_progress = reopened_owner.installer.interrupted_progress()
+    assert owner_progress and owner_progress['artifact'] == artifact.filename
+    assert owner_progress['completedBytes'] > 0
+    assert owner_progress['totalBytes'] == artifact.size
+    assert reopened_peer.installer.interrupted_progress() == frozen_peer
+    assert frozen_owner != frozen_peer and partial.is_file()
+
+
+def _shared_engine_host(tmp_path):
+    return SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path / 'configs'), busy=lambda _: False)
+
+
+def test_framework_runtime_install_clears_owner_and_excludes_shared_partial(tmp_path, monkeypatch):
+    owner, peer = _shared_managers(tmp_path, monkeypatch)
+    artifact, partial = _shared_runtime_partial(owner.layout.runtime)
+    marker = owner.layout.runtime / 'runtime-owner.json'
+    marker.write_text(json.dumps({'root': str(owner.layout.root)}), encoding='utf-8')
+    frozen = {'step': 'package', 'phase': 'downloading_package', 'artifact': 'owner-frozen.bin',
+              'completedBytes': 11, 'totalBytes': 22, 'percent': 50}
+    _interrupted_state(owner, frozen, ['t2v'])
+    engine = H3LiteEngine(owner, _shared_engine_host(tmp_path))
+    started = threading.Event()
+    release = threading.Event()
+    seen = {}
+
+    def source(self):
+        seen['marker'] = marker.exists()
+        seen['invalid'] = self._runtime_owner_invalid_path.exists()
+        started.set()
+        while not release.is_set():
+            time.sleep(0.01)
+        self.layout.source.mkdir(parents=True, exist_ok=True)
+        (self.layout.source / 'main.py').touch()
+        (self.layout.source / 'comfyui_version.py').write_text(
+            f'__version__ = "{catalog.COMFYUI_VERSION}"', encoding='utf-8')
+        self.layout.python.parent.mkdir(parents=True, exist_ok=True)
+        self.layout.python.touch()
+        for name in MSVC_LIBRARIES:
+            self.layout.python.with_name(name).touch()
+        (self.layout.portable / 'ready').touch()
+        return catalog.COMFYUI_VERSION
+
+    monkeypatch.setattr(Installer, 'ensure_source', source)
+    engine.install_framework('comfyui-cuda')
+    try:
+        assert started.wait(2)
+        assert seen == {'marker': False, 'invalid': False}
+        assert not marker.exists() and not owner.installer._runtime_owner_invalid_path.exists()
+        assert owner.installer.interrupted_progress() == frozen
+        assert peer.installer.interrupted_progress() is None
+        record = asyncio.run(engine.deployment(h3_lite.RECIPE_ID))
+        assert record['state'] == 'cancelled' and record['progress'] == frozen
+        assert engine.frameworks()[0]['state'] == 'preparing'
+    finally:
+        release.set()
+        if engine.runtime_worker is not None:
+            engine.runtime_worker.join(5)
+    assert not engine.runtime_installing
+    framework = engine.frameworks()[0]
+    assert framework['state'] == 'installed' and framework['error'] is None
+    assert not marker.exists() and not owner.installer._runtime_owner_invalid_path.exists()
+    assert owner.installer.interrupted_progress() == frozen
+    record = asyncio.run(engine.deployment(h3_lite.RECIPE_ID))
+    assert record['state'] == 'cancelled' and record['progress'] == frozen
+    assert partial.is_file()
+
+
+def test_framework_runtime_failure_leaves_no_owner_marker(tmp_path, monkeypatch):
+    owner, peer = _shared_managers(tmp_path, monkeypatch)
+    artifact, partial = _shared_runtime_partial(owner.layout.runtime)
+    marker = owner.layout.runtime / 'runtime-owner.json'
+    marker.write_text(json.dumps({'root': str(owner.layout.root)}), encoding='utf-8')
+    frozen = {'step': 'package', 'phase': 'downloading_package', 'artifact': 'owner-frozen.bin',
+              'completedBytes': 11, 'totalBytes': 22, 'percent': 50}
+    _interrupted_state(owner, frozen, ['t2v'])
+    engine = H3LiteEngine(owner, _shared_engine_host(tmp_path))
+    started = threading.Event()
+    release = threading.Event()
+    seen = {}
+
+    def source(self):
+        seen['marker'] = marker.exists()
+        seen['invalid'] = self._runtime_owner_invalid_path.exists()
+        started.set()
+        while not release.is_set():
+            time.sleep(0.01)
+        raise ComfyUIError('local_h3_source', detail='shared runtime download failed')
+
+    monkeypatch.setattr(Installer, 'ensure_source', source)
+    engine.install_framework('comfyui-cuda')
+    try:
+        assert started.wait(2)
+        assert seen == {'marker': False, 'invalid': False}
+        assert owner.installer.interrupted_progress() == frozen
+        record = asyncio.run(engine.deployment(h3_lite.RECIPE_ID))
+        assert record['state'] == 'cancelled' and record['progress'] == frozen
+    finally:
+        release.set()
+        if engine.runtime_worker is not None:
+            engine.runtime_worker.join(5)
+    assert not engine.runtime_installing
+    assert engine.runtime_failure == 'local_model_runtime'
+    framework = engine.frameworks()[0]
+    assert framework['state'] == 'failed' and framework['error'] == 'local_model_runtime'
+    assert not marker.exists() and not owner.installer._runtime_owner_invalid_path.exists()
+    assert owner.installer.interrupted_progress() == frozen
+    record = asyncio.run(engine.deployment(h3_lite.RECIPE_ID))
+    assert record['state'] == 'cancelled' and record['progress'] == frozen
+    assert partial.is_file()
+
+
+def test_framework_runtime_owner_clear_failure_stops_before_source(tmp_path, monkeypatch):
+    owner, peer = _shared_managers(tmp_path, monkeypatch)
+    artifact, partial = _shared_runtime_partial(owner.layout.runtime)
+    marker = owner.layout.runtime / 'runtime-owner.json'
+    marker.write_text(json.dumps({'root': str(owner.layout.root)}), encoding='utf-8')
+    frozen = {'step': 'package', 'phase': 'downloading_package', 'artifact': 'owner-frozen.bin',
+              'completedBytes': 11, 'totalBytes': 22, 'percent': 50}
+    _interrupted_state(owner, frozen, ['t2v'])
+    engine = H3LiteEngine(owner, _shared_engine_host(tmp_path))
+    real_unlink = Path.unlink
+    called = []
+
+    def fail_unlink(path, *args, **kwargs):
+        if path.name == 'runtime-owner.json':
+            raise OSError('marker locked')
+        return real_unlink(path, *args, **kwargs)
+
+    def source(self):
+        called.append(1)
+        return catalog.COMFYUI_VERSION
+
+    monkeypatch.setattr(Installer, 'ensure_source', source)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'unlink', fail_unlink)
+        engine.install_framework('comfyui-cuda')
+        if engine.runtime_worker is not None:
+            engine.runtime_worker.join(5)
+    assert called == []
+    assert marker.exists()
+    assert engine.manager.installer._runtime_owner_invalid_path.exists()
+    assert engine.manager.installer._runtime_owner_failed
+    assert engine.runtime_failure == 'local_model_runtime'
+    assert owner.installer.interrupted_progress() == frozen
+    assert not owner.installer.runtime_ready()
+    assert partial.is_file()
+
+
+def test_reopened_owner_ignores_peer_growth_after_owner_transfer(tmp_path, monkeypatch):
+    owner, peer = _shared_managers(tmp_path, monkeypatch)
+    artifact, partial = _shared_runtime_partial(owner.layout.runtime)
+    marker = owner.layout.runtime / 'runtime-owner.json'
+    marker.write_text(json.dumps({'root': str(owner.layout.root)}), encoding='utf-8')
+    frozen_owner = {'step': 'package', 'phase': 'downloading_package', 'artifact': 'owner-frozen.bin',
+                    'completedBytes': 11, 'totalBytes': 22, 'percent': 50}
+    _interrupted_state(owner, frozen_owner, ['t2v'])
+    monkeypatch.setattr('opendirector.local_comfyui.installer.require_space', lambda *args: None)
+
+    def source(self):
+        sidecar = partial.with_name(partial.name + '.json')
+        meta = json.loads(sidecar.read_text(encoding='utf-8'))
+        meta['done'].append([1, modelscope.CHUNK_BYTES,
+                             min(2 * modelscope.CHUNK_BYTES, artifact.size) - 1])
+        sidecar.write_text(json.dumps(meta), encoding='utf-8')
+        raise ComfyUICancelled()
+
+    monkeypatch.setattr(Installer, 'ensure_source', source)
+    with pytest.raises(ComfyUICancelled):
+        peer.installer.install(accept_license=True, capabilities=['t2i'], cancel=threading.Event())
+    assert json.loads(marker.read_text(encoding='utf-8'))['root'] == str(peer.layout.root)
+    reopened_owner, reopened_peer = H3LiteManager(), MossManager()
+    assert reopened_owner.installer.interrupted_progress() == frozen_owner
+    peer_progress = reopened_peer.installer.interrupted_progress()
+    assert peer_progress and peer_progress['artifact'] == artifact.filename
+    assert peer_progress['completedBytes'] > modelscope.CHUNK_BYTES
+    assert partial.is_file()

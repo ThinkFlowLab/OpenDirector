@@ -6,6 +6,7 @@ import {
   installLocalH3,
   localH3Setup,
   localH3Hardware,
+  cancelLocalH3,
   pickLocalH3Folder,
   uninstallLocalH3,
   setLocalH3Root,
@@ -118,8 +119,11 @@ function LocalModelDialog({
   }>({ key: "", status: "pending", value: null, error: "" });
   const [rootPath, setRootPath] = useState(status?.root ?? "");
   const [picking, setPicking] = useState(false);
+  const [cancelPending, setCancelPending] = useState(false);
   const [probe, retry] = useState(0);
   const installing = Boolean(status?.install.running);
+  const cancelling = installing && (cancelPending || status?.install.state === "cancelling");
+  const cancelled = !installing && status?.install.state === "cancelled";
   const progress = status?.install.progress;
   const percent = progress?.percent ?? 0;
   const currentArtifact = progress?.artifact ?? "";
@@ -249,6 +253,22 @@ function LocalModelDialog({
     }
   };
 
+  const cancel = async () => {
+    if (cancelPending) return;
+    setCancelPending(true);
+    setError("");
+    try {
+      await cancelLocalH3(recipeId);
+      await refresh();
+      onRefreshCatalog();
+    } catch (failure) {
+      setError(errorMessage(failure));
+      await refresh();
+    } finally {
+      setCancelPending(false);
+    }
+  };
+
   const checks = localHardware?.checks ?? [];
   const requirements: Record<string, string> = localHardware ? {
     driver: "≥ " + localHardware.required.driverMajor,
@@ -295,6 +315,9 @@ function LocalModelDialog({
           </button>
         </header>
         {error && <p className="cw-model-feedback" role="alert">{error}</p>}
+        {cancelled && (
+          <p className="cw-local-note" role="status">{t("models.localH3.cancelled")}</p>
+        )}
         <ol className="cw-local-steps">
           <li className="is-active">{t("models.localH3.stepAbility")}</li>
           <li>{t("models.localH3.stepConfirm")}</li>
@@ -353,7 +376,8 @@ function LocalModelDialog({
             </div>
             {installing && (
               <div className="cw-local-progress">
-                <p>{t("models.localH3.progress", { percent })}</p>
+                <p>{cancelling ? t("localModels.cancelling")
+                  : t("models.localH3.progress", { percent })}</p>
                 <span className="cw-local-progress-bar"><i style={{ width: `${percent}%` }} /></span>
               </div>
             )}
@@ -402,9 +426,17 @@ function LocalModelDialog({
                       aria-describedby={blocker ? "cw-local-install-blocker" : undefined}
                       onClick={() => void install()}>
                 {installing ? t("models.localH3.installing")
-                  : nextUninstalled.length && installed.size ? t("models.localH3.installRest")
+                  : cancelled ? t("localModels.resume")
+                    : nextUninstalled.length && installed.size ? t("models.localH3.installRest")
                     : t("models.localH3.installSelected")}
               </button>
+              {installing && (
+                <button className="cw-settings-button"
+                        disabled={cancelling || busy}
+                        onClick={() => void cancel()}>
+                  {cancelling ? t("localModels.cancelling") : t("localModels.cancelDeployment")}
+                </button>
+              )}
               {selectedInstalled.length > 0 && (
                 <button className="cw-settings-button cw-local-remove-action"
                         disabled={busy || installing}
@@ -441,8 +473,23 @@ function RemoveLocalModelDialog({
 }) {
   const [framework, setFramework] = useState(false);
   const [models, setModels] = useState(false);
-  const canFramework = Boolean(status.env_ready || status.source_version);
-  const canModels = status.weights_bytes > 0;
+  const hasFullFramework = Boolean(status.env_ready || status.source_version);
+  const hasFullModels = status.weights_bytes > 0;
+  const canFramework = hasFullFramework || status.runtime_partial_bytes > 0;
+  const canModels = hasFullModels || status.partial_bytes > 0;
+  const frameworkLabel = hasFullFramework || status.runtime_partial_bytes === 0
+    ? "models.localH3.removeFramework"
+    : "models.localH3.removePartialFramework";
+  const frameworkHint = hasFullFramework || status.runtime_partial_bytes === 0
+    ? t("models.localH3.removeFrameworkHint")
+    : t("models.localH3.removePartialFrameworkHint", { size: formatGiB(status.runtime_partial_bytes) });
+  const modelsLabel = !hasFullModels && status.partial_bytes > 0
+    ? "models.localH3.removePartialModels"
+    : "models.localH3.removeModels";
+  const modelsSize = formatGiB(status.weights_bytes + status.partial_bytes);
+  const modelsHint = !hasFullModels && status.partial_bytes > 0
+    ? t("models.localH3.removePartialModelsHint", { size: modelsSize })
+    : t("models.localH3.removeModelsHint", { size: modelsSize });
   const confirm = async () => {
     if (!framework && !models) {
       setError(t("models.localH3.removeNothing"));
@@ -480,16 +527,16 @@ function RemoveLocalModelDialog({
             <input type="checkbox" checked={framework} disabled={!canFramework || busy}
                    onChange={(event) => setFramework(event.target.checked)} />
             <span>
-              <strong>{t("models.localH3.removeFramework")}</strong>
-              <em>{t("models.localH3.removeFrameworkHint")}</em>
+              <strong>{t(frameworkLabel)}</strong>
+              <em>{frameworkHint}</em>
             </span>
           </label>
           <label className={`cw-local-remove-option${models ? " is-selected" : ""}`}>
             <input type="checkbox" checked={models} disabled={!canModels || busy}
                    onChange={(event) => setModels(event.target.checked)} />
             <span>
-              <strong>{t("models.localH3.removeModels")}</strong>
-              <em>{t("models.localH3.removeModelsHint", { size: formatGiB(status.modelsBytes) })}</em>
+              <strong>{t(modelsLabel)}</strong>
+              <em>{modelsHint}</em>
             </span>
           </label>
         </div>

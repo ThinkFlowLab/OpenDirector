@@ -227,6 +227,11 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
     installing: "正在安装，安装完成后可继续下载。",
     installButton: "下载所选能力",
     installingButton: "正在安装…",
+    cancel: "取消部署",
+    cancelling: "正在取消…",
+    cancelled: "已取消安装。已下载内容已保留，可继续安装。",
+    cancelFailure: "无法取消部署，请稍后重试。",
+    resume: "继续部署",
     close: "关闭",
   } : {
     license: "I understand and accept the ComfyUI (GPL-3.0) and MiniMax H3 community licenses",
@@ -236,6 +241,11 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
     installing: "Installation is in progress. Download is available again when it finishes.",
     installButton: "Download selected",
     installingButton: "Installing…",
+    cancel: "Cancel setup",
+    cancelling: "Cancelling…",
+    cancelled: "Installation was cancelled. Downloaded content was kept; you can resume installation.",
+    cancelFailure: "Could not cancel the setup. Try again shortly.",
+    resume: "Resume setup",
     close: "Close",
   };
   const blockerId = "cw-local-install-blocker";
@@ -298,6 +308,9 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
   await reason.waitFor({ state: "detached" });
   assert.equal(await download.isEnabled(), true);
   let phase = "idle";
+  let stopAttempts = 0;
+  let stopStarted = null;
+  let stopGate = null;
   const release = Promise.withResolvers();
   const h3Recipe = "**/api/local-models/recipes/comfyui-h3-lite";
   const actions = `${h3Recipe}/actions`;
@@ -306,17 +319,52 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
     const response = await route.fetch();
     const value = await response.json();
     if (phase === "installing") {
-      value.status.install = { running: true, error: null, progress: { step: "weights", percent: 42 } };
+      value.status.install = { running: true, state: "running", error: null,
+        progress: { step: "weights", percent: 42 } };
+    } else if (phase === "cancelling") {
+      value.status.install = { running: true, state: "cancelling", error: null,
+        progress: { step: "weights", percent: 42 } };
+    } else if (phase === "cancelled") {
+      value.status.install = { running: false, state: "cancelled", error: null,
+        progress: { step: "weights", percent: 42 } };
     } else if (phase === "installed") {
       value.status.installed = true;
       value.status.capabilities = Object.fromEntries(capabilities.map(id => [id, true]));
+      value.status.install = { running: false, state: null, error: null, progress: null };
     }
     await route.fulfill({ response, json: value });
   });
   await page.route(actions, async (route) => {
-    if (route.request().postDataJSON().action === "remove") {
+    const body = route.request().postDataJSON();
+    if (body.action === "remove") {
       phase = "idle";
       await route.fulfill({ json: { deployment: null } });
+      return;
+    }
+    if (body.action === "stop") {
+      stopAttempts += 1;
+      if (stopAttempts === 1) {
+        await route.fulfill({
+          status: 409,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: copy.cancelFailure, code: "local_model_cancel" }),
+        });
+        return;
+      }
+      phase = "cancelling";
+      stopStarted?.resolve();
+      await stopGate.promise;
+      phase = "cancelled";
+      await route.fulfill({ json: { deployment: {
+        id: "comfyui-h3-lite", recipeId: "comfyui-h3-lite", state: "cancelled", installed: false,
+      } } });
+      return;
+    }
+    if (phase === "cancelled") {
+      phase = "installed";
+      await route.fulfill({ json: { deployment: {
+        id: "comfyui-h3-lite", recipeId: "comfyui-h3-lite", state: "ready", installed: true,
+      } } });
       return;
     }
     await release.promise;
@@ -338,8 +386,26 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
   await page.waitForFunction(({ expected }) =>
     document.querySelector(".cw-local-dialog-actions .cw-settings-button-primary")?.innerText.trim() === expected,
   { expected: copy.installingButton });
+  await h3.getByRole("button", { name: copy.cancel, exact: true }).waitFor();
   await snap("installing");
-  phase = "installed";
+  await h3.getByRole("button", { name: copy.cancel, exact: true }).click();
+  await h3.getByText(copy.cancelFailure, { exact: true }).waitFor();
+  assert.equal(await h3.getByRole("button", { name: copy.cancel, exact: true }).isEnabled(), true);
+  stopStarted = Promise.withResolvers();
+  stopGate = Promise.withResolvers();
+  await h3.getByRole("button", { name: copy.cancel, exact: true }).click();
+  await stopStarted.promise;
+  const cancellingButton = h3.getByRole("button", { name: copy.cancelling, exact: true });
+  await cancellingButton.waitFor();
+  assert.equal(await cancellingButton.isDisabled(), true);
+  if (evidence) await h3.screenshot({ path: `${evidence}/h3-cancelling-${locale}-dialog.png` });
+  stopGate.resolve();
+  await h3.getByText(copy.cancelled, { exact: true }).waitFor();
+  assert.equal(await h3.getByRole("button", { name: copy.cancel, exact: true }).count(), 0);
+  const resume = h3.getByRole("button", { name: copy.resume, exact: true });
+  assert.equal(await resume.isEnabled(), true);
+  if (evidence) await h3.screenshot({ path: `${evidence}/h3-cancelled-${locale}-dialog.png` });
+  await resume.click();
   const remove = h3.getByRole("button", { name: zh ? "卸载所选能力" : "Uninstall selected", exact: true });
   await remove.waitFor();
   const installed = h3.locator(".cw-local-ability-state.is-installed");
@@ -354,6 +420,75 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
   await page.unroute(actions);
   await h3.getByRole("button", { name: copy.close, exact: true }).click();
   await h3.waitFor({ state: "detached" });
+}
+
+async function checkH3PartialRemove(page, locale, zh, evidence) {
+  const copy = zh ? {
+    partialFramework: "移除未完成的运行时下载",
+    partialFrameworkHint: "删除约 1.0 GiB 的未完成运行包下载；模型权重保留。",
+    partialModels: "移除未完成的模型下载",
+    partialModelsHint: "删除约 3.0 GiB 的未完成模型下载，并清除已取消的部署状态。",
+    remove: "移除",
+    deployments: "部署管理",
+    close: "关闭",
+  } : {
+    partialFramework: "Remove partial runtime download",
+    partialFrameworkHint: "Deletes about 1.0 GiB of incomplete runtime package downloads; model weights are kept.",
+    partialModels: "Remove partial model downloads",
+    partialModelsHint: "Deletes about 3.0 GiB of incomplete model downloads and clears the cancelled setup.",
+    remove: "Remove",
+    deployments: "Deployments",
+    close: "Close",
+  };
+  const partialBytes = 3 * (1 << 30);
+  const runtimePartialBytes = 1 * (1 << 30);
+  const snapshot = await fetch(base + "/api/local-models?library=true", { headers }).then(result => result.json());
+  const setupUrl = "**/api/local-models/recipes/comfyui-h3-lite/setup";
+  const setup = await fetch(base + "/api/local-models/recipes/comfyui-h3-lite/setup", { headers }).then(result => result.json());
+  await page.route("**/api/local-models?library=true", async (route) => {
+    const json = structuredClone(snapshot);
+    json.deployments = (json.deployments || []).filter(item => item.recipeId !== "comfyui-h3-lite");
+    json.deployments.push({
+      id: "comfyui-h3-lite", recipeId: "comfyui-h3-lite", state: "cancelled", installed: false,
+      errorCode: null, totalBytes: partialBytes, accelerated: null, configId: null,
+      progress: { step: "weights", phase: "downloading_weights", percent: 50,
+        completedBytes: partialBytes, totalBytes: partialBytes * 2, artifact: "weights/partial" },
+    });
+    await route.fulfill({ json });
+  });
+  await page.route(setupUrl, async (route) => {
+    const json = structuredClone(setup);
+    Object.assign(json.status, {
+      installed: false, env_ready: false, source_version: null, weights_bytes: 0,
+      partial_bytes: partialBytes, runtime_partial_bytes: runtimePartialBytes,
+      modelsBytes: 68 * (1 << 30), capabilities: { t2v: false, i2v: false, flf2v: false, r2v: false },
+      artifacts: (json.status.artifacts || []).map(item => ({ ...item, installed: false })),
+      install: { running: false, state: "cancelled", error: null,
+        progress: { step: "weights", percent: 50 } },
+    });
+    await route.fulfill({ json });
+  });
+  await page.locator(".cw-library-reload").click();
+  await page.getByRole("button", { name: copy.deployments, exact: true }).click();
+  const card = page.locator(".cw-local-card").filter({ hasText: "MiniMax H3 Lite" });
+  const remove = card.getByRole("button", { name: copy.remove, exact: true });
+  await remove.waitFor();
+  await remove.click();
+  const dialog = page.locator(".cw-local-dialog");
+  await dialog.getByText(copy.partialModels, { exact: true }).waitFor();
+  await dialog.getByText(copy.partialModelsHint, { exact: true }).waitFor();
+  await dialog.getByText(copy.partialFramework, { exact: true }).waitFor();
+  await dialog.getByText(copy.partialFrameworkHint, { exact: true }).waitFor();
+  assert.equal(await dialog.getByText(zh ? "4 项能力" : "4 capabilities", { exact: false }).count(), 0);
+  assert.deepEqual(
+    await dialog.locator(".cw-local-remove-option input").evaluateAll(inputs => inputs.map(input => input.disabled)),
+    [false, false],
+  );
+  if (evidence) await dialog.screenshot({ path: `${evidence}/h3-partial-remove-${locale}.png` });
+  await dialog.getByRole("button", { name: copy.close, exact: true }).first().click();
+  await dialog.waitFor({ state: "detached" });
+  await page.unroute(setupUrl);
+  await page.unroute("**/api/local-models?library=true");
 }
 
 try {
@@ -458,7 +593,8 @@ try {
       assert.deepEqual(await dialog.boundingBox(), bounds);
     }
     const libraryGate = Promise.withResolvers();
-    await page.route("**/api/local-models?library=true", async (route) => {
+    const libraryRoute = "**/api/local-models?library=true";
+    await page.route(libraryRoute, async (route) => {
       await libraryGate.promise;
       await route.continue();
     });
@@ -479,7 +615,7 @@ try {
       libraryGate.resolve();
     }
     await loading.waitFor({ state: "detached" });
-    await page.unroute("**/api/local-models?library=true");
+    await page.unroute(libraryRoute);
     assert.equal(await page.locator(".cw-local-runtime").count(), 0);
     await page.locator(".cw-local-card").first().waitFor();
     const unifiedMeter = dialog.getByRole("meter", { name: zh ? /统一内存/ : /unified memory/ });
@@ -731,18 +867,51 @@ try {
     const recipeId = "moss-image-sft-comfyui";
     const actionUrl = "**/api/local-models/recipes/" + recipeId + "/actions";
     let setupPhase = "package";
+    let stopAttempts = 0;
+    const setupActions = [];
+    const peerRecipeId = "comfyui-h3-lite";
+    const peerActions = [];
+    const peerUrl = "**/api/local-models/recipes/" + peerRecipeId + "/actions";
+    const cancelSetup = { name: zh ? "取消部署" : "Cancel setup", exact: true };
+    const cancelling = { name: zh ? "正在取消…" : "Cancelling…", exact: true };
+    const cancelFailure = zh ? "无法取消部署，请稍后重试。" : "Could not cancel the setup. Try again shortly.";
     await page.route(snapshotUrl, async (route) => {
       const response = await route.fetch();
       const json = await response.json();
+      const state = setupPhase === "start" ? "starting"
+        : setupPhase === "cancelling" ? "cancelling"
+        : setupPhase === "cancelled" ? "cancelled" : "downloading";
       const progress = setupPhase === "start" ? { phase: "launching_process" }
         : setupPhase === "weights" ? { step: "weights", phase: "downloading_weights", completedBytes: 3, totalBytes: 5 }
         : { phase: "downloading_package", percent: 25, completedBytes: 1048576, totalBytes: 4194304,
           artifact: "torch-2.13.0.whl", bytesPerSecond: 1048576, sourceHost: "mirror.test", fileHost: "cdn.test" };
-      json.deployments.push({ id: recipeId, recipeId, state: setupPhase === "start" ? "starting" : "downloading",
+      json.deployments.push({ id: recipeId, recipeId, state,
         installed: false, accelerated: false, progress });
+      json.deployments.push({ id: peerRecipeId, recipeId: peerRecipeId, state: "downloading",
+        installed: false, progress: { phase: "downloading_weights", percent: 40, completedBytes: 40, totalBytes: 100 } });
       await route.fulfill({ response, json });
     });
-    await page.route(actionUrl, (route) => route.fulfill({ json: {} }));
+    await page.route(actionUrl, async (route) => {
+      const body = route.request().postDataJSON();
+      setupActions.push(body);
+      if (body.action === "stop") {
+        stopAttempts += 1;
+        if (stopAttempts === 1) {
+          await route.fulfill({
+            status: 409,
+            contentType: "application/json",
+            body: JSON.stringify({ detail: cancelFailure, code: "local_model_cancel" }),
+          });
+          return;
+        }
+        setupPhase = "cancelling";
+      } else if (body.action === "deploy") setupPhase = "package";
+      await route.fulfill({ json: {} });
+    });
+    await page.route(peerUrl, (route) => {
+      peerActions.push(route.request().postDataJSON());
+      return route.fulfill({ json: {} });
+    });
     await dialog.getByRole("button", { name: zh ? "下载并启动" : "Download and start", exact: true }).click();
     await dialog.getByText(zh ? "当前文件 25%" : "Current file 25%", { exact: true }).waitFor();
     await dialog.getByText(zh ? "整体部署 · 第 1/3 阶段" : "Overall setup · Stage 1 of 3").waitFor();
@@ -761,14 +930,41 @@ try {
     setupPhase = "weights";
     await dialog.getByText(zh ? "全部权重 60%" : "All weights 60%").waitFor();
     assert.equal(await currentStage.innerText(), zh ? "模型权重" : "Model weights");
+    assert.equal(await dialog.getByRole("button", cancelSetup).count(), 1);
     setupPhase = "start";
     await dialog.getByText(zh ? "整体部署 · 第 3/3 阶段" : "Overall setup · Stage 3 of 3").waitFor();
     assert.equal(await currentStage.innerText(), zh ? "启动与注册" : "Start and register");
     assert.equal(await dialog.locator(".cw-local-operation progress").count(), 0);
     setupPhase = "package";
     await dialog.getByText(zh ? "当前文件 25%" : "Current file 25%", { exact: true }).waitFor();
-    const cancelSetup = { name: zh ? "取消部署" : "Cancel setup", exact: true };
-    assert.equal(await dialog.getByRole("button", cancelSetup).count(), 0);
+    const wizardCancel = dialog.getByRole("button", cancelSetup);
+    assert.equal(await wizardCancel.count(), 1);
+    await wizardCancel.click();
+    const wizardFailure = dialog.getByRole("alert").filter({ hasText: cancelFailure });
+    await wizardFailure.waitFor();
+    assert.equal(await wizardFailure.evaluate((element) => {
+      const panel = element.closest(".cw-omni-models");
+      const rect = element.getBoundingClientRect();
+      const bounds = panel.getBoundingClientRect();
+      return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+    }), true);
+    assert.equal(await wizardCancel.isEnabled(), true);
+    await wizardCancel.click();
+    await dialog.getByRole("button", cancelling).waitFor();
+    assert.equal(await dialog.getByRole("button", cancelling).isDisabled(), true);
+    assert.deepEqual(setupActions.at(-1), { action: "stop", deploymentId: recipeId });
+    await dialog.getByText(zh ? "正在取消" : "Cancelling", { exact: true }).first().waitFor();
+    setupPhase = "cancelled";
+    await dialog.getByText(zh ? "已取消" : "Cancelled", { exact: true }).first().waitFor();
+    await dialog.getByText(zh ? /已保留/ : /Downloaded content was kept/).first().waitFor();
+    await dialog.getByText(zh ? /25%/ : /25%/).first().waitFor();
+    assert.equal(await wizardCancel.count(), 0);
+    const resumeSetup = dialog.getByRole("button", { name: zh ? "继续部署" : "Resume setup", exact: true });
+    assert.equal(await resumeSetup.isEnabled(), true);
+    await resumeSetup.click();
+    await dialog.getByText(zh ? "当前文件 25%" : "Current file 25%", { exact: true }).waitFor();
+    assert.equal(setupActions.at(-1).action, "deploy");
+    assert.equal(setupActions.at(-1).deploymentId, undefined);
     await dialog.locator(".cw-local-back").click();
     await windowsMoss.locator(".cw-local-operation progress").waitFor();
     await windowsMoss.locator(".cw-local-wave").waitFor();
@@ -776,9 +972,26 @@ try {
     assert.equal(await windowsMoss.locator(":scope > progress").count(), 0);
     assert.equal(await windowsMoss.locator(".cw-local-operation-artifact").count(), 0);
     if (evidence) await windowsMoss.screenshot({ path: evidence + "/card-" + locale + ".png" });
+    const peerCard = page.locator(".cw-local-card").filter({ hasText: "MiniMax H3 Lite" });
+    await peerCard.getByRole("button", cancelSetup).waitFor();
+    assert.match(await peerCard.innerText(), zh ? /正在下载模型/ : /Downloading model/);
+    const cardCancel = windowsMoss.getByRole("button", cancelSetup);
+    assert.equal(await cardCancel.count(), 1);
+    await cardCancel.click();
+    await windowsMoss.getByRole("button", cancelling).waitFor();
+    assert.equal(await windowsMoss.getByRole("button", cancelling).isDisabled(), true);
+    assert.equal(await peerCard.getByRole("button", cancelSetup).isEnabled(), true);
+    assert.deepEqual(setupActions.at(-1), { action: "stop", deploymentId: recipeId });
+    setupPhase = "cancelled";
+    await windowsMoss.getByText(zh ? "已取消" : "Cancelled", { exact: true }).first().waitFor();
     assert.equal(await windowsMoss.getByRole("button", cancelSetup).count(), 0);
+    assert.equal(await windowsMoss.getByRole("button", { name: zh ? "继续部署" : "Resume setup", exact: true }).count(), 1);
+    assert.equal(await peerCard.getByRole("button", cancelSetup).count(), 1);
+    assert.match(await peerCard.innerText(), zh ? /正在下载模型/ : /Downloading model/);
+    assert.equal(peerActions.length, 0);
     await page.unroute(snapshotUrl);
     await page.unroute(actionUrl);
+    await page.unroute(peerUrl);
     const mac = await fetch(base + "/api/local-model-test/mac", { method: "POST", headers });
     assert.ok(mac.ok);
     await reload.click();
@@ -838,8 +1051,22 @@ try {
     await managed.getByRole("button", { name: zh ? "缩小" : "Collapse", exact: true }).click();
     assert.equal(await logs.getByRole("combobox").count(), 0);
     if (evidence) await page.screenshot({path:evidence+"/deployments-"+locale+".png"});
+    const nanoActionUrl = "**/api/local-models/recipes/moss-tts-nano/actions";
+    const stopGate = Promise.withResolvers();
+    let stopHeld = false;
+    await page.route(nanoActionUrl, async (route) => {
+      if (!stopHeld && route.request().postDataJSON().action === "stop") {
+        stopHeld = true;
+        await stopGate.promise;
+      }
+      await route.continue();
+    });
     await managed.getByRole("button",{name:zh?"停止模型":"Stop model",exact:true}).click();
+    await managed.getByRole("button",{name:zh?"正在停止":"Stopping",exact:true}).waitFor();
+    assert.equal(await managed.getByRole("button",{name:zh?"正在取消…":"Cancelling…",exact:true}).count(), 0);
+    stopGate.resolve();
     await waitState(nano.id,"stopped");
+    await page.unroute(nanoActionUrl);
     await tabs.getByRole("button").nth(2).click();
     await page.getByText("ComfyUI · CUDA", {exact:true}).waitFor();
     const cuda = page.locator(".cw-engine-list article").filter({ hasText: "vLLM-Omni · CUDA" });
@@ -1123,6 +1350,7 @@ try {
     if (!zh) assert.doesNotMatch(await page.locator(".cw-local-hardware").innerText(), /[\u4e00-\u9fff]/);
     if (evidence) await page.screenshot({path: evidence + "/windows-" + locale + ".png"});
     await checkH3DeployBlockers(page, locale, zh, evidence);
+    await checkH3PartialRemove(page, locale, zh, evidence);
     if (zh) await fetch(base + "/api/local-model-test/mac", { method: "POST", headers });
     await page.close();
   }

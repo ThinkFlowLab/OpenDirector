@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -9,9 +10,9 @@ import httpx
 import pytest
 
 from opendirector import local_hardware
-from opendirector.local_comfyui import catalog, modelscope, supervisor
+from opendirector.local_comfyui import catalog, hardware, modelscope, supervisor
 from opendirector.local_comfyui.client import ComfyUIClient, video_outputs
-from opendirector.local_comfyui.errors import ComfyUIError
+from opendirector.local_comfyui.errors import ComfyUICancelled, ComfyUIError
 from opendirector.local_comfyui.models import h3_lite
 from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller, H3LiteManager, checks, space_plan
 from opendirector.local_comfyui.models.h3_workflow import align_frames, build_h3_workflow
@@ -1860,3 +1861,1032 @@ def test_cancelled_h3_start_keeps_relocation_blocked_until_worker_exits(h3_clien
 
     asyncio.run(run())
     assert h3_client.put(f'{H3_RECIPE}/root', json={'path': str(target)}).status_code == 200
+
+
+def test_download_cancel_preserves_part_and_resumes_only_missing_ranges(tmp_path, range_server):
+    data = PAYLOAD[:1024 * 1024]
+    digest = hashlib.sha256(data).hexdigest()
+    destination = tmp_path / 'cancelled.safetensors'
+    cancel = threading.Event()
+    calls = []
+
+    def handler(request):
+        rng = request.headers.get('range')
+        calls.append(rng)
+        if rng == 'bytes=0-0':
+            return httpx.Response(206, content=data[:1], headers={'content-range': f'bytes 0-0/{len(data)}'})
+        start, end = (int(value) for value in rng.removeprefix('bytes=').split('-'))
+        return httpx.Response(206, content=data[start:end + 1])
+
+    with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
+        def progress(done, total):
+            if done >= 256 * 1024:
+                cancel.set()
+        with pytest.raises(ComfyUICancelled):
+            modelscope.download(client, 'https://example.test/model', destination,
+                                size=len(data), sha256=digest, workers=1,
+                                chunk_bytes=256 * 1024, progress=progress, cancel=cancel)
+        part = destination.with_name(destination.name + '.part')
+        meta = json.loads(part.with_name(part.name + '.json').read_text())
+        assert not destination.exists() and part.exists()
+        assert meta['done'] == [[0, 0, 256 * 1024 - 1]]
+        assert calls == ['bytes=0-0', 'bytes=0-262143']
+        before = list(calls)
+        result = modelscope.download(client, 'https://example.test/model', destination,
+                                     size=len(data), sha256=digest, workers=2,
+                                     chunk_bytes=256 * 1024, cancel=threading.Event())
+    assert result == 'downloaded' and destination.read_bytes() == data
+    resumed = calls[len(before):]
+    assert 'bytes=0-262143' not in resumed
+    assert set(resumed) - {'bytes=0-0'} == {f'bytes={start}-{start + 256 * 1024 - 1}'
+                                            for start in range(256 * 1024, len(data), 256 * 1024)}
+
+
+def test_download_preset_cancel_skips_hashing_and_keeps_destination(tmp_path, monkeypatch):
+    data = b'complete-model-bytes'
+    digest = hashlib.sha256(data).hexdigest()
+    destination = tmp_path / 'model.bin'
+    destination.write_bytes(data)
+    before = destination.stat()
+    hashed = []
+    monkeypatch.setattr(modelscope, 'sha256_file',
+                        lambda *args, **kwargs: hashed.append(args) or digest)
+    cancel = threading.Event()
+    cancel.set()
+    with httpx.Client(transport=httpx.MockTransport(lambda _: pytest.fail('unexpected request'))) as client:
+        with pytest.raises(ComfyUICancelled):
+            modelscope.download(client, 'https://example.test/model', destination,
+                                size=len(data), sha256=digest, cancel=cancel)
+    assert hashed == []
+    assert destination.read_bytes() == data
+    assert destination.stat().st_mtime_ns == before.st_mtime_ns
+    assert not destination.with_name(destination.name + '.part').exists()
+
+
+def test_download_cancel_races_completion_without_publishing_partial(tmp_path):
+    data = b'race-model-bytes'
+    digest = hashlib.sha256(data).hexdigest()
+    destination = tmp_path / 'model.bin'
+    cancel = threading.Event()
+    calls = []
+
+    def handler(request):
+        rng = request.headers.get('range')
+        calls.append(rng)
+        if rng == 'bytes=0-0':
+            return httpx.Response(206, content=data[:1], headers={'content-range': f'bytes 0-0/{len(data)}'})
+        return httpx.Response(206, content=data)
+
+    def progress(done, total):
+        if done == total:
+            cancel.set()
+
+    with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
+        with pytest.raises(ComfyUICancelled):
+            modelscope.download(client, 'https://example.test/model', destination,
+                                size=len(data), sha256=digest, workers=1, chunk_bytes=len(data),
+                                progress=progress, cancel=cancel)
+        part = destination.with_name(destination.name + '.part')
+        meta = json.loads(part.with_name(part.name + '.json').read_text())
+        assert not destination.exists() and meta['done'] == [[0, 0, len(data) - 1]]
+        calls.clear()
+        assert modelscope.download(client, 'https://example.test/model', destination,
+                                   size=len(data), sha256=digest, cancel=threading.Event()) == 'downloaded'
+    assert destination.read_bytes() == data
+    assert calls == ['bytes=0-0'] or calls == []
+
+
+def test_download_cancel_stops_an_active_network_write(tmp_path):
+    data = b'x' * (2 * 1024 * 1024)
+
+    class SlowHandler(BaseHTTPRequestHandler):
+        written = threading.Event()
+        release = threading.Event()
+
+        def do_GET(self):
+            header = self.headers.get('Range')
+            if header != f'bytes=0-{len(data) - 1}':
+                body = data[:1]
+                self.send_response(206)
+                self.send_header('Content-Range', f'bytes 0-0/{len(data)}')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(206)
+            self.send_header('Content-Range', f'bytes 0-{len(data) - 1}/{len(data)}')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data[:1024 * 1024])
+            self.wfile.flush()
+            self.written.set()
+            self.release.wait(5)
+            try:
+                self.wfile.write(data[1024 * 1024:])
+                self.wfile.flush()
+            except OSError:
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), SlowHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    destination = tmp_path / 'slow.bin'
+    cancel = threading.Event()
+    outcome = {}
+
+    def run():
+        try:
+            with httpx.Client() as client:
+                modelscope.download(client, f'http://127.0.0.1:{server.server_address[1]}/slow',
+                                    destination, size=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                                    workers=1, chunk_bytes=len(data), cancel=cancel)
+        except BaseException as error:
+            outcome['error'] = error
+
+    try:
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        assert SlowHandler.written.wait(5)
+        cancel.set()
+        SlowHandler.release.set()
+        worker.join(5)
+        assert not worker.is_alive()
+    finally:
+        server.shutdown()
+    assert isinstance(outcome['error'], ComfyUICancelled)
+    assert not destination.exists()
+    part = destination.with_name(destination.name + '.part')
+    meta = json.loads(part.with_name(part.name + '.json').read_text())
+    assert meta['done'] == []
+
+
+def test_parallel_downloads_cancel_only_target_and_keep_peer_finished(tmp_path):
+    payloads = {'a': b'a' * 1024, 'b': b'b' * 1024}
+    digests = {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()}
+    started = {name: threading.Event() for name in payloads}
+    release = {name: threading.Event() for name in payloads}
+    cancelled = threading.Event()
+
+    def handler(request):
+        name = request.url.path.strip('/').split('/')[-1]
+        data = payloads[name]
+        rng = request.headers.get('range')
+        if rng == 'bytes=0-0':
+            return httpx.Response(206, content=data[:1],
+                                  headers={'content-range': f'bytes 0-0/{len(data)}'})
+        started[name].set()
+        release[name].wait(5)
+        if name == 'a' and cancelled.is_set():
+            return httpx.Response(206, content=data)
+        return httpx.Response(206, content=data)
+
+    outcomes = {}
+    def run(name, cancel):
+        try:
+            destination = tmp_path / f'{name}.bin'
+            with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
+                outcomes[name] = modelscope.download(
+                    client, f'https://example.test/{name}', destination,
+                    size=len(payloads[name]), sha256=digests[name], workers=1,
+                    chunk_bytes=len(payloads[name]), cancel=cancel)
+        except BaseException as error:
+            outcomes[name] = error
+
+    threads = {
+        'a': threading.Thread(target=run, args=('a', cancelled)),
+        'b': threading.Thread(target=run, args=('b', threading.Event())),
+    }
+    for thread in threads.values():
+        thread.start()
+    assert started['a'].wait(5) and started['b'].wait(5)
+    cancelled.set()
+    release['a'].set()
+    release['b'].set()
+    for thread in threads.values():
+        thread.join(5)
+        assert not thread.is_alive()
+    assert isinstance(outcomes['a'], ComfyUICancelled)
+    assert not (tmp_path / 'a.bin').exists()
+    assert (tmp_path / 'a.bin.part').exists()
+    assert outcomes['b'] == 'downloaded'
+    assert (tmp_path / 'b.bin').read_bytes() == payloads['b']
+
+
+def test_uninstall_cleans_scoped_partials_and_subset_completion_ignores_unselected_partials(tmp_path):
+    from opendirector.local_comfyui import catalog
+    from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller as Installer
+
+    installer = Installer(tmp_path)
+    layout = installer.layout
+    layout.ensure()
+    layout.state.write_text(json.dumps({
+        'capabilities': ['t2v', 'r2v'], 'enabledCapabilities': ['t2v', 'r2v']}))
+    frame = layout.models / h3_lite.FRAME_MODEL.path
+    reference = layout.models / h3_lite.REFERENCE_MODEL.path
+    common = layout.models / h3_lite.TEXT_ENCODER.path
+    for destination in (frame, reference, common):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        part = destination.with_name(destination.name + '.part')
+        part.write_bytes(b'x')
+        part.with_name(part.name + '.json').write_text('{}')
+
+    installer.uninstall(capabilities=['t2v'])
+    assert not frame.exists()
+    assert not frame.with_name(frame.name + '.part').exists()
+    assert not frame.with_name(frame.name + '.part.json').exists()
+    assert reference.with_name(reference.name + '.part').exists()
+    assert common.with_name(common.name + '.part').exists()
+    for destination in (common, reference):
+        destination.with_name(destination.name + '.part').unlink(missing_ok=True)
+        destination.with_name(destination.name + '.part.json').unlink(missing_ok=True)
+
+    layout.state.write_text(json.dumps({
+        'capabilities': ['t2v'], 'enabledCapabilities': ['t2v']}))
+    assert installer.interrupted_progress() is None
+    reference_part = reference.with_name(reference.name + '.part')
+    reference_part.write_bytes(b'x')
+    assert installer.interrupted_progress() is None
+    layout.state.write_text(json.dumps({
+        'capabilities': ['t2v', 'r2v'], 'enabledCapabilities': ['t2v']}))
+    partial = installer.interrupted_progress()
+    assert partial and partial['artifact'] == h3_lite.REFERENCE_MODEL.path
+    layout.state.write_text(json.dumps({
+        'capabilities': ['t2v'], 'enabledCapabilities': ['t2v']}))
+    frame_part = frame.with_name(frame.name + '.part')
+    frame_part.write_bytes(b'y')
+    assert installer.interrupted_progress()['artifact'] == h3_lite.FRAME_MODEL.path
+
+    installer.uninstall(models=True)
+    for destination in (frame, reference, common):
+        assert not destination.exists()
+        assert not destination.with_name(destination.name + '.part').exists()
+        assert not destination.with_name(destination.name + '.part.json').exists()
+    assert installer.interrupted_progress() is None
+
+    runtime = layout.root / 'runtime'
+    package_part = runtime / 'ComfyUI_windows_portable_nvidia.7z.part'
+    package_part.parent.mkdir(parents=True, exist_ok=True)
+    package_part.write_bytes(b'partial')
+    installer.uninstall(framework=True)
+    assert not runtime.exists()
+
+
+def test_uninstall_keeps_partials_outside_selected_scope(tmp_path):
+    from opendirector.local_comfyui import catalog
+    from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller as Installer
+
+    installer = Installer(tmp_path)
+    layout = installer.layout
+    layout.ensure()
+    frame = layout.models / h3_lite.FRAME_MODEL.path
+    reference = layout.models / h3_lite.REFERENCE_MODEL.path
+    runtime_package = layout.portable.parent / catalog.RUNTIME_ARTIFACTS[0].filename
+
+    def write_partial(destination):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        part = destination.with_name(destination.name + '.part')
+        part.write_bytes(b'partial')
+        meta = part.with_name(part.name + '.json')
+        meta.write_text('{}')
+        return part, meta
+
+    def clear_all():
+        for destination in (frame, reference, runtime_package):
+            installer._remove_partial(destination)
+
+    layout.state.write_text(json.dumps({
+        'capabilities': ['t2v', 'r2v'], 'enabledCapabilities': ['t2v', 'r2v']}))
+    frame_part, frame_meta = write_partial(frame)
+    reference_part, reference_meta = write_partial(reference)
+    runtime_part, runtime_meta = write_partial(runtime_package)
+    installer.uninstall(capabilities=['t2v'])
+    assert not frame_part.exists() and not frame_meta.exists()
+    assert reference_part.exists() and reference_meta.exists()
+    assert runtime_part.exists() and runtime_meta.exists()
+    clear_all()
+
+    frame_part, frame_meta = write_partial(frame)
+    reference_part, reference_meta = write_partial(reference)
+    runtime_part, runtime_meta = write_partial(runtime_package)
+    installer.uninstall(models=True)
+    assert not frame_part.exists() and not frame_meta.exists()
+    assert not reference_part.exists() and not reference_meta.exists()
+    assert runtime_part.exists() and runtime_meta.exists()
+    clear_all()
+
+    frame_part, frame_meta = write_partial(frame)
+    reference_part, reference_meta = write_partial(reference)
+    runtime_part, runtime_meta = write_partial(runtime_package)
+    installer.uninstall(framework=True)
+    assert frame_part.exists() and frame_meta.exists()
+    assert reference_part.exists() and reference_meta.exists()
+    assert not runtime_part.exists() and not runtime_meta.exists()
+    clear_all()
+
+    frame_part, frame_meta = write_partial(frame)
+    runtime_part, runtime_meta = write_partial(runtime_package)
+    installer.uninstall()
+    assert not frame_part.exists() and not frame_meta.exists()
+    assert not runtime_part.exists() and not runtime_meta.exists()
+
+
+def test_download_cancel_interrupts_stalled_response_without_server_release(tmp_path):
+    data = b'x' * (2 * 1024 * 1024)
+    digest = hashlib.sha256(data).hexdigest()
+    sent = threading.Event()
+    disconnected = threading.Event()
+
+    class StalledHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            start_header = self.headers.get('Range')
+            if start_header == 'bytes=0-0':
+                self.send_response(206)
+                self.send_header('Content-Range', f'bytes 0-0/{len(data)}')
+                self.send_header('Content-Length', '1')
+                self.end_headers()
+                self.wfile.write(data[:1])
+                return
+            self.send_response(206)
+            self.send_header('Content-Range', f'bytes 0-{len(data) - 1}/{len(data)}')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data[:1024 * 1024])
+            self.wfile.flush()
+            sent.set()
+            self.connection.settimeout(5)
+            try:
+                self.rfile.read(1)
+            except OSError:
+                pass
+            disconnected.set()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), StalledHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    destination = tmp_path / 'stalled.bin'
+    cancel = threading.Event()
+    outcome = {}
+
+    def run_target():
+        try:
+            with httpx.Client() as client:
+                modelscope.download(client, f'http://127.0.0.1:{server.server_address[1]}/stalled',
+                                    destination, size=len(data), sha256=digest, workers=1,
+                                    chunk_bytes=len(data), cancel=cancel)
+        except BaseException as error:
+            outcome['error'] = error
+
+    try:
+        worker = threading.Thread(target=run_target, daemon=True)
+        worker.start()
+        assert sent.wait(5)
+        cancel.set()
+        worker.join(3)
+        assert not worker.is_alive(), 'stalled response did not wake on cancellation'
+        assert disconnected.wait(3), 'cancelled client did not close the stalled response'
+    finally:
+        server.shutdown()
+    assert isinstance(outcome['error'], ComfyUICancelled)
+    assert not destination.exists()
+    assert destination.with_name(destination.name + '.part').exists()
+
+
+def test_verification_and_part_hash_are_cancel_aware(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import modelscope
+    from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller as Installer
+
+    data = b'a' * (2 * 1024 * 1024)
+    digest = hashlib.sha256(data).hexdigest()
+    complete = tmp_path / 'verified.bin'
+    complete.write_bytes(data)
+    cancel = threading.Event()
+    real_sha256 = hashlib.sha256
+
+    class CancelAfterFirstBlock:
+        def __init__(self):
+            self.inner = real_sha256()
+
+        def update(self, chunk):
+            self.inner.update(chunk)
+            cancel.set()
+
+        def hexdigest(self):
+            return self.inner.hexdigest()
+
+    monkeypatch.setattr(modelscope.hashlib, 'sha256', CancelAfterFirstBlock)
+    with pytest.raises(ComfyUICancelled):
+        modelscope.verify(complete, len(data), digest, cancel=cancel)
+    cancel.clear()
+    part_destination = tmp_path / 'partial.bin'
+
+    def transport_handler(request):
+        header = request.headers.get('range')
+        if header == 'bytes=0-0':
+            return httpx.Response(206, content=data[:1],
+                                  headers={'content-range': f'bytes 0-0/{len(data)}'})
+        return httpx.Response(206, content=data,
+                              headers={'content-range': f'bytes 0-{len(data) - 1}/{len(data)}'})
+
+    transport = httpx.MockTransport(transport_handler)
+    with httpx.Client(transport=transport, follow_redirects=True) as client:
+        with pytest.raises(ComfyUICancelled):
+            modelscope.download(client, 'https://example.test/partial', part_destination,
+                                size=len(data), sha256=digest, workers=1, chunk_bytes=len(data),
+                                cancel=cancel)
+    assert not part_destination.exists()
+    assert part_destination.with_name(part_destination.name + '.part').exists()
+
+    installer = Installer(tmp_path / 'source')
+    route = object()
+    original_select = installer._from_source
+    monkeypatch.setattr(modelscope.hashlib, 'sha256', real_sha256)
+
+    class Route:
+        name = 'test'
+
+        async def select(self, cancel=None):
+            return 'https://example.test'
+
+        def failed(self):
+            pass
+
+    cancel.clear()
+
+    def integrity(endpoint):
+        cancel.set()
+        raise ComfyUIError('local_h3_integrity', path='weights/model.bin')
+
+    monkeypatch.setattr('opendirector.local_comfyui.installer.asyncio.run', lambda value: 'https://example.test')
+    with pytest.raises(ComfyUIError) as error:
+        original_select(Route(), integrity, cancel)
+    assert error.value.code == 'local_h3_integrity'
+
+
+def test_installer_run_cancel_stops_descendant_writer_while_peer_continues(tmp_path, monkeypatch):
+    import signal
+    import subprocess
+    import sys
+    import time
+    from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller as Installer
+
+    target = Installer(tmp_path / 'target')
+    peer = Installer(tmp_path / 'peer')
+    target.layout.ensure()
+    peer.layout.ensure()
+    child_pid_file = tmp_path / 'child.pid'
+    target_tick = tmp_path / 'target.tick'
+    target_ready = tmp_path / 'target.ready'
+    peer_tick = tmp_path / 'peer.tick'
+    peer_release = tmp_path / 'peer.release'
+    child_code = (
+        'import os, pathlib, time\n'
+        f'p = pathlib.Path({str(target_tick)!r})\n'
+        f'pathlib.Path({str(child_pid_file)!r}).write_text(str(os.getpid()))\n'
+        'while True:\n'
+        "    with p.open('a') as f:\n"
+        "        f.write('x')\n"
+        '        f.flush()\n'
+        '    time.sleep(0.02)\n'
+    )
+    parent_code = (
+        'import pathlib, subprocess, sys, time\n'
+        f'subprocess.Popen([sys.executable, "-c", {child_code!r}])\n'
+        f'pathlib.Path({str(target_ready)!r}).write_text("ready")\n'
+        "print('ready', flush=True)\n"
+        'time.sleep(60)\n'
+    )
+    peer_code = (
+        'import pathlib, time\n'
+        f'p = pathlib.Path({str(peer_tick)!r})\n'
+        f'release = pathlib.Path({str(peer_release)!r})\n'
+        'while not release.exists():\n'
+        "    with p.open('a') as f:\n"
+        "        f.write('y')\n"
+        '        f.flush()\n'
+        '    time.sleep(0.02)\n'
+        "print('peer-done', flush=True)\n"
+    )
+    cancel = threading.Event()
+    target_outcome = {}
+    peer_outcome = {}
+
+    def run_target():
+        try:
+            target._run([sys.executable, '-c', parent_code], cancel=cancel)
+        except BaseException as error:
+            target_outcome['error'] = error
+
+    def run_peer():
+        try:
+            peer._run([sys.executable, '-c', peer_code])
+        except BaseException as error:
+            peer_outcome['error'] = error
+
+    target_thread = threading.Thread(target=run_target, daemon=True)
+    peer_thread = threading.Thread(target=run_peer, daemon=True)
+    child_pid = None
+    try:
+        peer_thread.start()
+        target_thread.start()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not (target_ready.exists() and child_pid_file.exists()
+                                                   and target_tick.exists() and peer_tick.exists()):
+            time.sleep(0.05)
+        assert child_pid_file.exists() and target_tick.exists() and peer_tick.exists()
+        child_pid = int(child_pid_file.read_text())
+        cancel.set()
+        target_thread.join(5)
+        assert not target_thread.is_alive()
+        assert isinstance(target_outcome.get('error'), ComfyUICancelled)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            pytest.fail('descendant writer survived cancellation')
+        before = target_tick.stat().st_size
+        time.sleep(0.15)
+        assert target_tick.stat().st_size == before
+        peer_before = peer_tick.stat().st_size
+        time.sleep(0.15)
+        assert peer_tick.stat().st_size > peer_before
+        assert peer_thread.is_alive()
+        peer_release.write_text('go')
+        peer_thread.join(5)
+        assert not peer_thread.is_alive()
+        assert 'error' not in peer_outcome
+    finally:
+        peer_release.write_text('go')
+        if child_pid:
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except OSError:
+                pass
+        for thread in (target_thread, peer_thread):
+            if thread.is_alive():
+                thread.join(1)
+
+
+def test_installer_run_natural_parent_exit_cleans_descendant(tmp_path):
+    import signal
+    import subprocess
+    import sys
+    import time
+    from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller as Installer
+
+    installer = Installer(tmp_path / 'natural')
+    installer.layout.ensure()
+    pid_file = tmp_path / 'natural-child.pid'
+    tick = tmp_path / 'natural.tick'
+    child_code = (
+        'import os, pathlib, time\n'
+        f'p = pathlib.Path({str(tick)!r})\n'
+        f'pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))\n'
+        'while True:\n'
+        "    with p.open('a') as f:\n"
+        "        f.write('z')\n"
+        '        f.flush()\n'
+        '    time.sleep(0.02)\n'
+    )
+    parent_code = (
+        'import subprocess, sys, time\n'
+        f'subprocess.Popen([sys.executable, "-c", {child_code!r}])\n'
+        "print('parent-ready', flush=True)\n"
+        'time.sleep(0.3)\n'
+    )
+    child_pid = None
+    try:
+        detail = installer._run([sys.executable, '-c', parent_code])
+        assert detail == 'parent-ready'
+        child_pid = int(pid_file.read_text())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            pytest.fail('descendant survived natural parent completion')
+        before = tick.stat().st_size
+        time.sleep(0.15)
+        assert tick.stat().st_size == before
+    finally:
+        if child_pid:
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def test_installer_run_reports_unconfirmed_cleanup_after_natural_exit(tmp_path, monkeypatch):
+    import signal
+    import sys
+    import time
+    from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller as Installer
+
+    installer = Installer(tmp_path / 'unconfirmed')
+    installer.layout.ensure()
+    pid_file = tmp_path / 'unconfirmed-child.pid'
+    child_code = (
+        'import os, pathlib, time\n'
+        f'pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))\n'
+        'time.sleep(30)\n'
+    )
+    parent_code = (
+        'import subprocess, sys, time\n'
+        f'subprocess.Popen([sys.executable, "-c", {child_code!r}])\n'
+        "print('parent-ready', flush=True)\n"
+        'time.sleep(0.2)\n'
+    )
+    monkeypatch.setattr(Installer, '_terminate_process', staticmethod(lambda *args, **kwargs: False))
+    child_pid = None
+    try:
+        with pytest.raises(ComfyUIError) as error:
+            installer._run([sys.executable, '-c', parent_code])
+        assert error.value.code == 'local_model_cancel'
+        child_pid = int(pid_file.read_text())
+    finally:
+        if child_pid:
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def test_download_cancel_interrupts_pre_header_stall_without_server_release(tmp_path):
+    data = b'x' * 4096
+    digest = hashlib.sha256(data).hexdigest()
+    accepted = threading.Event()
+    released = threading.Event()
+
+    class PreHeaderHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.headers.get('Range') == 'bytes=0-0':
+                self.send_response(206)
+                self.send_header('Content-Range', f'bytes 0-0/{len(data)}')
+                self.send_header('Content-Length', '1')
+                self.end_headers()
+                self.wfile.write(data[:1])
+                return
+            accepted.set()
+            released.wait(5)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), PreHeaderHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    destination = tmp_path / 'preheader.bin'
+    cancel = threading.Event()
+    outcome = {}
+
+    def run_target():
+        try:
+            with httpx.Client(timeout=httpx.Timeout(120, connect=5)) as client:
+                modelscope.download(client, f'http://127.0.0.1:{server.server_address[1]}/preheader',
+                                    destination, size=len(data), sha256=digest, workers=1,
+                                    chunk_bytes=len(data), cancel=cancel)
+        except BaseException as error:
+            outcome['error'] = error
+
+    worker = threading.Thread(target=run_target, daemon=True)
+    try:
+        worker.start()
+        assert accepted.wait(5)
+        cancel.set()
+        worker.join(2)
+        assert not worker.is_alive(), 'pre-header stalled request did not wake on cancellation'
+    finally:
+        released.set()
+        server.shutdown()
+        worker.join(2)
+    assert isinstance(outcome.get('error'), ComfyUICancelled)
+    assert not destination.exists()
+    assert destination.with_name(destination.name + '.part').exists()
+
+
+def test_install_preflight_verification_honors_cancel_on_resume(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from opendirector.local_comfyui import catalog
+    from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller as Installer
+
+    payload = b'cached-weight'
+    item = catalog.Artifact('diffusion_models/cached.safetensors', len(payload),
+                            hashlib.sha256(payload).hexdigest())
+    installer = Installer(tmp_path / 'root')
+    installer.layout.models = tmp_path / 'models'
+    target = installer.layout.models / item.path
+    target.parent.mkdir(parents=True)
+    target.write_bytes(payload)
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
+    monkeypatch.setattr(Installer, 'platform_ok', True)
+    monkeypatch.setattr(local_hardware, 'existing_parent', lambda path: SimpleNamespace(
+        stat=lambda: SimpleNamespace(st_dev=1)))
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 << 30)
+    started = threading.Event()
+    real_sha = modelscope.sha256_file
+
+    def slow_sha(path, block=8 * 1024 ** 2, cancel=None):
+        started.set()
+        deadline = time.monotonic() + 5
+        while not (cancel is not None and cancel.is_set()):
+            if time.monotonic() > deadline:
+                raise AssertionError('preflight verification ignored cancellation')
+            time.sleep(0.01)
+        return real_sha(path, block=block, cancel=cancel)
+
+    monkeypatch.setattr(modelscope, 'sha256_file', slow_sha)
+    monkeypatch.setattr(installer, 'ensure_source',
+                        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('source reached')))
+    cancel = threading.Event()
+    outcome = {}
+
+    def run_install():
+        try:
+            installer.install(accept_license=True, cancel=cancel)
+        except BaseException as error:
+            outcome['error'] = error
+
+    worker = threading.Thread(target=run_install, daemon=True)
+    worker.start()
+    assert started.wait(5)
+    cancel.set()
+    worker.join(3)
+    assert not worker.is_alive(), 'preflight verification blocked cancellation'
+    assert isinstance(outcome.get('error'), ComfyUICancelled)
+    assert not (installer.layout.root / 'state.json').exists()
+
+
+def test_source_selection_cancel_aborts_stalled_mirror_probe(tmp_path, monkeypatch):
+    import asyncio
+
+    from opendirector import local_download_sources as sources
+    from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller as Installer
+
+    (tmp_path / 'download-sources.toml').write_text(
+        '[policy]\nmode="custom"\nprobe_timeout_ms=15000\n'
+        '[sources.modelscope]\nmirrors=["https://stalled.test"]', encoding='utf-8')
+    started = threading.Event()
+    interrupted = threading.Event()
+
+    async def probe(*args, **kwargs):
+        started.set()
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            interrupted.set()
+            raise
+        return 0.1
+
+    monkeypatch.setattr(sources, 'endpoint_probe', probe)
+    cancel = threading.Event()
+
+    def trigger():
+        assert started.wait(5)
+        time.sleep(0.1)
+        cancel.set()
+
+    trigger_thread = threading.Thread(target=trigger, daemon=True)
+    trigger_thread.start()
+    route = sources.SourceRoute(tmp_path, 'modelscope', '/weight.bin')
+    installer = Installer(tmp_path / 'h3')
+
+    def transfer(endpoint):
+        raise AssertionError('transfer must not start after cancellation')
+
+    began = time.monotonic()
+    with pytest.raises(ComfyUICancelled):
+        installer._from_source(route, transfer, cancel)
+    elapsed = time.monotonic() - began
+    trigger_thread.join(2)
+    assert elapsed < 2
+    assert interrupted.wait(1)
+
+
+def test_windows_no_job_cleanup_requires_descendant_verification(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from opendirector.local_comfyui import installer as module, process_tree
+    from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller as Installer
+
+    monkeypatch.setattr(module, 'os', SimpleNamespace(name='nt', environ=os.environ))
+
+    class Process:
+        pid = 4242
+
+        def poll(self):
+            return 0
+
+    process = Process()
+    monkeypatch.setattr(process_tree, 'descendant_processes', lambda pid: {99})
+    assert Installer._cleanup_confirmed(process) is False
+    monkeypatch.setattr(process_tree, 'descendant_processes', lambda pid: set())
+    assert Installer._cleanup_confirmed(process) is True
+    monkeypatch.setattr(process_tree, 'descendant_processes', lambda pid: None)
+    assert Installer._cleanup_confirmed(process) is False
+
+    calls = []
+
+    def taskkill(args, **kwargs):
+        calls.append(args)
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(module.subprocess, 'run', taskkill)
+    results = iter([{99}, {99}, None])
+    monkeypatch.setattr(process_tree, 'descendant_processes', lambda pid: next(results))
+    assert Installer._terminate_process(process) is False
+    assert calls == [['taskkill', '/PID', '99', '/T', '/F']]
+
+    installer = Installer(tmp_path / 'no-job')
+    monkeypatch.setattr(process_tree, 'descendant_processes', lambda pid: None)
+    assert installer._terminate_record(process) is False
+    assert installer._cancel_cleanup_failed is True
+
+
+def test_windows_no_job_termination_verifies_descendants_are_cleared(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from opendirector.local_comfyui import installer as module, process_tree
+    from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller as Installer
+
+    monkeypatch.setattr(module, 'os', SimpleNamespace(name='nt', environ=os.environ))
+
+    class Process:
+        pid = 4242
+
+        def poll(self):
+            return 0
+
+    process = Process()
+    calls = []
+
+    def taskkill(args, **kwargs):
+        calls.append(args)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(module.subprocess, 'run', taskkill)
+    results = iter([{99}, {99}, set()])
+    monkeypatch.setattr(process_tree, 'descendant_processes', lambda pid: next(results))
+    assert Installer._terminate_process(process) is True
+    assert calls == [['taskkill', '/PID', '99', '/T', '/F']]
+
+
+def test_verify_and_directory_size_honor_already_set_cancel(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import catalog
+
+    data = b'cached' * 1024
+    digest = hashlib.sha256(data).hexdigest()
+    complete = tmp_path / 'complete.bin'
+    complete.write_bytes(data)
+    cancel = threading.Event()
+    cancel.set()
+    hashed = []
+    monkeypatch.setattr(modelscope, 'sha256_file',
+                        lambda *args, **kwargs: hashed.append(args) or '')
+    with pytest.raises(ComfyUICancelled):
+        modelscope.verify(complete, len(data), digest, cancel=cancel)
+    assert hashed == []
+    runtime = tmp_path / 'runtime' / f'portable-{catalog.COMFYUI_VERSION}'
+    runtime.mkdir(parents=True)
+    (runtime / 'marker.bin').write_bytes(b'x')
+    with pytest.raises(ComfyUICancelled):
+        hardware.runtime_space(tmp_path, True, cancel=cancel)
+
+
+def test_cancellable_clone_preserves_config_and_custom_mounts():
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, content=b'ok')
+
+    client = httpx.Client(
+        trust_env=False, auth=('user', 'pass'), params={'token': 'secret'},
+        headers={'X-Test': '1'}, follow_redirects=True, max_redirects=9,
+        timeout=httpx.Timeout(12, connect=3),
+        mounts={'http://models.test': httpx.MockTransport(handler)},
+    )
+    clone = modelscope._cancellable_client(client)
+    try:
+        assert clone._trust_env is False
+        assert clone._params['token'] == 'secret'
+        assert clone.headers['X-Test'] == '1'
+        assert clone.follow_redirects is True and clone.max_redirects == 9
+        assert clone._auth is client._auth
+        assert [pattern.pattern for pattern in clone._mounts] == [
+            pattern.pattern for pattern in client._mounts]
+        with clone.stream('GET', 'http://models.test/file') as response:
+            assert response.read() == b'ok'
+        request = requests[0]
+        assert request.url.params['token'] == 'secret'
+        assert request.headers['X-Test'] == '1'
+        assert request.headers['Authorization'].startswith('Basic ')
+    finally:
+        clone.close()
+
+
+def test_cancel_enabled_download_preserves_env_proxy_mounts_and_cancels_target_only(
+        tmp_path, monkeypatch):
+    data = b'proxy-data-' * 512
+    digest = hashlib.sha256(data).hexdigest()
+    stalled = threading.Event()
+    release = threading.Event()
+    seen = []
+
+    class ProxyHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            target = self.path.split('?', 1)[0].rstrip('/').rsplit('/', 1)[-1]
+            rng = self.headers.get('Range')
+            seen.append((target, rng))
+            if target == 'a' and rng != 'bytes=0-0':
+                stalled.set()
+                release.wait(5)
+                return
+            if rng == 'bytes=0-0':
+                self.send_response(206)
+                self.send_header('Content-Range', f'bytes 0-0/{len(data)}')
+                self.send_header('Content-Length', '1')
+                self.end_headers()
+                self.wfile.write(data[:1])
+                return
+            if rng is None:
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            self.send_response(206)
+            self.send_header('Content-Range', f'bytes 0-{len(data) - 1}/{len(data)}')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), ProxyHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    proxy = f'http://127.0.0.1:{server.server_address[1]}'
+    monkeypatch.setenv('HTTP_PROXY', proxy)
+    monkeypatch.setenv('http_proxy', proxy)
+    for name in ('NO_PROXY', 'no_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'):
+        monkeypatch.delenv(name, raising=False)
+    client = httpx.Client(trust_env=True, timeout=httpx.Timeout(120, connect=5))
+    target_destination = tmp_path / 'target.bin'
+    peer_destination = tmp_path / 'peer.bin'
+    cancel = threading.Event()
+    peer_cancel = threading.Event()
+    target_error = {}
+    peer_error = {}
+
+    def run_target():
+        try:
+            modelscope.download(client, 'http://models.test/a', target_destination,
+                                size=len(data), sha256=digest, workers=1,
+                                chunk_bytes=len(data), cancel=cancel)
+        except BaseException as error:
+            target_error['error'] = error
+
+    def run_peer():
+        try:
+            modelscope.download(client, 'http://models.test/b', peer_destination,
+                                size=len(data), sha256=digest, workers=1,
+                                chunk_bytes=len(data), cancel=peer_cancel)
+        except BaseException as error:
+            peer_error['error'] = error
+
+    target_thread = threading.Thread(target=run_target, daemon=True)
+    peer_thread = threading.Thread(target=run_peer, daemon=True)
+    try:
+        assert client._mounts
+        target_thread.start()
+        assert stalled.wait(5)
+        peer_thread.start()
+        peer_thread.join(3)
+        assert not peer_thread.is_alive()
+        assert 'error' not in peer_error
+        assert peer_destination.read_bytes() == data
+        assert target_thread.is_alive()
+        cancel.set()
+        target_thread.join(2)
+        assert not target_thread.is_alive()
+    finally:
+        release.set()
+        server.shutdown()
+        target_thread.join(2)
+        peer_thread.join(2)
+        client.close()
+    assert isinstance(target_error.get('error'), ComfyUICancelled)
+    assert not target_destination.exists()
+    assert {name for name, _ in seen} >= {'a', 'b'}
+    assert all(name in {'a', 'b'} for name, _ in seen)
