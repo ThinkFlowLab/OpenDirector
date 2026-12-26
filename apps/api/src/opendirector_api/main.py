@@ -2,6 +2,7 @@ import asyncio
 from dataclasses import replace
 from contextlib import asynccontextmanager
 import logging
+import secrets
 import sqlite3
 from urllib.parse import urlparse
 from uuid import UUID
@@ -12,6 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from filelock import Timeout
 
+from opendirector.domain.access import AccessConfig, local_access_config
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_message
 from opendirector.domain.creation.harness_sources import HARNESS_CAPABILITIES, capability_fingerprint
 from opendirector.domain.generation import GenerationError
@@ -45,6 +47,7 @@ from opendirector.infrastructure.cuda_inference import inference_backend
 from opendirector.integrations.chat_completions import ChatCompletions
 from opendirector_api.creation import creation_routes, preview_until_disconnect
 from opendirector_api.event_hub import ProjectEventHub
+from opendirector_api.access import AccessMiddleware
 from opendirector_api.agent import agent_routes
 from opendirector_api.memory import memory_routes
 from opendirector_api.motion import motion_routes
@@ -88,12 +91,13 @@ def entry_model_options(entry) -> dict:
 
 def create_app(store: LocalProjects | None = None, chat_provider=None, generation_provider=None, capability_probe=None,
                *, local_inference_backend=None, desktop_updates=None, desktop_media=None, pick_media=None,
-               lan_access: LanAccess | None = None) -> FastAPI:
+               lan_access: LanAccess | None = None, access_config: AccessConfig | None = None,
+               motion_internal_base_url: str | None = None) -> FastAPI:
     from .live_folders import LiveFolders
 
     def build(initial=None, backend=None):
         return _build_app(initial, chat_provider, generation_provider, capability_probe,
-                          backend, desktop_updates, desktop_media, pick_media, lan_access)
+                          backend, desktop_updates, desktop_media, pick_media, lan_access, access_config, motion_internal_base_url)
 
     app = build(store, local_inference_backend)
     if app.state.project_store is not None:
@@ -102,11 +106,13 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
 
 
 def _build_app(store, chat_provider, generation_provider, capability_probe, local_inference_backend,
-               desktop_updates, desktop_media, pick_media, lan_access):
+               desktop_updates, desktop_media, pick_media, lan_access, access_config, motion_internal_base_url):
     configure_runtime()
+    if access_config is None:
+        access_config = local_access_config()
     startup = startup_folders()
     if startup.unavailable:
-        return recovery_app(FolderSettings(startup), lan_access)
+        return recovery_app(FolderSettings(startup), lan_access, access_config)
     if store is None:
         store = LocalProjects(startup.repository)
         FolderSettings(startup).opened()
@@ -217,6 +223,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                                 await asyncio.to_thread(engine.manager.shutdown)
 
     app = FastAPI(title="OpenDirector Local API", version="0.1.10", lifespan=lifespan)
+    app.state.internal_access_token = None if lan_access is not None else secrets.token_urlsafe(32)
     event_hub = ProjectEventHub()
     if desktop_media is not None:
         from opendirector.application.library.linked_imports import LinkedImports
@@ -245,6 +252,8 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
         **({'imports': linked_imports.preparing_count()} if linked_imports else {}))
     app.state.local_engines = engines
     app.state.local_models = local_models
+    app.state.lan_access = lan_access
+    app.state.motion_internal_base_url = motion_internal_base_url
 
 
     @app.exception_handler(RequestValidationError)
@@ -608,7 +617,17 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     register_tool_routes(creation_tools, '/api/creation/projects/{project_id}/tool-tasks')
 
     register_web(app, lan_access)
+    install_access_middleware(app, access_config, lan_access)
     return app
+
+
+def install_access_middleware(app: FastAPI, access_config: AccessConfig, lan_access: LanAccess | None) -> None:
+    if lan_access is not None:
+        config = lan_access.access_config
+    else:
+        token = getattr(app.state, "internal_access_token", None)
+        config = replace(access_config, internal_token=token) if token else access_config
+    app.add_middleware(AccessMiddleware, config=config)
 
 
 def register_access(app, lan_access):
@@ -623,32 +642,6 @@ def register_access(app, lan_access):
                     rejection.headers["Cache-Control"] = "no-store"
                 return rejection
         if request.url.path.startswith("/api/"):
-            if lan_access is None and request.url.hostname not in {"localhost", "127.0.0.1", "::1", "testserver"}:
-                chinese = "仅允许本机访问项目服务。"
-                return JSONResponse(
-                    {
-                        "detail": localized_error(
-                            request, chinese=chinese, status=403, code="local_only"
-                        )
-                    },
-                    status_code=403,
-                    headers=skill_headers,
-                )
-            origin = request.headers.get("origin")
-            if lan_access is None and origin and urlparse(origin).hostname not in {"localhost", "127.0.0.1", "::1"}:
-                chinese = "不允许来自其他站点的文件访问。"
-                return JSONResponse(
-                    {
-                        "detail": localized_error(
-                            request,
-                            chinese=chinese,
-                            status=403,
-                            code="cross_origin",
-                        )
-                    },
-                    status_code=403,
-                    headers=skill_headers,
-                )
             if request.headers.get("x-opendirector-request") != "1":
                 chinese = "无效的本地应用请求。"
                 return JSONResponse(
@@ -715,12 +708,16 @@ def register_web(app, lan_access, recovery=False):
             return workspace_page()
 
 
-def recovery_app(settings: FolderSettings, lan_access: LanAccess | None) -> FastAPI:
+def recovery_app(settings: FolderSettings, lan_access: LanAccess | None,
+                 access_config: AccessConfig | None = None) -> FastAPI:
     app = FastAPI()
     app.state.project_store = None
     app.state.desktop_activity = lambda: dict(agents=0, generations=0, tools=0)
+    app.state.lan_access = lan_access
+    app.state.internal_access_token = None if lan_access is not None else secrets.token_urlsafe(32)
     register_access(app, lan_access)
     register_web(app, lan_access, recovery=True)
+    install_access_middleware(app, access_config or local_access_config(), lan_access)
 
     @app.get('/api/settings/folders/unavailable')
     def unavailable():

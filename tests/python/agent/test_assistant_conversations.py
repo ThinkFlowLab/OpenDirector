@@ -1250,17 +1250,23 @@ def disconnect_turn(client, path, turn_id, *, conversation_id=None):
                 return {'type': 'http.request', 'body': body, 'more_body': False}
             await disconnected.wait()
             return {'type': 'http.disconnect'}
+        status_code = None
         async def send_event(message):
+            nonlocal status_code
+            if message['type'] == 'http.response.start':
+                status_code = message['status']
             if message['type'] == 'http.response.body' and b'"type": "delta"' in message.get('body', b''):
                 disconnected.set()
         url = path + '/turns'
         scope = {'type': 'http', 'asgi': {'version': '3.0', 'spec_version': '2.3'},
             'http_version': '1.1', 'scheme': 'http', 'method': 'POST', 'root_path': '',
             'path': url, 'raw_path': url.encode(), 'query_string': b'',
-            'headers': [(key.lower().encode(), value.encode()) for key, value in client.headers.items()]
+            'headers': [(b'host', b'testserver')]
+                + [(key.lower().encode(), value.encode()) for key, value in client.headers.items()]
                 + [(b'content-type', b'application/json'), (b'content-length', str(len(body)).encode())],
             'server': ('testserver', 80), 'client': ('testclient', 50000)}
         await asyncio.wait_for(client.app(scope, receive, send_event), 5)
+        assert status_code == 200
         assert disconnected.is_set()
     client.portal.call(disconnect)
 
