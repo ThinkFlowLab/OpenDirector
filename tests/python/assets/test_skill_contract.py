@@ -654,6 +654,23 @@ def test_readonly_checksum_mismatch_does_not_shadow_lower_layer(env):
     assert (error.value.status, error.value.code) == (422, 'skill_contract_invalid')
 
 
+def test_shadow_info_ignores_deferred_checksum_mismatch(env):
+    project_id, directory = make_project(env.tmp)
+    project_root = directory / '.opendirector' / 'skills'
+    write_project_skill(
+        project_root, 'visible-name', resources={'references/guide.md': 'Guide\n'})
+    workspace_root = env.tmp / '.opendirector' / 'skills'
+    workspace_skill, _ = write_project_skill(
+        workspace_root, 'visible-name', resources={'references/guide.md': 'Workspace\n'})
+    service = SkillLibrary(CreationProjects(env.local))
+    item = next(item for item in service.list(source='project', project_id=project_id).items
+                if item.name == 'visible-name')
+    assert item.layer == 'project'
+    (workspace_skill / 'references/guide.md').write_text('Tampered\n', encoding='utf-8')
+    detail = service.get(item.id, project_id=project_id)
+    assert detail.shadowedSources == () and detail.shadowedLayers == ()
+
+
 def test_shadow_info_ignores_invalid_readonly_sidecar(env):
     created = env.client.post('/api/library/skills/import', json={
         'content': text_doc('shadowed-user'), 'operationId': 'shadowed-user-create'})

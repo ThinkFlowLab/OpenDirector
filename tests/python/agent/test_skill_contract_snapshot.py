@@ -314,6 +314,23 @@ def test_snapshot_load_rejects_tampered_compact_binding(tmp_path):
         assert (error.value.status, error.value.code) == (409, 'skill_snapshot_unavailable')
 
 
+def test_manifest_size_projection_includes_on_demand_refs_before_writing_blobs(tmp_path, monkeypatch):
+    from opendirector.agent import skill_snapshot
+
+    entry = entry_from_files('projected-skill', trust='confirmed')
+    first = tmp_path / 'first'
+    ref = write_skill_snapshot(first, [entry])
+    stored_path = (first / 'agent-runs' / 'skill-snapshots'
+                   / (ref['digest'].split(':', 1)[1] + '.json'))
+    actual = stored_path.stat().st_size
+    other = tmp_path / 'other'
+    monkeypatch.setattr(skill_snapshot, '_SNAPSHOT_MAX_BYTES', actual - 1)
+    with pytest.raises(ProjectError) as caught:
+        write_skill_snapshot(other, [entry])
+    assert (caught.value.status, caught.value.code) == (413, 'skill_too_large')
+    assert not list(other.rglob('*.json'))
+
+
 def test_manifest_on_demand_path_tamper_is_rejected(tmp_path):
     from opendirector.agent.skill_snapshot import _canonical_digest
     entry = entry_from_files('path-tamper', trust='confirmed')

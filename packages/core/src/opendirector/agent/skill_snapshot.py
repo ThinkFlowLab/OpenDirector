@@ -527,8 +527,13 @@ def _stored_manifest_size(stored: dict) -> int:
     return len(json.dumps(stored, ensure_ascii=False, indent=2).encode('utf-8'))
 
 
-def _manifest_entry_size(metadata: dict) -> int:
-    preview = {**metadata, 'contentDigest': _placeholder_digest(), 'onDemandResources': []}
+def _manifest_entry_size(metadata: dict, on_demand_paths=()) -> int:
+    refs = [
+        {'path': path, 'digest': '0' * 64, 'size': SKILL_MAX_SNAPSHOT_RESOURCE_BYTES,
+         'blobDigest': _placeholder_digest()}
+        for path in on_demand_paths
+    ]
+    preview = {**metadata, 'contentDigest': _placeholder_digest(), 'onDemandResources': refs}
     encoded = json.dumps(preview, ensure_ascii=False, indent=2)
     return len(('    ' + encoded.replace('\n', '\n    ')).encode('utf-8'))
 
@@ -625,6 +630,32 @@ def read_on_demand_resource(directory: Path, entry: dict, path: str) -> bytes:
     return _load_on_demand_blob(directory, ref)['data']
 
 
+def _projected_on_demand_paths(entry: dict, metadata: dict) -> list[str]:
+    raw = entry.get('onDemandPaths', [])
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError('on-demand paths')
+    if not raw:
+        return []
+    on_demand = sorted(_resource_path(item) for item in raw)
+    if len(set(on_demand)) != len(raw):
+        raise ValueError('duplicate on-demand path')
+    if any(path in {'SKILL.md', 'skill.json'} for path in on_demand):
+        raise ValueError('on-demand identity')
+    if metadata['contractDigest'] is None and on_demand:
+        raise ValueError('on-demand without contract')
+    resources = entry.get('resources')
+    if not isinstance(resources, list):
+        raise ValueError('resources')
+    available = set()
+    for resource in resources:
+        if not isinstance(resource, dict):
+            raise ValueError('resource')
+        available.add(_resource_path(resource.get('path')))
+    if any(path not in available for path in on_demand):
+        raise ValueError('unknown on-demand path')
+    return on_demand
+
+
 def write_skill_snapshot(directory: Path, entries, *,
                          required_names: set[str] | None = None) -> dict:
     """Persist full normalized content for selected skills and return its compact ref."""
@@ -682,8 +713,15 @@ def write_skill_snapshot(directory: Path, entries, *,
         if key in seen:
             raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
                                code='skill_snapshot_unavailable')
-        projected_size = manifest_size + _manifest_entry_size(metadata) + (
-            2 if manifest_skills else 4)
+        try:
+            projected_on_demand = _projected_on_demand_paths(entry, metadata)
+        except (ValueError, KeyError, TypeError, UnicodeError):
+            if required is not None and metadata['name'] not in required:
+                continue
+            raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
+                               code='skill_snapshot_unavailable') from None
+        projected_size = manifest_size + _manifest_entry_size(
+            metadata, projected_on_demand) + (2 if manifest_skills else 4)
         if projected_size > _SNAPSHOT_MAX_BYTES:
             raise ProjectError('技能目录超过快照大小上限，请移除过大的技能后重试。', 413,
                                code='skill_too_large')

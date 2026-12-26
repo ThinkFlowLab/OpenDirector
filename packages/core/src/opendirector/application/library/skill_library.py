@@ -2004,6 +2004,10 @@ class SkillLibrary:
             document_digest=_digest_bytes(item.document_bytes),
         )
 
+    def _shadows_skill(self, meta: _ReadOnlyMeta, name_key: str) -> bool:
+        return (meta.name_key == name_key and not meta.contract_error
+                and (meta.contract is None or self._readonly_fingerprint(meta) is not None))
+
     def _shadow_info(self, name_key: str, layer: str, project_id, index: SkillIndex):
         if layer == 'builtin':
             lower_layers: list[str] = []
@@ -2024,12 +2028,12 @@ class SkillLibrary:
             elif lower == 'builtin':
                 for meta in self._scan_readonly(
                         self._builtin_root(), 'builtin', 'builtin', None):
-                    if meta.name_key == name_key and not meta.contract_error:
+                    if self._shadows_skill(meta, name_key):
                         matches.append((meta.source, meta.layer))
             elif lower == 'workspace':
                 for meta in self._scan_readonly(
                         self._workspace_root(), 'project', 'workspace', None):
-                    if meta.name_key == name_key and not meta.contract_error:
+                    if self._shadows_skill(meta, name_key):
                         matches.append((meta.source, meta.layer))
             for source_name, layer_name in matches:
                 if source_name not in sources:

@@ -244,9 +244,6 @@ def test_cli_collision_with_builtin_executes_confirmed_project_scripts(
         listing = api.get('/api/library/skills', params={
             'source': 'project', 'projectId': pid, 'layer': 'project'}).json()['items']
         row = next(item for item in listing if item['name'] == name)
-        trust = api.post(f"/api/library/skills/{row['id']}/trust", json={
-            'operationId': 'cli-collision-trust', 'expectedVersion': 1, 'projectId': pid})
-        assert trust.status_code == 200, trust.text
 
         def forward(request):
             assert request.method == 'GET'
@@ -265,6 +262,13 @@ def test_cli_collision_with_builtin_executes_confirmed_project_scripts(
             target.write_text(content, encoding='utf-8')
         monkeypatch.setenv('OPENDIRECTOR_SKILL_ROOT', str(work / '.agents' / 'skills'))
         prefix = ['--url', 'http://testserver', '--project', pid, 'skill']
+        for script in ('scripts/check.py', 'scripts/run.py'):
+            untrusted = CliRunner().invoke(cli.app, [*prefix, 'exec', name, script])
+            assert isinstance(untrusted.exception, ProjectError)
+            assert untrusted.exception.code == 'skill_script_untrusted'
+        trust = api.post(f"/api/library/skills/{row['id']}/trust", json={
+            'operationId': 'cli-collision-trust', 'expectedVersion': 1, 'projectId': pid})
+        assert trust.status_code == 200, trust.text
         for script, expected in (('scripts/check.py', 'project-collision'),
                                  ('scripts/run.py', 'project-run')):
             result = CliRunner().invoke(cli.app, [*prefix, 'exec', name, script])

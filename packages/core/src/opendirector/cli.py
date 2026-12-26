@@ -1552,8 +1552,7 @@ def skill_exec(ctx: typer.Context, name: str, script: str):
         selected = skill_content(ctx, name)
         if (isinstance(selected, dict) and selected.get("name") == name
                 and selected.get("source") != "builtin"
-                and isinstance(selected.get("scripts"), list)
-                and script in selected["scripts"]):
+                and selected.get("scriptTrust") in {"untrusted", "confirmed"}):
             path = _selected_helper_script(ctx, selected, name, script)
             raise typer.Exit(subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(path), *ctx.args],
                                             check=False).returncode)
