@@ -128,7 +128,7 @@ export class CreationClient {
   private workshopReceipts = new Map<string, CharacterWorkshopDocument>();
   private subscription: AbortController | undefined;
   private textRead?: AbortController;
-  private deferredTexts?: { cursor: number; contents?: Record<string, string>; failed?: boolean };
+  private deferredTexts?: { cursor: number; contents?: Record<string, string>; failedCursor?: number };
   private deferredTextsRead?: { cursor: number; controller: AbortController; promise: Promise<void> };
   private referenceCheck: AbortController | undefined;
   private media = new Map<string, Promise<string>>();
@@ -430,10 +430,10 @@ export class CreationClient {
   }
   projectedText(assetId: string) {
     if (!this.deferredTexts) return;
-    const { contents, failed } = this.deferredTexts;
+    const { contents, failedCursor } = this.deferredTexts;
     if (!contents) {
-      if (failed)
-        return this.deferredTexts.cursor === this.snapshot.eventCursor ? { state: "missing" as const } : undefined;
+      if (failedCursor !== undefined)
+        return failedCursor === this.snapshot.eventCursor ? { state: "missing" as const } : undefined;
       return { state: "loading" as const };
     }
     const text = contents[assetId];
@@ -451,8 +451,8 @@ export class CreationClient {
     if (pending.contents && pending.cursor === target) return Promise.resolve();
     if (this.deferredTextsRead?.cursor === target) return this.deferredTextsRead.promise;
     this.deferredTextsRead?.controller.abort();
-    if (pending.failed) {
-      pending.failed = false;
+    if (pending.failedCursor !== undefined) {
+      pending.failedCursor = undefined;
       for (const listener of this.mediaListeners) listener();
     }
     const controller = new AbortController();
@@ -470,15 +470,15 @@ export class CreationClient {
       if (this.snapshot.eventCursor !== target) return;
       pending.cursor = target;
       pending.contents = result.texts;
-      pending.failed = false;
+      pending.failedCursor = undefined;
       for (const [id, text] of Object.entries(result.texts))
         this.text.set(id, Promise.resolve(text));
       for (const listener of this.mediaListeners) listener();
     }).catch((error) => {
       if (controller.signal.aborted) return;
       if (this.deferredTextsRead?.controller === controller) this.deferredTextsRead = undefined;
-      if (this.deferredTexts === pending && this.snapshot.eventCursor === target) {
-        pending.failed = true;
+      if (this.deferredTexts === pending) {
+        pending.failedCursor = target;
         for (const listener of this.mediaListeners) listener();
       }
       throw error;
