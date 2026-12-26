@@ -160,7 +160,7 @@ def _remove_path(path):
 
 
 def _acquire_lock(path):
-    lock = FileLock(path, timeout=0, thread_local=False)
+    lock = FileLock(path, timeout=0, thread_local=False, preserve_lock_file=True)
     try:
         lock.acquire()
     except (Timeout, OSError):
