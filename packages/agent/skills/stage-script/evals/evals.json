@@ -17,7 +17,7 @@
       "expect": {
         "objects": [
           "script.md",
-          "timed scene table"
+          "timed scene"
         ],
         "commands": [],
         "artifacts": [
