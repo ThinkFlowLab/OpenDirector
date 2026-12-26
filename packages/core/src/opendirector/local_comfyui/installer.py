@@ -647,10 +647,11 @@ class ComfyUIInstaller:
             lock.release()
 
     def _prepare_runtime(self, progress: Callable[[str], None] | None,
-                         cancel: threading.Event | None) -> str:
+                         cancel: threading.Event | None,
+                         claim_runtime: bool) -> str:
         runtime = self.layout.runtime
         runtime.mkdir(parents=True, exist_ok=True)
-        if self.layout.shared and self.runtime_ready():
+        if self.layout.shared and (not claim_runtime or self.runtime_ready()):
             self._require_clear_runtime_owner()
         if self.runtime_ready():
             if progress:
@@ -662,7 +663,7 @@ class ComfyUIInstaller:
             from opendirector.local_comfyui.supervisor import Supervisor
             if Supervisor.pids_in(self.layout.portable) != []:
                 raise local_error('local_runtime_in_use')
-        if self.layout.shared:
+        if self.layout.shared and claim_runtime:
             self._write_runtime_owner()
         version = self.ensure_source()
         if version != catalog.COMFYUI_VERSION:
@@ -675,7 +676,9 @@ class ComfyUIInstaller:
         self._check_cancel(cancel)
         if not self.runtime_ready():
             raise ComfyUIError('local_h3_python', detail='runtime readiness check failed')
-        if self.layout.shared and self.runtime_ready():
+        if self.layout.shared and self.runtime_ready() and (
+                claim_runtime or _entry_present(self._runtime_owner_path)
+                or _entry_present(self._runtime_owner_invalid_path)):
             self._require_clear_runtime_owner()
         if progress:
             progress('installed')
@@ -683,12 +686,13 @@ class ComfyUIInstaller:
 
     def ensure_runtime(self, progress: Callable[[str], None] | None = None, *,
                        lock_timeout: float = 900,
-                       cancel: threading.Event | None = None) -> str:
+                       cancel: threading.Event | None = None,
+                       claim_runtime: bool = False) -> str:
         with self._using_cancel(cancel) as active:
             runtime = self.layout.runtime
             runtime.parent.mkdir(parents=True, exist_ok=True)
             with self._runtime_lock(active, lock_timeout):
-                return self._prepare_runtime(progress, active)
+                return self._prepare_runtime(progress, active, claim_runtime)
 
     def _version(self) -> str:
         path = self.layout.source / 'comfyui_version.py'
@@ -978,7 +982,8 @@ class ComfyUIInstaller:
                 emit(step)
 
         emit('source')
-        self.ensure_runtime(progress=runtime_progress, lock_timeout=-1, cancel=cancel)
+        self.ensure_runtime(progress=runtime_progress, lock_timeout=-1, cancel=cancel,
+                            claim_runtime=True)
         emit('weights', total=total, artifact='', downloaded=0, percent=0)
         self.ensure_models(capabilities=capabilities,
                            progress=lambda name, done, total: emit(
