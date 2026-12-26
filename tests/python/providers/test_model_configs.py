@@ -11,6 +11,7 @@ import pytest
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector.integrations.http_settings import trust_environment
 from opendirector_api.localization import localized_error_for_language
 from opendirector_api.main import create_app
 
@@ -133,6 +134,214 @@ def check_batch_service_applies_and_preserves_proxy_mode_for_its_models(api):
     assert updated.status_code == 200
     assert {config['proxyMode'] for config in updated.json()} == {'direct'}
     assert all(config['proxyMode'] == 'direct' for config in ModelConfigs(store.repository).list())
+
+
+def test_missing_proxy_mode_defaults_follow_connection_type(tmp_path):
+    store = ModelConfigs(tmp_path)
+    base = {"kind": "agent", "url": "https://models.example/v1", "modelId": "demo", "apiKey": "secret"}
+    self_hosted_id, api_id, provider_id = str(uuid4()), str(uuid4()), str(uuid4())
+    store.path.write_text(json.dumps({
+        "version": 1,
+        "models": [
+            {"id": self_hosted_id, "kind": "agent", "providerId": provider_id, "url": base["url"], "modelId": "demo", "apiKey": "secret"},
+            {**base, "id": api_id, "connectionType": "api", "authMode": "bearer"},
+        ],
+        "services": {
+            provider_id: {"url": base["url"], "apiKey": "secret", "connectionType": "self_hosted", "authMode": "none"},
+        },
+    }))
+    loaded = {item["id"]: item for item in store.list()}
+    assert loaded[self_hosted_id]["proxyMode"] == "direct"
+    assert loaded[api_id]["proxyMode"] == "system"
+
+
+def test_old_version_self_hosted_saved_system_proxy_preserves_origin_bypass_and_cdn_proxy(tmp_path):
+    store = ModelConfigs(tmp_path)
+    self_hosted_id, api_id, provider_id = str(uuid4()), str(uuid4()), str(uuid4())
+    url = "http://192.168.1.20:8093/v1"
+    store.path.write_text(json.dumps({
+        "version": 1,
+        "models": [
+            {"id": self_hosted_id, "kind": "agent", "providerId": provider_id, "url": url,
+             "modelId": "demo", "apiKey": "secret", "proxyMode": "system"},
+            {"id": api_id, "kind": "agent", "url": "https://api.example/v1", "modelId": "cloud",
+             "apiKey": "secret", "connectionType": "api", "authMode": "bearer", "proxyMode": "system"},
+        ],
+        "services": {
+            provider_id: {"url": url, "apiKey": "secret", "connectionType": "self_hosted", "authMode": "none"},
+        },
+    }))
+    before = store.path.read_bytes()
+    loaded = {item["id"]: item for item in store.list()}
+    assert loaded[self_hosted_id]["proxyMode"] == "system"
+    assert loaded[api_id]["proxyMode"] == "system"
+    self_hosted = store.resolve(self_hosted_id, "agent")
+    assert self_hosted["proxyMode"] == "system"
+    assert trust_environment(url, config=self_hosted) is False
+    assert trust_environment("https://cdn.example/result.png", config=self_hosted) is True
+    assert trust_environment("http://127.0.0.1:9000/result.png", config=self_hosted) is False
+    assert trust_environment("http://localhost:9000/result.png", config=self_hosted) is False
+    cloud = store.resolve(api_id, "agent")
+    assert trust_environment(cloud["url"], config=cloud) is True
+    assert store.path.read_bytes() == before
+    store.save("agent", url, "demo", "secret", self_hosted_id,
+               connection_type="self_hosted", auth_mode="none")
+    preserved = ModelConfigs(tmp_path).resolve(self_hosted_id, "agent")
+    assert preserved["proxyMode"] == "system"
+    assert preserved["proxyModeExplicit"] is False
+    assert trust_environment(url, config=preserved) is False
+    assert trust_environment("https://cdn.example/result.png", config=preserved) is True
+    store.save("agent", url, "demo", "secret", self_hosted_id,
+               connection_type="self_hosted", auth_mode="none", proxy_mode="direct")
+    direct = ModelConfigs(tmp_path).resolve(self_hosted_id, "agent")
+    assert direct["proxyMode"] == "direct" and direct["proxyModeExplicit"] is False
+    assert trust_environment(url, config=direct) is False
+    store.save("agent", url, "demo", "secret", self_hosted_id,
+               connection_type="self_hosted", auth_mode="none", proxy_mode="system")
+    opted_in = ModelConfigs(tmp_path).resolve(self_hosted_id, "agent")
+    assert opted_in["proxyModeExplicit"] is True
+    assert trust_environment(url, config=opted_in) is True
+    assert trust_environment("https://cdn.example/result.png", config=opted_in) is True
+    assert trust_environment("http://127.0.0.1:9000/result.png", config=opted_in) is False
+    assert self_hosted_id in json.loads(store.path.read_text())["explicitProxyModeIds"]
+
+
+def test_old_self_hosted_system_round_trip_keeps_legacy_routing(api):
+    client, store = api
+    legacy_id, provider_id = str(uuid4()), str(uuid4())
+    url = "http://192.168.1.20:8093/v1"
+    path = store.state_dir / "models.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "version": 1,
+        "services": {provider_id: {"url": url, "apiKey": "secret", "connectionType": "self_hosted", "authMode": "none"}},
+        "models": [{"id": legacy_id, "kind": "image", "providerId": provider_id,
+                    "modelId": "demo", "proxyMode": "system"}],
+    }))
+    assert client.get("/api/model-configs").json()[0]["proxyMode"] == "system"
+    echo = payload("image", url=url, connectionType="self_hosted", authMode="none",
+                   proxyMode="system", apiKey="")
+    patched = client.patch(f"/api/model-configs/{legacy_id}", json={**echo, "modelId": "renamed"})
+    assert patched.status_code == 200, patched.text
+    saved = ModelConfigs(store.repository).resolve(legacy_id, "image")
+    assert saved["modelId"] == "renamed" and saved["proxyMode"] == "system"
+    assert saved["proxyModeExplicit"] is False
+    assert trust_environment(url, config=saved) is False
+    assert trust_environment("https://cdn.example/result.png", config=saved) is True
+    raw = json.loads(path.read_text())
+    assert raw["version"] == 1 and "explicitProxyModeIds" not in raw
+    batch_echo = {**echo, "modelId": "renamed", "modelIds": ["renamed"], "configId": legacy_id}
+    batched = client.post("/api/model-configs/batch", json=batch_echo)
+    assert batched.status_code == 200, batched.text
+    saved_batch = ModelConfigs(store.repository).resolve(legacy_id, "image")
+    assert saved_batch["proxyModeExplicit"] is False
+    assert "explicitProxyModeIds" not in json.loads(path.read_text())
+    changed = client.patch(f"/api/model-configs/{legacy_id}", json={**echo, "modelId": "renamed", "proxyMode": "direct"})
+    assert changed.status_code == 200, changed.text
+    opted = client.patch(f"/api/model-configs/{legacy_id}", json={**echo, "modelId": "renamed"})
+    assert opted.status_code == 200, opted.text
+    explicit = ModelConfigs(store.repository).resolve(legacy_id, "image")
+    assert explicit["proxyModeExplicit"] is True
+    assert trust_environment(url, config=explicit) is True
+    assert json.loads(path.read_text())["explicitProxyModeIds"] == [legacy_id]
+
+
+@pytest.mark.parametrize('explicit', [False, True])
+def test_discover_and_connect_tool_preserve_saved_proxy_marker(api, monkeypatch, explicit):
+    client, store = api
+    source_id, provider_id = str(uuid4()), str(uuid4())
+    url = "http://192.168.1.20:8093/v1"
+    path = store.state_dir / "models.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document = {
+        "version": 1,
+        "services": {provider_id: {"url": url, "apiKey": "",
+                                   "connectionType": "self_hosted", "authMode": "none"}},
+        "models": [{"id": source_id, "kind": "video", "providerId": provider_id,
+                    "modelId": "vda", "protocol": "vllm_omni_depth", "proxyMode": "system"}],
+    }
+    if explicit:
+        document["explicitProxyModeIds"] = [source_id]
+    path.write_text(json.dumps(document))
+    calls = []
+
+    async def models(config):
+        calls.append(dict(config))
+        return [{"id": "DA3-LARGE"}]
+
+    monkeypatch.setattr("opendirector.application.providers.model_catalog.read_service_models", models)
+    discovered = client.post("/api/model-configs/discover-tool", json={
+        "capabilities": ["video.camera"], "configId": source_id})
+    assert discovered.status_code == 200, discovered.text
+    draft = calls[-1]
+    assert draft["proxyMode"] == "system" and draft["proxyModeExplicit"] is explicit
+    assert trust_environment(url, config=draft) is explicit
+    assert trust_environment("https://cdn.example/result.png", config=draft) is True
+    connected = client.post("/api/model-configs/connect-tool", json={
+        "capability": "video.camera", "modelId": "DA3-LARGE", "configId": source_id})
+    assert connected.status_code == 200, connected.text
+    saved = ModelConfigs(store.repository).resolve(connected.json()["id"], "video")
+    assert saved["proxyMode"] == "system" and saved["proxyModeExplicit"] is explicit
+    assert trust_environment(url, config=saved) is explicit
+    assert trust_environment("https://cdn.example/result.png", config=saved) is True
+    original = ModelConfigs(store.repository).resolve(source_id, "video")
+    assert original["proxyModeExplicit"] is explicit
+    raw = json.loads(path.read_text())
+    if explicit:
+        assert set(raw["explicitProxyModeIds"]) == {source_id, connected.json()["id"]}
+    else:
+        assert "explicitProxyModeIds" not in raw
+
+
+def test_new_services_default_proxy_mode_from_connection_type(api):
+    client, store = api
+    self_hosted = client.post("/api/model-configs", json=payload(
+        "image", connectionType="self_hosted", authMode="none")).json()
+    api_service = client.post("/api/model-configs", json=payload(
+        "image", connectionType="api", authMode="bearer")).json()
+    explicit = client.post("/api/model-configs", json=payload(
+        "image", connectionType="self_hosted", authMode="none", proxyMode="system")).json()
+    assert self_hosted["proxyMode"] == "direct"
+    assert api_service["proxyMode"] == "system"
+    assert explicit["proxyMode"] == "system"
+    reopened = ModelConfigs(store.repository)
+    self_hosted_config = reopened.resolve(self_hosted["id"], "image")
+    api_config = reopened.resolve(api_service["id"], "image")
+    explicit_config = reopened.resolve(explicit["id"], "image")
+    assert self_hosted_config["proxyMode"] == "direct"
+    assert trust_environment(self_hosted["url"], config=self_hosted_config) is False
+    assert trust_environment(api_service["url"], config=api_config) is True
+    assert explicit_config["proxyMode"] == "system"
+    assert trust_environment(explicit["url"], config=explicit_config) is True
+    assert trust_environment("https://cdn.example/result.png", config=explicit_config) is True
+    assert trust_environment("http://127.0.0.1:9000/result.png", config=explicit_config) is False
+    raw = json.loads((store.state_dir / "models.json").read_text())
+    assert raw["version"] == 1
+    assert raw["explicitProxyModeIds"] == [explicit["id"]]
+    assert all("proxyModeExplicit" not in item for item in raw["models"])
+    kept = client.patch(f"/api/model-configs/{explicit['id']}", json=payload(
+        "image", connectionType="self_hosted", authMode="none", apiKey="")).json()
+    assert kept["proxyMode"] == "system"
+    assert json.loads((store.state_dir / "models.json").read_text())["explicitProxyModeIds"] == [explicit["id"]]
+
+
+def test_explicit_batch_self_hosted_system_proxy_records_opt_in(api):
+    client, store = api
+    saved = client.post("/api/model-configs/batch", json=payload(
+        "image", connectionType="self_hosted", authMode="none", proxyMode="system",
+        modelIds=["one", "two"])).json()
+    assert {item["proxyMode"] for item in saved} == {"system"}
+    raw = json.loads((store.state_dir / "models.json").read_text())
+    assert raw["version"] == 1
+    assert set(raw["explicitProxyModeIds"]) == {item["id"] for item in saved}
+    reopened = ModelConfigs(store.repository)
+    config = reopened.resolve(saved[0]["id"], "image")
+    assert trust_environment(config["url"], config=config) is True
+    updated = client.post("/api/model-configs/batch", json=payload(
+        "image", connectionType="self_hosted", authMode="none", apiKey="",
+        modelIds=["one", "two"], configId=saved[0]["id"])).json()
+    assert {item["proxyMode"] for item in updated} == {"system"}
+    assert set(json.loads((store.state_dir / "models.json").read_text())["explicitProxyModeIds"]) == {item["id"] for item in saved}
 
 
 def test_validation_and_save_failures_preserve_file_and_hide_request_values(api, monkeypatch):
@@ -1010,6 +1219,67 @@ def test_deleting_a_connection_during_a_save_cannot_resurrect_it(tmp_path, monke
     assert deleted == [True]
     assert [item['kind'] for item in receipt['saved']] == ['agent']
     assert configs.list() == []
+
+
+@pytest.mark.parametrize('explicit', [False, True])
+def test_connection_reuse_preserves_saved_proxy_marker_and_mode(api, explicit):
+    client, store = api
+    url = "http://192.168.1.20:8093/v1"
+    path = store.state_dir / "models.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    source_id, provider_id = str(uuid4()), str(uuid4())
+    document = {
+        "version": 1,
+        "services": {provider_id: {"url": url, "apiKey": "",
+                                   "connectionType": "self_hosted", "authMode": "none"}},
+        "models": [{"id": source_id, "kind": "agent", "providerId": provider_id,
+                    "modelId": "chat-a", "protocol": "openai", "proxyMode": "system"}],
+    }
+    if explicit:
+        document["explicitProxyModeIds"] = [source_id]
+    path.write_text(json.dumps(document))
+    response = client.post("/api/model-configs/connections", json={
+        "url": url, "apiKey": "", "connectionType": "self_hosted", "authMode": "none",
+        "proxyMode": "system", "providerId": provider_id,
+        "entries": [{"kind": "image", "protocol": "openai", "modelIds": ["image-a"]}],
+    })
+    assert response.status_code == 200, response.text
+    saved = {item["kind"]: item for item in response.json()["saved"]}
+    assert saved["image"]["proxyMode"] == "system"
+    connected = ModelConfigs(store.repository).resolve(saved["image"]["id"], "image")
+    assert connected["proxyModeExplicit"] is explicit
+    assert trust_environment(url, config=connected) is explicit
+    raw = json.loads(path.read_text())
+    if explicit:
+        assert set(raw["explicitProxyModeIds"]) == {source_id, saved["image"]["id"]}
+    else:
+        assert "explicitProxyModeIds" not in raw
+    omitted = client.post("/api/model-configs/connections", json={
+        "url": url, "apiKey": "", "connectionType": "self_hosted", "authMode": "none",
+        "providerId": provider_id,
+        "entries": [{"kind": "audio", "protocol": "openai", "modelIds": ["voice-a"]}],
+    })
+    assert omitted.status_code == 200, omitted.text
+    assert omitted.json()["saved"][0]["proxyMode"] == "system"
+    kept = ModelConfigs(store.repository).resolve(omitted.json()["saved"][0]["id"], "audio")
+    assert kept["proxyMode"] == "system" and kept["proxyModeExplicit"] is explicit
+    assert trust_environment(url, config=kept) is explicit
+
+
+def test_new_self_hosted_connection_system_proxy_records_opt_in(api):
+    client, store = api
+    response = client.post("/api/model-configs/connections", json={
+        "url": "http://192.168.1.20:8093/v1", "apiKey": "",
+        "connectionType": "self_hosted", "authMode": "none", "proxyMode": "system",
+        "entries": [{"kind": "agent", "protocol": "openai", "modelIds": ["chat-a"]}],
+    })
+    assert response.status_code == 200, response.text
+    saved = response.json()["saved"][0]
+    raw = json.loads((store.state_dir / "models.json").read_text())
+    assert raw["explicitProxyModeIds"] == [saved["id"]]
+    config = ModelConfigs(store.repository).resolve(saved["id"], "agent")
+    assert config["proxyModeExplicit"] is True
+    assert trust_environment(config["url"], config=config) is True
 
 
 def test_connection_rejects_duplicate_kinds_unknown_connections_and_bad_address(tmp_path_factory):

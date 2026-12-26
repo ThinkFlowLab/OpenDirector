@@ -576,6 +576,21 @@ export function reusableServices<T extends ModelConfig>(
   });
 }
 
+export function servicePresetDefaults(
+  presetId: string,
+  fallbackProtocol: ModelConfigInput["protocol"] = "openai",
+  kind?: ModelKind,
+) {
+  const preset = PROVIDER_PRESETS.find((item) => item.id === presetId);
+  return {
+    preset,
+    url: preset?.url ?? "",
+    protocol: preset ? (kind ? presetProtocol(preset, kind) : preset.protocol) : fallbackProtocol,
+    connectionType: preset?.connectionType ?? ("self_hosted" as const),
+    authMode: preset?.authMode ?? ("none" as const),
+  };
+}
+
 function normalizedUrl(url: string): string {
   return url.replace(/\/+$/, "");
 }

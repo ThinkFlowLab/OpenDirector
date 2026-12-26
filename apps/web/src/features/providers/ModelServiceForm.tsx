@@ -34,6 +34,7 @@ import {
   presetProtocol,
   providerNameForBailian,
   providerPresetFor,
+  servicePresetDefaults,
   randomModelChoice,
 } from "./providerPresets";
 import { bailianBaseUrl, bailianCanonicalRegion, bailianUrlRegion, isBailianProtocol } from "../canvas/bailianWorkspace";
@@ -96,29 +97,31 @@ export function ModelServiceForm({
   const defaultPresetId = kind === "agent" ? "custom"
     : capability === "lyrics_to_music" ? "vllm-omni-music"
       : kind === "audio" ? "vllm-omni-speech" : "vllm-omni-" + kind;
-  const defaultProtocol = PROVIDER_PRESETS.find((item) => item.id === defaultPresetId)?.protocol ?? "openai";
+  const defaultDefaults = servicePresetDefaults(defaultPresetId, "openai", kind);
+  const defaultProtocol = defaultDefaults.protocol;
+  const initialPresetId = existing ? providerPresetFor(existing) : defaultPresetId;
+  const initialDefaults = servicePresetDefaults(initialPresetId, defaultProtocol, kind);
   const [connection, setConnection] = useState(existing);
-  const [presetId, setPresetId] = useState(
-    existing ? providerPresetFor(existing) : defaultPresetId,
-  );
+  const [presetId, setPresetId] = useState(initialPresetId);
   const appendOnly = mode === "setup" && !existing;
   const reuseOnly = appendOnly && !!connection;
   const [modelOptions, setModelOptions] = useState<
     Record<string, ModelOptions>
   >({});
   const [modelErrors, setModelErrors] = useState<Record<string, string>>({});
+  const discoveryGeneration = useRef(0);
   const { value, inputUrl, workspace, bailianValid, patchConnection, resetConnection } = useConnectionDraft({
     kind,
-    url: existing?.url ?? "",
+    url: existing?.url ?? initialDefaults.url,
     modelId: existing?.modelId ?? "",
     apiKey: "",
-    connectionType: existing?.connectionType ?? "self_hosted",
+    connectionType: existing?.connectionType ?? initialDefaults.connectionType,
     capabilityAutoCheck: existing?.capabilityAutoCheck,
     protocol:
       existing && isSegmentationModel(existing)
         ? "vllm_omni_segmentation"
-        : (existing?.protocol ?? defaultProtocol),
-    authMode: existing?.authMode ?? "none",
+        : (existing?.protocol ?? initialDefaults.protocol),
+    authMode: existing?.authMode ?? initialDefaults.authMode,
     proxyMode: existing ? (existing.proxyMode ?? "system") : "direct",
     videoAdapter: existing?.videoAdapter ?? "auto",
     inputModalities:
@@ -297,6 +300,8 @@ export function ModelServiceForm({
     if (patch.url !== undefined || patch.connectionType !== undefined ||
         patch.apiKey !== undefined || patch.authMode !== undefined ||
         patch.proxyMode !== undefined || "nextLabsToken" in patch) {
+      discoveryGeneration.current += 1;
+      setDiscovering(false);
       const presetModels = [...(preset?.modelsByKind?.[kind] ?? [])];
       if (discoveredFor !== null) {
         setModelIds(presetModels);
@@ -339,6 +344,7 @@ export function ModelServiceForm({
       if (fetchPrerequisite === "generation.picker.addressRequired") setConnectionOpen(true);
       return;
     }
+    const generation = ++discoveryGeneration.current;
     const targetKey = discoveryKey;
     setDiscovering(true);
     setDiscoveryError("");
@@ -346,7 +352,7 @@ export function ModelServiceForm({
       const models = mediaPresetModels
         ? [...mediaPresetModels]
         : await loadServiceModels(value, connection);
-      if (discoveryKeyRef.current !== targetKey) return;
+      if (generation !== discoveryGeneration.current || discoveryKeyRef.current !== targetKey) return;
       setModelIds(models);
       setDiscoveredFor(mediaPresetModels ? null : targetKey);
       if (mediaPresetModels) {
@@ -371,9 +377,12 @@ export function ModelServiceForm({
       setLoaded(true);
       setConnectionOpen(false);
     } catch (failure) {
+      if (generation !== discoveryGeneration.current || discoveryKeyRef.current !== targetKey) return;
       setDiscoveryError(t("generation.picker.retry", { error: errorMessage(failure) }));
     } finally {
-      setDiscovering(false);
+      if (generation === discoveryGeneration.current && discoveryKeyRef.current === targetKey) {
+        setDiscovering(false);
+      }
     }
   };
   const test = async (id: string) => {
@@ -444,8 +453,11 @@ export function ModelServiceForm({
     }
   };
   const chooseProvider = (id: string) => {
+    const { preset, url, protocol, connectionType, authMode } =
+      servicePresetDefaults(id, defaultProtocol, kind);
     setConnectionResume(undefined);
-    const preset = PROVIDER_PRESETS.find((item) => item.id === id);
+    discoveryGeneration.current += 1;
+    setDiscovering(false);
     setPresetId(id);
     setProtocolChosen(true);
     if (mode === "manage" && kind === "video" && id === "vllm-omni-video" &&
@@ -481,15 +493,17 @@ export function ModelServiceForm({
       modelId: "",
       apiKey: "",
       videoAdapter: "auto",
-      url: preset?.url ?? "",
-      protocol: preset ? presetProtocol(preset, kind) : defaultProtocol,
-      connectionType: preset?.connectionType ?? "self_hosted",
-      authMode: preset?.authMode ?? "none",
+      url,
+      protocol,
+      connectionType,
+      authMode,
       proxyMode: "direct",
     });
   };
   const reuseConnection = (model: ServiceModelConfig) => {
     setConnectionResume(undefined);
+    discoveryGeneration.current += 1;
+    setDiscovering(false);
     setConnection(model);
     setProtocolChosen(true);
     resetConnection({
