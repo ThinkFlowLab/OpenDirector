@@ -502,7 +502,14 @@ test("assistant question labels resolve to Arabic values", () => {
     translate("ar-EG", "assistant.question.stepOf", { current: 2, total: 5 }),
     "\u20682\u2069 من \u20685\u2069",
   );
-  assertArabic(translate("ar-EG", "assistant.question.conflictNotice"));
+  assert.equal(
+    translate("ar-EG", "assistant.question.conflictNotice"),
+    "أُرسلت إجابة مختلفة في علامة تبويب أخرى. راجع الإجابة المحفوظة قبل المتابعة.",
+  );
+  assert.equal(
+    translate("ar-EG", "assistant.question.invalidatedNotice"),
+    "لم يعد هذا السؤال صالحًا. تحقق من حالة المهمة الحالية قبل المتابعة.",
+  );
   assertArabic(translate("ar-EG", "assistant.question.continuationPlanMissing"));
 });
 
