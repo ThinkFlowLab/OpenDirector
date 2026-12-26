@@ -5,17 +5,23 @@ Every test names the invariant it defends (docs/ASSET-LIBRARY-DESIGN.md §5).
 from io import BytesIO
 import json
 from pathlib import Path
+import threading
+import time
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from filelock import FileLock
 from PIL import Image
 import pytest
 
 from opendirector.application.library.creation_assets import CreationAssets
+from opendirector.application.library.library import Library
 from opendirector.domain.creation.commands import parse_command
 from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure import library_store as library_store_module
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.creation_uploads import CreationUploads
+from opendirector.infrastructure.library_store import LibraryStore, digest
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector_api.main import create_app
 from project_paths import project_dir
@@ -362,3 +368,137 @@ def test_canvas_import_reuses_library_size_limit(app, client, store, monkeypatch
     item = accepted.json()
     assert item['metadata']['size'] == len(payload)
     assert client.get(f"/api/library/items/{item['id']}/content").content == payload
+
+
+def test_startup_collect_removes_orphan_after_index_write_failure(tmp_path, monkeypatch):
+    """L5: a failed index write leaves an orphan blob that startup reclaims."""
+    projects = make_store_case(tmp_path)
+    client = make_client_case(make_app_case(tmp_path, projects))
+    active_payload = png('red')
+    trashed_payload = png('blue')
+    active = upload(client, active_payload, 'active.png').json()
+    trashed = upload(client, trashed_payload, 'trashed.png').json()
+    assert client.post('/api/library/items/trash', json={'itemIds': [trashed['id']]}).status_code == 200
+
+    library = Library(CreationProjects(projects))
+    blobs = library.store.blobs
+    orphan_payload = png('green')
+    orphan = digest(orphan_payload)
+    writer = library.begin_upload('orphan.png', 'image/png')
+    writer.write(orphan_payload)
+    with monkeypatch.context() as patch:
+        def fail_write(*args, **kwargs):
+            raise OSError('simulated index write failure')
+        patch.setattr(library_store_module, 'write_json', fail_write)
+        with pytest.raises(OSError, match='simulated index write failure'):
+            writer.finish()
+    writer.abort()
+    assert (blobs / orphan).is_file()
+    assert orphan not in library.store.index_path.read_text(encoding='utf-8')
+    stale = blobs / '.library-stale.tmp'
+    stale.write_bytes(b'stale partial upload')
+
+    restarted = make_client_case(make_app_case(tmp_path, make_store_case(tmp_path)))
+    assert not (blobs / orphan).exists()
+    assert not stale.exists()
+    assert (blobs / active['blob']).is_file()
+    assert (blobs / trashed['blob']).is_file()
+    assert restarted.get(f"/api/library/items/{active['id']}/content").content == active_payload
+    assert restarted.get(f"/api/library/items/{trashed['id']}/content").content == trashed_payload
+    normal_payload = png('black')
+    normal = upload(restarted, normal_payload, 'normal.png')
+    assert normal.status_code == 200, normal.text
+    normal_item = normal.json()
+    assert (blobs / normal_item['blob']).is_file()
+    assert restarted.get(f"/api/library/items/{normal_item['id']}/content").content == normal_payload
+
+
+def test_startup_collect_removes_stale_staging_temp_and_sidecar(tmp_path):
+    state = tmp_path / '.opendirector'
+    store = LibraryStore(state)
+    blobs = store.blobs
+    with_sidecar = blobs / '.library-abandoned.tmp'
+    with_sidecar.write_bytes(b'partial')
+    sidecar = blobs / '.library-abandoned.tmp.lock'
+    sidecar.write_bytes(b'')
+    plain = blobs / '.library-another.tmp'
+    plain.write_bytes(b'partial')
+    stale_sidecar = blobs / '.library-orphan.tmp.lock'
+    stale_sidecar.write_bytes(b'')
+
+    LibraryStore(state)
+    assert not with_sidecar.exists()
+    assert not sidecar.exists()
+    assert not plain.exists()
+    assert not stale_sidecar.exists()
+
+
+def test_startup_collect_preserves_in_flight_upload_staging(tmp_path):
+    projects = make_store_case(tmp_path)
+    library = Library(CreationProjects(projects))
+    blobs = library.store.blobs
+    stale = blobs / '.library-abandoned.tmp'
+    stale.write_bytes(b'abandoned')
+    writer = library.begin_upload('stream.png', 'image/png')
+    payload = png('magenta')
+    writer.write(payload)
+    active_temp = writer.blob.path
+    assert active_temp.is_file()
+
+    try:
+        LibraryStore(tmp_path / '.opendirector')
+        assert not stale.exists()
+        assert active_temp.is_file()
+        item = writer.finish()
+    finally:
+        writer.abort()
+    assert (blobs / item.blob).is_file()
+    assert not active_temp.exists()
+    assert library.store.read_blob(item.blob) == payload
+    assert list(blobs.iterdir()) == [blobs / item.blob]
+
+
+def test_startup_collect_waits_for_library_lock(tmp_path):
+    state = tmp_path / '.opendirector'
+    store = LibraryStore(state)
+    orphan = store.blobs / ('b' * 64)
+    orphan.write_bytes(b'orphan')
+    stale = store.blobs / '.library-locked.tmp'
+    stale.write_bytes(b'stale')
+
+    holder = FileLock(str(store.root / 'library.lock'))
+    holder.acquire()
+    errors = []
+
+    def reopen():
+        try:
+            LibraryStore(state)
+        except BaseException as error:
+            errors.append(error)
+
+    thread = threading.Thread(target=reopen)
+    thread.start()
+    try:
+        time.sleep(0.2)
+        assert orphan.is_file() and stale.is_file()
+    finally:
+        holder.release()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert errors == []
+    assert not orphan.exists()
+    assert not stale.exists()
+
+
+def test_startup_collect_fails_closed_on_unreadable_index(tmp_path):
+    state = tmp_path / '.opendirector'
+    store = LibraryStore(state)
+    orphan = store.blobs / ('c' * 64)
+    orphan.write_bytes(b'orphan')
+    store.index_path.write_text('{broken', encoding='utf-8')
+
+    reopened = LibraryStore(state)
+    assert orphan.is_file()
+    assert reopened.index_path.read_text(encoding='utf-8') == '{broken'
+    create_app(make_store_case(tmp_path))
+    assert orphan.is_file()
