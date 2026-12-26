@@ -32,18 +32,15 @@ interface WorkspaceLocation {
 export function workspaceFolderControls({
   key,
   location,
-  deployment = false,
 }: {
   key: FolderKey;
   location: WorkspaceLocation;
-  deployment?: boolean;
 }) {
   const overridden = key === "OPENDIRECTOR_ROOT" && !!location.projectsRoot;
-  const deploymentBlocked = deployment && key === "OPENDIRECTOR_ROOT";
   return {
     overridden,
-    canChoose: !overridden && !deploymentBlocked,
-    canReset: !overridden && location.custom && !deploymentBlocked,
+    canChoose: !overridden,
+    canReset: !overridden && location.custom,
     overrideNote: overridden ? { path: location.projectsRoot!, state: location.stateRoot ?? location.current } : null,
   };
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { workspaceFolderControls, type FolderLocations } from "../../../apps/web/src/backend/folders.ts";
+import { workspaceFolderControls } from "../../../apps/web/src/backend/folders.ts";
 
 const base = {
   source: "user" as const,
@@ -26,21 +26,15 @@ test("desktop project override disables shared project folder controls and expos
   assert.equal(other.overrideNote, null);
 });
 
-test("shared project folder remains editable without a desktop override and follows deployment visibility", () => {
-  const locations: FolderLocations = {
-    OPENDIRECTOR_ROOT: base,
-    HF_HOME: { ...base, custom: false },
-  };
-  const root = workspaceFolderControls({ key: "OPENDIRECTOR_ROOT", location: locations.OPENDIRECTOR_ROOT! });
+test("shared project folder remains editable without a desktop override", () => {
+  const root = workspaceFolderControls({ key: "OPENDIRECTOR_ROOT", location: base });
+  assert.equal(root.overridden, false);
   assert.equal(root.canChoose, true);
   assert.equal(root.canReset, true);
   assert.equal(root.overrideNote, null);
-  const deployment = workspaceFolderControls({
-    key: "OPENDIRECTOR_ROOT", location: locations.OPENDIRECTOR_ROOT!, deployment: true,
-  });
-  assert.equal(deployment.canChoose, false);
-  assert.equal(deployment.canReset, false);
-  const models = workspaceFolderControls({ key: "HF_HOME", location: locations.HF_HOME!, deployment: true });
+  const models = workspaceFolderControls({ key: "HF_HOME", location: { ...base, custom: false } });
+  assert.equal(models.overridden, false);
   assert.equal(models.canChoose, true);
   assert.equal(models.canReset, false);
+  assert.equal(models.overrideNote, null);
 });

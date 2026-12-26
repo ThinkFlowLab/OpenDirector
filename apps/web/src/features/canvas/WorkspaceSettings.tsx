@@ -33,8 +33,7 @@ function FolderDisk({ disk }: { disk?: DiskSpace | null }) {
   );
 }
 
-export function WorkspaceSettings({ deployment = false, setup, onChanged }: {
-  deployment?: boolean;
+export function WorkspaceSettings({ setup, onChanged }: {
   setup?: Parameters<typeof enterWorkspace>[0];
   onChanged?: () => void;
 }) {
@@ -94,7 +93,7 @@ export function WorkspaceSettings({ deployment = false, setup, onChanged }: {
       {fields.map(([key, label, hint]) => {
         const location = locations?.[key];
         if (!location) return null;
-        const controls = workspaceFolderControls({ key, location, deployment });
+        const controls = workspaceFolderControls({ key, location });
         const pending = location.restartRequired;
         const clear = location.custom && !editing && (controls.overrideNote || controls.canReset) && (
           <button className="cw-settings-button cw-settings-button-quiet"
@@ -105,7 +104,7 @@ export function WorkspaceSettings({ deployment = false, setup, onChanged }: {
         return (
           <div key={key} className="cw-settings-field cw-workspace-field" role="group" aria-label={t(label)}>
             <div className="cw-folder-info">
-              <details open={deployment}>
+              <details>
                 <summary onKeyDown={event => {
                   if (event.key === " ") event.stopPropagation();
                 }}>

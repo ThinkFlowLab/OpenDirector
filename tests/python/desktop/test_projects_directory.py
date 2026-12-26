@@ -1,5 +1,3 @@
-"""Desktop project-root override stays separate from model/state storage."""
-
 from pathlib import Path
 from threading import Event
 import json
