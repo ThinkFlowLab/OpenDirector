@@ -66,6 +66,18 @@ async def empty_skills(*args):
     return []
 
 
+_ASSISTANT_CONFIG = {
+    'id': '00000000-0000-4000-8000-000000000001',
+    'modelId': 'test-model',
+    'kind': 'agent',
+    'url': 'http://models.test/v1',
+    'connectionType': 'api',
+    'protocol': 'openai',
+    'authMode': 'none',
+    'apiKey': '',
+}
+
+
 @contextmanager
 def make_assistant_case(tmp_path, monkeypatch):
     contexts = []
@@ -81,8 +93,7 @@ def make_assistant_case(tmp_path, monkeypatch):
     monkeypatch.setattr(agent, 'runtime_available', lambda _: True)
     monkeypatch.setattr(agent, 'skills', empty_skills)
     from opendirector.infrastructure.model_configs import ModelConfigs
-    config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
-              'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
+    config = dict(_ASSISTANT_CONFIG)
 
     def resolve(self, config_id, kind, *, include_harness=True):
         return dict(config, id=str(config_id) if config_id not in (None, 'None', '') else config['id'])
@@ -2497,7 +2508,16 @@ def _memory_records(directory):
 
 
 def _seed_preference(directory, project_id, text='image → Model X'):
+    from opendirector.agent import capabilities as agent_capabilities
+    from opendirector.agent.memory import turn_config_fingerprint
     from opendirector.domain.memory import MemoryEvidence, MemoryRecord, MemoryScope
+
+    fingerprint = turn_config_fingerprint(
+        'default', dict(_ASSISTANT_CONFIG),
+        model_config_id=_ASSISTANT_CONFIG['id'],
+        selected_skills=[], available_skills=[],
+        capability=agent_capabilities.turn_capability('default', _ASSISTANT_CONFIG),
+    )
     record = MemoryRecord(
         seq=1,
         id=uuid4(),
@@ -2511,11 +2531,11 @@ def _seed_preference(directory, project_id, text='image → Model X'):
         evidence=(MemoryEvidence(
             turnId=uuid4(),
             conversationId=uuid5(project_id, 'assistant'),
-            configFingerprint='sha256:' + 'a' * 64,
+            configFingerprint=fingerprint,
             source='preference-change',
         ),),
         confidence=0.9,
-        source='test',
+        source='deterministic:v1:remember',
         createdAt='2026-01-01T00:00:00Z',
         updatedAt='2026-01-01T00:00:00Z',
     )

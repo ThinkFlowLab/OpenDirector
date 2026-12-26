@@ -175,6 +175,7 @@ def memory_routes(projects):
         store = MemoryStore(path)
         if not store.exists():
             raise ProjectError('记忆记录不存在。', 404, code='missing_object')
+        head, snapshot = projects._read_snapshot(project_id)
 
         @contextmanager
         def guard():
@@ -183,7 +184,11 @@ def memory_routes(projects):
                 current, _ = projects._find(db, project_id)
                 if current != path:
                     raise ProjectError('工程目录已变更，请刷新后重试。', 409, code='storage_busy')
-                yield
+                projects._lease(db, project_id, path, session, browser_only=True)
+            current_head, _ = projects._read_snapshot(project_id, head)
+            if current_head != head:
+                raise ProjectError('工程已更新，请刷新后重试。', 409, code='storage_busy')
+            yield
 
         with agent_memory.memory_lock(store, guard=guard):
             with projects.local.transaction() as db:
@@ -193,7 +198,7 @@ def memory_routes(projects):
                     raise ProjectError('工程目录已变更，请刷新后重试。', 409, code='storage_busy')
                 projects._lease(db, project_id, path, session, browser_only=True)
                 updated, idempotent, version = agent_memory.transition_record(
-                    store, project_id, record_id, status
+                    store, project_id, record_id, status, snapshot=snapshot,
                 )
         return {
             'id': str(updated.id),
