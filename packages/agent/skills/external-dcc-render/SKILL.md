@@ -1,0 +1,536 @@
+---
+name: external-dcc-render
+description: Render a scene with a user-installed Blender from the command line, then import the result into an OpenDirector project and arrange or export a timeline. Use when a user wants a local, code-generated or 3D video through Blender without cloud generation.
+---
+
+# External DCC render workflow
+
+Use this workflow when the user wants an agent-generated scene rendered by a
+user-installed Blender and brought into OpenDirector as editable project media.
+Reply in the user's language. Do not bundle, install, or upgrade Blender.
+
+This skill ships as a built-in OpenDirector skill, so the chat composer's
+skills menu offers `external-dcc-render` in every project without a copy
+step. Project chat agents discover built-in skills in addition to the
+project's `.opendirector/skills/` directory and the workspace's
+`.opendirector/skills/` directory. The skills list reads `name` and
+`description` from `SKILL.md`.
+
+This workflow has two layers:
+
+1. The agent writes scene data and a small builder script as working files,
+   invokes Blender as an external process, and encodes the rendered frames.
+2. The agent uses the shared OpenDirector CLI to register the rendered media,
+   create a visible timeline, and export the editable timeline package. MP4
+   composition from that timeline runs in the browser.
+
+## Work in small steps
+
+Every response has a limited output budget, and reasoning spends it. A response
+that uses the whole budget on planning ends the turn without a tool call, so
+nothing is rendered and the project stays empty.
+
+- Decide the scene in a few sentences, then act. Never design the whole scene,
+  and never draft the builder script, inside reasoning.
+- Write the builder script to disk with a file-write tool call as the first
+  substantial step. A file on disk survives an interrupted turn and can be
+  edited in place.
+- Keep each response short: a few sentences of reasoning, then the next tool
+  call. Split a long script into several smaller writes or edits instead of
+  one very long response.
+- Start with a minimal scene that renders, measure one frame, then add or
+  adjust elements from the measured result instead of planning every later
+  step in advance.
+
+## Deliverable quality bar
+
+Deliver a finished-looking film, not a technical proof; label any fast or
+draft run as a draft in the report. When the user gives no parameters, the
+default output target is 1920x1080, 24 fps, 5-7 s (120-168 frames), H.264
+`yuv420p`, CRF 14-16, `-movflags +faststart`; after measuring one frame,
+keep the full render projected under roughly 110 minutes on the local
+machine.
+
+Apply [references/scene-craft.md](references/scene-craft.md) to every
+render: it carries the full quality bar, scene composition and lighting
+guidance, the reliable graphic silhouette recipe for poster-like scenes or
+agents that cannot inspect images, the solid geometry and material sanity
+sheet, presentation rules for text overlays and ambient audio, and the
+look-dev verification steps that gate the full render on objective
+still-frame checks.
+
+## Compliance constraints
+
+- **Process-outside invocation:** orchestration code runs outside Blender and
+  produces data for Blender to operate on. Blender is executed to read and
+  process that data.
+- **No Blender Python API in orchestration code:** never `import bpy` in code
+  running outside Blender. Any bpy script runs only inside
+  `blender --background --python ...` and is generated at runtime as working
+  project data. Do not distribute bpy script templates in the repository.
+- **No bundled Blender binary:** detect a user-installed Blender only. Do not
+  download or redistribute Blender.
+- **No endorsement claim:** mention Blender descriptively, for example "works
+  with Blender". Do not use the Blender name or logo to imply endorsement.
+- **Traceable third-party assets:** models, materials, HDRIs, textures, and
+  audio must have inspectable licenses, preferably CC0. Record the source and
+  license for each asset and remind the user to confirm the license terms before
+  distributing the result.
+
+## 1. Detect Blender and probe capabilities
+
+Find the executable before assuming it exists. Check `PATH` and common
+installation locations for the current platform.
+
+```sh
+command -v blender
+blender --version
+```
+
+```powershell
+Get-Command blender -ErrorAction SilentlyContinue
+blender --version
+```
+
+Common locations when `PATH` has no entry:
+
+| Platform | Typical locations |
+| --- | --- |
+| Linux | `/usr/bin/blender`, `/usr/local/bin/blender`, snap or distribution package paths |
+| macOS | `/Applications/Blender.app/Contents/MacOS/Blender`, Homebrew installs |
+| Windows | `C:\Program Files\Blender Foundation\Blender <version>\blender.exe` |
+
+Treat **Blender 3.6 LTS or newer** as the minimum. Report the exact version.
+If Blender is missing or older than 3.6, stop and tell the user: this workflow
+requires a locally installed Blender, which OpenDirector does not bundle or
+install automatically; point them to the official download page
+(https://www.blender.org/download/) and briefly note the install steps, then
+wait for them to install it. Do not download, install, or upgrade Blender on
+the user's behalf, even when asked; continue only after the user has installed
+it themselves.
+
+Probe engine, device, and denoiser capabilities by generating a small probe
+script at runtime as working project data and running it inside Blender. Keep
+the probe under a temporary working path and delete it afterward; do not store
+it in the skill directory or commit it to the repository. The probe should
+report:
+
+- the Blender version string;
+- which render engine identifiers are accepted (`CYCLES`, `BLENDER_EEVEE`, or
+  `BLENDER_EEVEE_NEXT`);
+- for Cycles, whether the CPU device can be selected, which GPU compute
+  backends list devices (`CUDA`, `OPTIX`, `HIP`, `METAL`, `ONEAPI`), and the
+  device names for each backend;
+- whether the `OPENIMAGEDENOISE` denoiser can be selected.
+
+Run the generated probe in headless mode, for example:
+
+```sh
+blender --background --python ./od_caps_probe.py
+```
+
+Test Eevee with a tiny real render because a headless build may expose the
+engine while failing to create a graphics context. Generate a second runtime
+probe that switches to Eevee, sets a 64x36 resolution, renders one still to a
+temporary output path, and prints `EEVEE_OK` on success:
+
+```sh
+blender --background --python ./od_eevee_probe.py
+```
+
+Both probe scripts are working files generated at runtime as project data; the
+skill and repository ship only the plain `blender --background --python <file>`
+invocation, never bpy script templates.
+
+Read the probe output as facts, not assumptions:
+
+| Capability | How to report it |
+| --- | --- |
+| Cycles CPU | Available when the probe can select the `CYCLES` engine and its CPU compute device. This is the portable fallback on machines without a GPU. |
+| Cycles GPU | Report the device names returned for the backend that lists devices. When every list is empty, state that rendering uses CPU. |
+| Eevee | Available only when the engine identifier is accepted and a small render succeeds. Blender releases use `BLENDER_EEVEE` or `BLENDER_EEVEE_NEXT`; report the identifier that worked. Eevee needs a GPU or software GL context; headless runs may fail with `GHOST: unable to initialize` or an EGL/GL error. Retry once, then use Cycles. |
+| Denoiser | Report `OPENIMAGEDENOISE` only when the probe can select that denoiser. If selection fails with an error such as `enum "OPENIMAGEDENOISE" not found in ()`, report **no denoiser available** and use the no-denoiser guidance below. Do not claim a denoiser that the probe cannot select. |
+
+Engine capabilities are reported separately: Eevee requires a GPU/GL context,
+while Cycles can render on CPU alone, more slowly.
+
+## 2. Set a render budget before the full animation
+
+Render one frame first and measure the actual time. Use the measured frame time
+to choose resolution, samples, frame rate, and duration before committing to
+the whole animation.
+
+```sh
+blender --background scene.blend -o ./frames/frame_ -F PNG -f 1
+```
+
+Measure with a shell timer or the Blender `Time:` line, then estimate:
+
+`estimated seconds = frame_count * measured seconds_per_frame`
+
+Order-of-magnitude reference on a 16-core CPU without a GPU (scene-dependent;
+always replace these numbers with the local single-frame measurement):
+
+| Engine and setting | Approximate frame time |
+| --- | --- |
+| Cycles CPU, 1920x1080, 64 samples, adaptive sampling | 55-130 s per frame |
+| Cycles CPU, 1280x720, 64 samples | about 25 s per frame |
+| Eevee, 1920x1080, 32 samples, software GL | about 58 s per frame |
+
+A small test scene at 480x270, 8 Cycles CPU samples, 12 fps, 24 frames rendered
+in about 14 s after Blender startup, averaging roughly 0.5 s per frame. Use
+that only as a sanity scale for tiny test renders; real scenes with complex
+geometry or lighting take longer.
+
+Budget rules:
+
+- Prefer a lower resolution and fewer samples for a first proof; raise them
+  after inspecting a frame.
+- Keep draft frame rates and durations small (for example 12 fps for a 2 s
+  sample) and increase them for the final deliverable only when the measured
+  budget allows it.
+- Check that the chosen output dimensions match the timeline `width` and
+  `height`, and the frame rate matches the encoded MP4 and timeline `fps`.
+
+### When no denoiser is available
+
+The probe determines the answer; never silently enable denoising that the build
+cannot select. When OpenImageDenoise and other denoisers are unavailable:
+
+1. Turn denoising off explicitly in the saved scene before rendering. Some
+   builds enable view-layer denoising by default and fail at render time when
+   the denoiser is missing.
+2. Increase Cycles samples and use adaptive sampling.
+3. Limit light paths: total bounces around 2-4, lower diffuse and glossy
+   bounces, disable reflective and refractive caustics, and clamp indirect
+   light.
+4. Simplify lighting with direct sun or less noisy materials.
+5. Optionally use an Eevee render when the Eevee probe succeeded.
+6. Apply temporal denoising after rendering the frame sequence, for example
+   with FFmpeg `atadenoise` or `hqdn3d`, and inspect the encoded result.
+
+State explicitly in the report that no denoiser was available and which
+mitigation was used.
+
+## 3. Build scene data and save a `.blend`
+
+Prefer data-driven output: have the agent write a builder script into the
+working directory at runtime, run it with Blender, and save a `.blend` file.
+The builder script and scene data are working project data and are not
+committed to the OpenDirector repository.
+
+```sh
+blender --background --python ./build_scene.py -- ./scene.blend 480 270 8 24 12
+blender --background ./scene.blend -o ./frames/frame_ -F PNG -f 1
+```
+
+Conventions:
+
+- Keep the working directory outside the OpenDirector repository, for example
+  `./work/`, `./scene.blend`, `./frames/`, and `./render.mp4`.
+- Set resolution, frame range, frame rate, engine, samples, color management,
+  and output format inside the saved `.blend` so the render command uses the
+  saved data.
+- For deterministic renders, pin engine, samples, resolution, frame range,
+  seed, and color management in the saved scene.
+- When loading external models, materials, HDRIs, or audio, record each source
+  URL or file path and its license next to the working files, and prefer CC0.
+
+## 4. Render from the command line
+
+Use `blender --background` with the saved `.blend`. Render an image sequence,
+inspect frames, then encode to H.264 MP4 with FFmpeg. The sequence is
+recoverable and lets you resume from the first missing frame instead of
+restarting the full animation.
+
+```sh
+blender --background ./scene.blend -o ./frames/frame_ -F PNG -a
+# The framerate and CRF below are example values; final deliverables follow
+# the quality bar defaults above.
+ffmpeg -y -framerate 12 -i ./frames/frame_%04d.png \
+  -c:v libx264 -pix_fmt yuv420p -crf 18 -movflags +faststart ./render.mp4
+ffprobe -v error \
+  -show_entries stream=codec_name,width,height,r_frame_rate,nb_frames,duration \
+  -of default=nw=1 ./render.mp4
+```
+
+### When the model cannot view images
+
+Inspecting a frame needs real image input. When the current model or runtime
+cannot read images, do not describe the picture from imagination and do not
+claim to have looked at it. Check the frame objectively instead: probe the
+file, then compute simple statistics with a script or FFmpeg, such as mean
+brightness, the share of dark pixels, the color balance, and the position of
+the brightest region. Report those numbers, state that no visual inspection
+was possible, and continue from the measurements.
+
+Useful variants:
+
+- Resume a partial sequence by rendering a frame range with `-s` and `-e`, or
+  render a single missing frame with `-f`.
+- A Blender build with FFmpeg output support can write a movie directly with
+  `-F FFMPEG` and scene output settings. Confirm the produced file with
+  `ffprobe`; the PNG sequence plus FFmpeg path is the default because it is
+  inspectable and resumable.
+- Keep Blender stdout/stderr in a log file. A non-zero exit code or missing
+  final frame means the render failed; do not pass an incomplete sequence to
+  OpenDirector.
+
+Failure checks:
+
+- `GHOST: unable to initialize` or GL/EGL errors with Eevee: retry once, then
+  render with Cycles CPU.
+- Denoiser assignment error: report no denoiser and apply the no-denoiser
+  guidance from section 2.
+- Missing output frames: verify frame numbering, output path, frame range, and
+  file permissions; rerun the missing range.
+- Media mismatch: compare `ffprobe` width, height, frame rate, and duration
+  with the intended timeline settings before importing.
+
+## 5. Import media and create the OpenDirector timeline
+
+The OpenDirector CLI talks to the same project service as the UI. Select the
+server and project explicitly when they are not already provided by the
+environment. Omit `--url` to use the local server registered for the current
+data directory, or pass the URL that the running server reports:
+
+```sh
+opendirector --url <SERVER_URL> --project <PROJECT_UUID> \
+  asset import ./render.mp4 --kind video
+```
+
+The import receipt contains `assetId`. Read the registered asset to obtain its
+current `revision`, `fingerprint`, and probed `metadata` (including
+`durationSeconds`):
+
+```sh
+opendirector --url <SERVER_URL> --project <PROJECT_UUID> \
+  query object.get --object-id <ASSET_UUID>
+```
+
+Important CLI behavior:
+
+- Global options `--url` / `OPENDIRECTOR_API_URL` choose the server and
+  `--project` / `OPENDIRECTOR_PROJECT_ID` choose the project. Placement of global
+  options is before the subcommand.
+- Asset references in timeline documents are immutable versions:
+  `assetId`, `revision`, `kind`, and `fingerprint` must come from the actual
+  imported asset record. The recorded `fingerprint` already carries its
+  `sha256:` prefix (for example `sha256:<64 hex>`), so copy the value unchanged
+  and never add a second prefix.
+- Mutating commands accept `--operation-id UUID` for idempotent retries. Reuse
+  the same identity and input after an unknown delivery; a different input is
+  rejected as a conflict.
+- `timeline default-font` prints the read-only installation path of the
+  bundled font. In an agent turn, copy any static TrueType/OpenType font file
+  (`.ttf` or `.otf`) into the authorized execution directory before importing
+  it with `asset import --kind file`, whatever its origin (the bundled font, a
+  system font or another installed path); a path outside the turn execution
+  directory is rejected, and the installation path does not bypass that
+  boundary.
+- `timeline export --output <file>` destinations must not already exist. An
+  unsuccessful agent export on macOS or Linux can leave an incomplete file at
+  the output path; inspect the output path and choose a fresh filename for a
+  retry. Existing files are never overwritten.
+
+Create a visible timeline in one command. Save a command document with a fresh
+timeline document ID and a fresh canvas item ID. This example matches the
+validated contract; replace every value with identities from the actual
+project:
+
+```json
+{
+  "type": "timeline.create",
+  "payload": {
+    "document": {
+      "id": "<FRESH_TIMELINE_DOCUMENT_UUID>",
+      "projectId": "<PROJECT_UUID>",
+      "kind": "timeline",
+      "data": {
+        "fps": 12,
+        "width": 480,
+        "height": 270,
+        "tracks": [
+          {
+            "id": "visual",
+            "kind": "visual",
+            "title": "Visual",
+            "muted": false,
+            "clips": [
+              {
+                "id": "<FRESH_CLIP_UUID>",
+                "resource": {
+                  "asset": {
+                    "assetId": "<RENDERED_ASSET_UUID>",
+                    "revision": 1,
+                    "kind": "video",
+                    "fingerprint": "<REGISTERED_ASSET_FINGERPRINT>"
+                  },
+                  "title": "Blender render",
+                  "durationSeconds": 2.0
+                },
+                "inPoint": 0,
+                "outPoint": 2.0,
+                "speed": 1,
+                "volume": 1,
+                "muted": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "itemId": "<FRESH_CANVAS_ITEM_UUID>",
+    "title": "Blender timeline",
+    "position": { "x": 200, "y": 200 }
+  }
+}
+```
+
+```sh
+opendirector --url <SERVER_URL> --project <PROJECT_UUID> \
+  timeline create --file timeline.json
+```
+
+Timeline contract rules to check before submitting:
+
+- `data.tracks` must include exactly one `visual` track. Visual clips play in
+  sequence; audio clips need explicit starts and must not overlap on one track.
+- `outPoint` must not exceed the source duration recorded in the asset
+  metadata. Use the probed duration rather than guessing from the intended
+  duration.
+- `fps`, `width`, and `height` describe the composition; keep them consistent
+  with the rendered source.
+- `timeline create` creates the editable timeline document and its canvas node
+  together. Use the receipt to confirm the created `canvas_item` and
+  `editor_document`.
+
+### Text overlays and ambient audio
+
+A richer timeline records extra media resources in `data.importedAssets`,
+fonts in `data.fonts`, and text entries in `data.overlays`. Each
+`data.importedAssets` entry requires `asset` (an immutable asset reference)
+and `title` (up to 255 characters), with an optional `durationSeconds`; do not
+add an `id` field or any other key. Only `image`, `video`, or `audio` assets
+are accepted there, so font assets (`kind: "file"`) belong in `data.fonts` as
+`{"id": "<font id>", "title": "<family>", "asset": <file-asset-ref>}`. List
+each media resource used by timeline clips in `data.importedAssets`. All
+asset references use the same immutable `asset` object shape (`assetId`,
+`revision`, `fingerprint`, `kind`).
+
+- Import a static TrueType/OpenType font file (`.ttf` or `.otf`) as a project
+  asset with `asset import <font-path> --kind file`; font collections
+  (`.ttc`/`.otc`), WOFF/WOFF2 and variable fonts are rejected with
+  `timeline_font_unsupported`. In an agent turn, copy the font file into the
+  authorized execution directory first, whatever its origin (the bundled font
+  from `timeline default-font`, a system font or another installed path); a
+  path outside that directory is rejected. Put
+  `{"id": "font-1", "title": "<family>", "asset": <file-asset-ref>}` in
+  `data.fonts`.
+- Add an audio clip on an `audio` track with an explicit `start` and an
+  entry in `data.importedAssets`; for example
+  `{"id": "audio", "kind": "audio", "title": "Audio", "muted": false, "clips": [{"id": "music-1", "resource": <audio-resource>, "start": 0, "inPoint": 0, "outPoint": <duration>, "speed": 1, "volume": 0.8, "muted": false}]}`.
+- Add text through `data.overlays`: each entry has `id`, `start`, `end`,
+  `text`, normalized top-left `x` and `y` (0-1), `maxWidth`, `fontId`, and a
+  `style` with `fontSize` (in pixels for the timeline resolution), `color`,
+  `align`, `lineHeight`, and optional `stroke` (`{"color": "#14110d", "width": 2}`).
+  Example title entry:
+  `{"id": "title-1", "start": 0.4, "end": 6.5, "text": "<title>", "x": 0.055, "y": 0.775, "maxWidth": 0.6, "fontId": "font-1", "style": {"fontSize": 84, "color": "#ffffff", "align": "left", "lineHeight": 1.2, "stroke": {"color": "#14110d", "width": 2}}}`.
+- Text overlays cut in and out; the contract has no text fades. Keep titles
+  inside the frame, readable over both bright and dark areas.
+
+To place an asset on the canvas for inspection, use the shared command with
+explicit canvas coordinates:
+
+```sh
+opendirector --project <PROJECT_UUID> canvas add-material \
+  --asset <ASSET_UUID> --x 0 --y 0 --title "Blender render"
+```
+
+To export an exact saved timeline revision as an editable package:
+
+```sh
+opendirector --project <PROJECT_UUID> timeline export \
+  --editor-id <TIMELINE_DOCUMENT_UUID> --revision 1 \
+  --output ./capture.timeline.zip
+```
+
+`timeline export` and `timeline import` exchange an editable `.timeline.zip`
+package containing the timeline document and retained resources. They do not
+produce an MP4.
+
+## 6. Produce MP4 output in the browser
+
+MP4 composition for an OpenDirector timeline runs in the web frontend. The
+renderer (`renderTimelineMp4`, using mediabunny and WebCodecs H.264) is invoked
+from the timeline node's **Output video** action or the timeline editor's
+**Render MP4** action. Keep the browser page open during rendering. There is
+no CLI command that exports a timeline directly to MP4.
+
+**Render MP4** by itself only composes an MP4 in the browser; it does not
+publish a canvas asset. Publication happens through one of these two paths:
+
+- **Output video from the timeline node:** select the timeline node on the
+  project canvas and run **Output video**. It renders the timeline in the
+  browser and then publishes the result to the canvas through
+  `timeline.publishRender`. The output is a video canvas node bound as
+  material, and its asset provenance records `source: "rendered"`,
+  `sourceItemId` (the timeline node ID), `editorDocumentId`, `editorRevision`,
+  and `sources` (the referenced source assets). Verify with the project
+  snapshot or `query object.get` that the provenance is present and that the
+  width, height, duration, and frame rate match the timeline.
+- **Render MP4 in the timeline editor, then publish:** open the timeline
+  editor (from a timeline node or from a chat result card's **Open timeline**
+  action), run **Render MP4**, and after the render completes choose
+  **Add rendered video to canvas**. This publishes the rendered video asset
+  and canvas node through the same `timeline.publishRender` command; verify it
+  the same way. Choosing **Download MP4** instead saves the rendered MP4
+  locally without publishing a canvas asset or provenance; verify the
+  downloaded file with `ffprobe` for width, height, frame rate, duration, and
+  codecs.
+
+A project with only a chat model still opens the timeline editor from the
+result card's **Open timeline** action and offers **Render MP4**, followed by
+**Download MP4** and **Add rendered video to canvas**. If the user only needs
+a local file, **Download MP4** does not require an image or video generation
+model. If the rendered clip should be placed on the project canvas, use
+**Add rendered video to canvas** or the node's **Output video** action.
+
+Preview and export need a browser build that can decode H.264. If the
+timeline preview reports a decode error or the export never finishes, use a
+full Chromium build with H.264 codec support rather than a minimal headless
+shell.
+
+For headless verification on a Linux host, Chromium can run WebCodecs H.264
+encoding with a software renderer. Launch it with `--no-sandbox` only in the
+controlled local test environment. After the render, wait for publication to
+finish (the output canvas node and `rendered` provenance appear, or **Add
+rendered video to canvas** completes) or for **Download MP4** to save the
+file, then inspect the MP4 with `ffprobe`. Report any browser availability
+limitation or render error directly; the render is not complete until a real
+MP4 file exists.
+
+## 7. End-to-end verification checklist
+
+Record actual commands, outputs, and timings for every step:
+
+- Blender executable path and exact `blender --version` result.
+- Capability probe output: Cycles CPU status, listed GPU devices, engine that
+  worked, and denoiser result (including "no denoiser available" when true).
+- Scene data path (`.blend`), render engine, resolution, samples, frame rate,
+  frame count, and single-frame timing used for the budget.
+- The frame inspection method actually used: visual input, or objective
+  statistics when the model cannot read images.
+- Render command, elapsed time, encoded MP4 path, size, codec, dimensions,
+  duration, and `ffprobe` result.
+- `asset import` command and returned `assetId`; asset revision and
+  fingerprint from `query object.get`.
+- `timeline create` command and the created timeline document and canvas item
+  IDs.
+- Browser MP4 render outcome and verification: either the published output
+  canvas item ID, asset ID, and provenance (`source: "rendered"`,
+  `sourceItemId`, `editorDocumentId`, `editorRevision`, `sources`) or the
+  downloaded MP4 path and `ffprobe` result (or both).
+- `timeline export` command and output `.timeline.zip` path when requested.
+- Any capability that was unavailable, with the measured limitation and the
+  fallback actually used.
