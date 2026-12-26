@@ -14,13 +14,19 @@ const harness = buildSync({
  import React from 'react'
  import {createRoot} from 'react-dom/client'
  window.__ModuleLoader__={load(module){
-  let Panel,strings
+  const slots = {}
+  let strings
   module.factory(()=>React).apply({
    effect:fn=>fn(),
    locale:{register:(_,s)=>strings=s,bind:()=>key=>strings[window.language][key]},
-   slots:{inject:(_,fn)=>fn(),register:({name},component)=>{if(name==='main')Panel=component}},
+   slots:{inject:(_,fn)=>fn(),register:({name},component)=>{slots[name]=component}},
   })
-  createRoot(document.body).render(React.createElement(Panel))
+  const h = React.createElement
+  createRoot(document.body).render(h(React.Fragment, null,
+    h('aside', {style:{position:'absolute', visibility:'hidden'}},
+      ...[16, 18].map(size => h(slots['sidebar.panellist'], {size, key:size}))),
+    h(slots.main)
+  ))
  }}
  `,
   },
@@ -91,16 +97,37 @@ try {
       desktopState: 'desktopStopped',
       desktopControl: { ...desktop, state: 'stopped' },
     })
-    const plugin = page.locator('.odc-plugin')
+    const sidebar = page.locator('aside')
+    const icons = sidebar.locator('svg')
+    const geometry = await icons.evaluateAll((nodes) =>
+      nodes.map((svg) => {
+        const { width, height } = svg.getBoundingClientRect()
+        const box = svg.getBBox()
+        const scale = 16 / svg.viewBox.baseVal.width
+        const bounds = [box.x, box.y, box.width, box.height].map((n) => Math.round(n * scale))
+        return { size: [width, height], bounds }
+      }),
+    )
+    assert.deepEqual(geometry, [
+      { size: [16, 16], bounds: [2, 1, 12, 14] },
+      { size: [18, 18], bounds: [2, 1, 12, 14] },
+    ])
+    for (const color of ['rgb(249, 250, 251)', 'rgb(15, 17, 21)']) {
+      await sidebar.evaluate((el, color) => (el.style.color = color), color)
+      for (const icon of await icons.all()) {
+        const outline = await icon.locator('rect').evaluateAll((nodes) =>
+          nodes.map((node) => [getComputedStyle(node).stroke, getComputedStyle(node).fill]),
+        )
+        assert.deepEqual(outline, [[color, 'none']])
+        const paints = await icon.locator('path, rect').evaluateAll((nodes) =>
+          nodes.flatMap((node) => [getComputedStyle(node).stroke, getComputedStyle(node).fill]),
+        )
+        assert.deepEqual([...new Set(paints.filter((paint) => paint !== 'none'))], [color])
+      }
+    }
+    const plugin = page.locator('.odc header .odc-plugin')
     await plugin.waitFor()
-    const pluginVersion = zh ? 'DSH 插件 v0.2.5' : 'DSH plugin v0.2.5'
-    const pluginScope = zh
-      ? 'DSH 插件更新只更新插件本身；桌面应用和后台服务需从服务菜单单独更新。'
-      : 'A DSH plugin update only updates this plugin. Update the Desktop app and background service separately from the Services menu.'
-    assert.equal((await plugin.locator('strong').innerText()).trim(), pluginVersion)
-    const scopeText = (await plugin.locator('span').last().innerText()).trim()
-    assert.equal(scopeText, pluginScope)
-    if (zh) assert(!/\b(?:plugin|Desktop|background service|Updating|Services menu)\b/.test(await plugin.innerText()))
+    assert.equal(await plugin.innerText(), 'dsh-opendirector v0.2.5')
     await page.locator('.odc-trigger').click()
     const labels = zh ? ['桌面应用', '后台服务', '远程服务'] : ['Desktop app', 'Background service', 'Remote service']
     const items = page.getByRole('menuitemradio')
@@ -111,7 +138,11 @@ try {
     await page.getByText(zh ? '卸载桌面应用' : 'Uninstall desktop app', { exact: true }).waitFor()
     await click(zh ? '连接后台服务' : 'Connect to background service')
     assert.deepEqual(await sent(), { action: 'connectLocal', input: running.url, revision: 7 })
-    await mount(lang, { installed: true, running })
+    await page.setViewportSize({ width: 420, height: 540 })
+    await mount(lang, { installed: true, running, pluginVersion: '0.3.1' })
+    assert.equal(await plugin.innerText(), 'dsh-opendirector v0.3.1')
+    assert(await page.locator('.odc header').evaluate((header) => header.scrollWidth <= header.clientWidth))
+    await page.setViewportSize({ width: 800, height: 540 })
     await power.click()
     await click(restart)
     assert.deepEqual(await sent(), { action: 'restart', input: running, revision: 7 })

@@ -7,6 +7,8 @@ from pydantic import BaseModel
 from opendirector.domain.projects import ProjectError
 
 
+QWEN_COMFY_MAX_IMAGES = 10
+
 ProgressEvent = dict[str, str | int | float | None]
 
 
@@ -78,6 +80,7 @@ class CachedWeight(BaseModel):
 
 BUSY = frozenset({'preparing', 'downloading', 'starting', 'stopping'})
 ERRORS = {
+    'local_qwen_image_license': ('请先确认 Qwen 研究许可，仅限研究或评估。', 'Confirm the Qwen Research License for research or evaluation only.'),
     'local_moss_cuda': ('请在 Windows x64 上使用 NVIDIA 显卡，检查驱动和 CUDA 是否可用。', 'Use an NVIDIA GPU on Windows x64 and check the driver and CUDA availability.'),
     'local_cuda_memory': ('空闲显存不足。图片模型需要 16 GiB，音频模型需要 8 GiB。', 'Insufficient free GPU memory. Image models require 16 GiB and audio models require 8 GiB.'),
     'local_cuda_probe': ('无法读取 NVIDIA 显存，请检查驱动。', 'Cannot read NVIDIA memory. Check the driver.'),
@@ -88,6 +91,7 @@ ERRORS = {
     'local_model_recipe': ('请选择目录中的本地模型。', 'Choose a local model from the catalog.'),
     'local_runtime_in_use': ('共享环境需要修复。请先停止使用该环境的其他模型，再重试。', 'The shared environment needs repair. Stop the other models using it and retry.'),
     'local_model_busy': ('此本地模型正在执行任务，请等待任务完成后再停止。', 'This local model is working. Wait for its requests to finish before stopping it.'),
+    'local_framework_busy': ('推理环境正被模型使用或部署，请先停止相关模型并等待部署完成后再试。', 'The inference environment is in use by a model or deployment. Stop the model or wait for setup to finish, then try again.'),
     'local_model_disk': ('磁盘空间不足，请释放空间后重试。', 'There is not enough disk space. Free space and retry.'),
     'local_model_runtime': ('推理环境准备失败，请查看本地模型日志后重试。', 'The inference environment could not be prepared. Check the local model log and retry.'),
     'local_model_download': ('模型下载未完成，可以重试并继续已有下载。', 'The model download did not finish. Retry to resume the existing download.'),
@@ -102,6 +106,10 @@ ERRORS = {
 
 def local_error(code, status=409):
     return ProjectError(ERRORS[code][0], status, code=code)
+
+
+def recipe_requirement(recipe: ModelRecipe) -> str:
+    return recipe.get('requirement', 'macOS 15+ · Apple Silicon · Python 3.12')
 
 
 def load_catalog() -> ModelCatalog:

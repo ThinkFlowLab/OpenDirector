@@ -183,6 +183,41 @@ async function checkScrolling(page, section) {
   await page.setViewportSize({ width: 998, height: 774 });
 }
 
+async function checkQwenImageSetup(page, dialog, locale, zh) {
+  const card = page.locator(".cw-local-card").filter({ hasText: "Qwen-Image-2.1-Turbo" });
+  await card.getByText("ComfyUI · CUDA", { exact: true }).waitFor();
+  const setup = card.getByRole("button", { name: zh ? "部署模型" : "Set up model", exact: true });
+  await setup.click();
+  const repository = "https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo";
+  assert.equal(await dialog.locator(".cw-local-facts").getByRole("link").getAttribute("href"), repository);
+  await dialog.locator(".cw-local-facts").getByText("16.1 GiB").waitFor();
+  const guidance = await dialog.getByText(zh ? /待修改的图片放在第一位/ : /image to change first/).innerText();
+  assert.match(guidance, /Windows 11.*RTX 3090.*24 GiB.*32 GiB.*581\.80/);
+  assert.match(guidance, zh ? /1 张参考图.*1024 × 1024/ : /one reference image.*1024 × 1024/);
+  assert.equal(await dialog.getByRole("switch").count(), 0);
+  const license = dialog.getByRole("link", { name: zh ? "Qwen 研究许可协议" : "Qwen Research License" });
+  assert.equal(await license.getAttribute("href"), repository + "/blob/main/LICENSE");
+  const consent = dialog.getByRole("checkbox", { name: zh ? /非商业研究和评估/ : /non-commercial research and evaluation/ });
+  const download = dialog.getByRole("button", { name: zh ? "下载并启动" : "Download and start", exact: true });
+  await dialog.locator(".cw-local-space").getByRole("status").first().waitFor();
+  assert.ok(!await consent.isChecked());
+  assert.ok(await download.isDisabled());
+  await consent.check();
+  assert.ok(await download.isEnabled());
+  if (evidence) await dialog.screenshot({ path: evidence + "/qwen-image-" + locale + ".png" });
+  await dialog.locator(".cw-local-back").click();
+  await setup.click();
+  assert.ok(!await consent.isChecked());
+  const action = "**/api/local-models/recipes/comfyui-qwen-image-21-turbo/actions";
+  await page.route(action, route => route.fulfill({ json: {} }));
+  const submitted = page.waitForRequest(action);
+  await consent.check();
+  await download.click();
+  assert.deepEqual((await submitted).postDataJSON(), { action: "deploy", acceptLicense: true });
+  await page.unroute(action);
+  await dialog.locator(".cw-local-back").click();
+}
+
 async function checkH3DeployBlockers(page, locale, zh, evidence) {
   const copy = zh ? {
     license: "我已了解并接受 ComfyUI（GPL-3.0）与 MiniMax H3 社区许可",
@@ -542,6 +577,7 @@ try {
     assert.equal(await page.locator(".cw-local-actions button:enabled").count(), 0);
     if (evidence) await page.screenshot({ path: evidence + "/linux-" + locale + ".png" });
     await checkCudaSetup(page, dialog, locale, zh);
+    await fetch(base + "/api/local-model-test/moss-runtime?state=missing", { method: "POST", headers });
     await fetch(base + "/api/local-model-test/windows?low=true", { method: "POST", headers });
     await reload.click();
     const windowsMoss = cards.filter({ hasText: "MOSS-Image-SFT" });
@@ -549,7 +585,14 @@ try {
     const vram = dialog.getByRole("meter", { name: zh ? /显存/ : /VRAM/ });
     await vram.waitFor();
     assert.equal(await vram.getAttribute("aria-valuenow"), "50");
-    assert.equal(await cards.count(), 2);
+    assert.equal(await cards.count(), 4);
+    const h3Image = cards.filter({ hasText: "MiniMax-H3-Image" });
+    await h3Image.getByRole("button", { name: zh ? "部署模型" : "Set up model", exact: true }).click();
+    await dialog.getByText(zh ? /第一张参考图是待编辑的图片/ : /first reference is the image to edit/).waitFor();
+    assert.equal(await dialog.getByRole("switch").count(), 0);
+    await dialog.locator(".cw-local-space").getByText(/40\.0 GiB/).first().waitFor();
+    if (evidence) await page.screenshot({ path: evidence + "/h3-image-" + locale + ".png" });
+    await dialog.locator(".cw-local-back").click();
     await windowsMoss.getByRole("button", { name: zh ? "部署模型" : "Set up model", exact: true }).click();
     await dialog.getByText(zh ? /首次开启加速时下载/ : /downloads the adapter on first use/).waitFor();
     const windowsTurbo = dialog.getByRole("switch", { name: "Turbo LoRA", exact: true });
@@ -558,9 +601,12 @@ try {
     const profile = dialog.getByText(zh ? "INT8 · 低显存（实验性）" : "INT8 · Low VRAM (experimental)", { exact: true });
     await profile.waitFor();
     await dialog.getByText("12.7 GiB", { exact: true }).waitFor();
-    const space = dialog.getByRole("alert").filter({ hasText: "5.57 GiB" });
+    const space = dialog.getByRole("alert").filter({ hasText: "5.6 GiB" });
     await space.waitFor();
-    assert.match(await space.innerText(), /12.67 GiB.*12.00 GiB.*24.67 GiB.*19.10 GiB/s);
+    assert.ok((await space.innerText()).startsWith("C:\\"));
+    assert.match(await space.innerText(), /14\.6 GiB.*24\.7 GiB.*24\.7 GiB.*19\.1 GiB/s);
+    assert.match(await dialog.locator(".cw-local-space").innerText(), /1\.9 GiB/);
+    assert.match(await dialog.locator(".cw-local-space").innerText(), /12\.0 GiB/);
     const download = dialog.getByRole("button", { name: zh ? "下载并启动" : "Download and start", exact: true });
     assert.ok(await download.isDisabled());
     if (evidence) await page.screenshot({ path: evidence + "/space-" + locale + ".png" });
@@ -637,13 +683,23 @@ try {
     assert.deepEqual(await settings(), foldersBefore);
     await dialog.getByRole("button", { name: zh ? "返回部署" : "Back to setup" }).click();
     await windowsTurbo.uncheck();
-    await dialog.getByRole("alert").filter({ hasText: "5.01 GiB" }).waitFor();
+    await dialog.getByRole("alert").filter({ hasText: "5.0 GiB" }).waitFor();
     await fetch(base + "/api/local-model-test/space", { method: "POST", headers });
     await dialog.getByRole("button", { name: zh ? "重新检查空间" : "Recheck space" }).click();
     await space.waitFor({ state: "detached" });
     await dialog.getByText("12.1 GiB", { exact: true }).waitFor();
+    await dialog.getByText(/14\.0 GiB/).first().waitFor();
     assert.ok(await profile.isVisible());
     await dialog.getByText(zh ? "50 步" : "50 steps", { exact: true }).waitFor();
+    await fetch(base + "/api/local-model-test/moss-runtime?state=partial", { method: "POST", headers });
+    const partialResponse = page.waitForResponse(r => r.url().includes("/space?") && r.request().method() === "GET");
+    await dialog.getByRole("button", { name: zh ? "重新检查空间" : "Recheck space", exact: true }).click();
+    assert.equal((await partialResponse).status(), 200);
+    const spacePlan = dialog.locator(".cw-local-space");
+    await spacePlan.getByText(zh ? /运行包部分缓存/ : /Runtime package partially cached/).waitFor();
+    await spacePlan.getByText(/13\.0 GiB/).first().waitFor();
+    await spacePlan.getByText(/1\.0 GiB/).first().waitFor();
+    assert.match(await spacePlan.innerText(), /0\.9 GiB/);
     if (evidence) await page.screenshot({ path: evidence + "/moss-windows-" + locale + ".png" });
     assert.equal(await dialog.getByText(zh ? "推理环境可用空间" : "Free space for inference environment").count(), 0);
     assert.equal(await dialog.getByText(zh ? "模型权重可用空间" : "Free space for model weights").count(), 0);
@@ -1034,7 +1090,8 @@ try {
     await page.getByRole("tab", { name: zh ? "本地模型" : "Local models", exact: true }).click();
     const video = page.locator(".cw-local-card").filter({hasText: "MiniMax H3 Lite"});
     await video.waitFor();
-    assert.equal(await page.locator(".cw-local-card").count(), 2);
+    assert.equal(await page.locator(".cw-local-card").count(), 4);
+    await checkQwenImageSetup(page, dialog, locale, zh);
     await video.getByRole("button", {name: zh ? "部署模型" : "Set up model", exact: true}).click();
     await page.locator(".cw-local-dialog .cw-local-hardware table tbody tr").first().waitFor();
     const weights = page.locator(".cw-local-dialog").getByText("MiniMaxAI/MiniMax-H3", { exact: true });
