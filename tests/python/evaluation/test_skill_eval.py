@@ -1,6 +1,9 @@
 import concurrent.futures
 import hashlib
+import io
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -673,6 +676,84 @@ def test_model_config_loader_redacts_secret_from_public_metadata(tmp_path, monke
     monkeypatch.setenv('OPENDIRECTOR_MODEL_CONFIGS', str(tmp_path / 'missing.json'))
     with pytest.raises(RuntimeError):
         _load_model_config('model-a')
+
+
+def test_worker_seed_model_reads_stdin_config(tmp_path, monkeypatch):
+    import opendirector.evaluation.worker as worker
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    payload = {
+        'id': '22222222-2222-4222-8222-222222222222', 'kind': 'agent',
+        'url': 'https://provider.invalid/v1', 'modelId': 'model-stdin',
+        'apiKey': 'sk-worker-stdin-test-only', 'connectionType': 'api',
+        'protocol': 'openai', 'authMode': 'bearer', 'inputModalities': ['text'],
+    }
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(json.dumps(payload)))
+    root = tmp_path / 'root'
+    worker._seed_model('-', root)
+    entries = ModelConfigs(root).list()
+    assert [entry['id'] for entry in entries] == [payload['id']]
+    assert entries[0]['modelId'] == payload['modelId']
+
+
+def test_worker_model_config_is_streamed_over_stdin_without_temp_file_or_leak(tmp_path, monkeypatch):
+    import opendirector.evaluation.skill_eval as skill_eval
+
+    secret = 'sk-runner-stdin-test-only'
+    config = {
+        'id': '11111111-1111-4111-8111-111111111111', 'kind': 'agent',
+        'url': 'http://127.0.0.1:9/v1', 'modelId': 'eval-double',
+        'apiKey': secret, 'connectionType': 'self_hosted', 'protocol': 'openai',
+        'authMode': 'none', 'inputModalities': ['text'],
+    }
+    public = {
+        'source': 'runner-double', 'configId': config['id'], 'modelId': config['modelId'],
+        'protocol': config['protocol'], 'connectionType': config['connectionType'],
+    }
+    monkeypatch.setattr(skill_eval, '_double_model_config', lambda: (config, public))
+    real_popen = subprocess.Popen
+    spawns = []
+
+    class StdinSpy:
+        def __init__(self, inner):
+            self.inner = inner
+            self.written = b''
+
+        def write(self, data):
+            self.written += data
+            return self.inner.write(data)
+
+        def close(self):
+            self.inner.close()
+
+    def recording_popen(command, **kwargs):
+        process = real_popen(command, **kwargs)
+        spy = StdinSpy(process.stdin)
+        process.stdin = spy
+        spawns.append((list(command), spy))
+        return process
+
+    monkeypatch.setattr(skill_eval.subprocess, 'Popen', recording_popen)
+    output = tmp_path / 'stdin-run'
+    report, exit_code = run_evaluation(
+        skill=SKILL, evals_path=EVALS, scenarios=['short-drama-script-hook'],
+        conditions=['none'], runtime='opencode', model=None,
+        repeats=1, output_dir=output, report_only=True, timeout=60.0,
+        runner_double=True, skill_root=SKILLS,
+    )
+    assert exit_code == 0
+    assert len(spawns) == 1
+    command, spy = spawns[0]
+    flag = command.index('--model-config')
+    assert command[flag + 1] == '-'
+    assert not any('model.json' in part for part in command)
+    assert json.loads(spy.written.decode('utf-8')) == config
+    files = [path for path in output.rglob('*') if path.is_file()]
+    assert not any(path.name == 'model.json' for path in files)
+    assert secret.encode('utf-8') not in json.dumps(report).encode('utf-8')
+    assert '"apiKey"' not in json.dumps(report)
+    for path in files:
+        assert secret.encode('utf-8') not in path.read_bytes(), path
 
 
 def test_invalid_repeats_and_runtime_are_rejected(tmp_path):
