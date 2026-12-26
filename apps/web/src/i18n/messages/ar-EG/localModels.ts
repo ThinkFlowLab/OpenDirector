@@ -215,6 +215,7 @@ export const localModels = {
   "localLogs.device": "الجهاز",
   "localLogs.new": "{count} سطر جديد",
   "localModels.error.cuda": "تحقق من برنامج تشغيل NVIDIA وتوفر CUDA على Windows x64.",
+  "localModels.error.qwenLicense": "راجع ترخيص Qwen البحثي ووافق عليه قبل التنزيل.",
   "localModels.turbo": "Turbo LoRA",
   "localModels.autoProfile": "مختار حسب ذاكرة GPU",
   "localModels.profile.bf16": "BF16",
@@ -222,6 +223,9 @@ export const localModels = {
   "localModels.profile.lowVram": "INT8 · VRAM منخفضة (تجريبي)",
   "localModels.h3ImageWindows":
     "أنشئ الصور أو حرّرها على Windows بمعالج NVIDIA CUDA. تعيد عملية الإعداد استخدام بيئة ComfyUI متوافقة، وتنزّل أوزان نموذج W4A8 ومشفّر نص INT8 من Hugging Face. المرجع الأول هو الصورة المراد تحريرها.",
+  "localModels.qwenImageWindows": "تم الاختبار على Windows 11 مع RTX 3090 (ذاكرة فيديو 24 GiB) وذاكرة 32 GiB وتعريف NVIDIA 581.80. يعيد الإعداد استخدام بيئة ComfyUI متوافقة. للتحرير، ضع الصورة المراد تغييرها أولًا وأضف حتى تسع صور مرجعية أخرى. إذا نفدت الذاكرة، أغلق تطبيقات GPU الأخرى وجرّب صورة مرجعية واحدة بمقاس 1024 × 1024.",
+  "localModels.qwenLicense": "ترخيص Qwen البحثي",
+  "localModels.acceptQwenLicense": "أوافق على الترخيص للبحث والتقييم غير التجاريين فقط.",
   "localModels.mossWindows": "تحويل النص إلى صورة على Windows x64 مع NVIDIA CUDA. ينزّل الإعداد الأوزان من Hugging Face. تفعيل Turbo LoRA ينزّل المحوّل عند أول استخدام.",
   "localModels.filterLora": "يدعم تسريع LoRA",
   "localModels.lora": "Turbo LoRA",

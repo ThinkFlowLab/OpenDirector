@@ -380,12 +380,12 @@ window.__ModuleLoader__.load({
       restartDesktopNotice: [
         '请先保存并等待任务完成。重启会先退出应用，再尝试恢复原连接。已保存的工程不受影响。',
         'Save your work and wait for jobs to finish. The app will quit and reopen. DSH will try to reconnect. Saved projects are safe.',
-        'احفظ عملك وانتظر انتهاء المهام. سيُغلق التطبيق ثم يُعاد فتحه. سيحاول DSH إعادة الاتصال. المشاريع المحفوظة آمنة.',
+        'احفظ عملك وانتظر انتهاء المهام أولًا. سيُغلق التطبيق ويُعاد فتحه، وسيحاول DSH إعادة الاتصال. المشاريع المحفوظة آمنة.',
       ],
       adoptRestartNotice: [
         '请先保存并等待任务完成。接管后 DSH 可关闭、重启或升级应用。重启会先退出应用，再尝试恢复原连接。已保存的工程不受影响。',
         'Save your work and wait for jobs to finish. Managing this app lets DSH quit, restart or update it. The app will quit and reopen. DSH will try to reconnect. Saved projects are safe.',
-        'احفظ عملك وانتظر انتهاء المهام. إدارة هذا التطبيق تتيح لـDSH إغلاقه وإعادة تشغيله وتحديثه. سيُغلق التطبيق ثم يُعاد فتحه. سيحاول DSH إعادة الاتصال. المشاريع المحفوظة آمنة.',
+        'احفظ عملك وانتظر انتهاء المهام أولًا. إدارة هذا التطبيق تتيح لـDSH إغلاقه وإعادة تشغيله وتحديثه. سيُغلق التطبيق ويُعاد فتحه، وسيحاول DSH إعادة الاتصال. المشاريع المحفوظة آمنة.',
       ],
       adoptAndRestart: ['接管并重启', 'Manage and restart', 'الإدارة وإعادة التشغيل'],
       restartNow: ['确认重启', 'Restart now', 'إعادة التشغيل الآن'],

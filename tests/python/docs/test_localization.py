@@ -742,16 +742,18 @@ def test_pipeline_issue_arabic_routing_exact_subtag():
         assert localized_pipeline_issue(language, issue)['message'] != arabic
 
 
-     
-    @pytest.mark.parametrize('code, chinese, english', [
+@pytest.mark.parametrize('code, chinese, english, arabic', [
     ('library_index_invalid', '库索引格式无效。',
-     'The library index is damaged or incomplete. Original files were kept. Restore the index and try again.'),
+     'The library index is damaged or incomplete. Original files were kept. Restore the index and try again.',
+     'فهرس المكتبة تالف أو غير مكتمل. احتُفظ بالملفات الأصلية. استعد الفهرس وحاول مرة أخرى.'),
     ('library_index_missing', '库索引缺失，无法确认素材引用。',
-     'The library index is missing. Original files were kept. Restore the index and try again.'),
+     'The library index is missing. Original files were kept. Restore the index and try again.',
+     'فهرس المكتبة مفقود. احتُفظ بالملفات الأصلية. استعد الفهرس وحاول مرة أخرى.'),
 ])
-def test_library_index_errors_are_localized(code, chinese, english):
+def test_library_index_errors_are_localized(code, chinese, english, arabic):
     assert localized_error(request('zh-CN'), chinese=chinese, status=409, code=code) == chinese
     message = localized_error(request('en-US'), chinese=chinese, status=409, code=code)
     assert message == english
     assert message != 'Project storage is busy. Try again shortly.'
     assert localized_error_for_language('en-US', chinese=chinese, status=409, code=code) == english
+    assert localized_error(request('ar-EG'), chinese=chinese, status=409, code=code) == arabic
