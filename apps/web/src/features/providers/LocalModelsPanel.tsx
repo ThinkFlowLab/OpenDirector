@@ -26,6 +26,7 @@ import {
 import { useT } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
 import { H3DeploymentDialog } from "../canvas/LocalModelSettings";
+import { localModelActionLabelKey, localModelErrorKeys } from "./localModelErrors";
 import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
 import { HuggingFaceLink, huggingFaceOwner, modelRepository } from "./HuggingFaceLink";
 import { publisherLogo } from "./ModelLogo";
@@ -99,22 +100,6 @@ function MemoryFacts({ device }: { device: LocalModelsSnapshot["device"] }) {
     </>
   );
 }
-
-const errorKeys: Record<string, MessageKey> = {
-  local_moss_cuda: "localModels.error.cuda",
-  local_qwen_image_license: "localModels.error.qwenLicense",
-  local_model_platform: "localModels.error.platform",
-  local_runtime_in_use: "localModels.error.runtimeInUse",
-  local_model_busy: "localModels.error.busy",
-  local_framework_busy: "localModels.error.frameworkBusy",
-  local_model_disk: "localModels.error.disk",
-  local_model_runtime: "localModels.error.runtime",
-  local_model_download: "localModels.error.download",
-  local_cuda_memory: "localModels.cuda.memory",
-  local_cuda_probe: "localModels.cuda.probe",
-  local_cuda_weights: "localModels.cuda.weights",
-  local_model_start: "localModels.error.start",
-};
 
 const phaseKeys: Record<string, MessageKey> = {
   waiting_runtime: "localModels.phase.waitingRuntime",
@@ -895,7 +880,7 @@ export function LocalModelsPanel({
               progress: framework.progress ?? null,
             };
             const frameworkErrorKey = framework.error
-              ? errorKeys[framework.error]
+              ? localModelErrorKeys[framework.error]
               : undefined;
             return (
               <article key={framework.id} data-installed={framework.installed}>
@@ -1116,7 +1101,7 @@ export function LocalModelsPanel({
               {target.errorCode && (
                 <p>
                   {t(
-                    errorKeys[target.errorCode] ?? "localModels.error.generic",
+                    localModelErrorKeys[target.errorCode] ?? "localModels.error.generic",
                   )}
                 </p>
               )}
@@ -1380,7 +1365,7 @@ export function LocalModelsPanel({
                   {deployment?.errorCode && (
                     <p className="cw-model-feedback">
                       {t(
-                        errorKeys[deployment.errorCode] ??
+                        localModelErrorKeys[deployment.errorCode] ??
                           "localModels.error.generic",
                       )}
                     </p>
@@ -1412,13 +1397,7 @@ export function LocalModelsPanel({
                             : open(recipe)
                         }
                       >
-                        {t(
-                          deployment?.installed
-                            ? "localModels.start"
-                            : deployment
-                              ? "localModels.resume"
-                              : "localModels.setUp",
-                        )}
+                        {t(localModelActionLabelKey(deployment))}
                       </button>
                     ) : !recipe.actions.includes("stop") ||
                       (recipe.engine === "comfyui" && busy) ? null : (
