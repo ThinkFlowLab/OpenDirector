@@ -38,6 +38,29 @@ EXTRACTOR = catalog.EXTRACTOR
 PORTABLE = catalog.PORTABLE
 
 
+class _CancelSignal:
+    def __init__(self, *events):
+        self._events = events
+
+    def is_set(self):
+        return any(event.is_set() for event in self._events)
+
+    def wait(self, timeout=None):
+        if self.is_set():
+            return True
+        if timeout is None:
+            while not self.is_set():
+                self._events[0].wait(0.05)
+            return True
+        deadline = time.monotonic() + timeout
+        while not self.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return self.is_set()
+            self._events[0].wait(min(0.05, remaining))
+        return True
+
+
 @dataclass
 class Layout:
     root: Path
@@ -227,6 +250,7 @@ class ComfyUIInstaller:
     def __init__(self, root: Path, *, client: httpx.Client | None = None):
         self.layout = Layout(Path(root))
         self._client = client
+        self.cancel = threading.Event()
         self.on_output: Callable[[str], None] | None = None
         self.transfer: DownloadTransfer | None = None
         self.transfer_owner: object | None = None
@@ -261,10 +285,30 @@ class ComfyUIInstaller:
     def _cancel(self, cancel: threading.Event | None = None) -> threading.Event | None:
         return cancel if cancel is not None else self.cancel_event
 
-    def _check_cancel(self, cancel: threading.Event | None = None, path: str = '') -> None:
-        event = self._cancel(cancel)
-        if event is not None and event.is_set():
-            raise ComfyUICancelled(**({'path': path} if path else {}))
+    def _cancel_events(self, cancel: threading.Event | None = None) -> list[threading.Event]:
+        local = self._cancel(cancel)
+        events = [local] if local is not None else []
+        if self.cancel not in events:
+            events.append(self.cancel)
+        return events
+
+    def _is_cancelled(self, cancel: threading.Event | None = None) -> bool:
+        return any(event.is_set() for event in self._cancel_events(cancel))
+
+    def _cancel_signal(self, cancel: threading.Event | None = None):
+        events = self._cancel_events(cancel)
+        return events[0] if len(events) == 1 else _CancelSignal(*events)
+
+    def _check_cancel(self, cancel: threading.Event | None = None, path: str = '', *,
+                      code: str = 'local_h3_cancelled', **params) -> None:
+        if self._is_cancelled(cancel):
+            if path:
+                params['path'] = path
+            raise ComfyUICancelled(code, **params)
+
+    def runtime_lock(self, timeout: float, cancel: threading.Event | None = None):
+        lock = FileLock(str(runtime_lock_path(self.layout)), thread_local=False)
+        return lock.acquire(timeout=timeout, cancel_check=lambda: self._is_cancelled(cancel))
 
     @contextmanager
     def _using_cancel(self, cancel: threading.Event | None):
@@ -425,7 +469,8 @@ class ComfyUIInstaller:
 
     def _run(self, args, cwd: Path | None = None, cancel: threading.Event | None = None) -> str:
         cancel = self._cancel(cancel)
-        self._check_cancel(cancel)
+        signal = self._cancel_signal(cancel)
+        self._check_cancel(cancel, code='local_h3_python', detail='cancelled')
         self._cancel_cleanup_failed = False
         env = {**os.environ, **self.layout.temporary_env(),
                'PYTHONIOENCODING': 'utf-8', 'PYTHONUNBUFFERED': '1'}
@@ -444,10 +489,8 @@ class ComfyUIInstaller:
             stop_watch = threading.Event()
 
             def watch() -> None:
-                if cancel is None:
-                    return
                 while not stop_watch.wait(0.05):
-                    if cancel.is_set():
+                    if signal.is_set():
                         self._terminate_record(process, job, pgid)
                         return
 
@@ -462,14 +505,13 @@ class ComfyUIInstaller:
                 except (OSError, ValueError):
                     pass
 
-            watcher = threading.Thread(target=watch, name='comfyui-run-cancel', daemon=True) if cancel else None
+            watcher = threading.Thread(target=watch, name='comfyui-run-cancel', daemon=True)
             reader = threading.Thread(target=read_output, name='comfyui-run-output', daemon=True)
-            if watcher is not None:
-                watcher.start()
+            watcher.start()
             reader.start()
             try:
                 while process.poll() is None:
-                    if cancel is not None and cancel.is_set():
+                    if signal.is_set():
                         self._terminate_record(process, job, pgid)
                         if self._cancel_cleanup_failed:
                             break
@@ -491,8 +533,7 @@ class ComfyUIInstaller:
                 raise
             finally:
                 stop_watch.set()
-                if watcher is not None:
-                    watcher.join(timeout=10)
+                watcher.join(timeout=10)
                 if not self._cleanup_confirmed(process, job, pgid):
                     self._terminate_record(process, job, pgid)
                 if process.poll() is None:
@@ -518,7 +559,8 @@ class ComfyUIInstaller:
                     process.stdout = None
         if self._cancel_cleanup_failed:
             raise ComfyUIError('local_model_cancel')
-        self._check_cancel(cancel)
+        if signal.is_set():
+            raise ComfyUICancelled('local_h3_python', detail='cancelled')
         if process.returncode:
             raise ComfyUIError('local_h3_python', detail=detail or f'exit {process.returncode}')
         return detail
@@ -527,7 +569,8 @@ class ComfyUIInstaller:
         cancel = self._cancel(cancel)
         while True:
             self._check_cancel(cancel)
-            selected = route.select(cancel) if cancel is not None else route.select()
+            signal = self._cancel_signal(cancel)
+            selected = route.select(signal) if signal is not None else route.select()
             endpoint = asyncio.run(selected)
             self._check_cancel(cancel)
             host = source_host(endpoint)
@@ -540,6 +583,8 @@ class ComfyUIInstaller:
             except ComfyUICancelled:
                 raise
             except (ComfyUIError, httpx.HTTPError):
+                if self._is_cancelled(cancel):
+                    raise
                 route.failed()
                 if getattr(route, 'retry', False):
                     continue
@@ -554,10 +599,9 @@ class ComfyUIInstaller:
         target = directory / artifact.filename
         transfer = DownloadTransfer(url)
         self._set_transfer(transfer, cancel)
-        options = {'cancel': cancel} if cancel is not None else {}
         try:
             modelscope.download(client, url, target, size=artifact.size, sha256=artifact.sha256,
-                                progress=transfer.update, **options)
+                                progress=transfer.update, cancel=self._cancel_signal(cancel))
         finally:
             self._clear_transfer(transfer)
         return target
@@ -625,7 +669,7 @@ class ComfyUIInstaller:
 
     @contextmanager
     def _runtime_lock(self, cancel: threading.Event | None, lock_timeout: float | None):
-        lock = FileLock(str(runtime_lock_path(self.layout)))
+        lock = FileLock(str(runtime_lock_path(self.layout)), thread_local=False)
         deadline = None if lock_timeout is None or lock_timeout < 0 else time.monotonic() + lock_timeout
         while True:
             self._check_cancel(cancel)
@@ -651,6 +695,7 @@ class ComfyUIInstaller:
                          claim_runtime: bool) -> str:
         runtime = self.layout.runtime
         runtime.mkdir(parents=True, exist_ok=True)
+        self._check_cancel(cancel)
         if self.layout.shared and (not claim_runtime or self.runtime_ready()):
             self._require_clear_runtime_owner()
         if self.runtime_ready():
@@ -713,6 +758,7 @@ class ComfyUIInstaller:
                 and all(self.layout.python.with_name(name).is_file() for name in MSVC_LIBRARIES))
 
     def ensure_env(self) -> None:
+        self._check_cancel()
         marker = self.layout.portable / 'ready'
         marker.unlink(missing_ok=True)
         self._run([self.layout.python, '-s', '-X', 'utf8', '-c',
@@ -758,9 +804,8 @@ class ComfyUIInstaller:
 
                 destination = layout.models / artifact.path
                 existing = layout.weight(artifact)
-                verified = (modelscope.verify(existing, artifact.size, artifact.sha256, cancel=cancel)
-                            if cancel is not None else
-                            modelscope.verify(existing, artifact.size, artifact.sha256))
+                signal = self._cancel_signal(cancel)
+                verified = modelscope.verify(existing, artifact.size, artifact.sha256, cancel=signal)
                 if verified:
                     remember_verified_weight(existing, artifact)
                     report(artifact.size, artifact.size)
@@ -778,11 +823,11 @@ class ComfyUIInstaller:
                                 self._set_transfer(meter, active)
                                 report(done, size)
 
-                            options = {'cancel': active} if active is not None else {}
                             try:
                                 return modelscope.download(
                                     client, url, destination, size=artifact.size,
-                                    sha256=artifact.sha256, progress=update, **options)
+                                    sha256=artifact.sha256, progress=update,
+                                    cancel=self._cancel_signal(active))
                             finally:
                                 self._clear_transfer(meter)
                         results[artifact.path] = self._from_source(route, transfer, cancel)
@@ -808,11 +853,11 @@ class ComfyUIInstaller:
                             self._set_transfer(meter, active)
                             report(done, size)
 
-                        options = {'cancel': active} if active is not None else {}
                         try:
-                            return modelscope.download(client, endpoint + suffix, destination,
-                                                       size=artifact.size, sha256=artifact.sha256,
-                                                       progress=update, **options)
+                            return modelscope.download(
+                                client, endpoint + suffix, destination,
+                                size=artifact.size, sha256=artifact.sha256,
+                                progress=update, cancel=self._cancel_signal(active))
                         finally:
                             self._clear_transfer(meter)
 
@@ -955,10 +1000,12 @@ class ComfyUIInstaller:
             raise ComfyUIError('local_h3_license')
         files = self.model_files(capabilities)
         ready = self.runtime_ready()
-        cached = runtime_space(self.layout.root, ready, self.layout.shared, cancel=cancel)['cachedBytes']
+        signal = self._cancel_signal(cancel)
+        cached = 0 if ready else runtime_space(
+            self.layout.root, ready, self.layout.shared, cancel=signal)['cachedBytes']
         require_space(*installation_space(
             self.layout.root, self.layout.models, files, ready, verify=True,
-            runtime_cached=cached, runtime_dir=self.layout.shared, cancel=cancel))
+            runtime_cached=cached, runtime_dir=self.layout.shared, cancel=signal))
         self._check_cancel(cancel)
         total = catalog.artifact_bytes(files)
         self.layout.ensure()
@@ -985,7 +1032,7 @@ class ComfyUIInstaller:
         self.ensure_runtime(progress=runtime_progress, lock_timeout=-1, cancel=cancel,
                             claim_runtime=True)
         emit('weights', total=total, artifact='', downloaded=0, percent=0)
-        self.ensure_models(capabilities=capabilities,
+        self.ensure_models(capabilities=capabilities, cancel=cancel,
                            progress=lambda name, done, total: emit(
                                'weights', artifact=name, downloaded=done, total=total,
                                percent=round(done * 100 / total) if total else 0))

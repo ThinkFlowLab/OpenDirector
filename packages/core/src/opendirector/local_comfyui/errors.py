@@ -72,8 +72,8 @@ class ComfyUIError(RuntimeError):
 
 
 class ComfyUICancelled(ComfyUIError):
-    def __init__(self, **params):
-        super().__init__('local_h3_cancelled', **params)
+    def __init__(self, code: str = 'local_h3_cancelled', **params):
+        super().__init__(code, **params)
 
 
 def english_message(code: str, params=None) -> str:

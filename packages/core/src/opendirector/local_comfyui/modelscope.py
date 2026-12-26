@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import socket
+import ssl
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -24,6 +25,7 @@ from typing import Callable, Iterable
 
 import httpcore
 import httpx
+from httpcore._backends.sync import SyncStream as _SyncStream
 
 from opendirector.local_download_sources import ORIGINS
 from opendirector.local_comfyui.errors import ComfyUICancelled, ComfyUIError
@@ -65,20 +67,20 @@ def sha256_file(path: Path, block: int = 8 * 1024 ** 2,
     with path.open('rb') as handle:
         while True:
             if cancel is not None and cancel.is_set():
-                raise ComfyUICancelled(path=path.name)
+                raise ComfyUICancelled('local_h3_download', path=path.name)
             chunk = handle.read(block)
             if not chunk:
                 break
             digest.update(chunk)
             if cancel is not None and cancel.is_set():
-                raise ComfyUICancelled(path=path.name)
+                raise ComfyUICancelled('local_h3_download', path=path.name)
     return digest.hexdigest()
 
 
 def verify(path: Path, size: int, sha256: str,
            cancel: threading.Event | None = None) -> bool:
     if cancel is not None and cancel.is_set():
-        raise ComfyUICancelled(path=path.name)
+        raise ComfyUICancelled('local_h3_download', path=path.name)
     if not path.is_file() or path.stat().st_size != size:
         return False
     digest = sha256_file(path, cancel=cancel) if cancel is not None else sha256_file(path)
@@ -177,10 +179,54 @@ class _WatchStream:
         return self._run(lambda: self._inner.write(buffer, timeout=timeout), httpcore.WriteError)
 
     def start_tls(self, ssl_context, server_hostname=None, timeout=None):
-        def upgrade():
-            return _WatchStream(self._inner.start_tls(ssl_context, server_hostname=server_hostname,
-                                                      timeout=timeout))
-        return self._run(upgrade, httpcore.ConnectError)
+        handle = getattr(_active, 'handle', None)
+        sock = None
+        if handle is not None:
+            try:
+                sock = self._inner.get_extra_info('socket')
+            except Exception:
+                sock = None
+        if handle is None or sock is None or isinstance(sock, ssl.SSLSocket):
+            def upgrade():
+                return _WatchStream(self._inner.start_tls(ssl_context, server_hostname=server_hostname,
+                                                          timeout=timeout))
+            return self._run(upgrade, httpcore.ConnectError)
+
+        class Target:
+            def __init__(self, socket):
+                self.socket = socket
+            def cancel(self):
+                try:
+                    self.socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                try:
+                    self.socket.close()
+                except OSError:
+                    pass
+
+        tls_sock = None
+        try:
+            sock.settimeout(timeout)
+            tls_sock = ssl_context.wrap_socket(sock, server_hostname=server_hostname,
+                                               do_handshake_on_connect=False)
+            target = Target(tls_sock)
+            cancelled = handle.attach(target)
+            if cancelled:
+                raise httpcore.ConnectError('cancelled')
+            try:
+                tls_sock.do_handshake()
+            finally:
+                handle.detach(target)
+            return _WatchStream(_SyncStream(tls_sock))
+        except socket.timeout as error:
+            if tls_sock is not None:
+                tls_sock.close()
+            raise httpcore.ConnectTimeout(str(error)) from error
+        except (OSError, ssl.SSLError) as error:
+            if tls_sock is not None:
+                tls_sock.close()
+            raise httpcore.ConnectError(str(error)) from error
 
     def close(self) -> None:
         self._inner.close()
@@ -292,7 +338,7 @@ def _stream(client: httpx.Client, url: str, headers: dict[str, str],
         with client.stream('GET', url, headers=headers) as response:
             if cancel.is_set():
                 handle.cancel()
-                raise ComfyUICancelled(path=Path(url).name)
+                raise ComfyUICancelled('local_h3_download', path=Path(url).name)
             yield response
     finally:
         stop.set()
@@ -310,7 +356,7 @@ def _range_target(client: httpx.Client, url: str, size: int,
                   cancel: threading.Event | None = None) -> str:
     """Follow the ModelScope redirect once; the signed CDN URL serves ranges."""
     if cancel is not None and cancel.is_set():
-        raise ComfyUICancelled(path=Path(url).name)
+        raise ComfyUICancelled('local_h3_download', path=Path(url).name)
     try:
         with _stream(client, url, {'Range': 'bytes=0-0'}, cancel) as response:
             if response.status_code != 206:
@@ -321,7 +367,7 @@ def _range_target(client: httpx.Client, url: str, size: int,
             if not separator or not total.isascii() or not total.isdigit() or int(total) != size:
                 raise ComfyUIError('local_h3_download', path=Path(url).name)
             if cancel is not None and cancel.is_set():
-                raise ComfyUICancelled(path=Path(url).name)
+                raise ComfyUICancelled('local_h3_download', path=Path(url).name)
             return str(response.url)
     except ComfyUICancelled:
         raise
@@ -329,7 +375,7 @@ def _range_target(client: httpx.Client, url: str, size: int,
         raise
     except httpx.HTTPError as error:
         if cancel is not None and cancel.is_set():
-            raise ComfyUICancelled(path=Path(url).name) from error
+            raise ComfyUICancelled('local_h3_download', path=Path(url).name) from error
         raise ComfyUIError('local_h3_download', path=Path(url).name) from error
 
 
@@ -340,7 +386,7 @@ def _fetch_range(client: httpx.Client, url: str, start: int, end: int, part: Pat
     expected = end - start + 1
     for attempt in range(RETRIES):
         if cancel is not None and cancel.is_set():
-            raise ComfyUICancelled(path=part.name)
+            raise ComfyUICancelled('local_h3_download', path=part.name)
         try:
             with _stream(client, url, {'Range': f'bytes={start}-{end}'}, cancel) as response:
                 if response.status_code != 206:
@@ -349,15 +395,17 @@ def _fetch_range(client: httpx.Client, url: str, start: int, end: int, part: Pat
                 written = 0
                 with part.open('r+b') as handle:
                     handle.seek(start)
-                    for block in response.iter_bytes(256 * 1024):
+                    blocks = (response.iter_bytes(256 * 1024) if expected > 256 * 1024
+                              else response.iter_bytes())
+                    for block in blocks:
                         if cancel is not None and cancel.is_set():
-                            raise ComfyUICancelled(path=part.name)
+                            raise ComfyUICancelled('local_h3_download', path=part.name)
                         handle.write(block)
                         written += len(block)
                         if received and written < expected:
                             received(written)
                 if cancel is not None and cancel.is_set():
-                    raise ComfyUICancelled(path=part.name)
+                    raise ComfyUICancelled('local_h3_download', path=part.name)
                 if written != expected:
                     raise OSError(f'short range body: {written} != {expected}')
                 return written
@@ -365,12 +413,12 @@ def _fetch_range(client: httpx.Client, url: str, start: int, end: int, part: Pat
             raise
         except (httpx.HTTPError, OSError) as error:
             if cancel is not None and cancel.is_set():
-                raise ComfyUICancelled(path=part.name) from error
+                raise ComfyUICancelled('local_h3_download', path=part.name) from error
             last_error = error
             delay = min(2 ** attempt, 10)
             if cancel is not None:
                 if cancel.wait(delay):
-                    raise ComfyUICancelled(path=part.name)
+                    raise ComfyUICancelled('local_h3_download', path=part.name)
             else:
                 time.sleep(delay)
     raise ComfyUIError('local_h3_download', path=part.name) from last_error
@@ -389,12 +437,12 @@ def download(client: httpx.Client, url: str, destination: Path, *, size: int, sh
               if cancel is not None else verify(destination, size, sha256))
     if reused:
         if cancel is not None and cancel.is_set():
-            raise ComfyUICancelled(path=destination.name)
+            raise ComfyUICancelled('local_h3_download', path=destination.name)
         if progress:
             progress(size, size)
         return 'reused'
     if cancel is not None and cancel.is_set():
-        raise ComfyUICancelled(path=destination.name)
+        raise ComfyUICancelled('local_h3_download', path=destination.name)
     destination.parent.mkdir(parents=True, exist_ok=True)
     part = destination.with_name(destination.name + '.part')
     owned_client = _cancellable_client(client) if cancel is not None else None
@@ -403,7 +451,7 @@ def download(client: httpx.Client, url: str, destination: Path, *, size: int, sh
         final_url = (url if url.startswith(ORIGINS['huggingface'] + '/')
                      else _range_target(active_client, url, size, cancel))
         if cancel is not None and cancel.is_set():
-            raise ComfyUICancelled(path=destination.name)
+            raise ComfyUICancelled('local_h3_download', path=destination.name)
         done = _load_meta(part, size, sha256)
         if not part.is_file() or part.stat().st_size != size:
             done = []
@@ -438,7 +486,7 @@ def download(client: httpx.Client, url: str, destination: Path, *, size: int, sh
                                    cancel=cancel, received=received if progress else None)
             with lock:
                 if cancel is not None and cancel.is_set():
-                    raise ComfyUICancelled(path=destination.name)
+                    raise ComfyUICancelled('local_h3_download', path=destination.name)
                 done.append([index, start, end])
                 done.sort()
                 _write_meta(part, size, sha256, done)
@@ -477,24 +525,24 @@ def download(client: httpx.Client, url: str, destination: Path, *, size: int, sh
                 if failure is None and not (cancel is not None and cancel.is_set()):
                     fill()
             if cancel is not None and cancel.is_set():
-                raise ComfyUICancelled(path=destination.name)
+                raise ComfyUICancelled('local_h3_download', path=destination.name)
             if failure is not None:
                 if cancel is not None and cancel.is_set():
-                    raise ComfyUICancelled(path=destination.name) from failure
+                    raise ComfyUICancelled('local_h3_download', path=destination.name) from failure
                 raise failure
         if cancel is not None and cancel.is_set():
-            raise ComfyUICancelled(path=destination.name)
+            raise ComfyUICancelled('local_h3_download', path=destination.name)
         if progress:
             progress(size, size)
         if cancel is not None and cancel.is_set():
-            raise ComfyUICancelled(path=destination.name)
+            raise ComfyUICancelled('local_h3_download', path=destination.name)
         digest = sha256_file(part, cancel=cancel) if cancel is not None else sha256_file(part)
         if digest != sha256:
             part.unlink(missing_ok=True)
             part.with_name(part.name + '.json').unlink(missing_ok=True)
             raise ComfyUIError('local_h3_integrity', path=destination.name)
         if cancel is not None and cancel.is_set():
-            raise ComfyUICancelled(path=destination.name)
+            raise ComfyUICancelled('local_h3_download', path=destination.name)
         os.replace(part, destination)
         part.with_name(part.name + '.json').unlink(missing_ok=True)
         return 'downloaded'

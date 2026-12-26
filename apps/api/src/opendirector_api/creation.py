@@ -96,7 +96,7 @@ async def preview_until_disconnect(request: Request, operation):
 
 
 def creation_routes(projects: CreationProjects, generation=None, prompt_optimization=None,
-                    event_hub: ProjectEventHub | None = None, workshop=None, linked_imports=None):
+                    event_hub: ProjectEventHub | None = None, workshop=None, linked_imports=None, *, local_web=False):
     router = APIRouter(prefix='/api/creation', tags=['Unified creation projects'])
     hub = event_hub or ProjectEventHub()
     reference_checks = asyncio.Semaphore(2)
@@ -212,6 +212,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
     @router.post('/projects/{project_id}/open-canvas')
     async def open_project_canvas(project_id: UUID, x_opendirector_session: UUID = Header(),
                             x_opendirector_allow_preview: bool = Header(default=False),
+                            x_opendirector_idle_claim: bool = Header(default=False),
                             x_opendirector_defer_reference_checks: bool = Header(default=False),
                             x_opendirector_defer_texts: bool = Header(default=False),
                             x_opendirector_view_client: UUID | None = Header(default=None),
@@ -223,10 +224,14 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
             editing = {}
             resolved: list[Path] = []
             if x_opendirector_allow_preview:
+                idle_claim = local_web and x_opendirector_idle_claim
                 snapshot, state = projects.open_canvas(
                     project_id, session, allow_preview=True, after_response=background.add_task,
                     on_resolved=resolved.append, copy_snapshot=False,
+                    recover_detached=not idle_claim, on_release=hub.publish_edit_session if idle_claim else None,
                     client_partition=x_opendirector_client_partition, page_id=x_opendirector_page)
+                if idle_claim and state['mode'] == 'edit':
+                    hub.publish_edit_session(project_id)
                 editing['editing'] = state
             else:
                 snapshot = (
@@ -272,8 +277,24 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
             return await run_in_threadpool(read)
 
     @router.get('/projects/{project_id}/edit-session')
-    def edit_session(project_id: UUID, x_opendirector_session: UUID = Header()):
-        return projects.editing_state(project_id, str(x_opendirector_session))
+    def edit_session(project_id: UUID, x_opendirector_session: UUID = Header(),
+                     x_opendirector_idle_claim: bool = Header(default=False),
+                     x_opendirector_page: str = Header(default='', max_length=64)):
+        return projects.editing_state(project_id, str(x_opendirector_session),
+                                      report_idle=local_web and x_opendirector_idle_claim, page_id=x_opendirector_page)
+
+    if local_web:
+        @router.post('/projects/{project_id}/edit-session/claim-if-free')
+        def claim_idle_project(project_id: UUID, x_opendirector_session: UUID = Header(),
+                               x_opendirector_client_partition: str = Header(min_length=1, max_length=64),
+                               x_opendirector_page: str = Header(min_length=1, max_length=64)):
+            state = projects.take_edit_ownership(
+                project_id, str(x_opendirector_session), only_if_free=True,
+                client_partition=x_opendirector_client_partition, page_id=x_opendirector_page,
+            )
+            if state['mode'] == 'edit':
+                hub.publish_edit_session(project_id)
+            return state
 
     @router.post('/projects/{project_id}/edit-session')
     def take_edit_ownership(project_id: UUID, x_opendirector_session: UUID = Header(),
@@ -488,6 +509,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         request: Request,
         after: int = Query(default=0, ge=0),
         protocol: int = Query(default=1, ge=1, le=2),
+        x_opendirector_idle_claim: bool = Header(default=False),
         x_opendirector_page: str = Header(default='', max_length=64),
         x_opendirector_session: UUID | None = Header(default=None),
     ):
@@ -524,6 +546,10 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         session_str = str(x_opendirector_session) if x_opendirector_session else None
         pid_str = str(project_id)
 
+        def read_editing():
+            return projects.editing_state(project_id, session_str, report_idle=local_web and x_opendirector_idle_claim,
+                                          page_id=x_opendirector_page)
+
         def frame(kind: str, data) -> str:
             return json.dumps({'type': kind, 'projectId': pid_str, 'data': data}, ensure_ascii=False) + '\n'
 
@@ -537,10 +563,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                 cursor = after
                 manifest_path, last_stat = initial_manifest
                 last_db_ver = probe_db_data_version(projects.local.database)
-                edit_state = (
-                    await run_in_threadpool(projects.editing_state, project_id, session_str)
-                    if session_str is not None else None
-                )
+                edit_state = await run_in_threadpool(read_editing) if session_str is not None else None
                 yield frame('bootstrap', {
                     'eventCursor': initial['currentCursor'],
                     'editSession': edit_state,
@@ -596,7 +619,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                                 emitted = True
                     if edit_dirty and session_str is not None:
                         try:
-                            next_edit = await run_in_threadpool(projects.editing_state, project_id, session_str)
+                            next_edit = await run_in_threadpool(read_editing)
                         except (ProjectError, Timeout):
                             retry_edit = True
                         else:

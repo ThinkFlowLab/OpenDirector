@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -404,6 +405,16 @@ class ComfyEngine:
         self._runtime_active = False
         self.lock = asyncio.Lock()
 
+    def shutdown(self, *, deadline: float) -> None:
+        try:
+            self.manager.shutdown(deadline=deadline)
+        finally:
+            for worker in (self.worker, self.runtime_worker):
+                if worker is not None and worker.is_alive():
+                    worker.join(max(0, deadline - time.monotonic()))
+                    if worker.is_alive():
+                        raise ComfyUIError('local_model_busy')
+
     def _bind_logs(self) -> None:
         self.logs = DeploymentLogs(self.manager.layout.logs, self.model.RECIPE_ID, comfy=True)
         self.manager.installer.on_output = self.logs.append_runtime_line
@@ -552,7 +563,6 @@ class ComfyEngine:
                 return next((item for item in self.frameworks() if item['id'] == framework_id), None)
             runtime_cancel = threading.Event()
             self._runtime_cancel = runtime_cancel
-            self._runtime_active = True
             self.runtime_failure = None
             self.runtime_stage = 'source'
 
@@ -578,12 +588,17 @@ class ComfyEngine:
                             self._runtime_cancel = None
 
             worker = threading.Thread(target=run, name='local-comfy-runtime', daemon=True)
-            self.runtime_worker = worker
             try:
-                worker.start()
+                with self.manager.supervisor.while_open():
+                    self._runtime_active = True
+                    self.runtime_worker = worker
+                    worker.start()
             except BaseException:
                 self._runtime_active = False
-                self._runtime_cancel = None
+                if self._runtime_cancel is runtime_cancel:
+                    self._runtime_cancel = None
+                if self.runtime_worker is worker:
+                    self.runtime_worker = None
                 self.runtime_stage = None
                 raise
         return next((item for item in self.frameworks() if item['id'] == framework_id), None)
@@ -717,6 +732,8 @@ class ComfyEngine:
                 self.logs.append_runtime_line(f'ComfyUI {catalog.COMFYUI_VERSION} [{step}]')
             last = key
 
+        if cancel is None:
+            cancel = self.manager.installer.cancel_event
         try:
             self.manager.installer.install(accept_license=True, capabilities=capabilities,
                                            progress=progress, cancel=cancel)
@@ -763,7 +780,7 @@ class ComfyEngine:
 
             def run() -> None:
                 try:
-                    self.install_runtime(capabilities or None, cancel=event)
+                    self.install_runtime(capabilities or None)
                     if event.is_set():
                         raise ComfyUICancelled()
                     self.register_connection(None, True)
@@ -785,8 +802,17 @@ class ComfyEngine:
                         self.manager.installer.cancel_event = None
                     self._release_deployment()
 
-            self.worker = threading.Thread(target=run, name='local-h3-install', daemon=True)
-            self.worker.start()
+            worker = threading.Thread(target=run, name='local-h3-install', daemon=True)
+            try:
+                with self.manager.supervisor.while_open():
+                    self.worker = worker
+                    worker.start()
+            except BaseException:
+                if self.manager.installer.cancel_event is event:
+                    self.manager.installer.cancel_event = None
+                self.cancel_event = None
+                self._cancelling = False
+                raise
         except BaseException:
             self._release_deployment()
             raise
@@ -806,11 +832,12 @@ class ComfyEngine:
             error = ComfyUIError('local_h3_not_installed')
             raise ProjectError(str(error), 409, code=error.code)
         existing = next(iter(self.connections()), None)
-        saved = self.configs.save(value['kind'], value['url'], value['modelId'], '',
-                                 existing['id'] if existing else None, connection_type='self_hosted',
-                                 protocol='comfyui', auth_mode='none', local_capabilities=value['localCapabilities'])
-        self.catalog_revision += 1
-        return saved
+        with self.manager.supervisor.while_open():
+            saved = self.configs.save(value['kind'], value['url'], value['modelId'], '',
+                                     existing['id'] if existing else None, connection_type='self_hosted',
+                                     protocol='comfyui', auth_mode='none', local_capabilities=value['localCapabilities'])
+            self.catalog_revision += 1
+            return saved
 
     async def _cancel_install(self) -> dict[str, object]:
         worker = self.worker
@@ -924,6 +951,7 @@ class H3LiteEngine(ComfyEngine):
                 and urlsplit(config['url']).hostname == '127.0.0.1'):
             return self.recipes()[0].id
         return None
+
 
     async def execute(self, recipe: Recipe, command: LocalAction) -> None:
         if command.deployment_id != (None if command.action == 'deploy' else recipe.id):
@@ -1142,6 +1170,7 @@ class ComfyImageEngine(ComfyEngine):
                 return
             if command.action == 'deploy':
                 self._reserve_deployment()
+                event = None
                 try:
                     if await asyncio.to_thread(self.manager.supervisor.running):
                         raise local_error('local_model_busy')
@@ -1154,10 +1183,17 @@ class ComfyImageEngine(ComfyEngine):
                             await asyncio.to_thread(self.manager.set_accelerated, self.install_accelerated)
                         except OSError as error:
                             raise local_error('local_model_state') from error
-                    self.worker = threading.Thread(target=self.install, args=(self.install_accelerated, event),
-                                                   name=f'{recipe.id}-install', daemon=True)
-                    self.worker.start()
+                    worker = threading.Thread(target=self.install, args=(self.install_accelerated, event),
+                                              name=f'{recipe.id}-install', daemon=True)
+                    with self.manager.supervisor.while_open():
+                        self.worker = worker
+                        worker.start()
                 except BaseException:
+                    if event is not None:
+                        if self.manager.installer.cancel_event is event:
+                            self.manager.installer.cancel_event = None
+                        self.cancel_event = None
+                        self._cancelling = False
                     self._release_deployment()
                     raise
                 return
