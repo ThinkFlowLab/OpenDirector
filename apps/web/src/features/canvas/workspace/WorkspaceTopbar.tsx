@@ -177,6 +177,11 @@ export function WorkspaceTopbar({
             >
               {t("canvas.workspace.preview.request")}
             </button>
+            {editSession.working && (
+              <span className="cw-save-status" role="status">
+                {t("canvas.workspace.handoff.preparing")}
+              </span>
+            )}
             {editSession.error && <span role="alert">{editSession.error}</span>}
           </>
         ) : (

@@ -1175,3 +1175,147 @@ def check_rename_without_noreplace_support_still_never_replaces(tmp_path, monkey
     with pytest.raises(ProjectError, match="已存在"):
         rename_path(source, target)
     assert source.exists() and ((target / "keep") if directory else target).read_text() == "original"
+
+
+def _open_preview_pair(client, path, *, partition='profile-a'):
+    owner, requester = str(uuid4()), str(uuid4())
+    owner_headers = {
+        'X-OpenDirector-Allow-Preview': 'true',
+        'X-OpenDirector-Client-Partition': partition,
+        'X-OpenDirector-Page': 'page-owner',
+        'X-OpenDirector-Session': owner,
+    }
+    requester_headers = {
+        'X-OpenDirector-Allow-Preview': 'true',
+        'X-OpenDirector-Client-Partition': partition,
+        'X-OpenDirector-Page': 'page-requester',
+        'X-OpenDirector-Session': requester,
+    }
+    assert client.post(path + '/open-canvas', headers=owner_headers).json()['editing'] == {'mode': 'edit'}
+    assert client.post(path + '/open-canvas', headers=requester_headers).json()['editing'] == {'mode': 'preview'}
+    return owner_headers, requester_headers
+
+
+def _start_handoff(client, path, headers):
+    response = client.post(path + '/edit-session', headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_browser_edit_handoff_waits_for_old_editor_and_rejects_late_writes(api):
+    client, local = api
+    path, command, _ = create(client)
+    owner, requester = _open_preview_pair(client, path)
+    state = _start_handoff(client, path, requester)
+    assert state['mode'] == 'preview'
+    handoff = state['handoff']
+    assert handoff['status'] == 'pending' and handoff['id']
+
+    # Repeated requests by the same preview window reuse the waiting request.
+    assert _start_handoff(client, path, requester)['handoff']['id'] == handoff['id']
+    # A second window cannot start a competing transfer.
+    other = {
+        'X-OpenDirector-Session': str(uuid4()),
+        'X-OpenDirector-Client-Partition': 'profile-a',
+        'X-OpenDirector-Page': 'page-other',
+    }
+    conflict = client.post(path + '/edit-session', headers=other)
+    assert conflict.status_code == 409 and conflict.json()['code'] == 'edit_handoff_in_progress'
+
+    # The old editor keeps its lease until it confirms the save.
+    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
+    write = dict(type='asset.writeText', commandId=str(uuid4()), projectId=command['projectId'],
+                 payload=dict(name='draft.txt', text='saved before handoff'))
+    assert client.post(path + '/commands', json=write, headers=owner).json()['status'] == 'applied'
+
+    confirmed = client.post(
+        path + f'/edit-session/handoffs/{handoff["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    )
+    assert confirmed.status_code == 200 and confirmed.json() == {'mode': 'preview'}
+    assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'edit'}
+    assert client.post(
+        path + f'/edit-session/handoffs/{handoff["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'preview'}
+    status = client.get(path + f'/edit-session/handoffs/{handoff["id"]}', headers=requester)
+    assert status.json() == {'id': handoff['id'], 'status': 'applied', 'reason': ''}
+
+    late = dict(type='asset.writeText', commandId=str(uuid4()), projectId=command['projectId'],
+                payload=dict(name='late.txt', text='late'))
+    rejected = client.post(path + '/commands', json=late, headers=owner)
+    assert rejected.status_code == 409 and rejected.json()['code'] == 'session_expired'
+    accepted = client.post(path + '/commands', json={**late, 'commandId': str(uuid4())}, headers=requester)
+    assert accepted.status_code == 200 and accepted.json()['status'] == 'applied'
+
+
+def test_browser_edit_handoff_rejection_keeps_both_windows_editable_content(api):
+    client, local = api
+    path, command, _ = create(client)
+    owner, requester = _open_preview_pair(client, path)
+    first = _start_handoff(client, path, requester)['handoff']
+    rejected = client.post(
+        path + f'/edit-session/handoffs/{first["id"]}/confirm',
+        json={'accepted': False, 'reason': 'save_failed'}, headers=owner,
+    )
+    assert rejected.status_code == 200 and rejected.json() == {'mode': 'edit'}
+    status = client.get(path + f'/edit-session/handoffs/{first["id"]}', headers=requester).json()
+    assert status == {'id': first['id'], 'status': 'rejected', 'reason': 'save_failed'}
+    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
+    write = dict(type='asset.writeText', commandId=str(uuid4()), projectId=command['projectId'],
+                 payload=dict(name='kept.txt', text='kept'))
+    assert client.post(path + '/commands', json=write, headers=owner).json()['status'] == 'applied'
+    requester_write = {**write, 'commandId': str(uuid4()), 'payload': dict(name='preview.txt', text='preview')}
+    assert client.post(path + '/commands', json=requester_write, headers=requester).status_code == 409
+
+    # A fresh request after a rejected handoff can still complete.
+    second = _start_handoff(client, path, requester)['handoff']
+    assert second['id'] != first['id']
+    assert client.post(
+        path + f'/edit-session/handoffs/{second["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'preview'}
+    assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'edit'}
+
+
+def test_browser_edit_handoff_expires_and_releases_pending_request(api, monkeypatch):
+    from opendirector.infrastructure import local_projects
+
+    client, local = api
+    path, command, _ = create(client)
+    owner, requester = _open_preview_pair(client, path)
+    monkeypatch.setattr(local_projects.LocalProjects, 'HANDOFF_SECONDS', 0.0)
+    handoff = _start_handoff(client, path, requester)['handoff']
+    status = client.get(path + f'/edit-session/handoffs/{handoff["id"]}', headers=requester).json()
+    assert status == {'id': handoff['id'], 'status': 'rejected', 'reason': 'timeout'}
+    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
+    monkeypatch.setattr(local_projects.LocalProjects, 'HANDOFF_SECONDS', 30.0)
+
+    pending = _start_handoff(client, path, requester)['handoff']
+    assert client.delete('/api/creation/sessions/' + owner['X-OpenDirector-Session'],
+                         headers=owner).is_success
+    status = client.get(path + f'/edit-session/handoffs/{pending["id"]}', headers=requester).json()
+    assert status == {'id': pending['id'], 'status': 'rejected', 'reason': 'owner_closed'}
+
+
+def test_browser_edit_handoff_keeps_accepted_agent_session(api):
+    client, local = api
+    path, command, _ = create(client)
+    project_id = UUID(command['projectId'])
+    owner, requester = _open_preview_pair(client, path)
+    project_directory = project_dir(local, project_id)
+    agent_session = owner['X-OpenDirector-Session']
+    with local.transaction() as db:
+        local.start_agent_session(db, project_id, project_directory, agent_session)
+    handoff = _start_handoff(client, path, requester)['handoff']
+    assert client.post(
+        path + f'/edit-session/handoffs/{handoff["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'preview'}
+    with local.lease_db_read() as db:
+        row = db.execute('SELECT id FROM sessions WHERE id=?',
+                         (local.agent_session_key(agent_session),)).fetchone()
+        assert row is not None
+    from opendirector.infrastructure.creation_projects import CreationProjects
+    assert CreationProjects(local).renew_agent_turn_lease(
+        project_id, agent_session, project_directory) is True

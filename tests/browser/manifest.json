@@ -807,7 +807,14 @@
       "lanes": [
         "gate"
       ],
-      "note": "Reload retains ownership. A second window previews live changes and takes over immediately. Old writes are rejected even after the original window takes over again."
+      "note": "Reload retains ownership. A second window previews live changes and confirms a clean handoff before taking over. Old writes are rejected even after the original window takes over again."
+    },
+    {
+      "file": "canvas/session_handoff.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "Bilingual explicit handoff saves unsaved assistant drafts and canvas edits before transfer, rejects dragging and save failures while preserving both windows, recovers local drafts after reload and late 409 writes, and isolates browser partitions."
     },
     {
       "file": "canvas/canvas_notifications.mjs",

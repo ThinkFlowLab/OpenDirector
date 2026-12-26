@@ -58,6 +58,11 @@ class FontCoverageResponse(BaseModel):
     coverage: str = Field(min_length=185688, max_length=185688)
 
 
+class EditHandoffDecision(BaseModel):
+    accepted: bool
+    reason: str = Field(default='', max_length=120)
+
+
 def preview_font_coverage(value: bytes) -> FontCoverageResponse:
     inspection = inspect_font(BytesIO(value))
     mask = bytearray(0x110000 // 8)
@@ -279,13 +284,43 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
     def take_edit_ownership(project_id: UUID, x_opendirector_session: UUID = Header(),
                             x_opendirector_persistent: bool = Header(default=True),
                             x_opendirector_client_partition: str = Header(default='', max_length=64),
-                            x_opendirector_page: str = Header(default='', max_length=64)):
+                            x_opendirector_page: str = Header(default='', max_length=64),
+                            x_opendirector_handoff: bool = Header(default=False)):
+        if x_opendirector_handoff or x_opendirector_client_partition or x_opendirector_page:
+            state, changed = projects.request_edit_handoff(
+                project_id, str(x_opendirector_session), persistent=x_opendirector_persistent,
+                client_partition=x_opendirector_client_partition, page_id=x_opendirector_page,
+            )
+            if changed:
+                hub.publish_edit_session(project_id)
+            return state
         state = projects.take_edit_ownership(
             project_id, str(x_opendirector_session), persistent=x_opendirector_persistent,
             client_partition=x_opendirector_client_partition, page_id=x_opendirector_page,
         )
         hub.publish_edit_session(project_id)
         return state
+
+    @router.get('/projects/{project_id}/edit-session/handoffs/{handoff_id}')
+    def edit_handoff_status(project_id: UUID, handoff_id: str, x_opendirector_session: UUID = Header()):
+        return projects.edit_handoff_status(project_id, handoff_id, str(x_opendirector_session))
+
+    @router.post('/projects/{project_id}/edit-session/handoffs/{handoff_id}/confirm')
+    def confirm_edit_handoff(project_id: UUID, handoff_id: str, value: EditHandoffDecision,
+                             x_opendirector_session: UUID = Header()):
+        state = projects.confirm_edit_handoff(
+            project_id, handoff_id, str(x_opendirector_session),
+            accepted=value.accepted, reason=value.reason,
+        )
+        hub.publish_edit_session(project_id)
+        return state
+
+    @router.delete('/projects/{project_id}/edit-session/handoffs/{handoff_id}')
+    def cancel_edit_handoff(project_id: UUID, handoff_id: str, x_opendirector_session: UUID = Header()):
+        result = projects.cancel_edit_handoff(project_id, handoff_id, str(x_opendirector_session))
+        if result.get('changed'):
+            hub.publish_edit_session(project_id)
+        return result
 
     @router.put('/sessions/{session_id}')
     def heartbeat(session_id: UUID, value: Session):
@@ -541,9 +576,14 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                     await run_in_threadpool(projects.editing_state, project_id, session_str)
                     if session_str is not None else None
                 )
+                edit_handoff = (
+                    await run_in_threadpool(projects.pending_edit_handoff, project_id, session_str)
+                    if session_str is not None else None
+                )
                 yield frame('bootstrap', {
                     'eventCursor': initial['currentCursor'],
                     'editSession': edit_state,
+                    'editHandoff': edit_handoff,
                     'assistantRuns': hub.snapshot_assistant_runs(project_id),
                     'jobPhases': hub.snapshot_job_phases(project_id),
                     'jobActivity': hub.snapshot_job_activity(project_id),
@@ -552,6 +592,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                     yield frame('project_event', event.model_dump(mode='json'))
                     cursor = event.cursor
                 last_edit_state = edit_state
+                last_edit_handoff = edit_handoff
                 loop = asyncio.get_running_loop()
                 probe_at = loop.time() + 2.5
                 more = initial['hasMore']
@@ -597,6 +638,8 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                     if edit_dirty and session_str is not None:
                         try:
                             next_edit = await run_in_threadpool(projects.editing_state, project_id, session_str)
+                            next_handoff = await run_in_threadpool(
+                                projects.pending_edit_handoff, project_id, session_str)
                         except (ProjectError, Timeout):
                             retry_edit = True
                         else:
@@ -605,6 +648,11 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                                 last_edit_state = next_edit
                                 yield frame('edit_session', next_edit)
                                 emitted = True
+                            if next_handoff != last_edit_handoff:
+                                last_edit_handoff = next_handoff
+                                if next_handoff is not None:
+                                    yield frame('edit_handoff', next_handoff)
+                                    emitted = True
                     if assistant_runs is not _UNSET:
                         yield frame('assistant_runs', assistant_runs)
                         emitted = True

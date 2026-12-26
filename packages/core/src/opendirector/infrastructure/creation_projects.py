@@ -361,6 +361,40 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
 
             return self._with_project_fence(project_id, lambda: self._published_manifest(project_id), take, write=True)
 
+    def request_edit_handoff(self, project_id, session, *, persistent=True, client_partition='', page_id=''):
+        with self._publication_lock(project_id):
+            def take(db, resolved):
+                path, _ = resolved
+                return self.local.request_edit_handoff(
+                    db, dict(id=str(project_id), path=str(path)), session,
+                    persistent=persistent, client_partition=client_partition, page_id=page_id,
+                )
+
+            return self._with_project_fence(project_id, lambda: self._published_manifest(project_id), take, write=True)
+
+    def confirm_edit_handoff(self, project_id, handoff_id, session, *, accepted, reason=''):
+        with self._publication_lock(project_id):
+            def take(db, resolved):
+                path, _ = resolved
+                return self.local.confirm_edit_handoff(
+                    db, dict(id=str(project_id), path=str(path)), handoff_id, session,
+                    accepted=accepted, reason=reason,
+                )
+
+            return self._with_project_fence(project_id, lambda: self._published_manifest(project_id), take, write=True)
+
+    def edit_handoff_status(self, project_id, handoff_id, session):
+        with self.local.lease_db_write() as db:
+            return self.local.handoff_status(db, str(project_id), handoff_id, session)
+
+    def cancel_edit_handoff(self, project_id, handoff_id, session):
+        with self.local.lease_db_write() as db:
+            return self.local.cancel_edit_handoff(db, str(project_id), handoff_id, session)
+
+    def pending_edit_handoff(self, project_id, session=None):
+        with self.local.lease_db_read() as db:
+            return self.local.pending_edit_handoff(db, str(project_id), session)
+
     def heartbeat(self, session, project_id):
         self.open(project_id, session)
 

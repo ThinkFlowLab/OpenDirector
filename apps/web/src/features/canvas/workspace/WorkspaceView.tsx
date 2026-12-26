@@ -27,6 +27,7 @@ import { checkConflictChoices, getPendingRebase, setPendingRebase, subscribePend
 import { NodeConflictOverlay } from "./NodeConflictOverlay.tsx";
 import { resolveCanvasLink as resolveChatCanvasLink, type AssistantModelSelection } from "../../../backend/chat.ts";
 import { settleChatDraft } from "../../../backend/chatDrafts.ts";
+import { clearCanvasDraft } from "../../../backend/workspaceDrafts.ts";
 import { createNode, type CanvasNode } from "../../providers/model.ts";
 
 import { errorMessage } from "../../../backend/api.ts";
@@ -1113,7 +1114,10 @@ export function WorkspaceView({ rt, editingState, editSession }: {
         onRenameProject={renameProject}
         onDeleteProject={deleteProject}
         onExportDocument={() => void exportDocument()}
-        onInstallDocument={installDocument}
+        onInstallDocument={(next) => {
+          clearCanvasDraft(next.id);
+          installDocument(next);
+        }}
         onResetSaveStatus={() => setSaveStatus({ state: "saved" })}
         onNotify={notify}
         onTogglePanel={togglePanel}
