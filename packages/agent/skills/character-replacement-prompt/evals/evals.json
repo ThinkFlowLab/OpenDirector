@@ -1,0 +1,44 @@
+{
+  "skill": "character-replacement-prompt",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "write-segment-prompt",
+      "prompt": "Map the source person to the supplied reference picture and write the per-segment Ref2VA prompt.",
+      "fixtures": [
+        "segment plan",
+        "reference image"
+      ],
+      "routing": {
+        "expect": [
+          "character-replacement-prompt"
+        ],
+        "mustNot": [
+          "character-replacement-workflow"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "prompt mapping"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "prompt",
+            "path": "prompts.json"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Generate a video from scratch with no replacement.",
+      "routing": {
+        "mustNot": [
+          "character-replacement-prompt"
+        ]
+      }
+    }
+  ]
+}

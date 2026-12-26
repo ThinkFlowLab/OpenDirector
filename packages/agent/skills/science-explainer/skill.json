@@ -1,0 +1,40 @@
+{
+  "checksums": {
+    "SKILL.md": "774748921ff34243489eb9767c694b0fc67b58010e6ce09a04bc5e1ff3f2a3d2",
+    "evals/evals.json": "625dbac7cb8d6f3e3b50a3e8c80143d8ffff96e0481775ac0ffba42916ee68c5"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [
+    "science-explainer-script",
+    "science-explainer-voice",
+    "science-explainer-video",
+    "science-explainer-post"
+  ],
+  "description": {
+    "en-US": "Category entry for a 1-3 minute AI-hosted science explainer video: confirm staged or one-shot mode first, then route to script, voice, video, and post-production stage skills.",
+    "zh-CN": "制作 1-3 分钟 AI 人物科普短片的品类入口，先确定阶段或一次性模式，再路由到剧本、配音、视频和后期阶段技能。"
+  },
+  "displayName": {
+    "en-US": "Science Explainer",
+    "zh-CN": "科普短片全流程"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "science-explainer",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "625dbac7cb8d6f3e3b50a3e8c80143d8ffff96e0481775ac0ffba42916ee68c5",
+      "size": 918
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "selectable",
+  "version": "1.0.0"
+}

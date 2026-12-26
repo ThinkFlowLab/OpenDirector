@@ -1,0 +1,45 @@
+{
+  "skill": "science-explainer-voice",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "visual-then-voice",
+      "prompt": "Create the character reference image, choose a matching voice, optimize pauses, generate per-line audio, and write measured durations into the storyboard.",
+      "fixtures": [
+        "storyboard-v4.md"
+      ],
+      "routing": {
+        "expect": [
+          "science-explainer-voice"
+        ],
+        "mustNot": [
+          "science-explainer-video"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "reference image",
+          "seg-01.mp3",
+          "updated storyboard"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "audio",
+            "path": "seg-01.mp3"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Generate all shots first and add narration later.",
+      "routing": {
+        "mustNot": [
+          "science-explainer-voice"
+        ]
+      }
+    }
+  ]
+}

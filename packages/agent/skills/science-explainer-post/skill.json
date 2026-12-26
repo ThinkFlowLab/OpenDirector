@@ -1,0 +1,35 @@
+{
+  "checksums": {
+    "SKILL.md": "f92a50041bd736a93d71a86515b2db474d28438a1c63952dbd5cf030f0a4d2f3",
+    "evals/evals.json": "6f208d5d948a93be1adbec4db1613b52444cd53d091194806311806d9b4e72c7"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Synthesize BGM and sound effects, keep three stems separate, assemble and inspect frames, and deliver the fixed four-file package.",
+    "zh-CN": "程序合成 BGM 与音效，分离三条 stem，合成并抽帧验收，按固定四件套交付。"
+  },
+  "displayName": {
+    "en-US": "Science Explainer Audio and Delivery",
+    "zh-CN": "科普短片 · 音频与交付"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "science-explainer-post",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "6f208d5d948a93be1adbec4db1613b52444cd53d091194806311806d9b4e72c7",
+      "size": 1058
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "dependency",
+  "version": "1.0.0"
+}

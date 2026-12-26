@@ -1,6 +1,7 @@
 from io import BytesIO
 import asyncio
 import base64
+import inspect
 import json
 from pathlib import Path
 import shutil
@@ -795,3 +796,46 @@ def test_video_and_audio_delivery_follows_selected_chat_model_inputs(tmp_path):
         parts = optimize('frames-only', audio_omitted=True, video_omitted=True)
         assert [p['type'] for p in parts if p['type'] != 'text'] == ['image_url'] * 3
         assert wav.name not in json.dumps(parts)
+
+
+def test_prompt_optimization_mapping_is_derived_from_builtin_contracts(tmp_path, monkeypatch):
+    from opendirector import installation
+    from opendirector.application import prompt_optimization
+    from opendirector.domain.input_rules import H3_IMAGE_PROFILES
+    from opendirector.installation import H3_OFFICIAL_PROMPT_SKILL
+
+    assert SKILLS == installation.builtin_prompt_optimization_skills('video')
+    assert prompt_optimization.IMAGE_SKILLS == installation.builtin_prompt_optimization_skills('image')
+    assert set(SKILLS) == {
+        'fasth3-omni', 'vllm-omni-h3', 'comfyui-h3', 'minimax-h3-official',
+        'seedance-2.6', 'seedance-2.0',
+    }
+    assert {SKILLS[name] for name in ('fasth3-omni', 'vllm-omni-h3', 'comfyui-h3', 'minimax-h3-official')} == {
+        H3_OFFICIAL_PROMPT_SKILL,
+    }
+    assert {SKILLS[name] for name in ('seedance-2.6', 'seedance-2.0')} == {'seedance-prompt-optimization'}
+    assert set(H3_IMAGE_PROFILES) <= set(prompt_optimization.IMAGE_SKILLS)
+    assert {prompt_optimization.IMAGE_SKILLS[name] for name in H3_IMAGE_PROFILES} == {H3_IMAGE_PROMPT_SKILL}
+    source = inspect.getsource(prompt_optimization)
+    assert "'fasth3-omni':" not in source and "'seedance-2.6':" not in source
+
+    root = tmp_path / 'skills'
+    derived = root / 'derived-skill'
+    derived.mkdir(parents=True)
+    (derived / 'skill.json').write_text(json.dumps({
+        'promptOptimization': {'kind': 'video', 'profiles': ['changed-profile']},
+    }), encoding='utf-8')
+    monkeypatch.setattr(installation, 'builtin_skills', lambda: root)
+    assert installation.builtin_prompt_optimization_skills('video') == {'changed-profile': 'derived-skill'}
+    assert installation.builtin_prompt_optimization_skills('image') == {}
+    (derived / 'skill.json').write_text(json.dumps({'schemaVersion': 1}), encoding='utf-8')
+    assert installation.builtin_prompt_optimization_skills('video') == {}
+
+    other = root / 'other-skill'
+    other.mkdir()
+    for folder in (derived, other):
+        (folder / 'skill.json').write_text(json.dumps({
+            'promptOptimization': {'kind': 'video', 'profiles': ['shared-profile']},
+        }), encoding='utf-8')
+    with pytest.raises(ValueError):
+        installation.builtin_prompt_optimization_skills('video')

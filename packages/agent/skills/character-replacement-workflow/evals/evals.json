@@ -1,0 +1,48 @@
+{
+  "skill": "character-replacement-workflow",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "build-pipeline-group",
+      "prompt": "Build an editable OpenDirector Pipeline group for the planned character replacement segments and verify the plan.",
+      "fixtures": [
+        "plan.json",
+        "prompts.json",
+        "inputs.json"
+      ],
+      "routing": {
+        "expect": [
+          "character-replacement-workflow"
+        ],
+        "mustNot": [
+          "character-replacement-resume"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "pipeline group"
+        ],
+        "commands": [
+          "build_canvas_batch",
+          "pipeline.plan"
+        ],
+        "artifacts": [
+          {
+            "kind": "commands",
+            "path": "commands"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Verify an already published delivery without building a graph.",
+      "routing": {
+        "mustNot": [
+          "character-replacement-workflow"
+        ]
+      }
+    }
+  ]
+}

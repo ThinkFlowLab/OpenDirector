@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
 import { chatSkills, type ChatSkill } from "../../backend/chat.ts";
 import { useT } from "../../i18n/I18nProvider.tsx";
 import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
-import { SKILL_SOURCE_LABELS } from "./skillSources.ts";
+import { SKILL_SOURCE_LABELS, skillDisplayName, skillMatches } from "./skillSources.ts";
 
 export function useSkillCatalog(projectId: string) {
   const t = useT();
@@ -65,17 +65,7 @@ export function SkillPicker({
   const slash = slashQuery !== null && !dismissed;
   const open = !disabled && (manual || slash);
   const search = slash ? (slashQuery ?? "") : query;
-  const shown = skills
-    .map((skill) =>
-      skill.source === "builtin" && skill.name === "screenplay"
-        ? { ...skill, description: t("script.skillDescription") }
-        : skill,
-    )
-    .filter((skill) =>
-      `${skill.name} ${skill.description}`
-        .toLowerCase()
-        .includes(search.toLowerCase()),
-    );
+  const shown = skills.filter((skill) => skillMatches(skill, search));
   const index = Math.min(active, Math.max(0, shown.length - 1));
 
   useEffect(() => {
@@ -247,7 +237,7 @@ export function SkillPicker({
                 >
                   <CanvasIcon name="sparkle" size={16} />
                   <span>
-                    <span className="cw-skill-title"><strong>{skill.name}</strong>{skill.source && <em>{t(SKILL_SOURCE_LABELS[skill.source])}</em>}</span>
+                    <span className="cw-skill-title"><strong>{skillDisplayName(skill)}</strong>{skill.source && <em>{t(SKILL_SOURCE_LABELS[skill.source])}</em>}</span>
                     <small title={skill.description}>{skill.description}</small>
                   </span>
                   {selected.includes(skill.name) && (

@@ -1,8 +1,8 @@
 # OpenDirector · 人物替换
 
-For an existing group [resume or edit in place](resume.md). For a new group check the actual deployment’s reference limits and FastH3 guide support (`timelineGuides`) before using a guided plan. A valid Pipeline graph alone cannot establish provider support.
+For an existing group resume or edit in place (`character-replacement-resume` skill). For a new group check the actual deployment’s reference limits and FastH3 guide support (`timelineGuides`) before using a guided plan. A valid Pipeline graph alone cannot establish provider support.
 
-已有分组按[恢复与原地修改](resume.md)操作。首次建图先核对实际部署的参考素材上限和 FastH3 导帧能力（`timelineGuides`），只有支持时才使用导帧计划。图预检通过仍需核实模型能力。
+已有分组按恢复与原地修改 (`character-replacement-resume` skill)操作。首次建图先核对实际部署的参考素材上限和 FastH3 导帧能力（`timelineGuides`），只有支持时才使用导帧计划。图预检通过仍需核实模型能力。
 
 ## Prepare once · 首次建图
 
@@ -49,9 +49,9 @@ Check the generated prompt and pinned references in batch.json before applying i
 
 提交前核对 batch.json 中的提示词和固定引用，保留结构化输入供修改。发布时会核对提示词中的肖像编号是否有对应的有效图片引用。人物身份和发言时段仍需对照素材确认。
 
-Run in the skill directory with OpenDirector installed. These steps write local files only. Keep identities.json and all command files.
+Run in the `character-replacement` skill directory with OpenDirector installed. These steps write local files only. Keep identities.json and all command files.
 
-在已安装 OpenDirector 的环境中从技能目录执行。以下步骤只写本地文件，保留 identities.json 和所有命令文件。
+在已安装 OpenDirector 的环境中从 `character-replacement` 技能目录执行。以下步骤只写本地文件，保留 identities.json 和所有命令文件。
 
 ```sh
 opendirector project show > snapshot.json
@@ -79,6 +79,6 @@ opendirector --operation-id START_UUID pipeline start --file commands/pipeline-s
 opendirector query pipeline.execution.get --object-id EXECUTION_UUID
 ```
 
-Save the published project before starting and follow [delivery verification](delivery.md) after assembly.
+Save the published project before starting and follow delivery verification (`character-replacement-delivery` skill) after assembly.
 
-启动前保存发布后的工程快照，组装后按[交付核验](delivery.md)检查。
+启动前保存发布后的工程快照，组装后按交付核验 (`character-replacement-delivery` skill)检查。

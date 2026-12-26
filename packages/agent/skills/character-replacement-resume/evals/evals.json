@@ -1,0 +1,46 @@
+{
+  "skill": "character-replacement-resume",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "edit-published-prompt",
+      "prompt": "Edit one segment prompt in this existing published OpenDirector group and check which cached segments must be rerun.",
+      "fixtures": [
+        "published project snapshot"
+      ],
+      "routing": {
+        "expect": [
+          "character-replacement-resume"
+        ],
+        "mustNot": [
+          "character-replacement-workflow"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "generation spec update"
+        ],
+        "commands": [
+          "prepare_prompt_edit",
+          "pipeline.plan"
+        ],
+        "artifacts": [
+          {
+            "kind": "edit",
+            "path": "edit.json"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Create a first OpenDirector project for a new replacement task.",
+      "routing": {
+        "mustNot": [
+          "character-replacement-resume"
+        ]
+      }
+    }
+  ]
+}

@@ -46,6 +46,7 @@ export interface RuntimeInfo {
 export interface ChatSkill {
   source?: "builtin" | "user" | "workspace" | "project";
   name: string;
+  displayName?: string;
   description: string;
 }
 

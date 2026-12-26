@@ -1,4 +1,12 @@
+---
+name: character-replacement-resume
+description: Resume an existing OpenDirector group, edit one segment prompt in place, check cache reuse, and retry the affected dependency chain.
+---
+
 # Continue a published group · 继续已有分组
+
+Helper scripts and examples live in the `character-replacement` package; run them from the `character-replacement` skill directory.
+
 
 ## Recover state · 恢复进度
 
@@ -14,9 +22,9 @@ opendirector query pipeline.execution.get --object-id EXECUTION_UUID
 
 ## Prepare one prompt · 准备单段改词
 
-Use the original batch’s identities.json and the current adopted references. Compare the live prompt to your saved input first. In revised.json include the requested key with the complete revised prompt string or [structured shot description](opendirector.md#shot-prompts--逐镜头提示词). Check each source person against their local picture. For a speaker correction preserve appearance, framing, cuts, exits and synchronized original sound. Bind the speaker and listening faces per beat and check the overall soundscape too.
+Use the original batch’s identities.json and the current adopted references. Compare the live prompt to your saved input first. In revised.json include the requested key with the complete revised prompt string or structured shot description (`character-replacement-workflow` skill). Check each source person against their local picture. For a speaker correction preserve appearance, framing, cuts, exits and synchronized original sound. Bind the speaker and listening faces per beat and check the overall soundscape too.
 
-使用原批次的 identities.json，按当前引用核实人物。先将最新提示词与保存的输入对照，再在 revised.json 中按段名填写完整的新字符串或[逐镜头结构](opendirector.md#shot-prompts--逐镜头提示词)。逐人核对本段肖像编号。只改发言人时保留外观、构图、切镜、离画和同步原声，逐时段绑定说话人和倾听者，并检查整体声音描述。
+使用原批次的 identities.json，按当前引用核实人物。先将最新提示词与保存的输入对照，再在 revised.json 中按段名填写完整的新字符串或逐镜头结构 (`character-replacement-workflow` skill)。逐人核对本段肖像编号。只改发言人时保留外观、构图、切镜、离画和同步原声，逐时段绑定说话人和倾听者，并检查整体声音描述。
 
 ```sh
 python scripts/prepare_prompt_edit.py latest.json commands/identities.json revised.json --segment A > edit.json
@@ -38,9 +46,9 @@ opendirector project show > updated.json
 opendirector query pipeline.plan --file commands/pipeline-plan.json
 ```
 
-In [Case03](examples/case03-frame-plan.json), A uses B frames 96 and 117 in that order. Changing A can reuse B. Changing B may invalidate A and C through E. Check actual cached flags and issues. If authorized for A alone, preview a selection with the actual item UUID using the payload below. Stop if any extra generation would run. A selection preview does not prove a new delivery exists.
+In Case03 (`examples/case03-frame-plan.json` in the `character-replacement` package), A uses B frames 96 and 117 in that order. Changing A can reuse B. Changing B may invalidate A and C through E. Check actual cached flags and issues. If authorized for A alone, preview a selection with the actual item UUID using the payload below. Stop if any extra generation would run. A selection preview does not prove a new delivery exists.
 
-[Case03](examples/case03-frame-plan.json) 中 A 依次取 B 的第 96、117 帧。改 A 可以复用 B，改 B 可能影响 A 和 C 到 E。以预检的 cached 和 issues 为准。只获授权跑 A 时，用实际节点 UUID 和以下载荷预检选区。若还要生成其他段则停止。选区预检不能证明已有新成片。
+Case03 (`examples/case03-frame-plan.json` in the `character-replacement` package) 中 A 依次取 B 的第 96、117 帧。改 A 可以复用 B，改 B 可能影响 A 和 C 到 E。以预检的 cached 和 issues 为准。只获授权跑 A 时，用实际节点 UUID 和以下载荷预检选区。若还要生成其他段则停止。选区预检不能证明已有新成片。
 
 ```json
 {"scope":{"kind":"selection","itemIds":["A_ITEM_UUID"]},"cachePolicy":"reuse"}

@@ -1,0 +1,35 @@
+{
+  "checksums": {
+    "SKILL.md": "d5921ea3ca59014845b984dd67bf5947675924846f3752e85b2d5c17f7110916",
+    "evals/evals.json": "0dcef0e5c7de10e1568d8427c876e6399e035440639373d57076c0e6e4a7cd58"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Iterate a science explainer argument into a final story and coordinate-level storyboard with fixed columns, framing, action beats, and sound cues.",
+    "zh-CN": "将科普论点迭代为故事定稿和坐标级分镜表，固定表头、画框眼线、角色动作拍和声音列。"
+  },
+  "displayName": {
+    "en-US": "Science Explainer Script and Storyboard",
+    "zh-CN": "科普短片 · 文档与分镜"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "science-explainer-script",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "0dcef0e5c7de10e1568d8427c876e6399e035440639373d57076c0e6e4a7cd58",
+      "size": 924
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "dependency",
+  "version": "1.0.0"
+}

@@ -1,0 +1,35 @@
+{
+  "checksums": {
+    "SKILL.md": "8b5ec4739a01d6bcefbbbd193db38d01234d9be09046c6a3a6a3aa9c79acfa61",
+    "evals/evals.json": "52c6fa153824eefd6273541b904654a75a006c8f00848bafb1b0bd21dec14af2"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Resume an existing OpenDirector group, edit one segment prompt in place, check cache reuse, and retry the affected dependency chain.",
+    "zh-CN": "恢复已有 OpenDirector 分组，原地修改单段提示词，核对缓存复用并重试受影响的依赖链。"
+  },
+  "displayName": {
+    "en-US": "Character Replacement Resume",
+    "zh-CN": "人物替换 · 续作修改"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "character-replacement-resume",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "52c6fa153824eefd6273541b904654a75a006c8f00848bafb1b0bd21dec14af2",
+      "size": 1029
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "dependency",
+  "version": "1.0.0"
+}

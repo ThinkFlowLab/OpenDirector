@@ -1,0 +1,50 @@
+{
+  "skill": "science-explainer-post",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "audio-stems-and-delivery",
+      "prompt": "Synthesize BGM and effects, keep three stems separate, assemble the video, and deliver the four required files.",
+      "fixtures": [
+        "shot videos",
+        "seg audio files"
+      ],
+      "routing": {
+        "expect": [
+          "science-explainer-post"
+        ],
+        "mustNot": [
+          "science-explainer-script"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "final video",
+          "voice stem",
+          "sfx stem",
+          "music stem"
+        ],
+        "commands": [
+          "silencedetect",
+          "volumedetect"
+        ],
+        "artifacts": [
+          {
+            "kind": "video",
+            "path": "project-silent.mp4"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Choose a voice and generate narration lines.",
+      "routing": {
+        "mustNot": [
+          "science-explainer-post"
+        ]
+      }
+    }
+  ]
+}

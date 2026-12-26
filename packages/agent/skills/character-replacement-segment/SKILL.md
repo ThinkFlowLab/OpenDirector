@@ -1,4 +1,12 @@
+---
+name: character-replacement-segment
+description: Inspect source shots and people timelines, build the character replacement segment plan, and check frame coverage.
+---
+
 # Video Segment
+
+Helper scripts and examples live in the `character-replacement` package; run them from the `character-replacement` skill directory.
+
 
 Use this guide when dividing source video into character-replacement clips or revising a continuation workflow. Derive the plan from the actual video and current backend; the existing Case03 is a scene-specific example, not a general-purpose five-segment recipe.
 
@@ -25,7 +33,7 @@ Choose boundaries using the shot timeline and the changing set of selected peopl
 
 ### Bad case: stable faces, repeated action
 
-In the goodnight two-person replacement, the second segment retained source range `[8.500, 20.125)` (11.625 seconds) from a single continuous shot and generated 12.25 seconds. The agent reused it despite the 5-second guidance and accepted it because sampled faces stayed consistent. Around 14 seconds in the assembled video, hand gestures repeated or diverged from the source action progression. That position was inside the segment, not an assembly join. The observed failure does not prove duration was its sole cause, but it invalidates “one continuous shot + stable identities” as sufficient acceptance for a long segment.
+In the goodnight two-person replacement, the second segment retained source range `8.500, 20.125)` (11.625 seconds) from a single continuous shot and generated 12.25 seconds. The agent reused it despite the 5-second guidance and accepted it because sampled faces stayed consistent. Around 14 seconds in the assembled video, hand gestures repeated or diverged from the source action progression. That position was inside the segment, not an assembly join. The observed failure does not prove duration was its sole cause, but it invalidates “one continuous shot + stable identities” as sufficient acceptance for a long segment.
 
 Instead, plan this interval as roughly two 5–6-second parts at an inspected action boundary, handle continuity explicitly, and compare action order and timing throughout both parts and their join. Shorter segments still require visual acceptance; successful generation or consistent faces are not enough.
 
@@ -50,7 +58,7 @@ Record one row per segment:
 | Segment | Source range / shot | Visible selected tracks → pictures | Boundary reason | Direction / dependency | Guide source/range | Generated duration/frames | Keep range | Assembly order |
 |---|---|---|---|---|---|---|---|---|
 
-Use half-open ranges `[start, end)` in the plan; translate them to each node/API's actual inclusive or length-based convention. Distinguish source frames, generated frames, previous-output guide indices and retained assembly frames. Identify the coordinate system for every frame number.
+Use half-open ranges `start, end)` in the plan; translate them to each node/API's actual inclusive or length-based convention. Distinguish source frames, generated frames, previous-output guide indices and retained assembly frames. Identify the coordinate system for every frame number.
 
 - Compute source duration from the selected source timestamps. For confirmed constant FPS, frame count divided by FPS also gives duration.
 - Calculate required output frames from duration and output FPS, then apply the running model's frame-alignment and minimum-duration constraints. The current `_align_frame_count` helper aligns positive counts to `5 + 17n`; it does not impose a 107-frame minimum or choose FPS. Treat the example's 107-frame minimum and 22-frame guide window (positions 0 and 21) as configuration to verify, not universal model constraints.
@@ -63,19 +71,19 @@ Case03's B/A/C/D/E order, reverse generation, five-person mappings and 24-FPS fr
 
 ## Write and connect segments
 
-Only after the visual timelines and segment plan are complete, write each segment's prompt using [prompt-writing.md](prompt-writing.md). Include segment-local entrance/exit timing only when supported by inspection; map it from global source time and account for reversed generation where applicable. Define only references connected for that segment and maintain the same real-person assignment across segments even if local reference indices change. Preserve the same reference appearance through continuation; guide frames supply inherited pose and composition.
+Only after the visual timelines and segment plan are complete, write each segment's prompt using [prompt-writing.md (`character-replacement-prompt` skill). Include segment-local entrance/exit timing only when supported by inspection; map it from global source time and account for reversed generation where applicable. Define only references connected for that segment and maintain the same real-person assignment across segments even if local reference indices change. Preserve the same reference appearance through continuation; guide frames supply inherited pose and composition.
 
 ## Handoff to execution
 
-The plan is ready when source ranges cover the requested edit, each selected person has a supported reference mapping, guide indices are in bounds, and trim/keep ranges remove overlap exactly once. Record frame coordinate systems and separate generation dependencies from assembly order. Follow [workflow.md](workflow.md) to prepare inputs, configure/export the ComfyUI graph, execute and review results.
+The plan is ready when source ranges cover the requested edit, each selected person has a supported reference mapping, guide indices are in bounds, and trim/keep ranges remove overlap exactly once. Record frame coordinate systems and separate generation dependencies from assembly order. Follow [workflow.md (`character-replacement-workflow` skill) to prepare inputs, configure/export the ComfyUI graph, execute and review results.
 
 ## Check frame coverage before building the graph
 
-Run `python scripts/validate_frame_plan.py examples/case03-frame-plan.json` from this skill directory, then substitute the inspected plan. Use zero-based half-open ranges throughout. Input windows may overlap. The timeline must cover each working frame exactly once. Declare untouched ranges in `sourceOnly`. A generated row's `keep` is local to its input in playback order after reversing the unpadded prefix when applicable. Guide indices refer to raw donor output before that reversal. Check decoded media and identities separately. The example demonstrates frame arithmetic only.
+Run `python scripts/validate_frame_plan.py examples/case03-frame-plan.json` from the `character-replacement` skill directory, then substitute the inspected plan. Use zero-based half-open ranges throughout. Input windows may overlap. The timeline must cover each working frame exactly once. Declare untouched ranges in `sourceOnly`. A generated row's `keep` is local to its input in playback order after reversing the unpadded prefix when applicable. Guide indices refer to raw donor output before that reversal. Check decoded media and identities separately. The example demonstrates frame arithmetic only.
 
 ## 建图前检查帧覆盖
 
-在技能目录运行 `python scripts/validate_frame_plan.py examples/case03-frame-plan.json`，再换成实际检查过的计划。帧号从零开始，区间含起点、不含终点。输入窗口可以重叠，交付时间线必须逐帧覆盖且不得重复。用 `sourceOnly` 声明原片直通区间。生成段的 `keep` 按片段内播放顺序计算，逆向片段先去掉补帧并反转。导帧编号取自反转前的原始生成结果。示例只演示帧计算，仍需另行核验实际媒体和人物身份。
+在 `character-replacement` 技能目录运行 `python scripts/validate_frame_plan.py examples/case03-frame-plan.json`，再换成实际检查过的计划。帧号从零开始，区间含起点、不含终点。输入窗口可以重叠，交付时间线必须逐帧覆盖且不得重复。用 `sourceOnly` 声明原片直通区间。生成段的 `keep` 按片段内播放顺序计算，逆向片段先去掉补帧并反转。导帧编号取自反转前的原始生成结果。示例只演示帧计算，仍需另行核验实际媒体和人物身份。
 
 ### OpenDirector preflight · 建图预检
 

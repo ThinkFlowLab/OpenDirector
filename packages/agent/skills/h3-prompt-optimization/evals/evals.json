@@ -1,0 +1,38 @@
+{
+  "skill": "h3-prompt-optimization",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "regular-h3-refine",
+      "prompt": "Refine my FastH3 prompt while preserving the reference order and quoted dialogue.",
+      "fixtures": [
+        "H3 draft prompt"
+      ],
+      "routing": {
+        "expect": [
+          "h3-prompt-optimization"
+        ],
+        "mustNot": [
+          "science-explainer-video"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "refined prompt"
+        ],
+        "commands": [],
+        "artifacts": []
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Build an end-to-end character replacement workflow.",
+      "routing": {
+        "mustNot": [
+          "h3-prompt-optimization"
+        ]
+      }
+    }
+  ]
+}
