@@ -1,6 +1,7 @@
 import { ancestors } from "../features/canvas/hierarchy.ts";
 import { assetSource } from "./assetSource.ts";
 import { sameCanvasEdge, sameCanvasNode } from "../features/canvas/history.ts";
+import { generationEditSettings } from "../features/canvas/generationSettings.ts";
 import type { CanvasDocument, CanvasEdge, CanvasNode } from "../features/providers/model.ts";
 
 const groups = {
@@ -46,6 +47,19 @@ function equal(a: unknown, b: unknown): boolean {
 
 const fields = new Map(Object.entries(groups).flatMap(([group, keys]) =>
   keys.map((key) => [key, group as Group] as const)));
+
+function comparisonParts(node: CanvasNode) {
+  const settings = node.data.settings;
+  if (
+    !settings?.mode ||
+    !["image", "video", "audio"].includes(node.type) ||
+    settings.mode !== node.type
+  ) return parts(node);
+  return parts({
+    ...node,
+    data: { ...node.data, settings: generationEditSettings(node) },
+  });
+}
 
 function parts(node: CanvasNode) {
   const { data, ...outer } = node;
@@ -194,22 +208,24 @@ export function rebaseCanvasDocument(base: CanvasDocument, local: CanvasDocument
     }
     if (l === b && r === b) continue;
     const original = parts(b), left = parts(l), right = parts(r);
+    const baseParts = comparisonParts(b), localParts = comparisonParts(l), remoteParts = comparisonParts(r);
     const keep = new Map(right), take = new Map(right);
     const materializedText = sameTextMaterialization(l, r);
     const ancestorMoved = !equal(offset(l, mine), offset(r, theirs));
     for (const key of new Set([...original.keys(), ...left.keys(), ...right.keys()])) {
       if (key === "media" && materializedText) continue;
       const a = original.get(key), x = left.get(key), y = right.get(key);
+      const ac = baseParts.get(key), xc = localParts.get(key), yc = remoteParts.get(key);
       const guard = key === "geometry_hierarchy" && ancestorMoved &&
         ((!equal(a, x) && !equal(offset(b, before), offset(r, theirs))) ||
          (!equal(a, y) && !equal(offset(b, before), offset(l, mine))));
       const references = key === "video_references" &&
         ((!equal(a, x) && !sameEdges(inputs(base.edges, id), inputs(remote.edges, id))) ||
          (!equal(a, y) && !sameEdges(inputs(base.edges, id), inputs(local.edges, id))));
-      if (!guard && !references && (equal(a, x) || equal(x, y))) continue;
+      if (!guard && !references && (equal(ac, xc) || equal(xc, yc))) continue;
       if (x) keep.set(key, x);
       else keep.delete(key);
-      if (guard || references || !equal(a, y)) {
+      if (guard || references || !equal(ac, yc)) {
         const entry = conflict(id);
         if (Object.hasOwn(groups, key)) entry.groups.push(key as Group);
         if (references) coupleEdges(id, inputs);

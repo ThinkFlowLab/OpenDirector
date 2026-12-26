@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { CanvasDocument } from "../../../apps/web/src/features/providers/model.ts";
+import type { CanvasDocument, GenerationSettings } from "../../../apps/web/src/features/providers/model.ts";
 
 class MemoryStorage {
   private records = new Map<string, string>();
@@ -235,6 +235,67 @@ test("canvas recovery keeps only the edited objects and rebases against newer se
   assert.equal(readCanvasDraft(remote), undefined);
   clearCanvasDraft(projectId);
   assert.equal(sessionStorage.getItem(key), null);
+});
+
+test("a saved service model and frame edit reconciles with the projected canvas without a conflict", () => {
+  const id = crypto.randomUUID();
+  const first = createNode("image", undefined, { title: "first.png" });
+  const last = createNode("image", undefined, { title: "last.png" });
+  const configId = crypto.randomUUID();
+  const baseNode = createNode("video", { x: 400, y: 50 }, {
+    title: "Video",
+    prompt: "Animate between these frames",
+    settings: {
+      mode: "video", model: "本地交互演示", aspectRatio: "auto", durationSeconds: 5,
+      resolution: "2K", prompt: "Animate between these frames", modelConfigId: configId,
+      count: 1, videoMode: "first-last", audioEnabled: true, frameSlotsInitialized: true,
+      firstFrameNodeId: first.id, lastFrameNodeId: last.id,
+    },
+  });
+  const withSettings = (settings: GenerationSettings) => ({
+    ...baseNode,
+    data: { ...baseNode.data, settings },
+  });
+  const localNode = withSettings({
+    mode: "video", model: "MiniMax-H3", aspectRatio: "auto", durationSeconds: 5,
+    resolution: "768P", prompt: "Animate between these frames", modelConfigId: configId,
+    count: 1, videoMode: "first-last", audioEnabled: true, frameSlotsInitialized: true,
+    audioCreationType: "audio", audioMode: "unified", imagePreset: "none",
+    firstFrameNodeId: first.id,
+  });
+  const remoteNode = withSettings({
+    mode: "video", model: "本地交互演示", aspectRatio: "auto", durationSeconds: 5,
+    resolution: "768P", prompt: "Animate between these frames", modelConfigId: configId,
+    count: 1, videoMode: "first-last", audioEnabled: true, frameSlotsInitialized: true,
+    firstFrameNodeId: first.id,
+  });
+  const edges = [
+    { id: "first-edge", source: first.id, target: baseNode.id, intent: "generation_input" },
+    { id: "last-edge", source: last.id, target: baseNode.id, intent: "generation_input" },
+  ] as CanvasDocument["edges"];
+  const base = { ...document(id), nodes: [first, last, baseNode], edges };
+  const local = { ...base, nodes: [first, last, localNode] };
+  const remote = { ...base, nodes: [first, last, remoteNode] };
+  try {
+    assert.equal(writeCanvasDraft(id, local, base), true);
+    assert.equal(readCanvasDraft(remote), undefined);
+    assert.equal(hasCanvasDraft(id), false);
+
+    assert.equal(writeCanvasDraft(id, local, base), true);
+    const changedModel = withSettings({
+      ...remoteNode.data.settings,
+      modelConfigId: crypto.randomUUID(),
+    });
+    const conflict = readCanvasDraft({ ...remote, nodes: [first, last, changedModel] })!;
+    assert.equal(conflict.conflicts.length, 1);
+    assert.deepEqual(conflict.conflicts[0]!.groups, ["model_parameters"]);
+    assert.equal(
+      conflict.merged.nodes.find((node) => node.id === baseNode.id)?.data.settings?.modelConfigId,
+      changedModel.data.settings?.modelConfigId,
+    );
+  } finally {
+    clearCanvasDraft(id);
+  }
 });
 
 test("a recovered canvas conflict keeps the server value pending explicit resolution", () => {
