@@ -131,8 +131,8 @@ window.__ModuleLoader__.load({
       startDesktop: ['启动并连接', 'Start and connect'],
       desktopPowerOff: ['关闭或重启桌面应用？', 'Quit or restart the desktop app?'],
       desktopPowerHint: [
-        '关闭窗口只会隐藏桌面应用，断开 DSH 也不会停止服务。点击开关可退出或重启，也可直接选择「重启桌面应用」。',
-        'Closing the window only hides Desktop. Switching services or disconnecting keeps it running. Use the switch to quit or restart, or select Restart desktop app directly.',
+        '关闭窗口或断开连接后，应用仍在运行。点击开关可退出或重启。',
+        'Closing the window or disconnecting leaves the app running. Use the switch to quit or restart.',
       ],
       desktopWarning: [
         '先保存工作，等待任务完成。退出会停止桌面应用及其服务。重启会先退出，若 DSH 原已连接此应用，会尝试重新连接。已保存的工程会保留。',
@@ -309,8 +309,8 @@ window.__ModuleLoader__.load({
         'This service was started outside DSH. You can connect to it without managing it.',
       ],
       desktopExternalService: [
-        '此桌面应用由外部启动，当前仅有连接权限。接管后 DSH 可关闭、重启和升级该实例；重启会先退出原进程，并在原已连接时尝试重新连接。已保存的工程会保留。',
-        'This desktop app was started outside DSH. You currently have connection access only. Managing it lets DSH quit, restart and update this instance. Restart quits the original process first and reconnects if previously connected. Saved projects are kept.',
+        'DSH 目前只能连接。接管后可关闭、重启或升级此应用。',
+        'DSH can only connect for now. Managing this app lets DSH quit, restart or update it.',
       ],
       adoptDesktop: ['接管桌面应用', 'Manage desktop app'],
       adoptNotice: [
@@ -319,12 +319,12 @@ window.__ModuleLoader__.load({
       ],
       restartDesktop: ['重启桌面应用', 'Restart desktop app'],
       restartDesktopNotice: [
-        '先保存工作并等待任务完成。重启会先退出原桌面应用进程；若 DSH 原已连接此应用，会尝试重新连接。已保存的工程会保留。',
-        'Save your work and wait for jobs to finish. Restart quits the original Desktop process first and reconnects if DSH was previously connected. Saved projects are kept.',
+        '请先保存并等待任务完成。重启会先退出应用，再尝试恢复原连接。已保存的工程不受影响。',
+        'Save your work and wait for jobs to finish. The app will quit and reopen. DSH will try to reconnect. Saved projects are safe.',
       ],
       adoptRestartNotice: [
-        '先保存工作并等待任务完成。当前仅有连接权限；继续会先接管此桌面应用，允许 DSH 关闭、重启和升级该实例，然后重启：先退出原进程，并在原已连接时尝试重新连接。已保存的工程会保留。',
-        'Save your work and wait for jobs to finish. You currently have connection access only. Continuing first manages the desktop app, allowing DSH to quit, restart and update this instance, then restarts it: the original process quits first and DSH reconnects if previously connected. Saved projects are kept.',
+        '请先保存并等待任务完成。接管后 DSH 可关闭、重启或升级应用。重启会先退出应用，再尝试恢复原连接。已保存的工程不受影响。',
+        'Save your work and wait for jobs to finish. Managing this app lets DSH quit, restart or update it. The app will quit and reopen. DSH will try to reconnect. Saved projects are safe.',
       ],
       adoptAndRestart: ['接管并重启', 'Manage and restart'],
       restartNow: ['确认重启', 'Restart now'],

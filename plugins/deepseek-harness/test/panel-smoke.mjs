@@ -184,14 +184,14 @@ try {
       desktopControl: { ...desktop, state: 'running', external: false },
     }
     const externalPermissionText = zh
-      ? /仅.*连接权限.*接管.*关闭.*重启.*升级.*退出原进程.*重新连接.*工程.*保留/
-      : /connection access only.*Managing.*quit.*restart.*update.*reconnect.*projects are kept/i
+      ? /只能连接.*接管.*关闭.*重启.*升级/
+      : /can only connect.*managing.*quit.*restart.*update/i
     const externalRestartText = zh
-      ? /保存工作.*等待任务完成.*仅.*连接权限.*接管.*关闭.*重启.*升级.*退出原进程.*重新连接.*工程.*保留/
-      : /save your work.*wait for jobs.*connection access only.*quit.*restart.*update.*original process quits.*reconnects.*projects are kept/i
+      ? /保存.*等待任务完成.*接管.*关闭.*重启.*升级.*先退出应用.*尝试恢复原连接.*已保存的工程不受影响/
+      : /save your work.*wait for jobs.*managing.*quit.*restart.*update.*quit and reopen.*try to reconnect.*saved projects are safe/i
     const adoptedRestartText = zh
-      ? /保存工作.*等待任务完成.*先退出原.*进程.*重新连接.*工程.*保留/
-      : /save your work.*wait for jobs.*original Desktop process.*reconnects.*projects are kept/i
+      ? /保存.*等待任务完成.*先退出应用.*尝试恢复原连接.*已保存的工程不受影响/
+      : /save your work.*wait for jobs.*quit and reopen.*try to reconnect.*saved projects are safe/i
 
     await mount(lang, externalState, [
       { revision: 8, ...adoptedState },
