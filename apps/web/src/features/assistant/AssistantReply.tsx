@@ -32,13 +32,14 @@ const STATUS: Record<ToolDisplayStatus, MessageKey> = {
   interrupted: "assistant.reply.status.interrupted",
 };
 
-function ToolActivity({ tool, t, open, onOpenChange }: {
+function ToolActivity({ tool, streaming, t, open, onOpenChange }: {
   tool: ChatTool;
+  streaming: boolean;
   t: Translate;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const status = toolDisplayStatus(tool);
+  const status = toolDisplayStatus(tool, streaming);
   const statusClass = status === "jobsRunning" ? "jobs-running" : status;
   return (
     <details
@@ -301,6 +302,7 @@ export const AssistantReply = memo(function AssistantReply({
     <ToolActivity
       key={tool.id}
       tool={tool}
+      streaming={streaming}
       t={t}
       open={disclosure.isOpen(`tool:${tool.id}`)}
       onOpenChange={(open) => disclosure.set(`tool:${tool.id}`, open)}
