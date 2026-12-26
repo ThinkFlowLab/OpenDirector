@@ -69,6 +69,9 @@ export const assistant = {
   "assistant.panel.trace": "التتبّع",
   "assistant.panel.welcomeBody":
     "صِف قصة، أو اكتب @ لإضافة مراجع صورة أو فيديو أو صوت أو نص.",
+  "assistant.panel.placementStorage":
+    "تعذّر حفظ سجل الموضع. تحقق من أذونات تخزين المتصفح والمساحة المتاحة، ثم حاول مرة أخرى.",
+  "assistant.panel.placeDocument": "وضع الأصل على اللوحة",
   "assistant.panel.composer": "حقل إدخال المحادثة",
   "assistant.panel.dropHint": "أفلت لإضافة مادة مرجعية",
   "assistant.panel.selectFiles": "اختيار ملفات مرجعية للمحادثة",
