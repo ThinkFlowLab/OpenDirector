@@ -3,6 +3,7 @@ import base64
 import hashlib
 import io
 import json
+import contextlib
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from email.parser import BytesParser
@@ -843,6 +844,172 @@ def test_mixed_case_data_uri_is_summarised_in_the_trace_but_sent_unchanged(tmp_p
     traced = next(r for r in records(tmp_path) if r['event'] == 'model.request')['payload']['messages']
     assert traced[0]['content'] == 'Attached media from tool result:\n' + _summary(raw, 'IMAGE/PNG')
     assert base64.b64encode(raw).decode() not in (tmp_path / 'model.jsonl').read_text()
+
+
+
+@pytest.mark.cpu
+def test_model_read_timeout_uses_default_and_rejects_invalid(monkeypatch):
+    from opendirector.agent.model_gateway import DEFAULT_MODEL_READ_TIMEOUT, model_read_timeout
+    monkeypatch.delenv('OPENDIRECTOR_MODEL_READ_TIMEOUT', raising=False)
+    assert model_read_timeout() == DEFAULT_MODEL_READ_TIMEOUT
+    assert model_read_timeout('0.25') == 0.25
+    for raw in ('', '0', '-1', 'abc', 'nan', 'inf', '-inf'):
+        assert model_read_timeout(raw) == DEFAULT_MODEL_READ_TIMEOUT
+    monkeypatch.setenv('OPENDIRECTOR_MODEL_READ_TIMEOUT', '7.5')
+    assert model_read_timeout() == 7.5
+    monkeypatch.setenv('OPENDIRECTOR_MODEL_READ_TIMEOUT', 'nope')
+    assert model_read_timeout() == DEFAULT_MODEL_READ_TIMEOUT
+
+
+@pytest.mark.cpu
+def test_httpx_timeout_overrides_only_read_and_keeps_write_pool_defaults(tmp_path, monkeypatch):
+    from opendirector.agent import model_gateway as gateway_module
+    from opendirector.agent.model_gateway import (
+        DEFAULT_MODEL_CONNECT_TIMEOUT,
+        DEFAULT_MODEL_WRITE_POOL_TIMEOUT,
+    )
+
+    captured = {}
+    real_client = httpx.AsyncClient
+
+    class CapturingClient(real_client):
+        def __init__(self, *args, **kwargs):
+            captured['timeout'] = kwargs.get('timeout')
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(gateway_module.httpx, 'AsyncClient', CapturingClient)
+
+    async def run():
+        async with gateway_server(tmp_path, lambda _: httpx.Response(
+                200, headers={'content-type': 'text/plain'}, content=b'ok')) as (gateway, url):
+            gateway.read_timeout = 0.4
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    assert await response.aread() == b'ok'
+
+    asyncio.run(run())
+    timeout = captured['timeout']
+    assert isinstance(timeout, httpx.Timeout)
+    assert timeout.read == 0.4
+    assert timeout.connect == DEFAULT_MODEL_CONNECT_TIMEOUT
+    assert timeout.write == DEFAULT_MODEL_WRITE_POOL_TIMEOUT
+    assert timeout.pool == DEFAULT_MODEL_WRITE_POOL_TIMEOUT
+
+
+@pytest.mark.cpu
+def test_read_timeout_before_first_byte_is_a_bounded_error(tmp_path):
+    notified = []
+
+    async def run():
+        release = asyncio.Event()
+
+        async def silent(reader, writer):
+            try:
+                await release.wait()
+            finally:
+                writer.close()
+                with contextlib.suppress(Exception):
+                    await writer.wait_closed()
+
+        upstream = await asyncio.start_server(silent, '127.0.0.1', 0)
+        port = upstream.sockets[0].getsockname()[1]
+        started = asyncio.get_running_loop().time()
+        try:
+            gateway = ModelGateway(
+                {'modelId': 'fixture', 'url': f'http://127.0.0.1:{port}', 'authMode': 'none'},
+                'auto', 'local-token', 'project', 'turn', None,
+                trace_path=tmp_path / 'model.jsonl',
+                read_timeout=0.2,
+                on_unanswered_failure=notified.append,
+            )
+            def connect(reader, writer):
+                gateway.connect(reader, writer)
+            server = await asyncio.start_server(connect, '127.0.0.1', 0)
+            url = f'http://127.0.0.1:{server.sockets[0].getsockname()[1]}/chat/completions'
+            try:
+                async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                    async with request(client, url) as response:
+                        assert response.status_code == 502
+                        assert await response.aread() == b''
+            finally:
+                server.close()
+                await server.wait_closed()
+                tasks = list(gateway.active)
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+        finally:
+            release.set()
+            upstream.close()
+            await upstream.wait_closed()
+        elapsed = asyncio.get_running_loop().time() - started
+        rows = records(tmp_path)
+        assert rows[-1]['event'] == 'model.error'
+        assert rows[-1]['error'] == 'ReadTimeout'
+        assert rows[-1]['forwardedBytes'] == 0
+        assert not any(row['event'] == 'model.completed' for row in rows)
+        assert notified == ['ReadTimeout']
+        assert 0.15 <= elapsed < 2
+
+    asyncio.run(run())
+
+
+@pytest.mark.cpu
+def test_mid_stream_read_timeout_does_not_report_an_unanswered_failure(tmp_path):
+    notified = []
+
+    async def run():
+        stream = Stream([b'partial'], failure=httpx.ReadTimeout('private'))
+        async with gateway_server(tmp_path, lambda _: httpx.Response(
+                200, headers={'content-type': 'text/event-stream'}, stream=stream)) as (gateway, url):
+            gateway.on_unanswered_failure = notified.append
+            gateway.read_timeout = 0.2
+            async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                async with request(client, url) as response:
+                    assert response.status_code == 200
+                    received = []
+                    with pytest.raises(httpx.RemoteProtocolError):
+                        async for chunk in response.aiter_bytes():
+                            received.append(chunk)
+                    assert b''.join(received) == b'partial'
+        rows = records(tmp_path)
+        assert rows[-1]['event'] == 'model.error'
+        assert rows[-1]['error'] == 'ReadTimeout'
+        assert rows[-1]['forwardedBytes'] == len(b'partial')
+        assert notified == []
+
+    asyncio.run(run())
+
+
+@pytest.mark.cpu
+def test_non_timeout_transport_error_is_not_reported_as_read_timeout(tmp_path_factory):
+    for failure in (
+        httpx.ConnectError('offline'),
+        httpx.ConnectTimeout('slow-connect'),
+        httpx.WriteTimeout('slow-upload'),
+        httpx.PoolTimeout('pool'),
+        OSError('reset'),
+    ):
+        tmp_path = tmp_path_factory.mktemp('case')
+        notified = []
+
+        async def run(failure=failure, tmp_path=tmp_path, notified=notified):
+            def handler(request):
+                raise failure
+            async with gateway_server(tmp_path, handler) as (gateway, url):
+                gateway.on_unanswered_failure = notified.append
+                async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+                    async with request(client, url) as response:
+                        assert response.status_code == 502
+                        assert await response.aread() == b''
+            rows = records(tmp_path)
+            assert rows[-1]['event'] == 'model.error'
+            assert rows[-1]['error'] == type(failure).__name__
+            assert rows[-1]['forwardedBytes'] == 0
+            assert notified == []
+
+        asyncio.run(run())
 
 
 # Model http logging

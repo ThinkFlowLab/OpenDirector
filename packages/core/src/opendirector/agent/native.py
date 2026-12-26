@@ -13,7 +13,7 @@ from urllib.request import getproxies
 from uuid import UUID, uuid4
 
 from opendirector.agent.capabilities import declared_model_input_modalities
-from opendirector.agent.model_gateway import ModelGateway
+from opendirector.agent.model_gateway import ModelGateway, unanswered_model_failure
 from opendirector.agent import antigravity, cli_transport, codex_failures, deepseek, pi, windows_media, windows_powershell
 from opendirector.agent.cli_discovery import cli_executable
 from opendirector.agent.context import RunContext
@@ -498,11 +498,22 @@ class NativeRuntime:
                 gateway.roots = roots
                 endpoint = str(Path(temporary) / 'cli.sock')
                 server, bridge_env = await cli_transport.start_server(gateway, queue, endpoint, pending)
+                unanswered: list[str] = []
+                def report_unanswered(error_name: str) -> None:
+                    if unanswered:
+                        return
+                    unanswered.append(error_name)
+                    if model is not None:
+                        model.closed = True
+                    current = process
+                    if current is not None:
+                        pending.add(asyncio.create_task(terminate(current, group=True)))
                 if run.runtime == 'default':
                     model = ModelGateway(
                         config, thinking, token, str(project_id), str(turn_id), self.transport,
                         trace_path=directory / 'agent-runs' / f'{turn_id}.model.jsonl',
                         attachments=run.image_attachments,
+                        on_unanswered_failure=report_unanswered,
                     )
                 model_server = await asyncio.start_server(model.connect, '127.0.0.1', 0) if model else None
                 model_url = f'http://127.0.0.1:{model_server.sockets[0].getsockname()[1]}' if model_server else ''
@@ -714,6 +725,8 @@ class NativeRuntime:
                         exit_code = await process.wait()
                         if not terminated_for_waiting and (exit_code or (runtime != 'deepseek' and not parsed)):
                             stderr = await record_exit()
+                            if unanswered:
+                                raise unanswered_model_failure(unanswered[0])
                             if runtime == 'codex':
                                 fallback = 'agent_cli_exit' if exit_code else 'agent_cli_output_invalid'
                                 raise codex_failures.failure(stderr + '\n' + (plain or ''), fallback)
@@ -723,6 +736,8 @@ class NativeRuntime:
                             raise ProjectError(f'{runtime} 未返回可识别的输出，请检查 CLI 登录和配置。'
                                                f'{cli_detail(plain, config, token)}', 502,
                                                code='agent_cli_output_invalid')
+                        if unanswered:
+                            raise unanswered_model_failure(unanswered[0])
                         return reported_session if saw_completion_event and not terminated_for_waiting else None
                     except ProjectError:
                         if runtime == 'deepseek' and process.returncode and not terminated_for_waiting:

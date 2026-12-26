@@ -168,16 +168,48 @@ def _merge_usage(previous: dict[str, int] | None, observed: dict[str, int] | Non
     return merged
 
 
+DEFAULT_MODEL_READ_TIMEOUT = 120.0
+DEFAULT_MODEL_WRITE_POOL_TIMEOUT = 120.0
+DEFAULT_MODEL_CONNECT_TIMEOUT = 15.0
+UNANSWERED_MODEL_ERROR = "模型在限定时间内没有返回数据，本轮已结束。请稍后重试，或检查模型服务是否可用。"
+
+
+def model_read_timeout(raw: str | None = None) -> float:
+    value = os.environ.get("OPENDIRECTOR_MODEL_READ_TIMEOUT") if raw is None else raw
+    if value is None:
+        return DEFAULT_MODEL_READ_TIMEOUT
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return DEFAULT_MODEL_READ_TIMEOUT
+    if seconds <= 0 or seconds != seconds or seconds == float("inf"):
+        return DEFAULT_MODEL_READ_TIMEOUT
+    return seconds
+
+
+def is_model_read_timeout(failure: BaseException) -> bool:
+    return isinstance(failure, httpx.ReadTimeout)
+
+
+def unanswered_model_failure(error_name: str) -> ProjectError:
+    logger.info("Ending the turn after an unanswered model request (%s)", error_name)
+    return ProjectError(UNANSWERED_MODEL_ERROR, 504, code="model_read_timeout")
+
+
 class ModelGateway:
     """Loopback-only OpenAI transport for the bundled runtime's configured model."""
 
     def __init__(self, config: dict, thinking: str, token: str, project_id: str,
                  turn_id: str, transport: httpx.AsyncBaseTransport | None = None,
-                 *, trace_path: Path | None = None, attachments=()):
+                 *, trace_path: Path | None = None, attachments=(),
+                 read_timeout: float | None = None,
+                 on_unanswered_failure: object | None = None):
         self.config, self.thinking, self.token = config, thinking, token
         self.attachments = tuple(attachments or ())
         self.project_id, self.turn_id, self.transport = project_id, turn_id, transport
         self.trace_path = trace_path
+        self.read_timeout = model_read_timeout() if read_timeout is None else read_timeout
+        self.on_unanswered_failure = on_unanswered_failure
         self.active: set[asyncio.Task] = set()
         self.closed = False
         self._summary_written = False
@@ -339,94 +371,98 @@ class ModelGateway:
                     self.trace("model.request", request_id, payload=self._traced_payload(payload))
                 usage: dict[str, int] | None = None
                 response_status = 0
-                async with httpx.AsyncClient(
-                    transport=self.transport,
-                    event_hooks=MODEL_HTTP_HOOKS,
-                    trust_env=trust_environment(url, config=self.config),
-                    timeout=httpx.Timeout(120, connect=15),
-                ) as client:
-                    async with client.stream(
-                        "POST",
-                        url,
-                        headers=auth_headers(self.config),
-                        json=payload,
-                    ) as response:
-                        response_status = response.status_code
-                        self.trace(
-                            "model.response", request_id,
-                            status=response.status_code,
-                            elapsedMs=round((monotonic() - started) * 1000),
-                        )
-                        content_type = response.headers.get(
-                            "content-type", "application/json"
-                        )
-                        writer.write(
-                            f"HTTP/1.1 {response.status_code} Response\r\nContent-Type: {content_type}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".encode()
-                        )
-                        status_sent = True
+            async with httpx.AsyncClient(
+                transport=self.transport,
+                event_hooks=MODEL_HTTP_HOOKS,
+                trust_env=trust_environment(url, config=self.config),
+                timeout=httpx.Timeout(
+                    DEFAULT_MODEL_WRITE_POOL_TIMEOUT,
+                    connect=DEFAULT_MODEL_CONNECT_TIMEOUT,
+                    read=self.read_timeout,
+                ),
+            ) as client:
+                async with client.stream(
+                    "POST",
+                    url,
+                    headers=auth_headers(self.config),
+                    json=payload,
+                ) as response:
+                    response_status = response.status_code
+                    self.trace(
+                        "model.response", request_id,
+                        status=response.status_code,
+                        elapsedMs=round((monotonic() - started) * 1000),
+                    )
+                    content_type = response.headers.get(
+                        "content-type", "application/json"
+                    )
+                    writer.write(
+                        f"HTTP/1.1 {response.status_code} Response\r\nContent-Type: {content_type}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".encode()
+                    )
+                    status_sent = True
+                    await writer.drain()
+                    is_sse = "text/event-stream" in content_type
+                    collect_json = (
+                        not is_sse
+                        and 200 <= response.status_code < 300
+                        and "json" in content_type.lower()
+                    )
+                    json_body = bytearray() if collect_json else None
+                    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+                    buffer = ""
+                    event_lines = []
+                    async for chunk in response.aiter_bytes():
+                        if not chunk:
+                            continue
+                        # Frame decoded upstream bytes, not the provider's wire chunks.
+                        writer.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
                         await writer.drain()
-                        is_sse = "text/event-stream" in content_type
-                        collect_json = (
-                            not is_sse
-                            and 200 <= response.status_code < 300
-                            and "json" in content_type.lower()
-                        )
-                        json_body = bytearray() if collect_json else None
-                        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-                        buffer = ""
-                        event_lines = []
-                        async for chunk in response.aiter_bytes():
-                            if not chunk:
-                                continue
-                            # Frame decoded upstream bytes, not the provider's wire chunks.
-                            writer.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
-                            await writer.drain()
-                            forwarded_bytes += len(chunk)
-                            if json_body is not None:
-                                if len(json_body) + len(chunk) <= MAX_JSON_USAGE_BYTES:
-                                    json_body.extend(chunk)
-                                else:
-                                    json_body = None
-                                continue
-                            if not is_sse:
-                                continue
-                            buffer += decoder.decode(chunk)
-                            while "\n" in buffer:
-                                line, _, buffer = buffer.partition("\n")
-                                line = line.rstrip("\r")
-                                if line.startswith("data:"):
-                                    event_lines.append(line[5:].lstrip(" "))
-                                elif not line and event_lines:
-                                    data = "\n".join(event_lines)
-                                    event_lines.clear()
-                                    if data != "[DONE]":
-                                        observed = self.trace_reasoning(request_id, data)
-                                        usage = _merge_usage(usage, observed)
-                        if is_sse:
-                            buffer += decoder.decode(b"", final=True)
-                            for line in buffer.splitlines():
-                                line = line.rstrip("\r")
-                                if line.startswith("data:"):
-                                    event_lines.append(line[5:].lstrip(" "))
-                            if event_lines:
+                        forwarded_bytes += len(chunk)
+                        if json_body is not None:
+                            if len(json_body) + len(chunk) <= MAX_JSON_USAGE_BYTES:
+                                json_body.extend(chunk)
+                            else:
+                                json_body = None
+                            continue
+                        if not is_sse:
+                            continue
+                        buffer += decoder.decode(chunk)
+                        while "\n" in buffer:
+                            line, _, buffer = buffer.partition("\n")
+                            line = line.rstrip("\r")
+                            if line.startswith("data:"):
+                                event_lines.append(line[5:].lstrip(" "))
+                            elif not line and event_lines:
                                 data = "\n".join(event_lines)
                                 event_lines.clear()
                                 if data != "[DONE]":
                                     observed = self.trace_reasoning(request_id, data)
                                     usage = _merge_usage(usage, observed)
-                        elif json_body:
-                            with suppress(UnicodeDecodeError, json.JSONDecodeError):
-                                parsed = json.loads(json_body.decode("utf-8"))
-                                if isinstance(parsed, dict):
-                                    usage = normalize_usage(parsed.get("usage"))
-                # Only successful exhaustion and cleanup may terminate this response.
-                # Sending this in finally would disguise a truncated body as complete.
-                writer.write(b"0\r\n\r\n")
-                await writer.drain()
-                self._record_completion(response_status, usage)
-                self.trace("model.completed", request_id, forwardedBytes=forwarded_bytes,
-                           elapsedMs=round((monotonic() - started) * 1000),
-                           **({"usage": usage} if usage is not None else {}))
+                    if is_sse:
+                        buffer += decoder.decode(b"", final=True)
+                        for line in buffer.splitlines():
+                            line = line.rstrip("\r")
+                            if line.startswith("data:"):
+                                event_lines.append(line[5:].lstrip(" "))
+                        if event_lines:
+                            data = "\n".join(event_lines)
+                            event_lines.clear()
+                            if data != "[DONE]":
+                                observed = self.trace_reasoning(request_id, data)
+                                usage = _merge_usage(usage, observed)
+                    elif json_body:
+                        with suppress(UnicodeDecodeError, json.JSONDecodeError):
+                            parsed = json.loads(json_body.decode("utf-8"))
+                            if isinstance(parsed, dict):
+                                usage = normalize_usage(parsed.get("usage"))
+            # Only successful exhaustion and cleanup may terminate this response.
+            # Sending this in finally would disguise a truncated body as complete.
+            writer.write(b"0\r\n\r\n")
+            await writer.drain()
+            self._record_completion(response_status, usage)
+            self.trace("model.completed", request_id, forwardedBytes=forwarded_bytes,
+                       elapsedMs=round((monotonic() - started) * 1000),
+                       **({"usage": usage} if usage is not None else {}))
         except asyncio.CancelledError:
             if request_id is not None:
                 self.trace("model.cancelled", request_id, forwardedBytes=forwarded_bytes)
@@ -445,6 +481,13 @@ class ModelGateway:
             if request_id is not None:
                 self.trace("model.error", request_id, error=type(failure).__name__,
                            forwardedBytes=forwarded_bytes)
+                if (
+                    forwarded_bytes == 0
+                    and self.on_unanswered_failure is not None
+                    and is_model_read_timeout(failure)
+                ):
+                    with suppress(Exception):
+                        self.on_unanswered_failure(type(failure).__name__)
             logger.error(
                 f"agent.model.error turn_id={self.turn_id} failure={type(failure).__name__}"
             )
