@@ -1,5 +1,6 @@
 import { clientPartitionId } from "./api.ts";
-import { canvasDraftNodeBase, rebaseCanvasDocument } from "./canvasRebase.ts";
+import { ancestors } from "../features/canvas/hierarchy.ts";
+import { canvasDraftNodeBase, rebaseCanvasDocument, type NodeRebaseConflict } from "./canvasRebase.ts";
 import { sameCanvasContent, sameCanvasEdge, sameCanvasNode } from "../features/canvas/history.ts";
 import type { CanvasDocument, CanvasEdge, CanvasNode } from "../features/providers/model.ts";
 
@@ -8,6 +9,7 @@ type CanvasDraft = {
   projectId: string;
   clientId: string;
   nodes: Change<CanvasNode>[];
+  layout: (Placement | CanvasNode)[];
   hidden: Change<CanvasNode>[];
   edges: Change<CanvasEdge>[];
 };
@@ -16,6 +18,47 @@ const canvasDraftKey = (projectId: string) => `opendirector.canvasDraft.v2:${cli
 
 function changeId<T extends { id: string }>(change: Change<T>) {
   return (change.before ?? change.after ?? change.submitted)!.id;
+}
+
+type Placement = Pick<CanvasNode, "id" | "position" | "parentId" | "width" | "height" | "autoLayout">;
+
+function affectedLayout(baseline: CanvasNode[], edits: Change<CanvasNode>[]) {
+  const layout: (Placement | CanvasNode)[] = [];
+  if (!edits.some(({ before, after, submitted }) =>
+    [before, after, submitted].some(node => node?.parentId || node?.type === "group"))) return layout;
+  const changed = new Set(edits.map(changeId));
+  const byId = new Map(baseline.map(node => [node.id, node]));
+  const parents = new Set<string>();
+  for (const { before, after, submitted } of edits) {
+    for (const item of [before, after, submitted]) {
+      let id = item?.parentId;
+      while (id && !parents.has(id)) {
+        parents.add(id);
+        id = byId.get(id)?.parentId;
+      }
+    }
+  }
+  for (const node of baseline) {
+    const { id, parentId, position, width, height, autoLayout } = node;
+    if (changed.has(id)) continue;
+    if (parents.has(id)) layout.push(node);
+    else if (parentId && ancestors(node, byId).some(parent => changed.has(parent.id)))
+      layout.push({ id, parentId, position, width, height, autoLayout });
+  }
+  return layout;
+}
+
+function restoreLayout(draft: CanvasDraft, server: CanvasDocument) {
+  if (!draft.layout?.length) return;
+  const current = new Map(server.nodes.map(node => [node.id, node]));
+  for (const saved of draft.layout) {
+    const node = current.get(saved.id);
+    const { position, parentId, width, height, autoLayout } = saved;
+    const original = node
+      ? { ...node, position, parentId, width, height, autoLayout }
+      : "data" in saved ? saved : undefined;
+    if (original) draft.nodes.push({ before: original, after: original });
+  }
 }
 
 function incidentEdges(nodes: Change<CanvasNode>[]) {
@@ -89,6 +132,7 @@ export function writeCanvasDraft(
       projectId,
       clientId: clientPartitionId,
       nodes,
+      layout: affectedLayout(baseline.nodes, nodes),
       hidden: changes(baseline.hiddenNodes ?? [], document.hiddenNodes ?? [], sameCanvasNode, pending && (pending.hiddenNodes ?? [])),
       edges: nodes.length ? changes(baseline.edges, document.edges, sameCanvasEdge, pending?.edges, incidentEdges(nodes)) : edges,
     };
@@ -104,6 +148,32 @@ export function writeCanvasDraft(
   }
 }
 
+function recoverDraft(base: CanvasDocument, local: CanvasDocument, remote: CanvasDocument) {
+  try {
+    return rebaseCanvasDocument(base, local, remote);
+  } catch {
+    const mine = new Map(local.nodes.map(node => [node.id, node]));
+    const theirs = new Map(remote.nodes.map(node => [node.id, node]));
+    const links = new Map<string, Set<string>>();
+    for (const { before, after } of changes(remote.edges, local.edges, sameCanvasEdge)) {
+      const edge = (after ?? before)!;
+      if (!links.has(edge.target)) links.set(edge.target, new Set());
+      links.get(edge.target)!.add(edge.id);
+    }
+    const conflicts: NodeRebaseConflict[] = [];
+    for (const id of new Set([...mine.keys(), ...theirs.keys()])) {
+      const left = mine.get(id), right = theirs.get(id);
+      if (left && right && sameCanvasNode(left, right) && !links.has(id)) continue;
+      conflicts.push({
+        nodeId: id, label: (left ?? right)!.data.title,
+        groups: left?.parentId !== right?.parentId ? ["geometry_hierarchy"] : [],
+        localNode: left, remoteNode: right, edgeIds: links.get(id),
+      });
+    }
+    return { merged: remote, local, remote, conflicts };
+  }
+}
+
 export function readCanvasDraft(server: CanvasDocument) {
   try {
     const raw = sessionStorage.getItem(canvasDraftKey(server.id));
@@ -111,12 +181,14 @@ export function readCanvasDraft(server: CanvasDocument) {
     const draft = JSON.parse(raw) as CanvasDraft;
     if (draft.projectId !== server.id || draft.clientId !== clientPartitionId ||
         !Array.isArray(draft.nodes) || !Array.isArray(draft.hidden) || !Array.isArray(draft.edges)) return;
-    resolveSubmitted(draft.nodes, server.nodes, canvasDraftNodeBase);
+    resolveSubmitted(draft.nodes, server.nodes, (before, after, submitted, remote) =>
+      canvasDraftNodeBase(before, after, submitted, remote, server.id));
     resolveSubmitted(draft.hidden, server.hiddenNodes ?? [], canvasDraftNodeBase);
     resolveSubmitted(draft.edges, server.edges, (before, after, submitted, remote) =>
       sameCanvasEdge(before, after) || sameCanvasEdge(submitted, remote) ? submitted : before);
     const incident = incidentEdges(draft.nodes);
     const unaffectedEdges = server.edges.filter(edge => !incident(edge));
+    restoreLayout(draft, server);
     const reconstruct = (side: "before" | "after") => ({
       ...server,
       nodes: apply(server.nodes, draft.nodes, side),
@@ -129,7 +201,7 @@ export function readCanvasDraft(server: CanvasDocument) {
       if (!before && after && !hidden.has(after.id)) hidden.set(after.id, after);
     }
     const remote = hidden.size ? { ...server, hiddenNodes: [...hidden.values()] } : server;
-    const result = rebaseCanvasDocument(reconstruct("before"), local, remote);
+    const result = recoverDraft(reconstruct("before"), local, remote);
     result.remote = server;
     if (!result.conflicts.length && sameCanvasContent(result.merged, server)) {
       clearCanvasDraft(server.id);

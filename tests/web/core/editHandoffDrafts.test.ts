@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { CanvasDocument } from "../../../apps/web/src/features/providers/model.ts";
 
 class MemoryStorage {
   private records = new Map<string, string>();
@@ -37,7 +38,7 @@ const {
 } = await import("../../../apps/web/src/backend/workspaceDrafts.ts");
 const { installEditingState } = await import("../../../apps/web/src/backend/editSession.ts");
 const { workspaceProjection } = await import("../../../apps/web/src/backend/workspace.ts");
-const { setPendingRebase } = await import("../../../apps/web/src/features/canvas/workspace/canvasConflictStore.ts");
+const { checkConflictChoices, setPendingRebase } = await import("../../../apps/web/src/features/canvas/workspace/canvasConflictStore.ts");
 const { prepareWorkspaceHandoff } = await import("../../../apps/web/src/features/canvas/workspace/editHandoff.ts");
 
 const conversation = (projectId: string, extra: Record<string, unknown> = {}) => ({
@@ -192,6 +193,56 @@ test("canvas recovery protects newer server links and retains a new hidden refer
   clearCanvasDraft(projectId);
 });
 
+test("group draft recovery offers the original world positions in either direction without copying child media", () => {
+  const id = crypto.randomUUID();
+  const group = createNode("group");
+  const nested = { ...createNode("group"), parentId: group.id, position: { x: 10, y: 0 } };
+  const child = { ...createNode("text", undefined, { text: "Heavy payload".repeat(3000) }), parentId: nested.id };
+  const at = (x: number, relative: number) => ({ ...document(id), nodes: [
+    { ...group, position: { x, y: 0 } }, nested, { ...child, position: { x: relative, y: 0 } },
+  ] });
+  const base = at(90, 20), movedGroup = at(110, 20), movedChild = at(90, 25);
+  for (const [local, remote, mine, theirs] of [
+    [movedGroup, movedChild, 140, 125],
+    [movedChild, movedGroup, 125, 140],
+  ] as const) {
+    assert.ok(writeCanvasDraft(id, local, base));
+    if (local === movedGroup) {
+      const key = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)!).find(k => k.includes(id))!;
+      assert.ok(!sessionStorage.getItem(key)!.includes("Heavy payload"));
+    }
+    const result = readCanvasDraft(remote)!;
+    assert.deepEqual(result.conflicts.map(c => [c.nodeId, c.groups]), [[child.id, ["geometry_hierarchy"]]]);
+    for (const [choice, expected] of [["keepMine", mine], ["takeTheirs", theirs]] as const) {
+      const resolved = resolveNodeConflicts(result, { [child.id]: choice });
+      assert.equal(resolved.nodes.reduce((sum, node) => sum + node.position.x, 0), expected);
+    }
+  }
+  clearCanvasDraft(id);
+});
+
+test("invalid combined group trees retain the draft and allow explicit local or remote recovery", async () => {
+  const id = crypto.randomUUID();
+  const a = createNode("group"), b = createNode("group");
+  const base = { ...document(id), nodes: [a, b] };
+  const local = { ...base, nodes: [{ ...a, parentId: b.id }, b] };
+  const parents = (doc: CanvasDocument) => doc.nodes.map(n => [n.id, n.parentId]);
+  for (const remote of [{ ...base, nodes: [a] }, { ...base, nodes: [a, { ...b, parentId: a.id }] }]) {
+    assert.ok(writeCanvasDraft(id, local, base));
+    const result = readCanvasDraft(remote)!;
+    assert.ok(result?.conflicts.length);
+    assert.deepEqual(parents(result.merged), parents(remote));
+    assert.ok(readCanvasDraft(remote)?.conflicts.length);
+    const choices = { [a.id]: "keepMine", [b.id]: "keepMine" } as const;
+    assert.deepEqual(parents(resolveNodeConflicts(result, choices)), parents(local));
+    assert.deepEqual(parents(resolveNodeConflicts(result, {})), parents(remote));
+    const checked = await checkConflictChoices({ projectId: id, rebased: result }, choices, remote);
+    assert.deepEqual(checked.conflicts, []);
+    assert.deepEqual(parents(checked.merged), parents(local));
+    clearCanvasDraft(id);
+  }
+});
+
 test("reloading a committed image paste before its response preserves real conflicts", () => {
   const id = crypto.randomUUID();
   const base = document(id);
@@ -216,6 +267,18 @@ test("reloading a committed image paste before its response preserves real confl
     assert.equal(recovered.merged.nodes[0], changed);
   }
   assert.equal(readCanvasDraft({ ...base, nodes: [hydrated] }), undefined);
+  const saved = { ...base, nodes: [hydrated] };
+  const moved = { ...copy, position: { x: 32, y: 88 } };
+  for (const nodes of [[], [moved]]) {
+    assert.ok(writeCanvasDraft(id, { ...base, nodes }, base, pasted));
+    const result = readCanvasDraft(saved)!;
+    assert.deepEqual(result.conflicts, []);
+    assert.deepEqual(result.merged.nodes.map(n => n.position), nodes.map(n => n.position));
+    if (nodes.length) assert.equal(result.merged.nodes[0].data.src, hydrated.data.src);
+    const edited = { ...hydrated, data: { ...hydrated.data, title: "Remote edit" } };
+    assert.equal(readCanvasDraft({ ...base, nodes: [edited] })!.conflicts.length, 1);
+  }
+  clearCanvasDraft(id);
 });
 
 test("a recovered local link conflicts with remote deletion of its source", () => {

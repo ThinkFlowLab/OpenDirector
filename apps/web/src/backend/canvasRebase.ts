@@ -76,8 +76,10 @@ function assemble(values: ReturnType<typeof parts>) {
 }
 
 export function canvasDraftNodeBase(
-  before?: CanvasNode, after?: CanvasNode, submitted?: CanvasNode, remote?: CanvasNode,
+  before?: CanvasNode, after?: CanvasNode, submitted?: CanvasNode, remote?: CanvasNode, projectId?: string,
 ) {
+  if (projectId && !before && submitted && remote && samePastedImage(projectId, submitted, remote))
+    return after ? submitted : remote;
   if (equal(before, after) || equal(submitted, remote)) return submitted;
   if (!before || !after || !submitted || !remote) return before;
   const base = parts(before), local = parts(after), sent = parts(submitted), server = parts(remote);
