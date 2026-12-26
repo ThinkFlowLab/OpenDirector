@@ -153,7 +153,7 @@ class ComfyUIClient:
                 async for chunk in response.aiter_bytes():
                     data.extend(chunk)
                     if len(data) > self.max_view_bytes:
-                        raise LocalH3Error('local_h3_generation', detail='result exceeds size limit')
+                        raise ComfyUIError('local_h3_generation', detail='result exceeds size limit')
                 return bytes(data)
 
     async def interrupt(self) -> None:

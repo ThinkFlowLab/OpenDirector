@@ -10,12 +10,12 @@ from fastapi.testclient import TestClient
 
 import opendirector.integrations.comfyui as comfyui_integration
 
-from opendirector.application.providers.local_engines import ComfyEngine
+from opendirector.application.providers.local_engines import H3LiteEngine
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.comfyui import is_local_comfyui, is_remote_comfyui
 from opendirector.integrations.comfyui import ComfyLocalGeneration
-from opendirector.local_h3.client import ComfyUIClient
-from opendirector.local_h3.manager import LocalH3Manager
+from opendirector.local_comfyui.client import ComfyUIClient
+from opendirector.local_comfyui.models.h3_lite import H3LiteManager
 from opendirector_api.main import create_app
 
 
@@ -263,6 +263,10 @@ def test_remote_validate_and_local_validate_keep_runtime_requirements():
     adapter.validate('video', remote_config('none'))
 
     class Missing:
+        def runtime_access(self):
+            from contextlib import nullcontext
+            return nullcontext()
+
         def status(self):
             return {'installed': False}
 
@@ -278,7 +282,7 @@ def test_remote_validate_and_local_validate_keep_runtime_requirements():
 def test_model_list_probes_only_managed_loopback_comfyui(tmp_path, monkeypatch):
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
-    from opendirector.local_h3.supervisor import Supervisor
+    from opendirector.local_comfyui.supervisor import Supervisor
 
     probed = []
     monkeypatch.setattr(Supervisor, 'healthy',
@@ -318,14 +322,14 @@ def test_remote_comfyui_classification_is_shared_with_local_engines(tmp_path):
         assert is_local_comfyui(local) and not is_remote_comfyui(local)
     host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
                            configs=SimpleNamespace(list=lambda: []), busy=lambda _: False)
-    engine = ComfyEngine(LocalH3Manager(tmp_path / 'h3'), host)
+    engine = H3LiteEngine(H3LiteManager(tmp_path / 'h3'), host)
     remote = {**remote_config(), 'modelId': 'minimax-h3-lite', 'localCapabilities': ['t2v']}
     assert engine.recipe_for_config(remote) is None
     assert engine.recipe_for_config({**remote, 'url': 'http://127.0.0.1:18188'}) == 'comfyui-h3-lite'
 
 
 def test_comfy_client_applies_auth_headers_and_preserves_local_token():
-    from opendirector.local_h3.client import ComfyUIClient
+    from opendirector.local_comfyui.client import ComfyUIClient
 
     calls = []
 
@@ -482,6 +486,10 @@ def test_local_managed_generate_keeps_manager_sequence_and_token(monkeypatch):
         def __init__(self, http):
             self.http = http
 
+        def runtime_access(self):
+            from contextlib import nullcontext
+            return nullcontext()
+
         def status(self):
             manager_calls.append('status')
             return {'installed': True}
@@ -495,7 +503,7 @@ def test_local_managed_generate_keeps_manager_sequence_and_token(monkeypatch):
 
         async def generate(self, prompt, **kwargs):
             manager_calls.append('generate')
-            from opendirector.local_h3.manager import generate_with_client
+            from opendirector.local_comfyui.models.h3_lite import generate_with_client
             return await generate_with_client(kwargs.pop('client'), prompt, **kwargs)
 
     async def submitted(value):
@@ -517,7 +525,7 @@ def test_model_list_keeps_remote_image_comfyui_on_local_moss(tmp_path, monkeypat
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'data'))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
     from opendirector.infrastructure import model_configs as model_configs_module
-    from opendirector.local_h3.supervisor import Supervisor
+    from opendirector.local_comfyui.supervisor import Supervisor
 
     monkeypatch.setattr(model_configs_module, 'input_rules', lambda item: {
         'profile': 'comfyui-moss-image', 'allowedKinds': ['text'], 'maxImages': 0,
@@ -550,7 +558,7 @@ def test_comfy_engine_busy_filters_ignore_remote_video_connections(tmp_path):
         configs=SimpleNamespace(list=lambda: list(configs)),
         busy=lambda value: value in busy,
     )
-    engine = ComfyEngine(LocalH3Manager(tmp_path / 'h3'), host)
+    engine = H3LiteEngine(H3LiteManager(tmp_path / 'h3'), host)
     framework_id = engine.framework_id
     assert engine.framework_busy(framework_id) is False
     engine.check_idle()
