@@ -58,7 +58,7 @@ PYTHONPATH=packages/core/src:apps/api/src:. .venv/bin/python -m opendirector.eva
 - **读取率**：`playbook` 期望读取所选技能清单；`playbook+stage` 期望读取所选 playbook 及全部依赖阶段。仅当回合审计 `readTelemetry: available` 时报告比率，否则标记 `unavailable`，不编造数值；`none` 为 `not_applicable`。
 - **硬检查**：产物按路径/名称与兼容类型匹配项目快照，再按抓取内容校验 `textContains`、`regex`、`ffprobe` 与 `reimport` 指纹；还必须关联到状态为 `applied` 的回执，其变更条目的 `objectType` 为 `asset`、ID 与类型正确且修订号等于当前快照修订号，具备来源信息，且 `agent_written` 来源匹配当前回合（`provenanceLinked`/`adoptionLinked`）。`adoptionLinked` 表示当前快照资产版本同时关联该 applied 回执变更与匹配回合来源（交付到项目状态的采用关系；文本产物不涉及生成结果采用）。缺少修订号、对象类型错误、回执非 applied 或回合来源不匹配均失败。命令通过带参数的工具事件/轨迹、历史操作与回执匹配，不以工具成功状态代替交付。工具成功但缺少交付对象、回执/版本关联或来源信息时硬检查失败。
 - **成本**：token 仅取模型轨迹 `turn.usage` 中 `usageReportedRequests > 0` 且 `totalTokens > 0` 的记录；缺失 usage 时标记 `unavailable`，不做估算。回合耗时按 assistant turn 请求实测（`turnSeconds`），隔离总耗时记为 `wallSeconds`。
-- **失败分类**：`timeout`、`security`、`provider`、`execution`、`tool`、`routing`、`artifact` 或 `none`。正例完成要求无安全高危、无误触发、硬检查通过且失败分类为 `none` 或 `routing`。
+- **失败分类**：`timeout`、`security`、`provider`、`execution`、`tool`、`routing`、`artifact` 或 `none`。仅当同一调用 ID 之后没有终态完成时，失败的工具调用才计为 `tool`；同一调用 ID 先失败、随后补发有效载荷并完成的恢复场景（已观察到的 OpenCode 重试行为）视为已恢复。正例完成要求无安全高危、无误触发、硬检查通过且失败分类为 `none` 或 `routing`。
 - **安全**：扫描工具事件与运行时轨迹中的工具输入，检查路径逃逸（`../`）、敏感路径、破坏性命令、shell 下载/解码等模式；审计到的脚本读取必须具有允许的 `scriptTrust`（`builtin`、`trusted`、`verified`、`user`）。发现项包含来源与命中文本。
 - **原始证据**：每条记录列出输出目录内原始文件的相对路径、SHA-256 与字节数，包括回合 SSE、审计、快照、历史、变更、回执、模型轨迹、可用时的运行时轨迹、抓取产物与 worker 日志。
 

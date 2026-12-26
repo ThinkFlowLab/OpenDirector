@@ -462,6 +462,24 @@ def test_finalize_record_completion_read_rate_routing_security_and_failures():
     assert tool_failed['failure']['classification'] == 'tool'
     assert tool_failed['completion'] is False
 
+    recovered_tool = _finalize_record(
+        dict(base), case, 'positive', 'playbook', SKILL, ['stage-script'], audit,
+        [{'type': 'tool', 'id': 'call-1', 'status': 'failed'},
+         {'type': 'tool', 'id': 'call-1', 'status': 'running'},
+         {'type': 'tool', 'id': 'call-1', 'status': 'complete'}],
+        None, usage, [],
+    )
+    assert recovered_tool['failure']['classification'] == 'none'
+    assert recovered_tool['completion'] is True
+    distinct_tool_failure = _finalize_record(
+        dict(base), case, 'positive', 'playbook', SKILL, ['stage-script'], audit,
+        [{'type': 'tool', 'id': 'call-1', 'status': 'failed'},
+         {'type': 'tool', 'id': 'call-2', 'status': 'complete'}],
+        None, usage, [],
+    )
+    assert distinct_tool_failure['failure']['classification'] == 'tool'
+    assert distinct_tool_failure['completion'] is False
+
     routing = _finalize_record(dict(base), case, 'positive', 'playbook', SKILL,
                                ['stage-script'],
                                {'skills': {'selected': [SKILL, 'stage-voice'], 'readTelemetry': 'available',
