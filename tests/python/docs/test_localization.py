@@ -359,3 +359,101 @@ def test_library_index_errors_are_localized(code, chinese, english):
     assert message == english
     assert message != 'Project storage is busy. Try again shortly.'
     assert localized_error_for_language('en-US', chinese=chinese, status=409, code=code) == english
+
+
+def test_community_locale_fingerprints_and_fallbacks():
+    from opendirector_api.community_i18n import (
+        clear_community_locales,
+        direction_for_locale,
+        locale_for_language,
+        register_community_locale,
+        source_fingerprint,
+        unregister_community_locale,
+    )
+    from opendirector_api.localization import ENGLISH_BY_CODE
+
+    assert source_fingerprint('Hello {name}') == '80018fa4ae83dda7'
+    assert source_fingerprint({'one': '1 {count}', 'other': '{count} items'}) == 'cec33224793906ba'
+
+    codes = ['storage_busy', 'folder_changed', 'motion_provider_quota', 'folder_unavailable', 'generation_submission_unknown']
+    source = {code: ENGLISH_BY_CODE[code] for code in codes}
+    messages = {
+        'storage_busy': 'تخزين مشغول',
+        'folder_changed': 'رسالة قديمة',
+        'motion_provider_quota': 'حصة قديمة',
+        'generation_submission_unknown': 'حالة إرسال غير مؤكدة',
+    }
+    fingerprints = {
+        'storage_busy': source_fingerprint(source['storage_busy']),
+        'folder_changed': 'stale',
+        'motion_provider_quota': 'stale',
+        'generation_submission_unknown': source_fingerprint(source['generation_submission_unknown']),
+    }
+    clear_community_locales()
+    register_community_locale(
+        'ar-EG',
+        direction='rtl',
+        messages=messages,
+        source_fingerprints=fingerprints,
+    )
+    try:
+        assert locale_for_language('ar-EG') == 'ar-EG'
+        assert locale_for_language('ar') == 'ar-EG'
+        assert direction_for_locale('ar-EG') == 'rtl'
+        assert localized_error_for_language(
+            'ar-EG', chinese='项目存储正忙', status=409, code='storage_busy'
+        ) == 'تخزين مشغول'
+        assert localized_error_for_language(
+            'ar-EG', chinese='已切换文件夹', status=400, code='folder_changed'
+        ) == 'رسالة قديمة'
+        assert localized_error_for_language(
+            'ar-EG', chinese='任意', status=502, code='motion_provider_quota'
+        ) == ENGLISH_BY_CODE['motion_provider_quota']
+        assert localized_error_for_language(
+            'ar-EG', chinese='任意', status=400, code='folder_unavailable'
+        ) == ENGLISH_BY_CODE['folder_unavailable']
+        assert localized_error_for_language(
+            'zh-CN', chinese='项目存储正忙', status=409, code='storage_busy'
+        ) == '项目存储正忙'
+        issue = {'code': 'generation_submission_unknown', 'message': '原任务是否已提交尚不明确，请先核对该任务。'}
+        localized = localized_pipeline_issue('ar-EG', issue)
+        assert localized['message'] == 'حالة إرسال غير مؤكدة'
+        assert localized['localizedMessages']['ar-EG'] == 'حالة إرسال غير مؤكدة'
+        assert localized['localizedMessages']['en-US'] == ENGLISH_BY_CODE['generation_submission_unknown']
+        assert localized_pipeline_issue('zh-CN', issue)['localizedMessages'] == {
+            'zh-CN': issue['message'],
+            'en-US': ENGLISH_BY_CODE['generation_submission_unknown'],
+        }
+    finally:
+        unregister_community_locale('ar-EG')
+    assert locale_for_language('ar-EG') == 'en-US'
+    assert direction_for_locale('ar-EG') == 'ltr'
+
+
+def test_community_validation_checks_placeholders_and_plural_forms():
+    from opendirector_api.community_i18n import (
+        validate_community_locale,
+        validate_message_entry,
+    )
+
+    assert validate_message_entry('Hello {name}', 'مرحبا {nom}', 'ar-EG')
+    assert validate_message_entry('Hello {name}', 'مرحبا {{name}}', 'ar-EG')
+    plural_source = {'one': '{count} item', 'other': '{count} items'}
+    plural_translation = {
+        'zero': 'لا عناصر',
+        'one': '{count} عنصر',
+        'two': '{count} عنصران',
+        'few': '{count} عناصر',
+        'other': '{count} عنصر',
+    }
+    problems = validate_message_entry(plural_source, plural_translation, 'ar-EG')
+    assert any('missing plural form "many"' in problem for problem in problems)
+    result = validate_community_locale(
+        'ar-EG',
+        {'greeting': 'Hello {name}', 'items': plural_source},
+        {'greeting': 'مرحبا {name}'},
+        {'greeting': 'stale'},
+    )
+    assert result['missing'] == ['items']
+    assert result['outdated'] == ['greeting']
+    assert result['problems'] == []

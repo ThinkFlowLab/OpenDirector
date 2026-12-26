@@ -7,6 +7,13 @@ English, so a missing translation never leaks Chinese into an English UI.
 import re
 
 from fastapi import Request
+from opendirector_api.community_i18n import (
+    CRITICAL_ERROR_CODES,
+    is_community_locale,
+    locale_for_language,
+    render_message,
+    resolve_community_entry,
+)
 
 
 from opendirector.domain.memory_errors import observation_error_message
@@ -622,11 +629,18 @@ def localized_pipeline_issue(language, issue):
         return issue
     messages = {locale: localized_error_for_language(locale, chinese=issue['message'], status=422, code=issue['code'])
                 for locale in ('zh-CN', 'en-US')}
-    locale = 'en-US' if wants_english_language(language) else 'zh-CN'
+    requested = locale_for_language(language)
+    if is_community_locale(requested):
+        messages[requested] = localized_error_for_language(
+            language, chinese=issue['message'], status=422, code=issue['code']
+        )
+        locale = requested
+    else:
+        locale = 'en-US' if wants_english_language(language) else 'zh-CN'
     return {**issue, 'message': messages[locale], 'localizedMessages': messages}
 
 
-def localized_error_for_language(
+def _official_error_for_language(
     language: str | None,
     *,
     chinese: str,
@@ -715,6 +729,55 @@ def localized_error_for_language(
     )
 
 
+def _community_error_for_language(
+    language: str | None,
+    *,
+    chinese: str,
+    status: int,
+    code: str,
+    official: str,
+) -> str | None:
+    locale = locale_for_language(language)
+    if not is_community_locale(locale):
+        return None
+    source = ENGLISH_BY_CODE.get(code)
+    if source is None:
+        source = official
+    critical = code in CRITICAL_ERROR_CODES
+    entry = resolve_community_entry(locale, code, source, critical=critical)
+    if entry is None:
+        return None
+    return render_message(entry, locale)
+
+
+def localized_error_for_language(
+    language: str | None,
+    *,
+    chinese: str,
+    status: int,
+    code: str = "operation_rejected",
+    required_capability: Capability | None = None,
+) -> str:
+    official = _official_error_for_language(
+        language,
+        chinese=chinese,
+        status=status,
+        code=code,
+        required_capability=required_capability,
+    )
+    if wants_english_language(language):
+        community = _community_error_for_language(
+            language,
+            chinese=chinese,
+            status=status,
+            code=code,
+            official=official,
+        )
+        if community is not None:
+            return community
+    return official
+
+
 def localized_error(
     request: Request,
     *,
@@ -744,7 +807,13 @@ def localized_decision_record(record: dict, language: str | None) -> dict:
     code = record.get("errorCode")
     if code not in DECISION_ERRORS:
         return record
-    return {**record, "error": ENGLISH_BY_CODE[code] if wants_english_language(language) else DECISION_ERRORS[code]}
+    english = ENGLISH_BY_CODE[code]
+    locale = locale_for_language(language)
+    if is_community_locale(locale):
+        entry = resolve_community_entry(locale, code, english, critical=code in CRITICAL_ERROR_CODES)
+        if entry is not None:
+            return {**record, "error": render_message(entry, locale)}
+    return {**record, "error": english if wants_english_language(language) else DECISION_ERRORS[code]}
 
 
 def localized_receipt(request: Request, receipt: CommandReceipt) -> CommandReceipt:

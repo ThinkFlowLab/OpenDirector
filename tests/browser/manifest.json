@@ -1065,6 +1065,12 @@
         "gate"
       ],
       "note": "Deterministic revision advance between helper read and command write verifies one rejected history.undo retries with fresh revision while preserving viewport, selection and focus."
+    },
+    {
+      "file": "docs/community_locale.mjs",
+      "previewSafe": false,
+      "lanes": ["gate"],
+      "note": "Registers a test-only ar-EG RTL community fixture in the real web runtime and verifies per-message fallback, dir=rtl, canvas drag and timeline zoom."
     }
   ]
 }

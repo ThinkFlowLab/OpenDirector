@@ -12,6 +12,7 @@
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --test \"tests/web/**/*.test.ts\"",
     "check:i18n": "node scripts/check-i18n.mjs",
+    "i18n:refresh-fingerprints": "node scripts/refresh-i18n-fingerprints.mjs",
     "check:browser-locale": "node scripts/check-browser-locale.mjs",
     "check:browser-manifest": "node scripts/check-browser-manifest.mjs",
     "test:browser": "node scripts/run-browser-suite.mjs",

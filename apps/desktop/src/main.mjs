@@ -5,11 +5,11 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { migrationWizard } from './migration-wizard.mjs';
-import { migrationMessages } from './migration-locale.mjs';
+import { migrationMessagesFor } from './migration-locale.mjs';
 import { createUpdates } from './updates.mjs';
 import { Host, ownedURL, proxyRequest, videoPlayback } from './host.mjs';
 import { resolveHostEnv } from './environment.mjs';
-import { messages, localeFor } from './locale.mjs';
+import { isSupportedLocale, localeFor, localeMessages } from './locale.mjs';
 import { commandPath } from './command.mjs';
 import { showCommandGuide } from './command-guide.mjs';
 import { permissionGranted } from './permissions.mjs';
@@ -36,7 +36,7 @@ let exporting = false;
 let quitting = false;
 let quitPending = false;
 let locale = localeFor(app.getLocale());
-const text = () => messages[locale];
+const text = () => localeMessages(locale);
 const userData = app.getPath('userData');
 const logs = join(userData, 'logs');
 const deferredMigration = join(userData, 'legacy-migration-deferred');
@@ -89,7 +89,7 @@ function trusted(event) {
   return !!current && event.sender === current.webContents && event.senderFrame === current.webContents.mainFrame && ownedURL(event.senderFrame.url);
 }
 ipcMain.on('desktop:locale', (event, value) => {
-  if (!trusted(event) || !['en-US', 'zh-CN'].includes(value)) return;
+  if (!trusted(event) || !isSupportedLocale(value)) return;
   locale = value;
   writeFileSync(join(userData, 'locale'), value, { mode: 0o600 });
   migration?.localize();
@@ -116,7 +116,7 @@ ipcMain.on('desktop:exporting', (event, value) => {
 });
 
 function migrationAction() {
-  return { label: migrationMessages[locale].title, click: () => migration?.open(),
+  return { label: migrationMessagesFor(locale).title, click: () => migration?.open(),
     enabled: !!migration && migrationAvailable };
 }
 

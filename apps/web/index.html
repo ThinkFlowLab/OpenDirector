@@ -29,7 +29,7 @@
         const saved = localStorage.getItem(key);
         const language = navigator.languages?.[0] ?? navigator.language ?? "";
         const locale =
-          saved === "en-US" || saved === "zh-CN"
+          typeof saved === "string" && saved
             ? saved
             : /^zh\b/i.test(language)
               ? "zh-CN"

@@ -1,3 +1,5 @@
+import { localizedCatalog } from './community-locale.mjs';
+
 export const migrationMessages = {
   'en-US': {
     title: 'Migrate legacy projects',
@@ -81,3 +83,16 @@ export const migrationMessages = {
     },
   },
 };
+
+const criticalKeys = new Set([
+  'title',
+  'preserve',
+  'reasons.disk_space',
+  'reasons.permission',
+  'reasons.unsupported_format',
+  'reasons.unsupported_file',
+]);
+
+export function migrationMessagesFor(locale) {
+  return localizedCatalog(migrationMessages, locale, criticalKeys);
+}

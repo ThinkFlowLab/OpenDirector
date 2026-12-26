@@ -74,7 +74,7 @@ export function assistantToolText(
   if (code && DOCUMENT_BY_CODE[code]) return t(DOCUMENT_BY_CODE[code]);
   const decisionError = code ? DECISION_ERRORS.get(code) : undefined;
   if (decisionError) return t(decisionError);
-  if (getActiveLocale() !== "en-US" || !CJK.test(text)) return text;
+  if (getActiveLocale() === "zh-CN" || !CJK.test(text)) return text;
   const capability = capabilityErrorText(text, t);
   if (capability) return capability;
   // Codes describe the category; known detail above always takes priority.

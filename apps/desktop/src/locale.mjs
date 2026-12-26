@@ -1,3 +1,10 @@
+import {
+  directionForLocale,
+  isSupportedLocale,
+  listCommunityLocales,
+  localizedCatalog,
+} from './community-locale.mjs';
+
 export const messages = {
   'en-US': {
     app: 'OpenDirector', startup: 'OpenDirector could not start', retry: 'Retry', quit: 'Quit', cancel: 'Cancel',
@@ -52,4 +59,29 @@ export const messages = {
     failed: '操作失败', close: '关闭', save: '保存文件',
   },
 };
-export const localeFor = value => value?.startsWith('zh') ? 'zh-CN' : 'en-US';
+
+const criticalKeys = new Set([
+  'running',
+  'interrupted',
+  'commandOperationFailed',
+  'commandRecovery',
+]);
+
+export function localeMessages(locale) {
+  return localizedCatalog(messages, locale, criticalKeys);
+}
+
+export function localeFor(value) {
+  const raw = String(value ?? '').trim();
+  if (isSupportedLocale(raw)) return raw;
+  const lower = raw.toLowerCase();
+  const primary = lower.split(/[-_]/)[0];
+  if (/^zh\b/i.test(raw) || primary === 'zh') return 'zh-CN';
+  for (const definition of listCommunityLocales()) {
+    const code = String(definition.locale).toLowerCase();
+    if (code === lower || code.split('-')[0] === primary) return definition.locale;
+  }
+  return 'en-US';
+}
+
+export { directionForLocale, isSupportedLocale };

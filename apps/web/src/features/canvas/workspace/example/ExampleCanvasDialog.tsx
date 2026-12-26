@@ -10,6 +10,15 @@ function megabytes(bytes: number | undefined): string | null {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function exampleText(
+  value: { "zh-CN": string; "en-US": string },
+  locale: string,
+): string {
+  return locale === "zh-CN"
+    ? value["zh-CN"]
+    : value["en-US"] ?? value["zh-CN"];
+}
+
 /**
  * Picks an example canvas, downloads it and hands the archive to the caller's
  * import path. Every row owns its own status, so one failure cannot block the
@@ -79,10 +88,10 @@ export function ExampleCanvasDialog({
             return (
               <li key={entry.id} className="cw-example-item" data-example-id={entry.id}>
                 <div className="cw-example-item-heading">
-                  <strong>{entry.title[locale]}</strong>
+                  <strong>{exampleText(entry.title, locale)}</strong>
                   {size && <small>{size}</small>}
                 </div>
-                {entry.summary && <p className="cw-example-summary">{entry.summary[locale]}</p>}
+                {entry.summary && <p className="cw-example-summary">{exampleText(entry.summary, locale)}</p>}
                 <div className="cw-example-actions">
                   {running ? (
                     <>
@@ -109,7 +118,7 @@ export function ExampleCanvasDialog({
                   ) : status.phase === "done" ? (
                     <>
                       <span role="status" aria-live="polite">
-                        {t("canvas.example.state.done", { title: status.title ?? entry.title[locale] })}
+                        {t("canvas.example.state.done", { title: status.title ?? exampleText(entry.title, locale) })}
                       </span>
                       <button type="button" onClick={onClose}>
                         {t("canvas.example.action.close")}

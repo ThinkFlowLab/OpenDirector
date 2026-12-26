@@ -2,6 +2,7 @@ const element = id => document.getElementById(id);
 const counts = ['copied', 'reused', 'renamed', 'conflict', 'skipped', 'failed'];
 let copy;
 let locale;
+let direction = 'ltr';
 let detection;
 let run;
 let timer;
@@ -43,6 +44,7 @@ function paint() {
   if (!copy) return;
   document.title = copy.title;
   document.documentElement.lang = locale;
+  document.documentElement.dir = direction;
   show('paths', false);
   show('progress', false);
   show('counts', false);
@@ -183,7 +185,7 @@ function later() {
 }
 
 window.migration.locale(value => {
-  ({ locale, messages: copy } = value);
+  ({ locale, direction = 'ltr', messages: copy } = value);
   paint();
 });
 

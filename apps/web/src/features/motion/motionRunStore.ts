@@ -642,7 +642,7 @@ export async function startMotionAiTurn(
         messages: historyMessages,
         modelId: effectiveModelId || undefined,
         thinking: turn.thinking,
-        language: locale === "en-US" ? "en-US" : "zh-CN",
+        language: locale === "zh-CN" ? "zh-CN" : "en-US",
         width: entry.snapshot.draft.width,
         height: entry.snapshot.draft.height,
         fps: entry.snapshot.draft.fps,

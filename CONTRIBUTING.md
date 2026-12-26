@@ -8,6 +8,23 @@ Install the lightweight static hooks and run the full PR-diff check described in
 
 提出 PR 前，按[验证指南](docs/development/validation.md#pr-前轻量静态检查--lightweight-checks-before-a-pr)安装轻量静态 hook 并检查整个 PR 差异，修复失败后再提出 PR。本地检查与现有 CI、相关测试配合使用。
 
+## Community translations / 社区翻译
+
+`zh-CN` and `en-US` remain mandatory official languages for every feature PR; `npm run check:i18n` blocks when either official catalog is missing keys or either language has invalid placeholders/plurals. Community locales use `en-US` as their source language, record per-message source fingerprints, and may update independently. Missing non-core community messages fall back to English individually while preserving the selected locale and RTL direction; outdated non-critical translations stay visible with a non-blocking CI notice, while outdated critical messages about permissions, data deletion, or costs fall back to English immediately. First-run onboarding, model configuration, and the core creation workflow must stay fully translated for a registered community locale.
+
+Translators update a community catalog and then refresh or confirm the fingerprint in a separate PR:
+
+```sh
+npm run i18n:refresh-fingerprints -- <locale>
+npm run i18n:refresh-fingerprints -- <locale> key.one key.two
+```
+
+See [the localization guide](docs/development/i18n.md#社区翻译与缺失过期标记) for catalog layout, metadata, core/critical key lists, the shared fallback rules across web/desktop/API, and the landing order with PR #836 (the mechanism lands first; the `ar-EG` content PR rebases onto it).
+
+中文（`zh-CN`）与英文（`en-US`）仍是每项功能必须同步维护的官方语言；任一官方目录缺键或占位符/复数无效时，`npm run check:i18n` 会阻塞。社区语言以 `en-US` 为源语言并记录逐条源文案指纹，可独立更新译文；非核心缺失消息按条回退英文并保留所选 locale 与 RTL 方向；非关键过期译文默认保留旧译文并在 CI 标记待确认，涉及权限、数据删除、费用的关键消息过期时立即回退英文。已注册社区语言的首次启动引导、模型配置和核心创作流程必须保持完整翻译。
+
+译者更新译文或在独立 PR 中确认旧译文后，运行上面的指纹刷新命令清除待确认标记。目录结构、元数据、核心/关键键清单、web/desktop/API 统一回退规则及与 PR #836 的落地顺序见[本地化指南](docs/development/i18n.md#社区翻译与缺失过期标记)。
+
 ## Label taxonomy
 
 Labels are short, English and prefixed by dimension, so issues and PRs can be filtered without reading every title.

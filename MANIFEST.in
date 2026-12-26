@@ -11,6 +11,7 @@ recursive-include packages/core/src/opendirector/domain/local-cuda-runtime *.tom
 recursive-include packages/core/src/opendirector/application/motion/motion_runtime *
 recursive-include apps/api/src *.py
 include apps/api/src/opendirector_api/example-canvases.json
+recursive-include apps/api/src/opendirector_api/community_locales *.json
 recursive-include packages/agent/skills *
 recursive-include packages/agent/motion-skills *
 prune packages/core/src/opendirector/_bundled
