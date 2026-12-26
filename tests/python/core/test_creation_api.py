@@ -1219,9 +1219,7 @@ def test_browser_edit_handoff_waits_for_old_editor_and_rejects_late_writes(api):
     handoff = state['handoff']
     assert handoff['status'] == 'pending' and handoff['id']
 
-    # Repeated requests by the same preview window reuse the waiting request.
     assert _start_handoff(client, path, requester)['handoff']['id'] == handoff['id']
-    # A second window cannot start a competing transfer.
     other = {
         'X-OpenDirector-Session': str(uuid4()),
         'X-OpenDirector-Client-Partition': 'profile-a',
@@ -1233,7 +1231,6 @@ def test_browser_edit_handoff_waits_for_old_editor_and_rejects_late_writes(api):
     assert conflict.json()['detail'] == (
         'Another window is already waiting to take over editing. Try again shortly.')
 
-    # The old editor keeps its lease until it confirms the save.
     assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
     write = dict(type='asset.writeText', commandId=str(uuid4()), projectId=command['projectId'],
                  payload=dict(name='draft.txt', text='saved before handoff'))
@@ -1280,7 +1277,6 @@ def test_browser_edit_handoff_rejection_keeps_both_windows_editable_content(api)
     requester_write = {**write, 'commandId': str(uuid4()), 'payload': dict(name='preview.txt', text='preview')}
     assert client.post(path + '/commands', json=requester_write, headers=requester).status_code == 409
 
-    # A fresh request after a rejected handoff can still complete.
     second = _start_handoff(client, path, requester)['handoff']
     assert second['id'] != first['id']
     _poll_handoff(client, path, second, requester)
@@ -1320,7 +1316,6 @@ def test_browser_edit_handoff_requires_poll_ack_before_transfer(api, monkeypatch
     now = [local_projects.time.time()]
     monkeypatch.setattr(local_projects.time, 'time', lambda: now[0])
     handoff = _start_handoff(client, path, requester)['handoff']
-    # A repeated POST reuses the unacknowledged request without granting ack.
     assert _start_handoff(client, path, requester)['handoff']['id'] == handoff['id']
     with local.lease_db_read() as db:
         presence = db.execute('SELECT expires FROM sessions WHERE id=?',
@@ -1332,7 +1327,6 @@ def test_browser_edit_handoff_requires_poll_ack_before_transfer(api, monkeypatch
         assert saved['requester_acked'] == 0
         assert local.pending_edit_handoff(db, command['projectId'],
                                           owner['X-OpenDirector-Session']) is None
-    # The old window cannot transfer to a requester that never polled.
     assert client.post(
         path + f'/edit-session/handoffs/{handoff["id"]}/confirm',
         json={'accepted': True}, headers=owner,
@@ -1346,7 +1340,6 @@ def test_browser_edit_handoff_requires_poll_ack_before_transfer(api, monkeypatch
                                    (requester['X-OpenDirector-Session'],)).fetchone()
         assert requester_row['editing'] == 0 and requester_row['expires'] < float('inf')
 
-    # One active poll acknowledges a fresh request and allows the transfer.
     retry = _start_handoff(client, path, requester)['handoff']
     assert retry['id'] != handoff['id']
     _poll_handoff(client, path, retry, requester)
@@ -1376,8 +1369,6 @@ def test_browser_edit_handoff_active_polling_survives_slow_save(api, monkeypatch
         acked = db.execute('SELECT requester_acked FROM edit_handoffs WHERE id=?',
                            (handoff['id'],)).fetchone()
         assert acked['requester_acked'] == 1
-    # The old window's save outlasts the initial short presence TTL; each poll
-    # keeps the requester alive.
     now[0] += local.HANDOFF_PRESENCE_SECONDS - 0.5
     _poll_handoff(client, path, handoff, requester)
     now[0] += local.HANDOFF_PRESENCE_SECONDS - 0.5
@@ -1400,7 +1391,6 @@ def test_browser_edit_handoff_repeated_post_and_stopped_polling_expire(api, monk
     started = now[0]
     handoff = _start_handoff(client, path, requester)['handoff']
     _poll_handoff(client, path, handoff, requester)
-    # A repeated POST keeps the short TTL and does not discard active ack.
     assert _start_handoff(client, path, requester)['handoff']['id'] == handoff['id']
     with local.lease_db_read() as db:
         presence = db.execute('SELECT expires FROM sessions WHERE id=?',
@@ -1423,7 +1413,6 @@ def test_browser_edit_handoff_repeated_post_and_stopped_polling_expire(api, monk
                                    (requester['X-OpenDirector-Session'],)).fetchone()
         assert requester_row['editing'] == 0 and requester_row['expires'] <= now[0]
 
-    # A polled requester that stops polling also expires after the short TTL.
     retry = _start_handoff(client, path, requester)['handoff']
     _poll_handoff(client, path, retry, requester)
     retry_started = now[0]
@@ -1435,7 +1424,6 @@ def test_browser_edit_handoff_repeated_post_and_stopped_polling_expire(api, monk
     ).json() == {'mode': 'edit'}
     assert _poll_handoff(client, path, retry, requester, 'rejected')['reason'] == 'canceled'
     assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
-    # A fresh polling request after expiry succeeds.
     retried = _start_handoff(client, path, requester)['handoff']
     _poll_handoff(client, path, retried, requester)
     assert client.post(
@@ -1474,8 +1462,6 @@ def test_browser_edit_handoff_requester_close_cancels_and_keeps_owner_editing(ap
     path, command, _ = create(client)
     owner, requester = _open_preview_pair(client, path)
     project_id = UUID(command['projectId'])
-    # A preview window has a finite presence row while waiting; closing it must
-    # cancel the pending handoff even after its session row is gone.
     with local.lease_db_read() as db:
         preview = db.execute('SELECT editing, expires FROM sessions WHERE id=?',
                              (requester['X-OpenDirector-Session'],)).fetchone()
@@ -1486,7 +1472,6 @@ def test_browser_edit_handoff_requester_close_cancels_and_keeps_owner_editing(ap
     assert released.is_success
     status = client.get(path + f'/edit-session/handoffs/{first["id"]}', headers=requester).json()
     assert status == {'id': first['id'], 'status': 'rejected', 'reason': 'canceled'}
-    # Old editor remains in control and can still complete a fresh handoff.
     assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
     assert client.post(
         path + f'/edit-session/handoffs/{first["id"]}/confirm',
@@ -1500,15 +1485,12 @@ def test_browser_edit_handoff_requester_close_cancels_and_keeps_owner_editing(ap
         json={'accepted': True}, headers=owner,
     ).json() == {'mode': 'preview'}
     assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'edit'}
-    # Releasing the former editor after the transfer leaves the new editor intact.
     assert client.delete('/api/creation/sessions/' + owner['X-OpenDirector-Session'],
                          headers=owner).is_success
     assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'edit'}
     assert client.delete('/api/creation/sessions/' + requester['X-OpenDirector-Session'],
                          headers=requester).is_success
 
-    # A pending handoff whose requester disappears without DELETE cannot be
-    # confirmed into an infinite lease; the old editor keeps its lease.
     owner, requester = _open_preview_pair(client, path)
     pending = _start_handoff(client, path, requester)['handoff']
     with local.transaction() as db:
@@ -1520,7 +1502,6 @@ def test_browser_edit_handoff_requester_close_cancels_and_keeps_owner_editing(ap
     status = client.get(path + f'/edit-session/handoffs/{pending["id"]}', headers=requester).json()
     assert status == {'id': pending['id'], 'status': 'rejected', 'reason': 'canceled'}
     assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
-    # An expired requester presence is treated the same way.
     pending = _start_handoff(client, path, requester)['handoff']
     with local.transaction() as db:
         db.execute('UPDATE sessions SET expires=0 WHERE id=?', (requester['X-OpenDirector-Session'],))
@@ -1532,8 +1513,6 @@ def test_browser_edit_handoff_requester_close_cancels_and_keeps_owner_editing(ap
         'id': pending['id'], 'status': 'rejected', 'reason': 'canceled'}
     assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
 
-    # Releasing a requester whose session row is already gone still cancels
-    # its pending handoff through the fallback path.
     pending = _start_handoff(client, path, requester)['handoff']
     with local.transaction() as db:
         db.execute('DELETE FROM sessions WHERE id=?', (requester['X-OpenDirector-Session'],))

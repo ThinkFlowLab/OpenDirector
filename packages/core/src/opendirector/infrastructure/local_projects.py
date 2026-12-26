@@ -582,7 +582,6 @@ class LocalProjects:
         return self.editing_state(db, project['id'], session)
 
     HANDOFF_SECONDS = 30.0
-    # Refreshed by each status poll while the requesting window is alive.
     HANDOFF_PRESENCE_SECONDS = 2.0
 
     @staticmethod

@@ -1,4 +1,3 @@
-/** Explicit editing handoff saves drafts and canvas changes before transfer. */
 import assert from "node:assert/strict";
 import { launchBrowser } from "../engine.mjs";
 
@@ -141,7 +140,6 @@ try {
     };
 
     try {
-      // 1. Unsaved draft and canvas changes save before B takes ownership, even while requests are in flight.
       const first = await createProject(`Handoff save ${locale} ${crypto.randomUUID().slice(0, 8)}`);
       let { page: a, editor: editorA } = await openEditor(`${base}/projects/${first.id}`);
       const partition = await partitionFor(a);
@@ -224,7 +222,6 @@ try {
       await until(() => editorB.textContent(), (text) => (text ?? "").includes(draftText),
         "draft must remain after reload in the new editor");
 
-      // 2. Dragging in A rejects the transfer without losing either side, and a retry succeeds.
       await a.locator('[data-testid="canvas-workspace"][data-edit-mode="preview"]').getByRole("button", { name: copy.request }).click();
       await a.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
       await preview1.page.locator('[data-testid="canvas-workspace"][data-edit-mode="preview"]').waitFor();
@@ -247,7 +244,6 @@ try {
       await preview1.page.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
       await a.locator('[data-testid="canvas-workspace"][data-edit-mode="preview"]').waitFor();
 
-      // 3. Save failure keeps A editing with local recovery; retry after reload transfers both changes.
       await a.getByRole("button", { name: copy.request }).click();
       await a.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
       await preview1.page.locator('[data-testid="canvas-workspace"][data-edit-mode="preview"]').waitFor();
@@ -295,7 +291,6 @@ try {
       const retriedProject = await read(`/api/creation/projects/${first.id}`);
       assert.equal(retriedProject.canvasItems.find((item) => item.id === first.itemId).title, failedTitle);
 
-      // 4. A late write after another window takes over returns 409 and keeps local input for preview reload.
       const late = await createProject(`Handoff late ${locale} ${crypto.randomUUID().slice(0, 8)}`);
       a = (await openEditor(`${base}/projects/${late.id}`)).page;
       await addTextNode(a, late.id);
@@ -359,7 +354,6 @@ try {
       await until(() => reloadedLateEditor.textContent(), (text) => (text ?? "").includes(lateDraft),
         "preview reload must restore the locally kept draft");
 
-      // Another browser partition must read only the server's saved content.
       const otherPartition = await browser.newContext({ locale, viewport: { width: 1280, height: 840 } });
       await otherPartition.addInitScript((value) => {
         localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
