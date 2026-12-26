@@ -1,6 +1,8 @@
 """Editable bundles preserve real resources and recover logical imports."""
 from test_creation_canvas_service import make_project_case
 from uuid import uuid4
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 import json
 import time
 import zipfile
@@ -10,6 +12,8 @@ import pytest
 from test_creation_canvas_service import project, send, ver
 from test_timeline_fonts import timeline_document
 from opendirector.domain.projects import ProjectError
+from opendirector.infrastructure.creation_projects import CreationProjects
+from opendirector.infrastructure.local_projects import LocalProjects
 from project_paths import project_dir
 from test_creation_assets import import_asset
 
@@ -762,7 +766,6 @@ def test_package_sweep_removes_expired_operation_and_leaves_user_assets(project,
     folder = service(store).imports.folder(pid, request['operationId'])
     assert (folder / 'package.zip').is_file()
     assert (folder / 'record.json').is_file()
-    assert (folder / 'operation.lock').exists()
     before = store.snapshot(pid)
     age_operation(folder, time.time() - 8 * 86400)
     summary = service(store).imports.sweep(pid)
@@ -772,24 +775,22 @@ def test_package_sweep_removes_expired_operation_and_leaves_user_assets(project,
     assert store.snapshot(pid) == before
 
 
-def test_package_sweep_preserves_actively_locked_operation(project, tmp_path):
+def test_package_sweep_preserves_actively_locked_operation(project):
     store, pid, session = project
     imports = service(store).imports
     operation_id = uuid4()
     folder = imports.folder(pid, operation_id)
-    lock = imports.lock(pid, operation_id)
-    with lock:
-        pass
     (folder / 'package.zip').write_bytes(b'staged')
-    stamp = time.time() - 8 * 86400
-    age_operation(folder, stamp)
-    with lock:
-        summary = imports.sweep(pid)
+    age_operation(folder, time.time() - 8 * 86400)
+    other = CreationProjects(LocalProjects(store.local.repository))
+    other_imports = service(other).imports
+    with imports.lock(pid, operation_id):
+        assert (folder / 'operation.lock').exists()
+        summary = other_imports.sweep(pid)
         assert summary['skippedLocked'] == 1
         assert summary['removedOperations'] == 0
         assert (folder / 'package.zip').read_bytes() == b'staged'
-        assert (folder / 'operation.lock').exists()
-    summary = imports.sweep(pid)
+    summary = other_imports.sweep(pid)
     assert summary['removedOperations'] == 1
     assert not folder.exists()
 
@@ -853,6 +854,128 @@ def test_package_sweep_cleans_terminal_artifact_but_keeps_receipt_replay(project
     summary = packages.sweep(pid)
     assert summary['removedOperations'] == 1
     assert not folder.exists()
+
+
+def test_package_sweep_does_not_renew_expiry_from_folder_or_lock_churn(project, tmp_path, monkeypatch):
+    store, pid, session, request = failed_package_request(project, tmp_path, monkeypatch)
+    folder = service(store).imports.folder(pid, request['operationId'])
+    stamp = time.time() - 10 * 86400
+    age_operation(folder, stamp)
+    imports = service(store).imports
+    assert imports.sweep(pid, now=stamp + 6 * 86400)['removedOperations'] == 0
+    assert (folder / 'package.zip').is_file() and (folder / 'record.json').is_file()
+    lock_path = folder / 'operation.lock'
+    lock_path.unlink(missing_ok=True)
+    lock_path.write_bytes(b'')
+    os.utime(folder, (stamp + 6 * 86400, stamp + 6 * 86400))
+    assert imports.sweep(pid, now=stamp + 6 * 86400 + 3600)['removedOperations'] == 0
+    assert imports.sweep(pid, now=stamp + 8 * 86400)['removedOperations'] == 1
+    assert not folder.exists()
+
+
+def signal_admission(imports, monkeypatch):
+    attempted = Event()
+    original = imports._scope_lock
+
+    class SignalLock:
+        def __init__(self, lock):
+            self._lock = lock
+
+        def acquire(self):
+            attempted.set()
+            return self._lock.acquire()
+
+        def release(self):
+            self._lock.release()
+
+        def __enter__(self):
+            self.acquire()
+            return self
+
+        def __exit__(self, *exc_info):
+            self.release()
+
+    monkeypatch.setattr(imports, '_scope_lock', lambda project_id: SignalLock(original(project_id)))
+    return attempted
+
+
+def test_package_sweep_admits_fresh_operation_during_cleanup(project, tmp_path, monkeypatch):
+    from opendirector.infrastructure import timeline_package_imports as module
+    store, pid, session = project
+    imports = service(store).imports
+    expired = imports.folder(pid, uuid4())
+    (expired / 'package.zip').write_bytes(b'expired')
+    age_operation(expired, time.time() - 8 * 86400)
+    document, _, _ = timeline_document(project, tmp_path)
+    assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
+    request = stage(store, pid, session, service(store).export(pid, document['id'], 1))
+    other = CreationProjects(LocalProjects(store.local.repository))
+    other_packages = service(other)
+    attempted = signal_admission(other_packages.imports, monkeypatch)
+    original = module._remove_contents
+    entered, release = Event(), Event()
+
+    def paused(folder):
+        entered.set()
+        assert release.wait(5)
+        return original(folder)
+
+    monkeypatch.setattr(module, '_remove_contents', paused)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            sweep = pool.submit(imports.sweep, pid)
+            assert entered.wait(5)
+            fresh = pool.submit(other_packages.import_package, pid, request, session=session)
+            try:
+                assert attempted.wait(5)
+                assert not fresh.done()
+            finally:
+                release.set()
+            summary = sweep.result(timeout=15)
+            result = fresh.result(timeout=15)
+    finally:
+        release.set()
+    assert summary['removedOperations'] == 1
+    assert not expired.exists()
+    assert result.status == 'applied'
+    assert service(store).receipt(pid, request['operationId']) == result
+
+
+def test_package_sweep_retry_crossing_retirement_succeeds(project, tmp_path, monkeypatch):
+    from opendirector.infrastructure import timeline_package_imports as module
+    store, pid, session, request = failed_package_request(project, tmp_path, monkeypatch)
+    folder = service(store).imports.folder(pid, request['operationId'])
+    age_operation(folder, time.time() - 8 * 86400)
+    other = CreationProjects(LocalProjects(store.local.repository))
+    other_packages = service(other)
+    attempted = signal_admission(other_packages.imports, monkeypatch)
+    original = module._remove_contents
+    entered, release = Event(), Event()
+
+    def paused(operation_folder):
+        entered.set()
+        assert release.wait(5)
+        return original(operation_folder)
+
+    monkeypatch.setattr(module, '_remove_contents', paused)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            sweep = pool.submit(service(store).imports.sweep, pid)
+            assert entered.wait(5)
+            retry = pool.submit(other_packages.import_package, pid, request, session=session)
+            try:
+                assert attempted.wait(5)
+                assert not retry.done()
+            finally:
+                release.set()
+            summary = sweep.result(timeout=15)
+            result = retry.result(timeout=15)
+    finally:
+        release.set()
+    assert summary['removedOperations'] == 1
+    assert result.status == 'applied'
+    assert folder.is_dir()
+    assert service(store).receipt(pid, request['operationId']) == result
 
 
 def test_startup_sweeps_expired_timeline_package_operations(tmp_path):

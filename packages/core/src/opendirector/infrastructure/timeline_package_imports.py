@@ -16,6 +16,44 @@ from opendirector.workspace_directories import is_reparse_or_link
 
 TERMINAL_STATUSES = {'applied', 'rejected'}
 ARTIFACT_NAMES = ('package.zip', 'package.partial')
+ACTIVITY_NAMES = ('record.json', *ARTIFACT_NAMES)
+ADMISSION_LOCK_NAME = 'admission.lock'
+OPERATION_LOCK_NAME = 'operation.lock'
+
+
+class _OperationLock:
+    def __init__(self, imports, project_id, operation_id):
+        self._imports = imports
+        self._project_id = project_id
+        self._operation_id = operation_id
+        self._operation_lock = None
+
+    def acquire(self):
+        admission = self._imports._scope_lock(self._project_id)
+        admission.acquire()
+        try:
+            folder = self._imports._folder_unlocked(self._project_id, self._operation_id)
+            lock = FileLock(child(folder, OPERATION_LOCK_NAME), timeout=0, thread_local=False)
+            lock.acquire()
+            self._operation_lock = lock
+        finally:
+            admission.release()
+        return self
+
+    def release(self):
+        lock = self._operation_lock
+        if lock is not None:
+            self._operation_lock = None
+            lock.release()
+
+    def locked(self):
+        return self._operation_lock is not None and self._operation_lock.locked()
+
+    def __enter__(self):
+        return self.acquire()
+
+    def __exit__(self, *exc_info):
+        self.release()
 
 
 class TimelinePackageImports:
@@ -25,21 +63,45 @@ class TimelinePackageImports:
     def root(self):
         return child(directory(self.projects.state_dir), 'timeline-package-imports')
 
-    def folder(self, project_id, operation_id):
-        root = directory(self.root())
-        root.mkdir(mode=0o700, exist_ok=True)
-        target = directory(child(root, str(UUID(str(project_id)))))
-        target.mkdir(mode=0o700, exist_ok=True)
-        folder = directory(child(target, str(UUID(str(operation_id)))))
+    def _scope_dir(self, project_id, *, create):
+        root = self.root()
+        if is_reparse_or_link(root):
+            raise ProjectError('工程存储目录不能是符号链接。', 409, code='storage_unavailable')
+        name = str(UUID(str(project_id)))
+        if create:
+            root = directory(root)
+            root.mkdir(mode=0o700, exist_ok=True)
+            scope = directory(child(root, name))
+            scope.mkdir(mode=0o700, exist_ok=True)
+            return scope
+        return root / name
+
+    def _scope_lock(self, project_id):
+        scope = self._scope_dir(project_id, create=True)
+        return FileLock(child(scope, ADMISSION_LOCK_NAME), timeout=15, thread_local=False)
+
+    def _folder_unlocked(self, project_id, operation_id):
+        scope = self._scope_dir(project_id, create=True)
+        folder = directory(child(scope, str(UUID(str(operation_id)))))
         folder.mkdir(mode=0o700, exist_ok=True)
         return folder
 
+    def folder(self, project_id, operation_id):
+        with self._scope_lock(project_id):
+            return self._folder_unlocked(project_id, operation_id)
+
     def lock(self, project_id, operation_id):
-        return FileLock(child(self.folder(project_id, operation_id), 'operation.lock'), timeout=0, thread_local=False)
+        return _OperationLock(self, project_id, operation_id)
 
     def read(self, project_id, operation_id):
         self.projects.snapshot(project_id)
-        path = child(self.folder(project_id, operation_id), 'record.json')
+        scope = self._scope_dir(project_id, create=False)
+        if is_reparse_or_link(scope) or not scope.is_dir():
+            return None
+        folder = scope / str(UUID(str(operation_id)))
+        if is_reparse_or_link(folder) or not folder.is_dir():
+            return None
+        path = child(folder, 'record.json')
         try:
             return read_json(path)
         except FileNotFoundError:
@@ -90,11 +152,18 @@ class TimelinePackageImports:
         for scope in scopes:
             if is_reparse_or_link(scope) or not scope.is_dir():
                 continue
-            self._sweep_scope(scope, cutoff, summary)
             try:
-                scope.rmdir()
-            except OSError:
-                pass
+                admission = FileLock(child(scope, ADMISSION_LOCK_NAME), timeout=15, thread_local=False)
+                admission.acquire()
+            except Timeout:
+                summary['skippedLocked'] += 1
+                continue
+            except (OSError, ProjectError):
+                continue
+            try:
+                self._sweep_scope(scope, cutoff, summary)
+            finally:
+                admission.release()
         return summary
 
     def _sweep_scope(self, scope, cutoff, summary):
@@ -108,61 +177,48 @@ class TimelinePackageImports:
             self._sweep_operation(entry, cutoff, summary)
 
     def _sweep_operation(self, folder, cutoff, summary):
-        lock_path = folder / 'operation.lock'
+        if is_reparse_or_link(folder) or not folder.is_dir():
+            return
+        lock_path = folder / OPERATION_LOCK_NAME
         if is_reparse_or_link(lock_path) or lock_path.is_dir():
             return
-        had_lock = lock_path.exists()
-        try:
-            before_mtime = folder.lstat().st_mtime
-        except OSError:
-            return
-        lock = FileLock(str(lock_path), timeout=0, thread_local=False)
-        try:
-            lock.acquire()
-        except Timeout:
-            summary['skippedLocked'] += 1
-            return
-        except OSError:
-            return
-        locked = True
+        operation_lock = None
+        if lock_path.exists():
+            operation_lock = FileLock(str(lock_path), timeout=0, thread_local=False)
+            try:
+                operation_lock.acquire()
+            except Timeout:
+                summary['skippedLocked'] += 1
+                return
+            except OSError:
+                return
         try:
             if is_reparse_or_link(folder) or not folder.is_dir():
                 return
             status = self._status(folder)
-            expired = self._latest_activity(folder, before_mtime, had_lock) < cutoff
+            expired = self._latest_activity(folder) < cutoff
             if expired:
                 freed, failed = _remove_contents(folder)
                 if failed:
                     return
-                if os.name == 'nt':
-                    lock.release()
-                    locked = False
-                    try:
-                        lock_path.unlink()
-                    except FileNotFoundError:
-                        pass
-                    except OSError:
-                        return
-                    try:
-                        folder.rmdir()
-                    except OSError:
-                        return
-                else:
-                    try:
-                        lock_path.unlink(missing_ok=True)
-                    except OSError:
-                        return
-                    try:
-                        folder.rmdir()
-                    except OSError:
-                        return
+                if operation_lock is not None:
+                    operation_lock.release()
+                    operation_lock = None
+                try:
+                    lock_path.unlink(missing_ok=True)
+                except OSError:
+                    return
+                try:
+                    folder.rmdir()
+                except OSError:
+                    return
                 summary['removedOperations'] += 1
                 summary['removedBytes'] += freed
             elif status in TERMINAL_STATUSES:
                 self._remove_artifacts(folder, summary)
         finally:
-            if locked:
-                lock.release()
+            if operation_lock is not None:
+                operation_lock.release()
 
     @staticmethod
     def _status(folder):
@@ -178,9 +234,9 @@ class TimelinePackageImports:
         return status if status in {'registered', *TERMINAL_STATUSES} else None
 
     @staticmethod
-    def _latest_activity(folder, before_mtime, had_lock):
-        stamps = [folder.lstat().st_mtime if had_lock else before_mtime]
-        for name in ('record.json', *ARTIFACT_NAMES):
+    def _latest_activity(folder):
+        stamps = []
+        for name in ACTIVITY_NAMES:
             path = folder / name
             if is_reparse_or_link(path):
                 continue
@@ -188,7 +244,7 @@ class TimelinePackageImports:
                 stamps.append(path.lstat().st_mtime)
             except OSError:
                 pass
-        return max(stamps)
+        return max(stamps) if stamps else 0.0
 
     @staticmethod
     def _remove_artifacts(folder, summary):
@@ -223,7 +279,7 @@ def _remove_contents(folder):
     except OSError:
         return 0, True
     for entry in entries:
-        if entry.name == 'operation.lock':
+        if entry.name == OPERATION_LOCK_NAME:
             continue
         try:
             if is_reparse_or_link(entry) or not entry.is_dir():
