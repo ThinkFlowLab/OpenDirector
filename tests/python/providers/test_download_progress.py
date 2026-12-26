@@ -2,7 +2,7 @@ import time
 import pytest
 
 from opendirector.download_progress import DownloadHeartbeat, DownloadSampler
-from opendirector.local_h3.installer import PackageTransfer
+from opendirector.local_comfyui.installer import PackageTransfer
 
 
 pytestmark = pytest.mark.cpu

@@ -103,6 +103,7 @@ function MemoryFacts({ device }: { device: LocalModelsSnapshot["device"] }) {
 
 const errorKeys: Record<string, MessageKey> = {
   local_moss_cuda: "localModels.error.cuda",
+  local_qwen_image_license: "localModels.error.qwenLicense",
   local_model_platform: "localModels.error.platform",
   local_runtime_in_use: "localModels.error.runtimeInUse",
   local_model_busy: "localModels.error.busy",
@@ -333,7 +334,7 @@ function WeightInventory({
   deployments: LocalDeployment[];
   library: LibraryModel[];
   onDeployments: () => void;
-  onComfyRemove: () => void;
+  onComfyRemove: (recipeId: string) => void;
   refresh: () => Promise<void>;
 }) {
   const t = useT();
@@ -432,7 +433,7 @@ function WeightInventory({
           <button
             className="cw-settings-button"
             disabled={deploymentBusy(comfy.deployment!.state)}
-            onClick={onComfyRemove}
+            onClick={() => onComfyRemove(comfy.deployment!.recipeId)}
           >
             {t("localModels.remove")}
           </button>
@@ -533,6 +534,7 @@ export function LocalModelsPanel({
   const [resume, setResume] = useState(returnToSetup);
   const [storageOpen, setStorageOpen] = useState(false);
   const [wizard, setWizard] = useState<Selection | null>(null);
+  const [licenseAccepted, setLicenseAccepted] = useState(false);
   const [view, setView] = useState<
     "library" | "deployments" | "engines" | "weightManager"
   >("library");
@@ -542,7 +544,7 @@ export function LocalModelsPanel({
   const [acceleration, setAcceleration] = useState<Record<string, boolean>>({});
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState<Record<string, string>>({});
-  const [dialog, setDialog] = useState<"install" | "remove" | null>(null);
+  const [dialog, setDialog] = useState<{ recipeId: string; remove: boolean } | null>(null);
   useEffect(client.watchLibrary, [client.watchLibrary]);
   const [pending, setPending] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -646,6 +648,8 @@ export function LocalModelsPanel({
     snapshot.deployments.map((item) => [item.recipeId, item]),
   );
   const setupAction = target?.installed ? "start" : "deploy";
+  const qwenImage = wizard?.id === "comfyui-qwen-image-21-turbo";
+  const requiresLicense = qwenImage && setupAction === "deploy";
   const targetBusy = target && deploymentBusy(target.state);
   const setupStage = target && wizard?.engine === "comfyui" && wizard.kind === "image"
     ? comfySetupStage(target) : null;
@@ -679,8 +683,12 @@ export function LocalModelsPanel({
     return recipe ? [{ recipe: selection(model, recipe), options }] : [];
   });
   const open = (recipe: Selection) => {
-    if (recipe.setup === "h3") setDialog("install");
-    else { setStorageOpen(false); setWizard(recipe); }
+    if (recipe.setup === "h3") setDialog({ recipeId: recipe.id, remove: false });
+    else {
+      setStorageOpen(false);
+      setLicenseAccepted(false);
+      setWizard(recipe);
+    }
   };
 
   function accelerated(recipe: Selection) {
@@ -811,7 +819,9 @@ export function LocalModelsPanel({
       )}
       {dialog && (
         <H3DeploymentDialog
-          remove={dialog === "remove"}
+          key={dialog.recipeId}
+          recipeId={dialog.recipeId}
+          remove={dialog.remove}
           reload={client.refresh}
           close={() => {
             setDialog(null);
@@ -1003,7 +1013,7 @@ export function LocalModelsPanel({
           library={snapshot.library}
           onDeployments={() => setView("deployments")}
           refresh={client.refresh}
-          onComfyRemove={() => setDialog("remove")}
+          onComfyRemove={(recipeId) => setDialog({ recipeId, remove: true })}
         />
       ) : wizard ? (
         <>
@@ -1023,6 +1033,9 @@ export function LocalModelsPanel({
           {deviceSummary()}
           {wizard.id === "comfyui-h3-image" && (
             <p className="cw-local-note">{t("localModels.h3ImageWindows")}</p>
+          )}
+          {qwenImage && (
+            <p className="cw-local-note">{t("localModels.qwenImageWindows")}</p>
           )}
           {wizard.id === "moss-image-sft-comfyui" && (
             <p className="cw-local-note">{t("localModels.mossWindows")}</p>
@@ -1118,6 +1131,18 @@ export function LocalModelsPanel({
             <DeploymentLogs wizard key={wizard.id} recipe={wizard.id} engine={engineName(wizard)}
               device={snapshot.device} deployment={target} />
           )}
+          {requiresLicense && !targetBusy && (
+            <div className="cw-qwen-license">
+              <a href={wizard.license ?? undefined} target="_blank" rel="noopener noreferrer">
+                {t("localModels.qwenLicense")}
+              </a>
+              <label className="cw-local-license">
+                <input type="checkbox" checked={licenseAccepted} disabled={!wizard.license || pending !== null}
+                  onChange={event => setLicenseAccepted(event.target.checked)} />
+                {t("localModels.acceptQwenLicense")}
+              </label>
+            </div>
+          )}
           <div className="cw-local-actions cw-local-wizard-actions">
             {targetBusy && wizard.engine === "comfyui" ? null : targetBusy ? (
               <button
@@ -1147,6 +1172,7 @@ export function LocalModelsPanel({
                 className="cw-settings-button cw-settings-button-primary"
                 disabled={
                   space.blocked ||
+                  (requiresLicense && !licenseAccepted) ||
                   !wizard.platformSupported ||
                   !wizard.actions.includes(setupAction) ||
                   pending !== null
@@ -1158,6 +1184,7 @@ export function LocalModelsPanel({
                       setupAction,
                       target?.installed ? target.id : undefined,
                       accelerated(wizard),
+                      requiresLicense ? licenseAccepted : undefined,
                     ),
                   )
                 }
@@ -1446,7 +1473,7 @@ export function LocalModelsPanel({
                           disabled={pending !== null}
                           onClick={() =>
                             recipe.setup === "h3"
-                              ? setDialog("remove")
+                              ? setDialog({ recipeId: recipe.id, remove: true })
                               : setRemoving(deployment.id)
                           }
                         >
