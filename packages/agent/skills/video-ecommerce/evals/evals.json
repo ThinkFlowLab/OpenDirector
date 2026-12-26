@@ -36,7 +36,7 @@
     },
     {
       "id": "ecommerce-script-product",
-      "prompt": "Write the product script with pain point, verified benefits, offer and call to action for our desk lamp. Write the final content in English and save the deliverable as a project asset named `script.md`.",
+      "prompt": "Write the product script with pain point, verified benefits, offer and call to action for our desk lamp, including a product fact table and a compliance checklist. Write the final content in English and save the deliverable as a project asset named `script.md`.",
       "fixtures": [
         "product-facts.md"
       ],

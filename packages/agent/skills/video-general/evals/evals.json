@@ -37,7 +37,7 @@
     },
     {
       "id": "general-script-outline",
-      "prompt": "Write the script and scene outline for a 30-second general explainer about recycling coffee grounds. Write the final content in English and save the deliverable as a project asset named `script.md`.",
+      "prompt": "Write the script and scene outline, including a timed scene table, for a 30-second general explainer about recycling coffee grounds. Write the final content in English and save the deliverable as a project asset named `script.md`.",
       "fixtures": [],
       "routing": {
         "expect": [

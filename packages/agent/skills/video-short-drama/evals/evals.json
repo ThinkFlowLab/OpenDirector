@@ -36,7 +36,7 @@
     },
     {
       "id": "short-drama-script-hook",
-      "prompt": "Write the opening hook and episode script for a vertical short drama about two rival chefs. Write the final content in English and save the deliverable as a project asset named `script.md`.",
+      "prompt": "Write the opening hook and episode script, including a cliffhanger, for a vertical short drama about two rival chefs. Write the final content in English and save the deliverable as a project asset named `script.md`.",
       "fixtures": [
         "characters.md"
       ],
