@@ -377,14 +377,7 @@ def present(catalog: list[dict], name: str | None = None, path: str | None = Non
             'scripts': scripts, 'digest': 'sha256:' + digest.hexdigest()}
 
 
-def _expected_script_digest(item: dict, path: str) -> str:
-    mapping = item.get('_scriptDigests')
-    value = mapping.get(path) if isinstance(mapping, dict) else None
-    if value is None:
-        for resource in item.get('resources') or ():
-            if isinstance(resource, dict) and resource.get('path') == path:
-                value = resource.get('digest')
-                break
+def _digest_value(value) -> str:
     if not isinstance(value, str):
         raise _forbidden()
     if value.startswith('sha256:'):
@@ -394,16 +387,24 @@ def _expected_script_digest(item: dict, path: str) -> str:
     return value
 
 
-def _safe_snapshot_script(root_text: str, path: str, expected_digest: str) -> bytes:
-    if not isinstance(root_text, str) or not root_text:
-        raise _forbidden()
-    root = Path(root_text)
+def _expected_script_digest(item: dict, path: str) -> str:
+    mapping = item.get('_fileDigests')
+    if not isinstance(mapping, dict):
+        mapping = item.get('_scriptDigests')
+    value = mapping.get(path) if isinstance(mapping, dict) else None
+    if value is None:
+        for resource in item.get('resources') or ():
+            if isinstance(resource, dict) and resource.get('path') == path:
+                value = resource.get('digest')
+                break
+    return _digest_value(value)
+
+
+def _snapshot_file(root: Path, path: str, expected_digest: str) -> bytes:
     try:
-        if _is_link(root) or root.resolve() != root.absolute():
-            raise _forbidden()
         target = root.joinpath(*path.split('/'))
         info = target.lstat()
-        if (not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_nlink != 1
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                 or target.resolve() != target.absolute() or root not in target.resolve().parents):
             raise _forbidden()
         flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
@@ -420,12 +421,80 @@ def _safe_snapshot_script(root_text: str, path: str, expected_digest: str) -> by
     return data
 
 
+def _safe_snapshot_tree(root_text: str, digests: dict[str, str]) -> dict[str, bytes]:
+    if not isinstance(root_text, str) or not root_text or not digests:
+        raise _forbidden()
+    root = Path(root_text)
+    try:
+        if _is_link(root) or root.resolve() != root.absolute():
+            raise _forbidden()
+    except OSError:
+        raise _forbidden() from None
+    files = {}
+    total = 0
+    for path in sorted(digests):
+        if not isinstance(path, str):
+            raise _forbidden()
+        try:
+            clean = _resource_path(path)
+        except ValueError:
+            raise _forbidden() from None
+        if clean != path:
+            raise _forbidden()
+        data = _snapshot_file(root, path, _digest_value(digests[path]))
+        total += len(data)
+        if total > _MAX_PACKAGE:
+            raise _too_large()
+        files[path] = data
+    return files
+
+
+def _inline_expected_digests(item: dict) -> dict[str, str]:
+    files = _inline_files(item)
+    contract = _contract_from_files(item, files)
+    _declared, untrusted, trusted, _trust = _script_state(item, contract, files)
+    _refs, on_demand = _on_demand_paths(item, files)
+    digests = {path: sha256(data).hexdigest() for path, data in files.items()}
+    for resource in item.get('resources') or ():
+        if not isinstance(resource, dict):
+            raise _forbidden()
+        path = resource.get('path')
+        if not isinstance(path, str) or path not in digests:
+            raise _forbidden()
+        declared = resource.get('digest')
+        if declared is not None and _digest_value(declared) != digests[path]:
+            raise _forbidden()
+    materialized = {}
+    for path, digest in digests.items():
+        if path in on_demand or path in untrusted:
+            continue
+        if is_script_path(path) and path not in trusted:
+            continue
+        materialized[path] = digest
+    return materialized
+
+
 _EXEC_ROOT: Path | None = None
 _EXEC_LOCK = threading.Lock()
 
 
-def _protected_script_copy(data: bytes, path: str) -> Path:
+def _protected_tree_copy(entries: dict[str, bytes], entry: str) -> Path:
     global _EXEC_ROOT
+    if entry not in entries or len(entries) > 2048:
+        raise _forbidden()
+    total = 0
+    for path, data in entries.items():
+        try:
+            clean = _resource_path(path)
+        except ValueError:
+            raise _forbidden() from None
+        if clean != path or not isinstance(data, (bytes, bytearray)):
+            raise _forbidden()
+        if len(data) > _MAX_FILE:
+            raise _too_large()
+        total += len(data)
+        if total > _MAX_PACKAGE:
+            raise _too_large()
     with _EXEC_LOCK:
         if _EXEC_ROOT is None or not _EXEC_ROOT.is_dir():
             _EXEC_ROOT = Path(tempfile.mkdtemp(prefix='opendirector-skill-exec-'))
@@ -433,16 +502,32 @@ def _protected_script_copy(data: bytes, path: str) -> Path:
             atexit.register(shutil.rmtree, str(_EXEC_ROOT), ignore_errors=True)
         folder = Path(tempfile.mkdtemp(dir=_EXEC_ROOT, prefix='run-'))
         os.chmod(folder, 0o700)
-    target = folder / path.rsplit('/', 1)[-1]
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0)
-    fd = os.open(target, flags, 0o500)
     try:
-        with os.fdopen(fd, 'wb') as stream:
-            stream.write(data)
-        os.chmod(target, 0o500)
+        for path in sorted(entries):
+            parent = folder
+            parts = path.split('/')
+            for part in parts[:-1]:
+                parent = parent / part
+                if not parent.exists():
+                    parent.mkdir(mode=0o700)
+                    os.chmod(parent, 0o700)
+                if _is_link(parent) or not parent.is_dir():
+                    raise _forbidden()
+            target = parent / parts[-1]
+            mode = 0o500 if is_script_path(path) else 0o400
+            flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                     | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0))
+            fd = os.open(target, flags, mode)
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(bytes(entries[path]))
+            os.chmod(target, mode)
     except OSError:
+        shutil.rmtree(folder, ignore_errors=True)
         raise _forbidden() from None
-    return target
+    except ProjectError:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    return folder.joinpath(*entry.split('/'))
 
 
 def helper_script(catalog: list[dict], name: str, path: str) -> Path:
@@ -470,12 +555,38 @@ def helper_script(catalog: list[dict], name: str, path: str) -> Path:
             files = _files(root)
             if path not in files:
                 raise _unavailable()
-            return _protected_script_copy(_read(files[path]), path)
-        return _protected_script_copy(
-            _safe_snapshot_script(root_text, path, _expected_script_digest(item, path)), path)
+            entries = {}
+            total = 0
+            for key, file in sorted(files.items()):
+                data = _read(file)
+                total += len(data)
+                if total > _MAX_PACKAGE:
+                    raise _too_large()
+                entries[key] = data
+            return _protected_tree_copy(entries, path)
+        digests = _inline_expected_digests(item)
+        if digests.get(path) != _expected_script_digest(item, path):
+            raise _forbidden()
+        return _protected_tree_copy(_safe_snapshot_tree(root_text, digests), path)
     if path not in declared:
         raise _forbidden()
     if trust != 'confirmed':
         raise _untrusted()
-    return _protected_script_copy(
-        _safe_snapshot_script(root_text, path, _expected_script_digest(item, path)), path)
+    if _inline(item):
+        digests = _inline_expected_digests(item)
+        if digests.get(path) != _expected_script_digest(item, path):
+            raise _forbidden()
+        return _protected_tree_copy(_safe_snapshot_tree(root_text, digests), path)
+    mapping = item.get('_fileDigests')
+    if not isinstance(mapping, dict) or path not in mapping:
+        raise _forbidden()
+    digests = {}
+    for key, value in mapping.items():
+        try:
+            clean = _resource_path(key)
+        except ValueError:
+            raise _forbidden() from None
+        if clean != key:
+            raise _forbidden()
+        digests[key] = _digest_value(value)
+    return _protected_tree_copy(_safe_snapshot_tree(root_text, digests), path)

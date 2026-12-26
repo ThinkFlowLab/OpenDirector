@@ -67,12 +67,18 @@ def contract_files(name, *, scripts=(), on_demand=(), resources=None):
     return files, contract
 
 
-def entry_from_files(name, *, source='user', layer=None, trust='untrusted', project_scope=None):
+def entry_from_files(name, *, source='user', layer=None, trust='untrusted', project_scope=None,
+                     script_list=None, resource_map=None, on_demand=None):
+    chosen_scripts = list(script_list) if script_list is not None else [
+        ('scripts/run.py', 'import sys\nprint("script-ok", *sys.argv[1:])\n')]
+    chosen_resources = dict(resource_map) if resource_map is not None else {
+        'references/guide.md': 'Guide\n', 'assets/big.json': '{"blob": "' + 'x' * 5000 + '"}\n'}
+    on_demand_paths = tuple(on_demand) if on_demand is not None else ('assets/big.json',)
     files, contract = contract_files(
         name,
-        scripts=[('scripts/run.py', 'import sys\nprint("script-ok", *sys.argv[1:])\n')],
-        resources={'references/guide.md': 'Guide\n', 'assets/big.json': '{"blob": "' + 'x' * 5000 + '"}\n'},
-        on_demand=('assets/big.json',),
+        scripts=chosen_scripts,
+        resources=chosen_resources,
+        on_demand=on_demand_paths,
     )
     document_bytes = files['SKILL.md']
     resources = [
@@ -80,7 +86,7 @@ def entry_from_files(name, *, source='user', layer=None, trust='untrusted', proj
         for path, data in sorted(files.items()) if path != 'SKILL.md'
     ]
     skill_id = uuid4()
-    scripts = ['scripts/run.py']
+    scripts = sorted(path for path, _ in chosen_scripts)
     fingerprint = _fingerprint(document_bytes, [(item['path'], item['data']) for item in resources])
     contract_digest = 'sha256:' + sha256(json.dumps(
         {**contract, 'resources': sorted(contract['resources'], key=lambda item: item['path'])},
@@ -110,7 +116,7 @@ def entry_from_files(name, *, source='user', layer=None, trust='untrusted', proj
         'scriptTrust': trust,
         'scriptApproval': approval,
         'scriptProjectId': project_scope if trust == 'confirmed' else None,
-        'onDemandPaths': ['assets/big.json'],
+        'onDemandPaths': list(on_demand_paths),
     }
 
 
@@ -159,6 +165,43 @@ def test_confirmed_contract_script_writes_executable_only_from_snapshot(tmp_path
                      if 'assets/big.json' not in path.read_text(encoding='utf-8'))
     assert 'big.json' not in turn_blob.read_text(encoding='utf-8')
     assert len(blob_files) == 2
+
+
+def test_confirmed_helper_copy_keeps_sibling_tree_and_rejects_tampering(tmp_path):
+    run_text = (
+        "import runpy, sys\n"
+        "from pathlib import Path\n"
+        "value = runpy.run_path(str(Path(__file__).with_name('sibling.py')))['value']\n"
+        "template = Path(__file__).parents[1].joinpath('templates', 'note.txt').read_text().strip()\n"
+        "print(value, template, *sys.argv[1:])\n"
+    )
+    sibling_text = "value = 'sibling-ok'\n"
+    entry = entry_from_files(
+        'helper-tree', trust='confirmed',
+        script_list=[('scripts/run.py', run_text), ('scripts/sibling.py', sibling_text)],
+        resource_map={'templates/note.txt': 'template-ok\n'},
+        on_demand=(),
+    )
+    ref = write_skill_snapshot(tmp_path, [entry])
+    loaded = load_skill_snapshot(tmp_path, ref)
+    work = tmp_path / 'work'
+    prepare_skills(work, loaded)
+    root = work / '.agents/skills/helper-tree'
+    helper = helper_script(loaded, 'helper-tree', 'scripts/run.py')
+    assert helper != root / 'scripts/run.py'
+    assert (helper.parent / 'sibling.py').read_text(encoding='utf-8') == sibling_text
+    assert (helper.parents[1] / 'templates/note.txt').read_text(encoding='utf-8') == 'template-ok\n'
+    result = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(helper), 'arg'],
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'sibling-ok template-ok arg'
+    sibling = root / 'scripts/sibling.py'
+    sibling.chmod(0o700)
+    sibling.unlink()
+    sibling.write_text("value = 'tampered'\n", encoding='utf-8')
+    with pytest.raises(ProjectError) as error:
+        helper_script(loaded, 'helper-tree', 'scripts/run.py')
+    assert (error.value.status, error.value.code) == (403, 'skill_script_forbidden')
 
 
 def test_untrusted_script_is_not_materialized_read_or_executed(tmp_path):

@@ -158,7 +158,13 @@ def test_cli_fallback_executes_confirmed_materialized_script_and_rejects_tamper(
     from project_paths import project_dir
 
     name = 'Project-Cli'
-    script_text = 'import sys\nprint("cli-ok", *sys.argv[1:])\n'
+    script_text = (
+        'import runpy, sys\n'
+        'from pathlib import Path\n'
+        "value = runpy.run_path(str(Path(__file__).with_name('sibling.py')))['value']\n"
+        "print('cli-ok', value, *sys.argv[1:])\n"
+    )
+    sibling_text = "value = 'cli-sibling'\n"
     pid = str(uuid4())
     with TestClient(create_app(LocalProjects(tmp_path)), headers={
             'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as api:
@@ -166,7 +172,8 @@ def test_cli_fallback_executes_confirmed_materialized_script_and_rejects_tamper(
             'type': 'project.create', 'projectId': pid, 'commandId': str(uuid4()),
             'payload': {'name': 'Cli fallback'}}).status_code == 200
         folder = project_dir(tmp_path, pid) / '.opendirector' / 'skills' / name
-        for relative, content in cli_contract_files(name, script_text).items():
+        for relative, content in cli_contract_files(
+                name, script_text, extra_scripts=[('scripts/sibling.py', sibling_text)]).items():
             target = folder / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
@@ -191,11 +198,18 @@ def test_cli_fallback_executes_confirmed_materialized_script_and_rejects_tamper(
         (materialized / 'scripts').mkdir(parents=True)
         script = materialized / 'scripts' / 'run.py'
         script.write_text(script_text, encoding='utf-8')
+        sibling = materialized / 'scripts' / 'sibling.py'
+        sibling.write_text(sibling_text, encoding='utf-8')
         monkeypatch.setenv('OPENDIRECTOR_SKILL_ROOT', str(work / '.agents' / 'skills'))
         prefix = ['--url', 'http://testserver', '--project', pid, 'skill']
         result = CliRunner().invoke(cli.app, [*prefix, 'exec', name, 'scripts/run.py', '--', 'cli'])
         assert result.exit_code == 0, result.exception
-        assert 'cli-ok cli' in capfd.readouterr().out + result.output
+        assert 'cli-ok cli-sibling cli' in capfd.readouterr().out + result.output
+        sibling.write_text("value = 'tampered'\n", encoding='utf-8')
+        sibling_tampered = CliRunner().invoke(cli.app, [*prefix, 'exec', name, 'scripts/run.py'])
+        assert isinstance(sibling_tampered.exception, ProjectError)
+        assert sibling_tampered.exception.code == 'skill_script_forbidden'
+        sibling.write_text(sibling_text, encoding='utf-8')
         script.unlink()
         script.write_text('print("tampered")\n', encoding='utf-8')
         tampered = CliRunner().invoke(cli.app, [*prefix, 'exec', name, 'scripts/run.py'])

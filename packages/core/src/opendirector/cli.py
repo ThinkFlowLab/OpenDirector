@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import socket
 import shlex
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -34,6 +35,7 @@ from typer._click.exceptions import UsageError
 from typer.core import TyperCommand
 
 from opendirector.agent.skill_resources import SKILL_ENGLISH, helper_script, present
+from opendirector.agent.skill_snapshot import _resource_path
 from opendirector.domain.creation.library_skills import is_script_path
 from opendirector.agent.canvas_links import canvas_link_guide
 from opendirector.agent.command_help import COMMANDS, PLAN_COMPLETE_STEP_HELP, PLAN_SAVE_HELP, command_help
@@ -1520,6 +1522,23 @@ def skill_read(ctx: typer.Context, name: str, path: str):
     emit(skill_content(ctx, name, path))
 
 
+def _materialized_regular(root: Path, path: str) -> bool:
+    try:
+        clean = _resource_path(path)
+    except ValueError:
+        return False
+    if clean != path:
+        return False
+    try:
+        target = root.joinpath(*path.split("/"))
+        if target.resolve() != target.absolute() or root not in target.resolve().parents:
+            return False
+        info = target.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and not stat.S_ISLNK(info.st_mode) and info.st_nlink == 1
+
+
 def _selected_helper_script(ctx: typer.Context, selected: dict, name: str, script: str) -> Path:
     source = selected.get("source")
     if source == "builtin":
@@ -1545,14 +1564,38 @@ def _selected_helper_script(ctx: typer.Context, selected: dict, name: str, scrip
         raise ProjectError("只能运行内置或已确认技能的 Python 辅助脚本。", 403,
                            code="skill_script_forbidden")
     root = os.environ.get("OPENDIRECTOR_SKILL_ROOT")
-    script_detail = skill_content(ctx, name, script)
-    digest = script_detail.get("digest") if isinstance(script_detail, dict) else None
-    item = {
+    base = Path(root) / name if root else None
+    candidates = [script]
+    for item in scripts:
+        if not is_script_path(item):
+            raise ProjectError("只能运行内置或已确认技能的 Python 辅助脚本。", 403,
+                               code="skill_script_forbidden")
+        if item != script:
+            if base is None or not _materialized_regular(base, item):
+                raise ProjectError("只能运行内置或已确认技能的 Python 辅助脚本。", 403,
+                                   code="skill_script_forbidden")
+            if item not in candidates:
+                candidates.append(item)
+    resources = selected.get("resources")
+    if isinstance(resources, list):
+        for item in resources:
+            if (isinstance(item, str) and item not in candidates and base is not None
+                    and _materialized_regular(base, item)):
+                candidates.append(item)
+    digests = {}
+    for item in candidates:
+        detail = skill_content(ctx, name, item)
+        digest = detail.get("digest") if isinstance(detail, dict) else None
+        if not isinstance(digest, str):
+            raise ProjectError("只能运行内置或已确认技能的 Python 辅助脚本。", 403,
+                               code="skill_script_forbidden")
+        digests[item] = digest
+    skill_item = {
         "name": name, "source": source, "scriptTrust": selected.get("scriptTrust", "untrusted"),
-        "scripts": scripts, "_materializedRoot": str(Path(root) / name) if root else "",
-        "_scriptDigests": {script: digest},
+        "scripts": scripts, "_materializedRoot": str(base) if base is not None else "",
+        "_fileDigests": digests,
     }
-    return helper_script([item], name, script)
+    return helper_script([skill_item], name, script)
 
 
 @group("skill").command("exec", context_settings={"allow_extra_args": True},

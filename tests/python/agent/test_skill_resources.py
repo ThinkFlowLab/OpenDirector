@@ -2,6 +2,8 @@
 import os
 import shutil
 import stat
+import subprocess
+import sys
 
 import pytest
 
@@ -121,6 +123,32 @@ def test_only_local_builtin_scripts_can_run(skill, tmp_path, monkeypatch):
     for path in ['scripts/../scripts/helper.py', 'scripts/template.jinja', 'references/helper.py']:
         with pytest.raises(ProjectError):
             helper_script(local, 'example', path)
+
+
+def test_local_builtin_helper_copies_sibling_scripts_and_resources(tmp_path, monkeypatch):
+    monkeypatch.setattr(installation, 'builtin_skills', lambda: tmp_path)
+    root = tmp_path / 'multi'
+    (root / 'scripts').mkdir(parents=True)
+    (root / 'references').mkdir()
+    (root / 'SKILL.md').write_text('Instructions', encoding='utf-8')
+    (root / 'references/note.txt').write_text('note-ok\n', encoding='utf-8')
+    (root / 'scripts/sibling.py').write_text("value = 'builtin-sibling'\n", encoding='utf-8')
+    run_text = (
+        "import runpy, sys\n"
+        "from pathlib import Path\n"
+        "value = runpy.run_path(str(Path(__file__).with_name('sibling.py')))['value']\n"
+        "note = Path(__file__).parents[1].joinpath('references', 'note.txt').read_text().strip()\n"
+        "print(value, note, *sys.argv[1:])\n"
+    )
+    (root / 'scripts/run.py').write_text(run_text, encoding='utf-8')
+    helper = helper_script(catalog(root, 'builtin'), 'multi', 'scripts/run.py')
+    assert helper != root / 'scripts/run.py'
+    assert (helper.parent / 'sibling.py').read_text(encoding='utf-8') == "value = 'builtin-sibling'\n"
+    assert (helper.parents[1] / 'references/note.txt').read_text(encoding='utf-8') == 'note-ok\n'
+    result = subprocess.run([sys.executable, '-I', '-B', str(helper), 'arg'],
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'builtin-sibling note-ok arg'
 
 
 def test_invalid_text_and_oversized_resource(skill):
