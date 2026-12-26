@@ -474,14 +474,15 @@ class ComfyUIInstaller:
                  'installed': self.layout.has_weight(artifact)}
                 for artifact in self.all_files]
 
-    def publish_state(self, state: dict) -> None:
+    def publish_state(self, state: dict, *, best_effort: bool = False) -> bool:
         payload = copy.deepcopy(state)
         path = self.layout.state
         with self._state_lock:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            descriptor, temporary = tempfile.mkstemp(
-                dir=str(path.parent), prefix=f'.{path.name}.', suffix='.tmp')
+            temporary: str | None = None
             try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                descriptor, temporary = tempfile.mkstemp(
+                    dir=str(path.parent), prefix=f'.{path.name}.', suffix='.tmp')
                 with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
                     json.dump(payload, handle, ensure_ascii=False)
                     handle.flush()
@@ -489,18 +490,30 @@ class ComfyUIInstaller:
                 for attempt in range(4):
                     try:
                         os.replace(temporary, path)
+                        temporary = None
                         break
                     except OSError:
                         if attempt == 3:
                             raise
                         time.sleep(0.01 * (attempt + 1))
+            except OSError:
+                if temporary is not None:
+                    try:
+                        os.unlink(temporary)
+                    except OSError:
+                        pass
+                if best_effort:
+                    return False
+                raise
             except BaseException:
-                try:
-                    os.unlink(temporary)
-                except OSError:
-                    pass
+                if temporary is not None:
+                    try:
+                        os.unlink(temporary)
+                    except OSError:
+                        pass
                 raise
             self._state_snapshot = copy.deepcopy(payload)
+            return True
 
     def read_state(self, *, prefer_snapshot: bool = False) -> dict:
         with self._state_lock:
@@ -619,7 +632,7 @@ class ComfyUIInstaller:
         self.layout.ensure()
         if state.get('step') != 'source' or state.get('attemptStartedAt') != now_ms:
             begin_attempt()
-            self.publish_state(state)
+            self.publish_state(state, best_effort=True)
 
         def emit(step: str, **extra) -> None:
             stamp = int(time.time() * 1000)
@@ -648,7 +661,7 @@ class ComfyUIInstaller:
             state['step'] = step
             state.update(extra)
             state['sampledAt'] = stamp
-            self.publish_state(state)
+            self.publish_state(state, best_effort=True)
             if progress:
                 progress({'step': step, **extra})
 
