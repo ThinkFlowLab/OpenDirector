@@ -371,7 +371,6 @@ def test_canvas_import_reuses_library_size_limit(app, client, store, monkeypatch
 
 
 def test_startup_collect_removes_orphan_after_index_write_failure(tmp_path, monkeypatch):
-    """L5: a failed index write leaves an orphan blob that startup reclaims."""
     projects = make_store_case(tmp_path)
     client = make_client_case(make_app_case(tmp_path, projects))
     active_payload = png('red')
@@ -502,3 +501,47 @@ def test_startup_collect_fails_closed_on_unreadable_index(tmp_path):
     assert reopened.index_path.read_text(encoding='utf-8') == '{broken'
     create_app(make_store_case(tmp_path))
     assert orphan.is_file()
+
+
+def test_library_store_reused_by_services_and_canvas_commands(tmp_path, monkeypatch):
+    from opendirector.application.library.subject_library import SubjectLibrary
+    from opendirector.wiring import configure_runtime
+
+    configure_runtime()
+    projects = CreationProjects(make_store_case(tmp_path))
+    calls = []
+    original = LibraryStore.maintain
+
+    def counted(self):
+        calls.append(self.root)
+        return original(self)
+
+    monkeypatch.setattr(LibraryStore, 'maintain', counted)
+    first = Library(projects)
+    second = Library(projects)
+    subjects = SubjectLibrary(projects)
+    assert first.store is second.store is subjects.library.store
+    assert len(calls) == 1
+
+    project_id, session = uuid4(), str(uuid4())
+    assert projects.execute(command(project_id, name='Library reuse')).status == 'applied'
+    projects.open(project_id, session)
+    for index in range(2):
+        receipt = projects.execute(command(
+            project_id, 'canvas.show',
+            item=dict(id=uuid4(), projectId=project_id, kind='text', title=f'Note {index}',
+                      binding=dict(role='empty'))), session=session)
+        assert receipt.status == 'applied', receipt.issues
+    assert len(calls) == 1
+
+    orphan = first.store.blobs / ('d' * 64)
+    orphan.write_bytes(b'orphan')
+    reopened = LibraryStore(tmp_path / '.opendirector')
+    assert not orphan.exists()
+    assert len(calls) == 2
+
+    configure_runtime()
+    third = Library(projects)
+    assert third.store is not reopened
+    assert third.store is not first.store
+    assert len(calls) == 3

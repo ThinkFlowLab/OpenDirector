@@ -147,12 +147,6 @@ class LibraryStore:
         return path.with_name(path.name + '.lock')
 
     def maintain(self) -> list[str] | None:
-        """Reclaim unreferenced blobs and abandoned staging files at startup.
-
-        The persisted index is read and collected under the library lock. Any
-        failure (including an unreadable index or a held lock) fails closed so
-        API startup still succeeds without deleting from uncertain state.
-        """
         try:
             with self.lock:
                 index = self.read()
@@ -165,9 +159,6 @@ class LibraryStore:
         """Remove blob files that no item (active or trashed) still references.
 
         Must be called with a persisted index so a crash cannot orphan bytes.
-        Also removes abandoned `.library-*.tmp` staging files and their lock
-        sidecars, while keeping staging whose liveness lock is still held by a
-        concurrent upload.
         """
         keep = index.referenced()
         removed = []
@@ -252,7 +243,6 @@ class BlobWriter:
             token = uuid4().hex
             path = store.blobs / f'{STAGING_PREFIX}{token}{STAGING_SUFFIX}'
             lock_path = store._staging_lock_path(path)
-            # Staging spans thread-pool calls and its final abort runs on the event loop.
             staging_lock = FileLock(lock_path, thread_local=False)
             try:
                 staging_lock.acquire(timeout=0)
