@@ -5,7 +5,7 @@ description: Assemble script, storyboard, voice and available media into a playa
 
 # 视频导出阶段
 
-把脚本、分镜、配音和可用素材合成为可播放成片，并输出 `video.mp4`、`subtitles.srt` 与 `export-manifest.json`。
+把脚本、分镜、配音和可用素材合成为可播放成片，并输出 `video.mp4`、`subtitles.srt` 与 `export-manifest.json`。完成后将成片、字幕与清单保存在执行目录，并用 `opendirector asset import <文件> --kind <类型>` 注册为工程素材。
 
 ## 合成顺序
 

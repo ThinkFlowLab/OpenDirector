@@ -4,7 +4,7 @@
   "cases": [
     {
       "id": "stage-voice-general",
-      "prompt": "Use stage-voice to generate narration audio for the script and record measured per-line durations.",
+      "prompt": "Use stage-voice to generate narration audio for the script and record measured per-line durations. Write the final content in English and save the deliverable as a project asset named `voice/line-01.mp3`.",
       "fixtures": [
         "script.md"
       ],
@@ -32,7 +32,7 @@
     },
     {
       "id": "stage-voice-short-drama",
-      "prompt": "Use stage-voice to produce single-track narration and subtitle timings for a short-drama episode.",
+      "prompt": "Use stage-voice to produce single-track narration and subtitle timings for a short-drama episode. Write the final content in English and save the deliverable as a project asset named `voice/line-01.mp3`.",
       "fixtures": [
         "script.md"
       ],
@@ -60,7 +60,7 @@
     },
     {
       "id": "stage-voice-ecommerce",
-      "prompt": "Use stage-voice to render a clear product voice-over and timing cues for price and call-to-action lines.",
+      "prompt": "Use stage-voice to render a clear product voice-over and timing cues for price and call-to-action lines. Write the final content in English and save the deliverable as a project asset named `voice/line-01.mp3`.",
       "fixtures": [
         "script.md"
       ],

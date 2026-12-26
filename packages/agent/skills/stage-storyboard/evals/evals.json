@@ -4,7 +4,7 @@
   "cases": [
     {
       "id": "stage-storyboard-general",
-      "prompt": "Use stage-storyboard to turn script.md into a shot table with framing, camera motion, timing and on-screen text.",
+      "prompt": "Use stage-storyboard to turn script.md into a shot table with framing, camera motion, timing and on-screen text. Write the final content in English and save the deliverable as a project asset named `storyboard.md`.",
       "fixtures": [
         "script.md"
       ],
@@ -32,7 +32,7 @@
     },
     {
       "id": "stage-storyboard-short-drama",
-      "prompt": "Use stage-storyboard to plan vertical short-drama shots while keeping character position, clothing and props continuous.",
+      "prompt": "Use stage-storyboard to plan vertical short-drama shots while keeping character position, clothing and props continuous. Write the final content in English and save the deliverable as a project asset named `storyboard.md`.",
       "fixtures": [
         "script.md",
         "characters.md"
@@ -61,7 +61,7 @@
     },
     {
       "id": "stage-storyboard-ecommerce",
-      "prompt": "Use stage-storyboard to plan product wide shots, detail close-ups, usage scenes and call-to-action frames from the script.",
+      "prompt": "Use stage-storyboard to plan product wide shots, detail close-ups, usage scenes and call-to-action frames from the script. Write the final content in English and save the deliverable as a project asset named `storyboard.md`.",
       "fixtures": [
         "script.md"
       ],

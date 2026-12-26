@@ -1,7 +1,7 @@
 {
   "checksums": {
-    "SKILL.md": "0110add8148f65d66c87d111beac127691d1462b9b1bbec675358d285c67c712",
-    "evals/evals.json": "e9e45a9a13af0c769c2afb484d24efbc70987a0459e3b161bda96874a89856fa",
+    "SKILL.md": "5e5300abcef44b65e424c9c6e4803ed35b7dad03d8579341c28a24c9acbed47c",
+    "evals/evals.json": "61930b04bd03c112b3bdb40a41e95db7ceb4f54a52aafc189f55adac3aff64e5",
     "references/checklist.md": "9e2d242e39fc45e449ca86ddc36e70037feb33068c80b9a31d692b23cc67fa03"
   },
   "compatibleRuntime": [
@@ -31,8 +31,8 @@
       "load": "turn",
       "path": "evals/evals.json",
       "role": "example",
-      "sha256": "e9e45a9a13af0c769c2afb484d24efbc70987a0459e3b161bda96874a89856fa",
-      "size": 3941
+      "sha256": "61930b04bd03c112b3bdb40a41e95db7ceb4f54a52aafc189f55adac3aff64e5",
+      "size": 4443
     },
     {
       "executable": false,

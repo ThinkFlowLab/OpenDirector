@@ -5,7 +5,7 @@ description: Turn a video brief into a timed narration and scene script with aud
 
 # 视频脚本阶段
 
-把一句创意简报变成可拍摄、可配音、可验收的脚本。输出 `script.md`，不要在这一阶段直接生成视频。
+把一句创意简报变成可拍摄、可配音、可验收的脚本。输出 `script.md`，不要在这一阶段直接生成视频。完成后将 `script.md` 保存在执行目录，并用 `opendirector asset import script.md --kind document` 注册为工程素材。
 
 ## 输入核对
 

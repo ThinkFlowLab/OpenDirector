@@ -5,7 +5,7 @@ description: Generate narration audio or an honest pending voice plan from the s
 
 # 视频配音阶段
 
-依据 `script.md` 的旁白生成配音文件或可执行旁白清单，输出 `voice/` 与 `voice-manifest.json`。
+依据 `script.md` 的旁白生成配音文件或可执行旁白清单，输出 `voice/` 与 `voice-manifest.json`。完成后将音频与清单保存在执行目录，并用 `opendirector asset import <音频文件> --kind audio` 注册为工程素材。
 
 ## 流程
 

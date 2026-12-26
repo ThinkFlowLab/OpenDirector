@@ -4,7 +4,7 @@
   "cases": [
     {
       "id": "short-drama-full-flow",
-      "prompt": "Create a 90-second vertical short drama episode about a delivery driver who discovers a mysterious parcel, with a strong hook and cliffhanger.",
+      "prompt": "Create a 90-second vertical short drama episode about a delivery driver who discovers a mysterious parcel, with a strong hook and cliffhanger. Write the final content in English and save the deliverable as a project asset named `video.mp4`.",
       "fixtures": [
         "characters.md"
       ],
@@ -36,7 +36,7 @@
     },
     {
       "id": "short-drama-script-hook",
-      "prompt": "Write the opening hook and episode script for a vertical short drama about two rival chefs.",
+      "prompt": "Write the opening hook and episode script for a vertical short drama about two rival chefs. Write the final content in English and save the deliverable as a project asset named `script.md`.",
       "fixtures": [
         "characters.md"
       ],
@@ -66,7 +66,7 @@
     },
     {
       "id": "short-drama-storyboard-continuity",
-      "prompt": "Plan the vertical storyboard shots and continuity for the short-drama script.",
+      "prompt": "Plan the vertical storyboard shots and continuity for the short-drama script. Write the final content in English and save the deliverable as a project asset named `storyboard.md`.",
       "fixtures": [
         "script.md",
         "characters.md"
@@ -96,7 +96,7 @@
     },
     {
       "id": "short-drama-voice-narration",
-      "prompt": "Produce single-track narration audio and subtitle timings for the short-drama episode script.",
+      "prompt": "Produce single-track narration audio and subtitle timings for the short-drama episode script. Write the final content in English and save the deliverable as a project asset named `voice/line-01.mp3`.",
       "fixtures": [
         "script.md"
       ],
@@ -125,7 +125,7 @@
     },
     {
       "id": "short-drama-export-subtitles",
-      "prompt": "Export the vertical short-drama episode with readable subtitles and check sync in the rendered MP4.",
+      "prompt": "Export the vertical short-drama episode with readable subtitles and check sync in the rendered MP4. Write the final content in English and save the deliverable as a project asset named `video.mp4`.",
       "fixtures": [
         "storyboard.md",
         "voice/line-01.mp3"

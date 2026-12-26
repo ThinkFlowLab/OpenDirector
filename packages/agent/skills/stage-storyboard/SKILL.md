@@ -5,7 +5,7 @@ description: Convert a script into a shot-by-shot storyboard with framing, camer
 
 # 视频分镜阶段
 
-把 `script.md` 转成可执行的镜头表 `storyboard.md`。只做分镜规划，不虚构已经生成的图片或视频文件。
+把 `script.md` 转成可执行的镜头表 `storyboard.md`。只做分镜规划，不虚构已经生成的图片或视频文件。完成后将 `storyboard.md` 保存在执行目录，并用 `opendirector asset import storyboard.md --kind document` 注册为工程素材。
 
 ## 镜头表
 
