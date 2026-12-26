@@ -278,3 +278,23 @@ def test_skill_coverage_matrix_references_existing_evidence(filename):
         assert case_id in {case['id'] for case in evals['cases']}
         text = (SKILLS / playbook / 'SKILL.md').read_text(encoding='utf-8')
         assert re.search(rf'^{re.escape(anchor)}$', text, re.MULTILINE), anchor
+
+
+def test_skill_asset_import_kinds_and_eval_artifact_kinds_are_valid():
+    media_kinds = {'text', 'image', 'video', 'audio', 'file'}
+    eval_kinds = {'document', 'text', 'asset', 'image', 'video', 'audio', 'timeline', 'plan',
+                  'verification', 'prompt', 'edit', 'commands'}
+    suffix_kinds = {'.md': 'text', '.srt': 'text', '.json': 'text', '.txt': 'text',
+                    '.mp3': 'audio', '.wav': 'audio', '.mp4': 'video'}
+    for folder in sorted(SKILLS / name for name in PLAYBOOKS | SHARED_STAGES):
+        document = (folder / 'SKILL.md').read_text(encoding='utf-8')
+        for source, kind in re.findall(r'opendirector asset import ([^\s`]+) --kind ([a-z]+)', document):
+            assert kind in media_kinds, (folder.name, source, kind)
+            suffix = Path(source).suffix.lower()
+            if suffix in suffix_kinds:
+                assert kind == suffix_kinds[suffix], (folder.name, source, kind)
+        evals = json.loads((folder / 'evals' / 'evals.json').read_text(encoding='utf-8'))
+        for case in evals['cases']:
+            artifacts = case.get('expect', {}).get('artifacts', [])
+            for artifact in artifacts:
+                assert artifact['kind'] in eval_kinds, (folder.name, case['id'], artifact)
