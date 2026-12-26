@@ -92,6 +92,7 @@ ENGLISH_BY_CODE = {
     'local_h3_download': 'A model file could not be downloaded. Check the connection and retry.',
     'local_h3_integrity': 'A downloaded model file failed verification and was removed.',
     'local_h3_source': 'The ComfyUI source could not be obtained. Check the connection and retry.',
+    'local_model_python': 'The local Python environment could not be prepared.',
     'local_h3_python': 'The local Python environment could not be prepared.',
     'local_h3_prompt': 'ComfyUI rejected the generation request.',
     'local_h3_generation': 'Local H3 generation failed.',

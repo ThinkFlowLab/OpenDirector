@@ -14,6 +14,10 @@ import {
 } from "../../backend/localModels.ts";
 import { useI18n } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
+import {
+  buildDeploymentLogReport,
+  diagnosticHint,
+} from "./deploymentLogReport.ts";
 import "./deployment-logs.css";
 
 type Props = {
@@ -23,23 +27,6 @@ type Props = {
   deployment?: LocalDeployment;
   device: LocalModelsSnapshot["device"];
 };
-
-function hint(text: string): MessageKey | undefined {
-  if (/no module named ['"]?uv\b/i.test(text)) return "localLogs.uv";
-  if (/no module named/i.test(text)) return "localLogs.module";
-  if (/out of memory|memoryerror|cannot allocate memory/i.test(text))
-    return "localLogs.memory";
-  if (/no space left|disk full/i.test(text)) return "localModels.error.disk";
-  if (
-    /connection (refused|reset)|timed? ?out|network is unreachable|failed to connect/i.test(
-      text,
-    )
-  )
-    return "localLogs.network";
-  if (/permission denied|access denied|403 forbidden/i.test(text))
-    return "localLogs.access";
-  if (/address already in use/i.test(text)) return "localLogs.port";
-}
 
 function highlighted(text: string, query: string) {
   if (!query) return text;
@@ -135,7 +122,7 @@ function LogView({
     (failed || legacy) &&
     [...rows]
       .reverse()
-      .map((r) => hint(r.text))
+      .map((r) => diagnosticHint(r.text))
       .find(Boolean);
   const last = Math.max(0, ...parts.map((p) => p.modified || 0));
   const label = (phase: Stage) => t(("localLogs." + phase) as MessageKey);
@@ -143,31 +130,20 @@ function LogView({
   const plain = visible
     .map((r) => "[" + label(r.phase) + "] " + r.text)
     .join("\n");
-  const report = [
+  const report = buildDeploymentLogReport({
     recipe,
     engine,
-    t("localLogs.device") +
-      " · " +
-      [
-        device.platform,
-        device.arch,
-        device.gpuName,
-        device.memoryBytes &&
-          Math.round(device.memoryBytes / 1024 ** 3) + " GiB",
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    selected?.started && date(selected.started),
-    selected?.id,
-    ...parts
-      .filter((p) => p.time)
-      .map((p) => date(p.time!) + " · " + label(p.phase)),
-    selected?.error || (!attempt && deployment?.errorCode),
-    diagnosis && t(diagnosis),
-    ...rows.slice(-80).map((r) => "[" + label(r.phase) + "] " + r.text),
-  ]
-    .filter(Boolean)
-    .join("\n");
+    device,
+    selected,
+    attempt,
+    deployment,
+    parts,
+    rows,
+    diagnosis,
+    label,
+    date,
+    t,
+  });
   const boundary = parts.reduce((n, p) => n + p.cursor, 0);
   function jump() {
     const box = viewport.current;

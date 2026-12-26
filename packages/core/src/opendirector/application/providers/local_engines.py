@@ -377,6 +377,20 @@ class OmniEngine:
             await self.service.remove(key)
 
 
+def _install_error_code(error: Exception) -> str:
+    if isinstance(error, ProjectError):
+        return error.code
+    code = getattr(error, 'code', None)
+    if code == 'local_runtime_in_use':
+        return code
+    return {
+        'local_h3_space': 'local_model_disk',
+        'local_h3_source': 'local_model_runtime',
+        'local_h3_python': 'local_model_runtime',
+        'local_model_python': 'local_model_runtime',
+    }.get(code, 'local_model_download')
+
+
 class ComfyEngine:
     kind: str
 
@@ -424,9 +438,13 @@ class ComfyEngine:
 
     @property
     def failure_code(self) -> str | None:
+        if not self.failure:
+            return None
+        if getattr(self, '_failure_code', None):
+            return self._failure_code
         if self.failure == 'local_runtime_in_use':
             return self.failure
-        return 'local_model_download' if self.failure else None
+        return 'local_model_download'
 
     @property
     def installing(self) -> bool:
@@ -512,6 +530,7 @@ class ComfyEngine:
                     'local_h3_download': 'local_model_download',
                     'local_h3_source': 'local_model_runtime',
                     'local_h3_python': 'local_model_runtime',
+                    'local_model_python': 'local_model_runtime',
                     'local_h3_space': 'local_model_disk',
                 }.get(code, code)
                 self.runtime_stage = None
@@ -658,6 +677,7 @@ class H3LiteEngine(ComfyEngine):
         if not set(capabilities).issubset(h3_lite.CAPABILITY_IDS):
             raise local_error('local_model_recipe', 422)
         self.failure = None
+        self._failure_code = None
 
         def run() -> None:
             try:
@@ -666,6 +686,7 @@ class H3LiteEngine(ComfyEngine):
                 self.logs.mark('stopped')
             except Exception as error:
                 logger.exception('H3 installation or registration failed')
+                self._failure_code = _install_error_code(error)
                 self.failure = error.code if getattr(error, 'code', None) == 'local_runtime_in_use' else str(error)
                 self.logs.mark('failed', error=self.failure_code)
 
@@ -790,12 +811,7 @@ class ComfyImageEngine(ComfyEngine):
             self.start_and_connect(accelerated)
         except Exception as error:
             logger.exception('%s installation or startup failed', self.directory_key)
-            if isinstance(error, ProjectError):
-                self.failure = error.code
-            else:
-                self.failure = {'local_h3_space': 'local_model_disk', 'local_h3_source': 'local_model_runtime',
-                                'local_h3_python': 'local_model_runtime'}.get(getattr(error, 'code', None), 'local_model_download')
-
+            self.failure = _install_error_code(error)
             self.logs.mark('failed', error=self.failure)
 
     def start_and_connect(self, accelerated: bool | None) -> None:

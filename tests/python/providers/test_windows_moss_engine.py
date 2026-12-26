@@ -426,10 +426,77 @@ def test_moss_install_failure_keeps_child_output(tmp_path, monkeypatch):
 
     monkeypatch.setattr(installer, 'install', fail)
     engine.install(False)
+    deployment = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert deployment is not None
+    assert deployment['state'] == 'failed'
+    assert deployment['errorCode'] == 'local_model_runtime'
     logs = asyncio.run(LocalEngines(engine).logs(moss.RECIPE_ID, '', (), ''))
     assert logs['options'][0]['error'] == 'local_model_runtime'
     assert logs['parts'][0]['rows'] == [
-        ['error', 'ERROR: missing wheel'], ['error', 'ERROR [local_h3_python]']]
+        ['error', 'ERROR: missing wheel'], ['error', 'ERROR [local_model_python]']]
+    assert 'local_h3_python' not in str(logs)
+
+
+def test_h3_install_failure_uses_shared_python_code_and_redacts_secrets(tmp_path, monkeypatch):
+    from opendirector.application.providers.local_engines import H3LiteEngine, h3_lite
+
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path), busy=lambda _: False)
+    engine = H3LiteEngine(h3_lite.H3LiteManager(tmp_path / 'h3'), host)
+    installer = engine.manager.installer
+    child_script = (
+        'import sys; '
+        'print("Authorization: Bearer hf_secret_token_12345", flush=True); '
+        'print("Fetching https://mirror.example.com/wheels/pkg.whl", flush=True); '
+        'sys.exit("ERROR: pip missing")'
+    )
+
+    monkeypatch.setattr(
+        installer, 'install', lambda **kwargs: installer._run([sys.executable, '-c', child_script])
+    )
+    engine.begin_install(True, [next(iter(h3_lite.CAPABILITY_IDS))])
+    engine.worker.join(timeout=5)
+    recipe_id = engine.recipes()[0].id
+    deployment = asyncio.run(engine.deployment(recipe_id))
+    assert deployment is not None
+    assert deployment['state'] == 'failed'
+    assert deployment['errorCode'] == 'local_model_runtime'
+    logs = asyncio.run(LocalEngines(engine).logs(recipe_id, '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_runtime'
+    assert logs['parts'][0]['rows'] == [
+        ['info', '[REDACTED]'],
+        ['info', 'Fetching [URL]'],
+        ['error', 'ERROR: pip missing'],
+        ['error', 'ERROR [local_model_python]'],
+    ]
+    assert 'hf_secret_token_12345' not in str(logs)
+    assert 'mirror.example.com' not in str(logs)
+    assert 'local_h3_python' not in str(logs)
+
+
+def test_extractor_failure_uses_source_error_code_and_english_localization(tmp_path, monkeypatch):
+    from opendirector_api.localization import ENGLISH_BY_CODE
+
+    installer = MossInstaller(tmp_path)
+    extractor = tmp_path / '7zr.exe'
+    package = tmp_path / 'portable.7z'
+    wheel = tmp_path / 'msvc.whl'
+    for item in (extractor, package, wheel):
+        item.write_bytes(b'x')
+
+    responses = iter([(extractor, package), wheel])
+    monkeypatch.setattr(installer, '_from_source', lambda route, transfer: next(responses))
+    real_run = installer._run
+    monkeypatch.setattr(
+        installer,
+        '_run',
+        lambda args: real_run([sys.executable, '-c', 'import sys; sys.exit("ERROR: corrupt 7z archive")']),
+    )
+    with pytest.raises(ComfyUIError) as error:
+        installer.ensure_source()
+    assert error.value.code == 'local_h3_source'
+    assert 'corrupt 7z archive' in str(error.value)
+    assert ENGLISH_BY_CODE['local_model_python'] == ENGLISH_BY_CODE['local_h3_python']
 
 
 def test_moss_corrupt_cached_weight_requires_replacement_space(tmp_path, monkeypatch):
