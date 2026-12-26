@@ -1156,12 +1156,12 @@ class SkillLibrary:
                 if sidecar is None:
                     raise _trust_not_required_error()
                 try:
-                    contract = parse_contract_schema(
-                        self.store.read_blob(sidecar.digest), latest.metadata.name,
+                    contract, _, scripts = self._stored_contract(
+                        latest.metadata.name, latest.document, latest.resources,
+                        verify_blobs=True,
                     )
                 except (SkillContractInvalidError, SkillContractTooLargeError):
                     raise _contract_error() from None
-                scripts = contract_scripts(contract)
                 if not scripts:
                     raise _trust_not_required_error()
                 trust_key = f'user:{key}'
@@ -1317,16 +1317,49 @@ class SkillLibrary:
                             project_id: str | None) -> tuple[str, str, str, str | None]:
         return (str(skill_root), source, layer, project_id)
 
+    def _stored_contract(self, name: str, document_digest: str,
+                         resources: tuple[SkillResource, ...], *,
+                         verify_blobs: bool = False) -> tuple[SkillContract | None, str | None, tuple[str, ...]]:
+        sidecar = next((resource for resource in resources if resource.path == 'skill.json'), None)
+        if sidecar is None:
+            return None, None, ()
+        data = self.store.read_blob(sidecar.digest)
+        if verify_blobs:
+            files = {'SKILL.md': self.store.read_blob(document_digest)}
+            for resource in resources:
+                if resource.path != 'skill.json':
+                    files[resource.path] = self.store.read_blob(resource.digest)
+            contract, digest = parse_contract_files(data, name, files)
+            return contract, digest, contract_scripts(contract)
+        contract = parse_contract_schema(data, name)
+        stored = {resource.path: resource for resource in resources if resource.path != 'skill.json'}
+        declared = {item.path: item for item in contract.resources}
+        if set(declared) != set(stored):
+            raise SkillContractInvalidError('declared resources must match stored resources')
+        if set(contract.checksums) != {'SKILL.md', *declared}:
+            raise SkillContractInvalidError('checksums must cover SKILL.md and every declared resource')
+        if contract.checksums['SKILL.md'] != document_digest:
+            raise SkillContractInvalidError('SKILL.md checksum mismatch')
+        for path, item in declared.items():
+            resource = stored[path]
+            if item.size != resource.size or item.sha256 != resource.digest:
+                raise SkillContractInvalidError(f'resource mismatch: {path}')
+            if contract.checksums[path] != resource.digest:
+                raise SkillContractInvalidError(f'resource checksum mismatch: {path}')
+        return contract, contract_fingerprint(contract), contract_scripts(contract)
+
     @staticmethod
-    def _contract_for_entry(metadata: SkillMetadata, resources: tuple[_Resource, ...]) -> tuple[SkillContract | None, str | None, tuple[str, ...]]:
+    def _contract_for_entry(metadata: SkillMetadata, document_bytes: bytes,
+                            resources: tuple[_Resource, ...]) -> tuple[SkillContract | None, str | None, tuple[str, ...]]:
         item = next((resource for resource in resources if resource.path == 'skill.json'), None)
         if item is None:
             return None, None, ()
+        files = {'SKILL.md': document_bytes, **{resource.path: resource.data for resource in resources}}
         try:
-            contract = parse_contract_schema(item.data, metadata.name)
+            contract, digest = parse_contract_files(item.data, metadata.name, files)
         except (SkillContractInvalidError, SkillContractTooLargeError):
             return None, None, ()
-        return contract, contract_fingerprint(contract), contract_scripts(contract)
+        return contract, digest, contract_scripts(contract)
 
     def _remember_readonly(self, cache_key, signature, meta: _ReadOnlyMeta | None,
                            fingerprint: str | None = None) -> None:
@@ -1530,7 +1563,6 @@ class SkillLibrary:
                 digest.update(rel.encode('utf-8') + b'\0' + content_digest)
             if meta.contract is not None and not self._readonly_contract_matches(
                     meta.contract, normalized_files, meta.document_digest.hex()):
-                meta.contract_error = True
                 return None
             fingerprint = 'sha256:' + digest.hexdigest()
         except OSError:
@@ -1689,19 +1721,18 @@ class SkillLibrary:
 
     def _entry_candidate(self, entry: SkillEntry) -> _Candidate:
         latest = entry.versions[-1]
-        sidecar = next((resource for resource in latest.resources if resource.path == 'skill.json'), None)
         contract = None
         contract_digest = None
         scripts: tuple[str, ...] = ()
-        if sidecar is not None:
-            data = self.store.read_blob(sidecar.digest)
+        if any(resource.path == 'skill.json' for resource in latest.resources):
             try:
-                contract = parse_contract_schema(data, latest.metadata.name)
+                contract, contract_digest, scripts = self._stored_contract(
+                    latest.metadata.name, latest.document, latest.resources,
+                )
             except (SkillContractInvalidError, SkillContractTooLargeError):
                 contract = None
-            else:
-                contract_digest = contract_fingerprint(contract)
-                scripts = contract_scripts(contract)
+                contract_digest = None
+                scripts = ()
         return _Candidate(
             id=entry.id,
             source='user',
@@ -1936,7 +1967,7 @@ class SkillLibrary:
                 resources.append(_Resource(resource.path, data, resource.digest, resource.size, text))
             resource_tuple = tuple(resources)
             contract, contract_digest, scripts = self._contract_for_entry(
-                selected.metadata, resource_tuple,
+                selected.metadata, document_bytes, resource_tuple,
             )
             script_trust, script_approval = self._trust_state(
                 index, layer='user', project_id=None, skill_id=entry.id,
@@ -2063,6 +2094,12 @@ class SkillLibrary:
             checksums = {**contract.checksums, 'SKILL.md': _digest_bytes(document_bytes)}
             contract = contract.model_copy(update={'name': new_name, 'checksums': checksums})
             contract_bytes = render_contract(contract)
+            try:
+                contract = parse_contract_schema(contract_bytes, new_name)
+            except SkillContractTooLargeError:
+                raise _contract_too_large() from None
+            except SkillContractInvalidError:
+                raise _contract_error() from None
             contract_text = contract_bytes.decode('utf-8')
             resources = tuple(
                 _Resource('skill.json', contract_bytes, _digest_bytes(contract_bytes),

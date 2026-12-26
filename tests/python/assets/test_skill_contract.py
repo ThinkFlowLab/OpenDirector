@@ -591,3 +591,72 @@ def test_readonly_sidecar_validation_defers_off_page_resource_reads(env, monkeyp
     detail = service.get(page.id, project_id=project_id)
     assert detail.contract == page.contract
     assert detail.documentFingerprint == page.documentFingerprint
+
+def test_readonly_page_checksum_mismatch_is_isolated(env):
+    project_id, directory = make_project(env.tmp)
+    root = directory / '.opendirector' / 'skills'
+    write_project_skill(root, 'good-skill', resources={'references/guide.md': 'Guide\n'})
+    bad_root, _ = write_project_skill(root, 'bad-skill', resources={'references/guide.md': 'Guide\n'})
+    service = SkillLibrary(CreationProjects(env.local))
+    listing = service.list(source='project', project_id=project_id)
+    assert sorted(item.name for item in listing.items) == ['bad-skill', 'good-skill']
+    bad = next(item for item in listing.items if item.name == 'bad-skill')
+    (bad_root / 'references' / 'guide.md').write_text('Tampered\n', encoding='utf-8')
+    after = service.list(source='project', project_id=project_id)
+    assert [item.name for item in after.items] == ['good-skill']
+    with pytest.raises(ProjectError) as error:
+        service.get(bad.id, project_id=project_id)
+    assert (error.value.status, error.value.code) == (422, 'skill_contract_invalid')
+
+
+def test_copy_rejects_contract_that_becomes_self_dependency(env):
+    created, _ = import_zip(
+        env.client, 'dep-owner',
+        contract_mut=lambda contract: contract.update(dependencies=['copy-target']),
+    )
+    assert created.status_code == 200, created.text
+    skill_id = created.json()['skillId']
+    copied = env.client.post(f'/api/library/skills/{skill_id}/copy', json={
+        'operationId': 'self-dep-copy', 'name': 'copy-target'})
+    assert (copied.status_code, copied.json()['code']) == (422, 'skill_contract_invalid')
+    detail = env.client.get(f'/api/library/skills/{skill_id}').json()
+    assert detail['contract']['name'] == 'dep-owner'
+
+
+def test_corrupted_stored_user_sidecar_is_degraded_and_not_trusted(env):
+    from opendirector.application.library.skill_library import _document_fingerprint
+    from opendirector.infrastructure.skill_library_store import SkillLibraryStore
+
+    created, _ = import_zip(
+        env.client, 'Corrupt-User',
+        scripts=[('scripts/run.py', 'print("run")\n')],
+        resources={'references/guide.md': 'Guide\n'},
+    )
+    assert created.status_code == 200, created.text
+    skill_id = created.json()['skillId']
+    store = SkillLibraryStore(env.tmp / '.opendirector')
+    index_path = env.tmp / '.opendirector' / 'skill-library' / 'index.json'
+    modern = json.loads(index_path.read_text(encoding='utf-8'))
+    version = modern['entries'][skill_id]['versions'][0]
+    sidecar = next(item for item in version['resources'] if item['path'] == 'skill.json')
+    changed = json.loads(store.read_blob(sidecar['digest']).decode('utf-8'))
+    changed['checksums']['SKILL.md'] = '0' * 64
+    data = json.dumps(changed, ensure_ascii=False, sort_keys=True).encode('utf-8')
+    store.put_blob(data)
+    sidecar['digest'] = sha256(data).hexdigest()
+    sidecar['size'] = len(data)
+    files = {'SKILL.md': store.read_blob(version['document'])}
+    for resource in version['resources']:
+        files[resource['path']] = store.read_blob(resource['digest'])
+    version['documentFingerprint'] = _document_fingerprint(files)
+    index_path.write_text(json.dumps(modern, ensure_ascii=False), encoding='utf-8')
+    service = SkillLibrary(CreationProjects(env.local))
+    items = service.list(source='user').items
+    assert [item.name for item in items] == ['Corrupt-User']
+    assert items[0].contract is None and items[0].scripts == ()
+    detail = service.get(skill_id)
+    assert detail.contract is None and detail.scripts == ()
+    trusted = env.client.post(f'/api/library/skills/{skill_id}/trust', json={
+        'operationId': 'corrupt-trust', 'expectedVersion': 1})
+    assert (trusted.status_code, trusted.json()['code']) == (422, 'skill_contract_invalid')
+    assert service.get(skill_id).scriptTrust == 'untrusted'

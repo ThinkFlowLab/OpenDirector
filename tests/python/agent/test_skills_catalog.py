@@ -243,3 +243,17 @@ def test_large_catalog_and_concurrent_requests_complete_without_subprocesses(env
         responses = list(pool.map(lambda _: client.get(root + '/assistant/skills'), range(30)))
     assert all(response.status_code == 200 for response in responses)
     assert all(len(response.json()) == COUNT for response in responses)
+
+def test_legacy_external_row_with_invalid_sidecar_degrades_to_legacy(env):
+    local, client, root, project_id, directory, builtin = env
+    folder = write_skill(directory / '.opendirector' / 'skills', 'legacy-sidecar', 'legacy')
+    (folder / 'skill.json').write_text(
+        '{"schemaVersion": 1, "name": "legacy-sidecar"}', encoding='utf-8')
+    entries = skills_module.legacy_skill_entries([{
+        'name': 'legacy-sidecar', 'description': 'legacy', 'source': 'project',
+        'filePath': str(folder / 'SKILL.md'),
+    }], ['legacy-sidecar'])
+    assert len(entries) == 1
+    assert entries[0]['contract'] is None
+    assert entries[0]['scripts'] == [] and entries[0]['onDemandPaths'] == []
+    assert 'skill.json' in {resource['path'] for resource in entries[0]['resources']}

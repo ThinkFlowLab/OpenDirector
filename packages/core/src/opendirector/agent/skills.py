@@ -372,7 +372,7 @@ def _legacy_entry(row: dict) -> dict:
                 sidecar, name, {'SKILL.md': document_bytes, **dict(resources)},
             )
         except (SkillContractInvalidError, SkillContractTooLargeError):
-            raise _snapshot_unavailable() from None
+            contract, contract_digest = None, None
         scripts = list(contract_scripts(contract))
         on_demand = list(contract_on_demand_paths(contract))
     script_trust = 'builtin' if source == 'builtin' else 'untrusted'
