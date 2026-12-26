@@ -1097,6 +1097,71 @@ def test_startup_sweep_preserves_staging_for_symlink_journal(storage, tmp_path):
     assert (projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock').exists()
 
 
+def test_sweep_skips_expiry_when_pending_journal_enumeration_fails(storage, monkeypatch):
+    from opendirector.infrastructure import creation_uploads_retention
+
+    projects, project_id, session = storage
+    info = upload(storage, 'unreadable-journal-dir.png')
+    age_upload_staging(projects, project_id, info.id, 8 * 86400)
+    original = creation_uploads_retention.os.scandir
+
+    def deny_intents(path):
+        if Path(path) == projects.intents:
+            raise PermissionError('journal directory is unreadable')
+        return original(path)
+
+    monkeypatch.setattr(creation_uploads_retention.os, 'scandir', deny_intents)
+    result = creation_uploads_retention.sweep_expired_uploads(projects.state_dir)
+
+    assert result == {'handles': 0, 'locks': 0}
+    folder = upload_directory(projects.state_dir, project_id, info.id)
+    assert (folder / 'content').read_bytes() == png()
+    assert (projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock').exists()
+
+
+@pytest.mark.parametrize('kind', ['file', 'symlink'])
+def test_sweep_skips_expiry_when_pending_journal_path_is_invalid(storage, tmp_path, kind):
+    from opendirector.infrastructure.creation_uploads_retention import sweep_expired_uploads
+
+    projects, project_id, session = storage
+    info = upload(storage, f'invalid-journal-{kind}.png')
+    age_upload_staging(projects, project_id, info.id, 8 * 86400)
+    projects.intents.rmdir()
+    if kind == 'file':
+        projects.intents.write_text('[]', encoding='utf-8')
+    else:
+        target = tmp_path / 'intents-target'
+        target.mkdir()
+        try:
+            projects.intents.symlink_to(target, target_is_directory=True)
+        except OSError:
+            if os.name == 'nt':
+                pytest.skip('directory symlinks require an optional Windows privilege')
+            raise
+
+    result = sweep_expired_uploads(projects.state_dir)
+
+    assert result == {'handles': 0, 'locks': 0}
+    folder = upload_directory(projects.state_dir, project_id, info.id)
+    assert (folder / 'content').read_bytes() == png()
+    assert (projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock').exists()
+
+
+def test_sweep_removes_expired_staging_when_pending_journal_dir_absent(storage):
+    from opendirector.infrastructure.creation_uploads_retention import sweep_expired_uploads
+
+    projects, project_id, session = storage
+    info = upload(storage, 'no-journal-dir.png')
+    age_upload_staging(projects, project_id, info.id, 8 * 86400)
+    projects.intents.rmdir()
+
+    result = sweep_expired_uploads(projects.state_dir)
+
+    assert result == {'handles': 1, 'locks': 1}
+    assert not upload_directory(projects.state_dir, project_id, info.id).exists()
+    assert not (projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock').exists()
+
+
 def test_upload_begin_recreates_project_parent_removed_by_sweep(storage, monkeypatch):
     from opendirector.infrastructure import creation_uploads
     from opendirector.infrastructure.creation_uploads_retention import sweep_expired_uploads

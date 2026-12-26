@@ -72,13 +72,19 @@ def _pending_upload_handles(state_dir):
     protected = set()
     protected_projects = set()
     intents = state_dir / 'creation-commits'
-    if is_reparse_or_link(intents) or not intents.is_dir():
+    try:
+        info = os.lstat(intents)
+    except FileNotFoundError:
         return protected, protected_projects
+    except OSError:
+        return None
+    if is_reparse_or_link(intents) or not stat.S_ISDIR(info.st_mode):
+        return None
     try:
         with os.scandir(intents) as entries:
             journals = list(entries)
     except OSError:
-        return protected, protected_projects
+        return None
     for entry in journals:
         if not entry.name.endswith('.json'):
             continue
@@ -278,7 +284,10 @@ def sweep_expired_uploads(state_dir, *, now=None):
     except ProjectError:
         return {'handles': 0, 'locks': 0}
     cutoff = (time.time() if now is None else now) - creation_upload_retention_seconds()
-    protected, protected_projects = _pending_upload_handles(state_dir)
+    pending = _pending_upload_handles(state_dir)
+    if pending is None:
+        return {'handles': 0, 'locks': 0}
+    protected, protected_projects = pending
     root = state_dir / 'creation-uploads'
     if not is_reparse_or_link(root) and root.is_dir():
         try:
