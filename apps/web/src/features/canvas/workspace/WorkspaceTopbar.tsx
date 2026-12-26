@@ -5,6 +5,7 @@ import { errorMessage } from "../../../backend/api.ts";
 import type { EditingState } from "../../../backend/editSession.ts";
 import { openWorkspaceProject, workspaceProjection } from "../../../backend/workspace";
 import type { Translate } from "../../../i18n/I18nProvider.tsx";
+import { communityLocaleLabel, supportedLocales } from "../../../i18n/community.ts";
 import type { Locale } from "../../../i18n/types.ts";
 import type { CanvasNode } from "../../providers/model.ts";
 import { CanvasIcon } from "../CanvasIcon";
@@ -115,6 +116,15 @@ export function WorkspaceTopbar({
   onImportDocument,
   onOpenSettings,
 }: WorkspaceTopbarProps) {
+  const languageOptions = supportedLocales().map((code) => ({
+    code,
+    label:
+      code === "zh-CN"
+        ? t("common.chinese")
+        : code === "en-US"
+          ? t("common.englishShort")
+          : (communityLocaleLabel(code) ?? code),
+  }));
   return (
     <header className="cw-topbar">
       <div className="cw-project-heading">
@@ -145,23 +155,25 @@ export function WorkspaceTopbar({
           role="group"
           aria-label={t("common.language")}
         >
-          <button
-            type="button"
-            className={locale === "zh-CN" ? "is-active" : ""}
-            aria-pressed={locale === "zh-CN"}
-            onClick={() => setLocale("zh-CN")}
-          >
-            {t("common.chinese")}
-          </button>
-          <span aria-hidden="true">|</span>
-          <button
-            type="button"
-            className={locale === "en-US" ? "is-active" : ""}
-            aria-pressed={locale === "en-US"}
-            onClick={() => setLocale("en-US")}
-          >
-            {t("common.englishShort")}
-          </button>
+          {languageOptions.flatMap((option, index) => {
+            const button = (
+              <button
+                key={option.code}
+                type="button"
+                className={locale === option.code ? "is-active" : ""}
+                aria-pressed={locale === option.code}
+                onClick={() => setLocale(option.code)}
+              >
+                {option.label}
+              </button>
+            );
+            return index === 0
+              ? [button]
+              : [
+                  <span key={`${option.code}-separator`} aria-hidden="true">|</span>,
+                  button,
+                ];
+          })}
         </div>
         {workspaceMode === "canvas" && <NodeInfoButton nodes={docNodes} />}
         {editingState?.mode === "preview" ? (

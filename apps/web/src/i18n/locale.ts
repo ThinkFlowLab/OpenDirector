@@ -22,15 +22,28 @@ function browserLanguage(): string {
   return navigator.languages?.[0] ?? navigator.language ?? "";
 }
 
-function communityForLanguage(language: string): Locale | undefined {
-  const wanted = language.trim().toLowerCase();
+function exactLocale(language: string): Locale | undefined {
+  const wanted = language.trim().replaceAll("_", "-").toLowerCase();
   if (!wanted) return undefined;
-  const primary = wanted.split(/[-_]/)[0];
+  const candidates: Locale[] = [
+    "zh-CN",
+    "en-US",
+    ...listCommunityLocales().map((definition) => definition.locale),
+  ];
+  return candidates.find((code) => code.toLowerCase() === wanted);
+}
+
+function matchLanguage(language: string): Locale | undefined {
+  const exact = exactLocale(language);
+  if (exact) return exact;
+  const wanted = language.trim().replaceAll("_", "-").toLowerCase();
+  if (!wanted) return undefined;
+  const primary = wanted.split("-")[0];
+  if (primary === "zh") return "zh-CN";
+  if (primary === "en") return "en-US";
   for (const definition of listCommunityLocales()) {
     const code = String(definition.locale).toLowerCase();
-    if (code === wanted || code.split("-")[0] === primary) {
-      return definition.locale;
-    }
+    if (code.split("-")[0] === primary) return definition.locale;
   }
   return undefined;
 }
@@ -42,10 +55,7 @@ export function detectLocale(): Locale {
   } catch {
     // Private mode can reject storage; detection still works.
   }
-  const language = browserLanguage();
-  const community = communityForLanguage(language);
-  if (community) return community;
-  return /^zh\b/i.test(language) ? "zh-CN" : "en-US";
+  return matchLanguage(browserLanguage()) ?? "en-US";
 }
 
 export function writeLocale(locale: Locale): void {

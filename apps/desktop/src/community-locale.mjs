@@ -217,7 +217,7 @@ function resolveNode(source, definition, criticalKeys, path) {
     const key = path.join('.');
     const translation = getPath(definition.messages, path);
     if (translation === undefined) return source;
-    if ((typeof source === 'string') !== (typeof translation === 'string')) return source;
+    if (validateMessageEntry(source, translation, definition.locale).length) return source;
     const outdated = definition.sourceFingerprints[key] !== sourceFingerprint(source);
     if (outdated && criticalKeys.has(key)) return source;
     return translation;

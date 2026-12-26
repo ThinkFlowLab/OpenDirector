@@ -84,7 +84,7 @@ export const migrationMessages = {
   },
 };
 
-const criticalKeys = new Set([
+export const MIGRATION_CRITICAL_KEYS = new Set([
   'title',
   'preserve',
   'reasons.disk_space',
@@ -94,5 +94,5 @@ const criticalKeys = new Set([
 ]);
 
 export function migrationMessagesFor(locale) {
-  return localizedCatalog(migrationMessages, locale, criticalKeys);
+  return localizedCatalog(migrationMessages, locale, MIGRATION_CRITICAL_KEYS);
 }

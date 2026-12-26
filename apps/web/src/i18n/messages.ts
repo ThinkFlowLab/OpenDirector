@@ -40,21 +40,36 @@ function interpolate(template: string, params?: MessageParams): string {
 const enUsCatalog: Record<string, MessageEntry> = enUS;
 const zhCnCatalog: Record<string, MessageEntry> = zhCN;
 
-function sourceEntryFor(key: string): MessageEntry | undefined {
-  if (Object.hasOwn(enUsCatalog, key)) return enUsCatalog[key];
-  if (Object.hasOwn(zhCnCatalog, key)) return zhCnCatalog[key];
+type ResolvedEntry = {
+  entry: MessageEntry;
+  pluralLocale: Locale;
+};
+
+function sourceEntryFor(key: string): ResolvedEntry | undefined {
+  if (Object.hasOwn(enUsCatalog, key)) {
+    return { entry: enUsCatalog[key], pluralLocale: "en-US" };
+  }
+  if (Object.hasOwn(zhCnCatalog, key)) {
+    return { entry: zhCnCatalog[key], pluralLocale: "zh-CN" };
+  }
   return undefined;
 }
 
-function entryFor(locale: Locale, key: string): MessageEntry | undefined {
+function entryFor(locale: Locale, key: string): ResolvedEntry | undefined {
   if (locale === "zh-CN" || locale === "en-US") {
     const catalog = catalogs[locale];
-    if (catalog && Object.hasOwn(catalog, key)) return catalog[key];
+    if (catalog && Object.hasOwn(catalog, key)) {
+      return { entry: catalog[key], pluralLocale: locale };
+    }
     return sourceEntryFor(key);
   }
   const source = sourceEntryFor(key);
   if (source === undefined) return undefined;
-  return resolveCommunityEntry(locale, key, source) ?? source;
+  const community = resolveCommunityEntry(locale, key, source.entry);
+  if (community !== undefined) {
+    return { entry: community, pluralLocale: locale };
+  }
+  return source;
 }
 
 export function hasMessage(key: string): key is MessageKey {
@@ -67,9 +82,9 @@ export function translate(
   key: MessageKey,
   params?: MessageParams,
 ): string {
-  const entry = entryFor(locale, key);
-  if (entry === undefined) return key;
-  return renderEntry(locale, entry, params);
+  const resolved = entryFor(locale, key);
+  if (resolved === undefined) return key;
+  return renderEntry(resolved.pluralLocale, resolved.entry, params);
 }
 
 /**

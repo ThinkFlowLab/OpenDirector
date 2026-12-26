@@ -77,10 +77,68 @@ export function isCriticalMessage(key: MessageKey | string): boolean {
   return critical.has(key);
 }
 
-function compatible(source: MessageEntry, translation: MessageEntry): boolean {
-  if (typeof source === "string") return typeof translation === "string";
-  if (typeof translation === "string") return true;
-  return Object.hasOwn(translation, "other");
+const PLURAL_FORMS = ["zero", "one", "two", "few", "many", "other"];
+
+function pluralCategories(locale: string): string[] | null {
+  try {
+    return [...new Intl.PluralRules(locale).resolvedOptions().pluralCategories].sort();
+  } catch {
+    return null;
+  }
+}
+
+function placeholdersOf(template: string): Set<string> | null {
+  if (/\{\{|\}\}/.test(template) || /\{[A-Za-z_]\w*\s*,/.test(template)) return null;
+  const stripped = template.replace(/\{[A-Za-z_]\w*\}/g, "");
+  if (/[{}]/.test(stripped)) return null;
+  return new Set([...template.matchAll(/\{([A-Za-z_]\w*)\}/g)].map((match) => match[1]));
+}
+
+function samePlaceholders(a: Set<string>, b: Set<string>): boolean {
+  return a.size === b.size && [...a].every((item) => b.has(item));
+}
+
+function placeholdersCompatible(sourceText: string, translationText: string): boolean {
+  const source = placeholdersOf(sourceText);
+  const translation = placeholdersOf(translationText);
+  return Boolean(source && translation && samePlaceholders(source, translation));
+}
+
+export function entryCompatibleWithSource(
+  sourceEntry: MessageEntry,
+  translation: MessageEntry,
+  locale: Locale,
+): boolean {
+  if (typeof sourceEntry === "string") {
+    return typeof translation === "string" &&
+      placeholdersCompatible(sourceEntry, translation);
+  }
+  if (!sourceEntry || typeof sourceEntry !== "object") return false;
+  const sourceRecord = sourceEntry as Record<string, string | undefined>;
+  if (typeof translation === "string") {
+    const categories = pluralCategories(locale) ?? [];
+    if (!(categories.length === 1 && categories[0] === "other")) return false;
+    return placeholdersCompatible(String(sourceRecord.other ?? ""), translation);
+  }
+  if (!translation || typeof translation !== "object") return false;
+  const categories = pluralCategories(locale) ?? [];
+  for (const category of categories) {
+    if (!Object.hasOwn(translation, category)) return false;
+  }
+  for (const [form, value] of Object.entries(translation)) {
+    if (!PLURAL_FORMS.includes(form) || typeof value !== "string") return false;
+    const sourceText = String(sourceRecord[form] ?? sourceRecord.other ?? "");
+    const sourcePlaceholders = placeholdersOf(sourceText);
+    const actualPlaceholders = placeholdersOf(value);
+    if (!sourcePlaceholders || !actualPlaceholders) return false;
+    if (samePlaceholders(sourcePlaceholders, actualPlaceholders)) continue;
+    if (form === "zero" || form === "one" || form === "two") {
+      const withoutCount = new Set([...sourcePlaceholders].filter((name) => name !== "count"));
+      if (samePlaceholders(withoutCount, actualPlaceholders)) continue;
+    }
+    return false;
+  }
+  return true;
 }
 
 export function resolveCommunityEntry(
@@ -93,7 +151,7 @@ export function resolveCommunityEntry(
   const translation = definition.messages[key];
   if (translation === undefined) return undefined;
   if (sourceEntry === undefined) return translation;
-  if (!compatible(sourceEntry, translation)) return undefined;
+  if (!entryCompatibleWithSource(sourceEntry, translation, locale)) return undefined;
   const expected = sourceFingerprint(sourceEntry);
   if (definition.sourceFingerprints[key] !== expected && critical.has(key)) {
     return undefined;
@@ -103,18 +161,4 @@ export function resolveCommunityEntry(
 
 for (const definition of builtInCommunityLocales) {
   registerCommunityLocale(definition);
-}
-
-type CommunityGlobal = {
-  registerCommunityLocale: typeof registerCommunityLocale;
-  unregisterCommunityLocale: typeof unregisterCommunityLocale;
-  listCommunityLocales: typeof listCommunityLocales;
-};
-const dev = (import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV;
-if (dev && typeof window !== "undefined") {
-  (window as Window & { __opendirectorI18n?: CommunityGlobal }).__opendirectorI18n = {
-    registerCommunityLocale,
-    unregisterCommunityLocale,
-    listCommunityLocales,
-  };
 }

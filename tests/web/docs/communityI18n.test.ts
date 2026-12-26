@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -37,6 +37,9 @@ function fixtureDefinition() {
     "canvasNodes.kind.timeline": "مسار قديم",
     "errors.generationFailure.permission": "صلاحية قديمة",
     "canvas.project.deletePermanentNote": "حذف دائم",
+    "canvas.project.deleteAction": "حذف قديم",
+    "canvas.rail.add": "أضف {label} {extra}",
+    "assistant.reply.showEarlier": { one: "قديم {count}", other: "قديم {count}" },
     "errors.mask.recognized": {
       zero: "لم يتم التعرف على كائنات",
       one: "تم التعرف على {count} كائن",
@@ -59,6 +62,9 @@ function fixtureDefinition() {
       "canvas.project.deletePermanentNote": sourceFingerprint(
         enUS["canvas.project.deletePermanentNote"],
       ),
+      "canvas.project.deleteAction": "stale",
+      "canvas.rail.add": "stale",
+      "assistant.reply.showEarlier": "stale",
       "errors.mask.recognized": sourceFingerprint(enUS["errors.mask.recognized"]),
     },
   };
@@ -97,10 +103,23 @@ test("Community i18n — fingerprint and fallback resolution", () => {
       translate("ar-EG", "canvas.project.deletePermanentNote"),
       "حذف دائم",
     );
+    assert.equal(
+      translate("ar-EG", "canvas.project.deleteAction"),
+      enUS["canvas.project.deleteAction"],
+    );
+    assert.equal(translate("ar-EG", "canvas.rail.add", { label: "مسار" }), "Add مسار");
+    assert.doesNotMatch(translate("ar-EG", "canvas.rail.add", { label: "مسار" }), /\{extra\}/);
     assert.equal(translate("ar-EG", "common.settings"), enUS["common.settings"]);
     assert.equal(translate("ar-EG", "assistant.reply.showEarlier", { count: 1 }), "Show 1 earlier call");
     assert.equal(translate("ar-EG", "assistant.reply.showEarlier", { count: 2 }), "Show 2 earlier calls");
-    assert.match(translate("ar-EG", "errors.mask.recognized", { count: 1 }), /\{count\}|1/);
+    assert.equal(
+      translate("ar-EG", "errors.mask.recognized", { count: 1 }),
+      "تم التعرف على 1 كائن",
+    );
+    assert.equal(
+      translate("ar-EG", "errors.mask.recognized", { count: 2 }),
+      "تم التعرف على 2 كائنين",
+    );
     assert.equal(translate("ar-EG", "common.settings"), "Settings");
     setActiveLocale("ar-EG");
     assert.equal(getActiveLocale(), "ar-EG");
@@ -111,30 +130,72 @@ test("Community i18n — fingerprint and fallback resolution", () => {
   }
   assert.equal(isLocale("ar-EG"), false);
   assert.deepEqual(listCommunityLocales(), []);
+  registerCommunityLocale({ locale: "fr-FR", direction: "ltr", messages: {}, sourceFingerprints: {} });
+  try {
+    assert.equal(translate("fr-FR", "assistant.reply.showEarlier", { count: 0 }), "Show 0 earlier calls");
+    assert.equal(translate("fr-FR", "assistant.reply.showEarlier", { count: 1 }), "Show 1 earlier call");
+  } finally {
+    unregisterCommunityLocale("fr-FR");
+  }
 });
 
-test("Community i18n — validation flags placeholders, plurals, and core keys", () => {
+test("Community i18n — validation flags malformed/stale shapes and core keys", () => {
   const sourceCatalog = {
     greeting: "Hello {name}",
-    items: { one: "{count} item", other: "{count} items" },
     critical: "Delete permanently",
+    items: {
+      one: "{count} item",
+      other: "{count} items",
+    },
+    mutable: "Hello {name}",
     coreOnly: "Core message",
     optional: "Optional message",
+    retiredMalformed: "Retired",
+    stringToPlural: "Plain text",
+    pluralToString: {
+      one: "{count} item",
+      other: "{count} items",
+    },
   };
   const catalog = {
-    greeting: "مرحبا {nom}",
-    items: { zero: "لا عناصر", one: "{count} عنصر", two: "{count} عنصران", few: "{count} عناصر", many: "{count} عنصراً", other: "{count} عنصر" },
+    greeting: "مرحبا {{name}}",
     critical: "حذف {{count}}",
+    items: {
+      zero: "لا عناصر",
+      one: "{count} عنصر",
+      two: "{count} عنصران",
+      few: "{count} عناصر",
+      many: "{count} عنصراً",
+      other: "{count} عنصر",
+    },
+    mutable: "مرحبا {nom}",
     optional: "اختياري",
+    retired: "قديم",
+    retiredMalformed: "{{bad}}",
+    stringToPlural: {
+      zero: "قديم",
+      one: "قديم",
+      two: "قديم",
+      few: "قديم",
+      many: "قديم",
+      other: "قديم",
+    },
+    pluralToString: "قديم {count}",
   };
   const metadata = {
     locale: "ar-EG",
     direction: "rtl",
     sourceLocale: "en-US",
     sourceFingerprints: {
-      greeting: scriptFingerprint(sourceCatalog.greeting),
-      items: scriptFingerprint(sourceCatalog.items),
+      greeting: "stale",
+      critical: "stale",
+      items: "stale",
+      mutable: "stale",
       optional: "stale",
+      retired: "stale",
+      retiredMalformed: "stale",
+      stringToPlural: "stale",
+      pluralToString: "stale",
     },
   };
   const result = validateCommunityLocaleData({
@@ -145,34 +206,137 @@ test("Community i18n — validation flags placeholders, plurals, and core keys",
     coreKeys: new Set(["greeting", "coreOnly"]),
     criticalKeys: new Set(["critical"]),
   });
-  assert.ok(result.problems.some((problem) => problem.includes("{nom}")));
-  assert.ok(result.problems.some((problem) => problem.includes("unsupported brace syntax")));
+  assert.ok(result.problems.some((problem) => problem.includes("greeting: unsupported brace syntax")));
+  assert.ok(result.problems.some((problem) => problem.includes("critical: unsupported brace syntax")));
+  assert.ok(result.problems.some((problem) => problem.includes("retiredMalformed: unsupported brace syntax")));
   assert.ok(result.problems.some((problem) => problem.includes("missing core key coreOnly")));
+  assert.ok(!result.problems.some((problem) => problem.includes("mutable:")));
+  assert.ok(!result.problems.some((problem) => problem.includes("stringToPlural:")));
+  assert.ok(!result.problems.some((problem) => problem.includes("pluralToString:")));
   assert.deepEqual(result.outdated, [
-    { key: "critical", critical: true },
+    { key: "items", critical: false },
+    { key: "mutable", critical: false },
     { key: "optional", critical: false },
+    { key: "pluralToString", critical: false },
+    { key: "stringToPlural", critical: false },
   ]);
+  assert.deepEqual(result.retired, ["retired"]);
   assert.deepEqual(result.missing, []);
-  const { optional: _omitted, ...withoutOptional } = catalog;
-  const missing = validateCommunityLocaleData({
+
+  const staleSource = {
+    greeting: "Hello {name}",
+    items: { one: "{count} item", other: "{count} items" },
+    mutable: "Hello {name}",
+    optional: "Optional",
+    retiredMalformed: "Retired",
+    stringToPlural: "Plain text",
+    pluralToString: { one: "{count} item", other: "{count} items" },
+  };
+  const staleCatalog = {
+    greeting: "مرحبا {name}",
+    items: {
+      zero: "لا عناصر",
+      one: "{count} عنصر",
+      two: "{count} عنصران",
+      few: "{count} عناصر",
+      many: "{count} عنصراً",
+      other: "{count} عنصر",
+    },
+    mutable: "مرحبا {name}",
+    optional: "اختياري",
+    retiredMalformed: "قديم",
+    stringToPlural: "قديم",
+    pluralToString: "قديم",
+  };
+  const staleMetadata = {
+    ...metadata,
+    sourceFingerprints: {
+      greeting: "stale",
+      items: "stale",
+      mutable: "stale",
+      optional: "stale",
+      retiredMalformed: "stale",
+      stringToPlural: "stale",
+      pluralToString: "stale",
+    },
+  };
+  const staleResult = validateCommunityLocaleData({
     locale: "ar-EG",
-    sourceCatalog,
-    catalog: withoutOptional,
-    metadata,
-    coreKeys: new Set(["greeting"]),
-    criticalKeys: new Set(["critical"]),
+    sourceCatalog: staleSource,
+    catalog: staleCatalog,
+    metadata: staleMetadata,
+    coreKeys: new Set(),
+    criticalKeys: new Set(),
   });
-  assert.deepEqual(missing.missing, ["coreOnly", "optional"]);
+  assert.deepEqual(staleResult.problems, []);
+  assert.deepEqual(staleResult.missing, []);
+  assert.deepEqual(staleResult.outdated, [
+    { key: "greeting", critical: false },
+    { key: "items", critical: false },
+    { key: "mutable", critical: false },
+    { key: "optional", critical: false },
+    { key: "pluralToString", critical: false },
+    { key: "retiredMalformed", critical: false },
+    { key: "stringToPlural", critical: false },
+  ]);
+
+  // Source text changed under the same key: old placeholders are a non-blocking notice.
+  const changedSource = { ...staleSource, greeting: "Hello {other}" };
+  const changed = validateCommunityLocaleData({
+    locale: "ar-EG",
+    sourceCatalog: changedSource,
+    catalog: staleCatalog,
+    metadata: staleMetadata,
+    coreKeys: new Set(),
+    criticalKeys: new Set(),
+  });
+  assert.ok(changed.outdated.some(({ key }) => key === "greeting"));
+  assert.deepEqual(changed.problems, []);
+
+  // Updating a fingerprint without fixing a placeholder mismatch remains blocking.
+  const current = validateCommunityLocaleData({
+    locale: "ar-EG",
+    sourceCatalog: changedSource,
+    catalog: staleCatalog,
+    metadata: {
+      ...staleMetadata,
+      sourceFingerprints: {
+        ...staleMetadata.sourceFingerprints,
+        greeting: scriptFingerprint(changedSource.greeting),
+      },
+    },
+    coreKeys: new Set(),
+    criticalKeys: new Set(),
+  });
+  assert.ok(current.problems.some((problem) => problem.includes("greeting: placeholders are")));
+
+  const models = validateCommunityLocaleData({
+    locale: "ar-EG",
+    sourceCatalog: { "models.service.name": "Model service", "common.optional": "Optional" },
+    catalog: { "common.optional": "اختياري" },
+    metadata: {
+      locale: "ar-EG",
+      direction: "rtl",
+      sourceLocale: "en-US",
+      sourceFingerprints: { "common.optional": "stale" },
+    },
+    coreKeys: new Set(["models.service.name"]),
+    criticalKeys: new Set(),
+  });
+  assert.ok(models.problems.some((problem) => problem.includes("missing core key models.service.name")));
 });
 
-test("Community i18n — locale detection and RTL document direction", () => {
+test("Community i18n — locale detection exact match before primary fallback and RTL", () => {
   registerCommunityLocale(fixtureDefinition());
+  registerCommunityLocale({ locale: "en-GB", direction: "ltr", messages: {}, sourceFingerprints: {} });
+  registerCommunityLocale({ locale: "zh-TW", direction: "ltr", messages: {}, sourceFingerprints: {} });
   const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
   const storage: Record<string, string | null> = {};
+  const navigatorValue = { languages: ["ar-EG"] };
   Object.defineProperty(globalThis, "navigator", {
-    value: { languages: ["ar-EG"] },
+    value: navigatorValue,
     configurable: true,
   });
   Object.defineProperty(globalThis, "localStorage", {
@@ -188,17 +352,33 @@ test("Community i18n — locale detection and RTL document direction", () => {
     configurable: true,
   });
   try {
-    assert.equal(detectLocale(), "ar-EG");
+    const detect = (language: string) => {
+      navigatorValue.languages = [language];
+      return detectLocale();
+    };
+    assert.equal(detect("en-US"), "en-US");
+    assert.equal(detect("zh-CN"), "zh-CN");
+    assert.equal(detect("en-GB"), "en-GB");
+    assert.equal(detect("zh-TW"), "zh-TW");
+    assert.equal(detect("en-AU"), "en-US");
+    assert.equal(detect("zh-Hant"), "zh-CN");
+    assert.equal(detect("ar-EG"), "ar-EG");
+    assert.equal(detect("ar"), "ar-EG");
     storage[LOCALE_KEY] = "zh-CN";
-    assert.equal(detectLocale(), "zh-CN");
+    assert.equal(detect("ar-EG"), "zh-CN");
     storage[LOCALE_KEY] = "ar-EG";
-    assert.equal(detectLocale(), "ar-EG");
+    assert.equal(detect("en-US"), "ar-EG");
+    storage[LOCALE_KEY] = "not-a-locale";
+    assert.equal(detect("en-US"), "en-US");
+    storage[LOCALE_KEY] = null;
     applyDocumentLocale("ar-EG");
     assert.equal(documentElement.lang, "ar-EG");
     assert.equal(documentElement.dataset.locale, "ar-EG");
     assert.equal(documentElement.dir, "rtl");
   } finally {
     unregisterCommunityLocale("ar-EG");
+    unregisterCommunityLocale("en-GB");
+    unregisterCommunityLocale("zh-TW");
     if (previousNavigator) Object.defineProperty(globalThis, "navigator", previousNavigator);
     else delete (globalThis as { navigator?: unknown }).navigator;
     if (previousStorage) Object.defineProperty(globalThis, "localStorage", previousStorage);
@@ -257,6 +437,156 @@ test("Community i18n — refresh CLI updates and confirms selected fingerprints"
     );
     assert.equal(metadata.sourceFingerprints.greeting, sourceFingerprint("Hello {name}"));
     assert.equal(metadata.direction, "rtl");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test("Community i18n — refresh CLI confirms desktop and API catalogs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "od-i18n-refresh-surfaces-"));
+  try {
+    await mkdir(join(root, "apps", "desktop", "src", "community", "locales"), { recursive: true });
+    await mkdir(join(root, "apps", "api", "src", "opendirector_api", "community_locales"), { recursive: true });
+    await mkdir(join(root, "scripts"), { recursive: true });
+    await writeFile(
+      join(root, "apps", "desktop", "src", "locale.mjs"),
+      'export const messages = { "en-US": { desktopGreeting: "Hello {name}" }, "zh-CN": { desktopGreeting: "你好 {name}" } };\nexport const DESKTOP_CRITICAL_KEYS = new Set();\n',
+    );
+    await writeFile(
+      join(root, "apps", "desktop", "src", "migration-locale.mjs"),
+      'export const migrationMessages = { "en-US": { migrationGreeting: "Hi {name}" }, "zh-CN": { migrationGreeting: "嗨 {name}" } };\nexport const MIGRATION_CRITICAL_KEYS = new Set();\n',
+    );
+    const desktopPath = join(root, "apps", "desktop", "src", "community", "locales", "ar-Test.json");
+    await writeFile(
+      desktopPath,
+      `${JSON.stringify({
+        locale: "ar-Test",
+        direction: "rtl",
+        sourceLocale: "en-US",
+        sourceFingerprints: {},
+        messages: {
+          desktopGreeting: "مرحبا {name}",
+          migrationGreeting: "أهلا {name}",
+        },
+      }, null, 2)}\n`,
+    );
+    await writeFile(
+      join(root, "scripts", "api_i18n_source.py"),
+      'import json\nprint(json.dumps({"source": {"apiGreeting": "Hello {name}", "apiOnly": "Only"}, "critical": ["apiGreeting"]}))\n',
+    );
+    const apiPath = join(root, "apps", "api", "src", "opendirector_api", "community_locales", "ar-Test.json");
+    await writeFile(
+      apiPath,
+      `${JSON.stringify({
+        locale: "ar-Test",
+        direction: "rtl",
+        sourceLocale: "en-US",
+        sourceFingerprints: {},
+        messages: { apiGreeting: "مرحبا {name}" },
+      }, null, 2)}\n`,
+    );
+    const script = resolve("scripts/refresh-i18n-fingerprints.mjs");
+    const output = execFileSync(process.execPath, [script, "ar-Test"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    assert.match(output, /refreshed 3 fingerprint/);
+    const desktop = JSON.parse(await readFile(desktopPath, "utf8"));
+    assert.equal(desktop.sourceFingerprints.desktopGreeting, sourceFingerprint("Hello {name}"));
+    assert.equal(desktop.sourceFingerprints.migrationGreeting, sourceFingerprint("Hi {name}"));
+    const api = JSON.parse(await readFile(apiPath, "utf8"));
+    assert.equal(api.sourceFingerprints.apiGreeting, sourceFingerprint("Hello {name}"));
+    assert.equal(api.sourceFingerprints.apiOnly, undefined);
+    assert.equal(desktop.direction, "rtl");
+    assert.equal(api.direction, "rtl");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Community i18n — check:i18n validates desktop/API catalogs and core model keys", async () => {
+  const root = await mkdtemp(join(tmpdir(), "od-i18n-check-"));
+  try {
+    for (const locale of ["zh-CN", "en-US"]) {
+      await mkdir(join(root, "apps", "web", "src", "i18n", "messages", locale), { recursive: true });
+    }
+    await mkdir(join(root, "apps", "web", "src", "i18n", "messages", "ar-Test"), { recursive: true });
+    await mkdir(join(root, "apps", "web", "src", "i18n", "community", "locales"), { recursive: true });
+    await mkdir(join(root, "apps", "desktop", "src", "community"), { recursive: true });
+    await mkdir(join(root, "apps", "api", "src", "opendirector_api", "community_locales"), { recursive: true });
+    await mkdir(join(root, "scripts"), { recursive: true });
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "messages", "en-US", "index.ts"),
+      'export const enUS = { "models.service.name": "Model service", "common.optional": "Optional", greeting: "Hello {name}" };\n',
+    );
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "messages", "zh-CN", "index.ts"),
+      'export const zhCN = { "models.service.name": "模型服务", "common.optional": "可选", greeting: "你好 {name}" };\n',
+    );
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "messages", "ar-Test", "index.ts"),
+      'export const arTest = { greeting: "مرحبا {nom}", retired: "قديم" };\n',
+    );
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "community", "locales", "ar-Test.json"),
+      `${JSON.stringify({
+        locale: "ar-Test",
+        direction: "rtl",
+        sourceLocale: "en-US",
+        sourceFingerprints: { greeting: "stale", retired: "stale" },
+      }, null, 2)}\n`,
+    );
+    await writeFile(
+      join(root, "apps", "desktop", "src", "locale.mjs"),
+      'export const messages = { "en-US": { desktopGreeting: "Hello {name}" }, "zh-CN": { desktopGreeting: "你好 {name}" } };\nexport const DESKTOP_CRITICAL_KEYS = new Set();\n',
+    );
+    await writeFile(
+      join(root, "apps", "desktop", "src", "migration-locale.mjs"),
+      'export const migrationMessages = { "en-US": { migrationGreeting: "Hi {name}" }, "zh-CN": { migrationGreeting: "嗨 {name}" } };\nexport const MIGRATION_CRITICAL_KEYS = new Set();\n',
+    );
+    await writeFile(
+      join(root, "apps", "desktop", "src", "community", "index.mjs"),
+      'export const builtInCommunityLocales = [{ locale: "ar-D", direction: "rtl", sourceLocale: "en-US", messages: { desktopGreeting: "أهلا {{name}}" }, sourceFingerprints: { desktopGreeting: "stale" } }];\n',
+    );
+    await writeFile(
+      join(root, "scripts", "api_i18n_source.py"),
+      'import json\nprint(json.dumps({"source": {"apiGreeting": "Hello {name}"}, "critical": ["apiGreeting"]}))\n',
+    );
+    await writeFile(
+      join(root, "apps", "api", "src", "opendirector_api", "community_locales", "ar-Test.json"),
+      `${JSON.stringify({
+        locale: "ar-Test",
+        direction: "rtl",
+        sourceLocale: "en-US",
+        sourceFingerprints: { apiGreeting: "stale" },
+        messages: { apiGreeting: "مرحبا {{name}}" },
+      }, null, 2)}\n`,
+    );
+    await writeFile(
+      join(root, "scripts", "i18n-baseline.json"),
+      `${JSON.stringify({ total: 0, counts: {} }, null, 2)}\n`,
+    );
+    await writeFile(
+      join(root, "scripts", "i18n-core-keys.json"),
+      `${JSON.stringify(["models.service.name"])}\n`,
+    );
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "community", "critical-keys.json"),
+      `${JSON.stringify([])}\n`,
+    );
+    const result = spawnSync(process.execPath, [resolve("scripts/check-i18n.mjs")], {
+      cwd: root,
+      encoding: "utf8",
+      env: process.env,
+    });
+    assert.notEqual(result.status, 0);
+    const output = `${result.stdout}\n${result.stderr}`;
+    assert.match(output, /missing core key models\.service\.name/);
+    assert.match(output, /desktop community ar-D: desktopGreeting: unsupported brace syntax/);
+    assert.match(output, /api community ar-Test: apiGreeting: unsupported brace syntax/);
+    assert.match(output, /outdated greeting/);
+    assert.match(output, /retired retired/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

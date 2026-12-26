@@ -60,26 +60,32 @@ export const messages = {
   },
 };
 
-const criticalKeys = new Set([
+export const DESKTOP_CRITICAL_KEYS = new Set([
   'running',
   'interrupted',
   'commandOperationFailed',
   'commandRecovery',
+  'commandOccupied',
+  'commandChanged',
 ]);
 
 export function localeMessages(locale) {
-  return localizedCatalog(messages, locale, criticalKeys);
+  return localizedCatalog(messages, locale, DESKTOP_CRITICAL_KEYS);
 }
 
 export function localeFor(value) {
-  const raw = String(value ?? '').trim();
-  if (isSupportedLocale(raw)) return raw;
-  const lower = raw.toLowerCase();
+  const raw = String(value ?? '').split(',', 1)[0].split(';', 1)[0].trim();
+  if (!raw) return 'en-US';
+  const lower = raw.toLowerCase().replaceAll('_', '-');
+  const exact = ['zh-CN', 'en-US', ...listCommunityLocales().map(definition => definition.locale)]
+    .find(code => String(code).toLowerCase() === lower);
+  if (exact) return exact;
   const primary = lower.split(/[-_]/)[0];
-  if (/^zh\b/i.test(raw) || primary === 'zh') return 'zh-CN';
+  if (primary === 'zh') return 'zh-CN';
+  if (primary === 'en') return 'en-US';
   for (const definition of listCommunityLocales()) {
     const code = String(definition.locale).toLowerCase();
-    if (code === lower || code.split('-')[0] === primary) return definition.locale;
+    if (code.split('-')[0] === primary) return definition.locale;
   }
   return 'en-US';
 }

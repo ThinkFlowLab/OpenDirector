@@ -1,6 +1,7 @@
 import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -211,6 +212,7 @@ export function TimelineEditor({
     clipDrag = useRef<ClipDrag | null>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const zoomAnchor = useRef<{ time: number; x: number } | null>(null);
   const [pixelsPerSecond, setPixelsPerSecond] = useState(40);
   const [scrollLeft, setScrollLeft] = useState(0),
     [viewportWidth, setViewportWidth] = useState(900);
@@ -348,12 +350,16 @@ export function TimelineEditor({
     const value = Math.max(0.01, Math.min(800, next));
     const x = anchor ?? Math.max(0, (element.clientWidth - 191) / 2);
     const time = Math.max(0, (element.scrollLeft + x) / pixelsPerSecond);
+    zoomAnchor.current = { time, x };
     setPixelsPerSecond(value);
-    requestAnimationFrame(() => {
-      if (scrollRef.current === element)
-        element.scrollLeft = Math.max(0, time * value - x);
-    });
   };
+  useLayoutEffect(() => {
+    const pending = zoomAnchor.current;
+    const element = scrollRef.current;
+    if (!pending || !element) return;
+    zoomAnchor.current = null;
+    element.scrollLeft = Math.max(0, pending.time * pixelsPerSecond - pending.x);
+  }, [pixelsPerSecond]);
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;

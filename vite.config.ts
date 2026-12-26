@@ -1,5 +1,5 @@
 import { webNotices } from "./apps/web/webNotices";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -137,6 +137,38 @@ function motionThreeBundlePlugin(): Plugin {
   };
 }
 
+function communityLocaleMetaPlugin(): Plugin {
+  return {
+    name: "opendirector-community-locale-meta",
+    transformIndexHtml: {
+      order: "pre",
+      handler(html) {
+        const localesDir = path.join(WEB_ROOT, "src", "i18n", "community", "locales");
+        const meta = [];
+        if (existsSync(localesDir)) {
+          for (const name of readdirSync(localesDir).filter((entry) => entry.endsWith(".json")).sort()) {
+            try {
+              const data = JSON.parse(readFileSync(path.join(localesDir, name), "utf8"));
+              if (typeof data.locale !== "string" || !data.locale) continue;
+              meta.push({
+                locale: data.locale,
+                direction: data.direction === "rtl" ? "rtl" : "ltr",
+                displayName: data.displayName,
+                title: data.title,
+                description: data.description,
+              });
+            } catch {
+              // check:i18n reports malformed metadata; keep the HTML bootable.
+            }
+          }
+        }
+        const serialized = JSON.stringify(meta).replace(/</g, "\\u003c");
+        return html.replace("/*__OPENDIRECTOR_COMMUNITY_LOCALES__*/[]", serialized);
+      },
+    },
+  };
+}
+
 // The local API serves projects, model settings and generation tasks.
 const api: Record<string, ProxyOptions> = {
   "/api": {
@@ -166,7 +198,7 @@ const ignoredDirectories = [
 export default defineConfig({
   root: WEB_ROOT,
   publicDir: "public",
-  plugins: [webNotices(REPO_ROOT), react(), motionThreeBundlePlugin()],
+  plugins: [webNotices(REPO_ROOT), communityLocaleMetaPlugin(), react(), motionThreeBundlePlugin()],
   build: {
     outDir: path.join(REPO_ROOT, "dist"),
     emptyOutDir: true,

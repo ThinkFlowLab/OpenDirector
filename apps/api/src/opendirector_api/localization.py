@@ -569,6 +569,22 @@ ENGLISH_BY_STATUS = {
 }
 
 
+def english_source_catalog() -> dict[str, str]:
+    from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
+    from opendirector.domain.library.url_import import URL_IMPORT_MESSAGES
+    from opendirector.domain.memory_errors import OBSERVATION_MESSAGES
+    from opendirector.domain.timeline_errors import TIMELINE_MESSAGES
+
+    source = {
+        code: message
+        for code, message in ENGLISH_BY_CODE.items()
+        if isinstance(code, str) and isinstance(message, str)
+    }
+    for messages in (TIMELINE_MESSAGES, OBSERVATION_MESSAGES, URL_IMPORT_MESSAGES, CONTRACT_MESSAGES):
+        source.update({code: pair[1] for code, pair in messages.items()})
+    return source
+
+
 def wants_english_language(value: str | None) -> bool:
     """Use the primary Accept-Language tag, matching the browser decision."""
     value = (value or "").strip()
@@ -636,7 +652,7 @@ def localized_pipeline_issue(language, issue):
         )
         locale = requested
     else:
-        locale = 'en-US' if wants_english_language(language) else 'zh-CN'
+        locale = 'zh-CN' if requested == 'zh-CN' else 'en-US'
     return {**issue, 'message': messages[locale], 'localizedMessages': messages}
 
 
@@ -730,21 +746,21 @@ def _official_error_for_language(
 
 
 def _community_error_for_language(
-    language: str | None,
+    locale: str,
     *,
-    chinese: str,
-    status: int,
     code: str,
     official: str,
 ) -> str | None:
-    locale = locale_for_language(language)
-    if not is_community_locale(locale):
+    base = ENGLISH_BY_CODE.get(code)
+    if base is not None and base != official:
         return None
-    source = ENGLISH_BY_CODE.get(code)
-    if source is None:
-        source = official
-    critical = code in CRITICAL_ERROR_CODES
-    entry = resolve_community_entry(locale, code, source, critical=critical)
+    source = base if base is not None else official
+    entry = resolve_community_entry(
+        locale,
+        code,
+        source,
+        critical=code in CRITICAL_ERROR_CODES,
+    )
     if entry is None:
         return None
     return render_message(entry, locale)
@@ -758,24 +774,25 @@ def localized_error_for_language(
     code: str = "operation_rejected",
     required_capability: Capability | None = None,
 ) -> str:
-    official = _official_error_for_language(
-        language,
+    target = locale_for_language(language)
+    if is_community_locale(target):
+        official = _official_error_for_language(
+            'en-US',
+            chinese=chinese,
+            status=status,
+            code=code,
+            required_capability=required_capability,
+        )
+        community = _community_error_for_language(target, code=code, official=official)
+        return community if community is not None else official
+    official_language = 'zh-CN' if target == 'zh-CN' else 'en-US'
+    return _official_error_for_language(
+        official_language,
         chinese=chinese,
         status=status,
         code=code,
         required_capability=required_capability,
     )
-    if wants_english_language(language):
-        community = _community_error_for_language(
-            language,
-            chinese=chinese,
-            status=status,
-            code=code,
-            official=official,
-        )
-        if community is not None:
-            return community
-    return official
 
 
 def localized_error(
@@ -813,7 +830,8 @@ def localized_decision_record(record: dict, language: str | None) -> dict:
         entry = resolve_community_entry(locale, code, english, critical=code in CRITICAL_ERROR_CODES)
         if entry is not None:
             return {**record, "error": render_message(entry, locale)}
-    return {**record, "error": english if wants_english_language(language) else DECISION_ERRORS[code]}
+        return {**record, "error": english}
+    return {**record, "error": DECISION_ERRORS[code] if locale == 'zh-CN' else english}
 
 
 def localized_receipt(request: Request, receipt: CommandReceipt) -> CommandReceipt:

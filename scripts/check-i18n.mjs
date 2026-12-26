@@ -17,10 +17,15 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import {
   discoverCommunityLocales,
+  discoverJsonCommunityLocales,
+  flattenMessages,
+  loadApiCommunityData,
   loadCatalogDir,
   loadCommunityMetadata,
   loadCoreKeys,
   loadCriticalKeys,
+  loadDesktopBuiltInLocales,
+  loadDesktopCommunityData,
   loadOfficialCatalogs,
   OFFICIAL_LOCALES,
   validateCommunityLocaleData,
@@ -138,7 +143,143 @@ for (const discovered of await discoverCommunityLocales(root)) {
     criticalKeys,
   });
   problems.push(...result.problems);
-  communityNotices.push({ locale, missing: result.missing, outdated: result.outdated });
+  communityNotices.push({
+    surface: "web",
+    locale,
+    missing: result.missing,
+    outdated: result.outdated,
+    retired: result.retired,
+  });
+}
+
+let desktopSource = null;
+let desktopBuiltIns = [];
+try {
+  desktopSource = await loadDesktopCommunityData(root);
+  desktopBuiltIns = await loadDesktopBuiltInLocales(root);
+} catch (error) {
+  problems.push(`desktop community: failed to load built-in locales: ${error.message}`);
+}
+if (desktopBuiltIns.length && !desktopSource) {
+  problems.push("desktop community: cannot load desktop en-US source catalog");
+}
+for (const definition of desktopBuiltIns) {
+  const locale = String(definition?.locale ?? "");
+  if (OFFICIAL_LOCALES.includes(locale)) {
+    problems.push(`desktop community: official locale ${locale} cannot be registered as community`);
+    continue;
+  }
+  const metadata =
+    definition && definition.sourceLocale === undefined
+      ? { ...definition, sourceLocale: "en-US" }
+      : definition;
+  const result = validateCommunityLocaleData({
+    locale,
+    sourceCatalog: desktopSource?.sourceCatalog ?? {},
+    catalog: flattenMessages(definition?.messages ?? {}),
+    metadata,
+    coreKeys: new Set(),
+    criticalKeys: desktopSource?.criticalKeys ?? new Set(),
+    includeMissing: false,
+  });
+  problems.push(...result.problems.map((problem) => `desktop community ${problem}`));
+  communityNotices.push({
+    surface: "desktop built-in",
+    locale,
+    missing: [],
+    outdated: result.outdated,
+    retired: result.retired,
+  });
+}
+
+const desktopCommunityDir = join(root, "apps", "desktop", "src", "community", "locales");
+const builtInLocales = new Set(desktopBuiltIns.map((definition) => definition?.locale));
+for (const { path, data, error } of await discoverJsonCommunityLocales(desktopCommunityDir)) {
+  const fileLocale = path.split(/[\\/]/).pop().replace(/\.json$/, "");
+  if (!data) {
+    problems.push(`desktop community ${fileLocale}: invalid JSON: ${error}`);
+    continue;
+  }
+  const locale = typeof data.locale === "string" ? data.locale : fileLocale;
+  if (OFFICIAL_LOCALES.includes(locale)) {
+    problems.push(`desktop community: official locale ${locale} cannot be registered as community`);
+    continue;
+  }
+  if (builtInLocales.has(locale)) continue;
+  if (!desktopSource) {
+    problems.push(`desktop community ${locale}: cannot load desktop en-US source catalog`);
+    continue;
+  }
+  const result = validateCommunityLocaleData({
+    locale,
+    sourceCatalog: desktopSource.sourceCatalog,
+    catalog: flattenMessages(data.messages ?? {}),
+    metadata: data,
+    coreKeys: new Set(),
+    criticalKeys: desktopSource.criticalKeys,
+    includeMissing: false,
+  });
+  problems.push(...result.problems.map((problem) => `desktop community ${problem}`));
+  communityNotices.push({
+    surface: "desktop",
+    locale,
+    missing: [],
+    outdated: result.outdated,
+    retired: result.retired,
+  });
+}
+
+const apiCommunityDir = join(
+  root,
+  "apps",
+  "api",
+  "src",
+  "opendirector_api",
+  "community_locales",
+);
+const apiCatalogs = await discoverJsonCommunityLocales(apiCommunityDir);
+if (apiCatalogs.length) {
+  let apiSource = null;
+  try {
+    apiSource = await loadApiCommunityData(root);
+  } catch (error) {
+    problems.push(error.message);
+  }
+  if (!apiSource) {
+    if (!problems.some((problem) => problem.startsWith("Failed to load API"))) {
+      problems.push("api community: cannot load API en-US source catalog");
+    }
+  } else {
+    for (const { path, data, error } of apiCatalogs) {
+      const fileLocale = path.split(/[\\/]/).pop().replace(/\.json$/, "");
+      if (!data) {
+        problems.push(`api community ${fileLocale}: invalid JSON: ${error}`);
+        continue;
+      }
+      const locale = typeof data.locale === "string" ? data.locale : fileLocale;
+      if (OFFICIAL_LOCALES.includes(locale)) {
+        problems.push(`api community: official locale ${locale} cannot be registered as community`);
+        continue;
+      }
+      const result = validateCommunityLocaleData({
+        locale,
+        sourceCatalog: apiSource.sourceCatalog,
+        catalog: flattenMessages(data.messages ?? {}),
+        metadata: data,
+        coreKeys: new Set(),
+        criticalKeys: apiSource.criticalKeys,
+        includeMissing: false,
+      });
+      problems.push(...result.problems.map((problem) => `api community ${problem}`));
+      communityNotices.push({
+        surface: "api",
+        locale,
+        missing: [],
+        outdated: result.outdated,
+        retired: result.retired,
+      });
+    }
+  }
 }
 
 const counts = {};
@@ -181,20 +322,27 @@ for (const [file, count] of Object.entries(counts)) {
     );
 }
 
-for (const { locale, missing, outdated } of communityNotices) {
+for (const { surface, locale, missing, outdated, retired } of communityNotices) {
+  const label = surface === "web" ? locale : `${surface} ${locale}`;
   if (missing.length) {
-    console.log(`community ${locale}: ${missing.length} missing key(s) (non-blocking)`);
+    console.log(`community ${label}: ${missing.length} missing key(s) (non-blocking)`);
     for (const key of missing) console.log(`  missing ${key}`);
   }
   if (outdated.length) {
     console.log(
-      `community ${locale}: ${outdated.length} outdated fingerprint(s) awaiting confirmation (non-blocking)`,
+      `community ${label}: ${outdated.length} outdated fingerprint(s) awaiting confirmation (non-blocking)`,
     );
     for (const { key, critical } of outdated) {
       console.log(
         `  outdated ${key}${critical ? " (critical: falls back to en-US at runtime)" : ""}`,
       );
     }
+  }
+  if (retired.length) {
+    console.log(
+      `community ${label}: ${retired.length} retired key(s) kept for cleanup (non-blocking)`,
+    );
+    for (const key of retired) console.log(`  retired ${key}`);
   }
 }
 

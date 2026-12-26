@@ -1,6 +1,8 @@
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
+import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 export const OFFICIAL_LOCALES = ["zh-CN", "en-US"];
 export const SOURCE_LOCALE = "en-US";
@@ -115,24 +117,19 @@ export function validateEntryShape(entry, locale) {
   return { kind: "plural", placeholders: new Set(), forms, problems };
 }
 
-export function validateEntryPair({ locale, key, sourceEntry, entry }) {
-  const problems = [];
+export function entryCompatibilityProblems({ locale, sourceEntry, entry }) {
   const source = validateEntryShape(sourceEntry, SOURCE_LOCALE);
-  if (source.kind === "invalid") {
-    for (const problem of source.problems) problems.push(`${key}: ${problem}`);
-    return problems;
-  }
   const actual = validateEntryShape(entry, locale);
-  for (const problem of actual.problems) problems.push(`${key}: ${problem}`);
-  if (actual.kind === "invalid") return problems;
+  const problems = [];
+  if (source.kind === "invalid" || actual.kind === "invalid") return problems;
   if (source.kind === "string") {
     if (actual.kind !== "string") {
-      problems.push(`${key}: must be a text message like en-US`);
+      problems.push("must be a text message like en-US");
       return problems;
     }
     if (!sameSet(source.placeholders, actual.placeholders)) {
       problems.push(
-        `${key}: placeholders are ${showSet(actual.placeholders)}, en-US has ${showSet(source.placeholders)}`,
+        `placeholders are ${showSet(actual.placeholders)}, en-US has ${showSet(source.placeholders)}`,
       );
     }
     return problems;
@@ -143,11 +140,11 @@ export function validateEntryPair({ locale, key, sourceEntry, entry }) {
       const sourceOther = templateInfo(sourceEntry.other ?? "");
       if (!sameSet(sourceOther.placeholders, actual.placeholders)) {
         problems.push(
-          `${key}: placeholders are ${showSet(actual.placeholders)}, en-US has ${showSet(sourceOther.placeholders)}`,
+          `placeholders are ${showSet(actual.placeholders)}, en-US has ${showSet(sourceOther.placeholders)}`,
         );
       }
     } else {
-      problems.push(`${key}: must be a plural object like en-US`);
+      problems.push("must be a plural object like en-US");
     }
     return problems;
   }
@@ -163,8 +160,24 @@ export function validateEntryPair({ locale, key, sourceEntry, entry }) {
       continue;
     }
     problems.push(
-      `${key}.${form}: placeholders are ${showSet(placeholders)}, en-US has ${showSet(expected)}`,
+      `${form}: placeholders are ${showSet(placeholders)}, en-US has ${showSet(expected)}`,
     );
+  }
+  return problems;
+}
+
+export function validateEntryPair({ locale, key, sourceEntry, entry }) {
+  const problems = [];
+  const source = validateEntryShape(sourceEntry, SOURCE_LOCALE);
+  if (source.kind === "invalid") {
+    for (const problem of source.problems) problems.push(`${key}: ${problem}`);
+    return problems;
+  }
+  const actual = validateEntryShape(entry, locale);
+  for (const problem of actual.problems) problems.push(`${key}: ${problem}`);
+  if (actual.kind === "invalid") return problems;
+  for (const problem of entryCompatibilityProblems({ locale, sourceEntry, entry })) {
+    problems.push(`${key}: ${problem}`);
   }
   return problems;
 }
@@ -259,17 +272,42 @@ export function validateOfficialCatalog({ locale, sourceCatalog, catalog }) {
   return problems;
 }
 
+function isPluralEntry(value) {
+  if (!isPlainObject(value)) return false;
+  const keys = Object.keys(value);
+  return (
+    keys.length > 0 &&
+    keys.every((key) => PLURAL_CATEGORIES.includes(key) && typeof value[key] === "string")
+  );
+}
+
+export function flattenMessages(messages, prefix = "") {
+  const flat = {};
+  if (!isPlainObject(messages)) return flat;
+  for (const [key, value] of Object.entries(messages)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (typeof value === "string" || isPluralEntry(value)) {
+      flat[path] = value;
+    } else if (isPlainObject(value)) {
+      Object.assign(flat, flattenMessages(value, path));
+    }
+  }
+  return flat;
+}
+
 export function validateCommunityLocaleData({
   locale,
   sourceCatalog,
   catalog,
   metadata,
-  coreKeys,
-  criticalKeys,
+  coreKeys = new Set(),
+  criticalKeys = new Set(),
+  includeMissing = true,
 }) {
   const problems = [];
   const missing = [];
   const outdated = [];
+  const retired = [];
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
     problems.push(`${locale}: missing or invalid community metadata`);
   } else {
@@ -290,42 +328,204 @@ export function validateCommunityLocaleData({
     ? metadata.sourceFingerprints
     : {};
   for (const key of Object.keys(catalog).sort()) {
-    if (!Object.hasOwn(sourceCatalog, key)) {
-      problems.push(`${locale}: extra key ${key}`);
+    const shape = validateEntryShape(catalog[key], locale);
+    if (shape.problems.length) {
+      for (const problem of shape.problems) problems.push(`${locale}: ${key}: ${problem}`);
       continue;
     }
-    const entryProblems = validateEntryPair({
+    if (!Object.hasOwn(sourceCatalog, key)) {
+      retired.push(key);
+      continue;
+    }
+    const expected = sourceFingerprint(sourceCatalog[key]);
+    const stale = fingerprints[key] !== expected;
+    const compatibility = entryCompatibilityProblems({
       locale,
-      key,
       sourceEntry: sourceCatalog[key],
       entry: catalog[key],
     });
-    for (const problem of entryProblems) problems.push(`${locale}: ${problem}`);
-    const expected = sourceFingerprint(sourceCatalog[key]);
-    if (fingerprints[key] !== expected) {
-      outdated.push({ key, critical: criticalKeys.has(key) });
+    if (compatibility.length) {
+      if (stale) {
+        outdated.push({ key, critical: criticalKeys.has(key) });
+      } else {
+        for (const problem of compatibility) {
+          problems.push(`${locale}: ${key}: ${problem}`);
+        }
+      }
+      continue;
+    }
+    if (stale) outdated.push({ key, critical: criticalKeys.has(key) });
+  }
+  if (includeMissing) {
+    for (const key of Object.keys(sourceCatalog).sort()) {
+      if (Object.hasOwn(catalog, key)) continue;
+      if (coreKeys.has(key)) {
+        problems.push(`${locale}: missing core key ${key}`);
+      } else {
+        missing.push(key);
+      }
+    }
+  } else {
+    for (const key of coreKeys) {
+      if (Object.hasOwn(sourceCatalog, key) && !Object.hasOwn(catalog, key)) {
+        problems.push(`${locale}: missing core key ${key}`);
+      }
     }
   }
-  for (const key of Object.keys(sourceCatalog).sort()) {
-    if (Object.hasOwn(catalog, key)) continue;
-    if (coreKeys.has(key)) {
-      problems.push(`${locale}: missing core key ${key}`);
-    } else {
-      missing.push(key);
-    }
-  }
-  return { problems, missing, outdated };
+  return { problems, missing, outdated, retired };
 }
 
 export async function loadCommunityMetadata(path) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
+export async function loadDesktopCommunityData(root) {
+  const localePath = join(root, "apps", "desktop", "src", "locale.mjs");
+  const migrationPath = join(root, "apps", "desktop", "src", "migration-locale.mjs");
+  if (!existsSync(localePath) || !existsSync(migrationPath)) return null;
+  const localeModule = await import(pathToFileURL(localePath).href);
+  const migrationModule = await import(pathToFileURL(migrationPath).href);
+  return {
+    sourceCatalog: {
+      ...flattenMessages(localeModule.messages?.[SOURCE_LOCALE]),
+      ...flattenMessages(migrationModule.migrationMessages?.[SOURCE_LOCALE]),
+    },
+    criticalKeys: new Set([
+      ...(localeModule.DESKTOP_CRITICAL_KEYS ?? []),
+      ...(migrationModule.MIGRATION_CRITICAL_KEYS ?? []),
+    ]),
+  };
+}
+
+export async function loadDesktopBuiltInLocales(root) {
+  const indexPath = join(root, "apps", "desktop", "src", "community", "index.mjs");
+  if (!existsSync(indexPath)) return [];
+  const module = await import(pathToFileURL(indexPath).href);
+  return Array.isArray(module.builtInCommunityLocales) ? module.builtInCommunityLocales : [];
+}
+
+export async function discoverJsonCommunityLocales(dir) {
+  if (!existsSync(dir)) return [];
+  const entries = await readdir(dir, { withFileTypes: true });
+  const result = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    const path = join(dir, entry.name);
+    try {
+      const data = JSON.parse(await readFile(path, "utf8"));
+      result.push({ path, data });
+    } catch (error) {
+      result.push({ path, data: null, error: error.message });
+    }
+  }
+  return result;
+}
+
+export async function loadApiCommunityData(root) {
+  const script = join(root, "scripts", "api_i18n_source.py");
+  if (!existsSync(script)) return null;
+  const candidates = [
+    process.env.PYTHON,
+    process.env.VIRTUAL_ENV
+      ? join(process.env.VIRTUAL_ENV, "bin", "python")
+      : null,
+    join(root, ".venv", "bin", "python"),
+    "python3",
+    "python",
+  ].filter(Boolean);
+  const pythonPath = [
+    join(root, "packages", "core", "src"),
+    join(root, "apps", "api", "src"),
+    process.env.PYTHONPATH,
+  ]
+    .filter(Boolean)
+    .join(":");
+  let lastError = null;
+  for (const candidate of candidates) {
+    try {
+      const output = execFileSync(candidate, [script], {
+        cwd: root,
+        env: { ...process.env, PYTHONPATH: pythonPath },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const data = JSON.parse(output);
+      return {
+        sourceCatalog: data.source ?? {},
+        criticalKeys: new Set(data.critical ?? []),
+      };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new Error(
+    `Failed to load API i18n source catalog: ${lastError?.stderr?.toString().trim() || lastError?.message || "unknown error"}`,
+  );
+}
+
+async function writeJson(path, value) {
+  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+}
+
+function refreshFingerprintsFor({
+  sourceCatalog,
+  catalog,
+  metadata,
+  locale,
+  requestedKeys,
+  changed,
+  requestedFound,
+  surface,
+}) {
+  const flatCatalog = flattenMessages(catalog);
+  for (const key of requestedKeys) {
+    if (!Object.hasOwn(sourceCatalog, key)) throw new Error(`Unknown en-US key: ${key}`);
+    if (Object.hasOwn(flatCatalog, key)) requestedFound?.add(key);
+  }
+  const targetKeys = requestedKeys.length
+    ? [...new Set(requestedKeys)].sort()
+    : Object.keys(flatCatalog)
+        .filter((key) => Object.hasOwn(sourceCatalog, key))
+        .sort();
+  const next = requestedKeys.length
+    ? { ...(isPlainObject(metadata.sourceFingerprints) ? metadata.sourceFingerprints : {}) }
+    : {};
+  const existingFingerprints = isPlainObject(metadata.sourceFingerprints)
+    ? metadata.sourceFingerprints
+    : {};
+  let updated = 0;
+  for (const key of targetKeys) {
+    if (!Object.hasOwn(flatCatalog, key)) continue;
+    const fingerprint = sourceFingerprint(sourceCatalog[key]);
+    if (next[key] !== fingerprint) {
+      changed.add(key);
+      updated += 1;
+    }
+    next[key] = fingerprint;
+  }
+  if (!requestedKeys.length) {
+    for (const key of Object.keys(existingFingerprints)) {
+      if (!Object.hasOwn(next, key)) {
+        changed.add(key);
+        updated += 1;
+      }
+    }
+  }
+  const sorted = Object.fromEntries(
+    Object.keys(next)
+      .sort()
+      .map((key) => [key, next[key]]),
+  );
+  return { next: sorted, updated, surface };
+}
+
 export async function refreshCommunityFingerprints(root, locale, requestedKeys = []) {
   if (OFFICIAL_LOCALES.includes(locale)) {
     throw new Error(`Official locale ${locale} uses the source catalog and needs no fingerprints`);
   }
-  const metadataPath = join(
+  const changed = new Set();
+  const requestedFound = new Set();
+  const webMetadataPath = join(
     root,
     "apps",
     "web",
@@ -335,42 +535,82 @@ export async function refreshCommunityFingerprints(root, locale, requestedKeys =
     "locales",
     `${locale}.json`,
   );
-  const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
-  const source = (await loadOfficialCatalogs(root))[SOURCE_LOCALE];
-  const catalogDir = join(root, "apps", "web", "src", "i18n", "messages", locale);
-  const catalog = await loadCatalogDir(catalogDir);
+  const desktopPath = join(
+    root,
+    "apps",
+    "desktop",
+    "src",
+    "community",
+    "locales",
+    `${locale}.json`,
+  );
+  const apiPath = join(
+    root,
+    "apps",
+    "api",
+    "src",
+    "opendirector_api",
+    "community_locales",
+    `${locale}.json`,
+  );
+  let surfaces = 0;
+  if (existsSync(webMetadataPath)) {
+    surfaces += 1;
+    const metadata = JSON.parse(await readFile(webMetadataPath, "utf8"));
+    const source = (await loadOfficialCatalogs(root))[SOURCE_LOCALE];
+    const catalogDir = join(root, "apps", "web", "src", "i18n", "messages", locale);
+    const catalog = await loadCatalogDir(catalogDir);
+    const result = refreshFingerprintsFor({
+      sourceCatalog: source,
+      catalog,
+      metadata,
+      locale,
+      requestedKeys,
+      changed,
+      requestedFound,
+      surface: "web",
+    });
+    await writeJson(webMetadataPath, { ...metadata, sourceFingerprints: result.next });
+  }
+  if (existsSync(desktopPath)) {
+    surfaces += 1;
+    const data = await loadDesktopCommunityData(root);
+    if (!data) throw new Error("Cannot load desktop en-US source catalog");
+    const metadata = JSON.parse(await readFile(desktopPath, "utf8"));
+    const result = refreshFingerprintsFor({
+      sourceCatalog: data.sourceCatalog,
+      catalog: metadata.messages ?? {},
+      metadata,
+      locale,
+      requestedKeys,
+      changed,
+      requestedFound,
+      surface: "desktop",
+    });
+    await writeJson(desktopPath, { ...metadata, sourceFingerprints: result.next });
+  }
+  if (existsSync(apiPath)) {
+    surfaces += 1;
+    const data = await loadApiCommunityData(root);
+    if (!data) throw new Error("Cannot load API en-US source catalog");
+    const metadata = JSON.parse(await readFile(apiPath, "utf8"));
+    const result = refreshFingerprintsFor({
+      sourceCatalog: data.sourceCatalog,
+      catalog: metadata.messages ?? {},
+      metadata,
+      locale,
+      requestedKeys,
+      changed,
+      requestedFound,
+      surface: "api",
+    });
+    await writeJson(apiPath, { ...metadata, sourceFingerprints: result.next });
+  }
+  if (!surfaces) {
+    throw new Error(`No community catalogs found for ${locale}`);
+  }
   for (const key of requestedKeys) {
-    if (!Object.hasOwn(source, key)) throw new Error(`Unknown en-US key: ${key}`);
-    if (!Object.hasOwn(catalog, key)) throw new Error(`Missing ${locale} translation: ${key}`);
+    if (!requestedFound.has(key)) throw new Error(`Missing ${locale} translation: ${key}`);
   }
-  const targetKeys = requestedKeys.length
-    ? [...new Set(requestedKeys)].sort()
-    : Object.keys(catalog)
-        .filter((key) => Object.hasOwn(source, key))
-        .sort();
-  const next = requestedKeys.length
-    ? { ...(isPlainObject(metadata.sourceFingerprints) ? metadata.sourceFingerprints : {}) }
-    : {};
-  const changed = [];
-  for (const key of targetKeys) {
-    const fingerprint = sourceFingerprint(source[key]);
-    if (next[key] !== fingerprint) changed.push(key);
-    next[key] = fingerprint;
-  }
-  if (!requestedKeys.length) {
-    for (const key of Object.keys(isPlainObject(metadata.sourceFingerprints) ? metadata.sourceFingerprints : {})) {
-      if (!Object.hasOwn(next, key)) changed.push(key);
-    }
-  }
-  const sorted = Object.fromEntries(
-    Object.keys(next)
-      .sort()
-      .map((key) => [key, next[key]]),
-  );
-  await writeFile(
-    metadataPath,
-    `${JSON.stringify({ ...metadata, sourceFingerprints: sorted }, null, 2)}\n`,
-    "utf8",
-  );
-  return changed.sort();
+  return [...changed].sort();
 }
