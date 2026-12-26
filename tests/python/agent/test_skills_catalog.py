@@ -2,6 +2,8 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from hashlib import sha256
+import json
 import os
 import subprocess
 from uuid import uuid4
@@ -41,6 +43,28 @@ def import_user(client, name: str, description: str):
         'operationId': str(uuid4()),
     })
     assert response.status_code == 200, response.text
+
+
+def write_contract_skill(root, name: str, surface: str = 'selectable'):
+    folder = write_skill(root, name, 'Frontmatter description')
+    digest = sha256((folder / 'SKILL.md').read_bytes()).hexdigest()
+    contract = {
+        'schemaVersion': 1,
+        'name': name,
+        'displayName': {'zh-CN': '中文技能', 'en-US': 'English Skill'},
+        'description': {'zh-CN': '中文描述', 'en-US': 'English description'},
+        'version': '1.0.0',
+        'license': 'MIT',
+        'compatibleRuntime': ['*'],
+        'dependencies': [],
+        'resources': [],
+        'entry': 'SKILL.md',
+        'checksums': {'SKILL.md': digest},
+        'surface': surface,
+        'promptOptimization': None,
+    }
+    (folder / 'skill.json').write_text(json.dumps(contract, ensure_ascii=False), encoding='utf-8')
+    return folder
 
 
 @pytest.fixture
@@ -257,3 +281,72 @@ def test_legacy_external_row_with_invalid_sidecar_degrades_to_legacy(env):
     assert entries[0]['contract'] is None
     assert entries[0]['scripts'] == [] and entries[0]['onDemandPaths'] == []
     assert 'skill.json' in {resource['path'] for resource in entries[0]['resources']}
+
+
+def test_skill_catalog_localizes_contract_rows_with_legacy_fallback(env):
+    local, client, root, project_id, directory, builtin = env
+    write_contract_skill(builtin, 'localized')
+    write_skill(builtin, 'legacy', 'Legacy frontmatter description')
+    zh = client.get(root + '/assistant/skills', headers={'Accept-Language': 'zh-CN,zh;q=0.9'})
+    assert zh.status_code == 200, zh.text
+    zh_rows = {row['name']: row for row in zh.json()}
+    assert zh_rows['localized'] == {
+        'name': 'localized', 'displayName': '中文技能',
+        'description': '中文描述', 'source': 'builtin',
+    }
+    assert zh_rows['legacy'] == {
+        'name': 'legacy', 'description': 'Legacy frontmatter description', 'source': 'builtin',
+    }
+    detail = client.get(
+        root + '/assistant/skills', params={'name': 'localized'},
+        headers={'Accept-Language': 'zh-CN'},
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()['displayName'] == '中文技能'
+    assert detail.json()['description'] == '中文描述'
+
+    en = client.get(root + '/assistant/skills', headers={'Accept-Language': 'en-US,en;q=0.9'})
+    assert en.status_code == 200, en.text
+    en_rows = {row['name']: row for row in en.json()}
+    assert en_rows['localized'] == {
+        'name': 'localized', 'displayName': 'English Skill',
+        'description': 'English description', 'source': 'builtin',
+    }
+    assert en_rows['legacy'] == {
+        'name': 'legacy', 'description': 'Legacy frontmatter description', 'source': 'builtin',
+    }
+
+    fallback = client.get(root + '/assistant/skills', headers={'Accept-Language': 'fr-FR'})
+    assert fallback.status_code == 200, fallback.text
+    assert {row['name']: row for row in fallback.json()}['localized']['displayName'] == 'English Skill'
+
+
+def test_dependency_surface_skills_are_hidden_from_list_but_readable_by_name(env):
+    local, client, root, project_id, directory, builtin = env
+    write_contract_skill(builtin, 'parent')
+    write_contract_skill(builtin, 'stage', surface='dependency')
+    catalog = asyncio.run(skills(local.repository, directory, project_id))
+    assert {row['name'] for row in catalog} == {'parent', 'stage'}
+    rows = client.get(root + '/assistant/skills')
+    assert rows.status_code == 200, rows.text
+    assert {row['name'] for row in rows.json()} == {'parent'}
+    detail = client.get(root + '/assistant/skills', params={'name': 'stage'})
+    assert detail.status_code == 200, detail.text
+    assert detail.json()['name'] == 'stage'
+
+
+def test_malformed_contract_sidecar_is_hidden_from_list_and_rejected_on_detail(env):
+    local, client, root, project_id, directory, builtin = env
+    write_contract_skill(builtin, 'valid')
+    malformed = write_contract_skill(builtin, 'malformed')
+    (malformed / 'skill.json').write_text('{"surface": "selectable"}', encoding='utf-8')
+    mismatch = write_contract_skill(builtin, 'mismatch')
+    (mismatch / 'references').mkdir()
+    (mismatch / 'references/extra.md').write_text('Extra\n', encoding='utf-8')
+    rows = client.get(root + '/assistant/skills')
+    assert rows.status_code == 200, rows.text
+    assert {row['name'] for row in rows.json()} == {'valid'}
+    for name in ('malformed', 'mismatch'):
+        detail = client.get(root + '/assistant/skills', params={'name': name})
+        assert detail.status_code == 404, detail.text
+        assert detail.json()['code'] == 'skill_not_found'

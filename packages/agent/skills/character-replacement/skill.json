@@ -1,0 +1,104 @@
+{
+  "checksums": {
+    "SKILL.md": "979e48b0f16eef6d7d1a0d0fdb3a791afcb4f577e2637363fa648e47cb6ea165",
+    "assets/character-replacement-continuation.json": "d8ef3491ed9c2f602764e4150af6ed2d6fda943aa246acada41e114734809787",
+    "assets/character-replacement.json": "3bfef7b6f36a6b48d71a5016faba1e1532481743dcc58c88b524fa11b7ce0867",
+    "evals/evals.json": "9322d2e6eecb05e9d607cf2c21016361b44a2d498f58cdb85991cce378f3c1ce",
+    "examples/case03-frame-plan.json": "1cf93b33a36108812911a488390422bcb87c277790885d9ca183cf945da2c203",
+    "scripts/build_canvas_batch.py": "2e87d0750fbf0933e30d1d053ea43e9b695101fef21076c0ea0466ca1a2f940a",
+    "scripts/prepare_prompt_edit.py": "5b37f8a645832c2c22de0150359b488ec730d742d0601bf4fbb1bfc6c9b438e8",
+    "scripts/validate_frame_plan.py": "077da66300e0c7aeeecadb6c7d2a1ae71b6d05ea47b3005467460734f8b1ec38",
+    "scripts/verify_delivery.py": "00d3eccca09d5798ad49167569f521220817b3a05add83d560ab23047912f98a"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [
+    "character-replacement-segment",
+    "character-replacement-prompt",
+    "character-replacement-workflow",
+    "character-replacement-resume",
+    "character-replacement-delivery"
+  ],
+  "description": {
+    "en-US": "Plan MiniMax-H3 character replacement segments, write per-segment Ref2VA prompts, and run generation and review through OpenDirector Pipeline or ComfyUI workflows.",
+    "zh-CN": "规划 MiniMax-H3 人物替换分段、编写逐段 Ref2VA 提示词，并通过 OpenDirector Pipeline 或 ComfyUI 工作流完成生成与核验。"
+  },
+  "displayName": {
+    "en-US": "Character Replacement",
+    "zh-CN": "人物替换"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "character-replacement",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "onDemand",
+      "path": "assets/character-replacement-continuation.json",
+      "role": "asset",
+      "sha256": "d8ef3491ed9c2f602764e4150af6ed2d6fda943aa246acada41e114734809787",
+      "size": 213603
+    },
+    {
+      "executable": false,
+      "load": "onDemand",
+      "path": "assets/character-replacement.json",
+      "role": "asset",
+      "sha256": "3bfef7b6f36a6b48d71a5016faba1e1532481743dcc58c88b524fa11b7ce0867",
+      "size": 74805
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "9322d2e6eecb05e9d607cf2c21016361b44a2d498f58cdb85991cce378f3c1ce",
+      "size": 1043
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "examples/case03-frame-plan.json",
+      "role": "example",
+      "sha256": "1cf93b33a36108812911a488390422bcb87c277790885d9ca183cf945da2c203",
+      "size": 1406
+    },
+    {
+      "executable": true,
+      "load": "turn",
+      "path": "scripts/build_canvas_batch.py",
+      "role": "script",
+      "sha256": "2e87d0750fbf0933e30d1d053ea43e9b695101fef21076c0ea0466ca1a2f940a",
+      "size": 10223
+    },
+    {
+      "executable": true,
+      "load": "turn",
+      "path": "scripts/prepare_prompt_edit.py",
+      "role": "script",
+      "sha256": "5b37f8a645832c2c22de0150359b488ec730d742d0601bf4fbb1bfc6c9b438e8",
+      "size": 2893
+    },
+    {
+      "executable": true,
+      "load": "turn",
+      "path": "scripts/validate_frame_plan.py",
+      "role": "script",
+      "sha256": "077da66300e0c7aeeecadb6c7d2a1ae71b6d05ea47b3005467460734f8b1ec38",
+      "size": 8572
+    },
+    {
+      "executable": true,
+      "load": "turn",
+      "path": "scripts/verify_delivery.py",
+      "role": "script",
+      "sha256": "00d3eccca09d5798ad49167569f521220817b3a05add83d560ab23047912f98a",
+      "size": 7212
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "selectable",
+  "version": "1.0.0"
+}

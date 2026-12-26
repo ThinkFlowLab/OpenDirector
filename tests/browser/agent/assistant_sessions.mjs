@@ -535,7 +535,7 @@ test("assistant_sessions", async () => {
     await choiceButton.click();
     await until(() => api(path), (value) => value.draft.includes(choice), "Save choice with attachment");
     await panel.getByRole("button", { name: "使用技能", exact: true }).click();
-    await panel.getByRole("option", { name: /character-replacement/ }).click();
+    await panel.locator('[role="option"][data-skill-name="character-replacement"]').click();
     const alternate = "换一个安静克制的结尾";
     await suggestions.getByRole("button", { name: alternate, exact: true }).click();
     const edited = await until(() => api(path), (value) => value.draft.includes(alternate), "Replace the draft again");

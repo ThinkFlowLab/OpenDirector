@@ -15,8 +15,6 @@ PACKAGE = Path(__file__).resolve().parent
 BUNDLED = PACKAGE / '_bundled'
 SOURCE = PACKAGE.parents[3]
 SOURCE_ROOT = SOURCE if (SOURCE / 'package.json').is_file() else None
-H3_OFFICIAL_PROMPT_SKILL = 'h3-official-prompt-optimization'
-H3_IMAGE_PROMPT_SKILL = 'h3-image-prompt-writing'
 
 
 def default_data_root() -> Path:
@@ -244,6 +242,38 @@ def web_root() -> Path:
 
 def builtin_skills() -> Path:
     return SOURCE_ROOT / 'packages/agent/skills' if SOURCE_ROOT else BUNDLED / 'skills'
+
+
+def builtin_prompt_optimization_skills(kind: str | None = None) -> dict[str, str]:
+    mapping = {}
+    for folder in sorted(builtin_skills().iterdir()):
+        path = folder / 'skill.json'
+        if not path.is_file():
+            continue
+        contract = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(contract, dict):
+            raise ValueError('Builtin skill contract must be an object')
+        option = contract.get('promptOptimization')
+        if option is None:
+            continue
+        if not isinstance(option, dict):
+            raise ValueError('Invalid promptOptimization contract')
+        option_kind = option.get('kind')
+        profiles = option.get('profiles')
+        if (option_kind not in {'image', 'video'} or not isinstance(profiles, list)
+                or not profiles):
+            raise ValueError('Invalid promptOptimization mapping')
+        if kind is not None and option_kind != kind:
+            continue
+        for profile in profiles:
+            if not isinstance(profile, str) or not profile or profile in mapping:
+                raise ValueError('Invalid promptOptimization profile mapping')
+            mapping[profile] = folder.name
+    return mapping
+
+
+H3_OFFICIAL_PROMPT_SKILL = builtin_prompt_optimization_skills('video')['fasth3-omni']
+H3_IMAGE_PROMPT_SKILL = builtin_prompt_optimization_skills('image')['minimax-h3-image']
 
 
 def h3_image_prompt_guidance(*, editing: bool) -> str:

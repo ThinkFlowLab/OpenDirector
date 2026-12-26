@@ -19,6 +19,7 @@ from opendirector.domain.creation.skill_contract import (
     contract_on_demand_paths,
     contract_scripts,
     parse_contract_files,
+    parse_contract_schema,
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.installation import builtin_skills
@@ -31,6 +32,83 @@ _LIBRARIES_LOCK = threading.RLock()
 
 class SkillCatalog(list):
     """Catalog rows produced by SkillLibrary discovery for turn capture."""
+
+
+def is_selectable(row: dict) -> bool:
+    contract = row.get('contract')
+    if not isinstance(contract, dict):
+        return True
+    return contract.get('surface', 'selectable') != 'dependency'
+
+
+def _installed_contract(path: Path, name: str):
+    root = path.parent
+    sidecar = root / 'skill.json'
+    try:
+        if _is_link(sidecar) or not sidecar.is_file():
+            return None
+        if sidecar.stat().st_size > 16384:
+            raise SkillContractTooLargeError('skill.json exceeds the contract byte limit')
+    except OSError:
+        return None
+    document = _normalized_text(path.read_bytes(), required=True)
+    resources = dict(_legacy_resources(root))
+    files = {'SKILL.md': document, **resources}
+    sidecar_bytes = _normalized_text(sidecar.read_bytes(), required=True)
+    contract, _ = parse_contract_files(sidecar_bytes, name, files)
+    return contract
+
+
+def _frozen_contract(entry: dict) -> dict | None:
+    if entry.get('contractDigest') is None:
+        return None
+    for resource in entry.get('resources', ()):
+        if (isinstance(resource, dict) and resource.get('path') == 'skill.json'
+                and isinstance(resource.get('data'), (bytes, bytearray))):
+            try:
+                return parse_contract_schema(bytes(resource['data']), entry.get('name', '')).model_dump(mode='json')
+            except (SkillContractInvalidError, SkillContractTooLargeError):
+                return None
+    return None
+
+
+def skill_dependency_closure(rows: list[dict], selected_names: list[str], *, frozen: bool = False) -> list[str]:
+    lookup = {}
+    for item in rows:
+        if isinstance(item, dict) and isinstance(item.get('name'), str):
+            lookup.setdefault(item['name'], item)
+    ordered = []
+    seen = set()
+
+    def fail():
+        if frozen:
+            return ProjectError(
+                '本轮消息保存的技能快照不可用，请重新发送消息并选择技能。',
+                409, code='skill_snapshot_unavailable')
+        return _stale()
+
+    def visit(name: str):
+        if name in seen:
+            return
+        row = lookup.get(name)
+        if row is None:
+            raise fail()
+        seen.add(name)
+        ordered.append(name)
+        contract = row.get('contract')
+        if frozen and not isinstance(contract, dict):
+            contract = _frozen_contract(row)
+        dependencies = contract.get('dependencies') if isinstance(contract, dict) else ()
+        if not isinstance(dependencies, (list, tuple)):
+            raise fail()
+        for dependency in dependencies:
+            if not isinstance(dependency, str) or not dependency:
+                raise fail()
+            visit(dependency)
+
+    for name in selected_names:
+        visit(name)
+    return ordered
 
 
 def _desktop_skills(roots: list[Path], directory: Path | None) -> list[dict[str, str]]:
@@ -58,8 +136,20 @@ def _desktop_skills(roots: list[Path], directory: Path | None) -> list[dict[str,
     return list(found.values())
 
 
-def installed_catalog() -> list[dict[str, str]]:
-    return _desktop_skills([builtin_skills()], None)
+def installed_catalog(*, selectable: bool = False) -> list[dict[str, str]]:
+    rows = _desktop_skills([builtin_skills()], None)
+    if not selectable:
+        return rows
+    result = []
+    for row in rows:
+        try:
+            contract = _installed_contract(Path(row['filePath']), row['name'])
+        except (OSError, ProjectError, SkillContractInvalidError, SkillContractTooLargeError):
+            continue
+        contract_data = contract.model_dump(mode='json') if contract is not None else None
+        if is_selectable({'contract': contract_data}):
+            result.append(row)
+    return result
 
 
 class _ScopedProjects:

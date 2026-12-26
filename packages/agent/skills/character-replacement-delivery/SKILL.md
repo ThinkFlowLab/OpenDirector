@@ -1,8 +1,16 @@
+---
+name: character-replacement-delivery
+description: Verify a published OpenDirector delivery plan, timeline lineage, file fingerprints, video geometry, and audio duration after assembly.
+---
+
 # Verify a Pipeline delivery · 核验 Pipeline 交付
 
-Immediately after publication save the full project with `opendirector project show > published.json`. Keep the original imported soundtrack bytes and the independent 24 FPS inspection. After successful assembly download the current output asset unchanged and save a fresh snapshot. Run locally in the skill directory with OpenDirector and FFprobe installed. Keep project snapshots private.
+Helper scripts and examples live in the `character-replacement` package; run them from the `character-replacement` skill directory.
 
-发布后立即用 `opendirector project show > published.json` 保存完整工程，保留导入的原声音频文件和独立核实的 24 FPS 镜头清单。组装成功后原样下载当前成片素材并重新读取工程。在安装了 OpenDirector 和 FFprobe 的本地技能目录执行，工程快照不要外传。
+
+Immediately after publication save the full project with `opendirector project show > published.json`. Keep the original imported soundtrack bytes and the independent 24 FPS inspection. After successful assembly download the current output asset unchanged and save a fresh snapshot. Run locally in the `character-replacement` skill directory with OpenDirector and FFprobe installed. Keep project snapshots private.
+
+发布后立即用 `opendirector project show > published.json` 保存完整工程，保留导入的原声音频文件和独立核实的 24 FPS 镜头清单。组装成功后原样下载当前成片素材并重新读取工程。在安装了 OpenDirector 和 FFprobe 的本地 `character-replacement` 技能目录执行，工程快照不要外传。
 
 ```sh
 opendirector project show > delivered.json

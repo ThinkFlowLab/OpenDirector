@@ -1,0 +1,35 @@
+{
+  "checksums": {
+    "SKILL.md": "cf99e2a39b30c8f14f75a646de335bc8329725141c1ddb5195b285ea0200e1d5",
+    "evals/evals.json": "7fe562e1413f27febe6043f17998a7b4029f02e98ed93cadd0e48f426ebcfd0e"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Inspect source shots and people timelines, build the character replacement segment plan, and check frame coverage.",
+    "zh-CN": "检查源视频镜头与人物时间线，生成人物替换分段计划并检查帧覆盖。"
+  },
+  "displayName": {
+    "en-US": "Character Replacement Segment Planning",
+    "zh-CN": "人物替换 · 分段规划"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "character-replacement-segment",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "7fe562e1413f27febe6043f17998a7b4029f02e98ed93cadd0e48f426ebcfd0e",
+      "size": 979
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "dependency",
+  "version": "1.0.0"
+}

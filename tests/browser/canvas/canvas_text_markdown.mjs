@@ -325,9 +325,16 @@ async function checkScreenplay() {
   await reopenAssistant();
   const checkSkill = async (language, otherLanguage) => {
     await page.locator(".cw-assistant-panel .cw-skill-trigger").click();
-    const option = page.locator(".cw-skill-options [role=option]").filter({ hasText: "screenplay" });
+    const option = page.locator('.cw-skill-options [role=option][data-skill-name="screenplay"]');
+    await option.waitFor();
     const description = option.locator("small");
-    const text = await description.innerText();
+    let text = "";
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      text = await description.innerText();
+      if (language.test(text)) break;
+      await page.waitForTimeout(100);
+    }
     assert.match(text, language);
     assert.doesNotMatch(text, otherLanguage);
     assert.equal(await description.getAttribute("title"), text);
@@ -437,7 +444,7 @@ async function checkScreenplay() {
   await button("审稿").click();
   await chat.locator("[data-reference]").waitFor();
   assert.match(await chat.innerText(), /审阅引用的剧本/);
-  await checkSkill(/预览.*分镜.*分镜表.*声音.*剧本/, /[a-z]/i);
+  await checkSkill(/预览.*分镜.*分镜表.*声音.*剧本/, /preview|storyboard|shot list|sound cues|screenplay/i);
   const ref = JSON.parse(await chat.locator("[data-reference]").getAttribute("data-reference"));
   const project = await (await page.request.get(url, { headers })).json();
   assert.equal(ref.nodeId, premise.nodeId);

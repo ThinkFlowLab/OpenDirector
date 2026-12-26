@@ -1,0 +1,60 @@
+{
+  "checksums": {
+    "SKILL.md": "a909f0bfa37f8d2a514ebafa853ce41d9a00edf6aff9bfbbfeb69213fe4ae62c",
+    "evals/evals.json": "eeda8d34ecbd6a0024ae209dca925c680b79c8972a93e764d0cfa3a740c8d707",
+    "references/image-editing.md": "61b5e5c5c9e0b6e9e6478de1fbbbe42e8b9f2602fab281660b5a0b0eeb8cb0dd",
+    "references/text-to-image.md": "77b50d217dcb4c44f2aec58bb318f9e9688e5c5d550687b086a0a8598cb55a9e"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Optimize MiniMax H3 Image prompts for text-to-image generation and reference-image editing, including edits to an original video frame.",
+    "zh-CN": "优化 MiniMax H3 Image 文生图和参考图编辑提示词，包括对原始视频帧的编辑。"
+  },
+  "displayName": {
+    "en-US": "MiniMax H3 Image Prompt Writing",
+    "zh-CN": "MiniMax H3 图像提示词"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "h3-image-prompt-writing",
+  "promptOptimization": {
+    "kind": "image",
+    "profiles": [
+      "minimax-h3-image",
+      "vllm-omni-minimax-h3-image",
+      "comfyui-h3-image"
+    ]
+  },
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "eeda8d34ecbd6a0024ae209dca925c680b79c8972a93e764d0cfa3a740c8d707",
+      "size": 836
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/image-editing.md",
+      "role": "reference",
+      "sha256": "61b5e5c5c9e0b6e9e6478de1fbbbe42e8b9f2602fab281660b5a0b0eeb8cb0dd",
+      "size": 1185
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/text-to-image.md",
+      "role": "reference",
+      "sha256": "77b50d217dcb4c44f2aec58bb318f9e9688e5c5d550687b086a0a8598cb55a9e",
+      "size": 652
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "selectable",
+  "version": "1.0.0"
+}

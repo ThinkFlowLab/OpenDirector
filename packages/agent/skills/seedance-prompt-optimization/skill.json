@@ -1,0 +1,41 @@
+{
+  "checksums": {
+    "SKILL.md": "d3e4dfae972d43011831e225c3376dc717d1f0691e7964a377f195076e807703",
+    "evals/evals.json": "007ed6447f9cce280bc1c2130711baef2ae21dd0f202c8203fa8937f2c6e0fe5"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Refine an existing Seedance 2.0 or 2.6 video prompt while preserving references, timing, dialogue, and audio constraints.",
+    "zh-CN": "精炼 Seedance 2.0 或 2.6 视频提示词，保留引用、时间、对白和音频约束。"
+  },
+  "displayName": {
+    "en-US": "Seedance Prompt Optimization",
+    "zh-CN": "Seedance 提示词优化"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "seedance-prompt-optimization",
+  "promptOptimization": {
+    "kind": "video",
+    "profiles": [
+      "seedance-2.6",
+      "seedance-2.0"
+    ]
+  },
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "007ed6447f9cce280bc1c2130711baef2ae21dd0f202c8203fa8937f2c6e0fe5",
+      "size": 830
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "selectable",
+  "version": "1.0.0"
+}

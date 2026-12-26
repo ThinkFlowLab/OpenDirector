@@ -1,0 +1,38 @@
+{
+  "skill": "h3-official-prompt-optimization",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "official-structure-rewrite",
+      "prompt": "Rewrite this MiniMax H3 video draft into the official structure and keep every [[OD_REF_n]] marker in order.",
+      "fixtures": [
+        "video draft with [[OD_REF_1]]"
+      ],
+      "routing": {
+        "expect": [
+          "h3-official-prompt-optimization"
+        ],
+        "mustNot": [
+          "seedance-prompt-optimization"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "rewritten prompt"
+        ],
+        "commands": [],
+        "artifacts": []
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Optimize a text-to-image prompt without video.",
+      "routing": {
+        "mustNot": [
+          "h3-official-prompt-optimization"
+        ]
+      }
+    }
+  ]
+}

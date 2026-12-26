@@ -1,0 +1,35 @@
+{
+  "checksums": {
+    "SKILL.md": "d2fe6bdc4e598e935399b237d79802331b7efc63f9ae0836e721d0d1c2e4fcc8",
+    "evals/evals.json": "e186306207a2e754e437c9d8aba285f3087cb9edb6e47baa3d1913831f603178"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Map source people to references and write single-person, multi-person, and segmented Ref2VA prompts for character replacement.",
+    "zh-CN": "建立人物与参考图映射，编写单人和多人、单段和分段角色替换 Ref2VA 提示词。"
+  },
+  "displayName": {
+    "en-US": "Character Replacement Prompt Writing",
+    "zh-CN": "人物替换 · 提示词"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "character-replacement-prompt",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "e186306207a2e754e437c9d8aba285f3087cb9edb6e47baa3d1913831f603178",
+      "size": 937
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "dependency",
+  "version": "1.0.0"
+}

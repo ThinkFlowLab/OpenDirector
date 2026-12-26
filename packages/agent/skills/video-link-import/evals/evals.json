@@ -1,0 +1,45 @@
+{
+  "skill": "video-link-import",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "import-webpage-video",
+      "prompt": "Import this video webpage link into the project and onto the canvas.",
+      "fixtures": [
+        "video page URL"
+      ],
+      "routing": {
+        "expect": [
+          "video-link-import"
+        ],
+        "mustNot": [
+          "screenplay"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "imported video asset"
+        ],
+        "commands": [
+          "asset import-url"
+        ],
+        "artifacts": [
+          {
+            "kind": "video",
+            "reimport": true
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Rewrite a Seedance prompt.",
+      "routing": {
+        "mustNot": [
+          "video-link-import"
+        ]
+      }
+    }
+  ]
+}

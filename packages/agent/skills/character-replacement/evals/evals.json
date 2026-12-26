@@ -1,0 +1,48 @@
+{
+  "skill": "character-replacement",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "segmented-character-replacement-plan",
+      "prompt": "Replace the person in this source video with the supplied character across all shots and plan the segmented workflow.",
+      "fixtures": [
+        "source video",
+        "replacement reference image"
+      ],
+      "routing": {
+        "expect": [
+          "character-replacement-segment",
+          "character-replacement-prompt"
+        ],
+        "mustNot": [
+          "video-link-import"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "segment plan"
+        ],
+        "commands": [
+          "validate_frame_plan"
+        ],
+        "artifacts": [
+          {
+            "kind": "plan",
+            "path": "plan.json"
+          }
+        ]
+      },
+      "priority": 1
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Analyze this image composition only.",
+      "routing": {
+        "mustNot": [
+          "character-replacement"
+        ]
+      }
+    }
+  ]
+}

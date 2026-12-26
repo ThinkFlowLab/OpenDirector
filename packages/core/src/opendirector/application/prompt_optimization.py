@@ -27,7 +27,7 @@ from opendirector.domain.input_rules import H3_IMAGE_PROFILES
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import PROMPT_MAX_LENGTH, TEXT_REFERENCE_BYTES
 from opendirector.installation import (
-    H3_IMAGE_PROMPT_SKILL, H3_OFFICIAL_PROMPT_SKILL, builtin_skills, h3_image_prompt_guidance,
+    builtin_prompt_optimization_skills, builtin_skills, h3_image_prompt_guidance,
 )
 from opendirector.integrations.chat_completions import chat_audio_input, chat_payload
 from opendirector.integrations.reference_inputs import data_uri, reference_text
@@ -43,14 +43,8 @@ class PromptOptimizationInputError(ProjectError):
 
 
 MARKER = re.compile(r"\[\[OD_REF_[1-9][0-9]*\]\]")
-SKILLS = {
-    'fasth3-omni': H3_OFFICIAL_PROMPT_SKILL,
-    'vllm-omni-h3': H3_OFFICIAL_PROMPT_SKILL,
-    'comfyui-h3': H3_OFFICIAL_PROMPT_SKILL,
-    'minimax-h3-official': H3_OFFICIAL_PROMPT_SKILL,
-    'seedance-2.6': 'seedance-prompt-optimization',
-    'seedance-2.0': 'seedance-prompt-optimization',
-}
+SKILLS = builtin_prompt_optimization_skills('video')
+IMAGE_SKILLS = builtin_prompt_optimization_skills('image')
 MEDIA_PAYLOAD_LIMIT = 32 * 1024 * 1024
 MEDIA_FILE_LIMIT = MEDIA_PAYLOAD_LIMIT * 3 // 4
 VIDEO_MUXERS = {'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/ogg': 'ogg'}
@@ -210,7 +204,7 @@ class PromptOptimization:
                 'durationSeconds': getattr(spec.parameters, 'durationSeconds', None) if spec else None}
         pictures = {}
         if h3_image:
-            skill = H3_IMAGE_PROMPT_SKILL
+            skill = IMAGE_SKILLS.get(profile)
             editing = 'image' in kinds
             rules += '\n\n' + h3_image_prompt_guidance(editing=editing)
             info.update(mode='image-edit' if editing else 'text-to-image',

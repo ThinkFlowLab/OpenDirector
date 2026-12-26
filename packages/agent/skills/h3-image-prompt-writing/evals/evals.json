@@ -1,0 +1,39 @@
+{
+  "skill": "h3-image-prompt-writing",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "edit-video-frame-image",
+      "prompt": "Optimize this H3 image prompt to edit the supplied original video frame while keeping framing and text unchanged.",
+      "fixtures": [
+        "draft prompt",
+        "source frame"
+      ],
+      "routing": {
+        "expect": [
+          "h3-image-prompt-writing"
+        ],
+        "mustNot": [
+          "h3-official-prompt-optimization"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "optimized image prompt"
+        ],
+        "commands": [],
+        "artifacts": []
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Rewrite my Seedance 2.6 video prompt.",
+      "routing": {
+        "mustNot": [
+          "h3-image-prompt-writing"
+        ]
+      }
+    }
+  ]
+}

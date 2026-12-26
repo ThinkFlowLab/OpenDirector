@@ -1,0 +1,46 @@
+{
+  "skill": "character-replacement-delivery",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "verify-published-delivery",
+      "prompt": "Verify the published delivery plan, timeline lineage, video geometry, and audio duration after assembly.",
+      "fixtures": [
+        "published.json",
+        "delivered.json"
+      ],
+      "routing": {
+        "expect": [
+          "character-replacement-delivery"
+        ],
+        "mustNot": [
+          "character-replacement-workflow"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "delivery verification receipt"
+        ],
+        "commands": [
+          "verify_delivery"
+        ],
+        "artifacts": [
+          {
+            "kind": "verification",
+            "path": "delivery-report.json"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Rewrite the shot prompt only.",
+      "routing": {
+        "mustNot": [
+          "character-replacement-delivery"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "checksums": {
+    "SKILL.md": "0be0f7899f5bccd474ec85bf79d84ed8ed23b3be64b80c4ad8685e9d2537440d",
+    "evals/evals.json": "078086780dfe18e6a16138d67212c3ab6e00ecf2345148e52f085aebd80d5a67"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Write six-part per-second prompts for measured shot durations and generate each shot with locked framing, closed lips, and action matched to narration.",
+    "zh-CN": "按回写镜长编写六段式逐秒提示词并生成逐镜视频，锁定镜头、不做口型，动作与解说严格匹配。"
+  },
+  "displayName": {
+    "en-US": "Science Explainer Video Generation",
+    "zh-CN": "科普短片 · 逐镜视频"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "science-explainer-video",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "078086780dfe18e6a16138d67212c3ab6e00ecf2345148e52f085aebd80d5a67",
+      "size": 1011
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "dependency",
+  "version": "1.0.0"
+}

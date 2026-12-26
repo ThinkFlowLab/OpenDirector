@@ -1,0 +1,44 @@
+{
+  "skill": "science-explainer-script",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "storyboard-to-final",
+      "prompt": "Turn this explainer argument into story.md and a coordinate-level storyboard-v4 table with framing and sound columns.",
+      "fixtures": [
+        "topic notes"
+      ],
+      "routing": {
+        "expect": [
+          "science-explainer-script"
+        ],
+        "mustNot": [
+          "science-explainer-voice"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "story.md",
+          "storyboard-v4.md"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "storyboard-v4.md"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Generate the first shot video now.",
+      "routing": {
+        "mustNot": [
+          "science-explainer-script"
+        ]
+      }
+    }
+  ]
+}

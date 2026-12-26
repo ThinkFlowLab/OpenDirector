@@ -1135,3 +1135,205 @@ def test_admission_preflights_compact_catalog_before_resolving_bodies(tmp_path, 
     assert client.get(path).json()['messages'] == []
     assert not list(project_dir(tmp_path, project_id).rglob('agent-runs/skill-snapshots/*.json'))
     client.close()
+
+
+def test_dependency_stage_skills_are_not_directly_selectable(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    builtin = tmp_path / 'builtin'
+
+    def package(name, surface, dependencies=()):
+        folder = builtin / name
+        folder.mkdir(parents=True)
+        document = skill_doc(name, f'{name} skill', f'{name} body\n')
+        (folder / 'SKILL.md').write_text(document, encoding='utf-8')
+        digest = hashlib.sha256(document.encode('utf-8')).hexdigest()
+        contract = {
+            'schemaVersion': 1, 'name': name,
+            'displayName': {'zh-CN': name, 'en-US': name},
+            'description': {'zh-CN': name, 'en-US': name},
+            'version': '1.0.0', 'license': 'MIT', 'compatibleRuntime': ['*'],
+            'dependencies': list(dependencies), 'resources': [], 'entry': 'SKILL.md',
+            'checksums': {'SKILL.md': digest}, 'surface': surface, 'promptOptimization': None,
+        }
+        (folder / 'skill.json').write_text(json.dumps(contract), encoding='utf-8')
+
+    package('parent', 'selectable', ['stage'])
+    package('stage', 'dependency')
+    listed = client.get(path + '/skills')
+    assert listed.status_code == 200, listed.text
+    assert {row['name'] for row in listed.json()} == {'parent'}
+    detail = client.get(path + '/skills', params={'name': 'stage'})
+    assert detail.status_code == 200, detail.text
+    assert detail.json()['name'] == 'stage'
+
+    rejected = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'Use stage', 'skills': ['stage']})
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()['code'] == 'skill_stale'
+
+    runs = []
+
+    async def stream(self, run):
+        runs.append({item['name']: item['document'] for item in run.skills})
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    accepted = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'Use parent', 'skills': ['parent']})
+    assert accepted.status_code == 200, accepted.text
+    assert runs and {'parent', 'stage'} <= set(runs[0])
+    assert runs[0]['parent'].endswith('parent body\n')
+    assert runs[0]['stage'].endswith('stage body\n')
+    client.close()
+
+
+def write_dependency_package(root, name, *, surface='selectable', dependencies=(), body=None, malformed=False):
+    folder = root / name
+    folder.mkdir(parents=True, exist_ok=True)
+    document = skill_doc(name, f'{name} skill', body or f'{name} body\n')
+    (folder / 'SKILL.md').write_text(document, encoding='utf-8')
+    digest = hashlib.sha256(document.encode('utf-8')).hexdigest()
+    contract = {
+        'schemaVersion': 1, 'name': name,
+        'displayName': {'zh-CN': name, 'en-US': name},
+        'description': {'zh-CN': name, 'en-US': name},
+        'version': '1.0.0', 'license': 'MIT', 'compatibleRuntime': ['*'],
+        'dependencies': list(dependencies), 'resources': [], 'entry': 'SKILL.md',
+        'checksums': {'SKILL.md': digest}, 'surface': surface, 'promptOptimization': None,
+    }
+    if malformed:
+        (folder / 'skill.json').write_text('{"surface": "dependency"}', encoding='utf-8')
+    else:
+        (folder / 'skill.json').write_text(json.dumps(contract), encoding='utf-8')
+    return folder
+
+
+def test_dependency_closure_rejects_missing_invalid_and_uses_effective_shadow(
+        tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    builtin = tmp_path / 'builtin'
+    write_dependency_package(builtin, 'parent', dependencies=('stage-a',))
+    write_dependency_package(builtin, 'stage-a', surface='dependency', dependencies=('stage-b',))
+    write_dependency_package(builtin, 'stage-b', surface='dependency')
+    write_dependency_package(builtin, 'missing-parent', dependencies=('ghost',))
+    write_dependency_package(builtin, 'invalid-stage', surface='dependency', malformed=True)
+    write_dependency_package(builtin, 'broken-parent', dependencies=('invalid-stage',))
+    write_dependency_package(builtin, 'shadow-ok', surface='dependency', body='builtin shadow body\n')
+    write_dependency_package(builtin, 'shadow-parent', dependencies=('shadow-ok',))
+    write_dependency_package(builtin, 'shadow-extra', surface='dependency')
+    project_skills = project_dir(tmp_path, project_id) / '.opendirector' / 'skills'
+    write_dependency_package(builtin, 'shadow-broken', surface='dependency')
+    write_dependency_package(builtin, 'shadow-broken-parent', dependencies=('shadow-broken',))
+    write_dependency_package(
+        project_skills, 'shadow-ok', dependencies=('shadow-extra',), body='project shadow body\n')
+    write_dependency_package(
+        project_skills, 'shadow-broken', dependencies=('missing-extra',), body='project broken body\n')
+
+    runs = []
+
+    async def stream(self, run):
+        runs.append({item['name']: item['document'] for item in run.skills})
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    for selected in ('missing-parent', 'broken-parent', 'shadow-broken-parent'):
+        rejected = client.post(path + '/turns', json={
+            'id': str(uuid4()), 'runtime': 'default', 'text': 'Use it', 'skills': [selected]})
+        assert rejected.status_code == 409, (selected, rejected.text)
+        assert rejected.json()['code'] == 'skill_stale'
+    assert not runs
+
+    catalog = asyncio.run(skills_module.skills(
+        local.repository, project_dir(tmp_path, project_id), project_id))
+    assert skills_module.skill_dependency_closure(catalog, ['shadow-parent']) == [
+        'shadow-parent', 'shadow-ok', 'shadow-extra']
+    accepted = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'Use parent', 'skills': ['parent']})
+    assert accepted.status_code == 200, accepted.text
+    assert runs and {'parent', 'stage-a', 'stage-b'} <= set(runs[0])
+    assert runs[0]['stage-b'].endswith('stage-b body\n')
+    client.close()
+
+
+def test_migrated_parent_turns_read_stage_closure_and_lazy_templates(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    repo = Path(__file__).resolve().parents[3]
+    skills_root = repo / 'packages' / 'agent' / 'skills'
+    monkeypatch.setattr(installation, 'builtin_skills', lambda: skills_root)
+    monkeypatch.setattr(skills_module, 'builtin_skills', lambda: skills_root)
+    stages = {
+        'character-replacement': (
+            'character-replacement-segment', 'character-replacement-prompt',
+            'character-replacement-workflow', 'character-replacement-resume',
+            'character-replacement-delivery',
+        ),
+        'science-explainer': (
+            'science-explainer-script', 'science-explainer-voice',
+            'science-explainer-video', 'science-explainer-post',
+        ),
+    }
+    templates = (
+        'assets/character-replacement.json',
+        'assets/character-replacement-continuation.json',
+    )
+    runs = {}
+
+    async def stream(self, run):
+        from opendirector.agent.gateway import ToolGateway
+        parent = run.selected_skills[0]
+        entries = {item['name']: item for item in run.skills}
+        work = run.work_directory()
+        prepare_skills(work, run.skills)
+        for stage in stages[parent]:
+            assert entries[stage]['document'] == (
+                skills_root / stage / 'SKILL.md').read_text(encoding='utf-8')
+            assert entries[stage]['source'] == 'builtin'
+            assert entries[stage]['contractDigest'].startswith('sha256:')
+        read_values = {}
+        gateway = ToolGateway(self.business, run)
+        try:
+            for name in (parent, *stages[parent]):
+                manifest = await gateway.call(f'manifest:{name}', 'skill_content', {'name': name})
+                read_values[(name, None)] = manifest.value
+            if parent == 'character-replacement':
+                for template in templates:
+                    assert not (work / '.agents/skills' / parent / template).exists()
+                    resource = await gateway.call(f'resource:{template}', 'skill_content', {
+                        'name': parent, 'path': template})
+                    expected = (skills_root / parent / template).read_bytes()
+                    assert resource.value['content'].encode('utf-8') == expected
+                    assert resource.value['digest'] == 'sha256:' + hashlib.sha256(expected).hexdigest()
+                    read_values[(parent, template)] = resource.value
+        finally:
+            await gateway.close()
+        runs[parent] = {
+            'entries': entries, 'reads': list(run.skill_reads), 'values': read_values,
+            'work': work,
+        }
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    for parent in ('character-replacement', 'science-explainer'):
+        turn_id = str(uuid4())
+        response = client.post(path + '/turns', json={
+            'id': turn_id, 'runtime': 'default', 'text': f'Use {parent}', 'skills': [parent]})
+        assert response.status_code == 200, response.text
+        audit = client.get(path + f'/turns/{turn_id}/audit').json()
+        resolved = {row['name']: row for row in audit['skills']['resolved']}
+        for name in (parent, *stages[parent]):
+            entry = runs[parent]['entries'][name]
+            assert resolved[name]['source'] == 'builtin'
+            assert resolved[name]['documentFingerprint'] == entry['documentFingerprint']
+        reads = audit['skills']['reads']
+        for name in (parent, *stages[parent]):
+            record = next(item for item in reads
+                          if item['kind'] == 'manifest' and item['name'] == name)
+            assert record['documentFingerprint'] == runs[parent]['entries'][name]['documentFingerprint']
+            assert record['digest'] == runs[parent]['values'][(name, None)]['digest']
+        if parent == 'character-replacement':
+            for template in templates:
+                record = next(item for item in reads
+                              if item['kind'] == 'resource' and item['path'] == template)
+                assert record['name'] == parent
+                assert record['digest'] == runs[parent]['values'][(parent, template)]['digest']
+    client.close()

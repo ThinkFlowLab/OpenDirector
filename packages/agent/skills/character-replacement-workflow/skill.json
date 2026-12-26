@@ -1,0 +1,53 @@
+{
+  "checksums": {
+    "SKILL.md": "3c8cbde1e0abdabe9864eb6fe77cd302de30a80e5b32db0d42c07ae9e5e4ed9b",
+    "evals/evals.json": "468b51543a633d35665827b088d6db9eac2816ba35f72e06d382307b4a504b1b",
+    "references/opendirector.md": "6938aeb9cbdf7cbb00f568bcb03d4e87d02a57957aa702a2f6b7377d7408f74b",
+    "references/workflow.md": "596c663247ff776b7b27fb2726ab572f01f9481a519511e61ac447ca95c3cbb1"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Build and verify an OpenDirector Pipeline group, or configure, export, execute, and review a ComfyUI character replacement workflow.",
+    "zh-CN": "创建和核验 OpenDirector Pipeline 分组，或配置、导出、执行和复查 ComfyUI 人物替换工作流。"
+  },
+  "displayName": {
+    "en-US": "Character Replacement Workflow",
+    "zh-CN": "人物替换 · 工作流"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "character-replacement-workflow",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "468b51543a633d35665827b088d6db9eac2816ba35f72e06d382307b4a504b1b",
+      "size": 1052
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/opendirector.md",
+      "role": "reference",
+      "sha256": "6938aeb9cbdf7cbb00f568bcb03d4e87d02a57957aa702a2f6b7377d7408f74b",
+      "size": 7473
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/workflow.md",
+      "role": "reference",
+      "sha256": "596c663247ff776b7b27fb2726ab572f01f9481a519511e61ac447ca95c3cbb1",
+      "size": 10206
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "dependency",
+  "version": "1.0.0"
+}

@@ -1,0 +1,44 @@
+{
+  "skill": "science-explainer",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "start-staged-science-video",
+      "prompt": "Make a 90-second AI-hosted science explainer about why the sky is blue using staged mode.",
+      "fixtures": [],
+      "routing": {
+        "expect": [
+          "science-explainer",
+          "science-explainer-script"
+        ],
+        "mustNot": [
+          "screenplay"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "mode decision",
+          "story.md",
+          "storyboard-v4.md"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "storyboard-v4.md"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Import this video webpage link into the canvas.",
+      "routing": {
+        "mustNot": [
+          "science-explainer"
+        ]
+      }
+    }
+  ]
+}
