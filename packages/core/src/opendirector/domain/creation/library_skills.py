@@ -135,6 +135,8 @@ class SkillContractResource(Contract):
                 raise ValueError('Executable scripts must be Python files under scripts/')
             if self.load != 'turn':
                 raise ValueError('Executable scripts must load with the turn')
+        elif self.path.startswith('scripts/') and self.path.endswith('.py'):
+            raise ValueError('Python files under scripts/ must be executable scripts')
         if self.load == 'onDemand' and self.path in {'SKILL.md', 'skill.json'}:
             raise ValueError('Package identity files cannot load on demand')
         return self

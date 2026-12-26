@@ -279,6 +279,13 @@ def test_contract_validation_errors_are_specific_bilingual_and_do_not_echo_uploa
     add_case('script-role', lambda c: c.update(resources=[{
         'path': 'references/a.md', 'role': 'script', 'load': 'turn', 'executable': True,
         'size': 1, 'sha256': '0' * 64}]))
+    def non_executable_script(contract):
+        for resource in contract['resources']:
+            if resource['path'] == 'scripts/helper.py':
+                resource.update(role='example', executable=False)
+    cases.append(('non-executable-script', package_zip(
+        'bad-skill', scripts=[('scripts/helper.py', 'print("example")\n')],
+        contract_mut=non_executable_script)[0]))
     add_case('bad-prompt-optimization', lambda c: c.update(promptOptimization={
         'kind': 'image', 'profiles': ['', '']}))
 
