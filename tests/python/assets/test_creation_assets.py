@@ -1061,6 +1061,71 @@ def test_startup_sweep_preserves_orphan_lock_referenced_by_pending_commit(storag
         blocking.release()
 
 
+def test_startup_sweep_preserves_staging_for_invalid_schema_journal(storage):
+    projects, project_id, session = storage
+    info = upload(storage, 'blocked.png')
+    age_upload_staging(projects, project_id, info.id, 8 * 86400)
+    (projects.intents / f'{project_id}.json').write_text('[]', encoding='utf-8')
+
+    restored = CreationProjects(LocalProjects(projects.local.repository))
+
+    assert str(project_id) in restored._blocked
+    folder = upload_directory(projects.state_dir, project_id, info.id)
+    assert (folder / 'content').read_bytes() == png()
+    assert (projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock').exists()
+
+
+def test_startup_sweep_preserves_staging_for_symlink_journal(storage, tmp_path):
+    projects, project_id, session = storage
+    info = upload(storage, 'linked.png')
+    age_upload_staging(projects, project_id, info.id, 8 * 86400)
+    target = tmp_path / 'journal.json'
+    target.write_text('[]', encoding='utf-8')
+    journal = projects.intents / f'{project_id}.json'
+    try:
+        journal.symlink_to(target)
+    except OSError:
+        if os.name == 'nt':
+            pytest.skip('file symlinks require an optional Windows privilege')
+        raise
+
+    restored = CreationProjects(LocalProjects(projects.local.repository))
+
+    assert str(project_id) in restored._blocked
+    folder = upload_directory(projects.state_dir, project_id, info.id)
+    assert (folder / 'content').read_bytes() == png()
+    assert (projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock').exists()
+
+
+def test_upload_begin_recreates_project_parent_removed_by_sweep(storage, monkeypatch):
+    from opendirector.infrastructure import creation_uploads
+    from opendirector.infrastructure.creation_uploads_retention import sweep_expired_uploads
+
+    projects, project_id, session = storage
+    root = projects.state_dir / 'creation-uploads'
+    original = creation_uploads.sync_directory
+    swept = []
+
+    def race(path):
+        original(path)
+        if path == root and not swept:
+            swept.append(path)
+            sweep_expired_uploads(projects.state_dir)
+
+    monkeypatch.setattr(creation_uploads, 'sync_directory', race)
+    handle = uuid4()
+    writer = CreationUploads(projects).begin(project_id, handle, session, 'raced.png')
+    try:
+        writer.write(png())
+        info = writer.finish()
+    finally:
+        writer.abort()
+
+    assert swept
+    assert info.status == 'ready'
+    assert upload_directory(projects.state_dir, project_id, handle).is_dir()
+
+
 def test_cleanup_unreadable_clears_upload_staging_without_media_bindings(storage, monkeypatch):
     from opendirector.infrastructure import creation_projects
 

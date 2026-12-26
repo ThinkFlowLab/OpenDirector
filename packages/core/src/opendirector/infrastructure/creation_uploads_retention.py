@@ -13,6 +13,7 @@ from filelock import FileLock, Timeout
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.app_settings import creation_upload_retention_seconds
 from opendirector.infrastructure.creation_files import upload_directory
+from opendirector.infrastructure.creation_records import CommitIntent
 from opendirector.infrastructure.directories import directory, sync_directory
 from opendirector.infrastructure.local_projects import child, read_json
 from opendirector.workspace_directories import is_reparse_or_link
@@ -82,12 +83,18 @@ def _pending_upload_handles(state_dir):
         if not entry.name.endswith('.json'):
             continue
         project_id = _canonical_uuid(entry.name[:-5])
+        if project_id is None:
+            continue
         path = Path(entry.path)
-        if project_id is None or is_reparse_or_link(path) or not path.is_file():
+        if is_reparse_or_link(path) or not path.is_file():
+            protected_projects.add(project_id)
             continue
         try:
             raw = read_json(path)
-        except (OSError, ValueError, TypeError, ProjectError):
+            intent = CommitIntent.model_validate(raw)
+            if str(intent.record.command.projectId) != str(project_id):
+                raise ValueError('Journal filename differs from its project')
+        except (OSError, ValueError, TypeError, KeyError, ProjectError):
             protected_projects.add(project_id)
             continue
         stack = [raw]
