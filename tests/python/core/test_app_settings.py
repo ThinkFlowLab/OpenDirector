@@ -382,6 +382,14 @@ def test_invalid_video_limits_leave_saved_settings_unchanged(tmp_path_factory):
             assert client.get('/api/settings').json()['generatedVideoMaxMiB'] == 512
 
 
+def test_timeline_package_import_ttl_defaults_and_environment_override(tmp_path, monkeypatch):
+    monkeypatch.delenv('OPENDIRECTOR_TIMELINE_PACKAGE_IMPORT_TTL_DAYS', raising=False)
+    assert AppSettings(tmp_path).timeline_package_import_ttl_days() == 7
+    for value, expected in [('3', 3), ('3650', 3650), ('0', 7), ('3651', 7), ('-1', 7), (' 2 ', 7), ('abc', 7)]:
+        monkeypatch.setenv('OPENDIRECTOR_TIMELINE_PACKAGE_IMPORT_TTL_DAYS', value)
+        assert AppSettings(tmp_path).timeline_package_import_ttl_days() == expected
+
+
 def test_video_limit_patch_preserves_watermark_and_overrides_deployment_default(tmp_path, monkeypatch):
     settings = AppSettings(tmp_path)
     settings.path.write_text('{"version": 1, "removeWatermark": false}')

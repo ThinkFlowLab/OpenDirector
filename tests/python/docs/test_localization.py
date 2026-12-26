@@ -370,3 +370,17 @@ def test_another_window_is_not_reported_as_busy_storage() -> None:
 def test_project_directory_errors_are_localized_by_code(code, chinese, english):
     assert localized_error_for_language('zh-CN', chinese=chinese, status=409, code=code) == chinese
     assert localized_error_for_language('en-US', chinese=chinese, status=409, code=code) == english
+
+
+@pytest.mark.parametrize('code, chinese, english', [
+    ('library_index_invalid', '库索引格式无效。',
+     'The library index is damaged or incomplete. Original files were kept. Restore the index and try again.'),
+    ('library_index_missing', '库索引缺失，无法确认素材引用。',
+     'The library index is missing. Original files were kept. Restore the index and try again.'),
+])
+def test_library_index_errors_are_localized(code, chinese, english):
+    assert localized_error(request('zh-CN'), chinese=chinese, status=409, code=code) == chinese
+    message = localized_error(request('en-US'), chinese=chinese, status=409, code=code)
+    assert message == english
+    assert message != 'Project storage is busy. Try again shortly.'
+    assert localized_error_for_language('en-US', chinese=chinese, status=409, code=code) == english
