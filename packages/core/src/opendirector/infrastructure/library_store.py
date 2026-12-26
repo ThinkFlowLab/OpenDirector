@@ -70,7 +70,10 @@ def _unlink_lock_file(path: Path) -> None:
         pass
 
 
-def _release_staging_lock(lock: FileLock, path: Path) -> None:
+def _release_staging_lock(lock: FileLock, path: Path, *, retire: bool = True) -> None:
+    if not retire:
+        lock.release()
+        return
     if os.name == 'nt':
         lock.release()
         _unlink_lock_file(path)
@@ -294,9 +297,18 @@ class LibraryStore:
         self._maintenance_next_attempt = 0.0
         return removed
 
+    def _run_maintenance(self, *, lock_timeout: float | None) -> list[str] | None:
+        previous_failures = self._maintenance_failures
+        try:
+            return self._attempt_maintenance(lock_timeout=lock_timeout)
+        except Exception:
+            if self._maintenance_failures == previous_failures:
+                self._record_maintenance_failure()
+            return None
+
     def maintain(self) -> list[str] | None:
         with self._maintenance_guard:
-            return self._attempt_maintenance(lock_timeout=None)
+            return self._run_maintenance(lock_timeout=None)
 
     def ensure_maintained(self) -> bool:
         if not self.maintenance_pending:
@@ -308,11 +320,7 @@ class LibraryStore:
                 return True
             if time.monotonic() < self._maintenance_next_attempt:
                 return False
-            try:
-                self._attempt_maintenance(lock_timeout=0.0)
-            except Exception:
-                self._record_maintenance_failure()
-                return False
+            self._run_maintenance(lock_timeout=0.0)
             return not self.maintenance_pending
         finally:
             self._maintenance_guard.release()
@@ -347,11 +355,13 @@ class LibraryStore:
                 staging_lock.acquire(timeout=0)
             except Timeout:
                 continue
+            deleted = False
             try:
                 path.unlink(missing_ok=True)
+                deleted = True
                 removed.append(path.name)
             finally:
-                _release_staging_lock(staging_lock, lock_path)
+                _release_staging_lock(staging_lock, lock_path, retire=deleted)
         for path in entries:
             if not path.is_file() or path.is_symlink() or not self._is_staging_lock(path.name):
                 continue
@@ -411,10 +421,10 @@ class BlobWriter:
                     0o600,
                 )
             except FileExistsError:
-                _release_staging_lock(staging_lock, lock_path)
+                _release_staging_lock(staging_lock, lock_path, retire=not path.exists())
                 continue
             except BaseException:
-                _release_staging_lock(staging_lock, lock_path)
+                _release_staging_lock(staging_lock, lock_path, retire=not path.exists())
                 raise
             self.path = path
             self.lock_path = lock_path
@@ -429,13 +439,13 @@ class BlobWriter:
         self.size += len(data)
         self.stream.write(data)
 
-    def _release_staging(self) -> None:
+    def _release_staging(self, *, retire: bool = True) -> None:
         staging_lock, lock_path = self._staging_lock, self.lock_path
         if staging_lock is None:
             return
         self._staging_lock = None
         if lock_path is not None:
-            _release_staging_lock(staging_lock, lock_path)
+            _release_staging_lock(staging_lock, lock_path, retire=retire)
 
     def commit(self) -> str:
         self.stream.flush()
@@ -448,10 +458,11 @@ class BlobWriter:
             self.path.unlink(missing_ok=True)
         else:
             os.replace(self.path, path)
-        self._release_staging()
+        self._release_staging(retire=not self.path.exists())
         return sha
 
     def abort(self) -> None:
+        removed = False
         try:
             if not self.closed:
                 try:
@@ -462,5 +473,6 @@ class BlobWriter:
             try:
                 if self.path is not None:
                     self.path.unlink(missing_ok=True)
+                removed = True
             finally:
-                self._release_staging()
+                self._release_staging(retire=removed)

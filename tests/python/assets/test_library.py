@@ -719,6 +719,124 @@ def test_maintenance_release_failure_remains_pending_and_recovers(tmp_path, monk
     assert store.maintenance_pending is False
 
 
+def test_maintenance_direct_release_failure_remains_pending_and_recovers(tmp_path, monkeypatch):
+    state = tmp_path / '.opendirector'
+    seed = LibraryStore(state)
+    seed.write(LibraryIndex())
+    orphan = seed.blobs / ('6' * 64)
+    orphan.write_bytes(b'orphan')
+    clock = [1000.0]
+    monkeypatch.setattr(library_store_module.time, 'monotonic', lambda: clock[0])
+    store = LibraryStore(state, maintain=False)
+    original_release = store.lock.release
+
+    def failing_release():
+        original_release()
+        raise OSError('release failed')
+
+    monkeypatch.setattr(store.lock, 'release', failing_release)
+    assert store.maintain() is None
+    assert store.maintenance_pending is True
+    assert not orphan.exists()
+    assert store._maintenance_failures == 1
+
+    monkeypatch.setattr(store.lock, 'release', original_release)
+    assert store.maintain() == []
+    assert store.maintenance_pending is False
+
+
+def test_startup_collect_preserves_staging_sidecar_when_content_delete_fails(tmp_path, monkeypatch):
+    state = tmp_path / '.opendirector'
+    store = LibraryStore(state)
+    store.write(LibraryIndex())
+    staging = store.blobs / '.library-stage-blocked.tmp'
+    staging.write_bytes(b'partial upload')
+    sidecar = store._staging_lock_path(staging)
+    sidecar.write_bytes(b'')
+    before = sidecar.stat()
+    original_unlink = Path.unlink
+
+    def failing_unlink(self, *args, **kwargs):
+        if self == staging:
+            raise PermissionError('open handle')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', failing_unlink)
+    reopened = LibraryStore(state)
+    assert reopened.maintenance_pending is True
+    assert staging.read_bytes() == b'partial upload'
+    assert sidecar.is_file()
+    assert sidecar.stat().st_ino == before.st_ino
+
+    monkeypatch.setattr(Path, 'unlink', original_unlink)
+    recovered = LibraryStore(state)
+    assert recovered.maintenance_pending is False
+    assert not staging.exists()
+    assert not sidecar.exists()
+
+
+def test_startup_collect_preserves_staging_sidecar_with_open_content_on_windows(tmp_path):
+    if os.name != 'nt':
+        pytest.skip('requires Windows open-handle sharing semantics')
+    state = tmp_path / '.opendirector'
+    store = LibraryStore(state)
+    payload = png('orange')
+    sha = store.put_blob(payload)
+    item = store.new_asset(
+        sha, 'referenced.png', 'image/png', LibraryOrigin(type='upload'),
+        LibraryMediaMetadata(mimeType='image/png', size=len(payload)))
+    with store.transaction() as tx:
+        tx.index = Library._with_item(tx.index, item)
+    staging = store.blobs / '.library-stage-open.tmp'
+    staging.write_bytes(b'partial upload')
+    sidecar = store._staging_lock_path(staging)
+    sidecar.write_bytes(b'')
+    before = sidecar.stat()
+    with staging.open('rb'):
+        reopened = LibraryStore(state)
+        assert reopened.maintenance_pending is True
+        assert staging.read_bytes() == b'partial upload'
+        assert sidecar.is_file()
+        assert sidecar.stat().st_ino == before.st_ino
+
+    recovered = LibraryStore(state)
+    assert recovered.maintenance_pending is False
+    assert not staging.exists()
+    assert not sidecar.exists()
+    assert (store.blobs / sha).read_bytes() == payload
+    assert recovered.read().items[item.id].blob == sha
+
+
+def test_abort_preserves_staging_sidecar_when_content_delete_fails(tmp_path, monkeypatch):
+    state = tmp_path / '.opendirector'
+    store = LibraryStore(state)
+    store.write(LibraryIndex())
+    writer = store.open_blob_writer()
+    writer.write(b'partial')
+    staging = writer.path
+    sidecar = writer.lock_path
+    before = sidecar.stat()
+    original_unlink = Path.unlink
+
+    def failing_unlink(self, *args, **kwargs):
+        if self == staging:
+            raise PermissionError('open handle')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', failing_unlink)
+    with pytest.raises(PermissionError, match='open handle'):
+        writer.abort()
+    assert staging.read_bytes() == b'partial'
+    assert sidecar.is_file()
+    assert sidecar.stat().st_ino == before.st_ino
+
+    monkeypatch.setattr(Path, 'unlink', original_unlink)
+    recovered = LibraryStore(state)
+    assert recovered.maintenance_pending is False
+    assert not staging.exists()
+    assert not sidecar.exists()
+
+
 def test_startup_collect_reclaims_orphan_from_initialized_empty_index(tmp_path, monkeypatch):
     projects = CreationProjects(make_store_case(tmp_path))
     library = Library(projects)

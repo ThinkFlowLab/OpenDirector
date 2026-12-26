@@ -8,6 +8,7 @@ from contextlib import contextmanager
 @contextmanager
 def held_file_lock(path: Path):
     import subprocess
+    import threading
     source = (
         "import sys\n"
         "from filelock import FileLock\n"
@@ -21,9 +22,22 @@ def held_file_lock(path: Path):
         text=True, encoding='utf-8',
     )
     try:
-        ready = process.stdout.readline()
+        lines = []
+        reader = threading.Thread(target=lambda: lines.append(process.stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(timeout=10)
+        if reader.is_alive():
+            process.kill()
+            process.wait(timeout=10)
+            reader.join(timeout=5)
+            error = process.stderr.read()
+            raise AssertionError(f'Lock holder did not start: timeout {error!r}')
+        ready = lines[0] if lines else ''
         if ready.strip() != 'locked':
-            _, error = process.communicate(timeout=10)
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=10)
+            error = process.stderr.read()
             raise AssertionError(f'Lock holder did not start: {ready!r} {error!r}')
         yield process
     finally:
