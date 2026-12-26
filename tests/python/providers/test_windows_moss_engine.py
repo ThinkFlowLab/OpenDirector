@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import sys
 import threading
+import time
 from types import SimpleNamespace
 
 import httpx
@@ -176,7 +177,9 @@ def test_moss_lifecycle_with_range_download_and_persisted_modes(tmp_path, monkey
         if request.headers['range'] == 'bytes=0-0':
             return httpx.Response(206, headers={'content-range': 'bytes 0-0/6'}, content=content[:1])
         progress = engine.progress()
+        assert progress['step'] == 'weights'
         assert progress['phase'] == 'downloading_weights'
+        assert progress['sourceHost'] == chosen_host
         if any(request.url.path.endswith(path.rsplit('/', 1)[-1])
                for path in moss.source_paths(moss.LORA).values()):
             assert (progress['completedBytes'], progress['totalBytes']) == (0, 6)
@@ -256,6 +259,243 @@ def test_moss_deployment_progress(tmp_path, step, state):
         assert record['progress']['totalBytes'] == 24
 
 
+def test_moss_deployment_progress_passes_speed_eta_status_and_retry_details(tmp_path):
+    engine = engine_for(tmp_path)
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    engine.progress = lambda: {
+        'step': 'weights', 'phase': 'downloading_weights', 'artifact': moss.VAE.path,
+        'downloaded': 12, 'total': 24, 'completedBytes': 12, 'totalBytes': 24,
+        'bytesPerSecond': 6.0, 'sampledAt': 5000, 'heartbeatAt': 5000, 'phaseStartedAt': 1000,
+        'lastProgressAt': 4000, 'status': 'waiting_retry', 'rateReady': True,
+        'etaSeconds': None, 'etaReason': 'waiting_retry', 'retryAttempt': 2, 'nextRetryAt': 9000,
+    }
+    record = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    progress = record['progress']
+    assert record['state'] == 'downloading'
+    assert progress['phase'] == 'downloading_weights'
+    assert progress['completedBytes'] == 12 and progress['totalBytes'] == 24
+    assert progress['bytesPerSecond'] == 6.0
+    assert progress['status'] == 'waiting_retry'
+    assert progress['etaSeconds'] is None and progress['etaReason'] == 'waiting_retry'
+    assert progress['retryAttempt'] == 2 and progress['nextRetryAt'] == 9000
+    assert progress['phaseStartedAt'] == 1000 and progress['heartbeatAt'] == 5000
+
+
+def test_live_weight_sampler_keeps_progress_heartbeat_available(tmp_path):
+    from opendirector.download_progress import DownloadSampler
+
+    engine = engine_for(tmp_path)
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    sampler = DownloadSampler()
+    sampler.select(moss.VAE.path, 'downloading_weights', completed=12, total=24, rate_completed=12)
+    engine.manager.installer.weight_progress = sampler
+    progress = engine.progress()
+    assert progress['step'] == 'weights'
+    assert progress['phase'] == 'downloading_weights'
+    assert progress['artifact'] == moss.VAE.path
+    assert progress['completedBytes'] == 12 and progress['totalBytes'] == 24
+    assert progress['status'] == 'transferring'
+    assert progress['sampledAt'] > 0 and progress['phaseStartedAt'] > 0
+
+
+def test_progress_uses_captured_weight_sampler_during_clear_race(tmp_path, monkeypatch):
+    from opendirector.download_progress import DownloadSampler
+
+    engine = engine_for(tmp_path)
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    installer = engine.manager.installer
+    sampler = DownloadSampler()
+    sampler.select(moss.VAE.path, 'downloading_weights', completed=12, total=24, rate_completed=12)
+    installer.weight_progress = sampler
+    original = installer.weight_snapshot
+
+    def racing(sampler_arg=None):
+        installer.weight_progress = None
+        return original(sampler_arg)
+
+    monkeypatch.setattr(installer, 'weight_snapshot', racing)
+    progress = engine.progress()
+    assert progress is not None
+    assert progress['step'] == 'weights'
+    assert progress['completedBytes'] == 12 and progress['totalBytes'] == 24
+    assert installer.weight_progress is None
+    assert original() is None
+
+
+@pytest.mark.parametrize(('event', 'expected'), [
+    ({'status': 'verifying', 'completed': 100, 'total': 100},
+     {'status': 'verifying', 'etaReason': 'verifying'}),
+    ({'status': 'waiting_retry', 'retryAttempt': 2, 'retryDelaySeconds': 20,
+      'nextRetryAt': 1_060_000},
+     {'status': 'waiting_retry', 'etaReason': 'waiting_retry', 'retryAttempt': 2,
+      'nextRetryAt': 1_060_000}),
+])
+def test_ensure_models_refreshes_engine_progress_heartbeat_during_long_wait(tmp_path, monkeypatch, event, expected):
+    from opendirector.download_progress import DownloadSampler
+    from opendirector.local_comfyui import installer as module
+
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    item = catalog.Artifact('weight.bin', 100, hashlib.sha256(b'w' * 100).hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
+    monkeypatch.setattr(module.modelscope, 'verify', lambda *args: False)
+    monkeypatch.setattr(module.modelscope, 'remaining_bytes', lambda *args: 0)
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
+    monkeypatch.setattr(installer, '_from_source', lambda route, transfer: transfer('https://mirror.example'))
+    now, wall = [10.0], [1000.0]
+    sampler = DownloadSampler(clock=lambda: now[0], wall_clock=lambda: wall[0])
+    heartbeats = []
+
+    class FakeHeartbeat:
+        def __init__(self, active, interval=1.0):
+            self.sampler = active
+            heartbeats.append(['created', active])
+
+        def start(self):
+            heartbeats.append(['started', self.sampler])
+            return self
+
+        def stop(self):
+            heartbeats.append(['stopped', self.sampler])
+
+    monkeypatch.setattr(module, 'DownloadHeartbeat', FakeHeartbeat)
+    entered, release = threading.Event(), threading.Event()
+
+    def fake_download(client, url, destination, *, size, sha256, progress, events=None):
+        events({'status': 'transferring', 'completed': 0, 'total': size, 'resetSampling': True})
+        progress(size, size)
+        events(event)
+        entered.set()
+        assert release.wait(5)
+        return 'downloaded'
+
+    monkeypatch.setattr(module.modelscope, 'download', fake_download)
+    results, errors = [], []
+
+    def run():
+        try:
+            results.append(installer.ensure_models(sampler=sampler))
+        except BaseException as error:
+            errors.append(error)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    try:
+        assert entered.wait(3)
+        assert installer.transfer is None
+        initial = engine.progress()
+        assert initial['status'] == expected['status']
+        assert initial['heartbeatAt'] == 1_000_000
+        now[0] += 30
+        wall[0] += 30
+        sampler.heartbeat()
+        progress = engine.progress()
+        for key, value in expected.items():
+            assert progress[key] == value
+        assert progress['heartbeatAt'] == 1_030_000
+        assert progress['sampledAt'] == 1_030_000
+        assert progress['bytesPerSecond'] is None
+    finally:
+        release.set()
+        thread.join(5)
+    assert not errors and results == [{item.path: 'downloaded'}]
+    assert heartbeats == [['created', sampler], ['started', sampler], ['stopped', sampler]]
+
+
+def test_ensure_models_publishes_retry_verify_and_cross_file_reset_with_cumulative_bytes(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import installer as module
+
+    installer = MossInstaller(tmp_path)
+    first = catalog.Artifact('first.bin', 100, hashlib.sha256(b'a' * 100).hexdigest())
+    second = catalog.Artifact('second.bin', 60, hashlib.sha256(b'b' * 60).hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [first, second])
+    monkeypatch.setattr(module.modelscope, 'verify', lambda *args: False)
+    monkeypatch.setattr(module.modelscope, 'remaining_bytes', lambda *args: 0)
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
+    monkeypatch.setattr(installer, '_from_source', lambda route, transfer: transfer('https://mirror.example'))
+    snapshots = []
+
+    deadline = int(time.time() * 1000) + 3000
+
+    def fake_download(client, url, destination, *, size, sha256, progress, events=None):
+        events({'status': 'transferring', 'completed': 0, 'total': size, 'resetSampling': True})
+        progress(size // 2, size)
+        events({'status': 'waiting_retry', 'retryAttempt': 2, 'retryDelaySeconds': 3,
+                'nextRetryAt': deadline})
+        events({'status': 'transferring'})
+        progress(size, size)
+        events({'status': 'verifying', 'completed': size, 'total': size})
+        return 'downloaded'
+
+    monkeypatch.setattr(module.modelscope, 'download', fake_download)
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(500))) as client:
+        installer._client = client
+        results = installer.ensure_models(on_snapshot=snapshots.append)
+    assert results == {first.path: 'downloaded', second.path: 'downloaded'}
+    assert not installer.weight_progress
+    second_snapshots = [item for item in snapshots if item['artifact'] == second.path]
+    assert second_snapshots
+    assert any(item['completedBytes'] == 100 for item in second_snapshots)
+    assert all(item['totalBytes'] == 160 for item in second_snapshots)
+    retry = next(item for item in snapshots if item['status'] == 'waiting_retry')
+    assert retry['retryAttempt'] == 2 and retry['etaReason'] == 'waiting_retry'
+    assert retry['nextRetryAt'] == deadline
+    verify = next(item for item in snapshots if item['status'] == 'verifying')
+    assert verify['etaReason'] == 'verifying'
+    phase_starts = {item['phaseStartedAt'] for item in snapshots}
+    assert len(phase_starts) == 1
+
+
+def test_installer_starts_and_stops_heartbeat_for_package_and_weight_transfers(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import installer as module
+
+    events = []
+    samplers = []
+
+    class FakeHeartbeat:
+        def __init__(self, sampler, interval=1.0):
+            self.sampler = sampler
+            samplers.append(sampler)
+            events.append('create')
+
+        def start(self):
+            events.append('start')
+            return self
+
+        def stop(self):
+            events.append('stop')
+
+    monkeypatch.setattr(module, 'DownloadHeartbeat', FakeHeartbeat)
+    engine = engine_for(tmp_path)
+    installer = engine.manager.installer
+    item = catalog.Artifact('weight.bin', 12, hashlib.sha256(b'x' * 12).hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
+    monkeypatch.setattr(module.modelscope, 'verify', lambda *args: False)
+    monkeypatch.setattr(module.modelscope, 'remaining_bytes', lambda *args: 0)
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
+    monkeypatch.setattr(installer, '_from_source', lambda route, transfer: transfer('https://mirror.test'))
+
+    def fake_download(client, url, target, *, size, sha256, progress, events=None):
+        if events:
+            events({'status': 'transferring', 'completed': 0, 'total': size, 'resetSampling': True})
+        if progress:
+            progress(size, size)
+        return 'downloaded'
+
+    monkeypatch.setattr(module.modelscope, 'download', fake_download)
+    installer._package(None, 'https://mirror.test/', module.EXTRACTOR, tmp_path)
+    assert events == ['create', 'start', 'stop']
+    assert installer.transfer is None
+    events.clear()
+    samplers.clear()
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(500))) as client:
+        installer._client = client
+        installer.ensure_models()
+    assert events == ['create', 'start', 'stop']
+    assert installer.weight_progress is None
+    assert samplers
+
+
 def test_portable_transfer_reports_current_file_and_resets_on_retry(tmp_path, monkeypatch):
     from opendirector.local_comfyui import installer as module
 
@@ -264,13 +504,17 @@ def test_portable_transfer_reports_current_file_and_resets_on_retry(tmp_path, mo
     installer = engine.manager.installer
     attempts = []
 
-    def transfer(client, url, target, *, size, sha256, progress):
+    def transfer(client, url, target, *, size, sha256, progress, events=None):
+        events({'status': 'transferring', 'completed': 0, 'total': size, 'resetSampling': True})
         progress(0, size)
         progress(100, size)
         current = asyncio.run(engine.deployment(moss.RECIPE_ID))['progress']
         assert current['artifact'] == module.PORTABLE.filename
         assert current['completedBytes'] == 100 and current['totalBytes'] == size
         assert current['phase'] == 'downloading_package' and 'secret' not in str(current)
+        assert current['status'] == 'transferring'
+        assert current['phaseStartedAt'] > 0 and current['sampledAt'] > 0
+        assert current['etaSeconds'] is None and current['etaReason'] == 'sampling'
         attempts.append(current['sourceHost'])
         if len(attempts) == 1:
             raise ComfyUIError('local_h3_download', path=target.name)
@@ -658,7 +902,7 @@ def test_moss_space_plan_accelerated_toggle_and_api_shape(tmp_path, monkeypatch)
     base = catalog.Artifact('base', 100, hashlib.sha256(b'b' * 100).hexdigest())
     lora = catalog.Artifact('lora', 25, hashlib.sha256(b'l' * 25).hexdigest())
 
-    def model_files(capabilities=None, reference=False):
+    def model_files(capabilities=None):
         return [base, lora] if capabilities and 'accelerated' in capabilities else [base]
 
     monkeypatch.setattr(installer, 'model_files', model_files)
@@ -715,7 +959,7 @@ def test_moss_space_plan_keeps_installed_lora_weights_in_long_term_usage(tmp_pat
     weight = catalog.Artifact('base', 100, hashlib.sha256(b'b' * 100).hexdigest())
     lora = catalog.Artifact('lora', 25, hashlib.sha256(b'l' * 25).hexdigest())
     monkeypatch.setattr(moss, 'LORA', lora)
-    monkeypatch.setattr(installer, 'model_files', lambda capabilities=None, reference=False: (
+    monkeypatch.setattr(installer, 'model_files', lambda capabilities=None: (
         [weight, lora] if capabilities and 'accelerated' in capabilities else [weight]))
     models = installer.layout.models
     models.mkdir(parents=True)

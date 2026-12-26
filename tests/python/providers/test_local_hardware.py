@@ -406,29 +406,52 @@ def check_metal_uses_managed_interpreter_for_every_recipe(tmp_path, monkeypatch,
 
 def test_cached_and_reconstructed_bytes_are_separate_from_network_rate():
     now = [0.0]
-    progress = DownloadProgress({'main': (1000, 400), 'codec': (500, 0)}, clock=lambda: now[0])
+    wall = [100.0]
+    progress = DownloadProgress({'main': (1000, 400), 'codec': (500, 0)},
+                               clock=lambda: now[0], wall_clock=lambda: wall[0])
     assert progress.snapshot()['completedBytes'] == 400
     assert progress.snapshot()['bytesPerSecond'] is None
     progress.update('main', 'reconstruct', 100)
     now[0] = 2
-    assert progress.snapshot()['bytesPerSecond'] == 0
+    assert progress.snapshot()['bytesPerSecond'] is None
     progress.update('main', 'transfer', 50)
     now[0] = 3
     value = progress.snapshot()
     assert value['completedBytes'] == 500 and value['totalBytes'] == 1500
-    assert value['bytesPerSecond'] == pytest.approx(16.7)
+    assert value['bytesPerSecond'] == pytest.approx(25.0)
+    assert value['status'] == 'transferring'
+    assert value['etaSeconds'] == 40
     progress.select('codec', 'downloading_dependency')
     progress.update('codec', 'reconstruct', 300)
     progress.update('codec', 'transfer', 150)
     now[0] = 4
     value = progress.snapshot()
     assert value['completedBytes'] == 800 and value['artifact'] == 'codec'
-    assert value['bytesPerSecond'] == 50
-    now[0] = 12
-    assert progress.snapshot()['bytesPerSecond'] == 0
+    assert value['bytesPerSecond'] == 150
+    now[0] = 20
+    wall[0] = 120.0
+    stalled = progress.snapshot()
+    assert stalled['bytesPerSecond'] == 150
+    assert stalled['status'] == 'stalled'
+    assert stalled['etaSeconds'] is None and stalled['etaReason'] == 'stalled'
+    assert stalled['sampledAt'] > value['sampledAt']
     progress.finish('main')
     progress.finish('codec')
     assert progress.snapshot()['completedBytes'] == 1500
+
+
+def test_worker_heartbeat_advances_without_polling():
+    now, wall = [0.0], [100.0]
+    progress = DownloadProgress({'main': (1000, 400)}, clock=lambda: now[0], wall_clock=lambda: wall[0])
+    initial = progress.snapshot()
+    wall[0] = 101.0
+    polled = progress.snapshot()
+    assert polled['heartbeatAt'] == initial['heartbeatAt']
+    assert polled['sampledAt'] == 101000
+    beat = progress.heartbeat()
+    assert beat['heartbeatAt'] == 101000
+    wall[0] = 102.0
+    assert progress.snapshot()['heartbeatAt'] == 101000
 
 
 def test_parallel_reconstruction_cannot_exceed_the_artifact_size():
@@ -437,6 +460,22 @@ def test_parallel_reconstruction_cannot_exceed_the_artifact_size():
     assert progress.snapshot()['completedBytes'] == 1000
     progress.update('main', 'reconstruct', 500)
     assert progress.snapshot()['completedBytes'] == 1000
+
+
+def test_inflight_transfer_counts_toward_completed_and_reduces_eta():
+    now, wall = [0.0], [100.0]
+    progress = DownloadProgress({'main': (1000, 400), 'codec': (500, 0)},
+                                clock=lambda: now[0], wall_clock=lambda: wall[0])
+    progress.update('main', 'reconstruct', 100)
+    now[0] = 2.0
+    wall[0] = 102.0
+    progress.update('main', 'transfer', 500)
+    value = progress.snapshot()
+    assert value['completedBytes'] == 900
+    assert value['totalBytes'] == 1500
+    assert value['bytesPerSecond'] == 250.0
+    assert value['etaSeconds'] == 3
+    assert value['status'] == 'transferring'
 
 
 # Local model space
