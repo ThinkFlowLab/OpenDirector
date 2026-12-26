@@ -2356,6 +2356,13 @@ export function NodeComposer({
             (!backend ||
               config?.protocol === "volcengine" ||
               (config?.protocol === "higgsfield_open" && config.inputRules.generateAudioOptions?.includes(false)) ||
+              (config?.protocol === "imagineart" &&
+                config.inputRules.generateAudioOptions?.includes(false) &&
+                (settings.videoMode ?? "reference") === "reference" &&
+                (!settings.audioEnabled ||
+                  [...incomingNodes, ...(pinnedPrecheck ?? [])].some(
+                    (node) => node.data.kind === "image" || node.data.kind === "audio",
+                  ))) ||
               config?.protocol === "openrouter" ||
               (config?.protocol === "opendev_magi" || config?.protocol === "sandai_magi")) && (
               <label className="cw-audio-toggle">

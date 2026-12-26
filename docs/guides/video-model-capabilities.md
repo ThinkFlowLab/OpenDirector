@@ -101,6 +101,8 @@ Once a job ID is available, OpenDirector polls the original endpoint and downloa
 
 ### Other video connections
 
+ImagineArt serves `seedance-2.5` video and `imagineart-2.0` images through one API key at `https://api.imagine.art/v1`. Video covers text, first/last frames and image/audio references at 480P, 720P or 1080P for 4–30 whole seconds; generated audio can be turned off in reference mode. Local references upload to ImagineArt asset storage before submitting, and a known generation ID keeps polling after a restart instead of resubmitting. See the [ImagineArt guide](imagineart.md) for setup, input limits and recovery.
+
 Higgsfield Open supports `sand/magi-2` through one video connection: text, first/last frames and mixed image/video/audio references. Output is 1080p at 4–30 seconds with optional generated audio. See the [MAGI-2 guide](higgsfield-magi-2.md) for setup, input limits and recovery.
 
 In **Settings → Model connections → Video**, add or edit **Higgsfield Open**. Use `https://api.higgsfield.ai` and `KEY_ID:KEY_SECRET`, enable `kling-video/v4.5-preview` and save. The canvas and Agent can generate a 1080p video directly (3–45 whole seconds, default 10). For [text-to-video](https://open.higgsfield.ai/models/kling-video/v4.5-preview/text-to-video/api-reference), enter a prompt and choose an aspect ratio (default 16:9). For [image-to-video](https://open.higgsfield.ai/models/kling-video/v4.5-preview/image-to-video/api-reference), supply a first frame and optionally a last frame and prompt. The first frame sets the aspect ratio. The combined prompt limit is 52,000 characters. Mixed references and audio controls are unavailable.

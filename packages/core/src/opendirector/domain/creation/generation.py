@@ -941,6 +941,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
                 raise ProjectError('HappyWan 参考视频和音频每段须为 2–45 秒，同类素材总时长最多 45 秒。', 422, code='happywan_duration')
             if rules.profile == higgsfield.MUSE_PROFILE:
                 raise higgsfield.muse_duration_error()
+            if rules.profile == 'imagineart-seedance-2.5':
+                raise ProjectError('ImagineArt 参考音频每段至少 2 秒，总时长不能超过 20 秒，且时长必须已知。', 422, code='imagineart_duration')
             if rules.referenceMediaSeconds is not None:
                 raise ProjectError('参考视频和音频每段须为 2–30 秒，同类素材总时长不能超过 30 秒。', 422, code='higgsfield_duration')
             raise ValueError(f'{label}参考的时长必须已知，且总时长不能超过 {REFERENCE_MEDIA_SECONDS} 秒。')

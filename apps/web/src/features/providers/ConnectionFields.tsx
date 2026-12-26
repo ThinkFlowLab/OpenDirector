@@ -23,6 +23,7 @@ const protocolLabels: Record<string, MessageKey> = {
   runninghub: "models.protocolOption.runninghub",
   kling_video: "models.protocolOption.klingVideo",
   higgsfield_open: "models.protocolOption.higgsfieldOpen",
+  imagineart: "models.protocolOption.imagineart",
   openrouter: "models.protocolOption.openrouterVideo",
   sandai_magi: "models.protocolOption.sandMagi",
   opendev_magi: "models.protocolOption.opendevMagi",

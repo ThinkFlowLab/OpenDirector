@@ -21,6 +21,9 @@ def image_outputs(config, profile):
         return [dict(aspectRatio='1:1', size=size) for size in ('512x512', '1024x1024')]
     if profile == 'harness':
         return [dict(aspectRatio='auto', size='auto')]
+    if profile == 'imagineart-image':
+        from ..providers.imagineart import IMAGE_RATIOS
+        return [dict(aspectRatio=ratio, size='2K') for ratio in IMAGE_RATIOS]
     if profile == OPENROUTER_IMAGE_PROFILE:
         return [dict(aspectRatio=ratio, size=size) for ratio, size in OPENROUTER_IMAGE_OUTPUTS]
     if profile == 'bigmodel-glm-image':

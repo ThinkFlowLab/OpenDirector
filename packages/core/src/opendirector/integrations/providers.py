@@ -25,6 +25,7 @@ from opendirector.integrations.runninghub import RunningHubGeneration
 from opendirector.integrations.kling_video import KlingVideoGeneration
 from opendirector.integrations.happywan_video import HappyWanVideoGeneration
 from opendirector.integrations.higgsfield_open import HiggsfieldOpenGeneration
+from opendirector.integrations.imagineart import ImagineArtGeneration
 from opendirector.integrations.opendev_magi import OpenDevMagiGeneration, SandMagiGeneration
 from opendirector.integrations.bigmodel_video import BigModelVideoGeneration
 from opendirector.integrations.openrouter import OpenRouterGeneration
@@ -70,6 +71,7 @@ class GenerationProviders(VolcengineGeneration):
         self.kling_video = KlingVideoGeneration(store, transport, poll_interval, retry_delays)
         self.higgsfield_open = HiggsfieldOpenGeneration(store, transport, poll_interval, retry_delays)
         self.sandai_magi = SandMagiGeneration(store, transport, 10, (10, 10))
+        self.imagineart = ImagineArtGeneration(store, transport, poll_interval, retry_delays)
         self.opendev_magi = OpenDevMagiGeneration(store, transport, 5, (5, 5))
         self.vllm_omni = VllmOmniGeneration(store, transport, poll_interval, retry_delays)
         self.comfyui = ComfyLocalGeneration(store, transport, poll_interval)
@@ -100,6 +102,8 @@ class GenerationProviders(VolcengineGeneration):
             return self.happywan_video
         if config and config.get('protocol') == 'higgsfield_open':
             return self.higgsfield_open
+        if config and config.get('protocol') == 'imagineart':
+            return self.imagineart
         if config and config.get('protocol') == 'bigmodel_video':
             return self.bigmodel_video
         if config and config.get('protocol') == 'runninghub':
@@ -175,6 +179,8 @@ class GenerationProviders(VolcengineGeneration):
             return 'png', await self.bailian_image.download(config, url)
         if config and config.get('protocol') == 'bailian_audio':
             return 'wav', await self.bailian_speech.download(config, url)
+        if config and config.get('protocol') == 'imagineart':
+            return await self.imagineart.resume_result(config, suffix, url)
         if config and is_minimax_speech(config):
             result = await self.minimax_speech.download(config, url)
             return result.suffix, result.data
@@ -249,6 +255,8 @@ class GenerationProviders(VolcengineGeneration):
             return result.suffix, result.data
         if config.get('protocol') == 'higgsfield_open':
             return await self.higgsfield_open.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
+        if config.get('protocol') == 'imagineart':
+            return await self.imagineart.generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
         if config.get('protocol') in {'opendev_magi', 'sandai_magi'}:
             return await self._profile_adapter(config).generate(config, task, submitted, result_ready=result_ready, recovery_cache=recovery_cache)
         if input_rules(config)['profile'] == 'bigmodel-glm-image':
@@ -437,6 +445,8 @@ class GenerationProviders(VolcengineGeneration):
             return await self._profile_adapter(config).cancel(config, external_id)
         if config.get('protocol') == 'higgsfield_open':
             return await self.higgsfield_open.cancel(config, external_id, recovery_cache=recovery_cache)
+        if config.get('protocol') == 'imagineart':
+            return await self.imagineart.cancel(config, external_id, recovery_cache=recovery_cache)
         adapter = self._profile_adapter(config)
         if adapter:
             return await adapter.cancel(config, external_id)

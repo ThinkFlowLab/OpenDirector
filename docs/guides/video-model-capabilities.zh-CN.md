@@ -101,6 +101,8 @@ H3 预设的时长为 4–15 秒。若服务支持分段接续长视频，可在
 
 ### 其他视频连接
 
+ImagineArt 通过同一个 API Key 在 `https://api.imagine.art/v1` 提供 `seedance-2.5` 视频和 `imagineart-2.0` 图片。视频支持文生、首尾帧和图片/音频参考，480P、720P 或 1080P，4–30 秒整数时长；素材参考模式可以关闭生成音频。本地参考素材会先上传到 ImagineArt 素材存储再提交，已有生成编号的任务在重启后继续查询原任务、不会重新提交。接入、输入限制与恢复说明见 [ImagineArt 指南](imagineart.zh-CN.md)。
+
 Higgsfield Open 通过同一个视频连接支持 `sand/magi-2`：文本、首尾帧和图片、视频、音频混合参考。输出为 1080p，时长支持 4–30 秒，可以关闭生成音频。接入、输入限制与恢复说明见 [MAGI-2 指南](higgsfield-magi-2.zh-CN.md)。
 
 在**设置 → 模型接入 → 视频模型**里添加或编辑 **Higgsfield Open**，使用 `https://api.higgsfield.ai` 和 `KEY_ID:KEY_SECRET`，勾选 `kling-video/v4.5-preview` 后保存。画布和 Agent 都可直接生成 1080p 成片，时长为 3–45 秒的整数，默认 10 秒。[文生视频](https://open.higgsfield.ai/models/kling-video/v4.5-preview/text-to-video/api-reference)需输入提示词，可选画幅，默认 16:9。[图生视频](https://open.higgsfield.ai/models/kling-video/v4.5-preview/image-to-video/api-reference)需要首帧，尾帧和提示词可选，画幅跟随首帧。合并后的提示词上限为 52,000 字符。不支持混合参考和音频开关。
