@@ -1030,8 +1030,12 @@ class ComfyImageEngine(ComfyEngine):
         if command.deployment_id != (None if command.action == 'deploy' else recipe.id):
             raise local_error('local_model_recipe', 404)
         if command.action == 'stop':
-            await self.perform(command)
+            result = await self.perform(command)
+            if result.get('failed'):
+                return
             self.failure = None
+            if not result.get('cancelled'):
+                self._clear_cancelled()
             return
         async with self.lock:
             self.check_idle()

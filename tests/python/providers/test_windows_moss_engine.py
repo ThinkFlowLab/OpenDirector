@@ -935,6 +935,41 @@ def test_real_install_error_during_cancel_shows_failed_state(tmp_path, monkeypat
     assert not engine.cancelled
 
 
+def test_real_install_error_during_cancel_via_execute_keeps_failed_state(tmp_path, monkeypatch):
+    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
+    state = _state('broken-execute', wait_for_cancel=True, error_on_cancel=True)
+    _wire_install(engine, monkeypatch, state)
+    recipe = engine.recipes()[0]
+    _deploy(engine, recipe)
+    assert state['started'].wait(2)
+    engines = LocalEngines(engine)
+    result = asyncio.run(engines.execute(
+        recipe.id, LocalAction(action='stop', deployment_id=recipe.id)))
+    deployment = result['deployment']
+    assert deployment['state'] == 'failed'
+    assert deployment['errorCode'] == 'local_model_download'
+    assert engine.failure == 'local_model_download' and not engine.cancelled
+
+
+def test_clean_stop_via_execute_clears_failure_and_cancelled_state(tmp_path, monkeypatch):
+    engine, runtime, _ = _runtime_engine(tmp_path / 'clean', monkeypatch, 'moss')
+    state = _state('clean')
+    state['release'].set()
+    _wire_install(engine, monkeypatch, state)
+    recipe = engine.recipes()[0]
+    _deploy(engine, recipe)
+    engine.worker.join(5)
+    assert not engine.installing and runtime['running']
+    engine.failure = 'local_model_download'
+    engine._cancelled = True
+    engines = LocalEngines(engine)
+    result = asyncio.run(engines.execute(
+        recipe.id, LocalAction(action='stop', deployment_id=recipe.id)))
+    assert result['deployment']['state'] == 'stopped'
+    assert engine.failure is None and not engine.cancelled
+    assert not runtime['running'] and runtime['stops'] == 1
+
+
 def test_moss_deployment_recognizes_partial_download_after_restart(tmp_path, monkeypatch):
     from opendirector.local_h3 import catalog, modelscope
     engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
