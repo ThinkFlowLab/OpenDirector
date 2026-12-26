@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 /**
- * Guards the bilingual catalogs, community locales, and the translation backlog.
+ * Guards the bilingual catalogs and the remaining translation backlog.
  *
- * - zh-CN and en-US are official and must cover the same keys.
- * - Every locale must use valid placeholders, plural types, and plural forms.
- * - Community locales use en-US as their source; missing non-core keys and
- *   outdated fingerprints are reported without blocking feature PRs.
+ * - zh-CN is canonical: every key must exist in en-US, and vice versa.
  * - A source file may not gain new Chinese UI lines. Existing counts live in
  *   scripts/i18n-baseline.json and should only go down.
  *
