@@ -12,6 +12,7 @@ bytes are removed only when no item references them any more (invariant L5).
 import hashlib
 import logging
 import os
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,7 +35,9 @@ MAX_ITEMS = 100000
 STAGING_PREFIX = '.library-stage-'
 STAGING_SUFFIX = '.tmp'
 LEGACY_STAGING_PREFIX = '.library-'
-LEGACY_STAGING_RETENTION_SECONDS = 24 * 60 * 60
+LEGACY_STAGING_MARKER = 'legacy-staging.retired'
+MAINTENANCE_RETRY_BASE_SECONDS = 1.0
+MAINTENANCE_RETRY_MAX_SECONDS = 60.0
 
 logger = logging.getLogger(__name__)
 
@@ -64,21 +67,35 @@ def now() -> str:
 class LibraryStore:
     """Reads and writes the global library index and its blobs."""
 
-    def __init__(self, state_dir: Path):
+    def __init__(self, state_dir: Path, *, maintain: bool = True):
         self.root = Path(state_dir) / 'library'
         self.blobs = self.root / BLOBS
         self.index_path = self.root / INDEX
+        self.legacy_staging_marker = self.root / LEGACY_STAGING_MARKER
         self.root.mkdir(parents=True, exist_ok=True)
         self.blobs.mkdir(parents=True, exist_ok=True)
         self.lock = FileLock(self.root / LOCK, timeout=15)
-        self.maintenance_pending = False
-        self.maintain()
+        self._maintenance_guard = threading.RLock()
+        self._maintenance_failures = 0
+        self._maintenance_next_attempt = 0.0
+        self._maintenance_lock_timeout = None
+        self.maintenance_pending = True
+        if maintain:
+            self.maintain()
 
     # -- index -------------------------------------------------------------
 
     def read(self) -> LibraryIndex:
+        self.ensure_maintained()
         if self.maintenance_pending:
-            self.maintain()
+            try:
+                self.lock.acquire(timeout=0)
+            except Timeout as error:
+                raise self._index_error('库索引暂时不可用，请稍后重试。', 'storage_busy') from error
+            try:
+                return self._read_valid_index(require_blobs=False)
+            finally:
+                self.lock.release()
         with self.lock:
             return self._read_valid_index(require_blobs=False)
 
@@ -228,17 +245,73 @@ class LibraryStore:
                     raise self._index_error('库索引引用的素材副本缺失。', 'library_index_invalid')
         return index
 
-    def maintain(self) -> list[str] | None:
+    def _maintenance_delay(self) -> float:
+        exponent = min(self._maintenance_failures - 1, 16)
+        return min(MAINTENANCE_RETRY_MAX_SECONDS,
+                   MAINTENANCE_RETRY_BASE_SECONDS * (2 ** exponent))
+
+    def _record_maintenance_failure(self) -> None:
+        self.maintenance_pending = True
+        self._maintenance_failures += 1
+        self._maintenance_next_attempt = time.monotonic() + self._maintenance_delay()
+        logger.exception('library.maintenance.failed')
+
+    def _attempt_maintenance(self, *, lock_timeout: float | None) -> list[str] | None:
         self.maintenance_pending = True
         try:
-            with self.lock:
-                index = self._read_valid_index(require_blobs=True)
-                removed = self.collect(index)
-            self.maintenance_pending = False
-            return removed
+            if lock_timeout is None:
+                self.lock.acquire()
+            else:
+                self.lock.acquire(timeout=lock_timeout)
         except Exception:
-            logger.exception('library.maintenance.failed')
+            self._record_maintenance_failure()
             return None
+        try:
+            index = self._read_valid_index(require_blobs=True)
+            removed = self.collect(index)
+        except Exception:
+            self._record_maintenance_failure()
+            return None
+        finally:
+            self.lock.release()
+        self.maintenance_pending = False
+        self._maintenance_failures = 0
+        self._maintenance_next_attempt = 0.0
+        return removed
+
+    def maintain(self) -> list[str] | None:
+        with self._maintenance_guard:
+            timeout = self._maintenance_lock_timeout
+            self._maintenance_lock_timeout = None
+            return self._attempt_maintenance(lock_timeout=timeout)
+
+    def ensure_maintained(self) -> bool:
+        if not self.maintenance_pending:
+            return True
+        if not self._maintenance_guard.acquire(blocking=False):
+            return False
+        try:
+            if not self.maintenance_pending:
+                return True
+            if time.monotonic() < self._maintenance_next_attempt:
+                return False
+            self._maintenance_lock_timeout = 0.0
+            previous_failures = self._maintenance_failures
+            try:
+                self.maintain()
+                if not self.maintenance_pending:
+                    return True
+                if self._maintenance_failures == previous_failures:
+                    self._record_maintenance_failure()
+                return False
+            except Exception:
+                if self._maintenance_failures == previous_failures:
+                    self._record_maintenance_failure()
+                return False
+            finally:
+                self._maintenance_lock_timeout = None
+        finally:
+            self._maintenance_guard.release()
 
     def collect(self, index: LibraryIndex) -> list[str]:
         """Remove blob files that no item (active or trashed) still references.
@@ -275,18 +348,12 @@ class LibraryStore:
                         staging_lock.release()
                     finally:
                         lock_path.unlink(missing_ok=True)
-            now_seconds = time.time()
-            for path in entries:
-                if not path.is_file() or path.is_symlink() or not self._is_legacy_staging(path.name):
-                    continue
-                try:
-                    age = now_seconds - path.stat().st_mtime
-                except OSError:
-                    continue
-                if age < LEGACY_STAGING_RETENTION_SECONDS:
-                    continue
-                path.unlink(missing_ok=True)
-                removed.append(path.name)
+            if self.legacy_staging_marker.is_file() and not self.legacy_staging_marker.is_symlink():
+                for path in entries:
+                    if not path.is_file() or path.is_symlink() or not self._is_legacy_staging(path.name):
+                        continue
+                    path.unlink(missing_ok=True)
+                    removed.append(path.name)
             for path in entries:
                 if not path.is_file() or path.is_symlink() or not self._is_staging_lock(path.name):
                     continue

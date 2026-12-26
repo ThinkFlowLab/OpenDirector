@@ -516,13 +516,13 @@ def test_library_store_reused_by_services_and_canvas_commands(tmp_path, monkeypa
     configure_runtime()
     projects = CreationProjects(make_store_case(tmp_path))
     calls = []
-    original = LibraryStore.maintain
+    original = LibraryStore._attempt_maintenance
 
-    def counted(self):
+    def counted(self, *, lock_timeout):
         calls.append(self.root)
-        return original(self)
+        return original(self, lock_timeout=lock_timeout)
 
-    monkeypatch.setattr(LibraryStore, 'maintain', counted)
+    monkeypatch.setattr(LibraryStore, '_attempt_maintenance', counted)
     first = Library(projects)
     second = Library(projects)
     subjects = SubjectLibrary(projects)
@@ -682,19 +682,32 @@ def test_startup_collect_preserves_active_legacy_sidecar_less_staging(tmp_path):
     assert not legacy_temp.exists()
 
 
-def test_startup_collect_retires_old_legacy_staging_but_keeps_fresh_legacy(tmp_path):
+def test_startup_collect_reclaims_legacy_staging_only_after_retirement_marker(tmp_path):
     state = tmp_path / '.opendirector'
     store = LibraryStore(state)
     store.write(LibraryIndex())
-    retired = store.blobs / '.library-retired1.tmp'
-    retired.write_bytes(b'retired')
-    old = time.time() - library_store_module.LEGACY_STAGING_RETENTION_SECONDS - 60
-    os.utime(retired, (old, old))
-    fresh = store.blobs / '.library-fresh001.tmp'
-    fresh.write_bytes(b'fresh')
+    old_legacy = store.blobs / '.library-retired1.tmp'
+    old_legacy.write_bytes(b'retired')
+    old = time.time() - 7 * 24 * 60 * 60
+    os.utime(old_legacy, (old, old))
+    fresh_legacy = store.blobs / '.library-fresh001.tmp'
+    fresh_legacy.write_bytes(b'fresh')
     reopened = LibraryStore(state)
-    assert not retired.exists()
-    assert fresh.is_file()
+    assert old_legacy.is_file()
+    assert fresh_legacy.is_file()
+    original_index = store.index_path.read_text(encoding='utf-8')
+    marker = store.root / library_store_module.LEGACY_STAGING_MARKER
+    marker.write_text('retired\n', encoding='utf-8')
+    store.index_path.unlink()
+    LibraryStore(state)
+    assert old_legacy.is_file()
+    assert fresh_legacy.is_file()
+    store.index_path.write_text(original_index, encoding='utf-8')
+    retired = LibraryStore(state)
+    assert retired.maintenance_pending is False
+    assert not old_legacy.exists()
+    assert not fresh_legacy.exists()
+    assert marker.is_file()
 
 
 def test_maintenance_pending_retries_after_index_recovery(tmp_path, monkeypatch):
@@ -708,37 +721,213 @@ def test_maintenance_pending_retries_after_index_recovery(tmp_path, monkeypatch)
     orphan.write_bytes(b'orphan')
     original_index = seed.index_path.read_text(encoding='utf-8')
     seed.index_path.write_text('{broken', encoding='utf-8')
+    clock = [1000.0]
+    monkeypatch.setattr(library_store_module.time, 'monotonic', lambda: clock[0])
     configure_runtime()
     projects = CreationProjects(make_store_case(tmp_path))
     calls = []
-    original = LibraryStore.maintain
+    original = LibraryStore._attempt_maintenance
 
-    def counted(self):
-        calls.append(self.root)
-        return original(self)
+    def counted(self, *, lock_timeout):
+        calls.append((self.root, lock_timeout))
+        return original(self, lock_timeout=lock_timeout)
 
-    monkeypatch.setattr(LibraryStore, 'maintain', counted)
+    monkeypatch.setattr(LibraryStore, '_attempt_maintenance', counted)
     first = Library(projects)
     assert len(calls) == 1
     assert first.store.maintenance_pending is True
     assert orphan.is_file()
 
-    first.store.index_path.write_text(original_index, encoding='utf-8')
     second = Library(projects)
     assert second.store is first.store
+    assert len(calls) == 1
+    assert second.store.maintenance_pending is True
+
+    first.store.index_path.write_text(original_index, encoding='utf-8')
+    clock[0] += library_store_module.MAINTENANCE_RETRY_MAX_SECONDS
+    third = Library(projects)
+    assert third.store is first.store
     assert len(calls) == 2
-    assert second.store.maintenance_pending is False
+    assert third.store.maintenance_pending is False
     assert not orphan.exists()
 
-    third = SubjectLibrary(projects)
-    assert third.library.store is first.store
+    fourth = SubjectLibrary(projects)
+    assert fourth.library.store is first.store
     assert len(calls) == 2
-    assert second.store.read().items == {}
+    assert first.store.read().items == {}
     assert len(calls) == 2
+
+
+def test_blocked_library_maintenance_does_not_block_other_library(tmp_path, monkeypatch):
+    from opendirector.wiring import configure_runtime
+
+    configure_runtime()
+    root_a = tmp_path / 'a'
+    root_b = tmp_path / 'b'
+    root_a.mkdir()
+    root_b.mkdir()
+    projects_a = CreationProjects(LocalProjects(root_a))
+    projects_b = CreationProjects(LocalProjects(root_b))
+    library_root_a = (root_a / '.opendirector' / 'library').resolve()
+    started = threading.Event()
+    release = threading.Event()
+    original_collect = LibraryStore.collect
+
+    def blocking_collect(self, index):
+        if self.root.resolve() == library_root_a:
+            started.set()
+            assert release.wait(timeout=5)
+        return original_collect(self, index)
+
+    monkeypatch.setattr(LibraryStore, 'collect', blocking_collect)
+    opened_a = []
+    opened_b = []
+    errors = []
+
+    def open_a():
+        try:
+            opened_a.append(Library(projects_a))
+        except BaseException as error:
+            errors.append(error)
+
+    def open_b():
+        try:
+            opened_b.append(Library(projects_b))
+        except BaseException as error:
+            errors.append(error)
+
+    thread_a = threading.Thread(target=open_a)
+    thread_a.start()
+    assert started.wait(timeout=5)
+    thread_b = threading.Thread(target=open_b)
+    thread_b.start()
+    try:
+        thread_b.join(timeout=2)
+        assert not thread_b.is_alive()
+    finally:
+        release.set()
+        thread_a.join(timeout=5)
+        thread_b.join(timeout=5)
+    assert not thread_a.is_alive()
+    assert errors == []
+    assert len(opened_b) == 1
+    assert opened_b[0].list() == []
+    assert opened_b[0].store.maintenance_pending is False
+    assert len(opened_a) == 1
+    assert opened_a[0].store.maintenance_pending is False
+
+
+def test_maintenance_retry_backs_off_and_recovers(tmp_path, monkeypatch):
+    state = tmp_path / '.opendirector'
+    seed = LibraryStore(state)
+    seed.write(LibraryIndex())
+    orphan = seed.blobs / ('1' * 64)
+    orphan.write_bytes(b'orphan')
+    original_index = seed.index_path.read_text(encoding='utf-8')
+    seed.index_path.write_text('{broken', encoding='utf-8')
+    clock = [1000.0]
+    monkeypatch.setattr(library_store_module.time, 'monotonic', lambda: clock[0])
+    store = LibraryStore(state, maintain=False)
+    calls = []
+    original = LibraryStore._attempt_maintenance
+
+    def counted(self, *, lock_timeout):
+        calls.append((self.root, lock_timeout))
+        return original(self, lock_timeout=lock_timeout)
+
+    monkeypatch.setattr(LibraryStore, '_attempt_maintenance', counted)
+    assert store.ensure_maintained() is False
+    assert len(calls) == 1
+    assert calls[0][1] == 0.0
+    assert store.maintenance_pending is True
+    assert orphan.is_file()
+    assert store._maintenance_next_attempt == pytest.approx(
+        clock[0] + library_store_module.MAINTENANCE_RETRY_BASE_SECONDS)
+    assert store.ensure_maintained() is False
+    assert len(calls) == 1
+    with pytest.raises(ProjectError):
+        store.read()
+    assert len(calls) == 1
+
+    expected = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0]
+    delays = [store._maintenance_next_attempt - clock[0]]
+    for _ in expected[1:]:
+        clock[0] = store._maintenance_next_attempt
+        assert store.ensure_maintained() is False
+        delays.append(store._maintenance_next_attempt - clock[0])
+    assert delays == pytest.approx(expected)
+    assert len(calls) == len(expected)
+
+    store.index_path.write_text(original_index, encoding='utf-8')
+    clock[0] = store._maintenance_next_attempt
+    assert store.ensure_maintained() is True
+    assert len(calls) == len(expected) + 1
+    assert store.maintenance_pending is False
+    assert not orphan.exists()
+    assert store.ensure_maintained() is True
+    assert len(calls) == len(expected) + 1
+    assert store.read().items == {}
+
+
+def test_maintenance_retry_single_flight_skips_duplicate_attempt(tmp_path, monkeypatch):
+    state = tmp_path / '.opendirector'
+    seed = LibraryStore(state)
+    seed.write(LibraryIndex())
+    store = LibraryStore(state, maintain=False)
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+    original_collect = LibraryStore.collect
+
+    def blocking_collect(self, index):
+        calls.append(self.root)
+        started.set()
+        assert release.wait(timeout=5)
+        return original_collect(self, index)
+
+    monkeypatch.setattr(LibraryStore, 'collect', blocking_collect)
+    result = []
+
+    def run():
+        result.append(store.ensure_maintained())
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert started.wait(timeout=5)
+    try:
+        assert store.ensure_maintained() is False
+        assert len(calls) == 1
+        assert store.maintenance_pending is True
+    finally:
+        release.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert result == [True]
+    assert store.maintenance_pending is False
+    assert len(calls) == 1
+
+
+def test_automatic_maintenance_retry_fails_closed_on_lock_contention(tmp_path):
+    state = tmp_path / '.opendirector'
+    seed = LibraryStore(state)
+    seed.write(LibraryIndex())
+    store = LibraryStore(state, maintain=False)
+    holder = FileLock(str(store.root / library_store_module.LOCK))
+    holder.acquire()
+    try:
+        started = time.monotonic()
+        assert store.ensure_maintained() is False
+        elapsed = time.monotonic() - started
+    finally:
+        holder.release()
+    assert elapsed < 1.0
+    assert store.maintenance_pending is True
 
 
 @pytest.mark.parametrize('scenario', ['missing-index', 'empty-object', 'missing-items', 'malformed'])
-def test_library_operations_fail_closed_when_index_damaged(tmp_path, scenario):
+def test_library_operations_fail_closed_when_index_damaged(tmp_path, scenario, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(library_store_module.time, 'monotonic', lambda: clock[0])
     projects = make_store_case(tmp_path)
     client = make_client_case(make_app_case(tmp_path, projects))
     active_payload = png('red')
@@ -796,6 +985,7 @@ def test_library_operations_fail_closed_when_index_damaged(tmp_path, scenario):
     assert list(blobs.glob('.library-stage-*.tmp')) == []
 
     store.index_path.write_text(original_index, encoding='utf-8')
+    clock[0] += library_store_module.MAINTENANCE_RETRY_MAX_SECONDS
     assert [str(item.id) for item in service.list()] == [active['id']]
     assert service.store.maintenance_pending is False
     assert not (blobs / orphan).exists()
