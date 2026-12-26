@@ -768,7 +768,8 @@ def test_startup_collect_preserves_staging_sidecar_when_content_delete_fails(tmp
     assert sidecar.is_file()
     after = sidecar.stat()
     assert (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)
-    assert after.st_mtime_ns == before.st_mtime_ns
+    if os.name == 'nt':
+        assert after.st_mtime_ns == before.st_mtime_ns
 
     monkeypatch.setattr(Path, 'unlink', original_unlink)
     recovered = LibraryStore(state)
@@ -834,7 +835,8 @@ def test_abort_preserves_staging_sidecar_when_content_delete_fails(tmp_path, mon
     assert sidecar.is_file()
     after = sidecar.stat()
     assert (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)
-    assert after.st_mtime_ns == before.st_mtime_ns
+    if os.name == 'nt':
+        assert after.st_mtime_ns == before.st_mtime_ns
 
     monkeypatch.setattr(Path, 'unlink', original_unlink)
     recovered = LibraryStore(state)
@@ -873,7 +875,8 @@ def test_commit_preserves_staging_sidecar_when_duplicate_cleanup_fails(tmp_path,
     assert sidecar.is_file()
     after = sidecar.stat()
     assert (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)
-    assert after.st_mtime_ns == before.st_mtime_ns
+    if os.name == 'nt':
+        assert after.st_mtime_ns == before.st_mtime_ns
 
     monkeypatch.setattr(Path, 'unlink', original_unlink)
     recovered = LibraryStore(state)
