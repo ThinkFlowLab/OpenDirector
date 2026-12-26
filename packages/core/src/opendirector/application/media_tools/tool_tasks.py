@@ -6,6 +6,8 @@ Results are stored as project assets; the canvas places them as linked nodes.
 """
 
 import asyncio
+import shutil
+import sys
 from contextlib import AsyncExitStack, ExitStack
 from opendirector.ports.execution import provider_slot
 import base64
@@ -170,6 +172,9 @@ class ToolTasks(ToolTaskLifecycle):
             if spec.recipe is None or (missing and not local_path):
                 entry['reason'] = f"需要接入具备「{'、'.join(LABELS[item] for item in missing or needs)}」能力的模型。"
                 entry.pop('reasonCode', None)
+            if spec.id == 'audio-separation' and sys.platform == 'linux' and not shutil.which('demucs'):
+                entry['fields'] = [dict(field, hint='未检测到 Demucs，可以请 AI 助手帮你安装。') if field['key'] == 'mode' else field
+                                   for field in spec.fields]
             tools.append(entry)
         selection = {'available': 'image.segment' in served}
         if not selection['available']:
@@ -445,6 +450,10 @@ class ToolTasks(ToolTaskLifecycle):
             raise ProjectError('选区必须是图片。', 422)
         if annotation_id and records[annotation_id]['kind'] != 'image':
             raise ProjectError('标注必须是图片。', 422)
+        demucs = spec.id == 'audio-separation' and parameters.get('mode') == 'demucs'
+        if demucs:
+            from .tool_video_recipes import validate_demucs
+            validate_demucs(parameters, [records[key]['kind'] for key in source_ids])
         if local_image_resize(spec.id, parameters, records[source_ids[0]]):
             needs = ()
         canvas = value.get('canvas')
@@ -462,7 +471,7 @@ class ToolTasks(ToolTaskLifecycle):
         frozen = freeze_inputs(
             self, project_id, value,
             inputs=None if models else inputs,
-            max_input_bytes=None if (models or spec.id == 'video-compress') else MAX_IN_MEMORY_INPUT_BYTES,
+            max_input_bytes=None if (models or spec.id == 'video-compress' or demucs) else MAX_IN_MEMORY_INPUT_BYTES,
         )
         image_policy, image_plan, video_plan = None, None, None
         image_capability = next((name for name in ('image.edit', 'image.cutout', 'image.generate') if name in models), None)
@@ -536,7 +545,7 @@ class ToolTasks(ToolTaskLifecycle):
             try:
                 task, directory, records = await blocking(self._prepare, project_id, value, session)
                 if records is not None and key not in self.jobs:
-                    job = asyncio.create_task(self._run(task, directory, records))
+                    job = asyncio.create_task(self._run(task, directory, records, session))
                     self.jobs[key] = job
                     self.model_jobs[key] = set(task['modelConfigIds'].values())
                     def finished(done):
@@ -571,7 +580,7 @@ class ToolTasks(ToolTaskLifecycle):
         if task['status'] in {'failed', 'cancelled', 'interrupted'}:
             task.update(await blocking(self._settle_terminal, task['projectId'], task['id']))
 
-    async def _run(self, task, directory, records):
+    async def _run(self, task, directory, records, session=None):
         spec = TOOLS[task['tool']]
         trace_token = MODEL_JOB_CONTEXT.set((str(task['projectId']), str(task['id'])))
         try:
@@ -586,7 +595,8 @@ class ToolTasks(ToolTaskLifecycle):
                     data = self.assets.read_bytes(task['projectId'], asset_id, local=not task['modelConfigIds'])
                     return Source(record['kind'], data, record['name'])
                 with ExitStack() as workspace_stack:
-                    if task['tool'] == 'video-compress' and not task['modelConfigIds']:
+                    demucs = task['tool'] == 'audio-separation' and task['parameters'].get('mode') == 'demucs'
+                    if (task['tool'] == 'video-compress' or demucs) and not task['modelConfigIds']:
                         work = workspace_stack.enter_context(media.Workspace())
                         snapshot = self.projects.snapshot(task['projectId'])
 
@@ -719,6 +729,11 @@ class ToolTasks(ToolTaskLifecycle):
                     await self._update(directory, task, status='succeeded', localState='stopped', phase=None, finishedAt=_now())
                     if task.get('cancelRequested'):
                         await self._stopped(task['projectId'], task['id'])
+                    elif demucs and task.get('canvas'):
+                        try:
+                            await blocking(self.placement, task['projectId'], task['id'], 'placed', session)
+                        except (ProjectError, OSError):
+                            return
         except asyncio.CancelledError:
             await self._stopped(task['projectId'], task['id'])
             raise

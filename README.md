@@ -171,6 +171,8 @@ opendirector serve
 
 Open the address printed by `opendirector serve`. For video processing, install FFmpeg with `libx264` and ffprobe.
 
+**Optional local music separation.** Install Demucs 4 and FFmpeg on the Linux host running OpenDirector. Put `demucs`, `ffmpeg` and `ffprobe` on `PATH`. Select an audio asset on the canvas, open **Audio tools → Separate tracks**, choose **Demucs (local)** and select the stems to separate. Each selected stem appears as a WAV node connected to the original audio. Demucs may download weights on the first run.
+
 #### Install the DeepSeek Harness plugin
 
 In DeepSeek Harness Desktop, open **Plugins** and select **Add plugin**. Enter `dsh-opendirector` and select **Install**.

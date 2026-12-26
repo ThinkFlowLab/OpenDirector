@@ -29,6 +29,7 @@ from opendirector.application.timeline.creation_timeline_packages import Creatio
 from opendirector.application.providers.model_availability import AvailabilityRefreshInputError, ModelAvailability
 from opendirector.application.media_tools.tool_task_lifecycle import ToolTaskWriteRejected
 from opendirector.application.media_tools.tool_video_compression import compression_preset
+from opendirector.application.media_tools.tool_video_recipes import DEMUCS_DEVICES, DEMUCS_STEMS
 from opendirector.domain.creation.timeline_packages import TimelinePackageExportFile, TimelinePackageImportFile
 from opendirector.application.creation.creation_canvas import CreationCanvas
 from opendirector.application.prompt_optimization import (
@@ -293,6 +294,21 @@ def tools() -> list[dict]:
         {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
          'action': TASK_ACTION.json_schema()},
          'required': ['taskId', 'action'], 'additionalProperties': False}))
+    result.append(tool_schema('audio_separate',
+        'Separate a canvas audio asset with local Demucs. Each selected stem becomes an audio node linked to '
+        'the source if it is still current. Inspect the returned task with separation_task.',
+        {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
+         'sourceNodeId': {'type': 'string', 'format': 'uuid'},
+         'sourceAssetId': {'type': 'string', 'format': 'uuid'},
+         'stems': {'type': 'array', 'minItems': 1, 'maxItems': len(DEMUCS_STEMS), 'uniqueItems': True,
+                   'items': {'type': 'string', 'enum': list(DEMUCS_STEMS)}},
+         'device': {'type': 'string', 'enum': list(DEMUCS_DEVICES), 'default': 'auto'}},
+         'required': ['taskId', 'sourceNodeId', 'sourceAssetId', 'stems'], 'additionalProperties': False}))
+    result.append(tool_schema('separation_task',
+        'Inspect or cancel audio separation by task ID. Publish only if the task succeeded but was not placed.',
+        {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
+         'action': TASK_ACTION.json_schema()},
+         'required': ['taskId', 'action'], 'additionalProperties': False}))
     result.append(tool_schema('video_compress',
         'Start local MP4 compression without overwriting the source. Returns a durable task; inspect with compression_task and publish explicitly after success.',
         {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
@@ -487,6 +503,7 @@ async def cli_prompt_rewrite(runtime, model, thinking, messages):
 
 
 TASK_TOOLS = {'transcription_task': ('audio-transcribe', 'Select a transcription task.'),
+              'separation_task': ('audio-separation', 'Select an audio separation task.'),
               'compression_task': ('video-compress', 'Select a video compression task.'),
               'matting_task': ('video-matting', 'Select a video matting task.'),
               'depth_capture_task': ('video-depth-capture', 'Select a depth capture task.'),
@@ -683,7 +700,7 @@ class AgentTools:
             catalog = [dict(item, filePath=str(snapshots[item['name']] / 'SKILL.md'))
                        for item in skill_catalog or () if item['name'] in snapshots]
             return await asyncio.to_thread(present_skills, catalog, query.get('name'), query.get('path'))
-        if name in {'audio_transcribe', 'video_compress', 'video_matting', 'video_depth_capture', 'video_mask_composite',
+        if name in {'audio_transcribe', 'audio_separate', 'video_compress', 'video_matting', 'video_depth_capture', 'video_mask_composite',
                     'video_structure_reference', 'video_blockout', *TASK_TOOLS}:
             try:
                 task_id = str(TOOL_UUID.validate_python(arguments['taskId']))
@@ -695,6 +712,16 @@ class AgentTools:
                     request = dict(id=task_id, tool='audio-transcribe',
                         sourceAssetIds=[str(TOOL_UUID.validate_python(arguments['sourceAssetId']))],
                         parameters={}, modelConfigIds=selected)
+                elif name == 'audio_separate':
+                    node_id = str(TOOL_UUID.validate_python(arguments['sourceNodeId']))
+                    stems, device = arguments['stems'], arguments.get('device', 'auto')
+                    if (not isinstance(stems, list) or not stems or any(stem not in DEMUCS_STEMS for stem in stems)
+                            or len(set(stems)) != len(stems) or device not in DEMUCS_DEVICES):
+                        raise ValueError('Select distinct Demucs stems and a supported device.')
+                    request = dict(id=task_id, tool='audio-separation',
+                        sourceAssetIds=[str(TOOL_UUID.validate_python(arguments['sourceAssetId']))],
+                        canvas={'nodeId': node_id, 'sourceNodeIds': [node_id]},
+                        parameters=dict(mode='demucs', device=device, **dict.fromkeys(stems, True)))
                 elif name == 'video_compress':
                     request = dict(id=task_id, tool='video-compress',
                         sourceAssetIds=[str(TOOL_UUID.validate_python(arguments['sourceAssetId']))],
@@ -746,6 +773,8 @@ class AgentTools:
             payload = {'taskId': task_id, 'action': action, 'tool': tool}
             if action == 'submit':
                 payload.update(sourceAssetIds=request['sourceAssetIds'], parameters=request['parameters'])
+                if request.get('canvas'):
+                    payload['canvas'] = request['canvas']
                 if request.get('modelConfigIds'):
                     payload['modelConfigIds'] = request['modelConfigIds']
             command_id = await asyncio.to_thread(self.decisions.command_id_for_write, project_id, turn_id, call_id)

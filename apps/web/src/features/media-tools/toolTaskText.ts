@@ -14,6 +14,9 @@ export interface ToolTaskFailure {
 }
 
 const CODE: Record<string, MessageKey> = {
+  demucs_input: "tools.demucs.input",
+  demucs_dependency: "tools.demucs.dependency",
+  demucs_failed: "tools.demucs.failed",
   video_compression_preset: "errors.tools.error.compressionPreset",
   video_compression_source: "errors.tools.error.compressionSource",
   tool_concept_translation: "errors.tools.error.conceptTranslation",

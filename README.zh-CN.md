@@ -171,6 +171,8 @@ opendirector serve
 
 打开 `opendirector serve` 打印的地址。处理视频需要安装支持 `libx264` 的 FFmpeg 和 ffprobe。
 
+**本地音乐分轨（可选）** 在运行 OpenDirector 的 Linux 环境中安装 Demucs 4 和 FFmpeg，确保 `demucs`、`ffmpeg`、`ffprobe` 在 `PATH` 中。选中画布上的音频素材，打开音频工具中的分轨功能，选择 Demucs（本地），勾选所需声部并执行分轨。每个所选声部都会生成一个连接原音频的独立 WAV 节点。首次运行时 Demucs 可能下载模型权重。
+
 #### 安装 DeepSeek Harness 插件
 
 在 DeepSeek Harness 桌面版中打开**插件**，点击**添加插件**。输入 `dsh-opendirector`，点击**安装**。

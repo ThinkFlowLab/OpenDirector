@@ -1,5 +1,9 @@
 """Video recipes over local media steps and video-model capabilities."""
+import asyncio
 import math
+import shutil
+import sys
+from threading import Event
 from pathlib import PurePath
 
 from PIL import Image, ImageChops, ImageFilter
@@ -391,13 +395,47 @@ async def subtitle_erasure(ctx: ToolContext):
     data = await _redraw_pieces(ctx, source, prompt, picture, None)
     return [Output('video', data, 'mp4', '字幕擦除')]
 
-AUDIO_MODES = {'all': '完整音轨', 'voice': '人声（近似）', 'backgroundSound': '背景声（近似）'}
+AUDIO_MODES = {'all': '完整音轨', 'voice': '人声（近似）', 'backgroundSound': '背景声（近似）', 'demucs': 'Demucs（本地）'}
+DEMUCS_STEMS = {'vocals': '人声', 'drums': '鼓', 'bass': '贝斯', 'other': '其他'}
+DEMUCS_DEVICES = ('auto', 'cpu', 'cuda')
+
+
+def validate_demucs(parameters, kinds):
+    stems = [parameters.get(key, False) for key in DEMUCS_STEMS]
+    if (kinds != ['audio'] or not all(isinstance(value, bool) for value in stems)
+            or not any(stems) or parameters.get('device', 'auto') not in DEMUCS_DEVICES):
+        raise ProjectError('请选择一份音频素材和至少一个声部。', 422, code='demucs_input')
+    if sys.platform != 'linux' or not all(shutil.which(name) for name in ('demucs', 'ffmpeg', 'ffprobe')):
+        raise ProjectError('请在 Linux 安装 Demucs 4 CLI 和 FFmpeg，并检查 PATH。', 422, code='demucs_dependency')
+
+
+async def separate_stems(ctx, source):
+    from opendirector.integrations.demucs import separate
+
+    device = ctx.parameters.get('device', 'auto')
+    await ctx.progress('正在分离音轨')
+    cancel = Event()
+    worker = asyncio.create_task(asyncio.to_thread(
+        separate, source.path, source.path.parent / 'stems', device=device, cancel=cancel))
+    try:
+        tracks = await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        cancel.set()
+        await asyncio.gather(worker, return_exceptions=True)
+        raise
+    except (OSError, RuntimeError, ValueError) as error:
+        raise ProjectError('Demucs 分轨失败，请检查模型权重和运行设备。', 422, code='demucs_failed') from error
+    return [Output('audio', b'', 'wav', f'Demucs-{stem}', path=tracks[stem]) for stem in DEMUCS_STEMS
+            if ctx.parameters.get(stem)]
+
 
 async def audio_separation(ctx: ToolContext):
     if not ctx.sources or ctx.sources[0].kind not in {'video', 'audio'}:
         raise ProjectError('请提供视频或音频素材。', 422)
     source = ctx.sources[0]
     mode = ctx.choice('mode', AUDIO_MODES, 'all')
+    if mode == 'demucs':
+        return await separate_stems(ctx, source)
     outputs = []
     with media.Workspace() as work:
         suffix = source.name.rsplit('.', 1)[-1].lower() if '.' in source.name else ('mp4' if source.kind == 'video' else 'mp3')

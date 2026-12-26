@@ -68,7 +68,17 @@ const EN: Record<string, string> = {
   "近": "Near",
   "标准": "Standard",
   "远": "Far",
+  "未检测到 Demucs，可以请 AI 助手帮你安装。":
+    "Demucs was not detected. You can ask the AI assistant to help install it.",
+  "运行设备": "Device",
+  "自动": "Auto",
+  "人声": "Vocals",
+  "鼓": "Drums",
+  "贝斯": "Bass",
+  "其他": "Other",
   "分离方式": "Separation mode",
+  "完整音轨直接提取，人声和背景声可用滤波近似分离。音频素材还可用本地 Demucs 分轨。":
+    "Extract the full soundtrack, approximate voice or background with filters, or separate an audio asset with local Demucs.",
   "完整音轨": "Full soundtrack",
   "人声（近似）": "Voice (approximate)",
   "背景声（近似）": "Background (approximate)",
@@ -200,8 +210,9 @@ const EN: Record<string, string> = {
   "将视频音轨另存为音频素材。":
     "Save a video's soundtrack as an audio asset.",
   "音频分离": "Audio Separation",
-  "分离人声与伴奏，需要连接音轨分离服务。":
-    "Separate vocals and accompaniment using an audio separation service.",
+  "选择分离方式，将所选音轨添加到画布。":
+    "Choose a separation mode to add the selected tracks to the canvas.",
+  "Demucs（本地）": "Demucs (local)",
   "音频裁剪": "Audio Trim",
   "裁剪音频时长并导出新素材。": "Trim audio duration and export a new asset.",
   "导演台": "Director Stage",

@@ -622,7 +622,7 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
   tool(
     "audio-separation",
     "音频分离",
-    "分离人声与伴奏，需要连接音轨分离服务。",
+    "选择分离方式，将所选音轨添加到画布。",
     [],
     {
       category: "audio",
@@ -717,6 +717,8 @@ export function createCanvasToolTask(
   selection?: ToolSelection,
 ): CanvasToolTask {
   let parameters = { ...values };
+  if (tool === "audio-separation" && values.mode !== "demucs")
+    parameters = { mode: values.mode ?? "all" };
   if (tool === "image-presets" && values.preset !== "four-view")
     delete parameters.faceEmphasis;
   if (tool === "multi-size") {
@@ -805,6 +807,9 @@ export function validateToolTask(
     )
   )
     errors.push(tNow("errors.tool.sourceMissing"));
+  if (task.tool === "audio-separation" && task.parameters.mode === "demucs" &&
+      (selected[0]?.kind !== "audio" || !Object.values(task.parameters).includes(true)))
+    errors.push(tNow("tools.demucs.input"));
   for (const field of toolFields(definition, capability)) {
     // Ordinary upscaling does not submit Pro-only detail/resolution fields.
     if (

@@ -101,6 +101,50 @@ def run(store, configs, transport, project_id, session, value):
     return asyncio.run(go())
 
 
+def test_demucs_selected_outputs_link_to_audio_node(project, monkeypatch):
+    from opendirector.application.creation.creation_canvas import asset_ref
+    from opendirector.domain.creation.commands import parse_command
+    from opendirector.integrations import demucs
+
+    store, pid, session = project
+    data = subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1',
+                           '-ac', '2', '-f', 'wav', 'pipe:1'], check=True, capture_output=True).stdout
+    source = upload(store, pid, session, 'song.wav', data)
+    asset = CreationToolAssets(store).assets.get(pid, source)
+    node = str(uuid4())
+    receipt = store.execute(parse_command(dict(commandId=uuid4(), projectId=pid, type='canvas.show',
+        payload=dict(item=dict(id=node, projectId=pid, kind='audio',
+                               binding=dict(role='material', objectRef=asset_ref(asset)))))), session=session)
+    assert receipt.status == 'applied'
+
+    def separate(path, output, *, device, cancel):
+        assert path.read_bytes() == data and device == 'cpu' and not cancel.is_set()
+        return dict.fromkeys(('vocals', 'drums', 'bass', 'other'), path)
+
+    monkeypatch.setattr(demucs, 'separate', separate)
+    monkeypatch.setattr('opendirector.application.media_tools.tool_video_recipes.sys', SimpleNamespace(platform='linux'))
+    monkeypatch.setattr('opendirector.application.media_tools.tool_video_recipes.shutil.which', lambda name: name)
+    value = dict(id=str(uuid4()), tool='audio-separation', sourceAssetIds=[source],
+                 parameters=dict(mode='demucs', drums=True, bass=True, device='cpu'),
+                 canvas=dict(nodeId=node, sourceNodeIds=[node]))
+    configs = configure(store)
+    for invalid in ({}, {'drums': 'false'}, {'bass': True, 'device': 'unknown'}):
+        with pytest.raises(ProjectError) as error:
+            run(store, configs, None, pid, session, {**value, 'parameters': dict(mode='demucs', **invalid)})
+        assert error.value.code == 'demucs_input'
+    task = run(store, configs, None, pid, session, value)
+    assert task['status'] == 'succeeded' and task['placement'] == 'placed', task
+    assert [o['title'] for o in task['outputs']] == ['Demucs-drums', 'Demucs-bass']
+    assert run(store, configs, None, pid, session, value)['outputs'] == task['outputs']
+    snapshot = store.snapshot(pid)
+    assert len(snapshot.canvasItems) == len(snapshot.assets) == 3 and not snapshot.jobs
+    original, drums, bass = snapshot.canvasItems
+    assert original.binding.objectRef == asset_ref(asset)
+    for item in (drums, bass):
+        output = next(a for a in snapshot.assets if a.id == item.binding.objectRef.assetId)
+        assert output.provenance.sourceItemId == original.id and output.provenance.sources == (asset_ref(asset),)
+
+
 def output_image(store, project_id, task, index=0):
     with store.local.transaction() as db:
         directory = store._find(db, project_id)[0]

@@ -67,11 +67,13 @@ export function NodeTaskPanel({
     ...initialParameters,
   });
   const defaults = initialToolParameters(spec, capability);
+  const fields = toolFields(spec, capability);
   const transcription = tool === "audio-transcribe" && capability
     ? transcriptionSelection(capability, saved?.parameters.transcriptionModelConfigId)
     : undefined;
   if (transcription?.modelId) defaults.transcriptionModelConfigId = transcription.modelId;
   const parameters = { ...defaults, ...edits };
+  const separationHint = parameters.mode === "demucs" ? fields.find((field) => field.key === "mode")?.hint : undefined;
   const [extraSource, setExtraSource] = useState(saved?.sourceNodeIds[1] ?? "");
   const [notice, setNotice] = useState("");
   const [moreAnchor, setMoreAnchor] = useState<HTMLButtonElement | null>(null);
@@ -274,7 +276,7 @@ export function NodeTaskPanel({
         </label>
       )}
       <div className="cw-node-task-fields">
-        {[...toolFields(spec, capability)]
+        {[...fields]
           .sort(
             (a, b) =>
               Number(b.type === "textarea") - Number(a.type === "textarea"),
@@ -285,6 +287,8 @@ export function NodeTaskPanel({
               parameters.aspectRatio !== "custom" &&
               ["outputWidth", "outputHeight"].includes(field.key)
             )
+              return null;
+            if (tool === "audio-separation" && field.key !== "mode" && parameters.mode !== "demucs")
               return null;
             const value = parameters[field.key];
             return (
@@ -368,7 +372,8 @@ export function NodeTaskPanel({
       </div>
       <p className="cw-node-task-note">
         {noTranscription ? t("localModels.noTranscription") : runnable
-          ? (errors[0] ?? (tool === "audio-transcribe" ? t("localModels.transcribeDescription") : t("tools.nodeTask.remoteNote")))
+          ? (errors[0] ?? (tool === "audio-separation" ? separationHint ?? spec.description :
+            tool === "audio-transcribe" ? t("localModels.transcribeDescription") : t("tools.nodeTask.remoteNote")))
           : `${toolReasonText(capability?.reason, t) ?? t("tools.nodeTask.unavailable")} ${t("tools.nodeTask.saveHint")}`}
       </p>
       <footer>

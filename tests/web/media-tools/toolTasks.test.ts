@@ -39,6 +39,14 @@ import {
 import { serviceAudioSettings, backendBlocker, type ModelConfig } from "../../../apps/web/src/backend/rules.ts";
 
 // Tool Tasks
+test("Demucs requires a selected stem and clears options when switching modes", () => {
+  const song = [{ nodeId: "song", kind: "audio", src: "song.wav", title: "Song" }] as const;
+  const capability = { available: true, parametersConfirmed: true };
+  const task = (values: ToolParameters) => createCanvasToolTask("audio-separation", ["song"], values);
+  assert.equal(validateToolTask(task({ mode: "demucs", drums: false }), song, capability).length, 1);
+  assert.deepEqual(validateToolTask(task({ mode: "demucs", drums: true, bass: true }), song, capability), []);
+  assert.deepEqual(task({ mode: "voice", drums: true, device: "cpu" }).parameters, { mode: "voice" });
+});
 test("Tool Tasks — structured matting failures survive changed backend wording in both locales", async () => {
   // structured matting failures survive changed backend wording in both locales
   {
