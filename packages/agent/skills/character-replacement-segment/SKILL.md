@@ -33,7 +33,7 @@ Choose boundaries using the shot timeline and the changing set of selected peopl
 
 ### Bad case: stable faces, repeated action
 
-In the goodnight two-person replacement, the second segment retained source range `8.500, 20.125)` (11.625 seconds) from a single continuous shot and generated 12.25 seconds. The agent reused it despite the 5-second guidance and accepted it because sampled faces stayed consistent. Around 14 seconds in the assembled video, hand gestures repeated or diverged from the source action progression. That position was inside the segment, not an assembly join. The observed failure does not prove duration was its sole cause, but it invalidates “one continuous shot + stable identities” as sufficient acceptance for a long segment.
+In the goodnight two-person replacement, the second segment retained source range `[8.500, 20.125)` (11.625 seconds) from a single continuous shot and generated 12.25 seconds. The agent reused it despite the 5-second guidance and accepted it because sampled faces stayed consistent. Around 14 seconds in the assembled video, hand gestures repeated or diverged from the source action progression. That position was inside the segment, not an assembly join. The observed failure does not prove duration was its sole cause, but it invalidates “one continuous shot + stable identities” as sufficient acceptance for a long segment.
 
 Instead, plan this interval as roughly two 5–6-second parts at an inspected action boundary, handle continuity explicitly, and compare action order and timing throughout both parts and their join. Shorter segments still require visual acceptance; successful generation or consistent faces are not enough.
 
@@ -58,7 +58,7 @@ Record one row per segment:
 | Segment | Source range / shot | Visible selected tracks → pictures | Boundary reason | Direction / dependency | Guide source/range | Generated duration/frames | Keep range | Assembly order |
 |---|---|---|---|---|---|---|---|---|
 
-Use half-open ranges `start, end)` in the plan; translate them to each node/API's actual inclusive or length-based convention. Distinguish source frames, generated frames, previous-output guide indices and retained assembly frames. Identify the coordinate system for every frame number.
+Use half-open ranges `[start, end)` in the plan; translate them to each node/API's actual inclusive or length-based convention. Distinguish source frames, generated frames, previous-output guide indices and retained assembly frames. Identify the coordinate system for every frame number.
 
 - Compute source duration from the selected source timestamps. For confirmed constant FPS, frame count divided by FPS also gives duration.
 - Calculate required output frames from duration and output FPS, then apply the running model's frame-alignment and minimum-duration constraints. The current `_align_frame_count` helper aligns positive counts to `5 + 17n`; it does not impose a 107-frame minimum or choose FPS. Treat the example's 107-frame minimum and 22-frame guide window (positions 0 and 21) as configuration to verify, not universal model constraints.

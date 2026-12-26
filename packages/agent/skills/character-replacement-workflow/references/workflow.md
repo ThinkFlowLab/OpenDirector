@@ -22,7 +22,7 @@ Complete the shot/person timelines and segment plan in the `character-replacemen
 
 ## 4. Prepare inputs and configure the graph
 
-Create a task-specific copy of the simple or Agentic template linked in `SKILL.md`. Preserve the original and reuse Global Control, existing nodes and one shared segment-subgraph definition. Read actual node/subgraph input definitions and widget values rather than hardcoding their positions.
+Create a task-specific copy of the simple or Agentic template loaded from the `character-replacement` playbook's on-demand `opendirector skill read character-replacement assets/...` instructions. Preserve the original and reuse Global Control, existing nodes and one shared segment-subgraph definition. Read actual node/subgraph input definitions and widget values rather than hardcoding their positions.
 
 Prepare frame-exact source clips at the chosen FPS and a reference size accepted by the deployment. Keep aspect ratio and verify any scaling or padding. Re-probe clips and inspect first/last frames against the plan. Keep the source soundtrack separately if the final edit must retain it. Check reference-duration limits before cutting; extend undersized clips within the same shot where possible and account for added context in trimming.
 
