@@ -538,3 +538,26 @@ def test_model_list_keeps_remote_image_comfyui_on_local_moss(tmp_path, monkeypat
         row = next(item for item in response.json() if item['id'] == config_id)
         assert row['localRuntimeRunning'] is False
         assert probed == [18288]
+
+
+def test_comfy_engine_busy_filters_ignore_remote_video_connections(tmp_path):
+    remote = {**remote_config(), 'id': 'remote-video'}
+    local = {**remote_config(), 'id': 'local-video', 'url': 'http://127.0.0.1:18188'}
+    configs = [remote]
+    busy = {'remote-video'}
+    host = SimpleNamespace(
+        device={'platform': 'Windows', 'arch': 'AMD64'},
+        configs=SimpleNamespace(list=lambda: list(configs)),
+        busy=lambda value: value in busy,
+    )
+    engine = ComfyEngine(LocalH3Manager(tmp_path / 'h3'), host)
+    framework_id = engine.framework_id
+    assert engine.framework_busy(framework_id) is False
+    engine.check_idle()
+
+    busy.add('local-video')
+    configs.append(local)
+    assert engine.framework_busy(framework_id) is True
+    with pytest.raises(ProjectError) as error:
+        engine.check_idle()
+    assert error.value.code == 'local_model_busy'
