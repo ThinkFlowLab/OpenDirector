@@ -100,6 +100,24 @@ def test_project_skill_reads_and_version_check(catalog, tmp_path, monkeypatch):
             assert message in failure.json()['detail']
 
 
+def test_offline_skill_list_hides_dependency_stages(tmp_path, monkeypatch):
+    builtin = tmp_path / 'installed'
+    parent = builtin / 'parent'
+    stage = builtin / 'stage'
+    parent.mkdir(parents=True)
+    stage.mkdir()
+    (parent / 'SKILL.md').write_text('---\nname: parent\ndescription: Parent\n---\nParent body.\n', encoding='utf-8')
+    (stage / 'SKILL.md').write_text('---\nname: stage\ndescription: Stage\n---\nStage body.\n', encoding='utf-8')
+    (parent / 'skill.json').write_text('{"surface": "selectable"}', encoding='utf-8')
+    (stage / 'skill.json').write_text('{"surface": "dependency"}', encoding='utf-8')
+    monkeypatch.setattr(installation, 'builtin_skills', lambda: builtin)
+    monkeypatch.setattr('opendirector.agent.skills.builtin_skills', lambda: builtin)
+    for key in ('OPENDIRECTOR_AGENT_HOST', 'OPENDIRECTOR_AGENT_SOCKET', 'OPENDIRECTOR_PROJECT_ID'):
+        monkeypatch.delenv(key, raising=False)
+    assert invoke('skill', 'list') == {'skills': [dict(name='parent', description='Parent', source='builtin')]}
+    assert invoke('skill', 'show', 'stage')['instructions'] == '---\nname: stage\ndescription: Stage\n---\nStage body.\n'
+
+
 def test_agent_cli_reads_turn_snapshot(catalog, tmp_path):
     async def run():
         work = tmp_path / 'work'

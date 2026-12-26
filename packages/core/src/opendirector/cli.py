@@ -1504,7 +1504,7 @@ def skill_content(ctx: typer.Context, name: str | None = None, path: str | None 
         return result
     from opendirector.agent.skills import installed_catalog
 
-    return present(installed_catalog(), name, path)
+    return present(installed_catalog(selectable=name is None), name, path)
 
 
 @group("skill").command("list", help="List available creative skills. / 列出可用创作技能。")
