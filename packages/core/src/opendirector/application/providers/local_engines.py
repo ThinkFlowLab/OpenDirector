@@ -9,7 +9,6 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 from filelock import FileLock, Timeout
@@ -17,6 +16,7 @@ from filelock import FileLock, Timeout
 from .deployment_logs import DeploymentLogs
 from opendirector.application.providers.local_models import LocalModels
 from opendirector.domain.providers.local_catalog import ActionName, Recipe, model_library
+from opendirector.domain.providers.comfyui import is_local_comfyui
 from opendirector.domain.providers.local_models import CachedWeight, local_error, recipe_requirement
 from opendirector.domain.projects import ProjectError
 from opendirector.local_comfyui import catalog
@@ -483,7 +483,7 @@ class ComfyEngine:
         if pids is None or any(pid != os.getpid() for pid in pids):
             return True
         return any(self.busy(item['id']) for item in self.configs.list()
-                   if item.get('protocol') == 'comfyui' and item.get('kind') == self.kind)
+                   if is_local_comfyui(item) and item.get('kind') == self.kind)
 
     def install_framework(self, framework_id: str) -> dict[str, object] | None:
         if framework_id != self.framework_id:
@@ -571,7 +571,7 @@ class ComfyEngine:
     def check_idle(self) -> None:
         if self.installing or any(
             self.busy(item['id']) for item in self.configs.list()
-            if item['protocol'] == 'comfyui' and item['kind'] == self.kind
+            if is_local_comfyui(item) and item['kind'] == self.kind
             and (self.kind == 'video' or not item.get('modelId') or item['modelId'] == self.model.MODEL_ID)
         ):
             raise local_error('local_model_busy')
@@ -645,9 +645,8 @@ class H3LiteEngine(ComfyEngine):
         return status
 
     def recipe_for_config(self, config: dict[str, object]) -> str | None:
-        if (config.get('protocol') == 'comfyui' and config.get('kind') == 'video'
-                and config.get('modelId') == h3_lite.MODEL_ID and config.get('localCapabilities')
-                and urlsplit(config['url']).hostname == '127.0.0.1'):
+        if (is_local_comfyui(config) and config.get('kind') == 'video'
+                and config.get('modelId') == h3_lite.MODEL_ID and config.get('localCapabilities')):
             return self.recipes()[0].id
         return None
 
@@ -744,9 +743,9 @@ class ComfyImageEngine(ComfyEngine):
             await asyncio.to_thread(self.manager.remove, models=True, framework=False)
 
     def recipe_for_config(self, config: dict[str, object]) -> str | None:
-        if (config.get('protocol') == 'comfyui' and config.get('kind') == 'image'
+        if (is_local_comfyui(config) and config.get('kind') == 'image'
                 and config.get('modelId') == self.model.MODEL_ID and 't2i' in (config.get('localCapabilities') or [])
-                and urlsplit(config['url']).hostname == '127.0.0.1' and self.recipes()):
+                and self.recipes()):
             return self.directory_key
         return None
 

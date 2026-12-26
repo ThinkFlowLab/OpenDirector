@@ -4,19 +4,51 @@ from __future__ import annotations
 import asyncio
 import base64
 import secrets
+from contextlib import asynccontextmanager
 from io import BytesIO
+from urllib.parse import urlsplit
 
 import httpx
 from PIL import Image
 
+from opendirector.domain.library.assets import MAX_ASSET_BYTES
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.providers.comfyui import is_loopback_url, is_remote_comfyui
 from opendirector.domain.providers.local_models import local_error
+from opendirector.integrations.downloads import download_client
+from opendirector.integrations.generation_errors import protocol_failure, transport_failure
+from opendirector.integrations.http_settings import (MODEL_HTTP_HOOKS, auth_headers, public_target,
+                                                      trust_environment)
 from opendirector.integrations.reference_inputs import generation_references
+from opendirector.integrations.volcengine import bounded
 from opendirector.local_comfyui.models import h3_image, moss, qwen_image
 from opendirector.local_comfyui.image_runtime import H3ImageManager, MossManager, QwenImageManager
 from opendirector.local_comfyui.client import ComfyUIClient
 from opendirector.local_comfyui.errors import ComfyUIError
-from opendirector.local_comfyui.models.h3_lite import H3LiteManager
+from opendirector.local_comfyui.models.h3_lite import H3LiteManager, generate_with_client
+
+
+def _origin(url):
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    if scheme not in {'http', 'https'} or not parts.hostname or parts.username or parts.password:
+        return None
+    return (scheme, parts.hostname.lower(), parts.port or {'http': 80, 'https': 443}[scheme])
+
+
+async def _public_result_target(url):
+    if is_loopback_url(url):
+        raise protocol_failure(
+            'download',
+            message='生成结果地址无效或指向非公网地址，下载已停止。',
+            suggestion='请检查服务返回的地址或本机域名解析设置，再恢复原任务的下载。')
+    return await public_target(
+        url,
+        unsafe=lambda: protocol_failure(
+            'download',
+            message='生成结果地址无效或指向非公网地址，下载已停止。',
+            suggestion='请检查服务返回的地址或本机域名解析设置，再恢复原任务的下载。'),
+        unresolved=lambda: transport_failure('download'))
 
 
 def _decode_frame(data_uri: str, index: int) -> tuple[str, bytes]:
@@ -56,9 +88,20 @@ class ComfyLocalGeneration(_ComfyGeneration):
         except LookupError:
             raise ProjectError('本地 H3 运行时尚未启动。', 409, code='local_h3_not_running') from None
 
+    @asynccontextmanager
+    async def _remote_client(self, config):
+        async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
+                                     trust_env=trust_environment(config['url'], config=config),
+                                     timeout=httpx.Timeout(60, connect=10),
+                                     follow_redirects=False) as http:
+            yield ComfyUIClient(config['url'], client=http, headers=auth_headers(config),
+                                max_view_bytes=MAX_ASSET_BYTES)
+
     def validate(self, kind, config):
         if kind != 'video':
             raise ProjectError('本地 H3 只用于视频生成。', 409, code='local_h3_kind')
+        if is_remote_comfyui(config):
+            return
         try:
             with self.manager.runtime_access():
                 self._require_installed()
@@ -77,7 +120,47 @@ class ComfyLocalGeneration(_ComfyGeneration):
                 first = frame
         return first, last
 
+    async def _generate_remote(self, config, task, submitted):
+        external_id = task.get('externalTaskId')
+        try:
+            async with self._remote_client(config) as client:
+                if external_id:
+                    result = await generate_with_client(client, '', poll=self.poll_interval,
+                                                        resume_prompt_id=external_id)
+                else:
+                    prepared = await asyncio.to_thread(generation_references, self.store, task, config)
+                    parameters = task.get('parameters') or {}
+                    size = str(parameters.get('size') or '').lower()
+                    width, height = (int(part) for part in size.split('x', 1)) if 'x' in size else (864, 480)
+                    mode = task.get('videoMode', 'first_frame')
+                    first = last = None
+                    references = None
+                    if mode == 'reference':
+                        references = [self._decode(uri, index)
+                                      for index, uri in enumerate((prepared.get('images') or [])[:9], 1)]
+                    else:
+                        first, last = self._frames(prepared)
+                    result = await generate_with_client(
+                        client, prepared['prompt'], width=width, height=height,
+                        seconds=float(parameters.get('duration') or 5.0),
+                        seed=parameters.get('seed'), turbo=bool(parameters.get('turbo', True)),
+                        steps=parameters.get('steps'), first_frame=first, last_frame=last,
+                        reference_images=references, mode=mode,
+                        on_submitted=submitted, poll=self.poll_interval)
+        except ComfyUIError as error:
+            if error.code == 'local_h3_prompt':
+                raise ProjectError('远程 ComfyUI 拒绝了这次生成请求。', 502,
+                                   code='remote_comfyui_prompt') from None
+            raise ProjectError('远程 ComfyUI 生成失败。', 502,
+                               code='remote_comfyui_generation') from None
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            raise ProjectError('远程 ComfyUI 生成失败。', 502,
+                               code='remote_comfyui_generation') from None
+        return 'mp4', result['data']
+
     async def generate(self, config, task, submitted, *, result_ready=None):
+        if is_remote_comfyui(config):
+            return await self._generate_remote(config, task, submitted)
         try:
             with self.manager.runtime_access():
                 self._require_installed()
@@ -122,9 +205,51 @@ class ComfyLocalGeneration(_ComfyGeneration):
         name, data = _decode_frame(uri, index)
         return name, data
 
+    async def resume_result(self, config, suffix, url):
+        if not is_remote_comfyui(config):
+            return await super().resume_result(config, suffix, url)
+        try:
+            base_origin, target_origin = _origin(config['url']), _origin(url)
+        except (ValueError, TypeError):
+            raise protocol_failure('download') from None
+        if base_origin is None or target_origin is None:
+            raise protocol_failure('download')
+        same_origin = base_origin == target_origin
+        secrets = (config.get('apiKey') or '',)
+        try:
+            if same_origin:
+                async with download_client(
+                        pinned=False, event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
+                        trust_env=trust_environment(url, config=config),
+                        timeout=httpx.Timeout(240, connect=15), follow_redirects=False) as client:
+                    async with client.stream('GET', url, headers=auth_headers(config),
+                                             follow_redirects=False) as response:
+                        return suffix, await bounded(response, stage='download', secrets=secrets)
+            pinned, headers, extensions = await _public_result_target(url)
+            extensions = {**extensions, 'model_secrets': secrets}
+            async with download_client(
+                    pinned=True, event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
+                    trust_env=trust_environment(url, config=config),
+                    timeout=httpx.Timeout(240, connect=15), follow_redirects=False) as client:
+                async with client.stream('GET', pinned, headers=headers, extensions=extensions,
+                                         follow_redirects=False) as response:
+                    return suffix, await bounded(response, stage='download', secrets=secrets)
+        except httpx.TimeoutException as failure:
+            raise transport_failure('download', timeout=True, kind=type(failure).__name__) from None
+        except httpx.HTTPError as failure:
+            raise transport_failure('download', kind=type(failure).__name__) from None
+        except (httpx.InvalidURL, ValueError, TypeError):
+            raise protocol_failure('download') from None
+
     async def cancel(self, config, external_id):
         if not external_id:
             return 'not-ready'
+        if is_remote_comfyui(config):
+            try:
+                async with self._remote_client(config) as client:
+                    return 'accepted' if await client.cancel(external_id) else 'not-ready'
+            except (ComfyUIError, httpx.HTTPError, LookupError, ProjectError, ValueError):
+                return 'not-ready'
         try:
             return 'accepted' if await self._client().cancel(external_id) else 'not-ready'
         except (ComfyUIError, LookupError, ProjectError):
