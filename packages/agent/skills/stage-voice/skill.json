@@ -1,0 +1,44 @@
+{
+  "checksums": {
+    "SKILL.md": "8db4031f8b38ab2398d7dc7d2b771cd8cf01419c91bc0f65084a72fdff0dd4a1",
+    "evals/evals.json": "1d409620091578cf9be53fa31231a42efc9fa74cfb5c89bc9b65401a67f50ab7",
+    "references/checklist.md": "0291754b84daa2019572c0950d2fd242bb4b22c3fbd5b667c9e2e14da31c09ed"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Generate narration audio or an honest pending voice plan from the script, with per-line timing, subtitle cues and measured durations.",
+    "zh-CN": "根据脚本生成旁白音频或如实标记待配音计划，提供逐句时间码、字幕草稿和实测时长。"
+  },
+  "displayName": {
+    "en-US": "Video Voice and Narration Stage",
+    "zh-CN": "视频 · 配音阶段"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "stage-voice",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "1d409620091578cf9be53fa31231a42efc9fa74cfb5c89bc9b65401a67f50ab7",
+      "size": 2314
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/checklist.md",
+      "role": "reference",
+      "sha256": "0291754b84daa2019572c0950d2fd242bb4b22c3fbd5b667c9e2e14da31c09ed",
+      "size": 289
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "dependency",
+  "version": "1.0.0"
+}

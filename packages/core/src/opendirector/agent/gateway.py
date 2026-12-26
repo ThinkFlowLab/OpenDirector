@@ -16,6 +16,7 @@ from opendirector.agent.tools import TASK_ACTION, TASK_TOOLS, AgentTools, parse_
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.creation.commands import COMMAND_MODELS, CanvasStatusQuery, JobStatusQuery
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_text
+from opendirector.domain.creation.library_skills import is_script_path
 
 REFERENCE_IDS = TypeAdapter(Annotated[list[UUID], Field(min_length=1)])
 
@@ -388,8 +389,11 @@ class ToolGateway:
             return
         entry = next((item for item in self.run.skills if item.get('name') == read_name), {})
         path = arguments.get('path')
+        kind = 'resource' if isinstance(path, str) else 'manifest'
+        if isinstance(path, str) and is_script_path(path):
+            kind = 'script'
         record = {
-            'kind': 'resource' if isinstance(path, str) else 'manifest',
+            'kind': kind,
             'name': read_name,
             **({'path': path} if isinstance(path, str) else {}),
         }
@@ -398,6 +402,10 @@ class ToolGateway:
                 record[key] = entry[key]
         if isinstance(value.get('digest'), str):
             record['digest'] = value['digest']
+        key = (record['kind'], record['name'], record.get('path'))
+        if any(isinstance(item, dict) and (item.get('kind'), item.get('name'), item.get('path')) == key
+               for item in reads):
+            return
         reads.append(record)
 
     async def _execute_call(self, call_id: str, identity: str, name: str, arguments: dict[str, JsonValue]) -> ToolResult:

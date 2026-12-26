@@ -1,0 +1,108 @@
+{
+  "skill": "stage-voice",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "stage-voice-general",
+      "prompt": "Use stage-voice to generate narration audio for the script and record measured per-line durations.",
+      "fixtures": [
+        "script.md"
+      ],
+      "routing": {
+        "expect": [
+          "stage-voice"
+        ],
+        "mustNot": [
+          "stage-export"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "voice/line-01.mp3",
+          "voice-manifest.json"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "audio",
+            "path": "voice/line-01.mp3"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stage-voice-short-drama",
+      "prompt": "Use stage-voice to produce single-track narration and subtitle timings for a short-drama episode.",
+      "fixtures": [
+        "script.md"
+      ],
+      "routing": {
+        "expect": [
+          "stage-voice"
+        ],
+        "mustNot": [
+          "stage-storyboard"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "voice-manifest.json",
+          "subtitle cues"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "audio",
+            "path": "voice/line-01.mp3"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stage-voice-ecommerce",
+      "prompt": "Use stage-voice to render a clear product voice-over and timing cues for price and call-to-action lines.",
+      "fixtures": [
+        "script.md"
+      ],
+      "routing": {
+        "expect": [
+          "stage-voice"
+        ],
+        "mustNot": [
+          "stage-script"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "voice-manifest.json",
+          "call-to-action timing"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "audio",
+            "path": "voice/line-01.mp3"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Design the shot list and framing for each scene.",
+      "routing": {
+        "mustNot": [
+          "stage-voice"
+        ]
+      }
+    },
+    {
+      "prompt": "Mux the final video and verify its metadata with ffprobe.",
+      "routing": {
+        "mustNot": [
+          "stage-voice"
+        ]
+      }
+    }
+  ]
+}

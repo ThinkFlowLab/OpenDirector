@@ -2875,6 +2875,22 @@ def _skill_read_metadata(item):
     return row
 
 
+def _skill_downgrade_metadata(item):
+    if not isinstance(item, Mapping):
+        return None
+    stage = item.get('stage')
+    reason = item.get('reason')
+    if not isinstance(stage, str) or not stage:
+        return None
+    row = {'stage': stage}
+    skill = item.get('skill')
+    if isinstance(skill, str) and skill:
+        row['skill'] = skill
+    if isinstance(reason, str) and reason:
+        row['reason'] = reason
+    return row
+
+
 def build_turn_audit(
     *,
     memory_mode: str,
@@ -2889,6 +2905,8 @@ def build_turn_audit(
     selected_skills=(),
     skill_snapshot=None,
     skill_reads=(),
+    skill_downgrades=(),
+    skill_read_telemetry=None,
 ) -> dict:
     """Metadata-only memory/attachment/skill audit for one turn's timing file."""
     from opendirector.agent import attachments as attachment_module
@@ -2984,9 +3002,18 @@ def build_turn_audit(
                         list(skill_reads or ())[:TURN_AUDIT_ITEM_LIMIT])
         if row is not None
     ]
-    if selected or resolved or reads:
+    downgrades = [
+        row for row in (_skill_downgrade_metadata(item) for item in
+                        list(skill_downgrades or ())[:TURN_AUDIT_ITEM_LIMIT])
+        if row is not None
+    ]
+    if selected or resolved or reads or downgrades or skill_read_telemetry:
         section = {'selected': selected, 'resolved': resolved, 'reads': reads}
         if snapshot is not None and isinstance(snapshot.get('digest'), str):
             section['snapshotDigest'] = snapshot['digest']
+        if downgrades:
+            section['downgrade'] = downgrades
+        if isinstance(skill_read_telemetry, str) and skill_read_telemetry:
+            section['readTelemetry'] = skill_read_telemetry
         audit['skills'] = section
     return audit

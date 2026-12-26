@@ -1,0 +1,175 @@
+{
+  "skill": "video-general",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "general-full-flow",
+      "prompt": "Make a 60-second general explainer video about urban composting from this brief.",
+      "fixtures": [
+        "brief.md"
+      ],
+      "routing": {
+        "expect": [
+          "video-general",
+          "stage-script"
+        ],
+        "mustNot": [
+          "video-short-drama",
+          "video-ecommerce",
+          "screenplay"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "script.md",
+          "storyboard.md",
+          "voice-manifest.json",
+          "video.mp4"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "video",
+            "path": "video.mp4"
+          }
+        ]
+      }
+    },
+    {
+      "id": "general-script-outline",
+      "prompt": "Write the script and scene outline for a 30-second general explainer about recycling coffee grounds.",
+      "fixtures": [],
+      "routing": {
+        "expect": [
+          "video-general",
+          "stage-script"
+        ],
+        "mustNot": [
+          "stage-export"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "script.md",
+          "timed scene table"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "script.md"
+          }
+        ]
+      }
+    },
+    {
+      "id": "general-storyboard-plan",
+      "prompt": "Turn this explainer script into a shot-by-shot storyboard with framing and transitions.",
+      "fixtures": [
+        "script.md"
+      ],
+      "routing": {
+        "expect": [
+          "video-general",
+          "stage-storyboard"
+        ],
+        "mustNot": [
+          "stage-voice"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "storyboard.md",
+          "shot table"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "storyboard.md"
+          }
+        ]
+      }
+    },
+    {
+      "id": "general-voice-narration",
+      "prompt": "Create narrator audio and per-line timings for the general video script.",
+      "fixtures": [
+        "script.md"
+      ],
+      "routing": {
+        "expect": [
+          "video-general",
+          "stage-voice"
+        ],
+        "mustNot": [
+          "stage-export"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "voice/line-01.mp3",
+          "voice-manifest.json"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "audio",
+            "path": "voice/line-01.mp3"
+          }
+        ]
+      }
+    },
+    {
+      "id": "general-export-delivery",
+      "prompt": "Export the finished general video with subtitles and verify the MP4 metadata.",
+      "fixtures": [
+        "storyboard.md",
+        "voice-manifest.json"
+      ],
+      "routing": {
+        "expect": [
+          "video-general",
+          "stage-export"
+        ],
+        "mustNot": [
+          "stage-script"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "video.mp4",
+          "subtitles.srt",
+          "export-manifest.json"
+        ],
+        "commands": [
+          "ffprobe"
+        ],
+        "artifacts": [
+          {
+            "kind": "video",
+            "path": "video.mp4"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Write a 30-second TikTok product ad with price, discount and buy-now call to action for our skincare serum.",
+      "routing": {
+        "mustNot": [
+          "video-general"
+        ]
+      }
+    },
+    {
+      "prompt": "Animate this logo with a motion template and easing curve.",
+      "routing": {
+        "mustNot": [
+          "video-general"
+        ]
+      }
+    }
+  ]
+}

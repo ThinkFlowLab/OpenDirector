@@ -1,0 +1,44 @@
+{
+  "checksums": {
+    "SKILL.md": "b3ec61692d9b9a54ed8481a1befa0edb78c2c3bf394a7140be0fb36633c90620",
+    "evals/evals.json": "a4e31d3e3da4c1da16225e0d878356ce09244696e7848866d3a5caa48505ef0a",
+    "references/checklist.md": "d83f56090ce1e2e773b9121a1be24233f1904747e84e8aa222e0467f00b80c33"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Convert a script into a shot-by-shot storyboard with framing, camera motion, action beats, timing, on-screen text and asset handoff.",
+    "zh-CN": "把脚本转换为含景别、运镜、动作拍、时长、屏幕文字和素材交接的逐镜分镜表。"
+  },
+  "displayName": {
+    "en-US": "Video Storyboard Stage",
+    "zh-CN": "视频 · 分镜阶段"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "stage-storyboard",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "a4e31d3e3da4c1da16225e0d878356ce09244696e7848866d3a5caa48505ef0a",
+      "size": 2399
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/checklist.md",
+      "role": "reference",
+      "sha256": "d83f56090ce1e2e773b9121a1be24233f1904747e84e8aa222e0467f00b80c33",
+      "size": 338
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "dependency",
+  "version": "1.0.0"
+}

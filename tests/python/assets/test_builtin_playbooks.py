@@ -25,6 +25,8 @@ STAGES = {
     'character-replacement-delivery', 'science-explainer-script',
     'science-explainer-voice', 'science-explainer-video', 'science-explainer-post',
 }
+PLAYBOOKS = {'video-general', 'video-short-drama', 'video-ecommerce'}
+SHARED_STAGES = {'stage-script', 'stage-storyboard', 'stage-voice', 'stage-export'}
 
 
 def _name(document: str, folder: str) -> str:
@@ -61,7 +63,7 @@ def _paragraphs(text: str) -> set[str]:
 
 def test_builtin_packages_have_valid_contracts_and_evals():
     folders = sorted(path for path in SKILLS.iterdir() if path.is_dir())
-    assert {folder.name for folder in folders} == ORIGINAL | STAGES
+    assert {folder.name for folder in folders} == ORIGINAL | STAGES | PLAYBOOKS | SHARED_STAGES
     parents = {}
     for folder in folders:
         contract, _, files = _contract(folder)
@@ -75,16 +77,18 @@ def test_builtin_packages_have_valid_contracts_and_evals():
         for text in (*contract.displayName.values(), *contract.description.values()):
             assert text.strip()
         assert re.search(r'[一-鿿]', contract.description['zh-CN'])
-        if folder.name in ORIGINAL:
+        if folder.name in ORIGINAL | PLAYBOOKS:
             assert contract.surface == 'selectable'
         else:
             assert contract.surface == 'dependency'
+        if folder.name in SHARED_STAGES:
+            assert contract.dependencies == ()
         assert len(files['SKILL.md']) <= 64 * 1024
         actual = set(files) - {'SKILL.md', 'skill.json'}
         assert {item.path for item in contract.resources} == actual
         assert set(contract.checksums) == actual | {'SKILL.md'}
         for dependency in contract.dependencies:
-            assert dependency in ORIGINAL | STAGES
+            assert dependency in ORIGINAL | STAGES | PLAYBOOKS | SHARED_STAGES
             assert dependency != contract.name
         if contract.dependencies:
             parents[contract.name] = set(contract.dependencies)
@@ -92,6 +96,7 @@ def test_builtin_packages_have_valid_contracts_and_evals():
         assert set(evals) == {'skill', 'version', 'cases', 'negatives'}
         assert evals['skill'] == contract.name and evals['version'] == contract.version
         assert evals['cases'] and evals['negatives']
+        assert len({case['id'] for case in evals['cases']}) == len(evals['cases'])
         for case in evals['cases']:
             assert {'id', 'prompt', 'fixtures', 'routing', 'expect'} <= set(case)
             assert isinstance(case['routing']['expect'], list)
@@ -111,6 +116,19 @@ def test_builtin_packages_have_valid_contracts_and_evals():
         'science-explainer-script', 'science-explainer-voice',
         'science-explainer-video', 'science-explainer-post',
     }
+    for playbook in sorted(PLAYBOOKS):
+        assert parents[playbook] == SHARED_STAGES
+        contract, _, files = _contract(SKILLS / playbook)
+        assert {item.path for item in contract.resources} == {
+            'evals/evals.json', 'references/checklist.md',
+        }
+        assert files['references/checklist.md'].strip()
+    for stage in sorted(SHARED_STAGES):
+        contract, _, files = _contract(SKILLS / stage)
+        assert {item.path for item in contract.resources} == {
+            'evals/evals.json', 'references/checklist.md',
+        }
+        assert files['references/checklist.md'].strip()
 
 
 def test_split_playbooks_keep_rules_in_one_place():
@@ -210,3 +228,53 @@ def test_bundled_skill_copy_matches_source_tree(monkeypatch, tmp_path):
     assert bundled == source
     manifest = (REPO / 'MANIFEST.in').read_text(encoding='utf-8')
     assert 'recursive-include packages/agent/skills *' in manifest
+
+
+def test_category_playbooks_route_to_shared_stages_with_inline_fallbacks():
+    for playbook in sorted(PLAYBOOKS):
+        text = (SKILLS / playbook / 'SKILL.md').read_text(encoding='utf-8')
+        headings = re.findall(r'^### (stage-[a-z-]+)$', text, re.MULTILINE)
+        assert set(headings) == SHARED_STAGES
+        assert len(headings) == len(SHARED_STAGES)
+        sections = re.split(r'^### stage-[a-z-]+$', text, flags=re.MULTILINE)[1:]
+        assert len(sections) == len(SHARED_STAGES)
+        for section in sections:
+            assert '不可用' in section or '缺失' in section or 'pending' in section
+        playbook_paragraphs = _paragraphs(text)
+        for stage in sorted(SHARED_STAGES):
+            stage_text = (SKILLS / stage / 'SKILL.md').read_text(encoding='utf-8')
+            assert not (_paragraphs(stage_text) & playbook_paragraphs)
+
+
+@pytest.mark.parametrize('filename', [
+    'skill-coverage-matrix.md', 'skill-coverage-matrix.zh-CN.md',
+])
+def test_skill_coverage_matrix_references_existing_evidence(filename):
+    document = (REPO / 'docs' / 'development' / filename).read_text(encoding='utf-8')
+    rows = []
+    for line in document.splitlines():
+        if not line.startswith('| `'):
+            continue
+        cells = [cell.strip() for cell in line.strip('|').split('|')]
+        assert len(cells) == 5, line
+        playbook, stage = (cell.strip('`') for cell in cells[:2])
+        status, evidence, anchor = cells[2], cells[3], cells[4].strip('`')
+        rows.append((playbook, stage, status, evidence, anchor))
+    assert len(rows) == 12
+    assert {(playbook, stage) for playbook, stage, _, _, _ in rows} == {
+        (playbook, stage) for playbook in PLAYBOOKS for stage in SHARED_STAGES
+    }
+    for playbook, stage, status, evidence, anchor in rows:
+        assert playbook in PLAYBOOKS and stage in SHARED_STAGES
+        assert status in {'完整', '降级', '未覆盖', '不适用'}
+        if status not in {'完整', '降级'}:
+            continue
+        match = re.fullmatch(r'\[`([^`]+)`\]\(([^)]+)\)', evidence)
+        assert match, evidence
+        case_id, link = match.groups()
+        assert link == f'../../packages/agent/skills/{playbook}/evals/evals.json'
+        assert (REPO / 'docs' / 'development' / link).resolve().is_file()
+        evals = json.loads((SKILLS / playbook / 'evals/evals.json').read_text(encoding='utf-8'))
+        assert case_id in {case['id'] for case in evals['cases']}
+        text = (SKILLS / playbook / 'SKILL.md').read_text(encoding='utf-8')
+        assert re.search(rf'^{re.escape(anchor)}$', text, re.MULTILINE), anchor

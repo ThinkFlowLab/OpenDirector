@@ -1,0 +1,178 @@
+{
+  "skill": "video-ecommerce",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "ecommerce-full-flow",
+      "prompt": "Create a 30-second ecommerce video for a verified insulated water bottle using only the supplied specs, price and discount.",
+      "fixtures": [
+        "product-facts.md"
+      ],
+      "routing": {
+        "expect": [
+          "video-ecommerce",
+          "stage-script"
+        ],
+        "mustNot": [
+          "video-general",
+          "video-short-drama",
+          "screenplay"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "script.md",
+          "storyboard.md",
+          "video.mp4"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "video",
+            "path": "video.mp4"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ecommerce-script-product",
+      "prompt": "Write the product script with pain point, verified benefits, offer and call to action for our desk lamp.",
+      "fixtures": [
+        "product-facts.md"
+      ],
+      "routing": {
+        "expect": [
+          "video-ecommerce",
+          "stage-script"
+        ],
+        "mustNot": [
+          "stage-export"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "script.md",
+          "product fact table",
+          "compliance checklist"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "script.md"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ecommerce-storyboard-shots",
+      "prompt": "Plan product wide shots, packaging close-ups, usage scenes and CTA frames for the ecommerce script.",
+      "fixtures": [
+        "script.md",
+        "product-facts.md"
+      ],
+      "routing": {
+        "expect": [
+          "video-ecommerce",
+          "stage-storyboard"
+        ],
+        "mustNot": [
+          "stage-voice"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "storyboard.md",
+          "pending product assets"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "storyboard.md"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ecommerce-voice-cta",
+      "prompt": "Render the product voice-over with clear timing for the offer and call-to-action lines.",
+      "fixtures": [
+        "script.md"
+      ],
+      "routing": {
+        "expect": [
+          "video-ecommerce",
+          "stage-voice"
+        ],
+        "mustNot": [
+          "stage-export"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "voice-manifest.json",
+          "CTA timing"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "audio",
+            "path": "voice/line-01.mp3"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ecommerce-export-delivery",
+      "prompt": "Compile the ecommerce video with price overlays, subtitles and verified output metadata.",
+      "fixtures": [
+        "storyboard.md",
+        "product-shots/"
+      ],
+      "routing": {
+        "expect": [
+          "video-ecommerce",
+          "stage-export"
+        ],
+        "mustNot": [
+          "stage-script"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "video.mp4",
+          "subtitles.srt",
+          "export-manifest.json"
+        ],
+        "commands": [
+          "ffprobe"
+        ],
+        "artifacts": [
+          {
+            "kind": "video",
+            "path": "video.mp4"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Explain why volcanoes erupt in a general science explainer video.",
+      "routing": {
+        "mustNot": [
+          "video-ecommerce"
+        ]
+      }
+    },
+    {
+      "prompt": "Write a vertical short-drama episode with a mystery parcel cliffhanger.",
+      "routing": {
+        "mustNot": [
+          "video-ecommerce"
+        ]
+      }
+    }
+  ]
+}
