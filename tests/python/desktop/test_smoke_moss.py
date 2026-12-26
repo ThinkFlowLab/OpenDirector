@@ -57,6 +57,7 @@ def test_deploy_writes_official_only_download_policy_before_startup(tmp_path, mo
 def test_cleanup_permission_error_does_not_mask_deploy_timeout(monkeypatch):
     module = load_smoke_moss()
     modes = []
+    steps = []
 
     class FailingCleanup:
         def __init__(self, *, ignore_cleanup_errors=False):
@@ -69,14 +70,20 @@ def test_cleanup_permission_error_does_not_mask_deploy_timeout(monkeypatch):
             if not modes[-1]:
                 raise PermissionError(32, 'The process cannot access the file')
 
+    def quit_install(root):
+        steps.append('quit')
+
     def timeout_deploy(root, desktop):
+        steps.append('deploy')
         raise subprocess.TimeoutExpired(['node', 'smoke-moss.mjs'], 960)
 
     monkeypatch.setattr(module, 'TemporaryDirectory', FailingCleanup)
+    monkeypatch.setattr(module, 'quit_during_install', quit_install)
     monkeypatch.setattr(module, 'deploy', timeout_deploy)
     with pytest.raises(subprocess.TimeoutExpired):
         module.main(Path('/desktop'))
-    assert modes == [True]
+    assert modes == [True, True]
+    assert steps == ['quit', 'deploy']
 
 
 def test_exercise_timeout_prints_download_diagnostics(tmp_path, monkeypatch, capsys):

@@ -7,9 +7,12 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -17,7 +20,7 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 import httpx
-from filelock import FileLock
+from filelock import FileLock, Timeout
 
 from opendirector import local_hardware
 from opendirector.domain.providers.local_models import local_error
@@ -208,6 +211,7 @@ class ComfyUIInstaller:
     def __init__(self, root: Path, *, client: httpx.Client | None = None):
         self.layout = Layout(Path(root))
         self._client = client
+        self.cancel = threading.Event()
         self.on_output: Callable[[str], None] | None = None
         self.transfer: DownloadTransfer | None = None
         self.source_host = ''
@@ -216,25 +220,83 @@ class ComfyUIInstaller:
     def platform_ok(self) -> bool:
         return catalog.supported_host(platform.system(), platform.machine())
 
+    def _check_cancelled(self) -> None:
+        if self.cancel.is_set():
+            raise ComfyUIError('local_h3_python', detail='cancelled')
+
+    def runtime_lock(self, timeout: float):
+        lock = FileLock(str(runtime_lock_path(self.layout)), thread_local=False)
+        return lock.acquire(timeout=timeout, cancel_check=self.cancel.is_set)
+
     def _run(self, args, cwd: Path | None = None) -> str:
+        from opendirector.local_comfyui import supervisor
+
+        self._check_cancelled()
         env = {**os.environ, **self.layout.temporary_env(),
                'PYTHONIOENCODING': 'utf-8', 'PYTHONUNBUFFERED': '1'}
         detail = ''
-        with subprocess.Popen([str(item) for item in args], cwd=str(cwd) if cwd else None,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                              encoding='utf-8', errors='replace', env=env) as process:
-            for line in process.stdout:
-                if line.strip():
-                    detail = line.strip()
-                    if self.on_output:
-                        self.on_output(line.rstrip())
+        process = subprocess.Popen([str(item) for item in args], cwd=str(cwd) if cwd else None,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                   encoding='utf-8', errors='replace', env=env, start_new_session=os.name != 'nt')
+        job = supervisor._guard_child(process)
+        output_error = None
+
+        def read_output():
+            nonlocal detail, output_error
+            try:
+                with process.stdout:
+                    for line in process.stdout:
+                        if line.strip():
+                            detail = line.strip()
+                            if self.on_output:
+                                self.on_output(line.rstrip())
+            except Exception as error:
+                output_error = error
+
+        reader = threading.Thread(target=read_output, daemon=True)
+        try:
+            reader.start()
+            while process.poll() is None:
+                if self.cancel.wait(.1):
+                    break
+        finally:
+            if job:
+                try:
+                    supervisor._close_job(job)
+                except OSError:
+                    job = None
+            if os.name != 'nt':
+                with suppress(OSError):
+                    os.killpg(process.pid, signal.SIGKILL)
+            elif not job and process.poll() is None:
+                supervisor._terminate(process.pid)
+            while process.poll() is None:
+                with suppress(OSError):
+                    process.kill()
+                with suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=1)
+            if reader.ident is None:
+                process.stdout.close()
+            else:
+                reader.join()
+        self._check_cancelled()
+        if output_error:
+            raise output_error
         if process.returncode:
             raise ComfyUIError('local_h3_python', detail=detail or f'exit {process.returncode}')
         return detail
 
+    async def _select_source(self, route):
+        task = asyncio.create_task(route.select())
+        while not task.done():
+            await asyncio.wait([task], timeout=.2)
+            self._check_cancelled()
+        return task.result()
+
     def _from_source(self, route, transfer):
         while True:
-            endpoint = asyncio.run(route.select())
+            self._check_cancelled()
+            endpoint = asyncio.run(self._select_source(route))
             self.source_host = source_host(endpoint)
             try:
                 if self.on_output and self.source_host:
@@ -242,6 +304,8 @@ class ComfyUIInstaller:
                     self.on_output(f'{label} · {self.source_host}')
                 return transfer(endpoint)
             except (ComfyUIError, httpx.HTTPError):
+                if self.cancel.is_set():
+                    raise
                 route.failed()
                 if getattr(route, 'retry', False):
                     continue
@@ -255,7 +319,7 @@ class ComfyUIInstaller:
         self.transfer = DownloadTransfer(url)
         try:
             modelscope.download(client, url, target, size=artifact.size, sha256=artifact.sha256,
-                                progress=self.transfer.update)
+                                progress=self.transfer.update, cancel=self.cancel)
         finally:
             self.transfer = None
         return target
@@ -294,6 +358,7 @@ class ComfyUIInstaller:
                     for name in MSVC_LIBRARIES:
                         data = archive.read('msvc_runtime-14.51.36231.data/data/' + name)
                         (bundle / 'python_embeded' / name).write_bytes(data)
+                self._check_cancelled()
                 previous = Path(stage) / 'incomplete'
                 if layout.portable.exists():
                     layout.portable.rename(previous)
@@ -312,7 +377,13 @@ class ComfyUIInstaller:
     def ensure_runtime(self, progress: Callable[[str], None] | None = None, *, lock_timeout: float = 900) -> str:
         runtime = self.layout.runtime
         runtime.parent.mkdir(parents=True, exist_ok=True)
-        with FileLock(str(runtime_lock_path(self.layout)), timeout=lock_timeout, thread_local=False):
+        try:
+            lock = self.runtime_lock(lock_timeout)
+        except Timeout:
+            self._check_cancelled()
+            raise
+        with lock:
+            self._check_cancelled()
             runtime.mkdir(parents=True, exist_ok=True)
             if self.runtime_ready():
                 if progress:
@@ -325,6 +396,7 @@ class ComfyUIInstaller:
                 if Supervisor.pids_in(self.layout.portable) != []:
                     raise local_error('local_runtime_in_use')
             version = self.ensure_source()
+            self._check_cancelled()
             if version != catalog.COMFYUI_VERSION:
                 raise ComfyUIError('local_h3_source', detail=f'ComfyUI {version} != {catalog.COMFYUI_VERSION}')
             if progress:
@@ -356,16 +428,17 @@ class ComfyUIInstaller:
                 and all(self.layout.python.with_name(name).is_file() for name in MSVC_LIBRARIES))
 
     def ensure_env(self) -> None:
+        self._check_cancelled()
         marker = self.layout.portable / 'ready'
         marker.unlink(missing_ok=True)
         self._run([self.layout.python, '-s', '-X', 'utf8', '-c',
                    'import torch, torchvision, torchaudio; print(torch.__version__, torch.version.cuda)'])
         marker.touch()
 
-    def _client_or_new(self) -> tuple[httpx.Client, bool]:
+    def _client_or_new(self) -> tuple[httpx.Client | modelscope.DownloadClient, bool]:
         if self._client is not None:
             return self._client, False
-        return httpx.Client(follow_redirects=True, timeout=httpx.Timeout(120, connect=20)), True
+        return modelscope.DownloadClient(self.cancel), True
 
     def capability_ready(self, capability: str) -> bool:
         spec = next((item for item in self.capabilities if item.id == capability), None)
@@ -392,7 +465,7 @@ class ComfyUIInstaller:
 
                 destination = layout.models / artifact.path
                 existing = layout.weight(artifact)
-                if modelscope.verify(existing, artifact.size, artifact.sha256):
+                if modelscope.verify(existing, artifact.size, artifact.sha256, cancel=self.cancel):
                     remember_verified_weight(existing, artifact)
                     report(artifact.size, artifact.size)
                     results[artifact.path] = 'reused'
@@ -412,7 +485,7 @@ class ComfyUIInstaller:
                             try:
                                 return modelscope.download(
                                     client, url, destination, size=artifact.size,
-                                    sha256=artifact.sha256, progress=update)
+                                    sha256=artifact.sha256, progress=update, cancel=self.cancel)
                             finally:
                                 self.transfer = None
                         results[artifact.path] = self._from_source(route, transfer)
@@ -435,8 +508,9 @@ class ComfyUIInstaller:
                             report(done, size)
 
                         try:
-                            return modelscope.download(client, endpoint + suffix, destination,
-                                                       size=artifact.size, sha256=artifact.sha256, progress=update)
+                            return modelscope.download(
+                                client, endpoint + suffix, destination, size=artifact.size,
+                                sha256=artifact.sha256, progress=update, cancel=self.cancel)
                         finally:
                             self.transfer = None
 
@@ -530,16 +604,18 @@ class ComfyUIInstaller:
 
     def install(self, *, accept_license: bool, capabilities=None,
                 progress: Callable[[dict], None] | None = None) -> InstallStatus:
+        self._check_cancelled()
         if not self.platform_ok:
             raise ComfyUIError('local_h3_platform')
         if not accept_license:
             raise ComfyUIError('local_h3_license')
         files = self.model_files(capabilities)
         ready = self.runtime_ready()
-        cached = runtime_space(self.layout.root, ready, self.layout.shared)['cachedBytes']
+        cached = 0 if ready else runtime_space(
+            self.layout.root, ready, self.layout.shared, cancel=self.cancel)['cachedBytes']
         require_space(*installation_space(
             self.layout.root, self.layout.models, files, ready, verify=True,
-            runtime_cached=cached, runtime_dir=self.layout.shared))
+            runtime_cached=cached, runtime_dir=self.layout.shared, cancel=self.cancel))
         total = catalog.artifact_bytes(files)
         self.layout.ensure()
         state = _read_json(self.layout.state)
@@ -566,6 +642,7 @@ class ComfyUIInstaller:
                            progress=lambda name, done, total: emit(
                                'weights', artifact=name, downloaded=done, total=total,
                                percent=round(done * 100 / total) if total else 0))
+        self._check_cancelled()
         state.update({'installedAt': int(time.time()), 'step': 'installed',
                       'downloaded': total, 'percent': 100,
                       'enabledCapabilities': sorted(self._enabled_capabilities() | set(selected))})

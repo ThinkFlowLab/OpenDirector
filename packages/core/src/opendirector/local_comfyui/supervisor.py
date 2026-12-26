@@ -5,26 +5,31 @@ import json
 import logging
 import ntpath
 import os
+import re
 import secrets
 import signal
 import socket
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
+from subprocess import list2cmdline
 
 import httpx
-from filelock import FileLock, Timeout
+from filelock import Timeout
 
 from opendirector import local_hardware
 from opendirector.local_model_paths import huggingface_paths
 from opendirector.local_comfyui.errors import ComfyUIError
-from opendirector.local_comfyui.installer import ComfyUIInstaller, Layout, runtime_lock_path
+from opendirector.local_comfyui.installer import ComfyUIInstaller, Layout
 
 logger = logging.getLogger(__name__)
 DEFAULT_START_TIMEOUT = 240.0
+_shutdown_deadline: ContextVar[float | None] = ContextVar('comfyui_shutdown_deadline', default=None)
 VramArgs = Sequence[str] | Callable[[], Sequence[str]]
 
 _AUTH_NODE = '''"""Loopback token gate for the managed OpenDirector runtime."""
@@ -73,6 +78,13 @@ def _decode_output(data) -> str:
     return data.decode('utf-8', 'replace')
 
 
+def _remaining(seconds: float) -> float:
+    deadline = _shutdown_deadline.get()
+    if deadline is None:
+        return seconds
+    return max(0, min(seconds, deadline - time.monotonic()))
+
+
 def _command_output(args: list[str], timeout: float = 15.0, env: dict | None = None) -> str:
     """Read diagnostic command output as bytes; console codepages vary."""
     try:
@@ -81,10 +93,11 @@ def _command_output(args: list[str], timeout: float = 15.0, env: dict | None = N
     except OSError:
         return ''
     try:
-        data, _ = process.communicate(timeout=timeout)
+        data, _ = process.communicate(timeout=_remaining(timeout))
     except subprocess.TimeoutExpired:
         process.kill()
-        process.communicate()
+        with suppress(subprocess.TimeoutExpired):
+            process.communicate(timeout=_remaining(1))
         return ''
     except (OSError, subprocess.SubprocessError):
         return ''
@@ -108,7 +121,7 @@ def _terminate(pid: int) -> None:
     try:
         if os.name == 'nt':
             subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'],
-                           capture_output=True, text=True)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=_remaining(5))
         else:
             os.kill(pid, signal.SIGKILL)
     except (OSError, subprocess.SubprocessError):
@@ -124,6 +137,7 @@ def _guard_child(process: subprocess.Popen):
         from ctypes import wintypes
 
         kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
         kernel32.CreateJobObjectW.restype = wintypes.HANDLE
         kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
@@ -175,6 +189,12 @@ def _guard_child(process: subprocess.Popen):
         return None
 
 
+def _close_job(job) -> None:
+    if job:
+        import _winapi
+        _winapi.CloseHandle(job)
+
+
 def low_memory_args() -> list[str]:
     """Pinned memory and async offload need more RAM than a 32 GB laptop has."""
     ram = local_hardware.host().memory_bytes
@@ -202,12 +222,17 @@ class Supervisor:
         self.port = port
         self._process: subprocess.Popen | None = None
         self._job = None
+        self._lifecycle = threading.RLock()
+        self._generation = 0
+        self._shutdown_complete = False
 
     @property
     def log_path(self) -> Path:
         return self.layout.logs / 'comfyui.log'
 
     def running(self) -> Running | None:
+        with self._lifecycle:
+            generation = self._generation
         try:
             try:
                 value = json.loads(self.layout.runtime_state.read_text(encoding='utf-8-sig'))
@@ -219,17 +244,16 @@ class Supervisor:
                     matches = self._ours(running.port)
                 if matches and self.healthy(running.port):
                     owner = _pid_on_port(running.port)
-                    if owner and owner != running.pid:
+                    changed = owner > 0 and owner != running.pid
+                    if changed:
                         running = Running(owner, running.port, running.started_at, running.token)
-                        self._remember(running)
-                    return running
+                    return self._observed(running, generation, save=changed)
             except (OSError, ValueError, KeyError):
                 pass
             if not self.healthy(self.port) or not self._ours(self.port):
                 return None
             pid = _pid_on_port(self.port)
-            self._remember(Running(pid, self.port, 0))
-            return Running(pid, self.port, 0)
+            return self._observed(Running(pid, self.port, 0), generation, save=True)
         except Exception:
             logger.exception('failed to inspect the local ComfyUI runtime')
             return None
@@ -246,19 +270,37 @@ class Supervisor:
         except OSError as error:
             raise ComfyUIError('local_h3_start', detail=str(error)) from error
 
-    def _remember(self, running: Running) -> None:
-        try:
-            self.layout.runtime_state.write_text(json.dumps(
-                {'pid': running.pid, 'port': running.port, 'startedAt': running.started_at,
-                 'token': running.token, 'models': str(self.layout.models)}),
-                encoding='utf-8')
-        except OSError:
-            pass
+    def _write_state(self, running: Running) -> None:
+        self.layout.runtime_state.write_text(json.dumps(
+            {'pid': running.pid, 'port': running.port, 'startedAt': running.started_at,
+             'token': running.token, 'models': str(self.layout.models)}), encoding='utf-8')
+
+    def _observed(self, running: Running, generation: int, *, save: bool) -> Running | None:
+        with self._lifecycle:
+            if generation != self._generation:
+                return None
+            if save and self._process is not None and self._process.poll() is None:
+                if not running.token or running.pid == self._process.pid:
+                    return None
+            if save and not self.installer.cancel.is_set():
+                with suppress(OSError):
+                    self._write_state(running)
+            return running
+
+    def _require_open(self, generation: int | None = None) -> None:
+        if self.installer.cancel.is_set() or (generation is not None and generation != self._generation):
+            raise ComfyUIError('local_h3_start', detail=self.log_tail())
+
+    @contextmanager
+    def while_open(self, generation: int | None = None) -> Iterator[None]:
+        with self._lifecycle:
+            self._require_open(generation)
+            yield
 
     def _ours(self, port: int) -> bool:
         """Only adopt a listener whose ComfyUI argv points at this deployment root."""
         try:
-            value = httpx.get(f'http://127.0.0.1:{port}/system_stats', timeout=2).json()
+            value = httpx.get(f'http://127.0.0.1:{port}/system_stats', timeout=_remaining(2)).json()
             args = value.get('system', {}).get('argv') or []
             if '--models-directory' not in args:
                 return False
@@ -279,13 +321,15 @@ class Supervisor:
 
     def healthy(self, port: int, timeout: float = 2.0) -> bool:
         try:
-            response = httpx.get(f'http://127.0.0.1:{port}/system_stats', timeout=timeout)
+            response = httpx.get(f'http://127.0.0.1:{port}/system_stats', timeout=_remaining(timeout))
             return response.status_code == 200 and 'system' in response.json()
         except (httpx.HTTPError, ValueError):
             return False
 
     def start(self, *, timeout: float = DEFAULT_START_TIMEOUT, cuda_uuid: str | None = None,
               vram_args: VramArgs = ()) -> Running:
+        with self.while_open():
+            generation = self._generation
         if not self.installer.platform_ok:
             raise ComfyUIError('local_h3_platform')
         if self.layout.shared and not self.layout.runtime.is_dir():
@@ -294,17 +338,20 @@ class Supervisor:
             raise ComfyUIError('local_h3_not_installed')
         self.layout.runtime.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with FileLock(str(runtime_lock_path(self.layout)), timeout=timeout):
-                return self._start(timeout, cuda_uuid, vram_args)
+            with self.installer.runtime_lock(timeout):
+                self._require_open(generation)
+                return self._start(timeout, cuda_uuid, vram_args, generation)
         except Timeout:
+            self._require_open(generation)
             raise ComfyUIError('local_model_busy') from None
 
-    def _start(self, timeout: float, cuda_uuid: str | None, vram_args: VramArgs) -> Running:
+    def _start(self, timeout: float, cuda_uuid: str | None, vram_args: VramArgs, generation: int) -> Running:
         if not self.installer.status().installed:
             raise ComfyUIError('local_h3_not_installed')
         current = self.running()
         if current and self.healthy(current.port):
-            return current
+            with self.while_open(generation):
+                return current
         self.layout.ensure()
         token = secrets.token_urlsafe(32)
         self._write_auth_node()
@@ -313,8 +360,10 @@ class Supervisor:
             if self.healthy(port) and self._ours(port):
                 pid = _pid_on_port(port)
                 adopted = Running(pid, port, 0)
-                self._remember(adopted)
-                return adopted
+                with self.while_open(generation):
+                    with suppress(OSError):
+                        self._write_state(adopted)
+                    return adopted
             for candidate in range(port + 1, port + 31):
                 if _port_available(candidate):
                     port = candidate
@@ -349,32 +398,63 @@ class Supervisor:
                             'OPENDIRECTOR_H3_TOKEN': token})
         if cuda_uuid:
             environment['CUDA_VISIBLE_DEVICES'] = cuda_uuid
-        with self.log_path.open('ab') as log:
-            self._process = subprocess.Popen(args, cwd=str(self.layout.source), env=environment,
-                                             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                             creationflags=getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
-        self._job = _guard_child(self._process)
-        self._watch_exit(self._process)
+        with self.while_open(generation):
+            with self.log_path.open('ab') as log:
+                process = subprocess.Popen(args, cwd=str(self.layout.source), env=environment,
+                                           stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                           creationflags=getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
+            self._process = process
+            self._job = _guard_child(process)
+            self._watch_exit(process)
         started = int(time.time())
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            if self._process.poll() is not None:
+            if process.poll() is not None:
                 raise ComfyUIError('local_h3_start', detail=self.log_tail())
-            if self.healthy(port):
-                self.layout.runtime_state.write_text(json.dumps(
-                    {'pid': self._process.pid, 'port': port, 'startedAt': started,
-                     'token': token, 'models': str(self.layout.models)}), encoding='utf-8')
-                return Running(self._process.pid, port, started, token)
-            time.sleep(1.0)
-        self.stop()
+            ready = self.healthy(port)
+            with self.while_open(generation):
+                if process.poll() is not None:
+                    raise ComfyUIError('local_h3_start', detail=self.log_tail())
+                if ready:
+                    running = Running(process.pid, port, started, token)
+                    self._write_state(running)
+                    return running
+            self.installer.cancel.wait(min(1.0, deadline - time.monotonic()))
+        with self.while_open(generation):
+            self.stop()
         raise ComfyUIError('local_h3_timeout', seconds=int(timeout))
 
+    def shutdown(self, *, deadline: float | None = None) -> int:
+        self.installer.cancel.set()
+        token = _shutdown_deadline.set(deadline if deadline is not None else time.monotonic() + 15)
+        try:
+            if not self._lifecycle.acquire(timeout=_remaining(15)):
+                raise ComfyUIError('local_model_busy')
+            try:
+                if self._shutdown_complete:
+                    return 0
+                stopped = self.stop_all()
+                self._shutdown_complete = True
+                return stopped
+            finally:
+                self._lifecycle.release()
+        finally:
+            _shutdown_deadline.reset(token)
+
     def stop(self, *, timeout: float = 30.0) -> bool:
+        with self._lifecycle:
+            if self._shutdown_complete or not self._stop(timeout):
+                return False
+            self._forget()
+            return True
+
+    def _stop(self, timeout: float) -> bool:
+        self._generation += 1
         process = self._process
         if process is not None and process.poll() is None:
             _terminate(process.pid)
             try:
-                process.wait(timeout=timeout)
+                process.wait(timeout=_remaining(timeout))
             except subprocess.TimeoutExpired:
                 raise ComfyUIError('local_model_busy') from None
         else:
@@ -385,56 +465,95 @@ class Supervisor:
             if not pid:
                 raise ComfyUIError('local_model_busy')
             _terminate(pid)
-            deadline = time.monotonic() + timeout
+            deadline = time.monotonic() + _remaining(timeout)
             while self.healthy(current.port, timeout=0.5):
                 if time.monotonic() >= deadline:
                     raise ComfyUIError('local_model_busy')
-                time.sleep(0.5)
+                time.sleep(_remaining(0.5))
+        return True
+
+    def _forget(self) -> None:
         self.layout.runtime_state.unlink(missing_ok=True)
         self._process = None
-        return True
+        _close_job(self._job)
+        self._job = None
+
+    def _owned_pids(self) -> set[int]:
+        pids = self.runtime_pids()
+        if pids is None:
+            raise ComfyUIError('local_model_busy')
+        return set(pids) - {os.getpid()}
 
     def stop_all(self) -> int:
         """Stop every runtime deployed from this root, including orphans."""
-        pending = (self._process is not None or self.layout.runtime_state.exists()
-                   or self.running() is not None)
-        if not pending:
-            return 0
-        stopped = 1 if self.stop() else 0
-        for pid in self.runtime_pids() or ():
-            if pid == os.getpid():
-                continue
-            _terminate(pid)
-            stopped += 1
-        self.layout.runtime_state.unlink(missing_ok=True)
-        self._process = None
-        return stopped
+        with self._lifecycle:
+            if self._shutdown_complete:
+                return 0
+            stopped = int(self._stop(30))
+            if not stopped and self._process is None and not self.layout.root.is_dir():
+                return 0
+            orphans = self._owned_pids()
+            for pid in orphans:
+                _terminate(pid)
+            if orphans:
+                deadline = time.monotonic() + _remaining(2)
+                while self._owned_pids():
+                    if time.monotonic() >= deadline:
+                        raise ComfyUIError('local_model_busy')
+                    time.sleep(_remaining(.1))
+            if _remaining(1) <= 0:
+                raise ComfyUIError('local_model_busy')
+            self._forget()
+            return stopped + len(orphans)
 
     def require_stopped(self) -> None:
-        if self._process is not None and self._process.poll() is None:
+        process = self._process
+        if process is not None and process.poll() is None:
             raise ComfyUIError('local_model_busy')
         pids = self.runtime_pids()
         if pids is None or self.running() is not None or any(pid != os.getpid() for pid in pids):
             raise ComfyUIError('local_model_busy')
 
     def runtime_pids(self) -> list[int] | None:
-        """Process ids whose command line points at this root's ComfyUI entry."""
-        return self.pids_in(self.layout.root)
+        """Match the managed entry point and this deployment's user directory."""
+        entry = ['-s', str(self.layout.source / 'main.py')]
+        user = ['--user-directory', str(self.layout.user)]
+        if os.name == 'nt':
+            return self._windows_pids(f' {list2cmdline(user)} ', f' {list2cmdline(entry)} ')
+        output = _command_output(['ps', '-axww', '-o', 'pid=,command='], timeout=10)
+        if not output.strip():
+            return None
+        script = f" {' '.join(entry)} "
+        directory = f" {' '.join(user)} "
+        pids = []
+        for line in output.splitlines():
+            fields = line.split(None, 1)
+            if len(fields) != 2 or not fields[0].isdigit():
+                continue
+            interpreter, match, args = fields[1].partition(script)
+            if match and re.fullmatch(r'python[0-9.]*', Path(interpreter).name, re.IGNORECASE):
+                if directory in f' {args} ':
+                    pids.append(int(fields[0]))
+        return pids
 
     @staticmethod
     def pids_in(root: Path) -> list[int] | None:
         if os.name != 'nt':
-            output = _command_output(['pgrep', '-f', f'{root}.*main.py'], timeout=10)
+            output = _command_output(['pgrep', '-f', rf'{re.escape(str(root))}/.*main[.]py'], timeout=10)
             return [int(value) for value in output.split() if value.isdigit()]
-        prefix = ntpath.join(str(root), '')
-        script = ("$ErrorActionPreference = 'Stop'; $root = $env:OPENDIRECTOR_COMFYUI_ROOT; $ids = @("
+        return Supervisor._windows_pids(ntpath.join(str(root), ''), 'main.py')
+
+    @staticmethod
+    def _windows_pids(root: str, entry: str) -> list[int] | None:
+        script = ("$ErrorActionPreference = 'Stop'; $ids = @("
                   "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
-                  "Where-Object { $_.CommandLine -and "
-                  "$_.CommandLine.IndexOf($root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and "
-                  "$_.CommandLine -like '*main.py*' } | "
+                  "Where-Object { $cmd = ' ' + $_.CommandLine + ' '; "
+                  "$cmd.IndexOf($env:OPENDIRECTOR_COMFYUI_ROOT, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and "
+                  "$cmd.IndexOf($env:OPENDIRECTOR_COMFYUI_ENTRY, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 } | "
                   "Select-Object -ExpandProperty ProcessId); ConvertTo-Json -InputObject $ids -Compress")
         output = _command_output(['powershell', '-NoProfile', '-Command', script], timeout=20,
-                                 env={**os.environ, 'OPENDIRECTOR_COMFYUI_ROOT': prefix})
+                                 env={**os.environ, 'OPENDIRECTOR_COMFYUI_ROOT': root,
+                                      'OPENDIRECTOR_COMFYUI_ENTRY': entry})
         try:
             pids = json.loads(output)
         except json.JSONDecodeError:
