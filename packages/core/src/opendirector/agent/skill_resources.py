@@ -100,17 +100,95 @@ def _metadata(item: dict) -> dict:
     return {key: item[key] for key in ('name', 'description', 'source')}
 
 
+def _inline(item: dict) -> bool:
+    return 'document' in item and 'resources' in item
+
+
+def _inline_files(item: dict) -> dict[str, bytes]:
+    document = item.get('document')
+    resources = item.get('resources')
+    if not isinstance(document, str) or not isinstance(resources, list):
+        raise _unavailable()
+    try:
+        files = {'SKILL.md': document.encode('utf-8')}
+    except UnicodeError:
+        raise _unavailable() from None
+    for resource in resources:
+        if not isinstance(resource, dict) or not isinstance(resource.get('data'), (bytes, bytearray)):
+            raise _unavailable()
+        key = resource.get('path')
+        if not isinstance(key, str) or not key:
+            raise _unavailable()
+        parts = key.split('/')
+        if (any(part in {'', '.', '..'} or part.startswith('.') or part in {'__pycache__', 'node_modules'}
+                or any(ch in part for ch in '\\:') or any(ord(ch) < 32 or ord(ch) == 127 for ch in part)
+                for part in parts) or key.startswith('/') or key == 'SKILL.md'):
+            raise _unavailable()
+        if key in files:
+            raise _unavailable()
+        files[key] = bytes(resource['data'])
+    return files
+
+
+def _presentable(key: str) -> bool:
+    parts = key.split('/')
+    suffix = Path(key).suffix.lower()
+    if len(parts) == 1:
+        return suffix in {'.md', '.txt'}
+    return parts[0] in _DIRECTORIES and suffix in _TEXT
+
+
+def _present_inline(item: dict, name: str, path: str | None) -> dict:
+    files = _inline_files(item)
+    if 'SKILL.md' not in files:
+        raise _unavailable()
+    if path is not None:
+        if not _presentable(path) or path not in files:
+            raise _unavailable()
+        data = files[path]
+        if len(data) > _MAX_FILE:
+            raise _too_large()
+        return {'name': name, 'path': path, 'content': _text(data),
+                'digest': 'sha256:' + sha256(data).hexdigest()}
+    digest = sha256()
+    instructions = ''
+    total = 0
+    resources, scripts = [], []
+    for key in sorted(files):
+        if not _presentable(key):
+            continue
+        data = files[key]
+        if len(data) > _MAX_FILE:
+            raise _too_large()
+        total += len(data)
+        if total > _MAX_PACKAGE:
+            raise _too_large()
+        digest.update(key.encode() + b'\0' + sha256(data).digest())
+        if key == 'SKILL.md':
+            instructions = _text(data)
+        elif item.get('source') == 'builtin' and key.startswith('scripts/') and key.endswith('.py'):
+            scripts.append(key)
+        else:
+            resources.append(key)
+    return {**_metadata(item), 'instructions': instructions, 'resources': resources,
+            'scripts': scripts, 'digest': 'sha256:' + digest.hexdigest()}
+
+
 def present(catalog: list[dict], name: str | None = None, path: str | None = None) -> dict:
     if name is None:
         if path is not None:
             raise _unavailable()
         return {'skills': [_metadata(item) for item in catalog]}
     item = _select(catalog, name)
+    if _inline(item):
+        return _present_inline(item, name, path)
     files = _files(Path(item['filePath']).parent)
     if path is not None:
         if path not in files:
             raise _unavailable()
-        return {'name': name, 'path': path, 'content': _text(_read(files[path]))}
+        data = _read(files[path])
+        return {'name': name, 'path': path, 'content': _text(data),
+                'digest': 'sha256:' + sha256(data).hexdigest()}
 
     digest = sha256()
     total = 0

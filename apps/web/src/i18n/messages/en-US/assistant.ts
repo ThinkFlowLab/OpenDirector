@@ -359,6 +359,7 @@ export const assistant = {
   "assistant.skills.retry": "Retry",
   "assistant.skills.list": "Available skills",
   "assistant.skills.source.builtin": "Built-in",
+  "assistant.skills.source.user": "User library",
   "assistant.skills.source.workspace": "Workspace",
   "assistant.skills.source.project": "Project",
   "assistant.skills.noMatch": "No matching skills",

@@ -2090,11 +2090,17 @@ def skills_digest(selected, available) -> str:
             None,
         )
         fingerprint = None
-        if entry and entry.get('filePath'):
-            try:
-                fingerprint = 'sha256:' + sha256(Path(entry['filePath']).read_bytes()).hexdigest()
-            except OSError:
-                fingerprint = None
+        if entry:
+            for key in ('documentFingerprint', 'digest'):
+                value = entry.get(key)
+                if isinstance(value, str) and value:
+                    fingerprint = value
+                    break
+            if fingerprint is None and entry.get('filePath'):
+                try:
+                    fingerprint = 'sha256:' + sha256(Path(entry['filePath']).read_bytes()).hexdigest()
+                except OSError:
+                    fingerprint = None
         rows.append({'name': name, 'fingerprint': fingerprint})
     encoded = json.dumps(rows, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
     return 'sha256:' + sha256(encoded).hexdigest()
@@ -2839,6 +2845,35 @@ def record_event(store: MemoryStore, event: dict) -> None:
 TURN_AUDIT_ITEM_LIMIT = 32
 
 
+def _skill_metadata(item):
+    if not isinstance(item, Mapping):
+        return None
+    name = item.get('name')
+    if not isinstance(name, str) or not name:
+        return None
+    row = {'name': name}
+    for key in ('source', 'layer', 'skillId', 'documentFingerprint'):
+        value = item.get(key)
+        if isinstance(value, str) and value:
+            row[key] = value
+    version = item.get('version')
+    if type(version) is int and version >= 1:
+        row['version'] = version
+    return row
+
+
+def _skill_read_metadata(item):
+    row = _skill_metadata(item)
+    if row is None:
+        return None
+    if isinstance(item, Mapping):
+        for key in ('kind', 'path', 'digest'):
+            value = item.get(key)
+            if isinstance(value, str) and value:
+                row[key] = value
+    return row
+
+
 def build_turn_audit(
     *,
     memory_mode: str,
@@ -2850,8 +2885,11 @@ def build_turn_audit(
     observation_audit=(),
     attachment_plan=None,
     budget: dict | None = None,
+    selected_skills=(),
+    skill_snapshot=None,
+    skill_reads=(),
 ) -> dict:
-    """Metadata-only memory/attachment audit for one turn's timing file."""
+    """Metadata-only memory/attachment/skill audit for one turn's timing file."""
     from opendirector.agent import attachments as attachment_module
 
     audit: dict = {}
@@ -2933,4 +2971,21 @@ def build_turn_audit(
             'reserveBytes': attachment_plan.wire_reserve(),
         })
         audit['attachment'] = section
+    selected = [str(name) for name in (selected_skills or ()) if isinstance(name, str) and name]
+    snapshot = skill_snapshot if isinstance(skill_snapshot, Mapping) else None
+    resolved = [
+        row for row in (_skill_metadata(item) for item in (
+            (snapshot.get('skills') if snapshot is not None else None) or ()))
+        if row is not None
+    ]
+    reads = [
+        row for row in (_skill_read_metadata(item) for item in
+                        list(skill_reads or ())[:TURN_AUDIT_ITEM_LIMIT])
+        if row is not None
+    ]
+    if selected or resolved or reads:
+        section = {'selected': selected, 'resolved': resolved, 'reads': reads}
+        if snapshot is not None and isinstance(snapshot.get('digest'), str):
+            section['snapshotDigest'] = snapshot['digest']
+        audit['skills'] = section
     return audit

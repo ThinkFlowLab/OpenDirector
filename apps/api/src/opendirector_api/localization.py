@@ -119,6 +119,8 @@ ENGLISH_BY_CODE = {
     'skill_too_large': 'The skill exceeds the size, file count or resource limit.',
     'skill_cursor_stale': 'The skill list changed since this cursor was created. Reload the list.',
     'skill_source_stale': 'The read-only skill files kept changing while they were read. Retry shortly.',
+    'skill_stale': 'The selected skill is no longer available. Choose it again and resend.',
+    'skill_snapshot_unavailable': 'The saved skill snapshot for this turn is unavailable. Resend the message to select the skill again.',
     'skill_operation_conflict': 'This operation ID was already used with different input. Use a new operation ID or repeat the original request.',
     'skill_storage_corrupt': 'The skill library index is damaged or uses an unsupported version. It was not overwritten.',
     'skill_blob_missing': 'The stored skill content is missing. Re-import the skill.',

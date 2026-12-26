@@ -21,8 +21,8 @@ import time
 
 TERMINAL = frozenset({'complete', 'failed', 'interrupted'})
 AUDIT_MAX_BYTES = 16 * 1024
-_AUDIT_SECTIONS = frozenset({'memory', 'attachment'})
-_AUDIT_LIST_KEYS = ('candidates', 'omitted', 'selected', 'cards', 'observations')
+_AUDIT_SECTIONS = frozenset({'memory', 'attachment', 'skills'})
+_AUDIT_LIST_KEYS = ('candidates', 'omitted', 'selected', 'cards', 'observations', 'resolved', 'reads')
 _MAX_AUDIT_ITEMS = 64
 _MAX_AUDIT_STRING = 512
 
@@ -334,6 +334,51 @@ def _project_attachment(value):
     return projected or None
 
 
+def _project_skill_item(value, *, read=False):
+    if not isinstance(value, dict):
+        return None
+    projected = {}
+    for key in ('name', 'source', 'layer', 'skillId', 'documentFingerprint'):
+        text = _audit_text(value.get(key))
+        if text is not None:
+            projected[key] = text
+    if 'name' not in projected:
+        return None
+    version = _audit_count(value.get('version'))
+    if version is not None and version >= 1:
+        projected['version'] = version
+    if read:
+        for key in ('kind', 'path', 'digest'):
+            text = _audit_text(value.get(key))
+            if text is not None:
+                projected[key] = text
+    return projected
+
+
+def _project_skills(value):
+    if not isinstance(value, dict):
+        return None
+    projected = {}
+    digest = _audit_text(value.get('snapshotDigest'))
+    if digest is not None:
+        projected['snapshotDigest'] = digest
+    selected = value.get('selected')
+    if isinstance(selected, list):
+        projected['selected'] = [item for item in selected if isinstance(item, str)]
+    for key, read in (('resolved', False), ('reads', True)):
+        entries = value.get(key)
+        if isinstance(entries, list):
+            projected[key] = [
+                entry for entry in (_project_skill_item(item, read=read) for item in entries)
+                if entry is not None
+            ]
+    for key in ('truncated',):
+        flag = _audit_flag(value.get(key))
+        if flag is not None:
+            projected[key] = flag
+    return projected or None
+
+
 def read_audit(directory, turn_id):
     stored = read(directory, turn_id)
     if stored is None:
@@ -345,4 +390,7 @@ def read_audit(directory, turn_id):
     attachment = _project_attachment(stored.get('attachment'))
     if attachment is not None:
         projected['attachment'] = attachment
+    skills = _project_skills(stored.get('skills'))
+    if skills is not None:
+        projected['skills'] = skills
     return _bounded_audit(projected)

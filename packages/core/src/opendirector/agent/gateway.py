@@ -374,9 +374,36 @@ class ToolGateway:
                      'assetRef': asset_ref, 'fingerprint': fingerprint}
         audit.append(entry)
 
+    def _note_skill_read(self, name: str, arguments: dict[str, JsonValue], outcome: ToolResult) -> None:
+        if name != 'skill_content' or outcome.error or not isinstance(arguments, dict):
+            return
+        read_name = arguments.get('name')
+        if not isinstance(read_name, str) or not read_name:
+            return
+        reads = getattr(self.run, 'skill_reads', None)
+        if not isinstance(reads, list):
+            return
+        value = outcome.value if isinstance(outcome.value, dict) else {}
+        if value.get('error') or value.get('name') != read_name:
+            return
+        entry = next((item for item in self.run.skills if item.get('name') == read_name), {})
+        path = arguments.get('path')
+        record = {
+            'kind': 'resource' if isinstance(path, str) else 'manifest',
+            'name': read_name,
+            **({'path': path} if isinstance(path, str) else {}),
+        }
+        for key in ('skillId', 'version', 'documentFingerprint'):
+            if entry.get(key) is not None:
+                record[key] = entry[key]
+        if isinstance(value.get('digest'), str):
+            record['digest'] = value['digest']
+        reads.append(record)
+
     async def _execute_call(self, call_id: str, identity: str, name: str, arguments: dict[str, JsonValue]) -> ToolResult:
         outcome = await self.execute(call_id, name, arguments)
         self._note_observation(name, arguments, outcome)
+        self._note_skill_read(name, arguments, outcome)
         if outcome.retryable or outcome.release_id:
             async with self.lock:
                 if self.calls.get(call_id) == (identity, asyncio.current_task()):

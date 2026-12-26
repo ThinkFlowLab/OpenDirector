@@ -21,6 +21,7 @@ from process_helpers import assert_process_exited, python_cli
 from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.agent import native
 from opendirector.agent.skills import skills
+from opendirector.agent.skill_snapshot import _fingerprint
 from opendirector.agent.runtime import AgentRuntimes
 from opendirector.agent.context import RunContext
 from opendirector.domain.projects import ProjectError
@@ -208,6 +209,90 @@ def test_native_events_real_cli_and_shared_write(tmp_path, monkeypatch, runtime,
         assert len(workspaces) == (1 if runtime in {'codex', 'claude', 'workbuddy'} else 2)
         assert all((directory / 'environment-check.txt').read_text() == 'native execution works' for directory in workspaces)
 
+
+
+@pytest.mark.parametrize('runtime', ['opencode', 'codex', 'claude', 'antigravity'])
+def test_native_runtime_assembles_one_turn_skill_directory_for_harnesses(tmp_path, monkeypatch, runtime):
+    capture = tmp_path / 'capture.json'
+    outputs = {
+        'opencode': [{'type': 'text', 'sessionID': 'sess', 'part': {'text': 'ok'}}],
+        'codex': [{'type': 'thread.started', 'thread_id': 'sess'},
+                  {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'ok'}}],
+        'claude': [{'type': 'assistant', 'session_id': 'sess',
+                    'message': {'content': [{'type': 'text', 'text': 'ok'}]}},
+                   {'type': 'result', 'subtype': 'success', 'session_id': 'sess',
+                    'is_error': False, 'result': 'ok'}],
+        'antigravity': [{'event': 'init', 'conversation_id': 'sess'},
+                        {'event': 'step_update', 'step_update': {
+                            'step_type': 'agent_response', 'state': 'DONE',
+                            'step_index': 0, 'text_delta': 'ok'}},
+                        {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'ok'}}],
+    }
+    source = (
+        'import json, os, sys\nfrom pathlib import Path\n'
+        'raw = sys.stdin.read()\n'
+        f"if {runtime!r} == 'antigravity': raw = json.loads(raw)['message']['content']\n"
+        f"Path({str(capture)!r}).write_text(json.dumps({{'prompt': raw, 'cwd': os.getcwd()}}))\n"
+        + '\n'.join(f'print(json.dumps({event!r}), flush=True)' for event in outputs[runtime])
+    )
+    original = native.command
+    seen = {}
+
+    def fake_command(name, work, socket_name, token, model, model_url, catalog, **kwargs):
+        args, env = original(name, work, socket_name, token, model, model_url, catalog, **kwargs)
+        seen.update(work=Path(work), args=args, env=env, catalog=catalog)
+        return [sys.executable, '-c', source], {**env, 'CAPTURE_PATH': str(capture)}
+
+    monkeypatch.setattr(native, 'executable', lambda _: sys.executable)
+    monkeypatch.setattr(native, 'codex_isolation_flags', lambda _: ())
+    monkeypatch.setattr(native, 'command', fake_command)
+    document = '---\nname: frozen-skill\ndescription: Frozen\n---\n\nBody\n'
+    entry = {
+        'name': 'frozen-skill', 'description': 'Frozen', 'source': 'user', 'layer': 'user',
+        'skillId': str(uuid4()), 'version': 1,
+        'documentFingerprint': _fingerprint(document.encode('utf-8'), []),
+        'document': document, 'resources': [],
+    }
+
+    async def closed():
+        pass
+
+    async def exercise():
+        directory = tmp_path / 'project'
+        directory.mkdir()
+        run = RunContext(runtime=runtime, project_id=uuid4(), turn_id=uuid4(),
+            session=str(uuid4()), directory=directory, config=None,
+            messages=[{'role': 'user', 'content': 'Use the skill'}],
+            selected_skills=['frozen-skill'], runtime_model='test-model', skills=[entry])
+        gateway = SimpleNamespace(close=closed)
+        return [event async for event in native.NativeRuntime().stream(run, gateway)]
+
+    events = asyncio.run(exercise())
+    assert any(event.get('type') == 'delta' and event.get('text') == 'ok' for event in events)
+    work = seen['work']
+    skill_dir = work / '.agents/skills'
+    assert (skill_dir / 'frozen-skill/SKILL.md').read_text(encoding='utf-8') == document
+    recorded = json.loads(capture.read_text(encoding='utf-8'))
+    assert Path(recorded['cwd']) == work
+    prompt = recorded['prompt']
+    args, env = seen['args'], seen['env']
+    if runtime == 'opencode':
+        config = json.loads(env['OPENCODE_CONFIG_CONTENT'])
+        assert config['skills']['paths'] == [str(skill_dir)]
+        assert args[args.index('--dir') + 1] == str(work)
+        assert 'Use the native skill tool to load frozen-skill' in prompt
+    elif runtime == 'codex':
+        assert prompt.startswith('$frozen-skill\n')
+        assert '--skip-git-repo-check' in args
+    elif runtime == 'claude':
+        plugin = work / 'plugin'
+        assert Path(args[args.index('--plugin-dir') + 1]) == plugin
+        assert (plugin / 'skills').resolve() == skill_dir.resolve()
+        assert prompt.startswith('/opendirector:frozen-skill\n')
+    else:
+        settings = json.loads(args[args.index('--settings') + 1])
+        assert f'write_file({work}/)' in settings['permissions']['allow']
+        assert f'Read and follow {skill_dir}/frozen-skill/SKILL.md before proceeding.' in prompt
 
 
 def test_claude_continuation_refreshes_skills_using_real_command(tmp_path, monkeypatch):

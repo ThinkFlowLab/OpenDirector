@@ -351,6 +351,7 @@ export const assistant = {
   "assistant.skills.retry": "重试",
   "assistant.skills.list": "可用技能",
   "assistant.skills.source.builtin": "内置",
+  "assistant.skills.source.user": "用户库",
   "assistant.skills.source.workspace": "工作区",
   "assistant.skills.source.project": "项目",
   "assistant.skills.noMatch": "没有匹配的技能",

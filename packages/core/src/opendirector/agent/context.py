@@ -38,7 +38,8 @@ class RunContext:
     runtime_root: Path | None = None
     thinking: str = 'auto'
     runtime_model: str | None = None
-    skills: list[dict[str, str]] = field(default_factory=list)
+    skills: list[dict] = field(default_factory=list)
+    skill_reads: list[dict] = field(default_factory=list)
     mode: Literal['auto', 'ask'] = 'auto'
     task_id: UUID | None = None
     task_stage: str = 'running'
