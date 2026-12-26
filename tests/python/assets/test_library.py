@@ -633,7 +633,8 @@ def test_startup_collect_fails_closed_without_complete_persisted_index(tmp_path,
 def test_startup_collect_reclaims_orphan_from_initialized_empty_index(tmp_path, monkeypatch):
     projects = CreationProjects(make_store_case(tmp_path))
     library = Library(projects)
-    library.store.write(LibraryIndex())
+    assert json.loads(library.store.index_path.read_text(encoding='utf-8')) == {
+        'version': 1, 'revision': 1, 'items': {}}
     payload = b'first upload bytes'
     orphan = digest(payload)
     writer = library.begin_upload('first.bin', 'application/octet-stream')
@@ -661,7 +662,7 @@ def test_startup_collect_preserves_active_legacy_sidecar_less_staging(tmp_path):
         stream.write(payload[:8])
         stream.flush()
         maintenance = LibraryStore(state)
-        assert maintenance.maintenance_pending is True
+        assert maintenance.maintenance_pending is False
         assert legacy_temp.is_file()
         assert legacy_temp.stat().st_size == 8
         stream.write(payload[8:])
@@ -734,3 +735,78 @@ def test_maintenance_pending_retries_after_index_recovery(tmp_path, monkeypatch)
     assert len(calls) == 2
     assert second.store.read().items == {}
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize('scenario', ['missing-index', 'empty-object', 'missing-items', 'malformed'])
+def test_library_operations_fail_closed_when_index_damaged(tmp_path, scenario):
+    projects = make_store_case(tmp_path)
+    client = make_client_case(make_app_case(tmp_path, projects))
+    active_payload = png('red')
+    trashed_payload = png('blue')
+    active = upload(client, active_payload, 'active.png').json()
+    trashed = upload(client, trashed_payload, 'trashed.png').json()
+    assert client.post('/api/library/items/trash', json={'itemIds': [trashed['id']]}).status_code == 200
+    store = Library(CreationProjects(projects)).store
+    blobs = store.blobs
+    orphan_payload = b'orphan bytes'
+    orphan = digest(orphan_payload)
+    (blobs / orphan).write_bytes(orphan_payload)
+    arbitrary = blobs / 'notes.txt'
+    arbitrary.write_bytes(b'keep arbitrary')
+    original_index = store.index_path.read_text(encoding='utf-8')
+    if scenario == 'missing-index':
+        store.index_path.unlink()
+        damaged_index = None
+    elif scenario == 'empty-object':
+        damaged_index = '{}'
+        store.index_path.write_text(damaged_index, encoding='utf-8')
+    elif scenario == 'missing-items':
+        damaged_index = '{"version":1,"revision":2}'
+        store.index_path.write_text(damaged_index, encoding='utf-8')
+    else:
+        damaged_index = '{broken'
+        store.index_path.write_text(damaged_index, encoding='utf-8')
+
+    reopened = LibraryStore(tmp_path / '.opendirector')
+    assert reopened.maintenance_pending is True
+    with pytest.raises(ProjectError):
+        reopened.read()
+    service = Library(CreationProjects(make_store_case(tmp_path)))
+    with pytest.raises(ProjectError):
+        service.list()
+    assert service.store.maintenance_pending is True
+    with pytest.raises(ProjectError):
+        service.upload(b'rejected bytes', 'rejected.bin', 'application/octet-stream')
+    with pytest.raises(ProjectError):
+        service.purge()
+    with pytest.raises(ProjectError):
+        reopened.collect(LibraryIndex())
+    with pytest.raises(ProjectError):
+        with reopened.transaction():
+            pass
+
+    if damaged_index is None:
+        assert not store.index_path.exists()
+    else:
+        assert store.index_path.read_text(encoding='utf-8') == damaged_index
+    assert (blobs / active['blob']).is_file()
+    assert (blobs / trashed['blob']).is_file()
+    assert (blobs / orphan).is_file()
+    assert arbitrary.read_bytes() == b'keep arbitrary'
+    assert list(blobs.glob('.library-stage-*.tmp')) == []
+
+    store.index_path.write_text(original_index, encoding='utf-8')
+    assert [str(item.id) for item in service.list()] == [active['id']]
+    assert service.store.maintenance_pending is False
+    assert not (blobs / orphan).exists()
+    assert arbitrary.read_bytes() == b'keep arbitrary'
+    assert service.content(active['id'])[0] == active_payload
+    assert service.content(trashed['id'])[0] == trashed_payload
+    restored = LibraryStore(tmp_path / '.opendirector')
+    assert restored.maintenance_pending is False
+    assert arbitrary.read_bytes() == b'keep arbitrary'
+    assert restored.read_blob(active['blob']) == active_payload
+    assert restored.read_blob(trashed['blob']) == trashed_payload
+    restored_index = restored.read()
+    assert {str(item.id): item.state for item in restored_index.items.values()} == {
+        active['id']: 'active', trashed['id']: 'trashed'}

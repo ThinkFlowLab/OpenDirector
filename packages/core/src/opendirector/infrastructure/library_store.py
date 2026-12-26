@@ -76,15 +76,11 @@ class LibraryStore:
 
     # -- index -------------------------------------------------------------
 
-    def _read(self) -> LibraryIndex:
-        if not self.index_path.exists():
-            return LibraryIndex()
-        return LibraryIndex.model_validate(read_json(self.index_path))
-
     def read(self) -> LibraryIndex:
         if self.maintenance_pending:
             self.maintain()
-        return self._read()
+        with self.lock:
+            return self._read_valid_index(require_blobs=False)
 
     def write(self, index: LibraryIndex) -> None:
         write_json(self.index_path, index.model_dump(mode='json'))
@@ -127,6 +123,7 @@ class LibraryStore:
         return self.blob_path(sha).exists()
 
     def put_blob(self, data: bytes) -> str:
+        self.read()
         writer = self.open_blob_writer()
         try:
             writer.write(data)
@@ -149,7 +146,9 @@ class LibraryStore:
         return path.open('rb')
 
     def drop_blob(self, sha: str) -> None:
-        self.blob_path(sha).unlink(missing_ok=True)
+        with self.lock:
+            self._read_valid_index(require_blobs=False)
+            self.blob_path(sha).unlink(missing_ok=True)
 
     @staticmethod
     def _staging_lock_path(path: Path) -> Path:
@@ -183,38 +182,57 @@ class LibraryStore:
                 return True
         return False
 
-    def _read_maintenance_index(self) -> LibraryIndex:
+    def _index_error(self, message: str, code: str) -> ProjectError:
+        self.maintenance_pending = True
+        return ProjectError(message, 409, code=code)
+
+    def _parse_index(self) -> LibraryIndex:
+        try:
+            raw = read_json(self.index_path)
+        except ProjectError as error:
+            self.maintenance_pending = True
+            raise error
+        except (OSError, ValueError) as error:
+            raise self._index_error('库索引格式无效。', 'library_index_invalid') from error
+        if not isinstance(raw, dict):
+            raise self._index_error('库索引格式无效。', 'library_index_invalid')
+        if any(key not in raw for key in ('version', 'revision', 'items')):
+            raise self._index_error('库索引缺少必要字段。', 'library_index_invalid')
+        if type(raw['version']) is not int or raw['version'] != 1:
+            raise self._index_error('库索引版本无效。', 'library_index_invalid')
+        if type(raw['revision']) is not int or raw['revision'] < 1:
+            raise self._index_error('库索引修订号无效。', 'library_index_invalid')
+        if not isinstance(raw['items'], dict):
+            raise self._index_error('库索引条目无效。', 'library_index_invalid')
+        try:
+            return LibraryIndex.model_validate(raw)
+        except ValueError as error:
+            raise self._index_error('库索引格式无效。', 'library_index_invalid') from error
+
+    def _read_valid_index(self, *, require_blobs: bool) -> LibraryIndex:
         if self.index_path.is_symlink():
-            raise ProjectError('库索引不能是符号链接。', 409, code='library_index_invalid')
+            raise self._index_error('库索引不能是符号链接。', 'library_index_invalid')
         if not self.index_path.exists():
             if self._managed_names_present():
-                raise ProjectError('库索引缺失，无法确认素材引用。', 409, code='library_index_missing')
-            return LibraryIndex()
+                raise self._index_error('库索引缺失，无法确认素材引用。', 'library_index_missing')
+            index = LibraryIndex()
+            self.write(index)
+            return index
         if not self.index_path.is_file():
-            raise ProjectError('库索引必须是常规文件。', 409, code='library_index_invalid')
-        raw = read_json(self.index_path)
-        if not isinstance(raw, dict):
-            raise ProjectError('库索引格式无效。', 409, code='library_index_invalid')
-        if any(key not in raw for key in ('version', 'revision', 'items')):
-            raise ProjectError('库索引缺少必要字段。', 409, code='library_index_invalid')
-        if type(raw['version']) is not int or raw['version'] != 1:
-            raise ProjectError('库索引版本无效。', 409, code='library_index_invalid')
-        if type(raw['revision']) is not int or raw['revision'] < 1:
-            raise ProjectError('库索引修订号无效。', 409, code='library_index_invalid')
-        if not isinstance(raw['items'], dict):
-            raise ProjectError('库索引条目无效。', 409, code='library_index_invalid')
-        index = LibraryIndex.model_validate(raw)
-        for sha in index.referenced():
-            blob = self.blob_path(sha)
-            if not blob.is_file() or blob.is_symlink():
-                raise ProjectError('库索引引用的素材副本缺失。', 409, code='library_index_invalid')
+            raise self._index_error('库索引必须是常规文件。', 'library_index_invalid')
+        index = self._parse_index()
+        if require_blobs:
+            for sha in index.referenced():
+                blob = self.blob_path(sha)
+                if not blob.is_file() or blob.is_symlink():
+                    raise self._index_error('库索引引用的素材副本缺失。', 'library_index_invalid')
         return index
 
     def maintain(self) -> list[str] | None:
         self.maintenance_pending = True
         try:
             with self.lock:
-                index = self._read_maintenance_index()
+                index = self._read_valid_index(require_blobs=True)
                 removed = self.collect(index)
             self.maintenance_pending = False
             return removed
@@ -227,9 +245,12 @@ class LibraryStore:
 
         Must be called with a persisted index so a crash cannot orphan bytes.
         """
-        keep = index.referenced()
         removed = []
         with self.lock:
+            persisted = self._read_valid_index(require_blobs=True)
+            if index != persisted:
+                raise ProjectError('库索引与回收参数不一致。', 409, code='library_index_invalid')
+            keep = persisted.referenced()
             entries = list(self.blobs.iterdir())
             for path in entries:
                 if not path.is_file() or path.is_symlink() or not self._is_managed_blob(path.name):
