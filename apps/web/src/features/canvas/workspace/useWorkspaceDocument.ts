@@ -642,7 +642,9 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
             } else if (!sameCanvasContent(current, rebased.merged)) {
               notify(t("canvas.workspace.conflict.autoMerged"));
             }
-            setHistory((history) => ({ ...history, present: rebased.merged }));
+            flushSync(() =>
+              setHistory((history) => ({ ...history, present: rebased.merged })),
+            );
           } catch (error) {
             if (active) notify(errorMessage(error));
           }
