@@ -28,6 +28,16 @@ SKILL_MAX_INPUT_BYTES = 2 * 1024 * 1024
 SKILL_MAX_ZIP_ENTRIES = 64
 SKILL_MAX_RESOURCES = 32
 SKILL_MAX_DOCUMENT_BYTES = 64 * 1024
+
+
+def is_script_path(path: str) -> bool:
+    if not isinstance(path, str) or not path or path.startswith('/') or '\\' in path or '\x00' in path:
+        return False
+    parts = path.split('/')
+    if len(parts) < 2 or any(part in {'', '.', '..'} for part in parts):
+        return False
+    return (parts[0].casefold() == 'scripts' and len(parts[-1]) > 3
+            and parts[-1].casefold().endswith('.py'))
 SKILL_MAX_NORMALIZED_BYTES = 256 * 1024
 SKILL_MAX_CONTRACT_BYTES = 16 * 1024
 SKILL_ALLOWED_EXTENSIONS = ('.md', '.txt', '.json', '.csv')
@@ -131,11 +141,12 @@ class SkillContractResource(Contract):
             raise ValueError('Only script resources can be executable and every script resource must be executable')
         if self.executable:
             parts = self.path.split('/')
-            if len(parts) != 2 or parts[0] != 'scripts' or not parts[1].endswith('.py'):
+            if (len(parts) != 2 or parts[0] != 'scripts' or len(parts[1]) <= 3
+                    or not parts[1].casefold().endswith('.py')):
                 raise ValueError('Executable scripts must be Python files under scripts/')
             if self.load != 'turn':
                 raise ValueError('Executable scripts must load with the turn')
-        elif self.path.startswith('scripts/') and self.path.endswith('.py'):
+        elif is_script_path(self.path):
             raise ValueError('Python files under scripts/ must be executable scripts')
         if self.load == 'onDemand' and self.path in {'SKILL.md', 'skill.json'}:
             raise ValueError('Package identity files cannot load on demand')
@@ -310,6 +321,7 @@ class SkillDeleteRequest(Contract):
 class SkillTrustRequest(Contract):
     operationId: str = Field(min_length=1, max_length=200, description='Idempotency key for this script trust confirmation.')
     expectedVersion: PositiveInt = Field(description='Current version required for script trust confirmation.')
+    documentFingerprint: Fingerprint = Field(description='Reviewed skill content fingerprint required for script trust confirmation.')
     projectId: UUID | None = Field(default=None, description='Optional project ID for a read-only project skill trust confirmation.')
 
 

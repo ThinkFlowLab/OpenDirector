@@ -15,6 +15,7 @@ from opendirector.agent.skill_snapshot import _fingerprint, _is_link, _resource_
 from opendirector.domain.creation.skill_contract import (
     SkillContractInvalidError,
     SkillContractTooLargeError,
+    approval_digest,
     contract_on_demand_paths,
     contract_scripts,
     parse_contract_files,
@@ -156,6 +157,46 @@ def _discover(repository: Path, directory: Path, project_id) -> SkillCatalog:
 
 async def skills(repository: Path, directory: Path, project_id=None) -> SkillCatalog:
     return await asyncio.to_thread(_discover, repository, directory, project_id)
+
+
+def snapshot_preflight_entries(catalog: list[dict], project_id) -> list[dict]:
+    rows = []
+    for row in catalog:
+        if not isinstance(row, dict):
+            rows.append(row)
+            continue
+        source, layer = row.get('source'), row.get('layer')
+        item = {
+            'name': row.get('name'),
+            'description': row.get('description'),
+            'source': source,
+            'layer': layer,
+            'skillId': row.get('skillId'),
+            'version': row.get('version'),
+            'documentFingerprint': row.get('documentFingerprint'),
+            'contract': row.get('contract'),
+            'contractDigest': row.get('contractDigest'),
+            'scripts': row.get('scripts', []),
+            'scriptTrust': row.get('scriptTrust', 'builtin' if source == 'builtin' else 'untrusted'),
+        }
+        if item['scriptTrust'] == 'confirmed':
+            scope = None
+            if layer == 'project':
+                scope = str(project_id) if project_id is not None else None
+            try:
+                skill_id = str(UUID(str(row.get('skillId'))))
+                key = (f'user:{skill_id}' if source == 'user'
+                       else f'readonly:{layer}:{scope or ""}:{skill_id}')
+                item['scriptProjectId'] = scope
+                item['scriptApproval'] = approval_digest(
+                    key=key, skill_id=skill_id, layer=layer, project_id=scope,
+                    version=row.get('version'), fingerprint=row.get('documentFingerprint'),
+                    scripts=list(row.get('scripts') or ()),
+                )
+            except (ValueError, TypeError, KeyError):
+                pass
+        rows.append(item)
+    return rows
 
 
 def _validated_row(row: dict) -> dict:

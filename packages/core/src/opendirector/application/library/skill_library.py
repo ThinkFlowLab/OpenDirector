@@ -61,6 +61,7 @@ from opendirector.domain.creation.skill_contract import (
     approval_digest,
     contract_fingerprint,
     contract_scripts,
+    is_script_path,
     parse_contract_files,
     parse_contract_schema,
     render_contract,
@@ -457,7 +458,8 @@ def _validate_resource_path(path: str) -> str:
         raise _InvalidDocument('resource path is not NFC normalized')
     suffix = Path(path).suffix.lower()
     if suffix == '.py':
-        if len(parts) != 2 or parts[0] != 'scripts' or len(parts[1]) <= 3:
+        if (not is_script_path(path) or len(parts) != 2 or parts[0] != 'scripts'
+                or len(parts[1]) <= 3):
             raise _InvalidDocument('scripts must be direct Python files under scripts/')
     elif path != 'SKILL.md' and suffix not in _SUPPORTED_EXTENSIONS:
         raise _InvalidDocument('unsupported resource extension')
@@ -595,6 +597,8 @@ def _parse_open_zip(archive: zipfile.ZipFile, raw_digest: str) -> _ParsedSkill:
     files['SKILL.md'] = document_bytes
     contract = None
     contract_digest = None
+    if 'skill.json' not in files and any(is_script_path(resource.path) for resource in resources):
+        raise _contract_error()
     if 'skill.json' in files:
         try:
             contract, contract_digest = parse_contract_files(files['skill.json'], metadata.name, files)
@@ -1148,13 +1152,16 @@ class SkillLibrary:
             return receipt
 
     def trust(self, skill_id, *, operation_id: str, expected_version: int,
-              project_id=None) -> SkillMutationReceipt:
+              document_fingerprint: str, project_id=None) -> SkillMutationReceipt:
         self._validate_operation_id(operation_id)
+        if (not isinstance(document_fingerprint, str)
+                or re.fullmatch(r'sha256:[0-9a-f]{64}', document_fingerprint) is None):
+            raise ProjectError('技能指纹无效。', 422, code='invalid_input')
         key = UUID(str(skill_id))
         project_key = str(project_id) if project_id is not None else None
         fingerprint = _request_digest({
             'action': 'trust', 'skillId': str(key), 'expectedVersion': expected_version,
-            'projectId': project_key,
+            'documentFingerprint': document_fingerprint, 'projectId': project_key,
         })
         with self.store.transaction() as tx:
             index = tx.index
@@ -1169,6 +1176,8 @@ class SkillLibrary:
                 latest = entry.versions[-1]
                 if expected_version != latest.version:
                     raise ProjectError('技能版本已变化，请重新读取后再确认脚本。', 409, code='skill_version_conflict')
+                if document_fingerprint != latest.documentFingerprint:
+                    raise ProjectError('技能内容已变化，请重新读取后再确认脚本。', 409, code='skill_version_conflict')
                 sidecar = next((resource for resource in latest.resources if resource.path == 'skill.json'), None)
                 if sidecar is None:
                     raise _trust_not_required_error()
@@ -1212,6 +1221,8 @@ class SkillLibrary:
                 raise _trust_not_required_error()
             if expected_version != 1:
                 raise ProjectError('技能版本已变化，请重新读取后再确认脚本。', 409, code='skill_version_conflict')
+            if document_fingerprint != item.fingerprint:
+                raise ProjectError('技能内容已变化，请重新读取后再确认脚本。', 409, code='skill_version_conflict')
             if not item.scripts:
                 raise _trust_not_required_error()
             trust_key = self._trust_key(item.layer, item.project_id, item.id)
@@ -1750,6 +1761,12 @@ class SkillLibrary:
                 contract = None
                 contract_digest = None
                 scripts = ()
+            except ProjectError as error:
+                if error.code not in {'skill_blob_missing', 'skill_blob_corrupt'}:
+                    raise
+                contract = None
+                contract_digest = None
+                scripts = ()
         return _Candidate(
             id=entry.id,
             source='user',
@@ -2121,6 +2138,8 @@ class SkillLibrary:
                 for item in resources
             )
             contract_digest = contract_fingerprint(contract)
+        if contract is None and any(is_script_path(item.path) for item in resources):
+            raise _contract_error()
         self._ensure_user_content(document_bytes, resources)
         files = {'SKILL.md': document_bytes, **{item.path: item.data for item in resources}}
         fingerprint = _document_fingerprint(files)

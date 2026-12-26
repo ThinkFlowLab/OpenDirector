@@ -86,7 +86,7 @@ def test_project_skill_reads_and_version_check(catalog, tmp_path, monkeypatch):
         assert invoke(*prefix, 'read', 'demo', 'SKILL.zh.md')['content'] == '规划镜头'
         result = CliRunner().invoke(cli.app, [*prefix, 'exec', 'demo', 'scripts/check.py'])
         assert isinstance(result.exception, ProjectError)
-        assert result.exception.code == 'skill_version_mismatch'
+        assert result.exception.code == 'skill_script_untrusted'
         selected['source'] = 'builtin'
         (remote / 'scripts/check.py').write_text('print(42)')
         result = CliRunner().invoke(cli.app, [*prefix, 'exec', 'demo', 'scripts/check.py'])
@@ -174,7 +174,8 @@ def test_cli_fallback_executes_confirmed_materialized_script_and_rejects_tamper(
             'source': 'project', 'projectId': pid, 'layer': 'project'}).json()['items']
         row = next(item for item in listing if item['name'] == name)
         trust = api.post(f"/api/library/skills/{row['id']}/trust", json={
-            'operationId': 'cli-fallback-trust', 'expectedVersion': 1, 'projectId': pid})
+            'operationId': 'cli-fallback-trust', 'expectedVersion': 1,
+            'documentFingerprint': row['documentFingerprint'], 'projectId': pid})
         assert trust.status_code == 200, trust.text
 
         def forward(request):
@@ -271,7 +272,8 @@ def test_cli_collision_with_builtin_executes_confirmed_project_scripts(
             assert isinstance(forbidden.exception, ProjectError)
             assert forbidden.exception.code == 'skill_script_forbidden'
         trust = api.post(f"/api/library/skills/{row['id']}/trust", json={
-            'operationId': 'cli-collision-trust', 'expectedVersion': 1, 'projectId': pid})
+            'operationId': 'cli-collision-trust', 'expectedVersion': 1,
+            'documentFingerprint': row['documentFingerprint'], 'projectId': pid})
         assert trust.status_code == 200, trust.text
         for script, expected in (('scripts/check.py', 'project-collision'),
                                  ('scripts/run.py', 'project-run')):

@@ -1,11 +1,16 @@
 """Expose skill documents without disclosing installation or project paths."""
+import atexit
 from hashlib import sha256
 import os
 from pathlib import Path
+import shutil
 import stat
+import tempfile
+import threading
 
 from opendirector import installation
-from opendirector.agent.skill_snapshot import _is_link, read_on_demand_resource
+from opendirector.agent.skill_snapshot import _is_link, _resource_path, read_on_demand_resource
+from opendirector.domain.creation.library_skills import is_script_path
 from opendirector.domain.creation.skill_contract import (
     SkillContractInvalidError,
     SkillContractTooLargeError,
@@ -200,17 +205,20 @@ def _contract_from_files(item: dict, files: dict[str, bytes]) -> dict | None:
 def _script_state(item: dict, contract: dict | None, files=None):
     source = item.get('source')
     trust = item.get('scriptTrust', 'builtin' if source == 'builtin' else 'untrusted')
-    declared = set(item.get('scripts') or ())
-    if contract is not None and not declared:
-        declared = {entry.get('path') for entry in contract.get('resources', ())
-                    if isinstance(entry, dict) and entry.get('executable') is True
-                    and isinstance(entry.get('path'), str)}
-    if contract is None and files and 'skill.json' in files and source != 'builtin' and trust == 'untrusted':
-        declared |= {key for key in files
-                     if key.startswith('scripts/') and key.endswith('.py')}
-    untrusted = declared if trust == 'untrusted' else set()
-    trusted = declared if trust in {'builtin', 'confirmed'} else set()
-    return declared, untrusted, trusted, trust
+    declared = {path for path in (item.get('scripts') or ()) if is_script_path(path)}
+    if contract is not None:
+        declared |= {entry.get('path') for entry in contract.get('resources', ())
+                     if isinstance(entry, dict) and entry.get('executable') is True
+                     and isinstance(entry.get('path'), str) and is_script_path(entry.get('path'))}
+    script_files = {key for key in files if is_script_path(key)} if files else set()
+    if source == 'builtin':
+        trusted = declared | (script_files if contract is None else set())
+    elif trust == 'confirmed':
+        trusted = declared
+    else:
+        trusted = set()
+    untrusted = script_files - trusted
+    return declared | script_files, untrusted, trusted, trust
 
 
 def _on_demand_paths(item: dict, files: dict[str, bytes]) -> tuple[dict[str, dict], set[str]]:
@@ -295,7 +303,7 @@ def _present_inline(item: dict, name: str, path: str | None, language: str | Non
             if len(raw_digest) != 32:
                 raise _unavailable()
             digest.update(key.encode() + b'\0' + raw_digest)
-            if key in trusted and item.get('source') != 'builtin':
+            if key in trusted and is_script_path(key):
                 scripts.append(key)
             else:
                 resources.append(key)
@@ -309,9 +317,7 @@ def _present_inline(item: dict, name: str, path: str | None, language: str | Non
         digest.update(key.encode() + b'\0' + sha256(data).digest())
         if key == 'SKILL.md':
             instructions = _text(data)
-        elif item.get('source') == 'builtin' and key.startswith('scripts/') and key.endswith('.py'):
-            scripts.append(key)
-        elif key in trusted and item.get('source') != 'builtin':
+        elif key in trusted and is_script_path(key):
             scripts.append(key)
         else:
             resources.append(key)
@@ -363,9 +369,7 @@ def present(catalog: list[dict], name: str | None = None, path: str | None = Non
         digest.update(key.encode() + b'\0' + sha256(data).digest())
         if key == 'SKILL.md':
             instructions = _text(data)
-        elif item['source'] == 'builtin' and key.startswith('scripts/') and key.endswith('.py'):
-            scripts.append(key)
-        elif key in trusted and item['source'] != 'builtin':
+        elif key in trusted and is_script_path(key):
             scripts.append(key)
         else:
             resources.append(key)
@@ -390,7 +394,7 @@ def _expected_script_digest(item: dict, path: str) -> str:
     return value
 
 
-def _safe_snapshot_script(root_text: str, path: str, expected_digest: str) -> Path:
+def _safe_snapshot_script(root_text: str, path: str, expected_digest: str) -> bytes:
     if not isinstance(root_text, str) or not root_text:
         raise _forbidden()
     root = Path(root_text)
@@ -413,12 +417,41 @@ def _safe_snapshot_script(root_text: str, path: str, expected_digest: str) -> Pa
         raise _forbidden() from None
     if len(data) > _MAX_FILE or sha256(data).hexdigest() != expected_digest:
         raise _forbidden()
+    return data
+
+
+_EXEC_ROOT: Path | None = None
+_EXEC_LOCK = threading.Lock()
+
+
+def _protected_script_copy(data: bytes, path: str) -> Path:
+    global _EXEC_ROOT
+    with _EXEC_LOCK:
+        if _EXEC_ROOT is None or not _EXEC_ROOT.is_dir():
+            _EXEC_ROOT = Path(tempfile.mkdtemp(prefix='opendirector-skill-exec-'))
+            os.chmod(_EXEC_ROOT, 0o700)
+            atexit.register(shutil.rmtree, str(_EXEC_ROOT), ignore_errors=True)
+        folder = Path(tempfile.mkdtemp(dir=_EXEC_ROOT, prefix='run-'))
+        os.chmod(folder, 0o700)
+    target = folder / path.rsplit('/', 1)[-1]
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0)
+    fd = os.open(target, flags, 0o500)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data)
+        os.chmod(target, 0o500)
+    except OSError:
+        raise _forbidden() from None
     return target
 
 
 def helper_script(catalog: list[dict], name: str, path: str) -> Path:
     item = _select(catalog, name)
-    if not path.startswith('scripts/') or not path.endswith('.py'):
+    try:
+        clean = _resource_path(path)
+    except ValueError:
+        raise _forbidden() from None
+    if clean != path or not is_script_path(path):
         raise _forbidden()
     source = item.get('source')
     trust = item.get('scriptTrust', 'builtin' if source == 'builtin' else 'untrusted')
@@ -437,10 +470,12 @@ def helper_script(catalog: list[dict], name: str, path: str) -> Path:
             files = _files(root)
             if path not in files:
                 raise _unavailable()
-            return files[path]
-        return _safe_snapshot_script(root_text, path, _expected_script_digest(item, path))
+            return _protected_script_copy(_read(files[path]), path)
+        return _protected_script_copy(
+            _safe_snapshot_script(root_text, path, _expected_script_digest(item, path)), path)
     if path not in declared:
         raise _forbidden()
     if trust != 'confirmed':
         raise _untrusted()
-    return _safe_snapshot_script(root_text, path, _expected_script_digest(item, path))
+    return _protected_script_copy(
+        _safe_snapshot_script(root_text, path, _expected_script_digest(item, path)), path)

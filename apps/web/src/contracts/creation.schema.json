@@ -19214,6 +19214,12 @@
             "title": "Expectedversion",
             "type": "integer"
           },
+          "documentFingerprint": {
+            "description": "Reviewed skill content fingerprint required for script trust confirmation.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Documentfingerprint",
+            "type": "string"
+          },
           "projectId": {
             "anyOf": [
               {
@@ -19231,7 +19237,8 @@
         },
         "required": [
           "operationId",
-          "expectedVersion"
+          "expectedVersion",
+          "documentFingerprint"
         ],
         "title": "SkillTrustRequest",
         "type": "object"
@@ -45427,6 +45434,12 @@
             "title": "Expectedversion",
             "type": "integer"
           },
+          "documentFingerprint": {
+            "description": "Reviewed skill content fingerprint required for script trust confirmation.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Documentfingerprint",
+            "type": "string"
+          },
           "projectId": {
             "anyOf": [
               {
@@ -45445,6 +45458,7 @@
         "required": [
           "operationId",
           "expectedVersion",
+          "documentFingerprint",
           "projectId"
         ],
         "title": "SkillTrustRequest",

@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .library_skills import SKILL_MAX_CONTRACT_BYTES, SkillContract
+from .library_skills import SKILL_MAX_CONTRACT_BYTES, SkillContract, is_script_path
 
 
 class SkillContractInvalidError(ValueError):

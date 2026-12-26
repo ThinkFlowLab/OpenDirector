@@ -189,22 +189,26 @@ def skill_routes(projects) -> APIRouter:
         request: Request,
         operationId: str | None = Query(default=None, max_length=200),
         expectedVersion: int | None = Query(default=None, ge=1),
+        documentFingerprint: str | None = Query(default=None, max_length=71),
         projectId: UUID | None = Query(default=None),
     ):
         selected_operation = operationId
         selected_version = expectedVersion
+        selected_fingerprint = documentFingerprint
         selected_project = projectId
         if _is_json(request) or request.headers.get('content-length') not in (None, '0'):
             value = _validate(SkillTrustRequest, await _read_json(request))
             selected_operation = value.operationId
             selected_version = value.expectedVersion
+            selected_fingerprint = value.documentFingerprint
             if value.projectId is not None:
                 selected_project = value.projectId
-        if not selected_operation or selected_version is None:
+        if not selected_operation or selected_version is None or not selected_fingerprint:
             raise _invalid_request()
         return await run_in_threadpool(
             skills.trust, skill_id, operation_id=selected_operation,
-            expected_version=selected_version, project_id=selected_project,
+            expected_version=selected_version, document_fingerprint=selected_fingerprint,
+            project_id=selected_project,
         )
 
     @router.delete('/{skill_id}')

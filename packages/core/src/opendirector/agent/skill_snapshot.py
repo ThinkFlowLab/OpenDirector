@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import tempfile
 from uuid import UUID
 
 from opendirector.domain.creation.skill_contract import (
@@ -16,6 +17,7 @@ from opendirector.domain.creation.skill_contract import (
     approval_digest,
     contract_on_demand_paths,
     contract_scripts,
+    is_script_path,
     parse_contract_files,
 )
 from opendirector.domain.projects import ProjectError
@@ -123,7 +125,7 @@ def copy_skill_tree(source: Path, destination: Path) -> None:
 
 def _set_mode(path: Path, executable: bool) -> None:
     try:
-        os.chmod(_copy_path(path), 0o555 if executable else 0o444)
+        os.chmod(_copy_path(path), 0o500 if executable else 0o400)
     except OSError:
         pass
 
@@ -142,8 +144,6 @@ def _write_inline_skill(destination: Path, item: dict) -> None:
         raise ProjectError('技能快照内容无效，请重新选择技能。', 409, code='skill_snapshot_unavailable')
     scripts = set(item.get('scripts') or ())
     script_trust = item.get('scriptTrust', 'builtin' if item.get('source') == 'builtin' else 'untrusted')
-    untrusted = scripts if script_trust == 'untrusted' else set()
-    trusted = scripts if script_trust in {'builtin', 'confirmed'} else set()
     on_demand = set()
     for raw_path in item.get('onDemandPaths') or ():
         try:
@@ -188,12 +188,16 @@ def _write_inline_skill(destination: Path, item: dict) -> None:
     target = Path(_copy_path(destination / 'SKILL.md'))
     target.write_bytes(document_bytes)
     _set_mode(target, False)
-    has_sidecar = 'skill.json' in known
+    script_files = {path for path, _ in files if is_script_path(path)}
+    declared = {path for path in scripts if is_script_path(path)}
+    if item.get('source') == 'builtin':
+        trusted = declared | (script_files if item.get('contractDigest') is None else set())
+    elif script_trust == 'confirmed':
+        trusted = declared
+    else:
+        trusted = set()
     for path, data in files:
-        if (path in untrusted or path in on_demand
-                or (has_sidecar and item.get('source') != 'builtin'
-                    and path.startswith('scripts/') and path.endswith('.py')
-                    and path not in trusted)):
+        if path in on_demand or (is_script_path(path) and path not in trusted):
             continue
         target_path = destination.joinpath(*path.split('/'))
         parent = target_path.parent
@@ -369,6 +373,8 @@ def _entry_content(entry: dict, metadata: dict) -> tuple[dict, list[dict]]:
         raise ValueError('duplicate on-demand path')
     if any(path not in seen or path in {'SKILL.md', 'skill.json'} for path in on_demand):
         raise ValueError('unknown on-demand path')
+    if any(is_script_path(path) for path in on_demand):
+        raise ValueError('on-demand script')
     if metadata['contractDigest'] is None and on_demand:
         raise ValueError('on-demand without contract')
     if metadata['contractDigest'] is not None:
@@ -637,6 +643,8 @@ def _projected_on_demand_paths(entry: dict, metadata: dict) -> list[str]:
         raise ValueError('duplicate on-demand path')
     if any(path in {'SKILL.md', 'skill.json'} for path in on_demand):
         raise ValueError('on-demand identity')
+    if any(is_script_path(path) for path in on_demand):
+        raise ValueError('on-demand script')
     if metadata['contractDigest'] is None and on_demand:
         raise ValueError('on-demand without contract')
     resources = entry.get('resources')
@@ -652,13 +660,84 @@ def _projected_on_demand_paths(entry: dict, metadata: dict) -> list[str]:
     return on_demand
 
 
+def _compact_on_demand_paths(entry: dict, metadata: dict) -> list[str]:
+    contract = entry.get('contract')
+    if not isinstance(contract, dict):
+        return []
+    if metadata['contractDigest'] is None:
+        raise ValueError('on-demand without contract')
+    resources = contract.get('resources')
+    if not isinstance(resources, list):
+        raise ValueError('contract resources')
+    paths = []
+    for item in resources:
+        if isinstance(item, dict) and item.get('load') == 'onDemand':
+            paths.append(_resource_path(item.get('path')))
+    if any(path in {'SKILL.md', 'skill.json'} for path in paths):
+        raise ValueError('on-demand identity')
+    if any(is_script_path(path) for path in paths):
+        raise ValueError('on-demand script')
+    return sorted(paths)
+
+
+def _preflight_metadata(entry, required: set[str] | None, seen: set[str], manifest_size: int):
+    name = entry.get('name') if isinstance(entry, dict) else None
+    try:
+        metadata = _entry_metadata(entry)
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        if required is not None and (not isinstance(name, str) or name not in required):
+            return None
+        raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
+                           code='skill_snapshot_unavailable') from None
+    key = metadata['name'].casefold()
+    if key in seen:
+        raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
+                           code='skill_snapshot_unavailable')
+    try:
+        if 'resources' in entry:
+            projected_on_demand = _projected_on_demand_paths(entry, metadata)
+        else:
+            projected_on_demand = _compact_on_demand_paths(entry, metadata)
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        if required is not None and metadata['name'] not in required:
+            return None
+        raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
+                           code='skill_snapshot_unavailable') from None
+    projected_size = manifest_size + _manifest_entry_size(
+        metadata, projected_on_demand) + (2 if seen else 4)
+    if projected_size > _SNAPSHOT_MAX_BYTES:
+        raise ProjectError('技能目录超过快照大小上限，请移除过大的技能后重试。', 413,
+                           code='skill_too_large')
+    seen.add(key)
+    return metadata, projected_on_demand, projected_size
+
+
+def _preflight_skill_entries(entries, required_names: set[str] | None = None):
+    required = None if required_names is None else set(required_names)
+    summaries = []
+    manifest_size = _empty_manifest_size()
+    seen: set[str] = set()
+    for entry in entries:
+        checked = _preflight_metadata(entry, required, seen, manifest_size)
+        if checked is None:
+            continue
+        metadata, projected_on_demand, manifest_size = checked
+        summaries.append((metadata, projected_on_demand))
+    if required is not None and required - {item['name'] for item, _ in summaries}:
+        raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
+                           code='skill_snapshot_unavailable')
+    return summaries
+
+
+def preflight_skill_snapshot(entries, *, required_names: set[str] | None = None) -> None:
+    _preflight_skill_entries(entries, required_names)
+
+
 def write_skill_snapshot(directory: Path, entries, *,
                          required_names: set[str] | None = None) -> dict:
     """Persist full normalized content for selected skills and return its compact ref."""
     required = None if required_names is None else set(required_names)
     manifest_skills: list[dict] = []
-    manifest_size = _empty_manifest_size()
-    seen: set[str] = set()
     blob_root = None
 
     def ensure_blobs():
@@ -696,78 +775,124 @@ def write_skill_snapshot(directory: Path, entries, *,
                 raise ProjectError('技能快照存储不可用。', 503,
                                    code='skill_snapshot_unavailable') from None
 
-    for entry in entries:
-        name = entry.get('name') if isinstance(entry, dict) else None
-        try:
-            metadata = _entry_metadata(entry)
-        except (ValueError, KeyError, TypeError, UnicodeError):
-            if required is not None and (not isinstance(name, str) or name not in required):
-                continue
-            raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
-                               code='skill_snapshot_unavailable') from None
-        key = metadata['name'].casefold()
-        if key in seen:
-            raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
-                               code='skill_snapshot_unavailable')
-        try:
-            projected_on_demand = _projected_on_demand_paths(entry, metadata)
-        except (ValueError, KeyError, TypeError, UnicodeError):
-            if required is not None and metadata['name'] not in required:
-                continue
-            raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
-                               code='skill_snapshot_unavailable') from None
-        projected_size = manifest_size + _manifest_entry_size(
-            metadata, projected_on_demand) + (2 if manifest_skills else 4)
-        if projected_size > _SNAPSHOT_MAX_BYTES:
-            raise ProjectError('技能目录超过快照大小上限，请移除过大的技能后重试。', 413,
-                               code='skill_too_large')
-        try:
-            content, on_demand = _entry_content(entry, metadata)
-        except (ValueError, KeyError, TypeError, UnicodeError):
-            if required is not None and metadata['name'] not in required:
-                continue
-            raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
-                               code='skill_snapshot_unavailable') from None
-        content_digest = _canonical_digest(content)
-        store_blob(content_digest, content)
-        on_demand_refs = []
-        for item in sorted(on_demand, key=lambda value: value['path']):
-            payload = _on_demand_payload(item)
-            blob_digest = _canonical_digest(payload)
-            store_blob(blob_digest, payload)
-            on_demand_refs.append({
-                'path': item['path'], 'digest': item['digest'],
-                'size': item['size'], 'blobDigest': blob_digest,
-            })
-        seen.add(key)
-        manifest_skills.append({
+    def manifest_entry(metadata: dict, content_digest: str, on_demand_refs: list[dict]) -> dict:
+        return {
             **metadata, 'contentDigest': content_digest,
             'onDemandResources': on_demand_refs,
-        })
-        manifest_size = projected_size
-    if required is not None and required - {item['name'] for item in manifest_skills}:
-        raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
-                           code='skill_snapshot_unavailable')
-    payload = _manifest_payload(manifest_skills)
-    digest = _canonical_digest(payload)
-    stored = _stored_manifest(payload, digest)
-    if _stored_manifest_size(stored) > _SNAPSHOT_MAX_BYTES:
-        raise ProjectError('技能目录超过快照大小上限，请移除过大的技能后重试。', 413,
-                           code='skill_too_large')
-    target = _snapshot_path(directory, digest)
-    try:
-        _snapshot_directory(directory)
-    except OSError:
-        raise ProjectError('技能快照目录不可用。', 503, code='skill_snapshot_unavailable') from None
-    try:
-        write_json(target, stored)
-    except ProjectError:
-        raise
-    except OSError:
-        raise ProjectError('技能快照存储不可用。', 503,
-                           code='skill_snapshot_unavailable') from None
-    return {'digest': digest, 'skills': [{key: item[key] for key in _COMPACT_FIELDS}
-                                         for item in payload['skills']]}
+        }
+
+    def finish(target: Path, payload: dict, digest: str, stored: dict) -> dict:
+        try:
+            _snapshot_directory(directory)
+        except OSError:
+            raise ProjectError('技能快照目录不可用。', 503, code='skill_snapshot_unavailable') from None
+        try:
+            write_json(target, stored)
+        except ProjectError:
+            raise
+        except OSError:
+            raise ProjectError('技能快照存储不可用。', 503,
+                               code='skill_snapshot_unavailable') from None
+        return {'digest': digest, 'skills': [{key: item[key] for key in _COMPACT_FIELDS}
+                                             for item in payload['skills']]}
+
+    if isinstance(entries, (list, tuple)):
+        summaries = _preflight_skill_entries(entries, required)
+        by_name = {metadata['name'].casefold(): metadata for metadata, _ in summaries}
+        for entry in entries:
+            name = entry.get('name') if isinstance(entry, dict) else None
+            if not isinstance(name, str):
+                continue
+            metadata = by_name.pop(name.casefold(), None)
+            if metadata is None:
+                continue
+            try:
+                content, on_demand = _entry_content(entry, metadata)
+            except (ValueError, KeyError, TypeError, UnicodeError):
+                if required is not None and metadata['name'] not in required:
+                    continue
+                raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
+                                   code='skill_snapshot_unavailable') from None
+            content_digest = _canonical_digest(content)
+            store_blob(content_digest, content)
+            on_demand_refs = []
+            for item in sorted(on_demand, key=lambda value: value['path']):
+                payload = _on_demand_payload(item)
+                blob_digest = _canonical_digest(payload)
+                store_blob(blob_digest, payload)
+                on_demand_refs.append({
+                    'path': item['path'], 'digest': item['digest'],
+                    'size': item['size'], 'blobDigest': blob_digest,
+                })
+            manifest_skills.append(manifest_entry(metadata, content_digest, on_demand_refs))
+        payload = _manifest_payload(manifest_skills)
+        digest = _canonical_digest(payload)
+        stored = _stored_manifest(payload, digest)
+        if _stored_manifest_size(stored) > _SNAPSHOT_MAX_BYTES:
+            raise ProjectError('技能目录超过快照大小上限，请移除过大的技能后重试。', 413,
+                               code='skill_too_large')
+        return finish(_snapshot_path(directory, digest), payload, digest, stored)
+
+    with tempfile.TemporaryDirectory(prefix='opendirector-skill-stage-') as staging:
+        seen: set[str] = set()
+        manifest_size = _empty_manifest_size()
+        staged: list[tuple[str, Path]] = []
+        index = 0
+        for entry in entries:
+            checked = _preflight_metadata(entry, required, seen, manifest_size)
+            if checked is None:
+                continue
+            metadata, _, manifest_size = checked
+            try:
+                content, on_demand = _entry_content(entry, metadata)
+            except (ValueError, KeyError, TypeError, UnicodeError):
+                if required is not None and metadata['name'] not in required:
+                    continue
+                raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
+                                   code='skill_snapshot_unavailable') from None
+            content_digest = _canonical_digest(content)
+            content_file = Path(staging) / f'{index}-content.json'
+            index += 1
+            try:
+                write_json(content_file, content)
+            except (ProjectError, OSError):
+                raise ProjectError('技能快照存储不可用。', 503,
+                                   code='skill_snapshot_unavailable') from None
+            staged.append((content_digest, content_file))
+            on_demand_refs = []
+            for item in sorted(on_demand, key=lambda value: value['path']):
+                resource_payload = _on_demand_payload(item)
+                blob_digest = _canonical_digest(resource_payload)
+                resource_file = Path(staging) / f'{index}-resource.json'
+                index += 1
+                try:
+                    write_json(resource_file, resource_payload)
+                except (ProjectError, OSError):
+                    raise ProjectError('技能快照存储不可用。', 503,
+                                       code='skill_snapshot_unavailable') from None
+                staged.append((blob_digest, resource_file))
+                on_demand_refs.append({
+                    'path': item['path'], 'digest': item['digest'],
+                    'size': item['size'], 'blobDigest': blob_digest,
+                })
+            manifest_skills.append(manifest_entry(metadata, content_digest, on_demand_refs))
+        if required is not None and required - {item['name'] for item in manifest_skills}:
+            raise ProjectError('技能快照内容无效，请重新选择技能。', 409,
+                               code='skill_snapshot_unavailable')
+        payload = _manifest_payload(manifest_skills)
+        digest = _canonical_digest(payload)
+        stored = _stored_manifest(payload, digest)
+        if _stored_manifest_size(stored) > _SNAPSHOT_MAX_BYTES:
+            raise ProjectError('技能目录超过快照大小上限，请移除过大的技能后重试。', 413,
+                               code='skill_too_large')
+        for blob_digest, file_path in staged:
+            try:
+                staged_payload = read_json(file_path)
+            except (ProjectError, OSError, ValueError, TypeError, UnicodeDecodeError):
+                raise ProjectError('技能快照存储不可用。', 503,
+                                   code='skill_snapshot_unavailable') from None
+            store_blob(blob_digest, staged_payload)
+        return finish(_snapshot_path(directory, digest), payload, digest, stored)
 
 
 def _load_json_bounded(path: Path, limit: int, ancestors: tuple[Path, ...]) -> dict:

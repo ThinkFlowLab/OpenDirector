@@ -1,3 +1,4 @@
+import base64
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -128,9 +129,9 @@ def test_confirmed_contract_script_writes_executable_only_from_snapshot(tmp_path
     assert not (root / 'assets/big.json').exists()
     script = root / 'scripts/run.py'
     assert script.is_file()
-    assert stat.S_IMODE(script.stat().st_mode) == 0o555
-    assert stat.S_IMODE((root / 'SKILL.md').stat().st_mode) == 0o444
-    assert stat.S_IMODE((root / 'references/guide.md').stat().st_mode) == 0o444
+    assert stat.S_IMODE(script.stat().st_mode) == 0o500
+    assert stat.S_IMODE((root / 'SKILL.md').stat().st_mode) == 0o400
+    assert stat.S_IMODE((root / 'references/guide.md').stat().st_mode) == 0o400
 
     manifest = present(loaded, 'trusted-skill')
     assert manifest['displayName'] == 'English Name'
@@ -145,7 +146,9 @@ def test_confirmed_contract_script_writes_executable_only_from_snapshot(tmp_path
     assert localized['displayName'] == '中文名称' and localized['description'] == '中文描述'
 
     helper = helper_script(loaded, 'trusted-skill', 'scripts/run.py')
-    assert helper == script
+    assert helper != script
+    assert helper.read_bytes() == script.read_bytes()
+    assert stat.S_IMODE(helper.stat().st_mode) == 0o500
     result = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(helper), 'arg'],
                             capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
@@ -185,9 +188,10 @@ def test_builtin_script_trusts_automatically_but_still_snapshots(tmp_path):
     work = tmp_path / 'work'
     prepare_skills(work, loaded)
     script = work / '.agents/skills/builtin-skill/scripts/run.py'
-    assert script.is_file() and stat.S_IMODE(script.stat().st_mode) == 0o555
+    assert script.is_file() and stat.S_IMODE(script.stat().st_mode) == 0o500
     assert present(loaded, 'builtin-skill')['scripts'] == ['scripts/run.py']
-    assert helper_script(loaded, 'builtin-skill', 'scripts/run.py') == script
+    helper = helper_script(loaded, 'builtin-skill', 'scripts/run.py')
+    assert helper != script and helper.read_bytes() == script.read_bytes()
 
 
 def test_on_demand_blob_tamper_and_missing_are_rejected(tmp_path):
@@ -348,3 +352,147 @@ def test_manifest_on_demand_path_tamper_is_rejected(tmp_path):
     with pytest.raises(ProjectError) as error:
         load_skill_snapshot(tmp_path, tampered_ref)
     assert (error.value.status, error.value.code) == (409, 'skill_snapshot_unavailable')
+
+
+def test_v2_and_legacy_scripts_are_untrusted_and_not_materialized(tmp_path):
+    from opendirector.agent.skill_snapshot import _canonical_digest
+    from opendirector.agent.skills import legacy_skill_entries
+
+    knowledge = tmp_path / 'legacy' / 'mixed-legacy'
+    (knowledge / 'scripts').mkdir(parents=True)
+    (knowledge / 'references').mkdir()
+    document_text = document('mixed-legacy')
+    script_data = b'print("legacy")\n'
+    guide_data = b'guide\n'
+    (knowledge / 'SKILL.md').write_text(document_text, encoding='utf-8')
+    (knowledge / 'scripts/Hack.PY').write_bytes(script_data)
+    (knowledge / 'references/guide.md').write_bytes(guide_data)
+    legacy = legacy_skill_entries([{
+        'name': 'mixed-legacy', 'description': 'Legacy skill', 'source': 'project',
+        'filePath': str(knowledge / 'SKILL.md'),
+    }], ['mixed-legacy'])
+    ref = write_skill_snapshot(tmp_path / 'legacy-turns', legacy)
+    loaded = load_skill_snapshot(tmp_path / 'legacy-turns', ref)
+    assert loaded[0]['scripts'] == [] and loaded[0]['scriptTrust'] == 'untrusted'
+    manifest = present(loaded, 'mixed-legacy')
+    assert manifest['scripts'] == [] and manifest['scriptTrust'] == 'untrusted'
+    assert 'scripts/Hack.PY' not in manifest['resources']
+    with pytest.raises(ProjectError) as blocked:
+        present(loaded, 'mixed-legacy', 'scripts/Hack.PY')
+    assert (blocked.value.status, blocked.value.code) == (403, 'skill_script_untrusted')
+    work = tmp_path / 'legacy-work'
+    prepare_skills(work, loaded)
+    assert not (work / '.agents/skills/mixed-legacy/scripts/Hack.PY').exists()
+    assert (work / '.agents/skills/mixed-legacy/references/guide.md').is_file()
+
+    builtin_entries = legacy_skill_entries([{
+        'name': 'mixed-legacy', 'description': 'Legacy skill', 'source': 'builtin',
+        'filePath': str(knowledge / 'SKILL.md'),
+    }], ['mixed-legacy'])
+    builtin_ref = write_skill_snapshot(tmp_path / 'builtin-turns', builtin_entries)
+    builtin_loaded = load_skill_snapshot(tmp_path / 'builtin-turns', builtin_ref)
+    builtin_manifest = present(builtin_loaded, 'mixed-legacy')
+    assert builtin_manifest['scripts'] == ['scripts/Hack.PY']
+    assert builtin_manifest['scriptTrust'] == 'builtin'
+    prepare_skills(tmp_path / 'builtin-work', builtin_loaded)
+    materialized = tmp_path / 'builtin-work/.agents/skills/mixed-legacy/scripts/Hack.PY'
+    assert materialized.read_bytes() == script_data
+    assert stat.S_IMODE(materialized.stat().st_mode) == 0o500
+
+    v2_doc = document('mixed-v2')
+    v2_files = {'SKILL.md': v2_doc.encode('utf-8'), 'references/guide.md': guide_data,
+                'scripts/Hack.PY': script_data}
+    v2_fingerprint = _fingerprint(v2_files['SKILL.md'], [
+        ('references/guide.md', guide_data), ('scripts/Hack.PY', script_data)])
+    v2_content = {'document': v2_doc, 'resources': [
+        {'path': path, 'digest': sha256(data).hexdigest(), 'size': len(data),
+         'data': base64.b64encode(data).decode('ascii')}
+        for path, data in sorted(v2_files.items()) if path != 'SKILL.md'
+    ]}
+    v2_content_digest = _canonical_digest(v2_content)
+    v2_compact = {
+        'name': 'mixed-v2', 'description': 'Legacy snapshot', 'source': 'user', 'layer': 'user',
+        'skillId': str(uuid4()), 'version': 1, 'documentFingerprint': v2_fingerprint,
+    }
+    v2_payload = {'schemaVersion': 2, 'skills': [{**v2_compact, 'contentDigest': v2_content_digest}]}
+    v2_digest = _canonical_digest(v2_payload)
+    root = tmp_path / 'v2/agent-runs/skill-snapshots'
+    (root / 'blobs').mkdir(parents=True)
+    (root / 'blobs' / (v2_content_digest.split(':', 1)[1] + '.json')).write_text(
+        json.dumps(v2_content, ensure_ascii=False), encoding='utf-8')
+    (root / (v2_digest.split(':', 1)[1] + '.json')).write_text(
+        json.dumps({**v2_payload, 'digest': v2_digest}, ensure_ascii=False), encoding='utf-8')
+    v2_loaded = load_skill_snapshot(tmp_path / 'v2', {'digest': v2_digest, 'skills': [v2_compact]})
+    assert v2_loaded[0]['scripts'] == [] and v2_loaded[0]['scriptTrust'] == 'untrusted'
+    v2_manifest = present(v2_loaded, 'mixed-v2')
+    assert v2_manifest['scripts'] == [] and v2_manifest['scriptTrust'] == 'untrusted'
+    assert 'scripts/Hack.PY' not in v2_manifest['resources']
+    with pytest.raises(ProjectError) as v2_blocked:
+        present(v2_loaded, 'mixed-v2', 'scripts/Hack.PY')
+    assert (v2_blocked.value.status, v2_blocked.value.code) == (403, 'skill_script_untrusted')
+    v2_work = tmp_path / 'v2-work'
+    prepare_skills(v2_work, v2_loaded)
+    assert not (v2_work / '.agents/skills/mixed-v2/scripts/Hack.PY').exists()
+    rewritten = write_skill_snapshot(tmp_path / 'v2-rewrite', v2_loaded)
+    v2_rewritten = load_skill_snapshot(tmp_path / 'v2-rewrite', rewritten)
+    assert present(v2_rewritten, 'mixed-v2')['scripts'] == []
+    prepare_skills(tmp_path / 'v2-rewrite-work', v2_rewritten)
+    assert not (tmp_path / 'v2-rewrite-work/.agents/skills/mixed-v2/scripts/Hack.PY').exists()
+
+
+def test_protected_helper_copy_ignores_replacement_after_validation(tmp_path):
+    entry = entry_from_files('race-skill', trust='confirmed')
+    ref = write_skill_snapshot(tmp_path, [entry])
+    loaded = load_skill_snapshot(tmp_path, ref)
+    work = tmp_path / 'work'
+    prepare_skills(work, loaded)
+    source = work / '.agents/skills/race-skill/scripts/run.py'
+    original = source.read_bytes()
+    protected = helper_script(loaded, 'race-skill', 'scripts/run.py')
+    assert protected != source
+    source.chmod(0o700)
+    source.unlink()
+    source.write_text('print("tampered")\n', encoding='utf-8')
+    assert protected.read_bytes() == original
+    assert stat.S_IMODE(protected.stat().st_mode) == 0o500
+    assert stat.S_IMODE(protected.parent.stat().st_mode) == 0o700
+    result = subprocess.run([sys.executable, '-I', '-B', str(protected), 'arg'],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert 'script-ok arg' in result.stdout
+
+
+def test_multi_entry_manifest_overflow_rejects_before_any_blob(tmp_path, monkeypatch):
+    from opendirector.agent import skill_snapshot
+
+    first = entry_from_files('first-skill', trust='confirmed')
+    second = entry_from_files('second-skill', trust='confirmed')
+    second['description'] = 'x' * 20_000
+    baseline = tmp_path / 'baseline'
+    ref = write_skill_snapshot(baseline, [first])
+    stored = baseline / 'agent-runs/skill-snapshots' / (ref['digest'].split(':', 1)[1] + '.json')
+    monkeypatch.setattr(skill_snapshot, '_SNAPSHOT_MAX_BYTES', stored.stat().st_size + 2000)
+    for label, entries in (
+        ('list', [first, second]),
+        ('generator', (item for item in [first, second])),
+    ):
+        target = tmp_path / label
+        with pytest.raises(ProjectError) as caught:
+            write_skill_snapshot(target, entries)
+        assert (caught.value.status, caught.value.code) == (413, 'skill_too_large')
+        assert not list(target.rglob('*.json'))
+
+
+def test_materialized_modes_are_owner_only(tmp_path):
+    entry = entry_from_files('owner-only', trust='confirmed')
+    ref = write_skill_snapshot(tmp_path, [entry])
+    work = tmp_path / 'work'
+    prepare_skills(work, load_skill_snapshot(tmp_path, ref))
+    root = work / '.agents/skills/owner-only'
+    assert stat.S_IMODE((root / 'SKILL.md').stat().st_mode) == 0o400
+    assert stat.S_IMODE((root / 'references/guide.md').stat().st_mode) == 0o400
+    assert stat.S_IMODE((root / 'scripts/run.py').stat().st_mode) == 0o500
+    assert not (root / 'assets/big.json').exists()
+    for path in root.rglob('*'):
+        if path.is_file():
+            assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0

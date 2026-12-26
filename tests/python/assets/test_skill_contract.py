@@ -188,15 +188,18 @@ def test_contract_import_preview_detail_export_copy_trust_update_and_delete(env)
         assert copied_contract['checksums']['SKILL.md'] == sha256(archive.read('SKILL.md')).hexdigest()
 
     trust = env.client.post(f'/api/library/skills/{skill_id}/trust', json={
-        'operationId': 'contract-trust', 'expectedVersion': 1})
+        'operationId': 'contract-trust', 'expectedVersion': 1,
+        'documentFingerprint': detail['documentFingerprint']})
     assert trust.status_code == 200, trust.text
     assert trust.json()['action'] == 'trust'
     assert trust.json()['item']['scriptTrust'] == 'confirmed'
     replay = env.client.post(f'/api/library/skills/{skill_id}/trust', json={
-        'operationId': 'contract-trust', 'expectedVersion': 1})
+        'operationId': 'contract-trust', 'expectedVersion': 1,
+        'documentFingerprint': detail['documentFingerprint']})
     assert replay.status_code == 200 and replay.json() == trust.json()
     conflict = env.client.post(f'/api/library/skills/{skill_id}/trust', json={
-        'operationId': 'contract-trust', 'expectedVersion': 2})
+        'operationId': 'contract-trust', 'expectedVersion': 2,
+        'documentFingerprint': detail['documentFingerprint']})
     assert conflict.status_code == 409 and conflict.json()['code'] == 'skill_operation_conflict'
     assert env.client.get(f'/api/library/skills/{skill_id}').json()['scriptTrust'] == 'confirmed'
 
@@ -210,11 +213,13 @@ def test_contract_import_preview_detail_export_copy_trust_update_and_delete(env)
     assert env.client.get(f'/api/library/skills/{skill_id}').json()['scriptTrust'] == 'untrusted'
 
     no_trust = env.client.post(f'/api/library/skills/{skill_id}/trust', json={
-        'operationId': 'contract-trust-2', 'expectedVersion': 2})
+        'operationId': 'contract-trust-2', 'expectedVersion': 2,
+        'documentFingerprint': updated.json()['item']['documentFingerprint']})
     assert no_trust.status_code == 409 and no_trust.json()['code'] == 'skill_trust_not_required'
 
     trust_copy = env.client.post(f'/api/library/skills/{copy_id}/trust', json={
-        'operationId': 'contract-trust-copy', 'expectedVersion': 1})
+        'operationId': 'contract-trust-copy', 'expectedVersion': 1,
+        'documentFingerprint': copy_detail['documentFingerprint']})
     assert trust_copy.status_code == 200 and trust_copy.json()['item']['scriptTrust'] == 'confirmed'
 
     deleted = env.client.request('DELETE', f'/api/library/skills/{skill_id}', json={
@@ -360,7 +365,8 @@ def test_readonly_contract_trust_and_invalid_sidecar_isolation(env):
     detail = env.client.get(f"/api/library/skills/{row['id']}", params={'projectId': str(project_id)})
     assert detail.status_code == 200 and detail.json()['scriptTrust'] == 'untrusted'
     trusted = env.client.post(f"/api/library/skills/{row['id']}/trust", json={
-        'operationId': 'project-trust', 'expectedVersion': 1, 'projectId': str(project_id)})
+        'operationId': 'project-trust', 'expectedVersion': 1, 'projectId': str(project_id),
+        'documentFingerprint': row['documentFingerprint']})
     assert trusted.status_code == 200, trusted.text
     assert trusted.json()['item']['scriptTrust'] == 'confirmed'
     assert trusted.json()['source'] == 'project'
@@ -384,7 +390,8 @@ def test_readonly_contract_trust_and_invalid_sidecar_isolation(env):
         'source': 'project', 'projectId': str(project_id), 'layer': 'workspace'}).json()['items']
     assert [item['name'] for item in layers] == ['Workspace-Contract']
     no_script_trust = env.client.post(f"/api/library/skills/{layers[0]['id']}/trust", json={
-        'operationId': 'workspace-trust', 'expectedVersion': 1})
+        'operationId': 'workspace-trust', 'expectedVersion': 1,
+        'documentFingerprint': layers[0]['documentFingerprint']})
     assert (no_script_trust.status_code, no_script_trust.json()['code']) == (
         409, 'skill_trust_not_required')
 
@@ -392,7 +399,8 @@ def test_readonly_contract_trust_and_invalid_sidecar_isolation(env):
     builtin = env.client.get('/api/library/skills', params={'source': 'builtin'}).json()['items'][0]
     assert builtin['scriptTrust'] == 'builtin'
     builtin_trust = env.client.post(f"/api/library/skills/{builtin['id']}/trust", json={
-        'operationId': 'builtin-trust', 'expectedVersion': 1})
+        'operationId': 'builtin-trust', 'expectedVersion': 1,
+        'documentFingerprint': builtin['documentFingerprint']})
     assert (builtin_trust.status_code, builtin_trust.json()['code']) == (409, 'skill_trust_not_required')
     assert env.client.get('/api/library/skills', params={'layer': 'invalid'}).status_code == 422
 
@@ -476,7 +484,8 @@ def test_library_discovery_and_resolution_integrate_contract_trust_and_on_demand
     assert 'yyyyyyyy' not in turn_blob.read_text(encoding='utf-8')
 
     trust = env.client.post(f'/api/library/skills/{skill_id}/trust', json={
-        'operationId': 'integrated-trust', 'expectedVersion': 1})
+        'operationId': 'integrated-trust', 'expectedVersion': 1,
+        'documentFingerprint': response.json()['item']['documentFingerprint']})
     assert trust.status_code == 200 and trust.json()['item']['scriptTrust'] == 'confirmed'
     catalog = asyncio.run(discover(env.local.repository, directory, project_id))
     entries = list(resolve_skill_entries(
@@ -486,7 +495,7 @@ def test_library_discovery_and_resolution_integrate_contract_trust_and_on_demand
     loaded = load_skill_snapshot(env.tmp / 'turns', ref)
     prepare_skills(env.tmp / 'work', loaded)
     helper = helper_script(loaded, 'integrated-contract', 'scripts/run.py')
-    assert helper == env.tmp / 'work/.agents/skills/integrated-contract/scripts/run.py'
+    assert helper != env.tmp / 'work/.agents/skills/integrated-contract/scripts/run.py'
     assert helper.read_text(encoding='utf-8') == 'print("ok")\n'
 
 
@@ -752,7 +761,8 @@ def test_corrupted_stored_user_sidecar_is_degraded_and_not_trusted(env):
     detail = service.get(skill_id)
     assert detail.contract is None and detail.scripts == ()
     trusted = env.client.post(f'/api/library/skills/{skill_id}/trust', json={
-        'operationId': 'corrupt-trust', 'expectedVersion': 1})
+        'operationId': 'corrupt-trust', 'expectedVersion': 1,
+        'documentFingerprint': detail.documentFingerprint})
     assert (trusted.status_code, trusted.json()['code']) == (422, 'skill_contract_invalid')
     assert service.get(skill_id).scriptTrust == 'untrusted'
     catalog = asyncio.run(discover(env.local.repository, directory, project_id))
@@ -773,3 +783,217 @@ def test_corrupted_stored_user_sidecar_is_degraded_and_not_trusted(env):
     root = env.tmp / 'work/.agents/skills/Corrupt-User'
     assert not (root / 'scripts/run.py').exists()
     assert (root / 'skill.json').is_file()
+
+
+def test_script_packages_require_valid_contract_and_classify_mixed_case_scripts(env):
+    import asyncio
+    from opendirector.agent.skill_resources import helper_script, present
+    from opendirector.agent.skill_snapshot import load_skill_snapshot, prepare_skills, write_skill_snapshot
+    from opendirector.agent.skills import resolve_skill_entries, skills as discover
+    import stat
+
+    no_sidecar = zipfile_bytes({
+        'SKILL.md': text_doc('No-Sidecar'),
+        'scripts/Hack.PY': 'print("hack")\n',
+    })
+    preview = env.client.post('/api/library/skills/preview', json={
+        'content': base64.b64encode(no_sidecar).decode('ascii'),
+        'encoding': 'base64', 'format': 'zip'})
+    assert (preview.status_code, preview.json()['code']) == (422, 'skill_contract_invalid')
+    imported = env.client.post('/api/library/skills/import', json={
+        'content': base64.b64encode(no_sidecar).decode('ascii'),
+        'encoding': 'base64', 'format': 'zip', 'operationId': 'no-sidecar-import'})
+    assert (imported.status_code, imported.json()['code']) == (422, 'skill_contract_invalid')
+
+    mixed_reference, _ = package_zip('Mixed-Reference', scripts=[('scripts/Hack.PY', 'print(1)\n')])
+    rejected = env.client.post('/api/library/skills/import', json={
+        'content': base64.b64encode(mixed_reference).decode('ascii'),
+        'encoding': 'base64', 'format': 'zip', 'operationId': 'mixed-reference-import'})
+    assert (rejected.status_code, rejected.json()['code']) == (422, 'skill_contract_invalid')
+
+    def as_executable(contract):
+        next(item for item in contract['resources']
+             if item['path'] == 'scripts/Hack.PY').update(role='script', executable=True)
+
+    mixed_executable, _ = package_zip(
+        'Mixed-Executable', scripts=[('scripts/Hack.PY', 'print("mixed-ok")\n')],
+        contract_mut=as_executable)
+    created = env.client.post('/api/library/skills/import', json={
+        'content': base64.b64encode(mixed_executable).decode('ascii'),
+        'encoding': 'base64', 'format': 'zip', 'operationId': 'mixed-execute-import'})
+    assert created.status_code == 200, created.text
+    receipt = created.json()
+    assert receipt['item']['scripts'] == ['scripts/Hack.PY']
+    assert receipt['item']['scriptTrust'] == 'untrusted'
+
+    project_id, directory = make_project(env.tmp)
+    catalog = asyncio.run(discover(env.local.repository, directory, project_id))
+    entries = list(resolve_skill_entries(
+        env.local.repository, directory, project_id, catalog, ['Mixed-Executable']))
+    ref = write_skill_snapshot(env.tmp / 'mixed-turns', entries)
+    loaded = load_skill_snapshot(env.tmp / 'mixed-turns', ref)
+    manifest = present(loaded, 'Mixed-Executable')
+    assert manifest['scripts'] == [] and manifest['scriptTrust'] == 'untrusted'
+    with pytest.raises(ProjectError) as blocked:
+        present(loaded, 'Mixed-Executable', 'scripts/Hack.PY')
+    assert (blocked.value.status, blocked.value.code) == (403, 'skill_script_untrusted')
+    prepare_skills(env.tmp / 'mixed-work', loaded)
+    root = env.tmp / 'mixed-work/.agents/skills/Mixed-Executable'
+    assert not (root / 'scripts/Hack.PY').exists()
+    assert (root / 'SKILL.md').is_file()
+
+    trust = env.client.post(f"/api/library/skills/{receipt['skillId']}/trust", json={
+        'operationId': 'mixed-trust', 'expectedVersion': 1,
+        'documentFingerprint': receipt['item']['documentFingerprint']})
+    assert trust.status_code == 200, trust.text
+    assert trust.json()['item']['scriptTrust'] == 'confirmed'
+    catalog = asyncio.run(discover(env.local.repository, directory, project_id))
+    entries = list(resolve_skill_entries(
+        env.local.repository, directory, project_id, catalog, ['Mixed-Executable']))
+    ref = write_skill_snapshot(env.tmp / 'mixed-turns', entries)
+    loaded = load_skill_snapshot(env.tmp / 'mixed-turns', ref)
+    assert present(loaded, 'Mixed-Executable')['scripts'] == ['scripts/Hack.PY']
+    assert present(loaded, 'Mixed-Executable', 'scripts/Hack.PY')['content'] == 'print("mixed-ok")\n'
+    prepare_skills(env.tmp / 'mixed-work', loaded)
+    script = env.tmp / 'mixed-work/.agents/skills/Mixed-Executable/scripts/Hack.PY'
+    assert script.is_file() and stat.S_IMODE(script.stat().st_mode) == 0o500
+    helper = helper_script(loaded, 'Mixed-Executable', 'scripts/Hack.PY')
+    assert helper != script and helper.read_bytes() == script.read_bytes()
+    assert script.stat().st_mode & 0o077 == 0
+
+
+def test_trust_requires_reviewed_fingerprint_and_rejects_swapped_packages(env):
+    created, _ = import_zip(
+        env.client, 'Fingerprint-User', scripts=[('scripts/run.py', 'print("user")\n')])
+    assert created.status_code == 200, created.text
+    skill_id = created.json()['skillId']
+    detail = env.client.get(f'/api/library/skills/{skill_id}').json()
+    missing = env.client.post(f'/api/library/skills/{skill_id}/trust', json={
+        'operationId': 'missing-fingerprint', 'expectedVersion': 1})
+    assert (missing.status_code, missing.json()['code']) == (422, 'invalid_input')
+    wrong = 'sha256:' + '0' * 64
+    conflict = env.client.post(f'/api/library/skills/{skill_id}/trust', json={
+        'operationId': 'wrong-fingerprint', 'expectedVersion': 1,
+        'documentFingerprint': wrong})
+    assert (conflict.status_code, conflict.json()['code']) == (409, 'skill_version_conflict')
+    assert env.client.get(f'/api/library/skills/{skill_id}').json()['scriptTrust'] == 'untrusted'
+    trusted = env.client.post(f'/api/library/skills/{skill_id}/trust', json={
+        'operationId': 'correct-fingerprint', 'expectedVersion': 1,
+        'documentFingerprint': detail['documentFingerprint']})
+    assert trusted.status_code == 200, trusted.text
+    replay_changed = env.client.post(f'/api/library/skills/{skill_id}/trust', json={
+        'operationId': 'correct-fingerprint', 'expectedVersion': 1,
+        'documentFingerprint': wrong})
+    assert replay_changed.status_code == 409
+    assert replay_changed.json()['code'] == 'skill_operation_conflict'
+
+    project_id, directory = make_project(env.tmp)
+    layers = [
+        ('project', directory / '.opendirector' / 'skills', str(project_id)),
+        ('workspace', env.tmp / '.opendirector' / 'skills', None),
+    ]
+    for layer, root, scope in layers:
+        name = f'Swap-{layer}'
+        folder, _ = write_project_skill(
+            root, name, scripts=[('scripts/run.py', 'print("A")\n')],
+            resources={'references/guide.md': 'A\n'})
+        params = {'source': 'project', 'projectId': str(project_id), 'layer': layer}
+        original = env.client.get('/api/library/skills', params=params).json()['items'][0]
+        files, _ = package_files(
+            name, scripts=[('scripts/run.py', 'print("B")\n')],
+            resources={'references/guide.md': 'B\n'})
+        for path, content in files.items():
+            target = folder / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        request = {
+            'operationId': f'{layer}-swapped-trust', 'expectedVersion': 1,
+            'documentFingerprint': original['documentFingerprint'],
+        }
+        if scope is not None:
+            request['projectId'] = scope
+        rejected = env.client.post(f"/api/library/skills/{original['id']}/trust", json=request)
+        assert (rejected.status_code, rejected.json()['code']) == (409, 'skill_version_conflict')
+        current = env.client.get('/api/library/skills', params=params).json()['items'][0]
+        assert current['scriptTrust'] == 'untrusted'
+        assert current['documentFingerprint'] != original['documentFingerprint']
+        request['documentFingerprint'] = current['documentFingerprint']
+        approved = env.client.post(f"/api/library/skills/{original['id']}/trust", json=request)
+        assert approved.status_code == 200, approved.text
+        assert approved.json()['item']['scriptTrust'] == 'confirmed'
+        replay = dict(request, documentFingerprint=original['documentFingerprint'])
+        changed_replay = env.client.post(f"/api/library/skills/{original['id']}/trust", json=replay)
+        assert changed_replay.status_code == 409
+        assert changed_replay.json()['code'] == 'skill_operation_conflict'
+        files, _ = package_files(
+            name, scripts=[('scripts/run.py', 'print("A")\n')],
+            resources={'references/guide.md': 'A\n'})
+        for path, content in files.items():
+            (folder / path).write_bytes(content)
+        reverted = env.client.get('/api/library/skills', params=params).json()['items'][0]
+        assert reverted['scriptTrust'] == 'untrusted'
+
+
+def test_missing_or_corrupt_sidecar_blob_degrades_only_the_affected_skill(env):
+    import asyncio
+    from opendirector.agent.skills import resolve_skill_entries, skills as discover
+    from opendirector.infrastructure.skill_library_store import SkillLibraryStore
+
+    project_id, directory = make_project(env.tmp)
+    healthy = env.client.post('/api/library/skills/import', json={
+        'content': text_doc('Healthy-User'), 'operationId': 'healthy-user'})
+    assert healthy.status_code == 200, healthy.text
+    missing, _ = import_zip(
+        env.client, 'Missing-Sidecar', scripts=[('scripts/run.py', 'print("missing")\n')],
+        resources={'references/guide.md': 'missing\n'})
+    corrupt, _ = import_zip(
+        env.client, 'Corrupt-Sidecar-Blob', scripts=[('scripts/run.py', 'print("corrupt")\n')],
+        resources={'references/guide.md': 'corrupt\n'})
+    assert missing.status_code == 200 and corrupt.status_code == 200
+    store = SkillLibraryStore(env.tmp / '.opendirector')
+    index_path = env.tmp / '.opendirector' / 'skill-library' / 'index.json'
+    index = json.loads(index_path.read_text(encoding='utf-8'))
+    missing_sidecar = next(
+        item for item in index['entries'][missing.json()['skillId']]['versions'][-1]['resources']
+        if item['path'] == 'skill.json')
+    corrupt_sidecar = next(
+        item for item in index['entries'][corrupt.json()['skillId']]['versions'][-1]['resources']
+        if item['path'] == 'skill.json')
+    assert missing_sidecar['digest'] != corrupt_sidecar['digest']
+    store.blob_path(missing_sidecar['digest']).unlink()
+    store.blob_path(corrupt_sidecar['digest']).write_bytes(b'{corrupt')
+
+    listing = env.client.get('/api/library/skills', params={
+        'source': 'user', 'search': 'Healthy'})
+    assert listing.status_code == 200, listing.text
+    assert [row['name'] for row in listing.json()['items']] == ['Healthy-User']
+    all_rows = env.client.get('/api/library/skills', params={'source': 'user'})
+    assert all_rows.status_code == 200, all_rows.text
+    rows = {row['name']: row for row in all_rows.json()['items']}
+    assert set(rows) == {'Healthy-User', 'Missing-Sidecar', 'Corrupt-Sidecar-Blob'}
+    for damaged in ('Missing-Sidecar', 'Corrupt-Sidecar-Blob'):
+        assert rows[damaged]['contract'] is None
+        assert rows[damaged]['scripts'] == []
+        assert rows[damaged]['scriptTrust'] == 'untrusted'
+    healthy_detail = env.client.get(f"/api/library/skills/{healthy.json()['skillId']}")
+    assert healthy_detail.status_code == 200, healthy_detail.text
+    missing_detail = env.client.get(f"/api/library/skills/{missing.json()['skillId']}")
+    assert (missing_detail.status_code, missing_detail.json()['code']) == (410, 'skill_blob_missing')
+    corrupt_detail = env.client.get(f"/api/library/skills/{corrupt.json()['skillId']}")
+    assert (corrupt_detail.status_code, corrupt_detail.json()['code']) == (409, 'skill_blob_corrupt')
+
+    catalog = asyncio.run(discover(env.local.repository, directory, project_id))
+    names = [row['name'] for row in catalog]
+    assert 'Healthy-User' in names and 'Missing-Sidecar' in names
+    entries = list(resolve_skill_entries(
+        env.local.repository, directory, project_id, catalog,
+        ['Missing-Sidecar', 'Healthy-User', 'Corrupt-Sidecar-Blob'],
+        required_names={'Healthy-User'}))
+    assert [entry['name'] for entry in entries] == ['Healthy-User']
+    for name, status, code in [('Missing-Sidecar', 410, 'skill_blob_missing'),
+                               ('Corrupt-Sidecar-Blob', 409, 'skill_blob_corrupt')]:
+        with pytest.raises(ProjectError) as failed:
+            list(resolve_skill_entries(
+                env.local.repository, directory, project_id, catalog, [name],
+                required_names={name}))
+        assert (failed.value.status, failed.value.code) == (status, code)

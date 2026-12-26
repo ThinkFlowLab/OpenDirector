@@ -2006,6 +2006,7 @@ export interface SkillTrustRecordInput extends ContractInput {
 export interface SkillTrustRequestInput extends ContractInput {
   readonly operationId: string;
   readonly expectedVersion: number;
+  readonly documentFingerprint: string;
   readonly projectId?: string | null;
 }
 
@@ -4682,6 +4683,7 @@ export interface SkillTrustRecord extends Contract {
 export interface SkillTrustRequest extends Contract {
   readonly operationId: string;
   readonly expectedVersion: number;
+  readonly documentFingerprint: string;
   readonly projectId: string | null;
 }
 

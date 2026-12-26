@@ -43,10 +43,12 @@ from opendirector.agent.references import TurnReference, resolve_turn_references
 from opendirector.agent.citations import referenced_sources, with_trace_sources
 from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog_cached, runtime_status
 from opendirector.agent.skills import (
-    SkillCatalog, legacy_skill_entries, resolve_skill_entries, skills,
+    SkillCatalog, legacy_skill_entries, resolve_skill_entries, skills, snapshot_preflight_entries,
 )
 from opendirector.agent.skill_resources import present as present_skills
-from opendirector.agent.skill_snapshot import load_skill_snapshot, write_skill_snapshot
+from opendirector.agent.skill_snapshot import (
+    load_skill_snapshot, preflight_skill_snapshot, write_skill_snapshot,
+)
 from opendirector.application.providers.model_availability import requests_for
 from opendirector.domain.creation.base import agent_call_command_id, agent_command_id
 from opendirector.domain.projects import ProjectError
@@ -1685,15 +1687,20 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 all_names = [item['name'] for item in discovered]
 
                 def persist():
+                    required = set(selected_names)
                     if isinstance(discovered, SkillCatalog):
+                        preflight_skill_snapshot(
+                            snapshot_preflight_entries(discovered, project_id),
+                            required_names=required,
+                        )
                         resolved = resolve_skill_entries(
                             projects.local.repository, directory, project_id,
-                            discovered, all_names, required_names=set(selected_names))
+                            discovered, all_names, required_names=required)
                     else:
                         resolved = legacy_skill_entries(
-                            discovered, all_names, required_names=set(selected_names))
+                            discovered, all_names, required_names=required)
                     return write_skill_snapshot(
-                        directory, resolved, required_names=set(selected_names))
+                        directory, resolved, required_names=required)
 
                 skill_snapshot_ref = await asyncio.to_thread(persist)
                 available = None

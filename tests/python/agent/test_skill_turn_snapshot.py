@@ -1111,3 +1111,27 @@ def test_pre_upgrade_task_continuation_without_snapshot_is_rejected(tmp_path, mo
     assert confirm.json()['code'] == 'skill_snapshot_unavailable'
     assert len(calls) == 1
     client.close()
+
+
+def test_admission_preflights_compact_catalog_before_resolving_bodies(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    skills_dir = project_dir(tmp_path, project_id) / '.opendirector' / 'skills'
+    for name, description in (('a-small', 'Small skill'), ('b-large', 'x' * 20000)):
+        folder = skills_dir / name
+        folder.mkdir(parents=True)
+        (folder / 'SKILL.md').write_text(
+            skill_doc(name, description, 'Body\n'), encoding='utf-8')
+    monkeypatch.setattr(skill_snapshot, '_SNAPSHOT_MAX_BYTES', 4096)
+
+    def unexpected_resolve(*args, **kwargs):
+        raise AssertionError('resolve_skill_entries called before metadata preflight')
+
+    monkeypatch.setattr(agent, 'resolve_skill_entries', unexpected_resolve)
+    rejected = client.post(path + '/messages', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'Use the small skill',
+        'skills': ['a-small']})
+    assert rejected.status_code == 413, rejected.text
+    assert rejected.json()['code'] == 'skill_too_large'
+    assert client.get(path).json()['messages'] == []
+    assert not list(project_dir(tmp_path, project_id).rglob('agent-runs/skill-snapshots/*.json'))
+    client.close()

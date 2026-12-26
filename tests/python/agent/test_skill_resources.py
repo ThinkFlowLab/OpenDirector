@@ -1,6 +1,7 @@
 """Public skill documents and local helper identity."""
 import os
 import shutil
+import stat
 
 import pytest
 
@@ -36,7 +37,11 @@ def test_public_catalog_and_content(skill):
     assert 'filePath' not in result
     assert result['instructions'] == 'Instructions'
     assert result['scripts'] == []
-    assert result['resources'] == ['references/中文.md', 'scripts/helper.py', 'scripts/template.jinja']
+    assert result['scriptTrust'] == 'untrusted'
+    assert result['resources'] == ['references/中文.md', 'scripts/template.jinja']
+    with pytest.raises(ProjectError) as blocked:
+        present(rows, 'example', 'scripts/helper.py')
+    assert (blocked.value.status, blocked.value.code) == (403, 'skill_script_untrusted')
     assert present(rows, 'example', 'references/中文.md') == {
         'name': 'example', 'path': 'references/中文.md', 'content': '工作流',
         'digest': 'sha256:c71d0bca46eb0d78ca37dfddc72fde24393e653377e9a7168498ab3206dd5165'}
@@ -46,11 +51,14 @@ def test_public_catalog_and_content(skill):
         assert caught.value.code == code
 
 
-def test_digest_covers_helper_and_template_across_copies(skill, tmp_path):
+def test_digest_covers_listed_resources_and_ignores_untrusted_helper(skill, tmp_path):
     copy = shutil.copytree(skill, tmp_path / 'copy' / 'example')
     digest = present(catalog(skill), 'example')['digest']
     assert present(catalog(copy), 'example')['digest'] == digest
-    for path in ['scripts/helper.py', 'scripts/template.jinja', 'SKILL.md']:
+    (copy / 'scripts/helper.py').write_text('changed')
+    assert present(catalog(copy), 'example')['digest'] == digest
+    shutil.copyfile(skill / 'scripts/helper.py', copy / 'scripts/helper.py')
+    for path in ['scripts/template.jinja', 'SKILL.md', 'references/中文.md']:
         (copy / path).write_text('changed')
         assert present(catalog(copy), 'example')['digest'] != digest
         shutil.copyfile(skill / path, copy / path)
@@ -101,7 +109,10 @@ def test_only_local_builtin_scripts_can_run(skill, tmp_path, monkeypatch):
     monkeypatch.setattr(installation, 'builtin_skills', lambda: tmp_path)
     local = catalog(skill, 'builtin')
     assert present(local, 'example')['scripts'] == ['scripts/helper.py']
-    assert helper_script(local, 'example', 'scripts/helper.py') == skill / 'scripts/helper.py'
+    helper = helper_script(local, 'example', 'scripts/helper.py')
+    assert helper != skill / 'scripts/helper.py'
+    assert helper.read_bytes() == (skill / 'scripts/helper.py').read_bytes()
+    assert stat.S_IMODE(helper.stat().st_mode) == 0o500
     other = shutil.copytree(skill, tmp_path / 'workspace' / 'example')
     for rows in [catalog(skill), catalog(other, 'workspace'), catalog(other, 'builtin')]:
         with pytest.raises(ProjectError) as caught:
