@@ -229,7 +229,8 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     creation_generation.publish_activity = event_hub.publish_job_activity
     app.include_router(update_routes(store.state_dir, desktop_updates))
     app.include_router(creation_routes(creation_projects, creation_generation,
-        prompt_optimization, event_hub=event_hub, workshop=character_workshop, linked_imports=linked_imports))
+        prompt_optimization, event_hub=event_hub, workshop=character_workshop, linked_imports=linked_imports,
+        local_web=lan_access is None and desktop_updates is None and desktop_media is None))
     app.include_router(agent_routes(creation_projects, creation_generation, model_configs, chat_provider, active=active_agents, event_hub=event_hub))
     app.include_router(memory_routes(creation_projects))
     app.include_router(motion_routes(motion_generation, projects=creation_projects))

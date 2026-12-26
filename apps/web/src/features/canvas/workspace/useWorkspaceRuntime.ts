@@ -173,7 +173,6 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
     backendCatalog.availabilityRevision,
     t,
   );
-  const setupChecked = useRef(false);
   const theme = useTheme();
   const serviceRuns = useRef(new Map<string, ServiceRun>());
   // Jobs seen running in this session. Only their results can still be
@@ -361,7 +360,6 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
   runtime.setJobs = setJobs;
   runtime.readJobs = readJobs;
   runtime.toolCatalog = toolCatalog;
-  runtime.setupChecked = setupChecked;
   runtime.theme = theme;
   runtime.serviceRuns = serviceRuns;
   runtime.generationByNode = generationByNode;
