@@ -245,6 +245,8 @@ Changing or clearing the character default affects future character selections. 
 
 Open **Generation history** at the top right to view task progress, results, and failure details.
 
+If the latest video attempt runs into a problem, the node keeps the previous video and shows the reason and next step, even after a reload. After a timeout the provider may still be generating the video. Choose **Check original task** to check progress. If the video is ready but the download failed, choose **Resume download** to retrieve the original result. Neither action submits a new generation request. If the submission status is unknown, check the provider console before trying again to avoid duplicate charges.
+
 - You can request cancellation of queued or running tasks.
 - For recoverable interrupted tasks, choose **Continue checking the original task**.
 - If the submission status is unknown, first check whether the server accepted the task before deciding to generate again. This avoids duplicate submissions.
@@ -276,6 +278,16 @@ In **Create with chat**, assets the assistant writes to the project and complete
 - Select **View on canvas** to switch to the canvas and select the corresponding node. A hidden node is shown again. If no node displays that version yet, the canvas adds one for the existing asset. Viewing a candidate or earlier version preserves the generation node’s current result.
 
 For a local edit, open **Project assets** in the toolbar below the chat input. Search for an asset from this project and add it to your draft, or select **Import media** and **New timeline**. In the timeline editor, add the imported media to a track. You can save the edit, render an MP4 in the browser, publish it to the project, or download it. Import and local editing work before you send a message or configure a model.
+
+For assistants that support **Ask**, select it in the composer. Open a question to choose an option or type your own answer. After deferring a question, you can keep drafting a message and reopen any question that is still pending. Sending a new message in **Ask** mode invalidates the previous question for the current task.
+
+If you reload the same tab after your answer is saved while the reply is still streaming, the assistant continues once when the reply finishes. **Stop** keeps your answer for manual continuation. A plan awaiting confirmation uses the asset versions you reviewed. If a reference changes or is deleted, select the inputs again and send a new request.
+
+In **Auto**, ordinary progress plans run under the existing permissions without a confirmation card. After answering a question, use **Adjust plan** on that task’s card to revise the steps or keep an earlier result. Check the current version before choosing **Confirm and execute**. Review-only plans and preview windows have no execution controls. After an interruption, check the saved results before retrying.
+
+If a step fails, choose **Adjust plan**. For previous writes, choose **Keep result** for an unchanged step or **Run again** to repeat it. Repeating a step can duplicate changes or incur charges. Saving a revised plan requires a new confirmation before execution.
+
+If the plan changed while editing or saving, copy any text you need from **Unsaved changes** into the latest plan before reloading. Review your step choices again. When uploading an attachment to a regular message, wait for the upload to finish before reopening a deferred question. The attachment stays in the regular draft.
 
 When the latest reply offers next steps, three to five suggested replies appear beneath it and stay visible as you type. Select one to fill the composer or replace the text you have already written. Attachments, references and skills stay in your draft. You can edit the text or undo the replacement. Press **Send** or `Enter` when you are ready.
 
