@@ -325,6 +325,38 @@ def test_hard_checks_require_asset_content_receipt_objects_and_observed_commands
     assert mismatch_artifact['provenanceLinked'] is False
     assert 'agent provenance turn mismatch' in mismatch_artifact['detail']
 
+    generated_snapshot = _snapshot_with_asset()[0]
+    generated_snapshot['assets'][0]['provenance'] = {'source': 'generated', 'jobId': 'job-1'}
+    generated_snapshot.update({
+        'jobs': [{'id': 'job-1', 'adopted': False}],
+        'results': [{'id': 'result-1', 'jobId': 'job-1', 'asset': {'assetId': 'A'}}],
+        'generationSpecs': [{'id': 'spec-1', 'currentResultId': None}],
+    })
+    generated_checks, passed, _ = _evaluate_hard_checks(
+        case, generated_snapshot, {}, [_receipt()], observed, 'http://invalid', 'p1', {}, 1.0,
+        tmp_path, run_dir, [], {'A': content},
+    )
+    assert passed is False
+    generated_artifact = next(item for item in generated_checks if item['kind'] == 'artifact')
+    assert generated_artifact['adoptionLinked'] is False
+    assert 'generated artifact not adopted by current generation result' in generated_artifact['detail']
+    generated_snapshot['jobs'][0]['adopted'] = True
+    generated_checks, passed, _ = _evaluate_hard_checks(
+        case, generated_snapshot, {}, [_receipt()], observed, 'http://invalid', 'p1', {}, 1.0,
+        tmp_path, run_dir, [], {'A': content},
+    )
+    assert passed is False
+    generated_artifact = next(item for item in generated_checks if item['kind'] == 'artifact')
+    assert generated_artifact['adoptionLinked'] is False
+    generated_snapshot['generationSpecs'][0]['currentResultId'] = 'result-1'
+    generated_checks, passed, _ = _evaluate_hard_checks(
+        case, generated_snapshot, {}, [_receipt()], observed, 'http://invalid', 'p1', {}, 1.0,
+        tmp_path, run_dir, [], {'A': content},
+    )
+    assert passed is True
+    generated_artifact = next(item for item in generated_checks if item['kind'] == 'artifact')
+    assert generated_artifact['adoptionLinked'] is True
+
 
 def test_ffprobe_assertions_cover_media_metadata():
     probe = {
@@ -621,6 +653,8 @@ def test_model_config_loader_redacts_secret_from_public_metadata(tmp_path, monke
     assert loaded['worker']['modelId'] == 'model-a'
     assert 'apiKey' not in loaded['public']
     assert secret not in json.dumps(loaded['public'])
+    assert 'store' not in loaded['public']
+    assert str(store) not in json.dumps(loaded['public'])
     assert loaded['public']['source'] == 'model-config'
     assert loaded['public']['configId'] == '11111111-1111-4111-8111-111111111111'
     with pytest.raises(RuntimeError):

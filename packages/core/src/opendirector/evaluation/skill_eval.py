@@ -542,6 +542,26 @@ def _receipt_mentions_asset(receipts: list[dict[str, Any]], asset_id: str | None
     return False
 
 
+def _generation_adopted(snapshot: dict[str, Any], provenance: Any, asset_id: str | None) -> bool:
+    if not isinstance(provenance, dict) or provenance.get('source') != 'generated':
+        return True
+    job_id = provenance.get('jobId')
+    if not job_id or not asset_id:
+        return False
+    results = [item for item in (snapshot.get('results') or []) if isinstance(item, dict)]
+    jobs = [item for item in (snapshot.get('jobs') or []) if isinstance(item, dict)]
+    specs = [item for item in (snapshot.get('generationSpecs') or []) if isinstance(item, dict)]
+    if not any(str(result.get('jobId')) == str(job_id) and isinstance(result.get('asset'), dict)
+               and str(result['asset'].get('assetId')) == asset_id for result in results):
+        return False
+    job = next((item for item in jobs if str(item.get('id')) == str(job_id)), None)
+    if not job or job.get('adopted') is not True:
+        return False
+    adopted_results = {str(spec.get('currentResultId')) for spec in specs if spec.get('currentResultId')}
+    return any(str(result.get('id')) in adopted_results and str(result.get('jobId')) == str(job_id)
+               for result in results)
+
+
 def _read_asset_content(base: str, project_id: str, asset_id: str,
                         headers: dict[str, str], timeout: float) -> bytes | None:
     status, body, _ = _http(
@@ -637,6 +657,10 @@ def _evaluate_hard_checks(case: dict[str, Any], snapshot: dict[str, Any], histor
                 provenance_ok = False
                 passed = False
                 details.append('agent provenance turn mismatch')
+            generation_adopted = _generation_adopted(snapshot, provenance, asset_id)
+            if not generation_adopted:
+                passed = False
+                details.append('generated artifact not adopted by current generation result')
             detail = next((receipt for receipt in receipts
                            if isinstance(receipt, dict)
                            and _receipt_mentions_asset([receipt], asset_id, revision)), None)
@@ -661,7 +685,7 @@ def _evaluate_hard_checks(case: dict[str, Any], snapshot: dict[str, Any], histor
                 'receiptLinked': bool(detail),
                 'receiptId': detail.get('commandId') if isinstance(detail, dict) else None,
                 'provenanceLinked': provenance_ok,
-                'adoptionLinked': bool(detail) and provenance_ok,
+                'adoptionLinked': bool(detail) and provenance_ok and generation_adopted,
                 'reimportVerified': reimport_verified,
                 **({'ffprobeOk': True} if probe is not None and passed else {}),
             })
