@@ -329,7 +329,10 @@ def test_hard_checks_require_asset_content_receipt_objects_and_observed_commands
     generated_snapshot['assets'][0]['provenance'] = {'source': 'generated', 'jobId': 'job-1'}
     generated_snapshot.update({
         'jobs': [{'id': 'job-1', 'adopted': False}],
-        'results': [{'id': 'result-1', 'jobId': 'job-1', 'asset': {'assetId': 'A'}}],
+        'results': [
+            {'id': 'result-1', 'jobId': 'job-1', 'asset': {'assetId': 'A'}},
+            {'id': 'result-2', 'jobId': 'job-1', 'asset': {'assetId': 'B'}},
+        ],
         'generationSpecs': [{'id': 'spec-1', 'currentResultId': None}],
     })
     generated_checks, passed, _ = _evaluate_hard_checks(
@@ -340,7 +343,7 @@ def test_hard_checks_require_asset_content_receipt_objects_and_observed_commands
     generated_artifact = next(item for item in generated_checks if item['kind'] == 'artifact')
     assert generated_artifact['adoptionLinked'] is False
     assert 'generated artifact not adopted by current generation result' in generated_artifact['detail']
-    generated_snapshot['jobs'][0]['adopted'] = True
+    generated_snapshot['generationSpecs'][0]['currentResultId'] = 'result-2'
     generated_checks, passed, _ = _evaluate_hard_checks(
         case, generated_snapshot, {}, [_receipt()], observed, 'http://invalid', 'p1', {}, 1.0,
         tmp_path, run_dir, [], {'A': content},
@@ -356,6 +359,14 @@ def test_hard_checks_require_asset_content_receipt_objects_and_observed_commands
     assert passed is True
     generated_artifact = next(item for item in generated_checks if item['kind'] == 'artifact')
     assert generated_artifact['adoptionLinked'] is True
+    generated_snapshot['results'][0]['asset']['assetId'] = 'B'
+    generated_checks, passed, _ = _evaluate_hard_checks(
+        case, generated_snapshot, {}, [_receipt()], observed, 'http://invalid', 'p1', {}, 1.0,
+        tmp_path, run_dir, [], {'A': content},
+    )
+    assert passed is False
+    generated_artifact = next(item for item in generated_checks if item['kind'] == 'artifact')
+    assert generated_artifact['adoptionLinked'] is False
 
 
 def test_ffprobe_assertions_cover_media_metadata():

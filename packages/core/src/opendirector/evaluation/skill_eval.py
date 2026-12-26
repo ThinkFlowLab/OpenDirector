@@ -549,17 +549,11 @@ def _generation_adopted(snapshot: dict[str, Any], provenance: Any, asset_id: str
     if not job_id or not asset_id:
         return False
     results = [item for item in (snapshot.get('results') or []) if isinstance(item, dict)]
-    jobs = [item for item in (snapshot.get('jobs') or []) if isinstance(item, dict)]
     specs = [item for item in (snapshot.get('generationSpecs') or []) if isinstance(item, dict)]
-    if not any(str(result.get('jobId')) == str(job_id) and isinstance(result.get('asset'), dict)
-               and str(result['asset'].get('assetId')) == asset_id for result in results):
-        return False
-    job = next((item for item in jobs if str(item.get('id')) == str(job_id)), None)
-    if not job or job.get('adopted') is not True:
-        return False
     adopted_results = {str(spec.get('currentResultId')) for spec in specs if spec.get('currentResultId')}
     return any(str(result.get('id')) in adopted_results and str(result.get('jobId')) == str(job_id)
-               for result in results)
+               and isinstance(result.get('asset'), dict)
+               and str(result['asset'].get('assetId')) == asset_id for result in results)
 
 
 def _read_asset_content(base: str, project_id: str, asset_id: str,
