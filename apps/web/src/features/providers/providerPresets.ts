@@ -310,6 +310,20 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     authMode: "bearer",
   },
   {
+    id: "martllm",
+    logoOrganization: "MartLLM",
+    name: "MartLLM",
+    kinds: ["agent", "image", "audio"],
+    url: "https://api.martllm.com/v1",
+    protocol: "openai",
+    connectionType: "api",
+    authMode: "bearer",
+    modelsByKind: {
+      image: ["google/nano-banana-3", "bytedance/seedream-v5-5"],
+      audio: ["venice/kokoro-tts"],
+    },
+  },
+  {
     id: "zhipu",
     logoOrganization: "zai-org",
     name: "智谱 BigModel",
