@@ -681,8 +681,8 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         return assets.get(project_id, asset_id)
 
     @router.get('/projects/{project_id}/assets/{asset_id}/text')
-    def read_asset_text(project_id: UUID, asset_id: UUID):
-        return assets.read_text(project_id, asset_id)
+    def read_asset_text(project_id: UUID, asset_id: UUID, canvas: bool = False):
+        return assets.read_text(project_id, asset_id, canvas=canvas)
 
     @router.get('/projects/{project_id}/assets/{asset_id}/thumbnail')
     def thumbnail(project_id: UUID, asset_id: UUID):
