@@ -1325,7 +1325,7 @@ class SkillLibrary:
         try:
             contract = parse_contract_schema(item.data, metadata.name)
         except (SkillContractInvalidError, SkillContractTooLargeError):
-            raise _contract_error() from None
+            return None, None, ()
         return contract, contract_fingerprint(contract), contract_scripts(contract)
 
     def _remember_readonly(self, cache_key, signature, meta: _ReadOnlyMeta | None,
@@ -1384,15 +1384,16 @@ class SkillLibrary:
                         normalized_sidecar, sidecar_text = _normalize_text_bytes(Path(sidecar_path).read_bytes())
                         if sidecar_text is None:
                             raise SkillContractInvalidError('skill.json is not UTF-8')
-                        files_digest = {'SKILL.md': document_bytes}
-                        for rel, abs_path, _ in sorted_files:
-                            if rel in {'SKILL.md', 'skill.json'}:
-                                continue
-                            normalized_file, _ = _normalize_text_bytes(Path(abs_path).read_bytes())
-                            files_digest[rel] = normalized_file
-                        contract, contract_digest = parse_contract_files(
-                            normalized_sidecar, metadata.name, files_digest,
-                        )
+                        contract = parse_contract_schema(normalized_sidecar, metadata.name)
+                        physical = {rel for rel, _, _ in sorted_files
+                                    if rel not in {'SKILL.md', 'skill.json'}}
+                        if {item.path for item in contract.resources} != physical:
+                            raise SkillContractInvalidError('declared resources must match package files')
+                        if set(contract.checksums) != {'SKILL.md', *physical}:
+                            raise SkillContractInvalidError('checksums must cover SKILL.md and every declared resource')
+                        if contract.checksums['SKILL.md'] != hashlib.sha256(document_bytes).hexdigest():
+                            raise SkillContractInvalidError('SKILL.md checksum mismatch')
+                        contract_digest = contract_fingerprint(contract)
                     except (OSError, SkillContractInvalidError, SkillContractTooLargeError, ValueError):
                         contract = None
                         contract_digest = None
@@ -1488,7 +1489,24 @@ class SkillLibrary:
             contract=contract, contract_digest=contract_digest, scripts=scripts,
         )
 
-    def _readonly_fingerprint(self, meta: _ReadOnlyMeta) -> str:
+    @staticmethod
+    def _readonly_contract_matches(contract: SkillContract, resources: dict[str, bytes],
+                                   document_digest: str) -> bool:
+        declared = {item.path: item for item in contract.resources}
+        if set(declared) != set(resources):
+            return False
+        if contract.checksums.get('SKILL.md') != document_digest:
+            return False
+        for path, item in declared.items():
+            data = resources[path]
+            if len(data) != item.size:
+                return False
+            digest = hashlib.sha256(data).hexdigest()
+            if digest != item.sha256 or digest != contract.checksums.get(path):
+                return False
+        return True
+
+    def _readonly_fingerprint(self, meta: _ReadOnlyMeta) -> str | None:
         cache_key = self._readonly_cache_key(meta.root, meta.source, meta.layer, meta.project_id)
         with self._cache_lock:
             cached = self._readonly_cache.get(cache_key)
@@ -1496,15 +1514,24 @@ class SkillLibrary:
                     and cached.fingerprint is not None):
                 self._readonly_cache.move_to_end(cache_key)
                 return cached.fingerprint
+        if meta.contract_error:
+            return None
         try:
             digest = hashlib.sha256()
+            normalized_files: dict[str, bytes] = {}
             for rel, path in meta.files:
                 if rel == 'SKILL.md':
                     content_digest = meta.document_digest
                 else:
                     normalized_bytes, _ = _normalize_text_bytes(path.read_bytes())
+                    if rel != 'skill.json':
+                        normalized_files[rel] = normalized_bytes
                     content_digest = hashlib.sha256(normalized_bytes).digest()
                 digest.update(rel.encode('utf-8') + b'\0' + content_digest)
+            if meta.contract is not None and not self._readonly_contract_matches(
+                    meta.contract, normalized_files, meta.document_digest.hex()):
+                meta.contract_error = True
+                return None
             fingerprint = 'sha256:' + digest.hexdigest()
         except OSError:
             raise _ReadOnlySnapshotChanged() from None
@@ -1671,9 +1698,10 @@ class SkillLibrary:
             try:
                 contract = parse_contract_schema(data, latest.metadata.name)
             except (SkillContractInvalidError, SkillContractTooLargeError):
-                raise _contract_error() from None
-            contract_digest = contract_fingerprint(contract)
-            scripts = contract_scripts(contract)
+                contract = None
+            else:
+                contract_digest = contract_fingerprint(contract)
+                scripts = contract_scripts(contract)
         return _Candidate(
             id=entry.id,
             source='user',

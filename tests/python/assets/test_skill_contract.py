@@ -14,6 +14,7 @@ import pytest
 from opendirector import installation
 from opendirector.agent.skill_resources import SKILL_ENGLISH
 from opendirector.application.library.skill_library import SkillLibrary
+from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.wiring import configure_runtime
@@ -475,3 +476,118 @@ def test_library_discovery_and_resolution_integrate_contract_trust_and_on_demand
     helper = helper_script(loaded, 'integrated-contract', 'scripts/run.py')
     assert helper == env.tmp / 'work/.agents/skills/integrated-contract/scripts/run.py'
     assert helper.read_text(encoding='utf-8') == 'print("ok")\n'
+
+
+def test_v1_index_entry_with_invalid_legacy_sidecar_lists_gets_and_deletes(env):
+    from opendirector.application.library.skill_library import _document_fingerprint
+    from opendirector.infrastructure.skill_library_store import SkillLibraryStore
+
+    response = env.client.post('/api/library/skills/import', json={
+        'content': text_doc('legacy-sidecar'), 'operationId': 'legacy-sidecar-create'})
+    assert response.status_code == 200, response.text
+    skill_id = response.json()['skillId']
+    index_path = env.tmp / '.opendirector' / 'skill-library' / 'index.json'
+    modern = json.loads(index_path.read_text(encoding='utf-8'))
+    entry = modern['entries'][skill_id]
+    version = entry['versions'][0]
+    sidecar = b'{"schemaVersion": 1, "name": "arbitrary legacy resource"}'
+    store = SkillLibraryStore(env.tmp / '.opendirector')
+    store.put_blob(sidecar)
+    version['resources'] = [*version['resources'], {
+        'path': 'skill.json', 'digest': sha256(sidecar).hexdigest(), 'size': len(sidecar),
+    }]
+    version['documentFingerprint'] = _document_fingerprint({
+        'SKILL.md': version['document'].encode('utf-8'), 'skill.json': sidecar,
+    })
+    v1 = {
+        'version': 1,
+        'revision': modern['revision'],
+        'entries': modern['entries'],
+        'operations': {},
+    }
+    for key, operation in modern['operations'].items():
+        receipt = {k: v for k, v in operation['response'].items() if k not in {'source', 'sha256'}}
+        receipt['item'] = {k: v for k, v in receipt['item'].items()
+                           if k not in {'contract', 'contractDigest', 'scripts', 'scriptTrust'}}
+        generated = dict(operation)
+        generated['response'] = receipt
+        v1['operations'][key] = generated
+    index_path.write_text(json.dumps(v1, ensure_ascii=False), encoding='utf-8')
+    service = SkillLibrary(CreationProjects(env.local))
+    items = service.list(source='user').items
+    assert [item.name for item in items] == ['legacy-sidecar']
+    assert items[0].contract is None and items[0].scripts == ()
+    detail = service.get(skill_id)
+    assert detail.contract is None and detail.scripts == ()
+    assert {item.path for item in detail.resources} == {'skill.json'}
+    deleted = env.client.request('DELETE', f'/api/library/skills/{skill_id}', json={
+        'operationId': 'legacy-sidecar-delete', 'expectedVersion': 1})
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()['state'] == 'deleted'
+    written = json.loads(index_path.read_text(encoding='utf-8'))
+    assert written['version'] == 2
+
+
+@pytest.mark.parametrize('bad_version', [True, 1.0])
+def test_index_rejects_non_integer_v1_version_without_overwrite(env, bad_version):
+    response = env.client.post('/api/library/skills/import', json={
+        'content': text_doc('version-shape'), 'operationId': 'version-shape-create'})
+    assert response.status_code == 200, response.text
+    index_path = env.tmp / '.opendirector' / 'skill-library' / 'index.json'
+    modern = json.loads(index_path.read_text(encoding='utf-8'))
+    v1 = {
+        'version': bad_version,
+        'revision': modern['revision'],
+        'entries': modern['entries'],
+        'operations': {},
+    }
+    for key, operation in modern['operations'].items():
+        receipt = {k: v for k, v in operation['response'].items() if k not in {'source', 'sha256'}}
+        receipt['item'] = {k: v for k, v in receipt['item'].items()
+                           if k not in {'contract', 'contractDigest', 'scripts', 'scriptTrust'}}
+        generated = dict(operation)
+        generated['response'] = receipt
+        v1['operations'][key] = generated
+    raw = json.dumps(v1, ensure_ascii=False).encode('utf-8')
+    index_path.write_bytes(raw)
+    service = SkillLibrary(CreationProjects(env.local))
+    with pytest.raises(ProjectError) as caught:
+        service.list(source='user')
+    assert caught.value.code == 'skill_storage_corrupt'
+    assert index_path.read_bytes() == raw
+
+
+def test_readonly_sidecar_validation_defers_off_page_resource_reads(env, monkeypatch):
+    project_id, directory = make_project(env.tmp)
+    root = directory / '.opendirector' / 'skills'
+    payload = json.dumps({'payload': 'z' * (32 * 1024)})
+    for name in ('side-a', 'side-b', 'side-c', 'side-d'):
+        write_project_skill(root, name, resources={'assets/large.json': payload})
+    service = SkillLibrary(CreationProjects(env.local))
+    reads = {}
+    original_read = Path.read_bytes
+
+    def recording_read(self):
+        data = original_read(self)
+        reads[self] = reads.get(self, 0) + len(data)
+        return data
+
+    monkeypatch.setattr(Path, 'read_bytes', recording_read)
+    listing = service.list(source='project', project_id=project_id, limit=2)
+    assert [item.name for item in listing.items] == ['side-a', 'side-b']
+    assert listing.nextCursor is not None
+    for name in ('side-a', 'side-b'):
+        folder = root / name
+        assert folder / 'SKILL.md' in reads and folder / 'skill.json' in reads
+        assert folder / 'assets' / 'large.json' in reads
+    for name in ('side-c', 'side-d'):
+        folder = root / name
+        assert folder / 'SKILL.md' in reads and folder / 'skill.json' in reads
+        assert folder / 'assets' / 'large.json' not in reads
+    for item in listing.items:
+        assert item.contract is not None
+        assert item.contractDigest is not None and item.contractDigest.startswith('sha256:')
+    page = listing.items[0]
+    detail = service.get(page.id, project_id=project_id)
+    assert detail.contract == page.contract
+    assert detail.documentFingerprint == page.documentFingerprint

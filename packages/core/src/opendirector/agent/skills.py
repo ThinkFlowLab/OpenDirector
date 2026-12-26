@@ -197,6 +197,7 @@ def _content_entry(row: dict, content) -> dict:
         'scripts': list(content.scripts),
         'scriptTrust': content.script_trust,
         'scriptApproval': content.script_approval,
+        'scriptProjectId': content.project_id if content.script_trust == 'confirmed' else None,
         'onDemandPaths': list(contract_on_demand_paths(content.contract)),
     }
 
@@ -394,6 +395,7 @@ def _legacy_entry(row: dict) -> dict:
         'scripts': scripts,
         'scriptTrust': script_trust,
         'scriptApproval': None,
+        'scriptProjectId': None,
         'onDemandPaths': on_demand,
     }
 

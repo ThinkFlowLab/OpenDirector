@@ -119,3 +119,101 @@ def test_agent_cli_reads_turn_snapshot(catalog, tmp_path):
         result = asyncio.run(run())
     assert result.returncode == 0, result.stderr or result.stdout
     assert json.loads(result.stdout)['instructions'].endswith('Plan a shot.')
+
+
+def cli_contract_files(name, script_text):
+    from hashlib import sha256
+    document = f'---\nname: {name}\ndescription: Cli script\n---\n\nUse it.\n'
+    files = {'SKILL.md': document.encode('utf-8'), 'scripts/run.py': script_text.encode('utf-8')}
+    declared = [{
+        'path': 'scripts/run.py', 'role': 'script', 'load': 'turn', 'executable': True,
+        'size': len(files['scripts/run.py']), 'sha256': sha256(files['scripts/run.py']).hexdigest(),
+    }]
+    contract = {
+        'schemaVersion': 1,
+        'name': name,
+        'displayName': {'zh-CN': '命令行技能', 'en-US': 'Cli Skill'},
+        'description': {'zh-CN': '中文描述', 'en-US': 'English description'},
+        'version': '1.0.0',
+        'license': 'MIT',
+        'compatibleRuntime': ['*'],
+        'dependencies': [],
+        'resources': declared,
+        'entry': 'SKILL.md',
+        'checksums': {'SKILL.md': sha256(files['SKILL.md']).hexdigest(),
+                      'scripts/run.py': declared[0]['sha256']},
+        'surface': 'selectable',
+        'promptOptimization': None,
+    }
+    files['skill.json'] = json.dumps(contract, ensure_ascii=False, sort_keys=True).encode('utf-8')
+    return files
+
+
+def test_cli_fallback_executes_confirmed_materialized_script_and_rejects_tamper(
+        catalog, tmp_path, monkeypatch, capfd):
+    from project_paths import project_dir
+
+    name = 'Project-Cli'
+    script_text = 'import sys\nprint("cli-ok", *sys.argv[1:])\n'
+    pid = str(uuid4())
+    with TestClient(create_app(LocalProjects(tmp_path)), headers={
+            'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as api:
+        assert api.post(f'/api/creation/projects/{pid}/commands', json={
+            'type': 'project.create', 'projectId': pid, 'commandId': str(uuid4()),
+            'payload': {'name': 'Cli fallback'}}).status_code == 200
+        folder = project_dir(tmp_path, pid) / '.opendirector' / 'skills' / name
+        for relative, content in cli_contract_files(name, script_text).items():
+            target = folder / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        listing = api.get('/api/library/skills', params={
+            'source': 'project', 'projectId': pid, 'layer': 'project'}).json()['items']
+        row = next(item for item in listing if item['name'] == name)
+        trust = api.post(f"/api/library/skills/{row['id']}/trust", json={
+            'operationId': 'cli-fallback-trust', 'expectedVersion': 1, 'projectId': pid})
+        assert trust.status_code == 200, trust.text
+
+        def forward(request):
+            assert request.method == 'GET'
+            return api.get(str(request.url.path), params=request.url.params,
+                           headers=dict(request.headers))
+
+        client = httpx.Client
+        monkeypatch.setattr(cli.httpx, 'Client',
+                            lambda **kw: client(**kw, transport=httpx.MockTransport(forward)))
+        work = tmp_path / 'turn-work'
+        materialized = work / '.agents' / 'skills' / name
+        (materialized / 'scripts').mkdir(parents=True)
+        script = materialized / 'scripts' / 'run.py'
+        script.write_text(script_text, encoding='utf-8')
+        monkeypatch.setenv('OPENDIRECTOR_SKILL_ROOT', str(work / '.agents' / 'skills'))
+        prefix = ['--url', 'http://testserver', '--project', pid, 'skill']
+        result = CliRunner().invoke(cli.app, [*prefix, 'exec', name, 'scripts/run.py', '--', 'cli'])
+        assert result.exit_code == 0, result.exception
+        assert 'cli-ok cli' in capfd.readouterr().out + result.output
+        script.unlink()
+        script.write_text('print("tampered")\n', encoding='utf-8')
+        tampered = CliRunner().invoke(cli.app, [*prefix, 'exec', name, 'scripts/run.py'])
+        assert isinstance(tampered.exception, ProjectError)
+        assert tampered.exception.code == 'skill_script_forbidden'
+
+
+def test_turn_environment_sets_materialized_skill_root(catalog, tmp_path):
+    from tempfile import TemporaryDirectory
+
+    async def run(socket_dir):
+        work = tmp_path / 'work'
+        context = RunContext(runtime='codex', project_id=uuid4(), turn_id=uuid4(),
+                             session=str(uuid4()), directory=tmp_path, config=None, messages=[],
+                             selected_skills=[], skills=catalog)
+        projects = CreationProjects(LocalProjects(tmp_path))
+        projects.execute(parse_command(dict(type='project.create', projectId=context.project_id,
+            commandId=uuid4(), payload={'name': 'Environment'})), source='ui')
+        gateway = ToolGateway(AgentTools(projects, None, ModelConfigs(tmp_path)), context)
+        gateway.roots = prepare_skills(work, catalog)
+        async with turn_environment(work, gateway, asyncio.Queue(), socket_dir) as env:
+            return env.get('OPENDIRECTOR_SKILL_ROOT')
+
+    with TemporaryDirectory() as socket_dir:
+        value = asyncio.run(run(socket_dir))
+    assert value == str(tmp_path / 'work' / '.agents' / 'skills')

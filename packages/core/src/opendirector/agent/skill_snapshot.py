@@ -13,9 +13,11 @@ from uuid import UUID
 from opendirector.domain.creation.skill_contract import (
     SkillContractInvalidError,
     SkillContractTooLargeError,
+    approval_digest,
     contract_on_demand_paths,
     contract_scripts,
     parse_contract_files,
+    parse_contract_schema,
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import read_json, write_json
@@ -28,7 +30,7 @@ _SNAPSHOT_SCHEMA_VERSION = 3
 _DIGEST = re.compile(r'^sha256:([0-9a-f]{64})$')
 _HEX = re.compile(r'^[0-9a-f]{64}$')
 _V2_COMPACT_FIELDS = ('name', 'description', 'source', 'layer', 'skillId', 'version', 'documentFingerprint')
-_V3_COMPACT_FIELDS = (*_V2_COMPACT_FIELDS, 'contractDigest', 'scriptTrust', 'scriptApproval', 'scripts')
+_V3_COMPACT_FIELDS = (*_V2_COMPACT_FIELDS, 'contractDigest', 'scriptTrust', 'scriptApproval', 'scriptProjectId', 'scripts')
 _COMPACT_FIELDS = _V3_COMPACT_FIELDS
 _V2_MANIFEST_FIELDS = (*_V2_COMPACT_FIELDS, 'contentDigest')
 _V3_MANIFEST_FIELDS = (*_V3_COMPACT_FIELDS, 'contentDigest', 'onDemandResources')
@@ -253,6 +255,28 @@ def _validate_scripts(value) -> list[str]:
     return sorted(scripts)
 
 
+def _approval_scope(source: str, layer: str, value):
+    if value is not None:
+        if (not isinstance(value, str) or not value or len(value) > 200
+                or value != value.strip() or '\0' in value):
+            raise ValueError('script project scope')
+        if source == 'user' or layer == 'workspace':
+            raise ValueError('script project scope')
+    elif layer == 'project':
+        raise ValueError('script project scope')
+    return value
+
+
+def _approval_digest(source: str, layer: str, skill_id, project_scope,
+                     version: int, fingerprint: str, scripts: list[str]) -> str:
+    key = (f'user:{skill_id}' if source == 'user'
+           else f'readonly:{layer}:{project_scope or ""}:{skill_id}')
+    return approval_digest(
+        key=key, skill_id=str(skill_id), layer=layer, project_id=project_scope,
+        version=version, fingerprint=fingerprint, scripts=scripts,
+    )
+
+
 def _entry_metadata(entry: dict) -> dict:
     if not isinstance(entry, dict):
         raise ValueError('entry')
@@ -285,13 +309,22 @@ def _entry_metadata(entry: dict) -> dict:
         if (not isinstance(script_approval, str) or _HEX.fullmatch(script_approval) is None
                 or script_trust != 'confirmed'):
             raise ValueError('script approval')
-    if script_trust == 'confirmed' and (not scripts or script_approval is None):
-        raise ValueError('confirmed scripts')
+    project_scope = entry.get('scriptProjectId')
+    if script_trust == 'confirmed':
+        if not scripts or script_approval is None:
+            raise ValueError('confirmed scripts')
+        project_scope = _approval_scope(source, layer, project_scope)
+        expected = _approval_digest(source, layer, skill_id, project_scope, version,
+                                    fingerprint, scripts)
+        if script_approval != expected:
+            raise ValueError('script approval')
+    elif project_scope is not None:
+        raise ValueError('script project scope')
     return {
         'name': name, 'description': description, 'source': source, 'layer': layer,
         'skillId': str(skill_id), 'version': version, 'documentFingerprint': fingerprint,
         'contractDigest': contract_digest, 'scriptTrust': script_trust,
-        'scriptApproval': script_approval, 'scripts': scripts,
+        'scriptApproval': script_approval, 'scriptProjectId': project_scope, 'scripts': scripts,
     }
 
 
@@ -352,7 +385,12 @@ def _entry_content(entry: dict, metadata: dict) -> tuple[dict, list[dict]]:
         if list(contract_on_demand_paths(contract)) != on_demand:
             raise ValueError('contract on-demand paths')
     elif 'skill.json' in file_map:
-        raise ValueError('unhashed contract')
+        try:
+            parse_contract_schema(file_map['skill.json'], metadata['name'])
+        except (SkillContractInvalidError, SkillContractTooLargeError):
+            pass
+        else:
+            raise ValueError('unhashed contract')
     script_set = set(metadata['scripts'])
     if any(path not in seen for path in script_set):
         raise ValueError('missing script')
@@ -408,11 +446,22 @@ def _comparable_compact(value) -> dict:
     if approval is not None and (not isinstance(approval, str) or _HEX.fullmatch(approval) is None
                                  or script_trust != 'confirmed'):
         raise ValueError('compact approval')
-    if script_trust == 'confirmed' and (not scripts or approval is None):
-        raise ValueError('compact confirmed scripts')
+    project_scope = value['scriptProjectId']
+    if script_trust == 'confirmed':
+        if not scripts or approval is None:
+            raise ValueError('compact confirmed scripts')
+        project_scope = _approval_scope(base['source'], base['layer'], project_scope)
+        expected = _approval_digest(
+            base['source'], base['layer'], base['skillId'], project_scope,
+            base['version'], base['documentFingerprint'], scripts,
+        )
+        if approval != expected:
+            raise ValueError('compact approval')
+    elif project_scope is not None:
+        raise ValueError('compact project scope')
     return {
         **base, 'contractDigest': contract_digest, 'scriptTrust': script_trust,
-        'scriptApproval': approval, 'scripts': scripts,
+        'scriptApproval': approval, 'scriptProjectId': project_scope, 'scripts': scripts,
     }
 
 
@@ -800,6 +849,7 @@ def _deserialize_entry(raw: dict, metadata: dict, *,
     contract_digest = None if legacy else metadata.get('contractDigest')
     script_trust = ('builtin' if source == 'builtin' else 'untrusted') if legacy else metadata.get('scriptTrust')
     script_approval = None if legacy else metadata.get('scriptApproval')
+    script_project_id = None if legacy else metadata.get('scriptProjectId')
     scripts = [] if legacy else list(metadata.get('scripts', []))
     result = {
         'name': name, 'description': description, 'source': source, 'layer': layer,
@@ -807,7 +857,7 @@ def _deserialize_entry(raw: dict, metadata: dict, *,
         'documentFingerprint': fingerprint, 'document': document,
         'resources': loaded_resources, 'contractDigest': contract_digest,
         'scriptTrust': script_trust, 'scriptApproval': script_approval,
-        'scripts': scripts,
+        'scriptProjectId': script_project_id, 'scripts': scripts,
     }
     if not legacy:
         contract_digest = metadata.get('contractDigest')
@@ -816,8 +866,15 @@ def _deserialize_entry(raw: dict, metadata: dict, *,
         file_map.update(on_demand_data or {})
         sidecar = file_map.get('skill.json')
         if contract_digest is None:
-            if sidecar is not None or refs:
+            if refs:
                 raise ValueError('unhashed contract')
+            if sidecar is not None:
+                try:
+                    parse_contract_schema(sidecar, name)
+                except (SkillContractInvalidError, SkillContractTooLargeError):
+                    pass
+                else:
+                    raise ValueError('unhashed contract')
         else:
             if sidecar is None:
                 raise ValueError('missing contract')

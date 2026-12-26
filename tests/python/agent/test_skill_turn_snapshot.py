@@ -123,7 +123,7 @@ def test_snapshot_roundtrip_materializes_inline_skills_and_rejects_tampering(tmp
     assert ref['skills'][0]['name'] == 'frozen'
     assert set(ref['skills'][0]) == {
         'name', 'description', 'source', 'layer', 'skillId', 'version', 'documentFingerprint',
-        'contractDigest', 'scriptTrust', 'scriptApproval', 'scripts'}
+        'contractDigest', 'scriptTrust', 'scriptApproval', 'scriptProjectId', 'scripts'}
     loaded = load_skill_snapshot(tmp_path, ref)
     assert len(loaded) == 1
     assert loaded[0]['document'] == entry['document']

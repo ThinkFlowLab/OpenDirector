@@ -67,7 +67,7 @@ def contract_files(name, *, scripts=(), on_demand=(), resources=None):
     return files, contract
 
 
-def entry_from_files(name, *, source='user', layer=None, trust='untrusted', approval=None):
+def entry_from_files(name, *, source='user', layer=None, trust='untrusted', project_scope=None):
     files, contract = contract_files(
         name,
         scripts=[('scripts/run.py', 'import sys\nprint("script-ok", *sys.argv[1:])\n')],
@@ -79,18 +79,26 @@ def entry_from_files(name, *, source='user', layer=None, trust='untrusted', appr
         {'path': path, 'digest': sha256(data).hexdigest(), 'size': len(data), 'data': data}
         for path, data in sorted(files.items()) if path != 'SKILL.md'
     ]
-    key = f'user:{uuid4()}' if source != 'builtin' else 'builtin'
     skill_id = uuid4()
     scripts = ['scripts/run.py']
     fingerprint = _fingerprint(document_bytes, [(item['path'], item['data']) for item in resources])
     contract_digest = 'sha256:' + sha256(json.dumps(
         {**contract, 'resources': sorted(contract['resources'], key=lambda item: item['path'])},
         ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+    entry_layer = layer or source
+    approval = None
+    if trust == 'confirmed':
+        key = (f'user:{skill_id}' if source == 'user'
+               else f'readonly:{entry_layer}:{project_scope or ""}:{skill_id}')
+        approval = approval_digest(
+            key=key, skill_id=str(skill_id), layer=entry_layer, project_id=project_scope,
+            version=1, fingerprint=fingerprint, scripts=scripts,
+        )
     return {
         'name': name,
         'description': 'Snapshot contract',
         'source': source,
-        'layer': layer or source,
+        'layer': entry_layer,
         'skillId': str(skill_id),
         'version': 1,
         'documentFingerprint': fingerprint,
@@ -101,16 +109,13 @@ def entry_from_files(name, *, source='user', layer=None, trust='untrusted', appr
         'scripts': scripts,
         'scriptTrust': trust,
         'scriptApproval': approval,
+        'scriptProjectId': project_scope if trust == 'confirmed' else None,
         'onDemandPaths': ['assets/big.json'],
     }
 
 
 def test_confirmed_contract_script_writes_executable_only_from_snapshot(tmp_path):
-    digest = approval_digest(
-        key='user:x', skill_id=str(uuid4()), layer='user', project_id=None,
-        version=1, fingerprint='sha256:' + '0' * 64, scripts=('scripts/run.py',),
-    )
-    entry = entry_from_files('trusted-skill', trust='confirmed', approval=digest)
+    entry = entry_from_files('trusted-skill', trust='confirmed')
     ref = write_skill_snapshot(tmp_path, [entry])
     assert ref['skills'][0]['scriptTrust'] == 'confirmed'
     assert ref['skills'][0]['scripts'] == ['scripts/run.py']
@@ -187,7 +192,7 @@ def test_builtin_script_trusts_automatically_but_still_snapshots(tmp_path):
 
 
 def test_on_demand_blob_tamper_and_missing_are_rejected(tmp_path):
-    entry = entry_from_files('on-demand-skill', trust='confirmed', approval='a' * 64)
+    entry = entry_from_files('on-demand-skill', trust='confirmed')
     ref = write_skill_snapshot(tmp_path, [entry])
     loaded = load_skill_snapshot(tmp_path, ref)
     big = next(item for item in entry['resources'] if item['path'] == 'assets/big.json')
@@ -261,3 +266,69 @@ def test_v2_snapshot_remains_readable_with_legacy_defaults(tmp_path):
     assert loaded[0]['scripts'] == []
     assert loaded[0]['scriptTrust'] == 'untrusted'
     assert present(loaded, 'legacy-v2', 'references/guide.md')['content'] == 'guide data\n'
+
+
+def test_tampered_materialized_script_is_not_executed(tmp_path):
+    entry = entry_from_files('tamper-skill', trust='confirmed')
+    ref = write_skill_snapshot(tmp_path, [entry])
+    loaded = load_skill_snapshot(tmp_path, ref)
+    work = tmp_path / 'work'
+    prepare_skills(work, loaded)
+    script = work / '.agents/skills/tamper-skill/scripts/run.py'
+    script.chmod(0o755)
+    script.unlink()
+    script.write_text('print("tampered")\n', encoding='utf-8')
+    with pytest.raises(ProjectError) as error:
+        helper_script(loaded, 'tamper-skill', 'scripts/run.py')
+    assert (error.value.status, error.value.code) == (403, 'skill_script_forbidden')
+
+
+@pytest.mark.parametrize('field,value', [
+    ('scriptApproval', 'a' * 64),
+    ('contractDigest', 'sha256:' + '0' * 64),
+    ('scripts', ['scripts/other.py']),
+    ('onDemandPaths', ['references/guide.md']),
+])
+def test_snapshot_write_rejects_tampered_contract_bindings(tmp_path, field, value):
+    entry = entry_from_files('binding-skill', trust='confirmed')
+    entry[field] = value
+    with pytest.raises(ProjectError) as error:
+        write_skill_snapshot(tmp_path, [entry])
+    assert (error.value.status, error.value.code) == (409, 'skill_snapshot_unavailable')
+
+
+def test_snapshot_load_rejects_tampered_compact_binding(tmp_path):
+    entry = entry_from_files('binding-load', source='project', trust='confirmed',
+                             project_scope='project-1')
+    ref = write_skill_snapshot(tmp_path, [entry])
+    assert load_skill_snapshot(tmp_path, ref)[0]['scriptProjectId'] == 'project-1'
+    for field, value in (
+        ('scriptApproval', 'a' * 64),
+        ('scriptProjectId', 'project-2'),
+        ('contractDigest', 'sha256:' + '0' * 64),
+        ('scripts', ['scripts/other.py']),
+    ):
+        bad = json.loads(json.dumps(ref))
+        bad['skills'][0][field] = value
+        with pytest.raises(ProjectError) as error:
+            load_skill_snapshot(tmp_path, bad)
+        assert (error.value.status, error.value.code) == (409, 'skill_snapshot_unavailable')
+
+
+def test_manifest_on_demand_path_tamper_is_rejected(tmp_path):
+    from opendirector.agent.skill_snapshot import _canonical_digest
+    entry = entry_from_files('path-tamper', trust='confirmed')
+    ref = write_skill_snapshot(tmp_path, [entry])
+    root = tmp_path / 'agent-runs/skill-snapshots'
+    stored_path = root / (ref['digest'].split(':', 1)[1] + '.json')
+    stored = json.loads(stored_path.read_text(encoding='utf-8'))
+    stored['skills'][0]['onDemandResources'][0]['path'] = 'references/guide.md'
+    payload = {'schemaVersion': stored['schemaVersion'], 'skills': stored['skills']}
+    digest = _canonical_digest(payload)
+    stored['digest'] = digest
+    (root / (digest.split(':', 1)[1] + '.json')).write_text(
+        json.dumps(stored, ensure_ascii=False), encoding='utf-8')
+    tampered_ref = {'digest': digest, 'skills': ref['skills']}
+    with pytest.raises(ProjectError) as error:
+        load_skill_snapshot(tmp_path, tampered_ref)
+    assert (error.value.status, error.value.code) == (409, 'skill_snapshot_unavailable')

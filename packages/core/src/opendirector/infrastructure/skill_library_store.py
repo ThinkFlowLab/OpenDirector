@@ -211,7 +211,7 @@ def _normalize_v1(raw: dict) -> dict:
 def _parse_index(raw) -> SkillIndex:
     if not isinstance(raw, dict):
         raise ValueError('Invalid skill index root')
-    if raw.get('version') == 1:
+    if type(raw.get('version')) is int and raw['version'] == 1:
         raw = _normalize_v1(raw)
     _exact_fields(raw, SkillIndex, 'root')
     if type(raw['version']) is not int or raw['version'] != 2:

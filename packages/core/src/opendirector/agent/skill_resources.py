@@ -370,7 +370,24 @@ def present(catalog: list[dict], name: str | None = None, path: str | None = Non
             'scripts': scripts, 'digest': 'sha256:' + digest.hexdigest()}
 
 
-def _safe_snapshot_script(root_text: str, path: str) -> Path:
+def _expected_script_digest(item: dict, path: str) -> str:
+    mapping = item.get('_scriptDigests')
+    value = mapping.get(path) if isinstance(mapping, dict) else None
+    if value is None:
+        for resource in item.get('resources') or ():
+            if isinstance(resource, dict) and resource.get('path') == path:
+                value = resource.get('digest')
+                break
+    if not isinstance(value, str):
+        raise _forbidden()
+    if value.startswith('sha256:'):
+        value = value[7:]
+    if len(value) != 64 or any(ch not in '0123456789abcdef' for ch in value):
+        raise _forbidden()
+    return value
+
+
+def _safe_snapshot_script(root_text: str, path: str, expected_digest: str) -> Path:
     if not isinstance(root_text, str) or not root_text:
         raise _forbidden()
     root = Path(root_text)
@@ -382,8 +399,17 @@ def _safe_snapshot_script(root_text: str, path: str) -> Path:
         if (not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_nlink != 1
                 or target.resolve() != target.absolute() or root not in target.resolve().parents):
             raise _forbidden()
+        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
+        with os.fdopen(os.open(target, flags), 'rb') as stream:
+            opened = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1
+                    or not os.path.samestat(info, opened)):
+                raise _forbidden()
+            data = stream.read(_MAX_FILE + 1)
     except OSError:
         raise _forbidden() from None
+    if len(data) > _MAX_FILE or sha256(data).hexdigest() != expected_digest:
+        raise _forbidden()
     return target
 
 
@@ -409,9 +435,9 @@ def helper_script(catalog: list[dict], name: str, path: str) -> Path:
             if path not in files:
                 raise _unavailable()
             return files[path]
-        return _safe_snapshot_script(root_text, path)
+        return _safe_snapshot_script(root_text, path, _expected_script_digest(item, path))
     if path not in declared:
         raise _forbidden()
     if trust != 'confirmed':
         raise _untrusted()
-    return _safe_snapshot_script(root_text, path)
+    return _safe_snapshot_script(root_text, path, _expected_script_digest(item, path))

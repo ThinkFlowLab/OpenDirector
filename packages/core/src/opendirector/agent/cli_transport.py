@@ -15,6 +15,7 @@ from opendirector.domain.projects import ProjectError
 def environment(work, socket, bridge_env=None):
     env = dict(os.environ)
     env['PWD'] = str(work)
+    env['OPENDIRECTOR_SKILL_ROOT'] = str(Path(work) / '.agents/skills')
     env.update(bridge_env or {'OPENDIRECTOR_AGENT_SOCKET': socket})
     cli_bin = work / '.opendirector-bin'
     cli_bin.mkdir(exist_ok=True)
@@ -114,7 +115,6 @@ async def turn_environment(work, gateway, queue, temporary):
     try:
         env = environment(work, endpoint, bridge_env)
         env['OPENDIRECTOR_PROJECT_ID'] = str(gateway.run.project_id)
-        env['OPENDIRECTOR_SKILL_ROOT'] = str(Path(work) / '.agents/skills')
         yield env
     finally:
         await gateway.close()

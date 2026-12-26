@@ -1544,9 +1544,12 @@ def skill_exec(ctx: typer.Context, name: str, script: str):
             raise ProjectError("只能运行内置或已确认技能的 Python 辅助脚本。", 403,
                                code="skill_script_forbidden") from None
         root = os.environ.get("OPENDIRECTOR_SKILL_ROOT")
+        script_detail = skill_content(ctx, name, script)
+        digest = script_detail.get("digest") if isinstance(script_detail, dict) else None
         item = {
             "name": name, "source": source, "scriptTrust": selected.get("scriptTrust", "untrusted"),
             "scripts": scripts, "_materializedRoot": str(Path(root) / name) if root else "",
+            "_scriptDigests": {script: digest},
         }
         path = helper_script([item], name, script)
     else:
