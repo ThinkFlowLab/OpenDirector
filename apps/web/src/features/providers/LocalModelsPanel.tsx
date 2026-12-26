@@ -366,7 +366,7 @@ function WeightInventory({
   deployments: LocalDeployment[];
   library: LibraryModel[];
   onDeployments: () => void;
-  onComfyRemove: () => void;
+  onComfyRemove: (recipeId: string) => void;
   refresh: () => Promise<void>;
 }) {
   const t = useT();
@@ -465,7 +465,7 @@ function WeightInventory({
           <button
             className="cw-settings-button"
             disabled={deploymentBusy(comfy.deployment!.state)}
-            onClick={onComfyRemove}
+            onClick={() => onComfyRemove(comfy.deployment!.recipeId)}
           >
             {t("localModels.remove")}
           </button>
@@ -576,7 +576,7 @@ export function LocalModelsPanel({
   const [acceleration, setAcceleration] = useState<Record<string, boolean>>({});
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState<Record<string, string>>({});
-  const [dialog, setDialog] = useState<"install" | "remove" | null>(null);
+  const [dialog, setDialog] = useState<{ recipeId: string; remove: boolean } | null>(null);
   useEffect(client.watchLibrary, [client.watchLibrary]);
   const [pending, setPending] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -715,7 +715,7 @@ export function LocalModelsPanel({
     return recipe ? [{ recipe: selection(model, recipe), options }] : [];
   });
   const open = (recipe: Selection) => {
-    if (recipe.setup === "h3") setDialog("install");
+    if (recipe.setup === "h3") setDialog({ recipeId: recipe.id, remove: false });
     else {
       setStorageOpen(false);
       setLicenseAccepted(false);
@@ -851,7 +851,9 @@ export function LocalModelsPanel({
       )}
       {dialog && (
         <H3DeploymentDialog
-          remove={dialog === "remove"}
+          key={dialog.recipeId}
+          recipeId={dialog.recipeId}
+          remove={dialog.remove}
           reload={client.refresh}
           close={() => {
             setDialog(null);
@@ -1043,7 +1045,7 @@ export function LocalModelsPanel({
           library={snapshot.library}
           onDeployments={() => setView("deployments")}
           refresh={client.refresh}
-          onComfyRemove={() => setDialog("remove")}
+          onComfyRemove={(recipeId) => setDialog({ recipeId, remove: true })}
         />
       ) : wizard ? (
         <>
@@ -1503,7 +1505,7 @@ export function LocalModelsPanel({
                           disabled={pending !== null}
                           onClick={() =>
                             recipe.setup === "h3"
-                              ? setDialog("remove")
+                              ? setDialog({ recipeId: recipe.id, remove: true })
                               : setRemoving(deployment.id)
                           }
                         >
