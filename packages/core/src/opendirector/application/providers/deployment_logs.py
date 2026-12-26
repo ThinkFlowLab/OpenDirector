@@ -69,7 +69,6 @@ class DeploymentLogs:
         return self.runtime
 
     def append_diagnostic_line(self, line: str) -> None:
-        """Append a failure diagnostic to the active attempt log and runtime log."""
         text = sanitize(line) + '\n'
         try:
             self._append(self.runtime, text)

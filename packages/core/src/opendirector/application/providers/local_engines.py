@@ -759,6 +759,7 @@ class H3LiteEngine(ComfyEngine):
             raise local_error('local_model_recipe', 404)
         if command.action == 'stop':
             await self.stop()
+            self._clear_failure()
             return
         async with self.lock:
             self.check_idle()
@@ -767,6 +768,7 @@ class H3LiteEngine(ComfyEngine):
                 if command.action == 'deploy':
                     return self.begin_install(command.accept_license, capabilities)
                 if command.action in ('start', 'restart'):
+                    self._clear_failure()
                     if command.action == 'restart':
                         await asyncio.to_thread(self.manager.stop)
                         self.catalog_revision += 1

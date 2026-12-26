@@ -922,6 +922,98 @@ def test_h3_start_busy_does_not_persist_failure(tmp_path, monkeypatch, error):
     assert logs['options'][0]['error'] == 'local_model_busy'
 
 
+def test_h3_stop_clears_persisted_failure_and_busy_stop_preserves_it(tmp_path, monkeypatch):
+    engine = h3_engine_for(tmp_path)
+    engine._set_failure('local_model_disk')
+    reopened = h3_engine_for(tmp_path)
+    assert (reopened.failure, reopened._stored_failure()) == ('local_model_disk', 'local_model_disk')
+    monkeypatch.setattr(reopened.manager, 'stop', lambda: True)
+    monkeypatch.setattr(reopened, 'check_idle', lambda: (_ for _ in ()).throw(local_error('local_model_busy')))
+    command = LocalAction(action='stop', deployment_id='comfyui-h3-lite')
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(reopened.execute(reopened.recipes()[0], command))
+    assert caught.value.code == 'local_model_busy'
+    assert (reopened.failure, reopened._stored_failure()) == ('local_model_disk', 'local_model_disk')
+    state = json.loads(reopened.manager.layout.state.read_text(encoding='utf-8'))
+    assert state['failureCode'] == 'local_model_disk'
+
+    monkeypatch.setattr(reopened, 'check_idle', lambda: None)
+    asyncio.run(reopened.execute(reopened.recipes()[0], command))
+    assert reopened.failure is None and reopened._stored_failure() is None
+    state = json.loads(reopened.manager.layout.state.read_text(encoding='utf-8'))
+    assert 'failureCode' not in state
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_h3_start_restart_clears_prior_persisted_failure_before_attempt(tmp_path, monkeypatch, action):
+    engine = h3_engine_for(tmp_path)
+    engine._set_failure('local_model_disk')
+    reopened = h3_engine_for(tmp_path)
+    assert (reopened.failure, reopened._stored_failure()) == ('local_model_disk', 'local_model_disk')
+    observed = []
+
+    def start():
+        observed.append((reopened.failure, reopened._stored_failure()))
+        return Running(1, 18188, 0)
+
+    monkeypatch.setattr(reopened.manager, 'start', start)
+    monkeypatch.setattr(reopened.manager, 'stop', lambda: True)
+    monkeypatch.setattr(reopened, 'register_connection', lambda *args: {})
+    asyncio.run(reopened.execute(reopened.recipes()[0],
+                                 LocalAction(action=action, deployment_id='comfyui-h3-lite')))
+    assert observed == [(None, None)]
+    assert reopened.failure is None and reopened._stored_failure() is None
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_h3_start_failure_replaces_prior_persisted_failure(tmp_path, monkeypatch, action):
+    engine = h3_engine_for(tmp_path)
+    engine._set_failure('local_model_disk')
+    reopened = h3_engine_for(tmp_path)
+    observed = []
+
+    def fail_start():
+        observed.append((reopened.failure, reopened._stored_failure()))
+        raise ComfyUIError('local_h3_start', detail='launch failed')
+
+    monkeypatch.setattr(reopened.manager, 'stop', lambda: True)
+    monkeypatch.setattr(reopened.manager, 'start', fail_start)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(reopened.execute(reopened.recipes()[0],
+                                     LocalAction(action=action, deployment_id='comfyui-h3-lite')))
+    assert caught.value.code == 'local_model_start'
+    assert observed == [(None, None)]
+    assert reopened.failure == 'local_model_start'
+    assert reopened._stored_failure() == 'local_model_start'
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+@pytest.mark.parametrize('error', [
+    ComfyUIError('local_model_busy'),
+    ProjectError('此本地模型正在执行任务，请等待任务完成后再停止。', 409, code='local_model_busy'),
+], ids=['local-h3-busy', 'project-busy'])
+def test_h3_start_busy_after_prior_failure_clears_stale_error(tmp_path, monkeypatch, action, error):
+    engine = h3_engine_for(tmp_path)
+    engine._set_failure('local_model_disk')
+    reopened = h3_engine_for(tmp_path)
+    assert (reopened.failure, reopened._stored_failure()) == ('local_model_disk', 'local_model_disk')
+
+    def fail_start():
+        raise error
+
+    monkeypatch.setattr(reopened.manager, 'stop', lambda: True)
+    monkeypatch.setattr(reopened.manager, 'start', fail_start)
+    with pytest.raises(ProjectError) as caught:
+        asyncio.run(reopened.execute(reopened.recipes()[0],
+                                     LocalAction(action=action, deployment_id='comfyui-h3-lite')))
+    assert caught.value.code == 'local_model_busy'
+    assert reopened.failure is None and reopened._stored_failure() is None
+    state = json.loads(reopened.manager.layout.state.read_text(encoding='utf-8'))
+    assert state.get('failureCode') is None
+    logs = asyncio.run(LocalEngines(reopened).logs('comfyui-h3-lite', '', (), ''))
+    assert logs['options'][0]['error'] == 'local_model_busy'
+
+
 @pytest.mark.parametrize('error', [
     ComfyUIError('local_model_busy'),
     ProjectError('此本地模型正在执行任务，请等待任务完成后再停止。', 409, code='local_model_busy'),
