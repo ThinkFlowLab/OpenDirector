@@ -2,6 +2,7 @@
 from collections import OrderedDict
 import contextlib
 from io import BytesIO
+import json
 import os
 import subprocess
 import shutil
@@ -12,7 +13,7 @@ from time import monotonic
 from uuid import UUID, uuid5
 
 from opendirector.application.library.document_text import docx_text, spreadsheet_text
-from opendirector.media.csv_reader import read_csv
+from opendirector.media.csv_reader import MAX_BYTES as CSV_MAX_BYTES, read_csv
 from opendirector.media.docx import read_docx_projection
 from opendirector.media.xlsx import read_xlsx
 from opendirector.domain.creation.assets import Asset, AssetDownloadFile, AssetDownloadReceipt, AssetInputError, AssetProvenance
@@ -40,6 +41,33 @@ VIDEO_THUMBNAIL_ENCODERS = (
     ('png', ('-c:v', 'png', '-f', 'image2pipe', 'pipe:1'), False),
     ('ppm', ('-c:v', 'ppm', '-f', 'image2pipe', 'pipe:1'), False),
 )
+
+
+def _csv_page(stream, asset, cursor):
+    def token(offset):
+        return f'{offset}.{uuid5(asset.projectId, f"{asset.id}:{asset.revision}:{offset}")}'
+
+    offset = 0
+    if cursor != 'first':
+        index = cursor.partition('.')[0]
+        if len(index) <= len(str(CSV_MAX_BYTES)) and index.isascii() and index.isdecimal():
+            offset = int(index)
+        if not offset or cursor != token(offset):
+            raise ProjectError(contract_text('csv_cursor'), 422, code='csv_cursor')
+
+    data = read_csv(stream, asset.metadata.size, offset=offset)
+    records, total = data['records'], data['totalRecords']
+    if offset >= total:
+        raise ProjectError(contract_text('csv_cursor'), 422, code='csv_cursor')
+
+    while records:
+        end = offset + len(records)
+        page = dict(startRecord=offset + 1, endRecord=end, totalRecords=total,
+                    nextCursor=token(end) if end < total else None, records=records)
+        if len(json.dumps(page, ensure_ascii=False).encode()) <= CSV_MAX_BYTES:
+            return page
+        records.pop()
+    raise ProjectError(contract_text('csv_record_limit'), 413, code='csv_record_limit')
 
 
 def _is_missing_ffmpeg_encoder(stderr: bytes | str | None, encoder: str) -> bool:
@@ -382,15 +410,20 @@ class CreationAssets:
         except ContractError:
             raise ProjectError('素材不在当前工程中。', 404) from None
 
-    def read_text(self, project_id, asset_id, *, canvas=False):
+    def read_text(self, project_id, asset_id, *, canvas=False, csv_page=None):
         stream, asset = self.open_media(project_id, asset_id)
         with stream:
             name = asset.name.lower()
             size = asset.metadata.size
+            is_csv = asset.kind in ('file', 'text') and name.endswith('.csv')
+            if csv_page is not None:
+                if canvas or not is_csv:
+                    raise ProjectError(contract_text('csv_page_input'), 422, code='csv_page_input')
+                return _csv_page(stream, asset, csv_page)
             if asset.kind == 'file' and name.endswith('.docx'):
                 document = read_docx_projection(stream, size)
                 return docx_text(document) if canvas else document.content
-            if asset.kind in ('file', 'text') and name.endswith('.csv'):
+            if is_csv:
                 data = read_csv(stream, size)
             elif asset.kind == 'file' and name.endswith('.xlsx'):
                 data = read_xlsx(stream, size)

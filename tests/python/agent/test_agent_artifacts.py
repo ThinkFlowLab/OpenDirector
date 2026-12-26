@@ -377,6 +377,35 @@ def check_read_docx_failures(tmp_path):
 
 
 @pytest.mark.anyio
+async def test_csv_pages_reach_last_record_without_writes(publication):
+    business, run, work = publication
+    (work / 'list.csv').write_bytes(b'07\n' * 1999 + '尾声,🎬'.encode())
+    asset = publish(publication, 'list.csv')['asset']
+    path = f"asset:{asset['id']}"
+    before = business.projects.snapshot(run.project_id)
+    gateway = ToolGateway(business, run)
+    try:
+        whole = await gateway.call('whole', 'read', {'path': path})
+        assert whole.error and whole.value['code'] == 'csv_limit'
+        cursor = 'first'
+        records = []
+        for index in range(20):
+            result = await gateway.call(str(index), 'read', {'path': path, 'csvPage': cursor})
+            assert not result.error, result
+            page = result.value
+            assert page['totalRecords'] == 2000
+            assert (page['startRecord'], page['endRecord']) == (100 * index + 1, 100 * index + 100)
+            records.extend(page['records'])
+            cursor = page['nextCursor']
+        assert cursor is None
+        assert [r['startLine'] for r in records] == list(range(1, 2001))
+        assert records[-1]['fields'] == ['尾声', '🎬']
+        assert business.projects.snapshot(run.project_id) == before
+    finally:
+        await gateway.close()
+
+
+@pytest.mark.anyio
 async def test_read_csv_records_with_source_lines(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('case')
     publication = make_publication_case(tmp_path)

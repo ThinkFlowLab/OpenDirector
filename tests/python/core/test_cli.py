@@ -203,7 +203,17 @@ def test_asset_read_uses_turn_gateway(monkeypatch):
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == client.call.return_value
     client.call.assert_called_once_with('read', {'path': f'asset:{asset_id}'})
+    result = CliRunner().invoke(cli.app, ['asset', 'read', '--id', asset_id, '--csv-page', 'first'])
+    assert result.exit_code == 0, result.output
+    client.call.assert_called_with('read', {'path': f'asset:{asset_id}', 'csvPage': 'first'})
     client.request.assert_not_called()
+
+    client.live = False
+    client.path.side_effect = str
+    client.request.return_value = {'nextCursor': None}
+    result = CliRunner().invoke(cli.app, ['asset', 'read', '--id', asset_id, '--csv-page', '100.cursor'])
+    assert result.exit_code == 0 and json.loads(result.output) == client.request.return_value
+    client.request.assert_called_once_with('GET', f'/assets/{asset_id}/text', params={'csvPage': '100.cursor'})
 
 
 def test_cli_project_write_replay_and_lock(tmp_path_factory):
