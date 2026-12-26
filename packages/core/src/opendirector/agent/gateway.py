@@ -393,7 +393,7 @@ class ToolGateway:
             'name': read_name,
             **({'path': path} if isinstance(path, str) else {}),
         }
-        for key in ('skillId', 'version', 'documentFingerprint'):
+        for key in ('skillId', 'version', 'documentFingerprint', 'contractDigest', 'scriptTrust'):
             if entry.get(key) is not None:
                 record[key] = entry[key]
         if isinstance(value.get('digest'), str):

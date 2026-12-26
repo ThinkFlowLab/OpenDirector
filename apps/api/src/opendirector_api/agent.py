@@ -1583,7 +1583,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         return ChatCanvasLink.model_validate(resolved).model_dump(mode='json')
 
     @router.get('/skills')
-    async def catalog(project_id: UUID, name: str | None = None, path: str | None = None):
+    async def catalog(project_id: UUID, name: str | None = None, path: str | None = None,
+                      accept_language: AcceptLanguage = None):
         directory = await asyncio.to_thread(conversations.path, project_id)
         found = await skills(projects.local.repository, directory, project_id)
         if (name is not None and isinstance(found, SkillCatalog)
@@ -1591,7 +1592,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             found = await asyncio.to_thread(
                 resolve_skill_entries, projects.local.repository, directory, project_id, found, [name],
             )
-        result = await asyncio.to_thread(present_skills, found, name, path)
+        result = await asyncio.to_thread(present_skills, found, name, path, accept_language)
         return result['skills'] if name is None else result
 
     async def preferences_for(model_selections: dict) -> dict:

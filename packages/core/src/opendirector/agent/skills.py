@@ -12,6 +12,13 @@ import yaml
 
 from opendirector.application.library.skill_library import SkillLibrary
 from opendirector.agent.skill_snapshot import _fingerprint, _is_link, _resource_path
+from opendirector.domain.creation.skill_contract import (
+    SkillContractInvalidError,
+    SkillContractTooLargeError,
+    contract_on_demand_paths,
+    contract_scripts,
+    parse_contract_files,
+)
 from opendirector.domain.projects import ProjectError
 from opendirector.installation import builtin_skills
 from opendirector.ports.gateway import gateway
@@ -135,6 +142,11 @@ def _discover(repository: Path, directory: Path, project_id) -> SkillCatalog:
                 'skillId': str(summary.id),
                 'version': summary.version,
                 'documentFingerprint': summary.documentFingerprint,
+                'contract': (summary.contract.model_dump(mode='json')
+                             if summary.contract is not None else None),
+                'contractDigest': summary.contractDigest,
+                'scripts': list(summary.scripts),
+                'scriptTrust': summary.scriptTrust,
             })
         if page.nextCursor is None:
             break
@@ -179,6 +191,13 @@ def _content_entry(row: dict, content) -> dict:
              'data': bytes(resource.data)}
             for resource in content.resources
         ],
+        'contract': (content.contract.model_dump(mode='json')
+                     if content.contract is not None else None),
+        'contractDigest': content.contract_digest,
+        'scripts': list(content.scripts),
+        'scriptTrust': content.script_trust,
+        'scriptApproval': content.script_approval,
+        'onDemandPaths': list(contract_on_demand_paths(content.contract)),
     }
 
 
@@ -341,6 +360,21 @@ def _legacy_entry(row: dict) -> dict:
     if type(version) is not int or version < 1:
         version = 1
     fingerprint = _fingerprint(document_bytes, resources)
+    contract = None
+    contract_digest = None
+    scripts = []
+    on_demand = []
+    sidecar = next((data for resource_path, data in resources if resource_path == 'skill.json'), None)
+    if sidecar is not None:
+        try:
+            contract, contract_digest = parse_contract_files(
+                sidecar, name, {'SKILL.md': document_bytes, **dict(resources)},
+            )
+        except (SkillContractInvalidError, SkillContractTooLargeError):
+            raise _snapshot_unavailable() from None
+        scripts = list(contract_scripts(contract))
+        on_demand = list(contract_on_demand_paths(contract))
+    script_trust = 'builtin' if source == 'builtin' else 'untrusted'
     return {
         'name': name,
         'description': description,
@@ -355,6 +389,12 @@ def _legacy_entry(row: dict) -> dict:
              'size': len(data), 'data': data}
             for resource_path, data in resources
         ],
+        'contract': contract.model_dump(mode='json') if contract is not None else None,
+        'contractDigest': contract_digest,
+        'scripts': scripts,
+        'scriptTrust': script_trust,
+        'scriptApproval': None,
+        'onDemandPaths': on_demand,
     }
 
 

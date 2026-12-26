@@ -5,7 +5,13 @@ from pathlib import Path
 import stat
 
 from opendirector import installation
-from opendirector.agent.skill_snapshot import _is_link
+from opendirector.agent.skill_snapshot import _is_link, read_on_demand_resource
+from opendirector.domain.creation.skill_contract import (
+    SkillContractInvalidError,
+    SkillContractTooLargeError,
+    contract_scripts,
+    parse_contract_schema,
+)
 from opendirector.domain.projects import ProjectError
 
 
@@ -15,7 +21,10 @@ SKILL_ENGLISH = {
     'skill_ambiguous': 'Multiple skills have this name. Resolve the conflict before continuing.',
     'skill_resource_unavailable': 'The requested skill resource is unavailable or is not UTF-8 text.',
     'skill_resource_too_large': 'The skill exceeds the resource size or file count limit.',
-    'skill_script_forbidden': 'Only installed built-in Python helpers under scripts/ can run.',
+    'skill_script_forbidden': 'Only built-in or confirmed skill Python helpers under scripts/ can run.',
+    'skill_script_untrusted': 'This skill contains scripts that require your confirmation before running.',
+    'skill_contract_invalid': 'The skill package contract is invalid. Check skill.json, resources and checksums.',
+    'skill_trust_not_required': 'This skill has no scripts that require confirmation.',
     'skill_version_mismatch': 'The selected skill does not match the installed built-in version.',
 }
 
@@ -31,6 +40,14 @@ def _unavailable() -> ProjectError:
 
 def _too_large() -> ProjectError:
     return ProjectError('技能资源大小或文件数量超出限制。', 413, code='skill_resource_too_large')
+
+
+def _untrusted() -> ProjectError:
+    return ProjectError('该技能包含需要确认的脚本，请先确认后再执行。', 403, code='skill_script_untrusted')
+
+
+def _forbidden() -> ProjectError:
+    return ProjectError('只能运行内置或已确认技能的 Python 辅助脚本。', 403, code='skill_script_forbidden')
 
 
 def _select(catalog: list[dict], name: str) -> dict:
@@ -96,8 +113,36 @@ def _text(data: bytes) -> str:
         raise _unavailable() from None
 
 
-def _metadata(item: dict) -> dict:
-    return {key: item[key] for key in ('name', 'description', 'source')}
+def _contract_dict(value):
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return value
+    if hasattr(value, 'model_dump'):
+        return value.model_dump(mode='json')
+    return None
+
+
+def _localized(contract: dict, field: str, language: str | None) -> str | None:
+    mapping = contract.get(field)
+    if not isinstance(mapping, dict):
+        return None
+    code = 'zh-CN' if str(language or '').lower().startswith('zh') else 'en-US'
+    value = mapping.get(code) or mapping.get('en-US') or mapping.get('zh-CN')
+    return value if isinstance(value, str) and value else None
+
+
+def _metadata(item: dict, language: str | None = None, contract=None) -> dict:
+    result = {key: item[key] for key in ('name', 'description', 'source')}
+    contract_data = _contract_dict(contract if contract is not None else item.get('contract'))
+    if contract_data is not None:
+        display = _localized(contract_data, 'displayName', language)
+        description = _localized(contract_data, 'description', language)
+        if display is not None:
+            result['displayName'] = display
+        if description is not None:
+            result['description'] = description
+    return result
 
 
 def _inline(item: dict) -> bool:
@@ -138,14 +183,73 @@ def _presentable(key: str) -> bool:
     return parts[0] in _DIRECTORIES and suffix in _TEXT
 
 
-def _present_inline(item: dict, name: str, path: str | None) -> dict:
+def _contract_from_files(item: dict, files: dict[str, bytes]) -> dict | None:
+    existing = _contract_dict(item.get('contract'))
+    if existing is not None:
+        return existing
+    sidecar = files.get('skill.json')
+    if sidecar is None:
+        return None
+    try:
+        contract = parse_contract_schema(sidecar, item.get('name', ''))
+    except (SkillContractInvalidError, SkillContractTooLargeError):
+        return None
+    return contract.model_dump(mode='json')
+
+
+def _script_state(item: dict, contract: dict | None):
+    source = item.get('source')
+    trust = item.get('scriptTrust', 'builtin' if source == 'builtin' else 'untrusted')
+    declared = set(item.get('scripts') or ())
+    if contract is not None and not declared:
+        declared = {entry.get('path') for entry in contract.get('resources', ())
+                    if isinstance(entry, dict) and entry.get('executable') is True
+                    and isinstance(entry.get('path'), str)}
+    untrusted = declared if trust == 'untrusted' else set()
+    trusted = declared if trust in {'builtin', 'confirmed'} else set()
+    return declared, untrusted, trusted, trust
+
+
+def _on_demand_paths(item: dict, files: dict[str, bytes]) -> tuple[dict[str, dict], set[str]]:
+    refs = {}
+    raw_refs = item.get('onDemandResources')
+    if isinstance(raw_refs, list):
+        for ref in raw_refs:
+            if isinstance(ref, dict) and isinstance(ref.get('path'), str):
+                refs[ref['path']] = ref
+    paths = set(refs)
+    for path in item.get('onDemandPaths') or ():
+        if isinstance(path, str):
+            paths.add(path)
+    for path in paths:
+        if path not in refs and path not in files:
+            raise _unavailable()
+    return refs, paths
+
+
+def _present_inline(item: dict, name: str, path: str | None, language: str | None) -> dict:
     files = _inline_files(item)
     if 'SKILL.md' not in files:
         raise _unavailable()
+    contract = _contract_from_files(item, files)
+    declared, untrusted, trusted, trust = _script_state(item, contract)
+    refs, on_demand = _on_demand_paths(item, files)
+    metadata = _metadata(item, language, contract)
+    trust_row = {'scriptTrust': trust} if declared else {}
     if path is not None:
-        if not _presentable(path) or path not in files:
+        if path in untrusted:
+            raise _untrusted()
+        if not _presentable(path):
             raise _unavailable()
-        data = files[path]
+        if path in on_demand and path not in files:
+            snapshot_dir = item.get('_snapshotDirectory')
+            if not isinstance(snapshot_dir, str) or not snapshot_dir:
+                raise _unavailable()
+            data = read_on_demand_resource(Path(snapshot_dir), item, path)
+        elif path in files:
+            data = files[path]
+        else:
+            raise _unavailable()
         if len(data) > _MAX_FILE:
             raise _too_large()
         return {'name': name, 'path': path, 'content': _text(data),
@@ -154,10 +258,46 @@ def _present_inline(item: dict, name: str, path: str | None) -> dict:
     instructions = ''
     total = 0
     resources, scripts = [], []
-    for key in sorted(files):
+    candidates: dict[str, tuple[str, int] | bytes] = {}
+    for key, data in files.items():
+        if key in untrusted or key in on_demand:
+            continue
+        candidates[key] = data
+    on_demand_digests = {}
+    for key in on_demand:
+        if key in files:
+            data = files[key]
+            on_demand_digests[key] = (sha256(data).hexdigest(), len(data))
+        else:
+            ref = refs[key]
+            digest_hex, size = ref.get('digest'), ref.get('size')
+            if (not isinstance(digest_hex, str) or not isinstance(size, int)
+                    or len(digest_hex) != 64 or size < 0):
+                raise _unavailable()
+            on_demand_digests[key] = (digest_hex, size)
+    for key in sorted(set(candidates) | set(on_demand_digests)):
         if not _presentable(key):
             continue
-        data = files[key]
+        if key in on_demand_digests:
+            digest_hex, size = on_demand_digests[key]
+            if size > _MAX_FILE:
+                raise _too_large()
+            total += size
+            if total > _MAX_PACKAGE:
+                raise _too_large()
+            try:
+                raw_digest = bytes.fromhex(digest_hex)
+            except ValueError:
+                raise _unavailable() from None
+            if len(raw_digest) != 32:
+                raise _unavailable()
+            digest.update(key.encode() + b'\0' + raw_digest)
+            if key in trusted and item.get('source') != 'builtin':
+                scripts.append(key)
+            else:
+                resources.append(key)
+            continue
+        data = candidates[key]
         if len(data) > _MAX_FILE:
             raise _too_large()
         total += len(data)
@@ -168,22 +308,34 @@ def _present_inline(item: dict, name: str, path: str | None) -> dict:
             instructions = _text(data)
         elif item.get('source') == 'builtin' and key.startswith('scripts/') and key.endswith('.py'):
             scripts.append(key)
+        elif key in trusted and item.get('source') != 'builtin':
+            scripts.append(key)
         else:
             resources.append(key)
-    return {**_metadata(item), 'instructions': instructions, 'resources': resources,
+    return {**metadata, **trust_row, 'instructions': instructions, 'resources': resources,
             'scripts': scripts, 'digest': 'sha256:' + digest.hexdigest()}
 
 
-def present(catalog: list[dict], name: str | None = None, path: str | None = None) -> dict:
+def present(catalog: list[dict], name: str | None = None, path: str | None = None,
+            language: str | None = None) -> dict:
     if name is None:
         if path is not None:
             raise _unavailable()
-        return {'skills': [_metadata(item) for item in catalog]}
+        return {'skills': [_metadata(item, language) for item in catalog]}
     item = _select(catalog, name)
     if _inline(item):
-        return _present_inline(item, name, path)
+        return _present_inline(item, name, path, language)
     files = _files(Path(item['filePath']).parent)
+    file_map = {}
+    if 'skill.json' in files:
+        file_map['skill.json'] = _read(files['skill.json'])
+    contract = _contract_from_files(item, file_map)
+    declared, untrusted, trusted, trust = _script_state(item, contract)
+    metadata = _metadata(item, language, contract)
+    trust_row = {'scriptTrust': trust} if declared else {}
     if path is not None:
+        if path in untrusted:
+            raise _untrusted()
         if path not in files:
             raise _unavailable()
         data = _read(files[path])
@@ -195,7 +347,13 @@ def present(catalog: list[dict], name: str | None = None, path: str | None = Non
     resources, scripts = [], []
     instructions = ''
     for key, file in sorted(files.items()):
+        if key in untrusted or key == 'skill.json':
+            continue
+        if not _presentable(key):
+            continue
         data = _read(file)
+        if len(data) > _MAX_FILE:
+            raise _too_large()
         total += len(data)
         if total > _MAX_PACKAGE:
             raise _too_large()
@@ -204,19 +362,56 @@ def present(catalog: list[dict], name: str | None = None, path: str | None = Non
             instructions = _text(data)
         elif item['source'] == 'builtin' and key.startswith('scripts/') and key.endswith('.py'):
             scripts.append(key)
+        elif key in trusted and item['source'] != 'builtin':
+            scripts.append(key)
         else:
             resources.append(key)
-    return {**_metadata(item), 'instructions': instructions, 'resources': resources,
+    return {**metadata, **trust_row, 'instructions': instructions, 'resources': resources,
             'scripts': scripts, 'digest': 'sha256:' + digest.hexdigest()}
+
+
+def _safe_snapshot_script(root_text: str, path: str) -> Path:
+    if not isinstance(root_text, str) or not root_text:
+        raise _forbidden()
+    root = Path(root_text)
+    try:
+        if _is_link(root) or root.resolve() != root.absolute():
+            raise _forbidden()
+        target = root.joinpath(*path.split('/'))
+        info = target.lstat()
+        if (not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_nlink != 1
+                or target.resolve() != target.absolute() or root not in target.resolve().parents):
+            raise _forbidden()
+    except OSError:
+        raise _forbidden() from None
+    return target
 
 
 def helper_script(catalog: list[dict], name: str, path: str) -> Path:
     item = _select(catalog, name)
-    root = Path(item['filePath']).parent
-    if (item['source'] != 'builtin' or root.parent != installation.builtin_skills()
-            or root.name != name or not path.startswith('scripts/') or not path.endswith('.py')):
-        raise ProjectError('只能运行本机内置技能 scripts/ 下的 Python 脚本。', 403, code='skill_script_forbidden')
-    files = _files(root)
-    if path not in files:
-        raise _unavailable()
-    return files[path]
+    if not path.startswith('scripts/') or not path.endswith('.py'):
+        raise _forbidden()
+    source = item.get('source')
+    trust = item.get('scriptTrust', 'builtin' if source == 'builtin' else 'untrusted')
+    declared = set(item.get('scripts') or ())
+    if declared and path not in declared:
+        raise _forbidden()
+    root_text = item.get('_materializedRoot')
+    if source == 'builtin':
+        if declared and trust != 'builtin':
+            raise _forbidden()
+        if 'filePath' in item and not _inline(item):
+            root = Path(item['filePath']).parent
+            if (root.parent != installation.builtin_skills()
+                    or root.name != name):
+                raise _forbidden()
+            files = _files(root)
+            if path not in files:
+                raise _unavailable()
+            return files[path]
+        return _safe_snapshot_script(root_text, path)
+    if path not in declared:
+        raise _forbidden()
+    if trust != 'confirmed':
+        raise _untrusted()
+    return _safe_snapshot_script(root_text, path)

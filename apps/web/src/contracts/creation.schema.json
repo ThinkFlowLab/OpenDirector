@@ -17845,6 +17845,227 @@
         "title": "SelectionPipelineScope",
         "type": "object"
       },
+      "SkillContract": {
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1,
+            "description": "Skill package contract schema version.",
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Canonical skill name matching SKILL.md frontmatter.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "displayName": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Bilingual display names keyed by zh-CN and en-US.",
+            "title": "Displayname",
+            "type": "object"
+          },
+          "description": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Bilingual descriptions keyed by zh-CN and en-US.",
+            "title": "Description",
+            "type": "object"
+          },
+          "version": {
+            "description": "Package semantic version string.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
+            "title": "Version",
+            "type": "string"
+          },
+          "license": {
+            "description": "License identifier or notice for this skill package.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "License",
+            "type": "string"
+          },
+          "compatibleRuntime": {
+            "description": "Harness identifiers supported by this skill, or a single wildcard.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Compatibleruntime",
+            "type": "array"
+          },
+          "dependencies": {
+            "default": [],
+            "description": "Skill names this package can resolve as dependencies.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Dependencies",
+            "type": "array"
+          },
+          "resources": {
+            "default": [],
+            "description": "Declared resource manifest with checksums.",
+            "items": {
+              "$ref": "#/$defs/SkillContractResource"
+            },
+            "maxItems": 64,
+            "title": "Resources",
+            "type": "array"
+          },
+          "entry": {
+            "default": "SKILL.md",
+            "description": "Declared skill entry document path.",
+            "maxLength": 512,
+            "title": "Entry",
+            "type": "string"
+          },
+          "checksums": {
+            "additionalProperties": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "description": "SHA-256 checksums for SKILL.md and every declared non-contract resource.",
+            "title": "Checksums",
+            "type": "object"
+          },
+          "surface": {
+            "default": "selectable",
+            "description": "Whether the skill is directly selectable or only a dependency.",
+            "enum": [
+              "selectable",
+              "dependency"
+            ],
+            "title": "Surface",
+            "type": "string"
+          },
+          "promptOptimization": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillContractPromptOptimization"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional prompt optimization profile declaration."
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "name",
+          "displayName",
+          "description",
+          "version",
+          "license",
+          "compatibleRuntime",
+          "checksums"
+        ],
+        "title": "SkillContract",
+        "type": "object"
+      },
+      "SkillContractPromptOptimization": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "Prompt optimization target kind declared by this skill.",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "profiles": {
+            "description": "Prompt optimization profile identifiers served by this skill.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Profiles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "profiles"
+        ],
+        "title": "SkillContractPromptOptimization",
+        "type": "object"
+      },
+      "SkillContractResource": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "POSIX path relative to the skill root.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "role": {
+            "description": "Declared resource role in the skill package.",
+            "enum": [
+              "document",
+              "reference",
+              "example",
+              "asset",
+              "template",
+              "script",
+              "agent"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "load": {
+            "default": "turn",
+            "description": "Whether the resource is copied with each turn or read on demand.",
+            "enum": [
+              "turn",
+              "onDemand"
+            ],
+            "title": "Load",
+            "type": "string"
+          },
+          "executable": {
+            "default": false,
+            "description": "Whether this resource is an executable Python helper script.",
+            "title": "Executable",
+            "type": "boolean"
+          },
+          "size": {
+            "description": "Declared normalized resource size in bytes.",
+            "minimum": 0,
+            "title": "Size",
+            "type": "integer"
+          },
+          "sha256": {
+            "description": "Declared SHA-256 digest of the normalized resource bytes.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "role",
+          "size",
+          "sha256"
+        ],
+        "title": "SkillContractResource",
+        "type": "object"
+      },
       "SkillCopyRequest": {
         "additionalProperties": false,
         "properties": {
@@ -18022,6 +18243,52 @@
             },
             "title": "Versions",
             "type": "array"
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillContract"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Validated skill.json package contract when present."
+          },
+          "contractDigest": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Canonical digest of the validated package contract.",
+            "title": "Contractdigest"
+          },
+          "scripts": {
+            "default": [],
+            "description": "Declared executable script paths in this skill.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scripts",
+            "type": "array"
+          },
+          "scriptTrust": {
+            "default": "untrusted",
+            "description": "Script trust state for this skill.",
+            "enum": [
+              "builtin",
+              "confirmed",
+              "untrusted"
+            ],
+            "title": "Scripttrust",
+            "type": "string"
           }
         },
         "required": [
@@ -18221,8 +18488,8 @@
         "additionalProperties": false,
         "properties": {
           "version": {
-            "const": 1,
-            "default": 1,
+            "const": 2,
+            "default": 2,
             "description": "Skill library index format version.",
             "title": "Version",
             "type": "integer"
@@ -18251,6 +18518,14 @@
             },
             "description": "Durable operationId receipts committed with writes.",
             "title": "Operations",
+            "type": "object"
+          },
+          "trust": {
+            "additionalProperties": {
+              "$ref": "#/$defs/SkillTrustRecord"
+            },
+            "description": "Persistent per-skill script trust confirmations.",
+            "title": "Trust",
             "type": "object"
           }
         },
@@ -18343,7 +18618,8 @@
               "create",
               "update",
               "copy",
-              "delete"
+              "delete",
+              "trust"
             ],
             "title": "Action",
             "type": "string"
@@ -18372,6 +18648,38 @@
           "item": {
             "$ref": "#/$defs/SkillSummary",
             "description": "Summary of the skill entry after the mutation."
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "builtin",
+                  "user",
+                  "project"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Library source of the mutated skill.",
+            "title": "Source"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "SHA-256 digest of the mutated normalized SKILL.md document.",
+            "title": "Sha256"
           }
         },
         "required": [
@@ -18401,7 +18709,8 @@
               "create",
               "update",
               "copy",
-              "delete"
+              "delete",
+              "trust"
             ],
             "title": "Action",
             "type": "string"
@@ -18547,6 +18856,32 @@
             ],
             "default": null,
             "description": "Existing user skill named by the preview request, if present."
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillContract"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Validated skill.json package contract when present."
+          },
+          "contractDigest": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Canonical digest of the validated package contract.",
+            "title": "Contractdigest"
           }
         },
         "required": [
@@ -18726,6 +19061,52 @@
             },
             "title": "Shadowedlayers",
             "type": "array"
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillContract"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Validated skill.json package contract when present."
+          },
+          "contractDigest": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Canonical digest of the validated package contract.",
+            "title": "Contractdigest"
+          },
+          "scripts": {
+            "default": [],
+            "description": "Declared executable script paths in this skill.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scripts",
+            "type": "array"
+          },
+          "scriptTrust": {
+            "default": "untrusted",
+            "description": "Script trust state for this skill.",
+            "enum": [
+              "builtin",
+              "confirmed",
+              "untrusted"
+            ],
+            "title": "Scripttrust",
+            "type": "string"
           }
         },
         "required": [
@@ -18739,6 +19120,120 @@
           "readOnly"
         ],
         "title": "SkillSummary",
+        "type": "object"
+      },
+      "SkillTrustRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "Stable trust record key for a user entry or read-only layer scope.",
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "skillId": {
+            "description": "Stable skill identity bound to this approval.",
+            "format": "uuid",
+            "title": "Skillid",
+            "type": "string"
+          },
+          "layer": {
+            "description": "Discovery layer bound to this approval.",
+            "enum": [
+              "builtin",
+              "user",
+              "project",
+              "workspace"
+            ],
+            "title": "Layer",
+            "type": "string"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project or repository scope bound to a read-only approval.",
+            "title": "Projectid"
+          },
+          "version": {
+            "description": "Immutable skill version covered by this approval.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "documentFingerprint": {
+            "description": "Skill fingerprint covered by this approval.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Documentfingerprint",
+            "type": "string"
+          },
+          "approvalDigest": {
+            "description": "Canonical digest of the approved identity, version and script manifest.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Approvaldigest",
+            "type": "string"
+          },
+          "confirmedAt": {
+            "description": "Timestamp when the user confirmed this skill script manifest.",
+            "title": "Confirmedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "skillId",
+          "layer",
+          "version",
+          "documentFingerprint",
+          "approvalDigest",
+          "confirmedAt"
+        ],
+        "title": "SkillTrustRecord",
+        "type": "object"
+      },
+      "SkillTrustRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "description": "Idempotency key for this script trust confirmation.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operationid",
+            "type": "string"
+          },
+          "expectedVersion": {
+            "description": "Current version required for script trust confirmation.",
+            "minimum": 1,
+            "title": "Expectedversion",
+            "type": "integer"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional project ID for a read-only project skill trust confirmation.",
+            "title": "Projectid"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion"
+        ],
+        "title": "SkillTrustRequest",
         "type": "object"
       },
       "SkillVersionRecord": {
@@ -43506,6 +44001,234 @@
         "title": "SelectionPipelineScope",
         "type": "object"
       },
+      "SkillContract": {
+        "additionalProperties": false,
+        "properties": {
+          "schemaVersion": {
+            "const": 1,
+            "description": "Skill package contract schema version.",
+            "title": "Schemaversion",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Canonical skill name matching SKILL.md frontmatter.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "displayName": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Bilingual display names keyed by zh-CN and en-US.",
+            "title": "Displayname",
+            "type": "object"
+          },
+          "description": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Bilingual descriptions keyed by zh-CN and en-US.",
+            "title": "Description",
+            "type": "object"
+          },
+          "version": {
+            "description": "Package semantic version string.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
+            "title": "Version",
+            "type": "string"
+          },
+          "license": {
+            "description": "License identifier or notice for this skill package.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "License",
+            "type": "string"
+          },
+          "compatibleRuntime": {
+            "description": "Harness identifiers supported by this skill, or a single wildcard.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Compatibleruntime",
+            "type": "array"
+          },
+          "dependencies": {
+            "default": [],
+            "description": "Skill names this package can resolve as dependencies.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Dependencies",
+            "type": "array"
+          },
+          "resources": {
+            "default": [],
+            "description": "Declared resource manifest with checksums.",
+            "items": {
+              "$ref": "#/$defs/SkillContractResource"
+            },
+            "maxItems": 64,
+            "title": "Resources",
+            "type": "array"
+          },
+          "entry": {
+            "default": "SKILL.md",
+            "description": "Declared skill entry document path.",
+            "maxLength": 512,
+            "title": "Entry",
+            "type": "string"
+          },
+          "checksums": {
+            "additionalProperties": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "description": "SHA-256 checksums for SKILL.md and every declared non-contract resource.",
+            "title": "Checksums",
+            "type": "object"
+          },
+          "surface": {
+            "default": "selectable",
+            "description": "Whether the skill is directly selectable or only a dependency.",
+            "enum": [
+              "selectable",
+              "dependency"
+            ],
+            "title": "Surface",
+            "type": "string"
+          },
+          "promptOptimization": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillContractPromptOptimization"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional prompt optimization profile declaration."
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "name",
+          "displayName",
+          "description",
+          "version",
+          "license",
+          "compatibleRuntime",
+          "dependencies",
+          "resources",
+          "entry",
+          "checksums",
+          "surface",
+          "promptOptimization"
+        ],
+        "title": "SkillContract",
+        "type": "object"
+      },
+      "SkillContractPromptOptimization": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "Prompt optimization target kind declared by this skill.",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "profiles": {
+            "description": "Prompt optimization profile identifiers served by this skill.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Profiles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "profiles"
+        ],
+        "title": "SkillContractPromptOptimization",
+        "type": "object"
+      },
+      "SkillContractResource": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "POSIX path relative to the skill root.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "role": {
+            "description": "Declared resource role in the skill package.",
+            "enum": [
+              "document",
+              "reference",
+              "example",
+              "asset",
+              "template",
+              "script",
+              "agent"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "load": {
+            "default": "turn",
+            "description": "Whether the resource is copied with each turn or read on demand.",
+            "enum": [
+              "turn",
+              "onDemand"
+            ],
+            "title": "Load",
+            "type": "string"
+          },
+          "executable": {
+            "default": false,
+            "description": "Whether this resource is an executable Python helper script.",
+            "title": "Executable",
+            "type": "boolean"
+          },
+          "size": {
+            "description": "Declared normalized resource size in bytes.",
+            "minimum": 0,
+            "title": "Size",
+            "type": "integer"
+          },
+          "sha256": {
+            "description": "Declared SHA-256 digest of the normalized resource bytes.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "role",
+          "load",
+          "executable",
+          "size",
+          "sha256"
+        ],
+        "title": "SkillContractResource",
+        "type": "object"
+      },
       "SkillCopyRequest": {
         "additionalProperties": false,
         "properties": {
@@ -43683,6 +44406,52 @@
             },
             "title": "Versions",
             "type": "array"
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillContract"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Validated skill.json package contract when present."
+          },
+          "contractDigest": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Canonical digest of the validated package contract.",
+            "title": "Contractdigest"
+          },
+          "scripts": {
+            "default": [],
+            "description": "Declared executable script paths in this skill.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scripts",
+            "type": "array"
+          },
+          "scriptTrust": {
+            "default": "untrusted",
+            "description": "Script trust state for this skill.",
+            "enum": [
+              "builtin",
+              "confirmed",
+              "untrusted"
+            ],
+            "title": "Scripttrust",
+            "type": "string"
           }
         },
         "required": [
@@ -43701,7 +44470,11 @@
           "readOnly",
           "shadowedSources",
           "shadowedLayers",
-          "versions"
+          "versions",
+          "contract",
+          "contractDigest",
+          "scripts",
+          "scriptTrust"
         ],
         "title": "SkillDetail",
         "type": "object"
@@ -43895,8 +44668,8 @@
         "additionalProperties": false,
         "properties": {
           "version": {
-            "const": 1,
-            "default": 1,
+            "const": 2,
+            "default": 2,
             "description": "Skill library index format version.",
             "title": "Version",
             "type": "integer"
@@ -43926,13 +44699,22 @@
             "description": "Durable operationId receipts committed with writes.",
             "title": "Operations",
             "type": "object"
+          },
+          "trust": {
+            "additionalProperties": {
+              "$ref": "#/$defs/SkillTrustRecord"
+            },
+            "description": "Persistent per-skill script trust confirmations.",
+            "title": "Trust",
+            "type": "object"
           }
         },
         "required": [
           "version",
           "revision",
           "entries",
-          "operations"
+          "operations",
+          "trust"
         ],
         "title": "SkillIndex",
         "type": "object"
@@ -44029,7 +44811,8 @@
               "create",
               "update",
               "copy",
-              "delete"
+              "delete",
+              "trust"
             ],
             "title": "Action",
             "type": "string"
@@ -44058,6 +44841,38 @@
           "item": {
             "$ref": "#/$defs/SkillSummary",
             "description": "Summary of the skill entry after the mutation."
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "builtin",
+                  "user",
+                  "project"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Library source of the mutated skill.",
+            "title": "Source"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "SHA-256 digest of the mutated normalized SKILL.md document.",
+            "title": "Sha256"
           }
         },
         "required": [
@@ -44066,7 +44881,9 @@
           "skillId",
           "version",
           "state",
-          "item"
+          "item",
+          "source",
+          "sha256"
         ],
         "title": "SkillMutationReceipt",
         "type": "object"
@@ -44087,7 +44904,8 @@
               "create",
               "update",
               "copy",
-              "delete"
+              "delete",
+              "trust"
             ],
             "title": "Action",
             "type": "string"
@@ -44237,6 +45055,32 @@
             ],
             "default": null,
             "description": "Existing user skill named by the preview request, if present."
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillContract"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Validated skill.json package contract when present."
+          },
+          "contractDigest": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Canonical digest of the validated package contract.",
+            "title": "Contractdigest"
           }
         },
         "required": [
@@ -44245,7 +45089,9 @@
           "documentFingerprint",
           "resources",
           "matches",
-          "target"
+          "target",
+          "contract",
+          "contractDigest"
         ],
         "title": "SkillPreviewResult",
         "type": "object"
@@ -44419,6 +45265,52 @@
             },
             "title": "Shadowedlayers",
             "type": "array"
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillContract"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Validated skill.json package contract when present."
+          },
+          "contractDigest": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Canonical digest of the validated package contract.",
+            "title": "Contractdigest"
+          },
+          "scripts": {
+            "default": [],
+            "description": "Declared executable script paths in this skill.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Scripts",
+            "type": "array"
+          },
+          "scriptTrust": {
+            "default": "untrusted",
+            "description": "Script trust state for this skill.",
+            "enum": [
+              "builtin",
+              "confirmed",
+              "untrusted"
+            ],
+            "title": "Scripttrust",
+            "type": "string"
           }
         },
         "required": [
@@ -44433,9 +45325,129 @@
           "readOnly",
           "effective",
           "shadowedSources",
-          "shadowedLayers"
+          "shadowedLayers",
+          "contract",
+          "contractDigest",
+          "scripts",
+          "scriptTrust"
         ],
         "title": "SkillSummary",
+        "type": "object"
+      },
+      "SkillTrustRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "Stable trust record key for a user entry or read-only layer scope.",
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "skillId": {
+            "description": "Stable skill identity bound to this approval.",
+            "format": "uuid",
+            "title": "Skillid",
+            "type": "string"
+          },
+          "layer": {
+            "description": "Discovery layer bound to this approval.",
+            "enum": [
+              "builtin",
+              "user",
+              "project",
+              "workspace"
+            ],
+            "title": "Layer",
+            "type": "string"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project or repository scope bound to a read-only approval.",
+            "title": "Projectid"
+          },
+          "version": {
+            "description": "Immutable skill version covered by this approval.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "documentFingerprint": {
+            "description": "Skill fingerprint covered by this approval.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Documentfingerprint",
+            "type": "string"
+          },
+          "approvalDigest": {
+            "description": "Canonical digest of the approved identity, version and script manifest.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Approvaldigest",
+            "type": "string"
+          },
+          "confirmedAt": {
+            "description": "Timestamp when the user confirmed this skill script manifest.",
+            "title": "Confirmedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "skillId",
+          "layer",
+          "projectId",
+          "version",
+          "documentFingerprint",
+          "approvalDigest",
+          "confirmedAt"
+        ],
+        "title": "SkillTrustRecord",
+        "type": "object"
+      },
+      "SkillTrustRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "description": "Idempotency key for this script trust confirmation.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operationid",
+            "type": "string"
+          },
+          "expectedVersion": {
+            "description": "Current version required for script trust confirmation.",
+            "minimum": 1,
+            "title": "Expectedversion",
+            "type": "integer"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional project ID for a read-only project skill trust confirmation.",
+            "title": "Projectid"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "projectId"
+        ],
+        "title": "SkillTrustRequest",
         "type": "object"
       },
       "SkillVersionRecord": {

@@ -1823,6 +1823,36 @@ export interface SelectionPipelineScopeInput extends ContractInput {
   readonly itemIds: ReadonlyArray<string>;
 }
 
+export interface SkillContractInput extends ContractInput {
+  readonly schemaVersion: 1;
+  readonly name: string;
+  readonly displayName: Readonly<Record<string, string>>;
+  readonly description: Readonly<Record<string, string>>;
+  readonly version: string;
+  readonly license: string;
+  readonly compatibleRuntime: ReadonlyArray<string>;
+  readonly dependencies?: ReadonlyArray<string>;
+  readonly resources?: ReadonlyArray<SkillContractResourceInput>;
+  readonly entry?: string;
+  readonly checksums: Readonly<Record<string, string>>;
+  readonly surface?: "selectable" | "dependency";
+  readonly promptOptimization?: SkillContractPromptOptimizationInput | null;
+}
+
+export interface SkillContractPromptOptimizationInput extends ContractInput {
+  readonly kind: "image" | "video";
+  readonly profiles: ReadonlyArray<string>;
+}
+
+export interface SkillContractResourceInput extends ContractInput {
+  readonly path: string;
+  readonly role: "document" | "reference" | "example" | "asset" | "template" | "script" | "agent";
+  readonly load?: "turn" | "onDemand";
+  readonly executable?: boolean;
+  readonly size: number;
+  readonly sha256: string;
+}
+
 export interface SkillCopyRequestInput extends ContractInput {
   readonly operationId: string;
   readonly name: string;
@@ -1850,6 +1880,10 @@ export interface SkillDetailInput extends ContractInput {
   readonly shadowedSources?: ReadonlyArray<"builtin" | "user" | "project">;
   readonly shadowedLayers?: ReadonlyArray<"builtin" | "user" | "project" | "workspace">;
   readonly versions?: ReadonlyArray<number>;
+  readonly contract?: SkillContractInput | null;
+  readonly contractDigest?: string | null;
+  readonly scripts?: ReadonlyArray<string>;
+  readonly scriptTrust?: "builtin" | "confirmed" | "untrusted";
 }
 
 export interface SkillDocumentRequestInput extends ContractInput {
@@ -1875,10 +1909,11 @@ export interface SkillImportRequestInput extends SkillDocumentRequestInput {
 }
 
 export interface SkillIndexInput extends ContractInput {
-  readonly version?: 1;
+  readonly version?: 2;
   readonly revision?: number;
   readonly entries?: Readonly<Record<string, SkillEntryInput>>;
   readonly operations?: Readonly<Record<string, SkillOperationRecordInput>>;
+  readonly trust?: Readonly<Record<string, SkillTrustRecordInput>>;
 }
 
 export interface SkillListInput extends ContractInput {
@@ -1895,16 +1930,18 @@ export interface SkillMetadataInput extends ContractInput {
 
 export interface SkillMutationReceiptInput extends ContractInput {
   readonly operationId: string;
-  readonly action: "create" | "update" | "copy" | "delete";
+  readonly action: "create" | "update" | "copy" | "delete" | "trust";
   readonly skillId: string;
   readonly version: number;
   readonly state: "active" | "deleted";
   readonly item: SkillSummaryInput;
+  readonly source?: "builtin" | "user" | "project" | null;
+  readonly sha256?: string | null;
 }
 
 export interface SkillOperationRecordInput extends ContractInput {
   readonly operationId: string;
-  readonly action: "create" | "update" | "copy" | "delete";
+  readonly action: "create" | "update" | "copy" | "delete" | "trust";
   readonly requestFingerprint: string;
   readonly response: Readonly<Record<string, JsonValueInput>>;
   readonly createdAt: string;
@@ -1922,6 +1959,8 @@ export interface SkillPreviewResultInput extends ContractInput {
   readonly resources?: ReadonlyArray<SkillResourceInput>;
   readonly matches?: ReadonlyArray<SkillSummaryInput>;
   readonly target?: SkillSummaryInput | null;
+  readonly contract?: SkillContractInput | null;
+  readonly contractDigest?: string | null;
 }
 
 export interface SkillResourceInput extends ContractInput {
@@ -1947,6 +1986,27 @@ export interface SkillSummaryInput extends ContractInput {
   readonly effective?: boolean;
   readonly shadowedSources?: ReadonlyArray<"builtin" | "user" | "project">;
   readonly shadowedLayers?: ReadonlyArray<"builtin" | "user" | "project" | "workspace">;
+  readonly contract?: SkillContractInput | null;
+  readonly contractDigest?: string | null;
+  readonly scripts?: ReadonlyArray<string>;
+  readonly scriptTrust?: "builtin" | "confirmed" | "untrusted";
+}
+
+export interface SkillTrustRecordInput extends ContractInput {
+  readonly key: string;
+  readonly skillId: string;
+  readonly layer: "builtin" | "user" | "project" | "workspace";
+  readonly projectId?: string | null;
+  readonly version: number;
+  readonly documentFingerprint: string;
+  readonly approvalDigest: string;
+  readonly confirmedAt: string;
+}
+
+export interface SkillTrustRequestInput extends ContractInput {
+  readonly operationId: string;
+  readonly expectedVersion: number;
+  readonly projectId?: string | null;
 }
 
 export interface SkillVersionRecordInput extends ContractInput {
@@ -4439,6 +4499,36 @@ export interface SelectionPipelineScope extends Contract {
   readonly itemIds: ReadonlyArray<string>;
 }
 
+export interface SkillContract extends Contract {
+  readonly schemaVersion: 1;
+  readonly name: string;
+  readonly displayName: Readonly<Record<string, string>>;
+  readonly description: Readonly<Record<string, string>>;
+  readonly version: string;
+  readonly license: string;
+  readonly compatibleRuntime: ReadonlyArray<string>;
+  readonly dependencies: ReadonlyArray<string>;
+  readonly resources: ReadonlyArray<SkillContractResource>;
+  readonly entry: string;
+  readonly checksums: Readonly<Record<string, string>>;
+  readonly surface: "selectable" | "dependency";
+  readonly promptOptimization: SkillContractPromptOptimization | null;
+}
+
+export interface SkillContractPromptOptimization extends Contract {
+  readonly kind: "image" | "video";
+  readonly profiles: ReadonlyArray<string>;
+}
+
+export interface SkillContractResource extends Contract {
+  readonly path: string;
+  readonly role: "document" | "reference" | "example" | "asset" | "template" | "script" | "agent";
+  readonly load: "turn" | "onDemand";
+  readonly executable: boolean;
+  readonly size: number;
+  readonly sha256: string;
+}
+
 export interface SkillCopyRequest extends Contract {
   readonly operationId: string;
   readonly name: string;
@@ -4466,6 +4556,10 @@ export interface SkillDetail extends Contract {
   readonly shadowedSources: ReadonlyArray<"builtin" | "user" | "project">;
   readonly shadowedLayers: ReadonlyArray<"builtin" | "user" | "project" | "workspace">;
   readonly versions: ReadonlyArray<number>;
+  readonly contract: SkillContract | null;
+  readonly contractDigest: string | null;
+  readonly scripts: ReadonlyArray<string>;
+  readonly scriptTrust: "builtin" | "confirmed" | "untrusted";
 }
 
 export interface SkillDocumentRequest extends Contract {
@@ -4491,10 +4585,11 @@ export interface SkillImportRequest extends SkillDocumentRequest {
 }
 
 export interface SkillIndex extends Contract {
-  readonly version: 1;
+  readonly version: 2;
   readonly revision: number;
   readonly entries: Readonly<Record<string, SkillEntry>>;
   readonly operations: Readonly<Record<string, SkillOperationRecord>>;
+  readonly trust: Readonly<Record<string, SkillTrustRecord>>;
 }
 
 export interface SkillList extends Contract {
@@ -4511,16 +4606,18 @@ export interface SkillMetadata extends Contract {
 
 export interface SkillMutationReceipt extends Contract {
   readonly operationId: string;
-  readonly action: "create" | "update" | "copy" | "delete";
+  readonly action: "create" | "update" | "copy" | "delete" | "trust";
   readonly skillId: string;
   readonly version: number;
   readonly state: "active" | "deleted";
   readonly item: SkillSummary;
+  readonly source: "builtin" | "user" | "project" | null;
+  readonly sha256: string | null;
 }
 
 export interface SkillOperationRecord extends Contract {
   readonly operationId: string;
-  readonly action: "create" | "update" | "copy" | "delete";
+  readonly action: "create" | "update" | "copy" | "delete" | "trust";
   readonly requestFingerprint: string;
   readonly response: Readonly<Record<string, JsonValue>>;
   readonly createdAt: string;
@@ -4538,6 +4635,8 @@ export interface SkillPreviewResult extends Contract {
   readonly resources: ReadonlyArray<SkillResource>;
   readonly matches: ReadonlyArray<SkillSummary>;
   readonly target: SkillSummary | null;
+  readonly contract: SkillContract | null;
+  readonly contractDigest: string | null;
 }
 
 export interface SkillResource extends Contract {
@@ -4563,6 +4662,27 @@ export interface SkillSummary extends Contract {
   readonly effective: boolean;
   readonly shadowedSources: ReadonlyArray<"builtin" | "user" | "project">;
   readonly shadowedLayers: ReadonlyArray<"builtin" | "user" | "project" | "workspace">;
+  readonly contract: SkillContract | null;
+  readonly contractDigest: string | null;
+  readonly scripts: ReadonlyArray<string>;
+  readonly scriptTrust: "builtin" | "confirmed" | "untrusted";
+}
+
+export interface SkillTrustRecord extends Contract {
+  readonly key: string;
+  readonly skillId: string;
+  readonly layer: "builtin" | "user" | "project" | "workspace";
+  readonly projectId: string | null;
+  readonly version: number;
+  readonly documentFingerprint: string;
+  readonly approvalDigest: string;
+  readonly confirmedAt: string;
+}
+
+export interface SkillTrustRequest extends Contract {
+  readonly operationId: string;
+  readonly expectedVersion: number;
+  readonly projectId: string | null;
 }
 
 export interface SkillVersionRecord extends Contract {

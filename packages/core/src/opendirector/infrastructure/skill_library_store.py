@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from opendirector.domain.creation.library_skills import (
     SkillEntry, SkillIndex, SkillMetadata, SkillMutationReceipt, SkillOperationRecord,
-    SkillResource, SkillSummary, SkillVersionRecord,
+    SkillResource, SkillSummary, SkillTrustRecord, SkillVersionRecord,
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.directories import sync_directory
@@ -127,18 +127,30 @@ def _validate_raw_summary(raw) -> None:
     if (not isinstance(raw['shadowedLayers'], list)
             or any(item not in {'builtin', 'user', 'project', 'workspace'} for item in raw['shadowedLayers'])):
         raise ValueError('Invalid skill index summary shadowedLayers')
+    if raw['contract'] is not None and not isinstance(raw['contract'], dict):
+        raise ValueError('Invalid skill index summary contract')
+    if raw['contractDigest'] is not None:
+        _strict_str(raw['contractDigest'], 'summary contractDigest')
+    if not isinstance(raw['scripts'], list) or any(not isinstance(item, str) for item in raw['scripts']):
+        raise ValueError('Invalid skill index summary scripts')
+    if raw['scriptTrust'] not in {'builtin', 'confirmed', 'untrusted'}:
+        raise ValueError('Invalid skill index summary scriptTrust')
 
 
 def _validate_raw_receipt(raw) -> None:
     _exact_fields(raw, SkillMutationReceipt, 'receipt')
     _strict_str(raw['operationId'], 'receipt operationId')
-    if raw['action'] not in {'create', 'update', 'copy', 'delete'}:
+    if raw['action'] not in {'create', 'update', 'copy', 'delete', 'trust'}:
         raise ValueError('Invalid skill index receipt action')
     _strict_str(raw['skillId'], 'receipt skillId')
     _strict_int(raw['version'], 1, 'receipt version')
     if raw['state'] not in {'active', 'deleted'}:
         raise ValueError('Invalid skill index receipt state')
     _validate_raw_summary(raw['item'])
+    if raw['source'] is not None and raw['source'] not in {'builtin', 'user', 'project'}:
+        raise ValueError('Invalid skill index receipt source')
+    if raw['sha256'] is not None:
+        _strict_str(raw['sha256'], 'receipt sha256')
 
 
 def _validate_raw_operation(key, raw) -> None:
@@ -146,7 +158,7 @@ def _validate_raw_operation(key, raw) -> None:
     _strict_str(raw['operationId'], 'operation operationId')
     if raw['operationId'] != key:
         raise ValueError('Mismatched skill index operation key')
-    if raw['action'] not in {'create', 'update', 'copy', 'delete'}:
+    if raw['action'] not in {'create', 'update', 'copy', 'delete', 'trust'}:
         raise ValueError('Invalid skill index operation action')
     _strict_str(raw['requestFingerprint'], 'operation requestFingerprint')
     if not isinstance(raw['response'], dict):
@@ -155,12 +167,58 @@ def _validate_raw_operation(key, raw) -> None:
     _strict_str(raw['createdAt'], 'operation createdAt')
 
 
+def _validate_raw_trust_record(key, raw) -> None:
+    _exact_fields(raw, SkillTrustRecord, 'trust record')
+    if not isinstance(key, str) or raw['key'] != key:
+        raise ValueError('Mismatched skill index trust key')
+    _strict_str(raw['skillId'], 'trust skillId')
+    if raw['layer'] not in {'builtin', 'user', 'project', 'workspace'}:
+        raise ValueError('Invalid skill index trust layer')
+    if raw['projectId'] is not None:
+        _strict_str(raw['projectId'], 'trust projectId')
+    _strict_int(raw['version'], 1, 'trust version')
+    _strict_str(raw['documentFingerprint'], 'trust documentFingerprint')
+    _strict_str(raw['approvalDigest'], 'trust approvalDigest')
+    _strict_str(raw['confirmedAt'], 'trust confirmedAt')
+
+
+def _normalize_v1(raw: dict) -> dict:
+    if set(raw) != {'version', 'revision', 'entries', 'operations'}:
+        raise ValueError('Invalid skill index v1 root fields')
+    operations = {}
+    for key, operation in raw['operations'].items():
+        if not isinstance(operation, dict):
+            raise ValueError('Invalid skill index operation')
+        response = operation.get('response')
+        if isinstance(response, dict) and isinstance(response.get('item'), dict):
+            response = {**response, 'source': None, 'sha256': None}
+            item = response['item']
+            response['item'] = {
+                **item, 'contract': None, 'contractDigest': None,
+                'scripts': [], 'scriptTrust': 'untrusted',
+            }
+            operation = {**operation, 'response': response}
+        operations[key] = operation
+    return {
+        'version': 2,
+        'revision': raw['revision'],
+        'entries': raw['entries'],
+        'operations': operations,
+        'trust': {},
+    }
+
+
 def _parse_index(raw) -> SkillIndex:
+    if not isinstance(raw, dict):
+        raise ValueError('Invalid skill index root')
+    if raw.get('version') == 1:
+        raw = _normalize_v1(raw)
     _exact_fields(raw, SkillIndex, 'root')
-    if type(raw['version']) is not int or raw['version'] != 1:
+    if type(raw['version']) is not int or raw['version'] != 2:
         raise ValueError('Unsupported skill index version')
     _strict_int(raw['revision'], 1, 'revision')
-    if not isinstance(raw['entries'], dict) or not isinstance(raw['operations'], dict):
+    if (not isinstance(raw['entries'], dict) or not isinstance(raw['operations'], dict)
+            or not isinstance(raw['trust'], dict)):
         raise ValueError('Invalid skill index collections')
     for key, entry in raw['entries'].items():
         _validate_raw_entry(entry)
@@ -170,6 +228,8 @@ def _parse_index(raw) -> SkillIndex:
         if not isinstance(key, str):
             raise ValueError('Invalid skill index operation key')
         _validate_raw_operation(key, operation)
+    for key, record in raw['trust'].items():
+        _validate_raw_trust_record(key, record)
     index = SkillIndex.model_validate(raw)
     for operation in index.operations.values():
         try:

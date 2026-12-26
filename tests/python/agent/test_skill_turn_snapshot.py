@@ -122,7 +122,8 @@ def test_snapshot_roundtrip_materializes_inline_skills_and_rejects_tampering(tmp
     ref = write_skill_snapshot(tmp_path, [entry])
     assert ref['skills'][0]['name'] == 'frozen'
     assert set(ref['skills'][0]) == {
-        'name', 'description', 'source', 'layer', 'skillId', 'version', 'documentFingerprint'}
+        'name', 'description', 'source', 'layer', 'skillId', 'version', 'documentFingerprint',
+        'contractDigest', 'scriptTrust', 'scriptApproval', 'scripts'}
     loaded = load_skill_snapshot(tmp_path, ref)
     assert len(loaded) == 1
     assert loaded[0]['document'] == entry['document']
@@ -857,13 +858,13 @@ def test_failed_snapshot_write_keeps_blob_shared_with_accepted_snapshot(tmp_path
     holding = threading.Event()
     release = threading.Event()
 
-    def controlled_entry_content(entry):
+    def controlled_entry_content(entry, *args):
         if entry.get('name') == 'failing':
             holding.set()
             if not release.wait(5):
                 raise RuntimeError('barrier timeout')
             raise ValueError('controlled failure')
-        return original_entry_content(entry)
+        return original_entry_content(entry, *args)
 
     monkeypatch.setattr(skill_snapshot, '_entry_content', controlled_entry_content)
     with ThreadPoolExecutor() as pool:

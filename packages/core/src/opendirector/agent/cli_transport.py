@@ -114,6 +114,7 @@ async def turn_environment(work, gateway, queue, temporary):
     try:
         env = environment(work, endpoint, bridge_env)
         env['OPENDIRECTOR_PROJECT_ID'] = str(gateway.run.project_id)
+        env['OPENDIRECTOR_SKILL_ROOT'] = str(Path(work) / '.agents/skills')
         yield env
     finally:
         await gateway.close()
