@@ -83,6 +83,12 @@ _DIRECTORY_IGNORE = {'__pycache__', 'node_modules'}
 _ZIP_MAGIC = (b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08')
 READONLY_CACHE_LIMIT = 256
 READONLY_SNAPSHOT_ATTEMPTS = 3
+_SHADOW_LAYERS = {
+    'builtin': (),
+    'user': ('builtin',),
+    'workspace': ('user', 'builtin'),
+    'project': ('workspace', 'user', 'builtin'),
+}
 SKILL_MAX_READONLY_RESOURCES = 512
 SKILL_MAX_READONLY_BYTES = 16 * 1024 * 1024
 
@@ -844,6 +850,21 @@ class SkillLibrary:
             if all(item.id != candidate.id for item in group):
                 group.append(candidate)
         needle = (search or '').strip().casefold()
+
+        def shadow_sets(candidate, lower):
+            layers = _SHADOW_LAYERS.get(candidate.layer, ())
+            valid = [
+                item for item in lower
+                if item.layer in layers and (
+                    not item.read_only
+                    or (item.readonly is not None
+                        and self._shadows_skill(item.readonly, candidate.name_key)))
+            ]
+            return (
+                tuple(dict.fromkeys(item.source for item in valid)),
+                tuple(dict.fromkeys(item.layer for item in valid)),
+            )
+
         rows = []
         for group in groups.values():
             top = group[0]
@@ -854,8 +875,7 @@ class SkillLibrary:
                     haystacks.extend(top.contract.description.values())
                 if not any(needle in text.casefold() for text in haystacks):
                     continue
-            shadow_sources = tuple(dict.fromkeys(item.source for item in group[1:]))
-            shadow_layers = tuple(dict.fromkeys(item.layer for item in group[1:]))
+            shadow_sources, shadow_layers = shadow_sets(top, group[1:])
             rows.append((group, shadow_sources, shadow_layers))
         rows.sort(key=lambda row: (row[0][0].name_key, str(row[0][0].id)))
         view = _digest_bytes(json.dumps(
@@ -873,10 +893,8 @@ class SkillLibrary:
         items = []
         for group, _, _ in page:
             for position, candidate in enumerate(group):
-                shadow_sources = tuple(dict.fromkeys(
-                    item.source for item in group[position + 1:]))
-                shadow_layers = tuple(dict.fromkeys(
-                    item.layer for item in group[position + 1:]))
+                shadow_sources, shadow_layers = shadow_sets(
+                    candidate, group[position + 1:])
                 summary = self._candidate_summary(index, candidate, shadow_sources, shadow_layers)
                 if summary is not None:
                     items.append(summary)
@@ -2009,14 +2027,7 @@ class SkillLibrary:
                 and (meta.contract is None or self._readonly_fingerprint(meta) is not None))
 
     def _shadow_info(self, name_key: str, layer: str, project_id, index: SkillIndex):
-        if layer == 'builtin':
-            lower_layers: list[str] = []
-        elif layer == 'user':
-            lower_layers = ['builtin']
-        elif layer == 'workspace':
-            lower_layers = ['user', 'builtin']
-        else:
-            lower_layers = ['workspace', 'user', 'builtin']
+        lower_layers = list(_SHADOW_LAYERS.get(layer, ()))
         sources: list[str] = []
         layers: list[str] = []
         for lower in lower_layers:

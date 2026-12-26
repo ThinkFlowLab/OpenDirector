@@ -266,6 +266,10 @@ def test_cli_collision_with_builtin_executes_confirmed_project_scripts(
             untrusted = CliRunner().invoke(cli.app, [*prefix, 'exec', name, script])
             assert isinstance(untrusted.exception, ProjectError)
             assert untrusted.exception.code == 'skill_script_untrusted'
+        for script in ('scripts/missing.py', 'README.md'):
+            forbidden = CliRunner().invoke(cli.app, [*prefix, 'exec', name, script])
+            assert isinstance(forbidden.exception, ProjectError)
+            assert forbidden.exception.code == 'skill_script_forbidden'
         trust = api.post(f"/api/library/skills/{row['id']}/trust", json={
             'operationId': 'cli-collision-trust', 'expectedVersion': 1, 'projectId': pid})
         assert trust.status_code == 200, trust.text

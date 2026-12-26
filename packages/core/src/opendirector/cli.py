@@ -1523,7 +1523,20 @@ def _selected_helper_script(ctx: typer.Context, selected: dict, name: str, scrip
     source = selected.get("source")
     if source == "builtin":
         raise ProjectError("所选技能与本机内置版本不一致。", 409, code="skill_version_mismatch")
+    if not script.startswith("scripts/") or not script.endswith(".py"):
+        raise ProjectError("只能运行内置或已确认技能的 Python 辅助脚本。", 403,
+                           code="skill_script_forbidden")
     if selected.get("scriptTrust") == "untrusted":
+        try:
+            skill_content(ctx, name, script)
+        except ProjectError as error:
+            if error.code == "skill_script_untrusted":
+                raise
+            if error.code in {"skill_resource_unavailable", "skill_script_forbidden",
+                              "skill_not_found", "skill_ambiguous"}:
+                raise ProjectError("只能运行内置或已确认技能的 Python 辅助脚本。", 403,
+                                   code="skill_script_forbidden") from None
+            raise
         raise ProjectError("该技能包含需要确认的脚本，请先确认后再执行。", 403,
                            code="skill_script_untrusted")
     scripts = selected.get("scripts")

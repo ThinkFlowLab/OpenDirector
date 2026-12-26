@@ -263,6 +263,8 @@ def test_contract_validation_errors_are_specific_bilingual_and_do_not_echo_uploa
     add_case('float-schema-version', lambda c: c.update(schemaVersion=1.0))
     add_case('bad-runtime', lambda c: c.update(compatibleRuntime=['*', 'pi']))
     add_case('self-dependency', lambda c: c.update(dependencies=['bad-skill']))
+    cases.append(('casefold-self-dependency', package_zip(
+        'Case-Dep', contract_mut=lambda c: c.update(dependencies=['case-dep']))[0]))
     add_case('bad-resource-path', lambda c: c.update(resources=[{
         'path': '../escape.md', 'role': 'reference', 'load': 'turn', 'executable': False,
         'size': 1, 'sha256': '0' * 64}]))
@@ -666,9 +668,13 @@ def test_shadow_info_ignores_deferred_checksum_mismatch(env):
     item = next(item for item in service.list(source='project', project_id=project_id).items
                 if item.name == 'visible-name')
     assert item.layer == 'project'
+    assert item.shadowedSources == ('project',) and item.shadowedLayers == ('workspace',)
     (workspace_skill / 'references/guide.md').write_text('Tampered\n', encoding='utf-8')
     detail = service.get(item.id, project_id=project_id)
     assert detail.shadowedSources == () and detail.shadowedLayers == ()
+    listed = next(item for item in service.list(source='project', project_id=project_id).items
+                  if item.name == 'visible-name')
+    assert listed.shadowedSources == () and listed.shadowedLayers == ()
 
 
 def test_shadow_info_ignores_invalid_readonly_sidecar(env):
@@ -699,9 +705,16 @@ def test_copy_rejects_contract_that_becomes_self_dependency(env):
 
 
 def test_corrupted_stored_user_sidecar_is_degraded_and_not_trusted(env):
+    import asyncio
+    from opendirector.agent.skill_resources import present
+    from opendirector.agent.skill_snapshot import (
+        load_skill_snapshot, prepare_skills, write_skill_snapshot,
+    )
+    from opendirector.agent.skills import resolve_skill_entries, skills as discover
     from opendirector.application.library.skill_library import _document_fingerprint
     from opendirector.infrastructure.skill_library_store import SkillLibraryStore
 
+    project_id, directory = make_project(env.tmp)
     created, _ = import_zip(
         env.client, 'Corrupt-User',
         scripts=[('scripts/run.py', 'print("run")\n')],
@@ -735,3 +748,21 @@ def test_corrupted_stored_user_sidecar_is_degraded_and_not_trusted(env):
         'operationId': 'corrupt-trust', 'expectedVersion': 1})
     assert (trusted.status_code, trusted.json()['code']) == (422, 'skill_contract_invalid')
     assert service.get(skill_id).scriptTrust == 'untrusted'
+    catalog = asyncio.run(discover(env.local.repository, directory, project_id))
+    entries = list(resolve_skill_entries(
+        env.local.repository, directory, project_id, catalog, ['Corrupt-User']))
+    assert len(entries) == 1
+    assert entries[0]['contractDigest'] is None and entries[0]['scripts'] == []
+    assert entries[0]['scriptTrust'] == 'untrusted'
+    ref = write_skill_snapshot(env.tmp / 'turns', entries)
+    loaded = load_skill_snapshot(env.tmp / 'turns', ref)
+    assert loaded[0]['contractDigest'] is None
+    assert loaded[0]['scripts'] == [] and loaded[0]['scriptTrust'] == 'untrusted'
+    assert present(loaded, 'Corrupt-User')['scripts'] == []
+    with pytest.raises(ProjectError) as read:
+        present(loaded, 'Corrupt-User', 'scripts/run.py')
+    assert (read.value.status, read.value.code) == (403, 'skill_script_untrusted')
+    prepare_skills(env.tmp / 'work', loaded)
+    root = env.tmp / 'work/.agents/skills/Corrupt-User'
+    assert not (root / 'scripts/run.py').exists()
+    assert (root / 'skill.json').is_file()

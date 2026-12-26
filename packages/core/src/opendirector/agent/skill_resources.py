@@ -197,7 +197,7 @@ def _contract_from_files(item: dict, files: dict[str, bytes]) -> dict | None:
     return contract.model_dump(mode='json')
 
 
-def _script_state(item: dict, contract: dict | None):
+def _script_state(item: dict, contract: dict | None, files=None):
     source = item.get('source')
     trust = item.get('scriptTrust', 'builtin' if source == 'builtin' else 'untrusted')
     declared = set(item.get('scripts') or ())
@@ -205,6 +205,9 @@ def _script_state(item: dict, contract: dict | None):
         declared = {entry.get('path') for entry in contract.get('resources', ())
                     if isinstance(entry, dict) and entry.get('executable') is True
                     and isinstance(entry.get('path'), str)}
+    if contract is None and files and 'skill.json' in files and source != 'builtin' and trust == 'untrusted':
+        declared |= {key for key in files
+                     if key.startswith('scripts/') and key.endswith('.py')}
     untrusted = declared if trust == 'untrusted' else set()
     trusted = declared if trust in {'builtin', 'confirmed'} else set()
     return declared, untrusted, trusted, trust
@@ -232,7 +235,7 @@ def _present_inline(item: dict, name: str, path: str | None, language: str | Non
     if 'SKILL.md' not in files:
         raise _unavailable()
     contract = _contract_from_files(item, files)
-    declared, untrusted, trusted, trust = _script_state(item, contract)
+    declared, untrusted, trusted, trust = _script_state(item, contract, files)
     refs, on_demand = _on_demand_paths(item, files)
     metadata = _metadata(item, language, contract)
     trust_row = {'scriptTrust': trust} if declared else {}
@@ -330,7 +333,7 @@ def present(catalog: list[dict], name: str | None = None, path: str | None = Non
     if 'skill.json' in files:
         file_map['skill.json'] = _read(files['skill.json'])
     contract = _contract_from_files(item, file_map)
-    declared, untrusted, trusted, trust = _script_state(item, contract)
+    declared, untrusted, trusted, trust = _script_state(item, contract, files)
     metadata = _metadata(item, language, contract)
     trust_row = {'scriptTrust': trust} if declared else {}
     if path is not None:

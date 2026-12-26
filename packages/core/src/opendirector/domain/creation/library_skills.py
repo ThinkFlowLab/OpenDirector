@@ -6,6 +6,7 @@ resource trees; only the portable import/export format enforces the stricter
 user-document limits.
 """
 from typing import Literal
+import unicodedata
 from uuid import UUID
 
 from pydantic import Field, JsonValue, field_validator, model_validator
@@ -199,20 +200,25 @@ class SkillContract(Contract):
     @field_validator('dependencies')
     @classmethod
     def dependencies_are_valid_names(cls, value):
-        if len(set(value)) != len(value):
-            raise ValueError('Dependencies must be unique')
+        keys = set()
         for item in value:
             if (not item.strip() or item != item.strip() or len(item) > 128
                     or item in {'.', '..'} or item.endswith('.')
                     or any(ch in '/\\<>:"|?*' or ord(ch) < 32 or ord(ch) == 127 for ch in item)):
                 raise ValueError('Dependencies must be valid skill names')
+            key = unicodedata.normalize('NFC', item).casefold()
+            if key in keys:
+                raise ValueError('Dependencies must be unique')
+            keys.add(key)
         return value
 
     @model_validator(mode='after')
     def contract_paths_and_identity(self):
         if self.entry != 'SKILL.md':
             raise ValueError('Only SKILL.md can be the package entry')
-        if self.name in self.dependencies:
+        canonical_name = unicodedata.normalize('NFC', self.name.strip()).casefold()
+        if any(unicodedata.normalize('NFC', item).casefold() == canonical_name
+               for item in self.dependencies):
             raise ValueError('A skill cannot depend on itself')
         seen = set()
         for resource in self.resources:

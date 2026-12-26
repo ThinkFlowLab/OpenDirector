@@ -17,7 +17,6 @@ from opendirector.domain.creation.skill_contract import (
     contract_on_demand_paths,
     contract_scripts,
     parse_contract_files,
-    parse_contract_schema,
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.local_projects import read_json, write_json
@@ -189,8 +188,12 @@ def _write_inline_skill(destination: Path, item: dict) -> None:
     target = Path(_copy_path(destination / 'SKILL.md'))
     target.write_bytes(document_bytes)
     _set_mode(target, False)
+    has_sidecar = 'skill.json' in known
     for path, data in files:
-        if path in untrusted or path in on_demand:
+        if (path in untrusted or path in on_demand
+                or (has_sidecar and item.get('source') != 'builtin'
+                    and path.startswith('scripts/') and path.endswith('.py')
+                    and path not in trusted)):
             continue
         target_path = destination.joinpath(*path.split('/'))
         parent = target_path.parent
@@ -384,13 +387,6 @@ def _entry_content(entry: dict, metadata: dict) -> tuple[dict, list[dict]]:
             raise ValueError('contract scripts')
         if list(contract_on_demand_paths(contract)) != on_demand:
             raise ValueError('contract on-demand paths')
-    elif 'skill.json' in file_map:
-        try:
-            parse_contract_schema(file_map['skill.json'], metadata['name'])
-        except (SkillContractInvalidError, SkillContractTooLargeError):
-            pass
-        else:
-            raise ValueError('unhashed contract')
     script_set = set(metadata['scripts'])
     if any(path not in seen for path in script_set):
         raise ValueError('missing script')
@@ -905,14 +901,7 @@ def _deserialize_entry(raw: dict, metadata: dict, *,
         sidecar = file_map.get('skill.json')
         if contract_digest is None:
             if refs:
-                raise ValueError('unhashed contract')
-            if sidecar is not None:
-                try:
-                    parse_contract_schema(sidecar, name)
-                except (SkillContractInvalidError, SkillContractTooLargeError):
-                    pass
-                else:
-                    raise ValueError('unhashed contract')
+                raise ValueError('on-demand without contract')
         else:
             if sidecar is None:
                 raise ValueError('missing contract')
