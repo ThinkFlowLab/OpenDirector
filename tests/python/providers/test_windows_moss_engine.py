@@ -1,21 +1,24 @@
 import asyncio
 import hashlib
 import sys
+import threading
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from opendirector import local_download_sources, local_hardware
-from opendirector.application.providers.local_engines import ComfyEngine, LocalAction, LocalEngines, MossEngine
+from opendirector.application.providers.local_engines import H3LiteEngine, LocalAction, LocalEngines, MossEngine, QwenImageEngine
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.local_catalog import model_library
 from opendirector.infrastructure.model_configs import ModelConfigs
-from opendirector.local_h3 import catalog, moss
-from opendirector.local_h3.errors import LocalH3Error
-from opendirector.local_h3.manager import LocalH3Manager
-from opendirector.local_h3.moss_runtime import MossInstaller, MossManager
-from opendirector.local_h3.supervisor import Running
+from opendirector.local_comfyui import catalog
+from opendirector.local_comfyui.models import moss, qwen_image
+from opendirector.local_comfyui.errors import ComfyUIError
+from opendirector.local_comfyui.models.h3_lite import H3LiteManager
+from opendirector.local_comfyui.image_runtime import MossManager, QwenImageManager
+from opendirector.local_comfyui.models.moss import MossInstaller
+from opendirector.local_comfyui.supervisor import Running
 
 
 pytestmark = pytest.mark.cpu
@@ -49,7 +52,7 @@ def test_only_active_comfy_runtime_is_busy(tmp_path, active):
         {'id': kind, 'kind': kind, 'protocol': 'comfyui'} for kind in ('video', 'image')
     ])
     host = SimpleNamespace(device={}, configs=configs, busy=lambda key: key == active)
-    video = ComfyEngine(LocalH3Manager(), host)
+    video = H3LiteEngine(H3LiteManager(), host)
     image = MossEngine(MossManager(tmp_path / 'moss'), host)
     busy, idle = (image, video) if active == 'image' else (video, image)
     idle.check_idle()
@@ -153,7 +156,8 @@ def test_moss_lifecycle_with_range_download_and_persisted_modes(tmp_path, monkey
     monkeypatch.setattr(installer, '_run', lambda _: None)
     process = []
 
-    def launch(*, cuda_uuid, vram_args):
+    def launch(*, cuda_uuid, vram_args, timeout):
+        assert timeout == 240
         assert cuda_uuid == 'GPU-B'
         assert vram_args == (('--disable-dynamic-vram', '--lowvram', '--disable-smart-memory')
                              if profile == 'int8-lowvram' else ())
@@ -213,6 +217,10 @@ def test_moss_lifecycle_with_range_download_and_persisted_modes(tmp_path, monkey
             patch.setattr(local_hardware, 'nvidia_gpus', lambda: ())
             assert MossManager(manager.root).memory_profile == profile
         assert engines.job_metadata(config) == {'localEngine': 'comfyui', 'localRecipeId': moss.RECIPE_ID}
+        with pytest.raises(ProjectError) as busy:
+            command('start', accelerated=True)
+        assert busy.value.code == 'local_model_busy'
+        assert asyncio.run(engines.deployment(moss.RECIPE_ID))['state'] == 'ready'
         assert command('stop')['state'] == 'stopped'
         assert not MossManager(manager.root).accelerated
         assert command('start', accelerated=True)['state'] == 'ready'
@@ -249,7 +257,7 @@ def test_moss_deployment_progress(tmp_path, step, state):
 
 
 def test_portable_transfer_reports_current_file_and_resets_on_retry(tmp_path, monkeypatch):
-    from opendirector.local_h3 import installer as module
+    from opendirector.local_comfyui import installer as module
 
     engine = engine_for(tmp_path)
     engine.worker = SimpleNamespace(is_alive=lambda: True)
@@ -265,10 +273,10 @@ def test_portable_transfer_reports_current_file_and_resets_on_retry(tmp_path, mo
         assert current['phase'] == 'downloading_package' and 'secret' not in str(current)
         attempts.append(current['sourceHost'])
         if len(attempts) == 1:
-            raise LocalH3Error('local_h3_download', path=target.name)
+            raise ComfyUIError('local_h3_download', path=target.name)
 
     monkeypatch.setattr(module.modelscope, 'download', transfer)
-    with pytest.raises(LocalH3Error):
+    with pytest.raises(ComfyUIError):
         installer._package(None, 'https://secret@mirror.test/', module.PORTABLE, tmp_path)
     assert installer.transfer is None
     installer._package(None, 'https://official.test/', module.PORTABLE, tmp_path)
@@ -303,7 +311,7 @@ def test_moss_space_error_identifies_weight_volume_and_missing_bytes(tmp_path, m
     assert plan['totals']['newDownloadBytes'] == moss.VAE.size + runtime_download
     assert plan['totals']['longTermBytes'] == cached.size + moss.VAE.size + catalog.EXTRA_BYTES
     assert plan['ok'] is False
-    with pytest.raises(LocalH3Error) as raised:
+    with pytest.raises(ComfyUIError) as raised:
         installer.install(accept_license=True)
     assert raised.value.code == 'local_h3_space'
     assert raised.value.params['volume'] == models.resolve().anchor
@@ -314,7 +322,7 @@ def test_moss_space_error_identifies_weight_volume_and_missing_bytes(tmp_path, m
 def test_moss_space_plan_deducts_partial_runtime_cache(tmp_path, monkeypatch):
     import json
 
-    from opendirector.local_h3 import modelscope
+    from opendirector.local_comfyui import modelscope
 
     monkeypatch.setattr(modelscope, 'CHUNK_BYTES', 1024 * 1024)
     installer = MossInstaller(tmp_path)
@@ -374,7 +382,7 @@ def test_moss_install_does_not_deduct_stale_runtime_tree(tmp_path, monkeypatch):
     assert plan['volumes'][0]['deficitBytes'] == catalog.EXTRA_BYTES + item.size - free
     assert plan['totals']['newDownloadBytes'] == (
         item.size + sum(artifact.size for artifact in catalog.RUNTIME_ARTIFACTS))
-    with pytest.raises(LocalH3Error) as error:
+    with pytest.raises(ComfyUIError) as error:
         installer.install(accept_license=True)
     assert error.value.code == 'local_h3_space'
     assert error.value.params['requiredBytes'] == catalog.EXTRA_BYTES + item.size
@@ -396,7 +404,7 @@ def test_moss_shared_volume_counts_corrupt_cache_before_setup(tmp_path, monkeypa
     assert plan['volumes'][0]['cachedBytes'] == 0
     free -= 1
     assert installer.space_plan([item])['volumes'][0]['deficitBytes'] == 1
-    with pytest.raises(LocalH3Error) as error:
+    with pytest.raises(ComfyUIError) as error:
         installer.install(accept_license=True)
     assert error.value.code == 'local_h3_space'
     assert not installer.layout.source.exists()
@@ -432,7 +440,7 @@ def test_moss_corrupt_cached_weight_requires_replacement_space(tmp_path, monkeyp
     installer.layout.models.mkdir(parents=True)
     destination = installer.layout.models / item.path
     destination.write_bytes(b'xxxx')
-    with pytest.raises(LocalH3Error) as error:
+    with pytest.raises(ComfyUIError) as error:
         installer.ensure_models(capabilities=['accelerated'])
     assert error.value.code == 'local_h3_space'
     assert error.value.params['requiredBytes'] == 4
@@ -455,7 +463,7 @@ def test_moss_bad_hash_does_not_publish_weights(tmp_path, monkeypatch):
     monkeypatch.setattr(local_download_sources, 'artifact_probe', probe)
     with httpx.Client(transport=httpx.MockTransport(serve)) as client:
         installer._client = client
-        with pytest.raises(LocalH3Error) as error:
+        with pytest.raises(ComfyUIError) as error:
             installer.ensure_models(capabilities=['accelerated'])
     assert error.value.code == 'local_h3_integrity'
     assert not (installer.layout.models / bad.path).exists()
@@ -474,8 +482,8 @@ def _small_runtime(monkeypatch, extra_bytes=8 * 1024 * 1024):
 
 
 def test_moss_space_plan_cold_install_separates_traffic_long_term_and_peak(tmp_path, monkeypatch):
-    from opendirector.local_h3 import hardware
-    from opendirector.local_h3.hardware import installation_space
+    from opendirector.local_comfyui import hardware
+    from opendirector.local_comfyui.hardware import installation_space
 
     portable, extractor, msvc = _small_runtime(monkeypatch)
     installer = MossInstaller(tmp_path)
@@ -539,7 +547,7 @@ def test_moss_space_plan_full_runtime_cache_deducts_archive_download(tmp_path, m
 def test_moss_space_plan_partial_runtime_cache_counts_remaining_archives(tmp_path, monkeypatch):
     import json
 
-    from opendirector.local_h3 import modelscope
+    from opendirector.local_comfyui import modelscope
 
     portable, extractor, msvc = _small_runtime(monkeypatch)
     chunk = 1024 * 1024
@@ -603,7 +611,7 @@ def test_moss_space_plan_deducts_verified_weight_cache(tmp_path, monkeypatch):
 
 
 def test_moss_space_plan_low_space_split_volumes_reports_deficit(tmp_path, monkeypatch):
-    from opendirector.local_h3 import hardware
+    from opendirector.local_comfyui import hardware
 
     portable, extractor, msvc = _small_runtime(monkeypatch)
     installer = MossInstaller(tmp_path)
@@ -631,7 +639,7 @@ def test_moss_space_plan_low_space_split_volumes_reports_deficit(tmp_path, monke
     assert models_volume['deficitBytes'] == weight.size - free_models
     assert plan['totals']['deficitBytes'] == weight.size - free_models
     assert plan['ok'] is False
-    with pytest.raises(LocalH3Error) as raised:
+    with pytest.raises(ComfyUIError) as raised:
         installer.install(accept_license=True)
     assert raised.value.code == 'local_h3_space'
     assert raised.value.params['volume'] == 'D:'
@@ -726,7 +734,7 @@ def test_moss_space_plan_keeps_installed_lora_weights_in_long_term_usage(tmp_pat
     assert plan['volumes'][0]['cachedBytes'] == weight.size
 
 def test_moss_download_falls_back_to_other_source_after_transfer_failure(tmp_path, monkeypatch):
-    from opendirector.local_h3 import modelscope
+    from opendirector.local_comfyui import modelscope
 
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
     (tmp_path / 'download-sources.toml').write_text('[policy]\nmode="official-only"', encoding='utf-8')
@@ -743,7 +751,7 @@ def test_moss_download_falls_back_to_other_source_after_transfer_failure(tmp_pat
     def transfer(client, url, destination, **kwargs):
         attempts.append(url)
         if 'modelscope.cn' in url:
-            raise LocalH3Error('local_h3_download', path=artifact.path)
+            raise ComfyUIError('local_h3_download', path=artifact.path)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(b'weight')
         return 'downloaded'
@@ -837,14 +845,14 @@ def test_comfy_framework_remove_rejects_undetected_or_orphaned_processes(tmp_pat
 
 def test_comfy_framework_remove_clears_mixed_legacy_and_shared_runtimes(tmp_path, monkeypatch):
     from opendirector.application.providers.local_engines import H3ImageEngine
-    from opendirector.local_h3.installer import shared_runtime
-    from opendirector.local_h3.manager import LocalH3Manager
-    from opendirector.local_h3.moss_runtime import H3ImageManager
+    from opendirector.local_comfyui.installer import shared_runtime
+    from opendirector.local_comfyui.models.h3_lite import H3LiteManager
+    from opendirector.local_comfyui.image_runtime import H3ImageManager
 
     monkeypatch.delenv('OPENDIRECTOR_LOCAL_H3_ROOT', raising=False)
     legacy = tmp_path / 'local-h3' / 'runtime'
     (legacy / f'portable-{catalog.COMFYUI_VERSION}').mkdir(parents=True)
-    managers = [LocalH3Manager(), MossManager(), H3ImageManager()]
+    managers = [H3LiteManager(), MossManager(), H3ImageManager()]
     h3, moss, image = managers
     assert h3.layout.runtime == legacy
     assert moss.layout.runtime == image.layout.runtime == shared_runtime()
@@ -855,8 +863,122 @@ def test_comfy_framework_remove_clears_mixed_legacy_and_shared_runtimes(tmp_path
                             lambda runtime=runtime: (runtime / 'marker').exists())
     host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
                            configs=ModelConfigs(tmp_path), busy=lambda _: False)
-    engines = LocalEngines(ComfyEngine(h3, host), MossEngine(moss, host), H3ImageEngine(image, host))
+    engines = LocalEngines(H3LiteEngine(h3, host), MossEngine(moss, host), H3ImageEngine(image, host))
     assert engines.frameworks()[0]['installed'] is True
     result = asyncio.run(engines.remove_framework('comfyui-cuda'))
     assert result['installed'] is False
     assert not legacy.exists() and not shared_runtime().exists()
+
+
+@pytest.fixture
+def deployed_qwen(tmp_path, monkeypatch):
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path), busy=lambda _: False)
+    manager = QwenImageManager()
+    engine = QwenImageEngine(manager, host)
+    engines = LocalEngines(engine)
+    key = qwen_image.RECIPE_ID
+    installer = manager.installer
+    monkeypatch.setattr(type(installer), 'platform_ok', True)
+    with pytest.raises(ProjectError) as missing:
+        asyncio.run(engines.execute(key, LocalAction(action='deploy')))
+    assert missing.value.code == 'local_qwen_image_license'
+    assert not engine.worker and not engine.connections()
+
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
+    monkeypatch.setattr(installer, 'runtime_ready', lambda: True)
+    monkeypatch.setattr(installer, '_version', lambda: catalog.COMFYUI_VERSION)
+    monkeypatch.setattr(installer, 'env_ready', lambda: True)
+    monkeypatch.setattr(manager, 'check_cuda', lambda: None)
+    manager.layout.source.mkdir(parents=True)
+    (manager.layout.source / 'main.py').touch()
+    content = b'qwen'
+    files = tuple(catalog.Artifact(a.path, len(content), hashlib.sha256(content).hexdigest())
+                  for a in qwen_image.ARTIFACTS)
+    monkeypatch.setattr(qwen_image, 'ARTIFACTS', files)
+    requested = []
+
+    def download(client, url, destination, **kwargs):
+        requested.append(url)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(content)
+        return 'downloaded'
+
+    monkeypatch.setattr('opendirector.local_comfyui.modelscope.download', download)
+    running = []
+
+    def launch(*, cuda_uuid, vram_args, timeout):
+        assert timeout == 480
+        running.append(Running(99, manager.supervisor.port, 0))
+        return running[0]
+
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: next(iter(running), None))
+    monkeypatch.setattr(manager.supervisor, 'start', launch)
+    monkeypatch.setattr(manager.supervisor, 'stop', lambda: running.pop() if running else None)
+    monkeypatch.setattr(manager.supervisor, 'require_stopped', lambda: None)
+    asyncio.run(engines.execute(key, LocalAction(action='deploy', accept_license=True)))
+    engine.worker.join(5)
+    assert asyncio.run(engines.deployment(key))['state'] == 'ready'
+    assert requested == [qwen_image.url(a) for a in files]
+    config, = engine.connections()
+    assert config['modelId'] == qwen_image.MODEL_ID
+    assert config['localCapabilities'] == ['t2i', 'i2i']
+    assert engine.cached_weight().complete
+    return engine
+
+
+def test_qwen_deploy_consent_and_independent_removal(deployed_qwen):
+    engine = deployed_qwen
+    manager = engine.manager
+    engines = LocalEngines(engine)
+    key = qwen_image.RECIPE_ID
+    asyncio.run(engines.execute(key, LocalAction(action='stop', deployment_id=key)))
+    asyncio.run(engines.execute(key, LocalAction(action='remove', deployment_id=key, models=True)))
+    assert not engine.connections() and engine.cached_weight() is None
+    assert (manager.layout.source / 'main.py').exists()
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_qwen_cached_launch_progress_failure_and_recovery(deployed_qwen, monkeypatch, action):
+    engines = LocalEngines(deployed_qwen)
+    key = qwen_image.RECIPE_ID
+    supervisor = deployed_qwen.manager.supervisor
+    entered, release = threading.Event(), threading.Event()
+
+    def timeout(**kwargs):
+        entered.set()
+        assert release.wait(5)
+        raise ComfyUIError('local_h3_timeout', seconds=kwargs['timeout'])
+
+    async def execute(name):
+        return (await engines.execute(key, LocalAction(action=name, deployment_id=key)))['deployment']
+
+    async def run():
+        if action == 'start':
+            assert (await execute('stop'))['state'] == 'stopped'
+        with monkeypatch.context() as patch:
+            patch.setattr(supervisor, 'start', timeout)
+            request = asyncio.create_task(execute(action))
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                progress = await engines.deployment(key)
+                assert not request.done()
+                assert progress['installed'] and progress['state'] == 'starting'
+                assert progress['progress'] == {'phase': 'launching_process'}
+                assert not progress.get('errorCode')
+            finally:
+                release.set()
+            with pytest.raises(ProjectError) as failure:
+                await request
+            failed = await engines.deployment(key)
+            assert failed['installed'] and failed['state'] == 'failed'
+            assert failed['errorCode'] == failure.value.code == 'local_model_start'
+            assert not failed.get('progress')
+        if action == 'restart':
+            stopped = await execute('stop')
+            assert stopped['state'] == 'stopped' and not stopped.get('errorCode')
+        ready = await execute('start')
+        assert ready['state'] == 'ready' and not ready.get('errorCode')
+        assert not ready.get('progress')
+
+    asyncio.run(run())
