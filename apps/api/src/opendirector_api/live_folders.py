@@ -25,7 +25,7 @@ def busy():
 
 def check_editors(store, session):
     with store.lease_db_read() as db:
-        if db.execute("SELECT 1 FROM sessions WHERE id<>? AND expires>? LIMIT 1",
+        if db.execute("SELECT 1 FROM sessions WHERE id<>? AND editing=1 AND expires>? LIMIT 1",
                       (session, time.time())).fetchone():
             raise busy()
 

@@ -259,7 +259,7 @@ class ProjectCatalog:
 
     @staticmethod
     def _cleanup_blocker(db, project_id, path):
-        active = db.execute('SELECT 1 FROM sessions WHERE expires>? AND (path=? OR project_id=?)',
+        active = db.execute('SELECT 1 FROM sessions WHERE editing=1 AND expires>? AND (path=? OR project_id=?)',
                             (time.time(), str(path), project_id or '')).fetchone()
         if active:
             return '工程仍在其他窗口中打开，请关闭后再清理。'

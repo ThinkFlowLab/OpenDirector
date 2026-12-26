@@ -94,6 +94,22 @@ def test_execution_errors_are_localized_by_code():
         assert localized_error(request('en-US'), chinese=chinese, status=status, code=code) == english
 
 
+def test_edit_handoff_errors_have_english_copy():
+    from opendirector_api.localization import ENGLISH_BY_CODE
+
+    for code, chinese, english in [
+        ('edit_handoff_in_progress', '另一个窗口正在申请编辑权，请稍后重试。',
+         'Another window is already waiting to take over editing. Try again shortly.'),
+        ('edit_handoff_missing', '编辑交接请求不存在或已过期。',
+         'This edit handoff request no longer exists or has expired. Try again.'),
+        ('edit_handoff_forbidden', '只有原编辑窗口可以确认交接。',
+         'This edit handoff request belongs to another window.'),
+    ]:
+        assert ENGLISH_BY_CODE[code] == english
+        assert localized_error(request('zh-CN'), chinese=chinese, status=409, code=code) == chinese
+        assert localized_error(request('en-US'), chinese=chinese, status=409, code=code) == english
+
+
 def test_blank_custom_answer_validation_is_localized():
     question = QuestionItemModel(
         id='duration', question='How long?',

@@ -40,7 +40,7 @@ import {
   streamPlanConfirmation,
   adjustTaskPlan,
 } from "../../backend/chat";
-import { flushChatDraft, markDraftSubmitted, rememberChat } from "../../backend/chatDrafts";
+import { applyChatDraftBackup, flushChatDraft, markDraftSubmitted, primeChatDraft, rememberChat } from "../../backend/chatDrafts";
 import { getActiveLocale } from "../../i18n/messages.ts";
 import type { BackendModels } from "../../backend/models";
 import { loadNodeReferences } from "../../backend/referenceCatalog.ts";
@@ -275,13 +275,17 @@ export function useAssistantChat(
       if (!asset) throw new Error(t("assistant.error.referenceMissing"));
       return attachment(asset);
     });
-    setValue((previous) => ({
+    const previous = current.current;
+    const next: Conversation = {
       ...previous,
       draft: contentText(content, false, t),
       draftContent: content,
       skills: content.flatMap(part => part.type === "skill" ? [part.name] : []),
       assets,
-    }));
+    };
+    current.current = next;
+    rememberChat(projectId, next);
+    setValue(next);
   };
   const onEnd = useRef(onTurnEnd);
   onEnd.current = onTurnEnd;
@@ -361,7 +365,9 @@ export function useAssistantChat(
     void conversation(projectId)
       .then(({ conversation: saved, activeTurnId }) => {
         if (cancelled) return;
-        current.current = restoreConversation(projectId, saved);
+        const server = restoreConversation(projectId, saved);
+        primeChatDraft(projectId, server);
+        current.current = applyChatDraftBackup(projectId, server);
         setValue(current.current);
         setTaskMode(restoredTaskMode(current.current));
         setLoadedMode(mode);
@@ -599,29 +605,31 @@ export function useAssistantChat(
     assets.forEach((asset) =>
       knownAssets.current.set(asset.id, attachment(asset)),
     );
-    setValue((previous) => {
-      const merged = [
-        ...new Map(
-          [...previous.assets, ...assets.map(attachment)].map((asset) => [
-            asset.id,
-            asset,
-          ]),
-        ).values(),
-      ];
-      const content = referenceContent(
-        previous.draft,
-        merged.map((asset) => asset.id),
-        merged,
-        previous.draftContent,
-        t,
-      );
-      return {
-        ...previous,
-        draft: contentText(content, false, t),
-        draftContent: content,
-        assets: referenceIds(content).map((id) => knownAssets.current.get(id)!),
-      };
-    });
+    const previous = current.current;
+    const merged = [
+      ...new Map(
+        [...previous.assets, ...assets.map(attachment)].map((asset) => [
+          asset.id,
+          asset,
+        ]),
+      ).values(),
+    ];
+    const content = referenceContent(
+      previous.draft,
+      merged.map((asset) => asset.id),
+      merged,
+      previous.draftContent,
+      t,
+    );
+    const next: Conversation = {
+      ...previous,
+      draft: contentText(content, false, t),
+      draftContent: content,
+      assets: referenceIds(content).map((id) => knownAssets.current.get(id)!),
+    };
+    current.current = next;
+    rememberChat(projectId, next);
+    setValue(next);
   };
   const add = async (
     read: (signal: AbortSignal) => Promise<ReferenceAsset[]>,
@@ -1182,7 +1190,9 @@ export function useAssistantChat(
     const latest = refresh ? await readConversationById(projectId, id).catch(() => null) : null;
     if (!alive.current) return false;
     if (latest) Object.assign(conversation, decisionSnapshot(conversation, latest));
-    const saved = restoreConversation(projectId, conversation);
+    const serverSaved = restoreConversation(projectId, conversation);
+    primeChatDraft(projectId, serverSaved);
+    const saved = applyChatDraftBackup(projectId, serverSaved);
     controller.current?.abort();
     controller.current = null;
     submitting.current = false;

@@ -23,7 +23,9 @@ Change the interface language in **Settings → General → Language**. In **Cha
 
 Open the project menu and select **Open in new tab** next to the project. The preview uses the same workspace and disables editing controls. You can pan the canvas, inspect media, and play a saved timeline while the editing window stays open. Saved changes appear automatically.
 
-Select **Edit in this window** to request edit access. In the editing window, select **Save and hand off** to switch roles or **Keep editing here** to decline. If the editing window is already closed, edit access is granted as soon as its lease is released.
+Select **Edit in this window** to request edit access. If another window is editing, that window first saves its unsaved assistant draft and canvas changes; edit access transfers only after those saves are confirmed. If the other window is dragging, has an unresolved canvas conflict, or cannot save, both windows keep their content and the request reports why transfer did not happen. If the editing window is already closed, edit access is granted as soon as its lease is released.
+
+Unsaved assistant drafts and canvas changes are kept locally for the project and conversation in the current browser profile, so a failed save or a rejected late write can be recovered after refresh. Other browser profiles do not read those local drafts.
 
 ## Connect models
 

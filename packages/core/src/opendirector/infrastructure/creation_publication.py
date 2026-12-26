@@ -140,7 +140,7 @@ class CommitPublication:
             before = head.snapshot
             if command.type == 'project.rename':
                 if source not in {'background', 'external'}:
-                    has_active = db.execute('SELECT 1 FROM sessions WHERE project_id=? AND expires>?',
+                    has_active = db.execute('SELECT 1 FROM sessions WHERE project_id=? AND editing=1 AND expires>?',
                                             (str(command.projectId), time.time())).fetchone()
                     if has_active:
                         if session is not None:

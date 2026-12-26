@@ -244,6 +244,8 @@ class LocalProjects:
                 db.execute("ALTER TABLE sessions ADD COLUMN detached_at REAL")
             if "kind" not in existing_cols:
                 db.execute("ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'browser'")
+            if "editing" not in existing_cols:
+                db.execute("ALTER TABLE sessions ADD COLUMN editing INTEGER NOT NULL DEFAULT 1")
             db.execute("CREATE INDEX IF NOT EXISTS sessions_project ON sessions(project_id)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS project_fences (
@@ -263,6 +265,26 @@ class LocalProjects:
                 conn_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, project_id TEXT NOT NULL, pid INTEGER NOT NULL
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS stream_session ON session_streams(session_id, project_id)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS edit_handoffs (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    from_session TEXT NOT NULL,
+                    to_session TEXT NOT NULL,
+                    to_partition TEXT NOT NULL DEFAULT '',
+                    to_page TEXT NOT NULL DEFAULT '',
+                    persistent INTEGER NOT NULL DEFAULT 0,
+                    requester_acked INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    reason TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+            """)
+            handoff_cols = {row["name"] for row in db.execute("PRAGMA table_info(edit_handoffs)").fetchall()}
+            if "requester_acked" not in handoff_cols:
+                db.execute("ALTER TABLE edit_handoffs ADD COLUMN requester_acked INTEGER NOT NULL DEFAULT 0")
+            db.execute("CREATE INDEX IF NOT EXISTS edit_handoffs_project ON edit_handoffs(project_id, status)")
             db.execute("""CREATE TRIGGER IF NOT EXISTS clear_session AFTER DELETE ON sessions BEGIN
                 DELETE FROM session_streams WHERE session_id=OLD.id;
                 DELETE FROM session_pages WHERE session_id=OLD.id;
@@ -399,9 +421,9 @@ class LocalProjects:
             raise ProjectError('工程已关闭或会话已过期，请重新打开后保存。', 409, code='session_expired')
         if kind == 'cli':
             db.execute("DELETE FROM sessions WHERE kind='cli' AND expires<=?", (now,))
-            db.execute("INSERT INTO sessions(id,project_id,expires,path,kind) VALUES (?,?,?,?,'cli') "
+            db.execute("INSERT INTO sessions(id,project_id,expires,path,kind,editing) VALUES (?,?,?,?,'cli',1) "
                        "ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,expires=excluded.expires,"
-                       "path=excluded.path,kind='cli'", (session, project['id'], now + self.LEASE_SECONDS, project['path']))
+                       "path=excluded.path,kind='cli',editing=1", (session, project['id'], now + self.LEASE_SECONDS, project['path']))
             return True
         editor = self.editor(db, project["id"], now=now)
         if editor and editor["id"] != session:
@@ -418,7 +440,8 @@ class LocalProjects:
             else:
                 if not allow_preview:
                     raise ProjectError("该项目正在其他窗口中打开，请先关闭后再试。", 409, code="project_open_elsewhere")
-                db.execute("DELETE FROM sessions WHERE id=?", (session,))
+                self._upsert_preview_session(db, project, session, client_partition=client_partition,
+                                             page_id=page_id, now=now)
                 return False
         if editor:
             if editor["path"] != project["path"]:
@@ -438,18 +461,37 @@ class LocalProjects:
         count = db.execute("SELECT count(*) FROM session_streams WHERE session_id=? AND project_id=?",
                            (session, project["id"])).fetchone()[0]
         db.execute(
-            "INSERT INTO sessions(id,project_id,expires,path,client_partition,conn_count,detached_at) "
-            "VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,"
+            "INSERT INTO sessions(id,project_id,expires,path,client_partition,conn_count,detached_at,editing) "
+            "VALUES (?,?,?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,"
             "expires=excluded.expires,path=excluded.path,client_partition=excluded.client_partition,"
-            "conn_count=excluded.conn_count,detached_at=excluded.detached_at,kind='browser'",
+            "conn_count=excluded.conn_count,detached_at=excluded.detached_at,kind='browser',editing=1",
             (session, project["id"], expires, project["path"], client_partition, count, None if count else now),
         )
         return True
 
+    def _upsert_preview_session(self, db, project, session, *, client_partition='', page_id='',
+                                now=None, ttl=None):
+        now = time.time() if now is None else now
+        expires = now + (self.LEASE_SECONDS if ttl is None else ttl)
+        count = db.execute(
+            "SELECT count(*) FROM session_streams WHERE session_id=? AND project_id=?",
+            (session, str(project["id"])),
+        ).fetchone()[0]
+        if page_id:
+            db.execute("INSERT OR REPLACE INTO session_pages VALUES (?,?)", (session, page_id))
+        db.execute(
+            "INSERT INTO sessions(id,project_id,expires,path,client_partition,conn_count,detached_at,kind,editing) "
+            "VALUES (?,?,?,?,?,?,?,'browser',0) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,"
+            "expires=excluded.expires,path=excluded.path,client_partition=excluded.client_partition,"
+            "conn_count=excluded.conn_count,detached_at=excluded.detached_at,kind='browser',editing=0",
+            (session, str(project["id"]), expires, project["path"], client_partition,
+             count, None if count else now),
+        )
+
     def editor(self, db, project_id, *, now=None):
         return db.execute(
             "SELECT id, path, expires, client_partition, conn_count, detached_at FROM sessions "
-            "WHERE project_id=? AND id NOT LIKE ? AND kind='browser' AND expires>? LIMIT 1",
+            "WHERE project_id=? AND id NOT LIKE ? AND kind='browser' AND editing=1 AND expires>? LIMIT 1",
             (project_id, self._AGENT_SESSION_PREFIX + "%", time.time() if now is None else now),
         ).fetchone()
 
@@ -531,12 +573,198 @@ class LocalProjects:
         return {'mode': 'edit' if editor and editor['id'] == session else 'preview'}
 
     def take_edit_ownership(self, db, project, session, *, persistent=True, client_partition: str = "", page_id: str = ""):
+        self._finish_pending_handoffs(db, project['id'], 'rejected', 'superseded')
         db.execute("DELETE FROM sessions WHERE id=? AND kind='cli'", (session,))
         editor = self.editor(db, project['id'])
         if editor and editor['id'] != session:
             db.execute("DELETE FROM sessions WHERE id=?", (editor['id'],))
         self.acquire_edit_lease(db, project, session, persistent=persistent, client_partition=client_partition, page_id=page_id)
         return self.editing_state(db, project['id'], session)
+
+    HANDOFF_SECONDS = 30.0
+    HANDOFF_PRESENCE_SECONDS = 2.0
+
+    @staticmethod
+    def _finish_pending_handoffs(db, project_id, status, reason, now=None):
+        db.execute(
+            "UPDATE edit_handoffs SET status=?, reason=?, updated_at=? "
+            "WHERE project_id=? AND status='pending'",
+            (status, reason, time.time() if now is None else now, str(project_id)),
+        )
+
+    @staticmethod
+    def _handoff_payload(row):
+        return {
+            'id': row['id'],
+            'fromSession': row['from_session'],
+            'toSession': row['to_session'],
+            'status': row['status'],
+            'reason': row['reason'],
+        }
+
+    @staticmethod
+    def _handoff_requester_live(db, project_id, session, now):
+        row = db.execute(
+            "SELECT expires FROM sessions WHERE id=? AND project_id=? AND editing=0",
+            (session, str(project_id)),
+        ).fetchone()
+        return row is not None and float(row['expires']) > now
+
+    def _expire_handoffs(self, db, project_id, now=None):
+        now = time.time() if now is None else now
+        pending = db.execute(
+            "SELECT * FROM edit_handoffs WHERE project_id=? AND status='pending'",
+            (str(project_id),),
+        ).fetchall()
+        if not pending:
+            return
+        editor = self.editor(db, project_id, now=now)
+        for row in pending:
+            if now - float(row['created_at']) >= self.HANDOFF_SECONDS:
+                reason = 'timeout'
+            elif editor is not None and editor['id'] == row['to_session']:
+                db.execute("UPDATE edit_handoffs SET status='applied', reason='', updated_at=? WHERE id=?",
+                           (now, row['id']))
+                continue
+            elif editor is None or editor['id'] != row['from_session']:
+                reason = 'stale'
+            elif not self._handoff_requester_live(db, project_id, row['to_session'], now):
+                reason = 'canceled'
+            else:
+                continue
+            db.execute("UPDATE edit_handoffs SET status='rejected', reason=?, updated_at=? WHERE id=?",
+                       (reason, now, row['id']))
+
+    def pending_edit_handoff(self, db, project_id, session=None):
+        pending = db.execute(
+            "SELECT * FROM edit_handoffs WHERE project_id=? AND status='pending' "
+            "AND requester_acked=1 ORDER BY created_at DESC LIMIT 1",
+            (str(project_id),),
+        ).fetchone()
+        if pending is None:
+            return None
+        if session is not None and session not in (pending['from_session'], pending['to_session']):
+            return None
+        return self._handoff_payload(pending)
+
+    def request_edit_handoff(self, db, project, session, *, persistent=True, client_partition: str = "",
+                             page_id: str = ""):
+        now = time.time()
+        self._expire_handoffs(db, project['id'], now)
+        editor = self.editor(db, project['id'], now=now)
+        if editor is None or editor['id'] == session:
+            state = self.take_edit_ownership(db, project, session, persistent=persistent,
+                                             client_partition=client_partition, page_id=page_id)
+            return state, True
+        pending = db.execute(
+            "SELECT * FROM edit_handoffs WHERE project_id=? AND status='pending' "
+            "ORDER BY created_at DESC LIMIT 1",
+            (str(project['id']),),
+        ).fetchone()
+        if pending is not None:
+            if pending['to_session'] == session and pending['from_session'] == editor['id']:
+                self._upsert_preview_session(db, project, session, client_partition=client_partition,
+                                             page_id=page_id, now=now, ttl=self.HANDOFF_PRESENCE_SECONDS)
+                return {
+                    'mode': 'preview',
+                    'handoff': {'id': pending['id'], 'status': 'pending'},
+                }, False
+            raise ProjectError('另一个窗口正在申请编辑权，请稍后重试。', 409, code='edit_handoff_in_progress')
+        self._upsert_preview_session(db, project, session, client_partition=client_partition,
+                                     page_id=page_id, now=now, ttl=self.HANDOFF_PRESENCE_SECONDS)
+        handoff_id = str(uuid4())
+        db.execute(
+            "INSERT INTO edit_handoffs(id, project_id, from_session, to_session, to_partition, "
+            "to_page, persistent, status, reason, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (handoff_id, str(project['id']), editor['id'], session, client_partition, page_id,
+             1 if persistent else 0, 'pending', '', now, now),
+        )
+        db.execute(
+            "DELETE FROM edit_handoffs WHERE project_id=? AND status!='pending' AND updated_at<?",
+            (str(project['id']), now - 600),
+        )
+        return {
+            'mode': 'preview',
+            'handoff': {'id': handoff_id, 'status': 'pending'},
+        }, True
+
+    def confirm_edit_handoff(self, db, project, handoff_id, session, *, accepted: bool, reason: str = ''):
+        now = time.time()
+        self._expire_handoffs(db, project['id'], now)
+        row = db.execute(
+            "SELECT * FROM edit_handoffs WHERE id=? AND project_id=?",
+            (str(handoff_id), str(project['id'])),
+        ).fetchone()
+        if row is None:
+            raise ProjectError('编辑交接请求不存在或已过期。', 404, code='edit_handoff_missing')
+        if row['from_session'] != session:
+            raise ProjectError('只有原编辑窗口可以确认交接。', 409, code='edit_handoff_forbidden')
+        if row['status'] != 'pending':
+            return self.editing_state(db, project['id'], session)
+        editor = self.editor(db, project['id'], now=now)
+        if editor is None or editor['id'] != session:
+            db.execute("UPDATE edit_handoffs SET status='rejected', reason='stale', updated_at=? WHERE id=?",
+                       (now, row['id']))
+            return self.editing_state(db, project['id'], session)
+        if not accepted:
+            db.execute("UPDATE edit_handoffs SET status='rejected', reason=?, updated_at=? WHERE id=?",
+                       (str(reason or 'save_failed')[:120], now, row['id']))
+            return self.editing_state(db, project['id'], session)
+        if not row['requester_acked'] or not self._handoff_requester_live(
+                db, project['id'], row['to_session'], now):
+            db.execute("UPDATE edit_handoffs SET status='rejected', reason='canceled', updated_at=? WHERE id=?",
+                       (now, row['id']))
+            return self.editing_state(db, project['id'], session)
+        db.execute("DELETE FROM sessions WHERE id=?", (editor['id'],))
+        self.acquire_edit_lease(
+            db, project, row['to_session'],
+            persistent=bool(row['persistent']),
+            client_partition=row['to_partition'],
+            page_id=row['to_page'],
+        )
+        db.execute("UPDATE edit_handoffs SET status='applied', reason='', updated_at=? WHERE id=?",
+                   (now, row['id']))
+        return self.editing_state(db, project['id'], session)
+
+    def handoff_status(self, db, project_id, handoff_id, session):
+        now = time.time()
+        self._expire_handoffs(db, project_id, now)
+        row = db.execute(
+            "SELECT * FROM edit_handoffs WHERE id=? AND project_id=?",
+            (str(handoff_id), str(project_id)),
+        ).fetchone()
+        if row is None:
+            raise ProjectError('编辑交接请求不存在或已过期。', 404, code='edit_handoff_missing')
+        if row['to_session'] != session:
+            raise ProjectError('该交接请求不属于当前窗口。', 409, code='edit_handoff_forbidden')
+        if row['status'] == 'pending':
+            db.execute(
+                "UPDATE sessions SET expires=? WHERE id=? AND project_id=? AND editing=0",
+                (now + self.HANDOFF_PRESENCE_SECONDS, session, str(project_id)),
+            )
+            if not row['requester_acked']:
+                db.execute(
+                    "UPDATE edit_handoffs SET requester_acked=1, updated_at=? WHERE id=?",
+                    (now, row['id']),
+                )
+        return {'id': row['id'], 'status': row['status'], 'reason': row['reason']}
+
+    def cancel_edit_handoff(self, db, project_id, handoff_id, session):
+        now = time.time()
+        row = db.execute(
+            "SELECT * FROM edit_handoffs WHERE id=? AND project_id=?",
+            (str(handoff_id), str(project_id)),
+        ).fetchone()
+        if row is None:
+            return {'ok': True}
+        if row['to_session'] != session:
+            raise ProjectError('该交接请求不属于当前窗口。', 409, code='edit_handoff_forbidden')
+        if row['status'] == 'pending':
+            db.execute("UPDATE edit_handoffs SET status='rejected', reason='canceled', updated_at=? WHERE id=?",
+                       (now, row['id']))
+            return {'ok': True, 'changed': True}
+        return {'ok': True, 'changed': False}
 
     def agent_session_key(self, session: str) -> str:
         return self._AGENT_SESSION_PREFIX + identifier(session)
@@ -555,19 +783,56 @@ class LocalProjects:
     def release(self, session: str, *, page_id: str = ""):
         with self.lease_db_read() as db:
             row = db.execute("SELECT project_id FROM sessions WHERE id=?", (session,)).fetchone()
-            if row is None:
-                return None
-            project_id = row["project_id"]
+            if row is not None:
+                project_id = row["project_id"]
+            else:
+                pending = db.execute(
+                    "SELECT project_id FROM edit_handoffs WHERE status='pending' "
+                    "AND (from_session=? OR to_session=?) ORDER BY created_at DESC LIMIT 1",
+                    (session, session),
+                ).fetchone()
+                if pending is None:
+                    return None
+                project_id = pending["project_id"]
         lock = self.project_write_lock(project_id) if project_id else nullcontext()
         with lock:
             with self.lease_db_write() as db:
-                if page_id and self.session_page(db, session) != page_id:
-                    return None
+                now = time.time()
                 row = db.execute("SELECT project_id FROM sessions WHERE id=?", (session,)).fetchone()
-                if row is None:
+                if row is not None:
+                    if page_id and self.session_page(db, session) != page_id:
+                        return None
+                    db.execute("DELETE FROM sessions WHERE id=?", (session,))
+                    db.execute(
+                        "UPDATE edit_handoffs SET status='rejected', "
+                        "reason=CASE WHEN from_session=? THEN 'owner_closed' ELSE 'canceled' END, updated_at=? "
+                        "WHERE project_id=? AND status='pending' AND (from_session=? OR to_session=?)",
+                        (session, now, row["project_id"], session, session),
+                    )
+                    return row["project_id"]
+                stored_page = self.session_page(db, session)
+                if page_id and stored_page is not None and stored_page != page_id:
                     return None
-                db.execute("DELETE FROM sessions WHERE id=?", (session,))
-                return row["project_id"]
+                pending = db.execute(
+                    "SELECT id, project_id, from_session, to_session, to_page FROM edit_handoffs "
+                    "WHERE status='pending' AND (from_session=? OR to_session=?)",
+                    (session, session),
+                ).fetchall()
+                matched = [
+                    item for item in pending
+                    if not (page_id and item["to_session"] == session
+                            and item["to_page"] and item["to_page"] != page_id)
+                ]
+                if not matched:
+                    return None
+                for item in matched:
+                    reason = 'owner_closed' if item["from_session"] == session else 'canceled'
+                    db.execute(
+                        "UPDATE edit_handoffs SET status='rejected', reason=?, updated_at=? "
+                        "WHERE id=? AND status='pending'",
+                        (reason, now, item["id"]),
+                    )
+                return matched[0]["project_id"]
 
     def project_fence(self, db: sqlite3.Connection, project_id) -> int:
         return self.project_fence_state(db, project_id)[0]

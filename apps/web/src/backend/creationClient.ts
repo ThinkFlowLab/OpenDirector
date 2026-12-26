@@ -1,5 +1,5 @@
 import type { AgentRuntime } from "./chat.ts";
-import { installEditingState, parseEditingState } from "./editSession.ts";
+import { installEditingState, parseEditHandoffNotice, parseEditingState, type EditHandoffNotice } from "./editSession.ts";
 import type {
   Asset,
   AssetRef,
@@ -156,6 +156,7 @@ export class CreationClient {
   private viewRead: Promise<ViewState> | undefined;
   private lastEditingState?: { mode: "edit" | "preview" };
   private editSessionListeners = new Set<(state: { mode: "edit" | "preview" }) => void>();
+  private editHandoffListeners = new Set<(notice: EditHandoffNotice) => void>();
   private assistantRunsListeners = new Set<(runs: unknown) => void>();
   private livePhases = new Map<string, string>();
   private jobPhaseListeners = new Set<(jobId: string, phase: string | null) => void>();
@@ -219,6 +220,12 @@ export class CreationClient {
     if (this.lastEditingState) listener(this.lastEditingState);
     return () => {
       this.editSessionListeners.delete(listener);
+    };
+  }
+  listenEditHandoff(listener: (notice: EditHandoffNotice) => void) {
+    this.editHandoffListeners.add(listener);
+    return () => {
+      this.editHandoffListeners.delete(listener);
     };
   }
   listenAssistantRuns(listener: (runs: unknown) => void) {
@@ -751,6 +758,7 @@ export class CreationClient {
         const payload = data as {
           eventCursor?: number;
           editSession?: { mode: "edit" | "preview" } | null;
+          editHandoff?: unknown;
           assistantRuns?: unknown;
           jobPhases?: Record<string, string | null>;
           jobActivity?: Record<string, LiveJobActivity | null>;
@@ -759,6 +767,8 @@ export class CreationClient {
           this.lastEditingState = parseEditingState(payload.editSession);
           for (const listener of this.editSessionListeners) listener(this.lastEditingState);
         }
+        const handoff = parseEditHandoffNotice(payload.editHandoff);
+        if (handoff) for (const listener of this.editHandoffListeners) listener(handoff);
         if (payload.assistantRuns !== undefined) {
           for (const listener of this.assistantRunsListeners) listener(payload.assistantRuns);
         }
@@ -775,6 +785,11 @@ export class CreationClient {
         this.lastEditingState = parseEditingState(data);
         for (const listener of this.editSessionListeners) listener(this.lastEditingState);
         break;
+      case "edit_handoff": {
+        const notice = parseEditHandoffNotice(data);
+        if (notice) for (const listener of this.editHandoffListeners) listener(notice);
+        break;
+      }
       case "assistant_runs":
         for (const listener of this.assistantRunsListeners) listener(data);
         break;

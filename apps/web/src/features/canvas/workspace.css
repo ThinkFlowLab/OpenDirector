@@ -813,6 +813,24 @@
 .cw-save-status i.saved {
   background: #758d7a;
 }
+.cw-handoff-status {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: min(420px, 48vw);
+  overflow: hidden;
+  margin-left: 8px;
+  color: #727277;
+  font-size: 11px;
+}
+.cw-handoff-status > span {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 /* Node summary in the top bar. The panel is positioned against its own
    anchor rather than portalled: the top bar is not a scroll container, so it
    needs no follow-along measurement. Default values are the dark palette;

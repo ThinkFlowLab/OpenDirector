@@ -16,6 +16,7 @@ import { fingerprint } from "../../../backend/generation.ts";
 
 import { getEditingState } from "../../../backend/editSession.ts";
 import { openBackendProject } from "../../../backend/projects.ts";
+import { clearCanvasDraft, readCanvasDraft, writeCanvasDraft } from "../../../backend/workspaceDrafts.ts";
 import { createWorkspaceProject, initializeWorkspace, listWorkspaceProjects, openWorkspaceProject, renameWorkspaceProject, saveWorkspaceDocument, trashWorkspaceProject, workspaceProjectPath, workspaceProjection, type WorkspaceProject } from "../../../backend/workspace";
 
 import { fingerprintMatches } from "../../assistant/chatReferenceContent.ts";
@@ -46,6 +47,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
     historyReplayQueue,
     historyReplaying,
     importAbort,
+    interacting,
     mounted,
     notify,
     pointerGesture,
@@ -241,8 +243,10 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
         if (!projection.baseline || !sameCanvasContent(snapshot, projection.baseline))
           await saveWorkspaceDocument(snapshot, { saveView: false });
         saveError.current = "";
-        if (historyRef.current.present === snapshot)
+        if (historyRef.current.present === snapshot) {
+          clearCanvasDraft(snapshot.id);
           setSaveStatus({ state: "saved" });
+        }
         if (saveView) {
           void projection.saveView(snapshot).then(() => {
             if (historyRef.current.present !== snapshot || !projection.viewError) return;
@@ -398,7 +402,8 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
           return false;
         }
         const next = await read();
-        installDocument(next, fit);
+        const local = readCanvasDraft(next.id);
+        installDocument(local && local.id === next.id ? local : next, fit);
         installed = true;
         return true;
       } catch (error) {
@@ -543,7 +548,10 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
       try {
         const document = await initializeWorkspace();
         if (!alive) return;
-        installDocument(document);
+        const local = readCanvasDraft(document.id);
+        const restored = local && local.id === document.id ? local : document;
+        installDocument(restored);
+        if (local) notify(t("canvas.workspace.draft.restoredCanvas"));
         setReady(true);
       } catch (error) {
         if (alive) setInitializationError(errorMessage(error));
@@ -582,6 +590,14 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
     }, contentChanged ? 450 : 900);
     return () => clearTimeout(timeout);
   }, [doc, ready, switching, projectRenaming, historyReplaying, persist, textEditingId, rt.history.transaction, readOnly]);
+  useEffect(() => {
+    if (!ready || switching) return;
+    const projection = workspaceProjection(doc.id);
+    if (!projection.baseline || !sameCanvasContent(doc, projection.baseline)) {
+      if (projection.baseline && !interacting && !historyRef.current.transaction)
+        writeCanvasDraft(doc.id, doc);
+    }
+  }, [doc, ready, switching, interacting, rt.history.transaction]);
   useEffect(() => {
     if (!ready || workshopOpen) return;
     const client = creationClient(doc.id),

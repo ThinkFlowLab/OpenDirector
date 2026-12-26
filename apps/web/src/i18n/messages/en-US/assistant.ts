@@ -375,7 +375,7 @@ export const assistant = {
   "assistant.error.replyFailed":
     "The reply did not complete. Check the backend log.",
   "assistant.error.runtimeRemoved": "The previous agent engine was removed; choose a model to continue.",
-  "assistant.error.draft": "Could not save the draft; the current content is kept: {detail}",
+  "assistant.error.draft": "Could not save the draft; the current content is kept on this device and can be recovered after refresh: {detail}",
   "assistant.error.tooManyReferences": "This batch exceeds the message limit. No references were added.",
   "assistant.error.batchNotInserted": "{detail} Nothing was inserted.",
   "assistant.error.noUsableAssets": "The selected nodes have no usable assets; nothing was inserted.",
