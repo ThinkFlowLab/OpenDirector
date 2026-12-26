@@ -123,6 +123,19 @@ function samePastedImage(projectId: string, local: CanvasNode, remote: CanvasNod
   return sameCanvasNode({ ...local, data: { ...local.data, src: source } }, remote);
 }
 
+function sameTextMaterialization(local: CanvasNode, remote: CanvasNode) {
+  if (local.type !== "text" || remote.type !== "text") return false;
+  const left = local.data as Record<string, unknown>;
+  const right = remote.data as Record<string, unknown>;
+  if (typeof left.text !== "string" || left.text !== right.text) return false;
+  if (left.backendAssetId || !right.backendAssetId) return false;
+  for (const key of groups.media) {
+    if (key === "text") continue;
+    if (left[key] !== undefined && !equal(left[key], right[key])) return false;
+  }
+  return true;
+}
+
 function sameEdges(left: CanvasEdge[], right: CanvasEdge[]) {
   return left.length === right.length && left.every((edge, index) => sameCanvasEdge(edge, right[index]));
 }
@@ -182,8 +195,10 @@ export function rebaseCanvasDocument(base: CanvasDocument, local: CanvasDocument
     if (l === b && r === b) continue;
     const original = parts(b), left = parts(l), right = parts(r);
     const keep = new Map(right), take = new Map(right);
+    const materializedText = sameTextMaterialization(l, r);
     const ancestorMoved = !equal(offset(l, mine), offset(r, theirs));
     for (const key of new Set([...original.keys(), ...left.keys(), ...right.keys()])) {
+      if (key === "media" && materializedText) continue;
       const a = original.get(key), x = left.get(key), y = right.get(key);
       const guard = key === "geometry_hierarchy" && ancestorMoved &&
         ((!equal(a, x) && !equal(offset(b, before), offset(r, theirs))) ||

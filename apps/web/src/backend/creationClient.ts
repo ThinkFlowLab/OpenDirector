@@ -128,7 +128,7 @@ export class CreationClient {
   private workshopReceipts = new Map<string, CharacterWorkshopDocument>();
   private subscription: AbortController | undefined;
   private textRead?: AbortController;
-  private deferredTexts?: { cursor: number; contents?: Record<string, string> };
+  private deferredTexts?: { cursor: number; contents?: Record<string, string>; failed?: boolean };
   private deferredTextsRead?: { cursor: number; controller: AbortController; promise: Promise<void> };
   private referenceCheck: AbortController | undefined;
   private media = new Map<string, Promise<string>>();
@@ -430,12 +430,19 @@ export class CreationClient {
   }
   projectedText(assetId: string) {
     if (!this.deferredTexts) return;
-    const { contents } = this.deferredTexts;
-    if (!contents) return { state: "loading" as const };
+    const { contents, failed } = this.deferredTexts;
+    if (!contents) {
+      if (failed)
+        return this.deferredTexts.cursor === this.snapshot.eventCursor ? { state: "missing" as const } : undefined;
+      return { state: "loading" as const };
+    }
     const text = contents[assetId];
     if (text === undefined)
       return this.deferredTexts.cursor === this.snapshot.eventCursor ? { state: "missing" as const } : undefined;
     return { state: "ready" as const, text };
+  }
+  retryDeferredTexts() {
+    return this.readDeferredTexts();
   }
   private readDeferredTexts(): Promise<void> {
     const pending = this.deferredTexts;
@@ -444,6 +451,10 @@ export class CreationClient {
     if (pending.contents && pending.cursor === target) return Promise.resolve();
     if (this.deferredTextsRead?.cursor === target) return this.deferredTextsRead.promise;
     this.deferredTextsRead?.controller.abort();
+    if (pending.failed) {
+      pending.failed = false;
+      for (const listener of this.mediaListeners) listener();
+    }
     const controller = new AbortController();
     this.textRead = controller;
     const promise = storageRequest<{ cursor: number; texts: Record<string, string> }>(
@@ -453,16 +464,23 @@ export class CreationClient {
       if (controller.signal.aborted || this.deferredTexts !== pending) return;
       if (result.cursor !== target) {
         if (result.cursor > this.snapshot.eventCursor) await this.refresh(result.cursor);
+        else throw new Error(tNow("errors.backend.mediaReadFailed"));
         return;
       }
       if (this.snapshot.eventCursor !== target) return;
       pending.cursor = target;
       pending.contents = result.texts;
+      pending.failed = false;
       for (const [id, text] of Object.entries(result.texts))
         this.text.set(id, Promise.resolve(text));
       for (const listener of this.mediaListeners) listener();
     }).catch((error) => {
       if (controller.signal.aborted) return;
+      if (this.deferredTextsRead?.controller === controller) this.deferredTextsRead = undefined;
+      if (this.deferredTexts === pending && this.snapshot.eventCursor === target) {
+        pending.failed = true;
+        for (const listener of this.mediaListeners) listener();
+      }
       throw error;
     }).finally(() => {
       if (this.deferredTextsRead?.controller === controller) this.deferredTextsRead = undefined;

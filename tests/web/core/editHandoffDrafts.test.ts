@@ -121,6 +121,42 @@ const { SaveQueue } = await import("../../../apps/web/src/features/canvas/saveQu
 const { applyCommand, createNode } = await import("../../../apps/web/src/features/providers/model.ts");
 const { rebaseCanvasDocument, resolveNodeConflicts } = await import("../../../apps/web/src/backend/canvasRebase.ts");
 
+test("a local text edit with the server's result accepts materialized text metadata", () => {
+  const id = crypto.randomUUID();
+  const baseNode = createNode("text", undefined, { title: "Notes", text: "old body" });
+  const base = { ...document(id), nodes: [baseNode] };
+  const localNode = {
+    ...baseNode,
+    data: { ...baseNode.data, title: "Local title", text: "new body" },
+  };
+  const remoteNode = {
+    ...baseNode,
+    data: {
+      ...baseNode.data, text: "new body", assetState: "ready",
+      backendAssetId: crypto.randomUUID(), mimeType: "text/markdown", byteSize: 10,
+      mediaRole: "asset", generationProvenance: { source: "manual" }, media: {},
+    },
+  };
+  const remote = { ...base, nodes: [remoteNode] };
+  try {
+    assert.equal(writeCanvasDraft(id, { ...base, nodes: [localNode] }, base), true);
+    const recovered = readCanvasDraft(remote)!;
+    assert.deepEqual(recovered.conflicts, []);
+    const merged = recovered.merged.nodes[0];
+    assert.equal(merged.data.title, "Local title");
+    assert.equal(merged.data.text, "new body");
+    assert.equal(merged.data.backendAssetId, remoteNode.data.backendAssetId);
+    assert.equal(merged.data.byteSize, 10);
+    assert.equal(writeCanvasDraft(id, {
+      ...base,
+      nodes: [{ ...localNode, data: { ...localNode.data, text: "other local body" } }],
+    }, base), true);
+    assert.equal(readCanvasDraft(remote)!.conflicts.length, 1);
+  } finally {
+    clearCanvasDraft(id);
+  }
+});
+
 test("canvas draft hydration failure rejects open without clearing the saved draft", async () => {
   const originalFetch = globalThis.fetch;
   const snapshot = structuredClone(projectFixture) as any;

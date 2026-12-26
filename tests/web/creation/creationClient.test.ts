@@ -2189,6 +2189,66 @@ test("creationClient — mediaFixture", async () => {
   }
 });
 
+test("creationClient — deferred text failure reports missing state and can retry", async () => {
+  const original = globalThis.fetch;
+  const { snapshot } = mediaFixture();
+  const text = snapshot.assets.find((asset) => asset.kind === "text")!;
+  const identifier = snapshot.project.id;
+  let fail = true;
+  let textReads = 0;
+  let openReads = 0;
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    if (path.endsWith("/open-canvas")) {
+      openReads += 1;
+      return Response.json({ snapshot, edges: [], textsDeferred: true, view: null });
+    }
+    if (path.includes("/canvas-texts")) {
+      textReads += 1;
+      if (fail) return Response.json({ detail: "canvas texts unavailable" }, { status: 503 });
+      return Response.json({ cursor: snapshot.eventCursor, texts: { [text.id]: "retried body" } });
+    }
+    if (path.includes("/subscribe")) return new Response(new ReadableStream({ start() {} }));
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const client = new CreationClient(identifier);
+  const projection = new CreationProjection(client);
+  try {
+    let failed!: () => void;
+    const failureSeen = new Promise<void>((resolve) => { failed = resolve; });
+    let failedState: string | undefined;
+    client.listenMedia(() => {
+      const state = client.projectedText(text.id)?.state;
+      if (state === "missing") {
+        failedState = state;
+        failed();
+      }
+    });
+    const document = await projection.open();
+    await failureSeen;
+    assert.equal(failedState, "missing");
+    assert.equal(client.projectedText(text.id)?.state, "missing");
+    const failedDocument = projection.withMediaAvailability(document);
+    assert.equal(
+      failedDocument.nodes.find((node) => node.data.backendAssetId === text.id)?.data.assetState,
+      "missing",
+    );
+    assert.equal(textReads, 1);
+    fail = false;
+    await client.retryDeferredTexts();
+    assert.equal(client.projectedText(text.id)?.state, "ready");
+    const retried = projection.withMediaAvailability(document);
+    const node = retried.nodes.find((item) => item.data.backendAssetId === text.id);
+    assert.equal(node?.data.text, "retried body");
+    assert.equal(node?.data.assetState, "ready");
+    assert.equal(openReads, 1);
+    assert.equal(textReads, 2);
+  } finally {
+    client.close();
+    globalThis.fetch = original;
+  }
+});
+
 test("creationClient — deferred texts refetch when the snapshot advances during the initial read", async () => {
   const original = globalThis.fetch;
   const { snapshot } = mediaFixture();
