@@ -20,7 +20,7 @@ import { SaveQueue } from "../saveQueue.ts";
 import type { WorkspaceMode } from "../workspaceMode";
 import { multiSelectionGeometry } from "../selectionReferences.ts";
 import type { SubjectMediaSlot } from "../../library/subjectMedia.ts";
-import type { CanvasToolId, ToolParameters } from "../../media-tools/toolCatalog.ts";
+import type { CanvasToolId, CanvasToolTask, ToolParameters } from "../../media-tools/toolCatalog.ts";
 import type { useCanvasReferences } from "../useCanvasReferences.ts";
 import {
   type WorkspaceActionSession,
@@ -129,6 +129,10 @@ export interface WorkspaceRuntime extends WorkspaceState, WorkspaceSetters {
     ) => Promise<LinkedMediaResult[]>,
     tool: CanvasToolId,
     parameters?: ToolParameters,
+  ) => Promise<void>;
+  runPresetGeneration: (
+    origin: ResultSource,
+    task: CanvasToolTask,
   ) => Promise<void>;
   registerEditorGuard: (guard: EditorGuardHandle | null) => void;
   requestCloseEditor: () => boolean | Promise<boolean>;

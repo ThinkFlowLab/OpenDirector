@@ -7,6 +7,7 @@ import { isImageActionTool } from "../../media-tools/toolCatalog";
 import { VideoActionEditor } from "../../media-tools/VideoActionEditor";
 import { resolveComposite } from "../../media-tools/videoSelection";
 import { NodeTaskPanel } from "../NodeTaskPanel";
+import { usesPresetGenerationNode } from "../workspaceInteraction.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 
 const ImageActionEditor = lazy(() =>
@@ -47,6 +48,7 @@ export function NodeActionDock({
     interacting,
     openEditor,
     references,
+    runPresetGeneration,
     runToolTask,
     saveActionDraft,
     selectionPresentation,
@@ -212,7 +214,14 @@ export function NodeActionDock({
               openEditor(actionNode, "mask");
             }}
             capability={actionCapability}
-            onGenerate={(task) => void runToolTask(activeAction, task)}
+            onGenerate={(task) =>
+              usesPresetGenerationNode(
+                task,
+                toolCatalog.capabilities["image-presets"]?.fields,
+              )
+                ? void runPresetGeneration(activeAction, task)
+                : void runToolTask(activeAction, task)
+            }
           />
         )}
       </div>
