@@ -5,6 +5,7 @@ import type {
 } from "../providers/model.ts";
 import { tNow } from "../../i18n/messages.ts";
 import type { InputRules, ModelConfig } from "../../backend/rules.ts";
+import { assetKind, type ReferenceAsset } from "../assistant/chatReferenceContent.ts";
 import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
 
 export function frameSelection(
@@ -145,6 +146,14 @@ export function fillConnectedFrames(
     )
       continue;
     if (next[field]) continue;
+    if (
+      next[
+        field === "firstFrameNodeId"
+          ? "firstFrameReferenceId"
+          : "lastFrameReferenceId"
+      ]
+    )
+      continue;
     const image = images.find(
       (node) =>
         node.id !== next.firstFrameNodeId && node.id !== next.lastFrameNodeId,
@@ -188,4 +197,110 @@ export function initializeConnectedFrames(
     return { ...node, data: { ...node.data, settings: initialized } };
   });
   return changed ? { ...document, nodes } : document;
+}
+
+export type FrameSlot = "first" | "last";
+const SLOT_FIELDS = {
+  first: ["firstFrameNodeId", "firstFrameReferenceId"],
+  last: ["lastFrameNodeId", "lastFrameReferenceId"],
+} as const;
+export const PINNED_FRAME_PREFIX = "pinned:";
+
+export interface PinnedFrameCandidate {
+  referenceId: string;
+  assetId: string;
+  name: string;
+}
+
+export function pinnedFrameCandidates(
+  content: CanvasNode["data"]["promptContent"],
+  assets: readonly ReferenceAsset[] = [],
+): PinnedFrameCandidate[] {
+  const seen = new Set<string>();
+  return (content ?? []).flatMap((part) => {
+    if (
+      part.type !== "reference" ||
+      part.binding !== "asset" ||
+      !part.referenceId ||
+      seen.has(part.referenceId)
+    )
+      return [];
+    const asset =
+      assets.find((item) => item.referenceId === part.referenceId) ??
+      assets.find((item) => item.id === part.assetId);
+    if (!asset || assetKind(asset) !== "image") return [];
+    seen.add(part.referenceId);
+    return [
+      { referenceId: part.referenceId, assetId: part.assetId, name: part.name },
+    ];
+  });
+}
+
+export function frameSlotValue(settings: GenerationSettings, slot: FrameSlot) {
+  const [node, reference] = SLOT_FIELDS[slot];
+  return (
+    settings[node] ??
+    (settings[reference] ? PINNED_FRAME_PREFIX + settings[reference] : "")
+  );
+}
+
+export function frameSlotPatch(
+  slot: FrameSlot,
+  value: string,
+): Partial<GenerationSettings> {
+  const [node, reference] = SLOT_FIELDS[slot];
+  return value.startsWith(PINNED_FRAME_PREFIX)
+    ? { [node]: "", [reference]: value.slice(PINNED_FRAME_PREFIX.length) }
+    : { [node]: value, [reference]: "" };
+}
+
+export function swapFramePatch(
+  settings: GenerationSettings,
+): Partial<GenerationSettings> {
+  return {
+    firstFrameNodeId: settings.lastFrameNodeId ?? "",
+    lastFrameNodeId: settings.firstFrameNodeId ?? "",
+    firstFrameReferenceId: settings.lastFrameReferenceId ?? "",
+    lastFrameReferenceId: settings.firstFrameReferenceId ?? "",
+  };
+}
+
+const FRAME_SLOT_FIELDS = [
+  "firstFrameNodeId",
+  "lastFrameNodeId",
+  "firstFrameReferenceId",
+  "lastFrameReferenceId",
+] as const;
+
+export function clearEmptyFrameSlots(
+  settings: GenerationSettings,
+  patch?: Partial<GenerationSettings>,
+): GenerationSettings {
+  let next = settings;
+  for (const key of FRAME_SLOT_FIELDS) {
+    if ((patch ? Object.hasOwn(patch, key) : true) && !next[key]) {
+      if (next === settings) next = { ...settings };
+      delete next[key];
+    }
+  }
+  return next;
+}
+
+export function fillPinnedFrames(
+  settings: GenerationSettings,
+  candidates: readonly PinnedFrameCandidate[],
+  capabilities?: FrameCapabilities,
+): GenerationSettings {
+  if (settings.mode !== "video" || settings.videoMode !== "first-last")
+    return settings;
+  let next = settings;
+  for (const slot of ["first", "last"] as const) {
+    const [node, reference] = SLOT_FIELDS[slot];
+    if (slot === "last" && !supportsLastFrame(settings, capabilities)) continue;
+    if (next[node] || next[reference]) continue;
+    const used = new Set([next.firstFrameReferenceId, next.lastFrameReferenceId]);
+    const candidate = candidates.find((item) => !used.has(item.referenceId));
+    if (candidate) next = { ...next, [reference]: candidate.referenceId };
+  }
+  return next;
 }

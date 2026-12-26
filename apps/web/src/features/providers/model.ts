@@ -77,6 +77,8 @@ export interface GenerationSettings {
   referenceMediaUrls?: readonly VideoReferenceUrl[];
   firstFrameNodeId?: string;
   lastFrameNodeId?: string;
+  firstFrameReferenceId?: string;
+  lastFrameReferenceId?: string;
   frameSlotsInitialized?: boolean;
   pinnedFrames?: { nodeId: string; seconds: number }[];
   audioCreationType?: "audio" | "music";
@@ -878,9 +880,12 @@ function applyCanvasCommand(
         if (
           command.patch.data?.settings &&
           (Object.hasOwn(command.patch.data.settings, "firstFrameNodeId") ||
-            Object.hasOwn(command.patch.data.settings, "lastFrameNodeId"))
+            Object.hasOwn(command.patch.data.settings, "lastFrameNodeId") ||
+            Object.hasOwn(command.patch.data.settings, "firstFrameReferenceId") ||
+            Object.hasOwn(command.patch.data.settings, "lastFrameReferenceId"))
         )
           settings = { ...settings, frameSlotsInitialized: true };
+        settings = pruneFrameReferences(settings, data.promptContent);
         const sources = new Set(
           document.edges
             .filter(
@@ -1245,6 +1250,28 @@ function applyCanvasCommand(
         : { ...node, data: { ...node.data, settings } };
     }),
   };
+}
+
+export function pruneFrameReferences(
+  settings: GenerationSettings,
+  content: CanvasNodeData["promptContent"],
+): GenerationSettings {
+  if (!content) return settings;
+  const pinned = new Set(
+    content.flatMap((part) =>
+      part.type === "reference" && part.binding === "asset" && part.referenceId
+        ? [part.referenceId]
+        : [],
+    ),
+  );
+  let next = settings;
+  for (const key of ["firstFrameReferenceId", "lastFrameReferenceId"] as const) {
+    const id = settings[key];
+    if (id === undefined || pinned.has(id)) continue;
+    if (next === settings) next = { ...settings };
+    delete next[key];
+  }
+  return next;
 }
 
 /** Node references are identities, unlike retained timeline/subject source snapshots. */

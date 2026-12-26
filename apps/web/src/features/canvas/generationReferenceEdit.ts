@@ -84,11 +84,14 @@ export function projectFrameCommand(
   if (target.type !== "video" || settings?.videoMode !== "first-last" ||
       source.type !== "image" || !source.data.src || source.data.assetState === "missing")
     throw new Error(tNow("generation.error.referenceUnavailable"));
+  const next = {
+    ...settings,
+    frameSlotsInitialized: true,
+    ...frameSelection(settings, field, source.id, protocol),
+  };
+  delete next[field === "firstFrameNodeId" ? "firstFrameReferenceId" : "lastFrameReferenceId"];
   const update: CanvasCommand = {
-    type: "update-node", id: target.id, patch: {
-      data: { settings: { ...settings, frameSlotsInitialized: true,
-        ...frameSelection(settings, field, source.id, protocol) } },
-    },
+    type: "update-node", id: target.id, patch: { data: { settings: next } },
   };
   const add: CanvasCommand = { type: "reference-sources", nodes: [source] };
   const issue = referenceIssue(applyCommand(document, add), source.id, target.id);

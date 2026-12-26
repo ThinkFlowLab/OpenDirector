@@ -1083,8 +1083,7 @@ export class CreationProjection {
             const frames = currentReferences.filter(
               (ref) =>
                 ref.targetSpecId === spec.id &&
-                (ref.role === "first_frame" || ref.role === "last_frame") &&
-                ref.binding === "follow_current",
+                (ref.role === "first_frame" || ref.role === "last_frame"),
             );
             for (const frame of frames)
               if (frame.binding === "follow_current")
@@ -1093,6 +1092,18 @@ export class CreationProjection {
                     ? "lastFrameNodeId"
                     : "firstFrameNodeId"
                 ] = frame.source.id;
+            for (const frame of frames) {
+              const [nodeField, referenceField] =
+                frame.role === "last_frame"
+                  ? (["lastFrameNodeId", "lastFrameReferenceId"] as const)
+                  : (["firstFrameNodeId", "firstFrameReferenceId"] as const);
+              if (
+                frame.binding === "pinned" &&
+                !node.data.settings[nodeField] &&
+                !node.data.settings[referenceField]
+              )
+                node.data.settings[referenceField] = frame.id;
+            }
             const pinned = currentReferences.flatMap((ref) =>
               ref.targetSpecId === spec.id &&
               ref.role === "keyframe" &&

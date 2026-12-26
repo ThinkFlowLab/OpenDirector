@@ -945,13 +945,51 @@ import { sameJsonValue } from "../../../apps/web/src/backend/sameJsonValue.ts";
         }),
         "first_frame",
       );
+      const pinned = {
+        id: "pinned-ref",
+        binding: "pinned",
+        role: "last_frame",
+        source: { assetId: "asset" },
+      };
       assert.equal(
         canvasReferenceRole(
-          { videoMode: "first-last" },
+          { videoMode: "first-last", lastFrameReferenceId: "pinned-ref" },
           "image",
-          { binding: "pinned", role: "last_frame", source: { assetId: "asset" } },
+          pinned,
         ),
         "last_frame",
+      );
+      assert.equal(
+        canvasReferenceRole({ videoMode: "first-last" }, "image", pinned),
+        "reference",
+      );
+      assert.equal(
+        canvasReferenceRole(
+          { videoMode: "first-last", firstFrameReferenceId: "pinned-ref" },
+          "image",
+          pinned,
+        ),
+        "first_frame",
+      );
+      assert.equal(
+        canvasReferenceRole(
+          {
+            videoMode: "first-last",
+            firstFrameNodeId: "first",
+            firstFrameReferenceId: "pinned-ref",
+          },
+          "image",
+          pinned,
+        ),
+        "reference",
+      );
+      assert.equal(
+        canvasReferenceRole(
+          { videoMode: "reference", firstFrameReferenceId: "pinned-ref" },
+          "image",
+          pinned,
+        ),
+        "reference",
       );
       assert.equal(
         canvasReferenceRole(settings, "text", {
