@@ -20,19 +20,19 @@ For releases with a DMG, link the [macOS first-launch guide](https://github.com/
 
 ## Publish Docker images on GHCR
 
-The draft includes a version-pinned `docker-compose.yml` for tags that ship the template. Publishing runs [Docker release](../../.github/workflows/docker-release.yml) on Linux amd64. The job checks the attachment against the tag on main, tests the image and pushes it to GHCR. On first publication, a package administrator must make the package public if private. The job requires an anonymous pull and records the digest in the notes before promoting the highest stable application version to `latest`. Pre-releases never move that tag. The optional AtomGit mirror can finish before the Docker notes appear. Verify the published GitHub notes first and use the existing manual mirror procedure below if the mirror is stale.
+The draft includes a version-pinned `docker-compose.yml` for tags that ship the template. Publishing runs [Docker release](../../.github/workflows/docker-release.yml). A preparation job checks the attachment against the tag on `main` and resolves the platforms supported by that tag (`linux/amd64` and `linux/arm64` for releases after `v0.1.10`; `linux/amd64` only for earlier historical tags). Native `ubuntu-latest` (`linux/amd64`) and `ubuntu-24.04-arm` (`linux/arm64`) runners each build and smoke-test their architecture before the publish job assembles and pushes the multi-arch OCI image index to GHCR. On first publication, a package administrator must make the package public if private. The publish job anonymously inspects the index digest and pulls each architecture to verify it matches the tested image, records the single index digest in the notes, and copies the multi-arch index with `skopeo copy --all --preserve-digests` to `latest` only for the highest stable application version. Pre-releases never move that tag. The optional AtomGit mirror can finish before the Docker notes appear. Verify the published GitHub notes first and use the existing manual mirror procedure below if the mirror is stale.
 
 The job rereads the release after smoke, appends the Docker section only if absent and verifies the saved notes. Avoid editing during the final update. The read and write are separate API calls. If a conflict is detected, review the notes before retrying.
 
-For a failed or displaced run, use **Actions → Docker release → Run workflow** on main with the same published tag. Recovery checks the recorded digest and source revision and tests the existing version again without overwriting it. Investigate mismatches before retrying. Check the digest in the notes and run the [clean install](../guides/docker.md) before announcing Docker availability.
+For a failed or displaced run, use **Actions → Docker release → Run workflow** on `main` with the same published tag. Recovery resolves the tag's supported platform set (preserving single-arch `linux/amd64` recovery for historical tags), checks the recorded digest and source revision, and re-tests the existing image(s) without overwriting the published digest. Investigate mismatches before retrying. Check the digest in the notes and run the [clean install](../guides/docker.md) before announcing Docker availability.
 
 ### GHCR 镜像发布
 
-包含模板的版本会在草稿中附上固定版本的 `docker-compose.yml`。发布后，Docker release 在 Linux amd64 上核对附件和 main 上的标签，测试镜像并推送到 GHCR。首次发布若包为私有，需由管理员设为公开。匿名拉取成功后在发布说明写入摘要，只有最高稳定版本可更新 `latest`，预发布不更新。可选的 AtomGit 同步可能早于 Docker 发布说明完成。先核对 GitHub 正式发布说明，若镜像站内容滞后，按下文现有流程手动同步。
+包含模板的版本会在草稿中附上固定版本的 `docker-compose.yml`。发布后触发 [Docker release](../../.github/workflows/docker-release.yml)：准备任务核对附件与 `main` 上的标签，并解析该标签支持的平台集合（`v0.1.10` 之后的新版本为 `linux/amd64` 与 `linux/arm64`，更早的历史标签仅 `linux/amd64`）。原生 `ubuntu-latest`（`linux/amd64`）与 `ubuntu-24.04-arm`（`linux/arm64`）runner 分别完成本架构构建与冒烟测试后，汇总发布任务组装并推送多架构 OCI 镜像索引到 GHCR。首次发布若包为私有，需由管理员设为公开。发布任务会以匿名配置核验索引摘要并拉取各架构镜像确认与已测镜像一致，在发布说明中写入单一索引摘要，且仅在最高稳定版本时使用 `skopeo copy --all --preserve-digests` 同步多架构索引到 `latest`，预发布不更新。可选的 AtomGit 同步可能早于 Docker 发布说明完成。先核对 GitHub 正式发布说明，若镜像站内容滞后，按下文现有流程手动同步。
 
 验证镜像后，发布任务重新读取说明，仅在缺少摘要时追加 Docker 段落，并核对写入结果。读取和写入分两次请求完成，请避开最后的写入窗口编辑说明。检测到冲突时，先核对正文再重试。
 
-失败或排队被替换时，在 main 上选择 **Actions → Docker release → Run workflow**，输入同一已发布标签。恢复时核对已记录的摘要和来源提交，重新测试已有版本，不覆盖原镜像。发现不一致时先排查原因。对外宣布前核对摘要并验证[全新安装](../guides/docker.zh-CN.md)。
+失败或排队被替换时，在 `main` 上选择 **Actions → Docker release → Run workflow**，输入同一已发布标签。恢复时会按目标标签实际支持的架构集合运行（保留历史单架构 `linux/amd64` 标签的恢复兼容），核对已记录的摘要和来源提交，重新测试已有镜像而不覆盖已发布摘要。发现不一致时先排查原因。对外宣布前核对摘要并验证[全新安装](../guides/docker.zh-CN.md)。
 
 ## Mirror releases to AtomGit
 
