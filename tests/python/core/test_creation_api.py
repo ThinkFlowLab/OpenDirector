@@ -1202,6 +1202,14 @@ def _start_handoff(client, path, headers):
     return response.json()
 
 
+def _poll_handoff(client, path, handoff, headers, status_value='pending'):
+    response = client.get(path + f'/edit-session/handoffs/{handoff["id"]}', headers=headers)
+    assert response.status_code == 200, response.text
+    value = response.json()
+    assert value['id'] == handoff['id'] and value['status'] == status_value
+    return value
+
+
 def test_browser_edit_handoff_waits_for_old_editor_and_rejects_late_writes(api):
     client, local = api
     path, command, _ = create(client)
@@ -1230,6 +1238,7 @@ def test_browser_edit_handoff_waits_for_old_editor_and_rejects_late_writes(api):
     write = dict(type='asset.writeText', commandId=str(uuid4()), projectId=command['projectId'],
                  payload=dict(name='draft.txt', text='saved before handoff'))
     assert client.post(path + '/commands', json=write, headers=owner).json()['status'] == 'applied'
+    _poll_handoff(client, path, handoff, requester)
 
     confirmed = client.post(
         path + f'/edit-session/handoffs/{handoff["id"]}/confirm',
@@ -1274,6 +1283,7 @@ def test_browser_edit_handoff_rejection_keeps_both_windows_editable_content(api)
     # A fresh request after a rejected handoff can still complete.
     second = _start_handoff(client, path, requester)['handoff']
     assert second['id'] != first['id']
+    _poll_handoff(client, path, second, requester)
     assert client.post(
         path + f'/edit-session/handoffs/{second["id"]}/confirm',
         json={'accepted': True}, headers=owner,
@@ -1301,7 +1311,7 @@ def test_browser_edit_handoff_expires_and_releases_pending_request(api, monkeypa
     assert status == {'id': pending['id'], 'status': 'rejected', 'reason': 'owner_closed'}
 
 
-def test_browser_edit_handoff_presence_requires_polling(api, monkeypatch):
+def test_browser_edit_handoff_requires_poll_ack_before_transfer(api, monkeypatch):
     from opendirector.infrastructure import local_projects
 
     client, local = api
@@ -1310,60 +1320,126 @@ def test_browser_edit_handoff_presence_requires_polling(api, monkeypatch):
     now = [local_projects.time.time()]
     monkeypatch.setattr(local_projects.time, 'time', lambda: now[0])
     handoff = _start_handoff(client, path, requester)['handoff']
+    # A repeated POST reuses the unacknowledged request without granting ack.
+    assert _start_handoff(client, path, requester)['handoff']['id'] == handoff['id']
     with local.lease_db_read() as db:
         presence = db.execute('SELECT expires FROM sessions WHERE id=?',
                               (requester['X-OpenDirector-Session'],)).fetchone()
+        saved = db.execute('SELECT requester_acked FROM edit_handoffs WHERE id=?',
+                           (handoff['id'],)).fetchone()
         assert presence['expires'] <= now[0] + local.HANDOFF_PRESENCE_SECONDS + 0.01
         assert presence['expires'] < now[0] + local.HANDOFF_SECONDS
-    # Polling refreshes the short presence lease before it lapses.
-    now[0] += 1.0
-    status = client.get(path + f'/edit-session/handoffs/{handoff["id"]}', headers=requester)
-    assert status.json() == {'id': handoff['id'], 'status': 'pending', 'reason': ''}
+        assert saved['requester_acked'] == 0
+        assert local.pending_edit_handoff(db, command['projectId'],
+                                          owner['X-OpenDirector-Session']) is None
+    # The old window cannot transfer to a requester that never polled.
+    assert client.post(
+        path + f'/edit-session/handoffs/{handoff["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'edit'}
+    assert _poll_handoff(client, path, handoff, requester, 'rejected')['reason'] == 'canceled'
+    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
+    assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'preview'}
+    with local.transaction() as db:
+        assert local.editor(db, command['projectId'])['id'] == owner['X-OpenDirector-Session']
+        requester_row = db.execute('SELECT editing, expires FROM sessions WHERE id=?',
+                                   (requester['X-OpenDirector-Session'],)).fetchone()
+        assert requester_row['editing'] == 0 and requester_row['expires'] < float('inf')
+
+    # One active poll acknowledges a fresh request and allows the transfer.
+    retry = _start_handoff(client, path, requester)['handoff']
+    assert retry['id'] != handoff['id']
+    _poll_handoff(client, path, retry, requester)
     with local.lease_db_read() as db:
-        refreshed = db.execute('SELECT expires FROM sessions WHERE id=?',
-                               (requester['X-OpenDirector-Session'],)).fetchone()
-        assert refreshed['expires'] > now[0] + 1.0
-    now[0] += 1.5
-    status = client.get(path + f'/edit-session/handoffs/{handoff["id"]}', headers=requester)
-    assert status.json() == {'id': handoff['id'], 'status': 'pending', 'reason': ''}
+        announced = local.pending_edit_handoff(db, command['projectId'],
+                                               owner['X-OpenDirector-Session'])
+        assert announced is not None and announced['id'] == retry['id'] and announced['status'] == 'pending'
+    assert client.post(
+        path + f'/edit-session/handoffs/{retry["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'preview'}
+    assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'edit'}
+
+
+def test_browser_edit_handoff_active_polling_survives_slow_save(api, monkeypatch):
+    from opendirector.infrastructure import local_projects
+
+    client, local = api
+    path, command, _ = create(client)
+    owner, requester = _open_preview_pair(client, path)
+    now = [local_projects.time.time()]
+    monkeypatch.setattr(local_projects.time, 'time', lambda: now[0])
+    handoff = _start_handoff(client, path, requester)['handoff']
     now[0] += 1.0
+    _poll_handoff(client, path, handoff, requester)
+    with local.lease_db_read() as db:
+        acked = db.execute('SELECT requester_acked FROM edit_handoffs WHERE id=?',
+                           (handoff['id'],)).fetchone()
+        assert acked['requester_acked'] == 1
+    # The old window's save outlasts the initial short presence TTL; each poll
+    # keeps the requester alive.
+    now[0] += local.HANDOFF_PRESENCE_SECONDS - 0.5
+    _poll_handoff(client, path, handoff, requester)
+    now[0] += local.HANDOFF_PRESENCE_SECONDS - 0.5
+    _poll_handoff(client, path, handoff, requester)
     assert client.post(
         path + f'/edit-session/handoffs/{handoff["id"]}/confirm',
         json={'accepted': True}, headers=owner,
     ).json() == {'mode': 'preview'}
     assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'edit'}
-    assert client.delete('/api/creation/sessions/' + requester['X-OpenDirector-Session'],
-                         headers=requester).is_success
 
-    # Stopping polling and leaving the session row in place lets its short
-    # presence lease lapse long before the handoff timeout; confirmation keeps
-    # the old editor's lease and never grants the departed requester a lease.
+
+def test_browser_edit_handoff_repeated_post_and_stopped_polling_expire(api, monkeypatch):
+    from opendirector.infrastructure import local_projects
+
+    client, local = api
+    path, command, _ = create(client)
     owner, requester = _open_preview_pair(client, path)
+    now = [local_projects.time.time()]
+    monkeypatch.setattr(local_projects.time, 'time', lambda: now[0])
     started = now[0]
-    stopped = _start_handoff(client, path, requester)['handoff']
+    handoff = _start_handoff(client, path, requester)['handoff']
+    _poll_handoff(client, path, handoff, requester)
+    # A repeated POST keeps the short TTL and does not discard active ack.
+    assert _start_handoff(client, path, requester)['handoff']['id'] == handoff['id']
     with local.lease_db_read() as db:
         presence = db.execute('SELECT expires FROM sessions WHERE id=?',
                               (requester['X-OpenDirector-Session'],)).fetchone()
+        saved = db.execute('SELECT requester_acked FROM edit_handoffs WHERE id=?',
+                           (handoff['id'],)).fetchone()
+        assert presence['expires'] <= started + local.HANDOFF_PRESENCE_SECONDS + 0.01
         assert presence['expires'] < started + local.HANDOFF_SECONDS
+        assert saved['requester_acked'] == 1
     now[0] = started + local.HANDOFF_PRESENCE_SECONDS + 0.5
     assert now[0] < started + local.HANDOFF_SECONDS
     assert client.post(
-        path + f'/edit-session/handoffs/{stopped["id"]}/confirm',
+        path + f'/edit-session/handoffs/{handoff["id"]}/confirm',
         json={'accepted': True}, headers=owner,
     ).json() == {'mode': 'edit'}
-    status = client.get(path + f'/edit-session/handoffs/{stopped["id"]}', headers=requester).json()
-    assert status == {'id': stopped['id'], 'status': 'rejected', 'reason': 'canceled'}
+    assert _poll_handoff(client, path, handoff, requester, 'rejected')['reason'] == 'canceled'
     with local.transaction() as db:
         assert local.editor(db, command['projectId'])['id'] == owner['X-OpenDirector-Session']
         requester_row = db.execute('SELECT editing, expires FROM sessions WHERE id=?',
                                    (requester['X-OpenDirector-Session'],)).fetchone()
         assert requester_row['editing'] == 0 and requester_row['expires'] <= now[0]
-    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
-    # A fresh request refreshes presence and succeeds.
+
+    # A polled requester that stops polling also expires after the short TTL.
     retry = _start_handoff(client, path, requester)['handoff']
-    assert retry['id'] != stopped['id']
+    _poll_handoff(client, path, retry, requester)
+    retry_started = now[0]
+    now[0] += local.HANDOFF_PRESENCE_SECONDS + 0.5
+    assert now[0] < retry_started + local.HANDOFF_SECONDS
     assert client.post(
         path + f'/edit-session/handoffs/{retry["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'edit'}
+    assert _poll_handoff(client, path, retry, requester, 'rejected')['reason'] == 'canceled'
+    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
+    # A fresh polling request after expiry succeeds.
+    retried = _start_handoff(client, path, requester)['handoff']
+    _poll_handoff(client, path, retried, requester)
+    assert client.post(
+        path + f'/edit-session/handoffs/{retried["id"]}/confirm',
         json={'accepted': True}, headers=owner,
     ).json() == {'mode': 'preview'}
     assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'edit'}
@@ -1379,6 +1455,7 @@ def test_browser_edit_handoff_keeps_accepted_agent_session(api):
     with local.transaction() as db:
         local.start_agent_session(db, project_id, project_directory, agent_session)
     handoff = _start_handoff(client, path, requester)['handoff']
+    _poll_handoff(client, path, handoff, requester)
     assert client.post(
         path + f'/edit-session/handoffs/{handoff["id"]}/confirm',
         json={'accepted': True}, headers=owner,
@@ -1417,6 +1494,7 @@ def test_browser_edit_handoff_requester_close_cancels_and_keeps_owner_editing(ap
     ).json() == {'mode': 'edit'}
     retry = _start_handoff(client, path, requester)['handoff']
     assert retry['id'] != first['id']
+    _poll_handoff(client, path, retry, requester)
     assert client.post(
         path + f'/edit-session/handoffs/{retry["id"]}/confirm',
         json={'accepted': True}, headers=owner,

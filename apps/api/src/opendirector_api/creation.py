@@ -303,7 +303,11 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
 
     @router.get('/projects/{project_id}/edit-session/handoffs/{handoff_id}')
     def edit_handoff_status(project_id: UUID, handoff_id: str, x_opendirector_session: UUID = Header()):
-        return projects.edit_handoff_status(project_id, handoff_id, str(x_opendirector_session))
+        state, announce = projects.poll_edit_handoff_status(
+            project_id, handoff_id, str(x_opendirector_session))
+        if announce:
+            hub.publish_edit_session(project_id)
+        return state
 
     @router.post('/projects/{project_id}/edit-session/handoffs/{handoff_id}/confirm')
     def confirm_edit_handoff(project_id: UUID, handoff_id: str, value: EditHandoffDecision,

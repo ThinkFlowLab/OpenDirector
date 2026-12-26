@@ -384,8 +384,15 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
             return self._with_project_fence(project_id, lambda: self._published_manifest(project_id), take, write=True)
 
     def edit_handoff_status(self, project_id, handoff_id, session):
+        state, _ = self.poll_edit_handoff_status(project_id, handoff_id, session)
+        return state
+
+    def poll_edit_handoff_status(self, project_id, handoff_id, session):
         with self.local.lease_db_write() as db:
-            return self.local.handoff_status(db, str(project_id), handoff_id, session)
+            before = self.local.pending_edit_handoff(db, str(project_id))
+            state = self.local.handoff_status(db, str(project_id), handoff_id, session)
+            after = self.local.pending_edit_handoff(db, str(project_id))
+        return state, bool(after is not None and (before is None or before['id'] != after['id']))
 
     def cancel_edit_handoff(self, project_id, handoff_id, session):
         with self.local.lease_db_write() as db:

@@ -274,12 +274,16 @@ class LocalProjects:
                     to_partition TEXT NOT NULL DEFAULT '',
                     to_page TEXT NOT NULL DEFAULT '',
                     persistent INTEGER NOT NULL DEFAULT 0,
+                    requester_acked INTEGER NOT NULL DEFAULT 0,
                     status TEXT NOT NULL DEFAULT 'pending',
                     reason TEXT NOT NULL DEFAULT '',
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
                 )
             """)
+            handoff_cols = {row["name"] for row in db.execute("PRAGMA table_info(edit_handoffs)").fetchall()}
+            if "requester_acked" not in handoff_cols:
+                db.execute("ALTER TABLE edit_handoffs ADD COLUMN requester_acked INTEGER NOT NULL DEFAULT 0")
             db.execute("CREATE INDEX IF NOT EXISTS edit_handoffs_project ON edit_handoffs(project_id, status)")
             db.execute("""CREATE TRIGGER IF NOT EXISTS clear_session AFTER DELETE ON sessions BEGIN
                 DELETE FROM session_streams WHERE session_id=OLD.id;
@@ -437,7 +441,7 @@ class LocalProjects:
                 if not allow_preview:
                     raise ProjectError("该项目正在其他窗口中打开，请先关闭后再试。", 409, code="project_open_elsewhere")
                 self._upsert_preview_session(db, project, session, client_partition=client_partition,
-                                             page_id=page_id, now=now, ttl=self.HANDOFF_PRESENCE_SECONDS)
+                                             page_id=page_id, now=now)
                 return False
         if editor:
             if editor["path"] != project["path"]:
@@ -633,10 +637,9 @@ class LocalProjects:
                        (reason, now, row['id']))
 
     def pending_edit_handoff(self, db, project_id, session=None):
-        now = time.time()
         pending = db.execute(
             "SELECT * FROM edit_handoffs WHERE project_id=? AND status='pending' "
-            "ORDER BY created_at DESC LIMIT 1",
+            "AND requester_acked=1 ORDER BY created_at DESC LIMIT 1",
             (str(project_id),),
         ).fetchone()
         if pending is None:
@@ -662,7 +665,7 @@ class LocalProjects:
         if pending is not None:
             if pending['to_session'] == session and pending['from_session'] == editor['id']:
                 self._upsert_preview_session(db, project, session, client_partition=client_partition,
-                                             page_id=page_id, now=now)
+                                             page_id=page_id, now=now, ttl=self.HANDOFF_PRESENCE_SECONDS)
                 return {
                     'mode': 'preview',
                     'handoff': {'id': pending['id'], 'status': 'pending'},
@@ -709,7 +712,8 @@ class LocalProjects:
             db.execute("UPDATE edit_handoffs SET status='rejected', reason=?, updated_at=? WHERE id=?",
                        (str(reason or 'save_failed')[:120], now, row['id']))
             return self.editing_state(db, project['id'], session)
-        if not self._handoff_requester_live(db, project['id'], row['to_session'], now):
+        if not row['requester_acked'] or not self._handoff_requester_live(
+                db, project['id'], row['to_session'], now):
             db.execute("UPDATE edit_handoffs SET status='rejected', reason='canceled', updated_at=? WHERE id=?",
                        (now, row['id']))
             return self.editing_state(db, project['id'], session)
@@ -740,6 +744,11 @@ class LocalProjects:
                 "UPDATE sessions SET expires=? WHERE id=? AND project_id=? AND editing=0",
                 (now + self.HANDOFF_PRESENCE_SECONDS, session, str(project_id)),
             )
+            if not row['requester_acked']:
+                db.execute(
+                    "UPDATE edit_handoffs SET requester_acked=1, updated_at=? WHERE id=?",
+                    (now, row['id']),
+                )
         return {'id': row['id'], 'status': row['status'], 'reason': row['reason']}
 
     def cancel_edit_handoff(self, db, project_id, handoff_id, session):
