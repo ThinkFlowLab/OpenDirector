@@ -21,15 +21,49 @@ import {
 import {
   comfySetupStage,
   formatTransferBytes,
-  localProgressMetrics,
 } from "../../backend/localModelProgress.ts";
 import { useT } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
 import { H3DeploymentDialog } from "../canvas/LocalModelSettings";
+import { localModelActionLabelKey, localModelErrorKeys } from "./localModelErrors";
+import { localStateKey } from "../../backend/localModelProgress.ts";
+import { LocalDeploymentProgress, phaseKeys } from "./LocalModelProgress";
 import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
 import { HuggingFaceLink, huggingFaceOwner, modelRepository } from "./HuggingFaceLink";
 import { publisherLogo } from "./ModelLogo";
 import "./local-models.css";
+
+function LocalModelsLoading() {
+  const t = useT();
+  return (
+    <div role="status">
+      <p>{t("localModels.loading")}</p>
+      <div className="cw-local-wave" aria-hidden="true" />
+    </div>
+  );
+}
+
+const setupStages = [
+  "localModels.stage.environment",
+  "localModels.stage.weights",
+  "localModels.stage.launch",
+] as const;
+
+function ComfySetupStages({ stage }: { stage: number }) {
+  const t = useT();
+  return (
+    <div className="cw-setup-stages">
+      <strong role="status">{t("localModels.stage.overall", { stage, total: setupStages.length })}</strong>
+      <ol>
+        {setupStages.map((key, index) => (
+          <li key={key} aria-current={index + 1 === stage ? "step" : undefined} data-done={index + 1 < stage}>
+            {t(key)}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
 
 function LocalModelIcon({ modelId, kind, size = 38 }: Pick<LocalRecipe, "modelId" | "kind"> & { size?: number }) {
   const owner = huggingFaceOwner(modelRepository(modelId));
@@ -46,12 +80,6 @@ function LocalModelIcon({ modelId, kind, size = 38 }: Pick<LocalRecipe, "modelId
   );
 }
 
-function localStateKey(deployment: LocalDeployment): MessageKey {
-  if (deployment.progress?.phase === "merging_adapter") return "localModels.state.preparingWeights";
-  if (deployment.state === "downloading" && deployment.progress?.phase === "downloading_package")
-    return "localModels.state.preparing";
-  return `localModels.state.${deployment.state}`;
-}
 const gib = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
 function MemoryFacts({ device }: { device: LocalModelsSnapshot["device"] }) {
   const t = useT();
@@ -97,162 +125,6 @@ function MemoryFacts({ device }: { device: LocalModelsSnapshot["device"] }) {
         </div>
       )}
     </>
-  );
-}
-
-const errorKeys: Record<string, MessageKey> = {
-  local_moss_cuda: "localModels.error.cuda",
-  local_qwen_image_license: "localModels.error.qwenLicense",
-  local_model_platform: "localModels.error.platform",
-  local_runtime_in_use: "localModels.error.runtimeInUse",
-  local_model_busy: "localModels.error.busy",
-  local_framework_busy: "localModels.error.frameworkBusy",
-  local_model_disk: "localModels.error.disk",
-  local_model_runtime: "localModels.error.runtime",
-  local_model_download: "localModels.error.download",
-  local_cuda_memory: "localModels.cuda.memory",
-  local_cuda_probe: "localModels.cuda.probe",
-  local_cuda_weights: "localModels.cuda.weights",
-  local_model_start: "localModels.error.start",
-};
-
-const phaseKeys: Record<string, MessageKey> = {
-  waiting_runtime: "localModels.phase.waitingRuntime",
-  creating_environment: "localModels.phase.creatingEnvironment",
-  installing_dependencies: "localModels.phase.installingDependencies",
-  checking_environment: "localModels.phase.checkingEnvironment",
-  resolving_files: "localModels.phase.resolvingFiles",
-  downloading_weights: "localModels.phase.downloadingWeights",
-  downloading_dependency: "localModels.phase.downloadingDependency",
-  downloading_package: "localModels.phase.downloadingPackage",
-  merging_adapter: "localModels.phase.mergingAdapter",
-  finalizing_download: "localModels.phase.finalizingDownload",
-  launching_process: "localModels.phase.launchingProcess",
-  waiting_service: "localModels.phase.waitingService",
-  checking_service: "localModels.phase.checkingService",
-  registering_model: "localModels.phase.registeringModel",
-};
-
-function LocalModelsLoading() {
-  const t = useT();
-  return (
-    <div role="status">
-      <p>{t("localModels.loading")}</p>
-      <div className="cw-local-wave" aria-hidden="true" />
-    </div>
-  );
-}
-
-const setupStages = [
-  "localModels.stage.environment",
-  "localModels.stage.weights",
-  "localModels.stage.launch",
-] as const;
-
-function ComfySetupStages({ stage }: { stage: number }) {
-  const t = useT();
-  return (
-    <div className="cw-setup-stages">
-      <strong role="status">{t("localModels.stage.overall", { stage, total: setupStages.length })}</strong>
-      <ol>
-        {setupStages.map((key, index) => (
-          <li key={key} aria-current={index + 1 === stage ? "step" : undefined} data-done={index + 1 < stage}>
-            {t(key)}
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
-function LocalDeploymentProgress({
-  deployment,
-  compact = false,
-}: {
-  deployment: LocalDeployment;
-  compact?: boolean;
-}) {
-  const t = useT();
-  if (!deploymentBusy(deployment.state)) return null;
-  const metrics = localProgressMetrics(deployment);
-  const phase = deployment.progress?.phase;
-  const { sourceHost, fileHost } = deployment.progress ?? {};
-  const merging = phase === "merging_adapter";
-  const download = deployment.state === "downloading" && !merging;
-  const fallback = metrics.completed === null ? deployment.progress?.percent : undefined;
-  const completed = merging ? deployment.progress?.completed : fallback ?? metrics.completed;
-  const total = merging ? deployment.progress?.total : fallback != null ? 100 : metrics.total;
-  const measured = (download || merging) && completed != null && total != null && total > 0;
-  const scope = phase === "downloading_package" ? t("localModels.stage.file")
-    : phase === "downloading_weights" && deployment.progress?.step === "weights"
-      ? t("localModels.stage.allWeights") : null;
-  return (
-    <div
-      className="cw-local-operation"
-      aria-label={t("localModels.deploymentProgress")}
-    >
-      <div className="cw-local-operation-phase">
-        <span role="status">
-          {t((phase && phaseKeys[phase]) || localStateKey(deployment))}
-        </span>
-        {metrics.elapsed !== null && (
-          <small>{t("localModels.phaseElapsed", { time: metrics.elapsed })}</small>
-        )}
-        {merging && completed != null && total != null && (
-          <strong>{completed} / {total}</strong>
-        )}
-        {download && (metrics.percent ?? fallback) != null && (
-          <strong>{scope && `${scope} `}{metrics.percent ?? fallback}%</strong>
-        )}
-      </div>
-      <div
-        className="cw-local-wave"
-        aria-hidden={measured || undefined}
-        role={measured ? undefined : "progressbar"}
-        aria-label={measured ? undefined : t("localModels.deploymentProgress")}
-      />
-      {measured && (
-        <progress
-          aria-label={scope ?? t(merging ? "localModels.phase.mergingAdapter" : "localModels.downloadProgress")}
-          max={total}
-          value={completed}
-        />
-      )}
-      {download && fallback == null && (
-        <div className="cw-local-transfer">
-          <span>
-            {metrics.completed === null
-              ? t("localModels.waitingTransfer")
-              : metrics.total === null
-                ? formatTransferBytes(metrics.completed)
-                : `${formatTransferBytes(metrics.completed)} / ${formatTransferBytes(metrics.total)}`}
-          </span>
-          <span>
-            {t("localModels.downloadSpeed", {
-              speed:
-                metrics.speed === null
-                  ? t("localModels.measuringSpeed")
-                  : `${formatTransferBytes(metrics.speed)}/s`,
-            })}
-          </span>
-        </div>
-      )}
-      {(phase === "downloading_dependency" || (!compact && phase === "downloading_package")) && deployment.progress?.artifact && (
-        <small className="cw-local-operation-artifact">
-          {deployment.progress.artifact}
-        </small>
-      )}
-      {!compact && sourceHost && (
-        <small className="cw-local-operation-artifact">
-          {t("localModels.downloadSource", { host: sourceHost })}
-        </small>
-      )}
-      {!compact && fileHost && fileHost !== sourceHost && (
-        <small className="cw-local-operation-artifact">
-          {t("localModels.fileHost", { host: fileHost })}
-        </small>
-      )}
-    </div>
   );
 }
 
@@ -895,7 +767,7 @@ export function LocalModelsPanel({
               progress: framework.progress ?? null,
             };
             const frameworkErrorKey = framework.error
-              ? errorKeys[framework.error]
+              ? localModelErrorKeys[framework.error]
               : undefined;
             return (
               <article key={framework.id} data-installed={framework.installed}>
@@ -1116,12 +988,13 @@ export function LocalModelsPanel({
               {target.errorCode && (
                 <p>
                   {t(
-                    errorKeys[target.errorCode] ?? "localModels.error.generic",
+                    localModelErrorKeys[target.errorCode] ?? "localModels.error.generic",
                   )}
                 </p>
               )}
               {target.state === "ready" && (
                 <p>
+                  <strong>{t("localModels.result.completed")}</strong>{" "}
                   {t(
                     wizard.operation === "asr"
                       ? "localModels.asrReady"
@@ -1380,7 +1253,7 @@ export function LocalModelsPanel({
                   {deployment?.errorCode && (
                     <p className="cw-model-feedback">
                       {t(
-                        errorKeys[deployment.errorCode] ??
+                        localModelErrorKeys[deployment.errorCode] ??
                           "localModels.error.generic",
                       )}
                     </p>
@@ -1412,13 +1285,7 @@ export function LocalModelsPanel({
                             : open(recipe)
                         }
                       >
-                        {t(
-                          deployment?.installed
-                            ? "localModels.start"
-                            : deployment
-                              ? "localModels.resume"
-                              : "localModels.setUp",
-                        )}
+                        {t(localModelActionLabelKey(deployment))}
                       </button>
                     ) : !recipe.actions.includes("stop") ||
                       (recipe.engine === "comfyui" && busy) ? null : (

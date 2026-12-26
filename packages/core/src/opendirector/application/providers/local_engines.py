@@ -1,6 +1,5 @@
 import asyncio
 import inspect
-import json
 import logging
 import os
 import shutil
@@ -17,7 +16,7 @@ from filelock import FileLock, Timeout
 from .deployment_logs import DeploymentLogs
 from opendirector.application.providers.local_models import LocalModels
 from opendirector.domain.providers.local_catalog import ActionName, Recipe, model_library
-from opendirector.domain.providers.local_models import CachedWeight, local_error, recipe_requirement
+from opendirector.domain.providers.local_models import CachedWeight, classify_local_failure, local_error, recipe_requirement
 from opendirector.domain.projects import ProjectError
 from opendirector.local_comfyui import catalog
 from opendirector.local_comfyui.models import h3_image, h3_lite, moss, qwen_image
@@ -390,9 +389,73 @@ class ComfyEngine:
         self.worker: threading.Thread | None = None
         self.runtime_worker: threading.Thread | None = None
         self.runtime_failure: str | None = None
+        self.runtime_failure_stage: str | None = None
         self.runtime_stage: str | None = None
         self.failure: str | None = None
+        self.failure_stage: str | None = None
+        self.starting = False
         self.lock = asyncio.Lock()
+
+    def _phase(self, phase: str, *, milestone: str | None = None, step: str | None = None,
+               reset: bool = False, **extra) -> None:
+        self.manager.installer.record_phase(phase, step=step, milestone=milestone, reset=reset, **extra)
+
+    def _failure_values(self) -> tuple[str | None, str | None]:
+        if self.failure:
+            return self.failure, self.failure_stage
+        return self.manager.installer.failure_info()
+
+    def failure_code(self) -> str | None:
+        return self._failure_values()[0]
+
+    def _mark_failure(self, error: Exception, *, fallback: str = 'checking_environment') -> str:
+        current = self.manager.installer.current_phase()
+        if not current:
+            current = fallback
+        code = classify_local_failure(error, current)
+        if code == 'local_model_busy':
+            return code
+        self.failure = code
+        self.failure_stage = current
+        self.manager.installer.record_failure(code, current)
+        return code
+
+    def _clear_failure(self) -> None:
+        self.failure = None
+        self.failure_stage = None
+        self.manager.installer.clear_failure()
+
+    def _prior_running(self) -> tuple[bool, tuple[int | None, int | None] | None]:
+        try:
+            status = self.manager.status()
+        except Exception:
+            return False, None
+        if not isinstance(status, dict) or not status.get('running'):
+            return False, None
+        pid, port = status.get('pid'), status.get('port')
+        return True, (pid, port) if pid is not None and port is not None else None
+
+    @staticmethod
+    def _reused_running(prior, running) -> bool:
+        if running is None:
+            return False
+        reused = getattr(running, 'reused', None)
+        if isinstance(reused, bool):
+            return reused
+        previously_running, identity = prior
+        if not previously_running:
+            return False
+        if identity is None:
+            return True
+        return (getattr(running, 'pid', None), getattr(running, 'port', None)) == identity
+
+    def _stop_started_service(self, prior, running) -> None:
+        if self._reused_running(prior, running):
+            return
+        try:
+            self.manager.stop()
+        except Exception:
+            logger.exception('failed to stop local service after registration failure')
 
     def _bind_logs(self) -> None:
         self.logs = DeploymentLogs(self.manager.layout.logs, self.model.RECIPE_ID, comfy=True)
@@ -403,30 +466,28 @@ class ComfyEngine:
                 'logs': str(self.manager.layout.logs)}
 
     async def deployment(self, recipe_id: str) -> dict[str, object] | None:
-        if self.installing:
+        if self.installing or self.starting:
             progress = await asyncio.to_thread(self.progress)
-            return {'id': recipe_id, 'recipeId': recipe_id, 'installed': False,
-                    'state': 'downloading',
+            return {'id': recipe_id, 'recipeId': recipe_id, 'installed': not self.installing,
+                    'state': 'starting' if self.starting else 'downloading',
                     'progress': progress}
         status = await asyncio.to_thread(self.manager.status)
         capabilities = [key for key, enabled in status['capabilities'].items() if enabled]
-        if not self.failure and not capabilities and (self.manager.layout.shared or not status['env_ready']) and not status['weights_bytes']:
+        failure, stage = self._failure_values()
+        if not failure and not capabilities and (self.manager.layout.shared or not status['env_ready']) and not status['weights_bytes']:
             return None
-        if status['running']:
-            state = 'running'
-        elif self.failure:
+        if failure:
             state = 'failed'
+        elif status['running']:
+            state = 'running'
         else:
             state = 'stopped'
-        return {'id': recipe_id, 'recipeId': recipe_id, 'installed': status['installed'],
-                'state': state, 'errorCode': self.failure_code,
-                'capabilities': capabilities, 'totalBytes': status['weights_bytes']}
-
-    @property
-    def failure_code(self) -> str | None:
-        if self.failure == 'local_runtime_in_use':
-            return self.failure
-        return 'local_model_download' if self.failure else None
+        record = {'id': recipe_id, 'recipeId': recipe_id, 'installed': status['installed'],
+                  'state': state, 'errorCode': failure,
+                  'capabilities': capabilities, 'totalBytes': status['weights_bytes']}
+        if failure and stage:
+            record['failureStage'] = stage
+        return record
 
     @property
     def installing(self) -> bool:
@@ -442,12 +503,16 @@ class ComfyEngine:
         return self.runtime_worker is not None and self.runtime_worker.is_alive()
 
     def _framework_progress(self) -> dict[str, object] | None:
-        transfer = self.manager.installer.transfer
-        if transfer is not None:
-            return transfer.snapshot or {'phase': 'downloading_package'}
-        if self.runtime_stage == 'environment':
-            return {'phase': 'checking_environment'}
-        if self.runtime_stage == 'source':
+        if self.manager.installer.transfer is not None:
+            return self.progress()
+        if self.runtime_stage is not None:
+            progress = self.progress()
+            if progress:
+                return progress
+            if self.runtime_stage == 'environment':
+                return {'phase': 'checking_environment'}
+            if self.runtime_stage == 'installed':
+                return {'phase': 'checking_environment', 'milestone': 'environment_ready'}
             return {'phase': 'downloading_package'}
         if self.installing and not self.manager.installer.runtime_ready():
             return self.progress()
@@ -469,7 +534,8 @@ class ComfyEngine:
             'requirement': recipe.requirement, 'supported': recipe.platform_supported,
             'installed': installed, 'installing': installing, 'state': state,
             'progress': self._framework_progress() if installing else None,
-            'error': self.runtime_failure, 'directory': str(installer.layout.runtime),
+            'error': self.runtime_failure, 'failureStage': self.runtime_failure_stage,
+            'directory': str(installer.layout.runtime),
         }]
 
     def framework_busy(self, framework_id: str) -> bool:
@@ -492,29 +558,34 @@ class ComfyEngine:
         if not recipe.platform_supported:
             raise local_error('local_model_platform')
         if self.manager.installer.runtime_ready():
+            self.runtime_failure = None
+            self.runtime_failure_stage = None
+            self.runtime_stage = None
             return next((item for item in self.frameworks() if item['id'] == framework_id), None)
         if self.runtime_installing:
             return next((item for item in self.frameworks() if item['id'] == framework_id), None)
         if self.installing:
             raise local_error('local_framework_busy')
         self.runtime_failure = None
+        self.runtime_failure_stage = None
         self.runtime_stage = 'source'
+        self.manager.installer.record_phase('checking_environment', step='source',
+                                            milestone='checking_environment', reset=True)
 
         def run() -> None:
+            self.logs.mark('environment', begin=True)
             try:
                 self.manager.installer.ensure_runtime(
                     progress=lambda step: setattr(self, 'runtime_stage', step))
                 self.runtime_stage = None
+                self.logs.mark('stopped')
             except Exception as error:
                 logger.exception('ComfyUI framework installation failed')
-                code = error.code if isinstance(error, ComfyUIError) else type(error).__name__
-                self.runtime_failure = {
-                    'local_h3_download': 'local_model_download',
-                    'local_h3_source': 'local_model_runtime',
-                    'local_h3_python': 'local_model_runtime',
-                    'local_h3_space': 'local_model_disk',
-                }.get(code, code)
+                stage = self.manager.installer.current_phase() or 'checking_environment'
+                self.runtime_failure = classify_local_failure(error, stage)
+                self.runtime_failure_stage = stage
                 self.runtime_stage = None
+                self.logs.mark('failed', error=self.runtime_failure)
 
         self.runtime_worker = threading.Thread(target=run, name='local-comfy-runtime', daemon=True)
         self.runtime_worker.start()
@@ -548,22 +619,28 @@ class ComfyEngine:
             finally:
                 lock.release()
         self.runtime_failure = None
+        self.runtime_failure_stage = None
         self.runtime_stage = None
         return next((item for item in self.frameworks() if item['id'] == framework_id), None)
 
     def progress(self) -> dict[str, object] | None:
         transfer = self.manager.installer.transfer
         if transfer is not None:
-            return dict(transfer.snapshot) if transfer.snapshot else {'step': 'dependencies', 'phase': 'installing_dependencies',
-                                         'sourceHost': transfer.index}
-        try:
-            value = json.loads(self.manager.installer.layout.state.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            return None
-        progress = {key: value[key] for key in ('step', 'artifact', 'downloaded', 'total', 'percent') if key in value}
+            if transfer.snapshot:
+                return dict(transfer.snapshot)
+            if transfer.weight:
+                return {'step': 'weights', 'phase': 'downloading_weights', 'artifact': transfer.weight,
+                        'sourceHost': transfer.index,
+                        'phaseStartedAt': transfer.started, 'lastProgressAt': transfer.last_progress,
+                        'milestone': 'downloading_weights'}
+            return {'step': 'package', 'phase': 'downloading_package', 'artifact': transfer.artifact,
+                    'sourceHost': transfer.index, 'fileHost': transfer.index,
+                    'phaseStartedAt': transfer.started, 'lastProgressAt': transfer.last_progress,
+                    'milestone': 'downloading_package'}
+        progress = self.manager.installer.progress_snapshot()
         if host := self.manager.installer.source_host:
             progress['sourceHost'] = host
-        return progress
+        return progress or None
 
     def connections(self) -> list[dict[str, object]]:
         return [item for item in self.configs.list() if self.recipe_for_config(item)]
@@ -657,17 +734,20 @@ class H3LiteEngine(ComfyEngine):
             raise ProjectError(str(error), 409, code=error.code)
         if not set(capabilities).issubset(h3_lite.CAPABILITY_IDS):
             raise local_error('local_model_recipe', 422)
-        self.failure = None
+        self._clear_failure()
 
         def run() -> None:
             try:
                 self.install_runtime(capabilities or None)
+                self._phase('registering_model', milestone='registering_model', step='installed')
                 self.register_connection(None, True)
+                self._phase('registering_model', milestone='model_registered', step='installed')
+                self._clear_failure()
                 self.logs.mark('stopped')
             except Exception as error:
                 logger.exception('H3 installation or registration failed')
-                self.failure = error.code if getattr(error, 'code', None) == 'local_runtime_in_use' else str(error)
-                self.logs.mark('failed', error=self.failure_code)
+                code = self._mark_failure(error)
+                self.logs.mark('failed', error=code)
 
         self.worker = threading.Thread(target=run, name='local-h3-install', daemon=True)
         self.worker.start()
@@ -677,6 +757,7 @@ class H3LiteEngine(ComfyEngine):
             raise local_error('local_model_recipe', 404)
         if command.action == 'stop':
             await self.stop()
+            self._clear_failure()
             return
         async with self.lock:
             self.check_idle()
@@ -685,26 +766,46 @@ class H3LiteEngine(ComfyEngine):
                 if command.action == 'deploy':
                     return self.begin_install(command.accept_license, capabilities)
                 if command.action in ('start', 'restart'):
+                    prior = (False, None)
                     if command.action == 'restart':
                         await asyncio.to_thread(self.manager.stop)
                         self.catalog_revision += 1
+                    else:
+                        prior = await asyncio.to_thread(self._prior_running)
+                    self._clear_failure()
                     self.logs.mark('start', begin=True)
+                    self._phase('launching_process', milestone='launching_process', reset=True)
+                    self.starting = True
                     try:
-                        await asyncio.to_thread(self.manager.start)
-                        self.check_idle()
-                        await asyncio.to_thread(self.register_connection, None, False)
-                    except Exception:
-                        self.logs.mark('failed', error='local_model_start')
-                        raise
-                    self.logs.mark('service')
-                    return
+                        try:
+                            running = await asyncio.to_thread(self.manager.start)
+                        except Exception as error:
+                            code = self._mark_failure(error, fallback='launching_process')
+                            self.logs.mark('failed', error=code)
+                            raise local_error(code) from error
+                        self._phase('checking_service', milestone='service_ready')
+                        self._phase('registering_model', milestone='registering_model')
+                        try:
+                            self.check_idle()
+                            await asyncio.to_thread(self.register_connection, None, False)
+                        except Exception as error:
+                            await asyncio.to_thread(self._stop_started_service, prior, running)
+                            code = self._mark_failure(error, fallback='registering_model')
+                            self.logs.mark('failed', error=code)
+                            raise local_error(code) from error
+                        self._phase('registering_model', milestone='model_registered')
+                        self._clear_failure()
+                        self.logs.mark('service')
+                        return
+                    finally:
+                        self.starting = False
                 if command.action != 'remove' or not (capabilities or command.models or command.framework):
                     raise local_error('local_model_recipe', 422)
                 if not set(capabilities).issubset(h3_lite.CAPABILITY_IDS):
                     raise local_error('local_model_recipe', 422)
                 value = await asyncio.to_thread(self.manager.uninstall, capabilities or None,
                                                 models=command.models, framework=command.framework)
-                self.failure = None
+                self._clear_failure()
                 if not any(value.capabilities.values()) or command.framework:
                     for item in self.connections():
                         self.configs.delete(item['id'])
@@ -751,7 +852,8 @@ class ComfyImageEngine(ComfyEngine):
         return None
 
     async def deployment(self, recipe_id: str) -> dict[str, object] | None:
-        if not self.installing and not self.failure and self.manager.removed:
+        failure, stage = self._failure_values()
+        if not self.installing and not failure and self.manager.removed:
             return None
         record = await super().deployment(recipe_id)
         if record:
@@ -759,16 +861,29 @@ class ComfyImageEngine(ComfyEngine):
                 record['state'] = 'ready'
             record['accelerated'] = self.install_accelerated if self.installing else self.manager.accelerated
             record['configId'] = next((item['id'] for item in self.connections()), None)
-            if self.starting:
-                record.update(state='starting', progress={'phase': 'launching_process'})
-                return record
-            if self.failure:
-                record.update(state='failed', errorCode=self.failure)
             if progress := record.get('progress'):
                 step = progress.get('step')
-                if step == 'weights':
-                    progress.update(phase='downloading_weights', completedBytes=progress.get('downloaded'),
-                                    totalBytes=progress.get('total'))
+                phase = progress.get('phase')
+                if phase:
+                    if phase == 'downloading_weights':
+                        if 'downloaded' in progress:
+                            progress['completedBytes'] = progress.get('downloaded')
+                        if 'total' in progress:
+                            progress['totalBytes'] = progress.get('total')
+                    if phase in ('downloading_weights', 'downloading_package', 'downloading_dependency',
+                                 'resolving_files', 'merging_adapter', 'finalizing_download'):
+                        record['state'] = 'downloading'
+                    elif phase in ('launching_process', 'waiting_service', 'checking_service', 'registering_model'):
+                        record['state'] = 'starting'
+                    else:
+                        record['state'] = 'preparing'
+                elif step == 'weights':
+                    progress['phase'] = 'downloading_weights'
+                    if 'downloaded' in progress:
+                        progress['completedBytes'] = progress.get('downloaded')
+                    if 'total' in progress:
+                        progress['totalBytes'] = progress.get('total')
+                    record['state'] = 'downloading'
                 elif step == 'package':
                     record['state'] = 'downloading'
                 elif step == 'dependencies':
@@ -776,8 +891,12 @@ class ComfyImageEngine(ComfyEngine):
                 elif step == 'installed':
                     record.update(state='starting', progress={'phase': 'launching_process'})
                 else:
-                    record.update(state='preparing', progress={'phase': 'creating_environment',
+                    record.update(state='preparing', progress={**progress, 'phase': 'creating_environment',
                                                               'sourceHost': progress.get('sourceHost', '')})
+            if failure:
+                record.update(state='failed', errorCode=failure)
+                if stage:
+                    record['failureStage'] = stage
         return record
 
     def install(self, accelerated: bool) -> None:
@@ -790,33 +909,31 @@ class ComfyImageEngine(ComfyEngine):
             self.start_and_connect(accelerated)
         except Exception as error:
             logger.exception('%s installation or startup failed', self.directory_key)
-            if isinstance(error, ProjectError):
-                self.failure = error.code
-            else:
-                self.failure = {'local_h3_space': 'local_model_disk', 'local_h3_source': 'local_model_runtime',
-                                'local_h3_python': 'local_model_runtime'}.get(getattr(error, 'code', None), 'local_model_download')
+            code = self._mark_failure(error)
+            self.logs.mark('failed', error=code)
 
-            self.logs.mark('failed', error=self.failure)
-
-    def start_and_connect(self, accelerated: bool | None) -> None:
+    def start_and_connect(self, accelerated: bool | None, prior=None) -> None:
+        if prior is None:
+            prior = self._prior_running()
+        self._phase('launching_process', milestone='launching_process')
+        running = self.manager.start(accelerated)
+        self.logs.mark('service')
+        self._phase('checking_service', milestone='service_ready')
+        self._phase('registering_model', milestone='registering_model')
         try:
-            self.manager.start(accelerated)
-            self.logs.mark('service')
-            try:
-                self.register_connection(None, False)
-            except Exception:
-                self.manager.stop()
-                raise
-            self.failure = None
-        except (ComfyUIError, OSError) as error:
-            raise local_error('local_model_start') from error
+            self.register_connection(None, False)
+        except Exception:
+            self._stop_started_service(prior, running)
+            raise
+        self._phase('registering_model', milestone='model_registered')
+        self._clear_failure()
 
     async def execute(self, recipe: Recipe, command: LocalAction) -> None:
         if command.deployment_id != (None if command.action == 'deploy' else recipe.id):
             raise local_error('local_model_recipe', 404)
         if command.action == 'stop':
             await self.stop()
-            self.failure = None
+            self._clear_failure()
             return
         async with self.lock:
             self.check_idle()
@@ -828,33 +945,32 @@ class ComfyImageEngine(ComfyEngine):
                 for item in self.connections():
                     self.configs.delete(item['id'])
                     self.catalog_revision += 1
-                self.failure = None
+                self._clear_failure()
                 return
             if command.action == 'deploy':
                 if await asyncio.to_thread(self.manager.supervisor.running):
                     raise local_error('local_model_busy')
                 await asyncio.to_thread(self.manager.installer.select_profile)
-                self.failure = None
+                self._clear_failure()
                 self.install_accelerated = bool(recipe.acceleration) and command.accelerated is not False
                 self.worker = threading.Thread(target=self.install, args=(self.install_accelerated,),
                                                name=f'{recipe.id}-install', daemon=True)
                 self.worker.start()
                 return
-            self.failure = None
+            prior = (False, None) if command.action == 'restart' else None
+            self._clear_failure()
             self.starting = True
+            self.logs.mark('start', begin=True)
+            self._phase('launching_process', milestone='launching_process', reset=True)
             try:
-                self.logs.mark('start', begin=True)
                 if command.action == 'restart':
                     await asyncio.to_thread(self.manager.stop)
-                await asyncio.to_thread(self.start_and_connect, command.accelerated)
-            except Exception as error:
-                code = error.code if isinstance(error, (ProjectError, ComfyUIError)) else 'local_model_start'
-                if code != 'local_model_busy':
-                    self.failure = code
-                self.logs.mark('failed', error=code)
-                if isinstance(error, ComfyUIError):
-                    raise ProjectError(str(error), error.status, code=code) from None
-                raise
+                try:
+                    await asyncio.to_thread(self.start_and_connect, command.accelerated, prior)
+                except Exception as error:
+                    code = self._mark_failure(error, fallback='launching_process')
+                    self.logs.mark('failed', error=code)
+                    raise local_error(code) from error
             finally:
                 self.starting = False
 

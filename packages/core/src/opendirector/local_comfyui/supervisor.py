@@ -189,6 +189,7 @@ class Running:
     port: int
     started_at: int
     token: str = ''
+    reused: bool | None = None
 
 
 class Supervisor:
@@ -304,6 +305,7 @@ class Supervisor:
             raise ComfyUIError('local_h3_not_installed')
         current = self.running()
         if current and self.healthy(current.port):
+            current.reused = True
             return current
         self.layout.ensure()
         token = secrets.token_urlsafe(32)
@@ -312,7 +314,7 @@ class Supervisor:
         if not _port_available(port):
             if self.healthy(port) and self._ours(port):
                 pid = _pid_on_port(port)
-                adopted = Running(pid, port, 0)
+                adopted = Running(pid, port, 0, reused=True)
                 self._remember(adopted)
                 return adopted
             for candidate in range(port + 1, port + 31):
@@ -355,16 +357,18 @@ class Supervisor:
                                              creationflags=getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
         self._job = _guard_child(self._process)
         self._watch_exit(self._process)
+        self.installer.record_phase('waiting_service', milestone='process_launched')
         started = int(time.time())
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self._process.poll() is not None:
                 raise ComfyUIError('local_h3_start', detail=self.log_tail())
             if self.healthy(port):
+                self.installer.record_phase('checking_service', milestone='service_ready')
                 self.layout.runtime_state.write_text(json.dumps(
                     {'pid': self._process.pid, 'port': port, 'startedAt': started,
                      'token': token, 'models': str(self.layout.models)}), encoding='utf-8')
-                return Running(self._process.pid, port, started, token)
+                return Running(self._process.pid, port, started, token, reused=False)
             time.sleep(1.0)
         self.stop()
         raise ComfyUIError('local_h3_timeout', seconds=int(timeout))

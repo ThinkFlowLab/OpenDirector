@@ -19,7 +19,10 @@ import {
   formatGiB,
 } from "../../backend/localH3Space.ts";
 import { useT } from "../../i18n/I18nProvider";
+import type { DeploymentState, LocalDeployment } from "../../backend/localModels.ts";
 import type { MessageKey } from "../../i18n/types.ts";
+import { localModelErrorKeys } from "../providers/localModelErrors";
+import { LocalDeploymentProgress } from "../providers/LocalModelProgress";
 
 const ABILITIES = [
   { id: "t2v", label: "models.localH3.abilityT2v", hint: "models.localH3.abilityDescT2v" },
@@ -45,6 +48,44 @@ const CHECK_KEYS: Record<string, MessageKey> = {  os: "models.localH3.checkOs",
   disk: "models.localH3.checkDisk",
   driver: "models.localH3.checkDriver",
 };
+
+const H3_START_PHASES = new Set([
+  "launching_process",
+  "waiting_service",
+  "checking_service",
+  "registering_model",
+]);
+const H3_DOWNLOAD_PHASES = new Set([
+  "resolving_files",
+  "downloading_weights",
+  "downloading_dependency",
+  "downloading_package",
+  "merging_adapter",
+  "finalizing_download",
+]);
+
+function h3InstallState(progress: LocalH3Status["install"]["progress"]): DeploymentState {
+  const phase = progress?.phase;
+  if (phase && H3_START_PHASES.has(phase)) return "starting";
+  if (phase && H3_DOWNLOAD_PHASES.has(phase)) return "downloading";
+  if (progress?.step === "weights" || progress?.percent != null || progress?.downloaded != null)
+    return "downloading";
+  return "preparing";
+}
+
+function h3InstallDeployment(status: LocalH3Status): LocalDeployment {
+  return {
+    id: "local-h3-install",
+    recipeId: "comfyui-h3-lite",
+    configId: null,
+    state: h3InstallState(status.install.progress),
+    errorCode: null,
+    installed: status.installed,
+    revision: null,
+    totalBytes: status.totalBytes,
+    progress: status.install.progress,
+  };
+}
 
 export function H3DeploymentDialog({ recipeId, remove, close, reload }: {
   recipeId: string;
@@ -81,8 +122,13 @@ export function H3DeploymentDialog({ recipeId, remove, close, reload }: {
     {error || t("models.localH3.loading")}
     <button className="cw-settings-button" onClick={close}>{t("models.localH3.close")}</button>
   </div>;
+  const installError = status.install.error
+    ? localModelErrorKeys[status.install.error]
+      ? t(localModelErrorKeys[status.install.error])
+      : status.install.error
+    : null;
   const props = { t, recipeId, status, busy, setBusy, setError, onClose: close, refresh,
-    onRefreshCatalog: () => void reload(), error: error || status.install.error };
+    onRefreshCatalog: () => void reload(), error: error || installError };
   return remove ? <RemoveLocalModelDialog {...props} /> : <LocalModelDialog {...props} model={model} />;
 }
 
@@ -282,7 +328,7 @@ function LocalModelDialog({
 
   return (
     <div className="cw-local-dialog-backdrop" role="presentation" onClick={onClose}>
-      <div className="cw-local-dialog" role="dialog" aria-modal="true"
+      <div className="cw-local-dialog cw-local-install-dialog" role="dialog" aria-modal="true"
            aria-label={t("models.localH3.dialogTitle")} onClick={(event) => event.stopPropagation()}>
         <header>
           <div>
@@ -351,10 +397,9 @@ function LocalModelDialog({
               </div>
               <p className="cw-local-hint">{t("models.localH3.installPathHint")}</p>
             </div>
-            {installing && (
+            {installing && status && (
               <div className="cw-local-progress">
-                <p>{t("models.localH3.progress", { percent })}</p>
-                <span className="cw-local-progress-bar"><i style={{ width: `${percent}%` }} /></span>
+                <LocalDeploymentProgress deployment={h3InstallDeployment(status)} />
               </div>
             )}
             <h4>{t("models.localH3.recommendTable")}</h4>
@@ -385,40 +430,42 @@ function LocalModelDialog({
               onRecheck={() => retry(probe + 1)}
               disabled={installing || busy}
             />
-            <label className="cw-local-license">
-              <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)}
-                     aria-describedby={blocker ? "cw-local-install-blocker" : undefined} />
-              {t("models.localH3.license")}
-            </label>
-            {blocker && (
-              <p id="cw-local-install-blocker" className="cw-local-blocker" role="status"
-                 aria-live="polite" aria-atomic="true">
-                {t(BLOCKER_KEYS[blocker])}
-              </p>
-            )}
-            <div className="cw-local-dialog-actions">
-              <button className="cw-settings-button cw-settings-button-primary"
-                      disabled={blocker !== null}
-                      aria-describedby={blocker ? "cw-local-install-blocker" : undefined}
-                      onClick={() => void install()}>
-                {installing ? t("models.localH3.installing")
-                  : nextUninstalled.length && installed.size ? t("models.localH3.installRest")
-                    : t("models.localH3.installSelected")}
-              </button>
-              {selectedInstalled.length > 0 && (
-                <button className="cw-settings-button cw-local-remove-action"
-                        disabled={busy || installing}
-                        onClick={() => void uninstall()}>
-                  {busy ? t("models.localH3.uninstalling") : t("models.localH3.uninstallSelected")}
-                </button>
-              )}
-              {installing && (
-                <button className="cw-settings-button" onClick={onClose}>
-                  {t("models.localH3.backgroundInstall")}
-                </button>
-              )}
-            </div>
           </aside>
+        </div>
+        <div className="cw-local-install-footer">
+          <label className="cw-local-license">
+            <input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)}
+                   aria-describedby={blocker ? "cw-local-install-blocker" : undefined} />
+            {t("models.localH3.license")}
+          </label>
+          {blocker && (
+            <p id="cw-local-install-blocker" className="cw-local-blocker" role="status"
+               aria-live="polite" aria-atomic="true">
+              {t(BLOCKER_KEYS[blocker])}
+            </p>
+          )}
+          <div className="cw-local-dialog-actions">
+            <button className="cw-settings-button cw-settings-button-primary"
+                    disabled={blocker !== null}
+                    aria-describedby={blocker ? "cw-local-install-blocker" : undefined}
+                    onClick={() => void install()}>
+              {installing ? t("models.localH3.installing")
+                : nextUninstalled.length && installed.size ? t("models.localH3.installRest")
+                  : t("models.localH3.installSelected")}
+            </button>
+            {selectedInstalled.length > 0 && (
+              <button className="cw-settings-button cw-local-remove-action"
+                      disabled={busy || installing}
+                      onClick={() => void uninstall()}>
+                {busy ? t("models.localH3.uninstalling") : t("models.localH3.uninstallSelected")}
+              </button>
+            )}
+            {installing && (
+              <button className="cw-settings-button" onClick={onClose}>
+                {t("models.localH3.backgroundInstall")}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

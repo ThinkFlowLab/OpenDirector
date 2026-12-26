@@ -4,10 +4,23 @@ import { localRecipePath, type InstallationSpace, type LocalDeployment } from ".
 
 export interface LocalH3InstallProgress {
   step?: string;
-  artifact?: string;
-  downloaded?: number;
-  total?: number;
   percent?: number;
+  phase?: string;
+  phaseStartedAt?: number;
+  lastProgressAt?: number;
+  milestone?: string;
+  milestoneAt?: number;
+  artifact?: string;
+  sourceHost?: string;
+  fileHost?: string;
+  downloaded?: number;
+  completedBytes?: number;
+  totalBytes?: number;
+  bytesPerSecond?: number | null;
+  sampledAt?: number;
+  completed?: number;
+  total?: number;
+  unit?: string;
 }
 
 export interface LocalH3Capability {

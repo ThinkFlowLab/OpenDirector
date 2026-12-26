@@ -13,7 +13,7 @@ from .deployment_logs import DeploymentLogs
 from opendirector import local_hardware
 from opendirector.local_download_sources import download_session
 from opendirector.domain.projects import ProjectError, identifier
-from opendirector.domain.providers.local_models import BUSY, CachedWeight, ProgressEvent, local_error, recipe_requirement
+from opendirector.domain.providers.local_models import BUSY, CachedWeight, ProgressEvent, classify_local_failure, local_error, recipe_requirement
 from opendirector.workspace_directories import is_reparse_or_link
 
 
@@ -26,6 +26,22 @@ def _remove_readonly(func, target, _):
 
 
 class LocalModels:
+    progress_fields = ('phase', 'artifact', 'completedBytes', 'totalBytes', 'bytesPerSecond', 'sampledAt',
+                       'completed', 'total', 'unit', 'lastProgressAt', 'milestone', 'milestoneAt')
+    phase_milestones = {
+        'waiting_runtime': 'waiting_runtime',
+        'installing_dependencies': 'installing_dependencies',
+        'checking_environment': 'checking_environment',
+        'resolving_files': 'resolving_files',
+        'downloading_weights': 'downloading_weights',
+        'downloading_dependency': 'downloading_dependency',
+        'finalizing_download': 'finalizing_download',
+        'launching_process': 'launching_process',
+        'waiting_service': 'process_launched',
+        'checking_service': 'service_ready',
+        'registering_model': 'registering_model',
+    }
+
     def __init__(self, configs, backend, *, catalog=None, busy=None):
         self.configs, self.backend = configs, backend
         self.catalog = catalog or backend.catalog
@@ -64,8 +80,12 @@ class LocalModels:
                 seen.add(value['recipeId'])
                 if value.get('configId'):
                     identifier(value['configId'])
+                failed = value.get('state') == 'failed'
                 self.records[value['id']] = {**value, 'registered': value.get('registered', False) or value.get('configId') in configured,
-                                              'state': 'stopped', 'errorCode': None, 'progress': None}
+                                              'state': 'failed' if failed else 'stopped',
+                                              'errorCode': value.get('errorCode') if failed else None,
+                                              'failureStage': value.get('failureStage') if failed else None,
+                                              'progress': value.get('progress') if failed else None}
             if any(item['registered'] for item in self.records.values()):
                 await self.backend.start_gateway(self.acquire)
                 for record in self.records.values():
@@ -86,14 +106,19 @@ class LocalModels:
     def bind_cache(self, home, cache, updates):
         self.backend.hf_home, self.backend.cache = home, cache
         for key, fields in updates.items():
-            self.records[key].update(fields, state='stopped', errorCode=None, progress=None)
+            self.records[key].update(fields, state='stopped', errorCode=None, failureStage=None, progress=None)
         self.revision += 1
         self.catalog_revision += 1
 
     def _save(self):
-        self.backend.save([{key: item.get(key) for key in
-            ('id', 'recipeId', 'configId', 'snapshot', 'revision', 'installed', 'totalBytes', 'registered', 'accelerated')}
-            for item in self.records.values()])
+        rows = []
+        for item in self.records.values():
+            row = {key: item.get(key) for key in
+                   ('id', 'recipeId', 'configId', 'snapshot', 'revision', 'installed', 'totalBytes', 'registered', 'accelerated')}
+            if item.get('state') == 'failed':
+                row.update({key: item.get(key) for key in ('state', 'errorCode', 'failureStage', 'progress')})
+            rows.append(row)
+        self.backend.save(rows)
 
     def _update(self, record, *, affects_catalog=False, **changes):
         record.update(changes)
@@ -131,7 +156,8 @@ class LocalModels:
                 'deployments': self.deployments()}
 
     def deployments(self) -> list[dict[str, object]]:
-        fields = ('id', 'recipeId', 'configId', 'state', 'errorCode', 'progress', 'installed', 'revision', 'totalBytes', 'accelerated')
+        fields = ('id', 'recipeId', 'configId', 'state', 'errorCode', 'failureStage', 'progress', 'installed',
+                  'revision', 'totalBytes', 'accelerated')
         return [{key: item.get(key) for key in fields} for item in self.records.values()]
 
     def record(self, deployment_id):
@@ -200,20 +226,48 @@ class LocalModels:
             record['accelerated'] = accelerated
         elif 'optionalAdapter' in self.recipes[recipe_id] and record.get('accelerated') is None:
             record['accelerated'] = True
-        self._update(record, state='preparing', errorCode=None, progress=None)
+        self._update(record, state='preparing', errorCode=None, failureStage=None, progress=None)
         self._save()
         self.tasks[record['id']] = asyncio.create_task(self._deploy(record))
         return record
 
-    def _progress(self, record, value):
-        previous = record.get('progress') or {}
+    def _progress_values(self, previous, value):
+        previous = previous or {}
         phase = value.get('phase', previous.get('phase', 'resolving_files'))
+        now = round(time.time() * 1000)
+        sampled = value.get('sampledAt')
+        stamp = int(sampled) if isinstance(sampled, (int, float)) and sampled > 0 else now
+        changed = previous.get('phase') != phase
+        for key in ('completedBytes', 'totalBytes', 'completed', 'total', 'unit', 'artifact'):
+            if key in value and value.get(key) != previous.get(key):
+                changed = True
+        milestone = value.get('milestone')
+        if not milestone:
+            milestone = previous.get('milestone') if previous.get('phase') == phase else None
+            milestone = milestone or self.phase_milestones.get(phase, phase)
+        if previous.get('milestone') != milestone:
+            changed = True
         started = previous.get('phaseStartedAt') if previous.get('phase') == phase else None
-        self._update(record, progress={**value, 'phase': phase,
-                     'phaseStartedAt': started or round(time.time() * 1000)})
+        last_progress = previous.get('lastProgressAt')
+        if changed or not isinstance(last_progress, (int, float)):
+            last_progress = stamp
+        milestone_at = previous.get('milestoneAt') if previous.get('milestone') == milestone else None
+        if not isinstance(milestone_at, (int, float)):
+            milestone_at = stamp
+        return {**value, 'phase': phase,
+                'phaseStartedAt': started or now,
+                'lastProgressAt': int(last_progress),
+                'milestone': milestone,
+                'milestoneAt': int(milestone_at)}
+
+    def _progress(self, record, value):
+        self._update(record, progress=self._progress_values(record.get('progress') or {}, value))
+
+    def _runtime_progress(self, value):
+        self.runtime_progress = self._progress_values(self.runtime_progress or {}, value)
 
     async def _ensure_runtime(self, record, logs):
-        self._progress(record, {'phase': 'waiting_runtime'})
+        self._progress(record, {'phase': 'waiting_runtime', 'milestone': 'waiting_runtime'})
         if self.runtime_task is not None:
             await asyncio.shield(self.runtime_task)
         async with self.runtime_lock:
@@ -226,26 +280,29 @@ class LocalModels:
                 raise local_error('local_runtime_in_use')
             self.runtime_state = 'preparing'
             self.runtime_error = None
-            self.runtime_progress = {'phase': 'installing_dependencies'}
+            self.runtime_progress = self._progress_values({}, {'phase': 'installing_dependencies'})
 
             def on_progress(value):
-                self.runtime_progress = value
                 self._progress(record, value)
+                self.runtime_progress = dict(record['progress'])
 
             try:
                 await self.backend.prepare(self.catalog['runtime'], on_progress=on_progress)
             except asyncio.CancelledError:
                 self.runtime_state = 'not_installed'
                 self.runtime_progress = None
+                self.runtime_error = None
                 raise
             except Exception as error:
+                stage = (self.runtime_progress or {}).get('phase')
                 self.runtime_state = 'failed'
                 self.runtime_progress = None
-                self.runtime_error = getattr(error, 'code', None) or 'local_model_runtime'
+                self.runtime_error = classify_local_failure(error, stage)
                 raise
             self.runtime_state = 'ready'
             self.runtime_progress = None
             self.runtime_error = None
+            self._progress(record, {'phase': 'checking_environment', 'milestone': 'environment_ready'})
 
     def runtime_busy(self) -> bool:
         return bool(
@@ -263,7 +320,7 @@ class LocalModels:
         if self.processes or self.tasks or any(record.get('state') in BUSY for record in self.records.values()):
             raise local_error('local_framework_busy')
         self.runtime_state = 'preparing'
-        self.runtime_progress = {'phase': 'installing_dependencies'}
+        self.runtime_progress = self._progress_values({}, {'phase': 'installing_dependencies'})
         self.runtime_error = None
         self.runtime_task = asyncio.create_task(self._install_runtime())
         return self.status()['runtime']
@@ -272,7 +329,7 @@ class LocalModels:
         try:
             async with self.runtime_lock:
                 def on_progress(value):
-                    self.runtime_progress = value
+                    self._runtime_progress(value)
 
                 await self.backend.prepare(self.catalog['runtime'], on_progress=on_progress)
             self.runtime_state = 'ready'
@@ -281,11 +338,13 @@ class LocalModels:
         except asyncio.CancelledError:
             self.runtime_state = 'not_installed'
             self.runtime_progress = None
+            self.runtime_error = None
             raise
         except Exception as error:
             logger.exception('Local inference runtime preparation failed')
+            stage = (self.runtime_progress or {}).get('phase')
             self.runtime_state = 'failed'
-            self.runtime_error = getattr(error, 'code', None) or 'local_model_runtime'
+            self.runtime_error = classify_local_failure(error, stage)
             self.runtime_progress = None
         finally:
             self.runtime_task = None
@@ -319,6 +378,7 @@ class LocalModels:
         try:
             await self._ensure_runtime(record, logs)
             phase_error = 'local_model_download'
+            self._progress(record, {'phase': 'resolving_files', 'milestone': 'environment_ready'})
 
             def progress(value: ProgressEvent) -> None:
                 if value.get('errorCode'):
@@ -328,9 +388,7 @@ class LocalModels:
                     record['revision'] = value['revision']
                 if primary and value.get('totalBytes') is not None:
                     record['totalBytes'] = value['totalBytes']
-                fields = ('phase', 'artifact', 'completedBytes', 'totalBytes', 'bytesPerSecond', 'sampledAt',
-                          'completed', 'total', 'unit')
-                self._progress(record, {key: value[key] for key in fields if key in value})
+                self._progress(record, {key: value[key] for key in self.progress_fields if key in value})
 
             with download_session():
                 if (not record.get('installed') or recipe.get('setup') == 'cuda'
@@ -341,24 +399,28 @@ class LocalModels:
                     snapshot, revision = await self.backend.download(recipe, record.get('revision'), progress)
                     record.update(snapshot=snapshot, revision=revision, installed=True,
                                   totalBytes=record.get('totalBytes') or recipe['downloadBytes'])
+                    self._progress(record, {'phase': 'finalizing_download', 'milestone': 'weights_ready'})
                     self._save()
                 if (record.get('accelerated') and 'optionalAdapter' in recipe
                         and self.backend.acceleration(recipe) == 'missing'):
                     logs.mark('download')
                     self._update(record, state='downloading')
                     await self.backend.download_adapter(recipe, progress)
+                    self._progress(record, {'phase': 'finalizing_download', 'milestone': 'weights_ready'})
             logs.mark('start')
             phase_error = 'local_model_start'
             self._update(record, state='starting', progress=None)
-            self._progress(record, {'phase': 'launching_process'})
+            self._progress(record, {'phase': 'launching_process', 'milestone': 'weights_ready'})
             if record.get('accelerated') is not None:
                 recipe = {**recipe, 'accelerated': record['accelerated']}
             process = await self.backend.launch(recipe, record['snapshot'])
             self.processes[record['id']] = process
+            self._progress(record, {'phase': 'waiting_service', 'milestone': 'process_launched'})
             logs.mark('check')
             await self.backend.ready(process, recipe, on_progress=lambda value: self._progress(record, value))
             logs.mark('register')
-            self._progress(record, {'phase': 'registering_model'})
+            phase_error = 'local_model_register'
+            self._progress(record, {'phase': 'registering_model', 'milestone': 'service_ready'})
             await self.backend.start_gateway(self.acquire)
             self._register(record)
             self._save()
@@ -366,16 +428,20 @@ class LocalModels:
             self._update(record, affects_catalog=True, state='ready', progress=None)
         except asyncio.CancelledError:
             await self._stop_process(record)
-            self._update(record, affects_catalog=True, state='stopped', progress=None)
+            self._update(record, affects_catalog=True, state='stopped', errorCode=None,
+                         failureStage=None, progress=None)
             logs.mark('stopped')
             self._save()
             raise
         except Exception as error:
             logger.exception('Managed local model deployment failed (%s)', recipe['id'])
+            progress = dict(record['progress']) if isinstance(record.get('progress'), dict) else None
+            stage = progress.get('phase') if progress else None
             await self._stop_process(record)
             code = error.code if isinstance(error, ProjectError) else record.get('errorCode') or phase_error
             logs.mark('failed', error=code)
-            self._update(record, affects_catalog=True, state='failed', errorCode=code, progress=None)
+            self._update(record, affects_catalog=True, state='failed', errorCode=code,
+                         failureStage=stage, progress=progress)
             self._save()
         finally:
             self.tasks.pop(record['id'], None)
@@ -464,7 +530,8 @@ class LocalModels:
             await asyncio.gather(task, return_exceptions=True)
         await self._stop_process(record)
         DeploymentLogs(self.backend.root / 'logs', record['recipeId']).mark('stopped')
-        self._update(record, affects_catalog=True, state='stopped', progress=None)
+        self._update(record, affects_catalog=True, state='stopped', errorCode=None,
+                     failureStage=None, progress=None)
         self._save()
 
     async def _stop_process(self, record):
@@ -499,7 +566,9 @@ class LocalModels:
                     if record and self.processes.get(deployment_id) is process and record['state'] == 'ready' and not process.alive:
                         await self._stop_process(record)
                         DeploymentLogs(self.backend.root / 'logs', record['recipeId']).mark('failed', error='local_model_start')
-                        self._update(record, affects_catalog=True, state='failed', errorCode='local_model_start')
+                        self._update(record, affects_catalog=True, state='failed', errorCode='local_model_start',
+                                     failureStage='waiting_service')
+                        self._save()
 
     async def close(self):
         self.closed = True
@@ -511,7 +580,7 @@ class LocalModels:
             await asyncio.gather(self.monitor, return_exceptions=True)
         async def stop_record(record):
             async with self.lifecycle_locks[record['recipeId']]:
-                if self.records.get(record['id']) is record:
+                if self.records.get(record['id']) is record and record['state'] != 'failed':
                     await self._stop(record, force=True)
         stopped = await asyncio.gather(*(stop_record(record) for record in list(self.records.values())), return_exceptions=True)
         await self.backend.close()

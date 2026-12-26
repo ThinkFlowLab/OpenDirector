@@ -680,6 +680,272 @@ def test_failure_does_not_publish_model_and_retry_reuses_download(tmp_path):
         assert 'private-inference-key' not in client.get('/api/local-models').text
 
 
+def test_managed_progress_persists_last_progress_and_milestones(tmp_path):
+    backend = FakeBackend(tmp_path)
+    backend.hold_download.clear()
+    with application(tmp_path, backend) as (client, service, _):
+        response = client.post('/api/local-models', json={'recipeId': 'moss-image-base'})
+        value = wait_state(client, response.json()['id'], 'downloading')
+        progress = value['progress']
+        assert progress['phase'] == 'downloading_weights'
+        assert progress['milestone'] == 'downloading_weights'
+        first_started = progress['phaseStartedAt']
+        first_progress = progress['lastProgressAt']
+        assert isinstance(first_started, int) and isinstance(first_progress, int)
+        record = service.record(value['id'])
+        previous = dict(record['progress'])
+        service._progress(record, {**previous, 'sampledAt': previous['sampledAt'] + 1000})
+        assert record['progress']['phaseStartedAt'] == first_started
+        assert record['progress']['lastProgressAt'] == first_progress
+        service._progress(record, {
+            **previous,
+            'completedBytes': previous['completedBytes'] + 1,
+            'sampledAt': previous['sampledAt'] + 2000,
+        })
+        assert record['progress']['phaseStartedAt'] == first_started
+        assert record['progress']['lastProgressAt'] == previous['sampledAt'] + 2000
+        assert record['progress']['milestone'] == 'downloading_weights'
+        backend.hold_download.set()
+        wait_state(client, value['id'], 'ready')
+
+
+@pytest.mark.parametrize('failure', ['gateway', 'register'])
+def test_local_model_registration_failure_is_distinct(tmp_path, monkeypatch, failure):
+    backend = FakeBackend(tmp_path)
+    with application(tmp_path, backend) as (client, service, _):
+        if failure == 'gateway':
+            async def fail_gateway(acquire):
+                raise RuntimeError('gateway unavailable')
+
+            monkeypatch.setattr(backend, 'start_gateway', fail_gateway)
+        else:
+            def fail_register(record):
+                raise RuntimeError('model config write failed')
+
+            monkeypatch.setattr(service, '_register', fail_register)
+        response = client.post('/api/local-models', json={'recipeId': 'moss-image-base'})
+        assert response.status_code == 202
+        value = wait_state(client, response.json()['id'], 'failed')
+        assert value['errorCode'] == 'local_model_register'
+        assert value['failureStage'] == 'registering_model'
+        assert value['progress']['phase'] == 'registering_model'
+        assert value['progress']['milestone'] == 'service_ready'
+        assert isinstance(value['progress']['phaseStartedAt'], int)
+        assert isinstance(value['progress']['lastProgressAt'], int)
+        assert client.get('/api/model-configs').json() == []
+        logs = client.get('/api/local-models/recipes/moss-image-base/logs').json()
+        assert logs['options'][0]['error'] == 'local_model_register'
+        assert logs['parts']
+
+
+def test_local_model_failure_receipt_survives_reopen_and_retry_clears(tmp_path, monkeypatch):
+    backend = FakeBackend(tmp_path)
+    with application(tmp_path, backend) as (client, service, _):
+        async def fail_gateway(acquire):
+            raise RuntimeError('gateway unavailable')
+
+        monkeypatch.setattr(backend, 'start_gateway', fail_gateway)
+        response = client.post('/api/local-models', json={'recipeId': 'moss-image-base'})
+        assert response.status_code == 202
+        failed = wait_state(client, response.json()['id'], 'failed')
+        assert failed['errorCode'] == 'local_model_register'
+        assert failed['failureStage'] == 'registering_model'
+        started = failed['progress']['phaseStartedAt']
+
+    saved = json.loads(backend.state_file.read_text(encoding='utf-8'))['deployments'][0]
+    assert saved['id'] == failed['id']
+    assert saved['state'] == 'failed'
+    assert saved['errorCode'] == 'local_model_register'
+    assert saved['failureStage'] == 'registering_model'
+    assert saved['progress']['phase'] == 'registering_model'
+    assert saved['progress']['phaseStartedAt'] == started
+
+    with application(tmp_path) as (client, service, reopened_backend):
+        reopened = client.get('/api/local-models').json()['deployments'][0]
+        assert reopened['id'] == failed['id']
+        assert reopened['state'] == 'failed'
+        assert reopened['errorCode'] == 'local_model_register'
+        assert reopened['failureStage'] == 'registering_model'
+        assert reopened['progress']['phase'] == 'registering_model'
+        assert reopened['progress']['milestone'] == 'service_ready'
+        assert reopened['progress']['phaseStartedAt'] == started
+        retry = client.post(f"/api/local-models/{failed['id']}/start")
+        assert retry.status_code == 202
+        ready = wait_state(client, failed['id'], 'ready')
+        assert ready['errorCode'] is None
+        assert ready.get('failureStage') is None
+        assert ready['progress'] is None
+        row = json.loads(reopened_backend.state_file.read_text(encoding='utf-8'))['deployments'][0]
+        for key in ('state', 'errorCode', 'failureStage', 'progress'):
+            assert key not in row
+
+    with application(tmp_path) as (client, _, _):
+        reopened = client.get('/api/local-models').json()['deployments'][0]
+        assert reopened['id'] == failed['id']
+        assert reopened['state'] == 'stopped'
+        assert reopened['errorCode'] is None
+        assert reopened.get('failureStage') is None
+        assert reopened['progress'] is None
+
+
+def test_local_model_failed_merging_adapter_receipt_survives_reopen(tmp_path, monkeypatch):
+    backend = FakeBackend(tmp_path)
+    with application(tmp_path, backend) as (client, service, _):
+        async def fail_merge(recipe, revision, progress):
+            progress({'phase': 'merging_adapter', 'completed': 1, 'total': 2})
+            raise RuntimeError('adapter merge failed')
+
+        monkeypatch.setattr(backend, 'download', fail_merge)
+        response = client.post('/api/local-models', json={'recipeId': 'moss-image-base'})
+        assert response.status_code == 202
+        failed = wait_state(client, response.json()['id'], 'failed')
+        assert failed['errorCode'] == 'local_model_download'
+        assert failed['failureStage'] == 'merging_adapter'
+        assert failed['progress']['phase'] == 'merging_adapter'
+
+    with application(tmp_path) as (client, _, _):
+        reopened = client.get('/api/local-models').json()['deployments'][0]
+        assert reopened['id'] == failed['id']
+        assert reopened['state'] == 'failed'
+        assert reopened['errorCode'] == 'local_model_download'
+        assert reopened['failureStage'] == 'merging_adapter'
+        assert reopened['progress']['phase'] == 'merging_adapter'
+        assert reopened['progress']['completed'] == 1
+        assert reopened['progress']['total'] == 2
+
+
+H3_SETUP = '/api/local-models/recipes/comfyui-h3-lite/setup'
+H3_ACTIONS = '/api/local-models/recipes/comfyui-h3-lite/actions'
+
+
+def test_local_h3_status_reads_persisted_failure(tmp_path, monkeypatch):
+    root = tmp_path / 'h3'
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(root))
+    installer = H3LiteInstaller(root)
+    installer.record_phase('registering_model', milestone='registering_model')
+    installer.record_failure('local_model_register', 'registering_model')
+    with application(tmp_path) as (client, _, _):
+        body = client.get(H3_SETUP).json()
+        assert body['status']['install']['error'] == 'local_model_register'
+        progress = body['status']['install']['progress']
+        assert progress['phase'] == 'registering_model'
+        assert progress['milestone'] == 'registering_model'
+        assert isinstance(progress['phaseStartedAt'], int)
+        assert isinstance(progress['lastProgressAt'], int)
+
+
+def test_local_h3_status_exposes_extraction_progress(tmp_path, monkeypatch):
+    root = tmp_path / 'h3'
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(root))
+    installer = H3LiteInstaller(root)
+    snapshot = installer.record_phase(
+        'extracting_environment', step='source', milestone='package_downloaded',
+        artifact='ComfyUI_windows_portable_nvidia.7z')
+    with application(tmp_path) as (client, _, _):
+        body = client.get(H3_SETUP).json()
+        progress = body['status']['install']['progress']
+        assert body['status']['install']['error'] is None
+        assert progress['phase'] == 'extracting_environment'
+        assert progress['milestone'] == 'package_downloaded'
+        assert progress['artifact'] == 'ComfyUI_windows_portable_nvidia.7z'
+        assert progress['phaseStartedAt'] == snapshot['phaseStartedAt']
+        assert isinstance(progress['lastProgressAt'], int)
+
+
+def test_local_h3_status_clears_failure_while_retry_starts(tmp_path, monkeypatch):
+    root = tmp_path / 'h3'
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(root))
+    installer = H3LiteInstaller(root)
+    installer.record_phase('launching_process', milestone='launching_process')
+    state = json.loads(installer.layout.state.read_text(encoding='utf-8'))
+    old = 1_000_000
+    state.update({'phaseStartedAt': old, 'milestoneAt': old, 'lastProgressAt': old})
+    installer.layout.state.write_text(json.dumps(state), encoding='utf-8')
+    installer.record_failure('local_model_start', 'launching_process')
+    entered, release = threading.Event(), threading.Event()
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, _ = client.app.state.local_engines.resolve('comfyui-h3-lite')
+
+        def start():
+            entered.set()
+            assert release.wait(3)
+            return SimpleNamespace(pid=11, port=18288)
+
+        monkeypatch.setattr(engine.manager, 'start', start)
+        monkeypatch.setattr(engine.manager, 'connection', lambda *args, **kwargs: {
+            'kind': 'video', 'url': 'http://127.0.0.1:18288', 'modelId': h3_lite.MODEL_ID,
+            'localCapabilities': ['t2v']})
+        assert client.get(H3_SETUP).json()['status']['install']['error'] == 'local_model_start'
+        attempt_start = round(time.time() * 1000)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            task = pool.submit(client.post, H3_ACTIONS, json={
+                'action': 'start', 'deploymentId': 'comfyui-h3-lite'})
+            try:
+                assert entered.wait(3)
+                body = client.get(H3_SETUP).json()
+                assert body['status']['install']['error'] is None
+                progress = body['status']['install']['progress']
+                assert progress['phase'] == 'launching_process'
+                assert progress['milestone'] == 'launching_process'
+                assert progress['phaseStartedAt'] >= attempt_start
+                assert progress['milestoneAt'] >= attempt_start
+                assert progress['lastProgressAt'] >= attempt_start
+                assert progress['phaseStartedAt'] > old and progress['milestoneAt'] > old
+                assert engine.failure_code() is None
+                assert installer.failure_info() == (None, None)
+            finally:
+                release.set()
+            assert task.result(3).status_code == 200
+        assert installer.failure_info() == (None, None)
+        body = client.get(H3_SETUP).json()
+        assert body['status']['install']['error'] is None
+
+
+def test_local_h3_stop_clears_persisted_failure(tmp_path, monkeypatch):
+    root = tmp_path / 'h3'
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(root))
+    installer = H3LiteInstaller(root)
+    installer.record_phase('registering_model', milestone='registering_model')
+    installer.record_failure('local_model_register', 'registering_model')
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, _ = client.app.state.local_engines.resolve('comfyui-h3-lite')
+        monkeypatch.setattr(engine.manager, 'status', lambda *args, **kwargs: {
+            'installed': True, 'running': True, 'pid': 11, 'port': 18188,
+            'env_ready': True, 'weights_bytes': 1, 'capabilities': {'t2v': True}})
+        monkeypatch.setattr(engine.manager, 'stop', lambda: True)
+        assert client.get(H3_SETUP).json()['status']['install']['error'] == 'local_model_register'
+        response = client.post(H3_ACTIONS, json={
+            'action': 'stop', 'deploymentId': 'comfyui-h3-lite'})
+        assert response.status_code == 200
+        assert response.json()['deployment']['errorCode'] is None
+        assert response.json()['deployment'].get('failureStage') is None
+        assert client.get(H3_SETUP).json()['status']['install']['error'] is None
+        assert installer.failure_info() == (None, None)
+
+
+def test_bind_cache_clears_failed_receipt_metadata(tmp_path):
+    from opendirector.application.providers.local_models import LocalModels
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    backend = FakeBackend(tmp_path)
+    service = LocalModels(ModelConfigs(tmp_path), backend)
+    service.records['failed'] = {
+        'id': 'failed', 'recipeId': 'moss-image-base', 'configId': 'cfg', 'state': 'failed',
+        'errorCode': 'local_model_start', 'failureStage': 'launching_process',
+        'progress': {'phase': 'launching_process'}, 'installed': False, 'registered': False,
+    }
+    service.bind_cache(tmp_path / 'home', tmp_path / 'hub',
+                       {'failed': {'installed': False, 'snapshot': None, 'revision': None,
+                                   'totalBytes': None, 'accelerated': None}})
+    record = service.deployments()[0]
+    assert record['state'] == 'stopped'
+    assert record['errorCode'] is None
+    assert record['failureStage'] is None
+    assert record['progress'] is None
+
+
 @pytest.mark.parametrize('cancelled', [False, True])
 def test_restart_does_not_register_an_unready_deployment(tmp_path, cancelled):
     backend = FakeBackend(tmp_path)
@@ -1706,6 +1972,39 @@ def test_omni_framework_reports_progress_and_blocks_removal_while_installing(tmp
         assert backend.prepare_calls == 1
         assert client.post('/api/local-models/frameworks/vllm-omni-metal/install').status_code == 202
         assert backend.prepare_calls == 1
+
+
+def test_omni_framework_progress_reports_timing_and_canonical_disk_failure(tmp_path, monkeypatch):
+    backend = FakeBackend(tmp_path)
+    original_prepare = backend.prepare
+
+    async def fail_prepare(spec, *, on_progress=lambda value: None):
+        await original_prepare(spec, on_progress=on_progress)
+        raise OSError(28, 'No space left on device')
+
+    monkeypatch.setattr(backend, 'prepare', fail_prepare)
+    with application(tmp_path, backend) as (client, service, _):
+        backend.hold_prepare.clear()
+        try:
+            response = client.post('/api/local-models/frameworks/vllm-omni-metal/install')
+            assert response.status_code == 202, response.text
+            framework = _local_framework(client, 'vllm-omni-metal')
+            assert framework['installing']
+            progress = framework['progress']
+            assert progress['phase'] == 'checking_environment'
+            assert progress['milestone'] == 'checking_environment'
+            assert isinstance(progress['phaseStartedAt'], int)
+            assert isinstance(progress['lastProgressAt'], int)
+        finally:
+            backend.hold_prepare.set()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            framework = _local_framework(client, 'vllm-omni-metal')
+            if not framework['installing'] and framework['state'] == 'failed':
+                break
+            time.sleep(0.01)
+        assert framework['state'] == 'failed'
+        assert framework['error'] == 'local_model_disk'
 
 
 def test_device_snapshot_reports_os_label(tmp_path, monkeypatch):

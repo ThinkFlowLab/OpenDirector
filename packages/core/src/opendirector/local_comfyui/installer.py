@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
 import platform
@@ -156,6 +157,8 @@ class DownloadTransfer:
         self.artifact = urlsplit(url).path.rsplit('/', 1)[-1]
         self.snapshot = None
         self.previous = None
+        self.started = int(time.time() * 1000)
+        self.last_progress = self.started
 
     def update(self, done, total):
         now = time.monotonic()
@@ -168,16 +171,21 @@ class DownloadTransfer:
         if previous and done > previous[0] and previous[1] == total and now > previous[2]:
             speed = round((done - previous[0]) / (now - previous[2]))
             started = previous[3]
+        if previous is None or done != previous[0] or total != previous[1]:
+            self.last_progress = stamp
         self.previous = (done, total, now, started)
         snapshot = dict(completedBytes=done, totalBytes=total, sourceHost=self.index,
-                        bytesPerSecond=speed, phaseStartedAt=started, sampledAt=stamp,
+                        bytesPerSecond=speed, phaseStartedAt=started, lastProgressAt=self.last_progress,
+                        sampledAt=stamp,
+                        milestone='downloading_weights' if self.weight else 'downloading_package',
                         percent=min(100, done * 100 // total) if total else 0)
         if self.weight:
             snapshot.update(step='weights', phase='downloading_weights', artifact=self.weight,
                             downloaded=done, total=total)
         else:
             snapshot.update(step='package', phase='downloading_package', artifact=self.artifact,
-                            fileHost=self.index)
+                            fileHost=self.index,
+                            milestone=('package_downloaded' if total and done >= total else 'downloading_package'))
         self.snapshot = snapshot
 
 
@@ -202,6 +210,16 @@ class ComfyUIInstaller:
     def default_capabilities(self) -> tuple[str, ...]:
         return tuple(item.id for item in self.capabilities)
 
+    progress_keys = ('step', 'phase', 'phaseStartedAt', 'lastProgressAt', 'milestone', 'milestoneAt',
+                     'artifact', 'sourceHost', 'fileHost', 'downloaded', 'total', 'percent',
+                     'completedBytes', 'totalBytes', 'bytesPerSecond', 'sampledAt', 'completed', 'unit')
+    phase_scoped = ('step', 'artifact', 'sourceHost', 'fileHost', 'downloaded', 'total', 'percent',
+                    'completedBytes', 'totalBytes', 'bytesPerSecond', 'sampledAt', 'completed', 'unit')
+    disk_full_output = re.compile(
+        r'no space left on device|not enough (?:free )?space|disk (?:is )?full|insufficient disk space|\benospc\b',
+        re.IGNORECASE,
+    )
+
     def artifact_route(self, artifact: catalog.Artifact):
         return None
 
@@ -211,34 +229,136 @@ class ComfyUIInstaller:
         self.on_output: Callable[[str], None] | None = None
         self.transfer: DownloadTransfer | None = None
         self.source_host = ''
+        self._active_state: dict | None = None
+        self._active_progress: Callable[[dict], None] | None = None
 
     @property
     def platform_ok(self) -> bool:
         return catalog.supported_host(platform.system(), platform.machine())
 
+    def _write_state(self, state: dict) -> None:
+        path = self.layout.state
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + '.tmp')
+        temporary.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+        os.replace(temporary, path)
+
+    def _phase_update(self, state: dict, phase: str, *, step: str | None = None,
+                      milestone: str | None = None, extra: dict | None = None,
+                      reset: bool = False) -> None:
+        now = int(time.time() * 1000)
+        changed = reset or state.get('phase') != phase
+        if changed or not isinstance(state.get('phaseStartedAt'), int):
+            state['phaseStartedAt'] = now
+        state['phase'] = phase
+        if changed:
+            for key in self.phase_scoped:
+                state.pop(key, None)
+        if step is not None:
+            state['step'] = step
+        if milestone is not None:
+            if reset or state.get('milestone') != milestone:
+                state['milestoneAt'] = now
+            state['milestone'] = milestone
+        if extra:
+            state.update({key: value for key, value in extra.items() if value is not None})
+        state['lastProgressAt'] = now
+
+    def progress_snapshot(self, state: dict | None = None) -> dict:
+        value = state if state is not None else _read_json(self.layout.state)
+        return {key: value[key] for key in self.progress_keys if key in value and value[key] is not None}
+
+    def record_phase(self, phase: str, *, step: str | None = None, milestone: str | None = None,
+                     progress: Callable[[dict], None] | None = None, reset: bool = False,
+                     **extra) -> dict:
+        state = self._active_state if self._active_state is not None else _read_json(self.layout.state)
+        self._phase_update(state, phase, step=step, milestone=milestone, extra=extra, reset=reset)
+        self._write_state(state)
+        snapshot = self.progress_snapshot(state)
+        callback = progress or (self._active_progress if self._active_state is not None else None)
+        if callback:
+            callback(snapshot)
+        return snapshot
+
+    def current_phase(self) -> str | None:
+        phase = _read_json(self.layout.state).get('phase')
+        return phase if isinstance(phase, str) and phase else None
+
+    def reset_preflight_phase(self) -> None:
+        path = self.layout.state
+        if not path.exists():
+            return
+        state = _read_json(path)
+        for key in ('errorCode', 'failureStage', 'failedAt'):
+            state.pop(key, None)
+        self._phase_update(state, 'checking_environment', milestone='checking_environment', reset=True)
+        self._write_state(state)
+
+    def failure_info(self) -> tuple[str | None, str | None]:
+        state = _read_json(self.layout.state)
+        code = state.get('errorCode')
+        stage = state.get('failureStage')
+        return (code if isinstance(code, str) and code else None,
+                stage if isinstance(stage, str) and stage else None)
+
+    def record_failure(self, code: str, stage: str | None = None) -> None:
+        state = self._active_state if self._active_state is not None else _read_json(self.layout.state)
+        now = int(time.time() * 1000)
+        if not isinstance(state.get('phase'), str):
+            state['phase'] = stage or 'checking_environment'
+        state['errorCode'] = code
+        state['failureStage'] = stage or state['phase']
+        state['failedAt'] = now
+        state['lastProgressAt'] = now
+        self._write_state(state)
+
+    def clear_failure(self) -> None:
+        path = self.layout.state
+        if not path.exists() and self._active_state is None:
+            return
+        state = self._active_state if self._active_state is not None else _read_json(path)
+        changed = False
+        for key in ('errorCode', 'failureStage', 'failedAt'):
+            if key in state:
+                state.pop(key, None)
+                changed = True
+        if changed:
+            self._write_state(state)
+
     def _run(self, args, cwd: Path | None = None) -> str:
         env = {**os.environ, **self.layout.temporary_env(),
                'PYTHONIOENCODING': 'utf-8', 'PYTHONUNBUFFERED': '1'}
         detail = ''
+        disk_full = False
         with subprocess.Popen([str(item) for item in args], cwd=str(cwd) if cwd else None,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                               encoding='utf-8', errors='replace', env=env) as process:
             for line in process.stdout:
                 if line.strip():
                     detail = line.strip()
+                    if self.disk_full_output.search(detail):
+                        disk_full = True
                     if self.on_output:
                         self.on_output(line.rstrip())
         if process.returncode:
+            if disk_full:
+                raise OSError(errno.ENOSPC, detail or 'No space left on device')
             raise ComfyUIError('local_h3_python', detail=detail or f'exit {process.returncode}')
         return detail
 
     def _from_source(self, route, transfer):
         while True:
-            endpoint = asyncio.run(route.select())
+            try:
+                endpoint = asyncio.run(route.select())
+            except httpx.HTTPError as error:
+                sample = getattr(route, 'sample', '') or ''
+                path = (getattr(route, 'error_path', '')
+                        or urlsplit(sample).path.rsplit('/', 1)[-1] or type(error).__name__)
+                raise ComfyUIError('local_h3_download', path=path) from error
             self.source_host = source_host(endpoint)
             try:
                 if self.on_output and self.source_host:
-                    label = getattr(route, 'current_name', '') or route.name
+                    label = getattr(route, 'current_name', '') or getattr(route, 'name', '')
                     self.on_output(f'{label} · {self.source_host}')
                 return transfer(endpoint)
             except (ComfyUIError, httpx.HTTPError):
@@ -252,12 +372,21 @@ class ComfyUIInstaller:
     def _package(self, client, prefix, artifact, directory):
         url = prefix + artifact.path
         target = directory / artifact.filename
+        self.record_phase('downloading_package', step='source', milestone='downloading_package',
+                          artifact=artifact.filename)
         self.transfer = DownloadTransfer(url)
+        completed = False
         try:
             modelscope.download(client, url, target, size=artifact.size, sha256=artifact.sha256,
                                 progress=self.transfer.update)
+            completed = True
+        except httpx.HTTPError as error:
+            raise ComfyUIError('local_h3_download', path=artifact.filename) from error
         finally:
             self.transfer = None
+        if completed:
+            self.record_phase('downloading_package', step='source', milestone='package_downloaded',
+                              artifact=artifact.filename)
         return target
 
     def ensure_source(self) -> str:
@@ -285,11 +414,15 @@ class ComfyUIInstaller:
             finally:
                 if owned:
                     client.close()
+            self.record_phase('extracting_environment', step='source', milestone='package_downloaded',
+                              artifact=package.name)
             with tempfile.TemporaryDirectory(dir=directory) as stage:
                 self._run([extractor, 'x', '-y', '-bsp0', '-o' + stage, package])
                 bundle = Path(stage) / 'ComfyUI_windows_portable'
                 if not (bundle / 'ComfyUI/main.py').is_file() or not (bundle / 'python_embeded/python.exe').is_file():
                     raise ComfyUIError('local_h3_source', detail=package.name)
+                self.record_phase('installing_dependencies', step='source', milestone='installing_dependencies',
+                                  artifact=wheel.name)
                 with ZipFile(wheel) as archive:
                     for name in MSVC_LIBRARIES:
                         data = archive.read('msvc_runtime-14.51.36231.data/data/' + name)
@@ -305,9 +438,14 @@ class ComfyUIInstaller:
                     raise
             package.unlink(missing_ok=True)
             wheel.unlink(missing_ok=True)
+            self.record_phase('checking_environment', step='source', milestone='environment_extracted')
             return self._version()
-        except (OSError, httpx.HTTPError) as error:
+        except OSError as error:
+            if error.errno == errno.ENOSPC:
+                raise
             raise ComfyUIError('local_h3_source', detail=type(error).__name__) from error
+        except httpx.HTTPError as error:
+            raise ComfyUIError('local_h3_download', path='source') from error
 
     def ensure_runtime(self, progress: Callable[[str], None] | None = None, *, lock_timeout: float = 900) -> str:
         runtime = self.layout.runtime
@@ -315,9 +453,13 @@ class ComfyUIInstaller:
         with FileLock(str(runtime_lock_path(self.layout)), timeout=lock_timeout, thread_local=False):
             runtime.mkdir(parents=True, exist_ok=True)
             if self.runtime_ready():
+                self.record_phase('checking_environment', step='installed',
+                                  milestone='environment_ready', reset=True)
                 if progress:
                     progress('installed')
                 return self._version()
+            self.record_phase('checking_environment', step='source',
+                              milestone='checking_environment', reset=True)
             if progress:
                 progress('source')
             if self.layout.shared and self.layout.portable.exists():
@@ -327,12 +469,14 @@ class ComfyUIInstaller:
             version = self.ensure_source()
             if version != catalog.COMFYUI_VERSION:
                 raise ComfyUIError('local_h3_source', detail=f'ComfyUI {version} != {catalog.COMFYUI_VERSION}')
+            self.record_phase('checking_environment', step='environment', milestone='checking_environment')
             if progress:
                 progress('environment')
             if not self.env_ready():
                 self.ensure_env()
             if not self.runtime_ready():
                 raise ComfyUIError('local_h3_python', detail='runtime readiness check failed')
+            self.record_phase('checking_environment', step='installed', milestone='environment_ready')
             if progress:
                 progress('installed')
             return version
@@ -356,11 +500,13 @@ class ComfyUIInstaller:
                 and all(self.layout.python.with_name(name).is_file() for name in MSVC_LIBRARIES))
 
     def ensure_env(self) -> None:
+        self.record_phase('checking_environment', step='environment', milestone='checking_environment')
         marker = self.layout.portable / 'ready'
         marker.unlink(missing_ok=True)
         self._run([self.layout.python, '-s', '-X', 'utf8', '-c',
                    'import torch, torchvision, torchaudio; print(torch.__version__, torch.version.cuda)'])
         marker.touch()
+        self.record_phase('checking_environment', step='environment', milestone='environment_ready')
 
     def _client_or_new(self) -> tuple[httpx.Client, bool]:
         if self._client is not None:
@@ -397,6 +543,7 @@ class ComfyUIInstaller:
                     report(artifact.size, artifact.size)
                     results[artifact.path] = 'reused'
                 else:
+                    report(0, artifact.size)
                     remaining = modelscope.remaining_bytes(destination, artifact.size, artifact.sha256)
                     require_space(layout.models, local_hardware.disk_free_bytes(layout.models), remaining)
                     route = self.artifact_route(artifact)
@@ -535,41 +682,47 @@ class ComfyUIInstaller:
         if not accept_license:
             raise ComfyUIError('local_h3_license')
         files = self.model_files(capabilities)
+        self.reset_preflight_phase()
         ready = self.runtime_ready()
         cached = runtime_space(self.layout.root, ready, self.layout.shared)['cachedBytes']
         require_space(*installation_space(
             self.layout.root, self.layout.models, files, ready, verify=True,
             runtime_cached=cached, runtime_dir=self.layout.shared))
         total = catalog.artifact_bytes(files)
-        self.layout.ensure()
         state = _read_json(self.layout.state)
         started = int(time.time())
         selected = list(capabilities or self.default_capabilities)
+        for key in (*self.phase_scoped, 'phase', 'phaseStartedAt', 'lastProgressAt',
+                    'milestone', 'milestoneAt', 'errorCode', 'failureStage', 'failedAt'):
+            state.pop(key, None)
         state.update({'startedAt': started, 'comfyuiVersion': catalog.COMFYUI_VERSION,
                       'capabilities': selected})
 
-        def emit(step: str, **extra) -> None:
-            state['step'] = step
-            state.update(extra)
-            self.layout.state.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+        def emit(phase: str, *, step: str, milestone: str, **extra) -> None:
+            self._phase_update(state, phase, step=step, milestone=milestone, extra=extra)
+            self._write_state(state)
             if progress:
-                progress({'step': step, **extra})
+                progress(self.progress_snapshot(state))
 
-        def runtime_progress(step: str) -> None:
-            if step == 'environment':
-                emit(step)
-
-        emit('source')
-        self.ensure_runtime(progress=runtime_progress, lock_timeout=-1)
-        emit('weights', total=total, artifact='', downloaded=0, percent=0)
-        self.ensure_models(capabilities=capabilities,
-                           progress=lambda name, done, total: emit(
-                               'weights', artifact=name, downloaded=done, total=total,
-                               percent=round(done * 100 / total) if total else 0))
-        state.update({'installedAt': int(time.time()), 'step': 'installed',
-                      'downloaded': total, 'percent': 100,
-                      'enabledCapabilities': sorted(self._enabled_capabilities() | set(selected))})
-        self.layout.state.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
-        if progress:
-            progress({'step': 'installed'})
-        return self.status(capabilities=capabilities)
+        self._active_state = state
+        self._active_progress = progress
+        try:
+            emit('checking_environment', step='source', milestone='checking_environment')
+            self.layout.ensure()
+            self.ensure_runtime(lock_timeout=-1)
+            emit('checking_environment', step='environment', milestone='environment_ready')
+            emit('downloading_weights', step='weights', milestone='downloading_weights',
+                 total=total, artifact='', downloaded=0, percent=0)
+            self.ensure_models(capabilities=capabilities,
+                               progress=lambda name, done, total: emit(
+                                   'downloading_weights', step='weights', milestone='downloading_weights',
+                                   artifact=name, downloaded=done, total=total,
+                                   percent=round(done * 100 / total) if total else 0))
+            state.update({'installedAt': int(time.time()),
+                          'enabledCapabilities': sorted(self._enabled_capabilities() | set(selected))})
+            emit('finalizing_download', step='installed', milestone='installation_complete',
+                 downloaded=total, percent=100)
+            return self.status(capabilities=capabilities)
+        finally:
+            self._active_state = None
+            self._active_progress = None
