@@ -766,7 +766,9 @@ def test_startup_collect_preserves_staging_sidecar_when_content_delete_fails(tmp
     assert reopened.maintenance_pending is True
     assert staging.read_bytes() == b'partial upload'
     assert sidecar.is_file()
-    assert sidecar.stat().st_ino == before.st_ino
+    after = sidecar.stat()
+    assert (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)
+    assert after.st_mtime_ns == before.st_mtime_ns
 
     monkeypatch.setattr(Path, 'unlink', original_unlink)
     recovered = LibraryStore(state)
@@ -797,7 +799,9 @@ def test_startup_collect_preserves_staging_sidecar_with_open_content_on_windows(
         assert reopened.maintenance_pending is True
         assert staging.read_bytes() == b'partial upload'
         assert sidecar.is_file()
-        assert sidecar.stat().st_ino == before.st_ino
+        after = sidecar.stat()
+        assert (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)
+        assert after.st_mtime_ns == before.st_mtime_ns
 
     recovered = LibraryStore(state)
     assert recovered.maintenance_pending is False
@@ -828,13 +832,55 @@ def test_abort_preserves_staging_sidecar_when_content_delete_fails(tmp_path, mon
         writer.abort()
     assert staging.read_bytes() == b'partial'
     assert sidecar.is_file()
-    assert sidecar.stat().st_ino == before.st_ino
+    after = sidecar.stat()
+    assert (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)
+    assert after.st_mtime_ns == before.st_mtime_ns
 
     monkeypatch.setattr(Path, 'unlink', original_unlink)
     recovered = LibraryStore(state)
     assert recovered.maintenance_pending is False
     assert not staging.exists()
     assert not sidecar.exists()
+
+
+def test_commit_preserves_staging_sidecar_when_duplicate_cleanup_fails(tmp_path, monkeypatch):
+    state = tmp_path / '.opendirector'
+    store = LibraryStore(state)
+    store.write(LibraryIndex())
+    payload = b'duplicate bytes'
+    sha = store.put_blob(payload)
+    item = store.new_asset(
+        sha, 'duplicate.bin', 'application/octet-stream', LibraryOrigin(type='upload'),
+        LibraryMediaMetadata(mimeType='application/octet-stream', size=len(payload)))
+    with store.transaction() as tx:
+        tx.index = Library._with_item(tx.index, item)
+    writer = store.open_blob_writer()
+    writer.write(payload)
+    staging = writer.path
+    sidecar = writer.lock_path
+    before = sidecar.stat()
+    original_unlink = Path.unlink
+
+    def failing_unlink(self, *args, **kwargs):
+        if self == staging:
+            raise PermissionError('open handle')
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'unlink', failing_unlink)
+    with pytest.raises(PermissionError, match='open handle'):
+        writer.commit()
+    assert staging.read_bytes() == payload
+    assert sidecar.is_file()
+    after = sidecar.stat()
+    assert (after.st_dev, after.st_ino) == (before.st_dev, before.st_ino)
+    assert after.st_mtime_ns == before.st_mtime_ns
+
+    monkeypatch.setattr(Path, 'unlink', original_unlink)
+    recovered = LibraryStore(state)
+    assert recovered.maintenance_pending is False
+    assert not staging.exists()
+    assert not sidecar.exists()
+    assert recovered.read_blob(sha) == payload
 
 
 def test_startup_collect_reclaims_orphan_from_initialized_empty_index(tmp_path, monkeypatch):

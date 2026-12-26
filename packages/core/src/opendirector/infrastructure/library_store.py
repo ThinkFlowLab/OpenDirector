@@ -454,11 +454,13 @@ class BlobWriter:
         self.closed = True
         sha = self.digest.hexdigest()
         path = self.store.blob_path(sha)
-        if path.exists():
-            self.path.unlink(missing_ok=True)
-        else:
-            os.replace(self.path, path)
-        self._release_staging(retire=not self.path.exists())
+        try:
+            if path.exists():
+                self.path.unlink(missing_ok=True)
+            else:
+                os.replace(self.path, path)
+        finally:
+            self._release_staging(retire=not self.path.exists())
         return sha
 
     def abort(self) -> None:
