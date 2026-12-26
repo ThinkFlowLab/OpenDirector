@@ -56,6 +56,7 @@ def _project_id(directory: Path) -> str | None:
 class SpawnCounter:
     def __init__(self):
         self.count = 0
+        self.calls = []
 
     def __enter__(self):
         self._popen = subprocess.Popen
@@ -63,6 +64,13 @@ class SpawnCounter:
 
         def popen(*args, **kwargs):
             counter.count += 1
+            raw = args[0] if args else kwargs.get('args', [])
+            if isinstance(raw, (str, bytes)):
+                counter.calls.append([str(raw)[:160]])
+            elif isinstance(raw, (list, tuple)):
+                counter.calls.append([str(part)[:160] for part in raw[:6]])
+            else:
+                counter.calls.append([str(raw)[:160]])
             return counter._popen(*args, **kwargs)
 
         subprocess.Popen = popen
@@ -116,6 +124,99 @@ def timed_discovery(skills_fn, repository: Path, directory: Path, project_id: st
     return durations, spawned, catalog_size
 
 
+def _events(lines):
+    for line in lines:
+        if isinstance(line, bytes):
+            line = line.decode('utf-8')
+        if not line.startswith('data: '):
+            continue
+        yield json.loads(line[6:])
+
+
+def timed_admission(client, url: str, warmup: int, runs: int,
+                    scans: list[str] | None) -> tuple[dict, int, list]:
+    results = []
+    subprocesses = 0
+    calls = []
+    for index in range(warmup + runs):
+        turn_id = str(uuid4())
+        scan_start = len(scans) if scans is not None else 0
+        with SpawnCounter() as counter:
+            started = time.perf_counter()
+            with client.stream('POST', url, json={
+                    'id': turn_id, 'runtime': 'default', 'text': f'hello {index}'}) as response:
+                if response.status_code != 200:
+                    raise RuntimeError(
+                        f'assistant turn failed: {response.status_code} {response.read()}')
+                accepted_ms = (time.perf_counter() - started) * 1000
+                first_reply_ms = None
+                end = None
+                for event in _events(response.iter_lines()):
+                    if first_reply_ms is None and event.get('type') in ('delta', 'end', 'error'):
+                        first_reply_ms = (time.perf_counter() - started) * 1000
+                    if event.get('type') == 'end':
+                        end = event
+                total_ms = (time.perf_counter() - started) * 1000
+        if end is None or end.get('error') is not None:
+            raise RuntimeError(f'assistant turn did not complete: {end}')
+        if index < warmup:
+            continue
+        subprocesses += counter.count
+        calls.extend(counter.calls)
+        run_scans = scans[scan_start:] if scans is not None else []
+        per_root = {}
+        for scanned in run_scans:
+            per_root[scanned] = per_root.get(scanned, 0) + 1
+        results.append({
+            'acceptedMs': round(accepted_ms, 2),
+            'firstReplyMs': round(first_reply_ms if first_reply_ms is not None else total_ms, 2),
+            'totalMs': round(total_ms, 2),
+            'subprocesses': counter.count,
+            'scans': len(run_scans),
+            'scansPerRoot': per_root,
+        })
+    unique_calls = []
+    for call in calls:
+        if call not in unique_calls:
+            unique_calls.append(call)
+    admission = {
+        'runs': len(results),
+        'accepted': summary([item['acceptedMs'] for item in results]),
+        'firstReply': summary([item['firstReplyMs'] for item in results]),
+        'total': summary([item['totalMs'] for item in results]),
+        'subprocesses': subprocesses,
+        'subprocessArgv': unique_calls,
+        'maxScansPerTurn': max((item['scans'] for item in results), default=0),
+        'measuredRuns': results,
+    }
+    return admission, subprocesses, calls
+
+
+def snapshot_stats(directory: Path) -> dict:
+    root = Path(directory) / 'agent-runs' / 'skill-snapshots'
+    manifests = sorted(path for path in root.glob('*.json') if path.is_file()) if root.is_dir() else []
+    blob_root = root / 'blobs'
+    blobs = sorted(path for path in blob_root.glob('*.json') if path.is_file()) if blob_root.is_dir() else []
+    manifest = None
+    if manifests:
+        try:
+            data = json.loads(manifests[0].read_text(encoding='utf-8'))
+            manifest = {
+                'digest': data.get('digest'),
+                'schemaVersion': data.get('schemaVersion'),
+                'skillCount': len(data.get('skills') or []),
+            }
+        except (OSError, ValueError):
+            manifest = None
+    return {
+        'manifests': len(manifests),
+        'manifestBytes': sum(path.stat().st_size for path in manifests),
+        'blobs': len(blobs),
+        'blobBytes': sum(path.stat().st_size for path in blobs),
+        'manifest': manifest,
+    }
+
+
 def summary(values: list[float]) -> dict:
     ordered = sorted(values)
     return {
@@ -135,6 +236,9 @@ def main():
     parser.add_argument('--runs', type=int, default=20)
     parser.add_argument('--require-no-subprocess', action='store_true')
     parser.add_argument('--max-median-ms', type=float)
+    parser.add_argument('--baseline-api-median-ms', type=float)
+    parser.add_argument('--admission', action='store_true')
+    parser.add_argument('--max-admission-median-ms', type=float)
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args()
 
@@ -162,6 +266,41 @@ def main():
         api_ms, api_spawned = timed_api(client, url, args.warmup, args.runs)
         direct_ms, direct_spawned, catalog_size = timed_discovery(
             skills_fn, local.repository, project_directory, project_id, args.warmup, args.runs)
+        admission = None
+        admission_spawned = 0
+        admission_calls = []
+        if args.admission:
+            from opendirector.application.library import skill_library
+            from opendirector.infrastructure.model_configs import ModelConfigs
+            import opendirector_api.agent as agent_module
+            config = {
+                'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent',
+                'url': 'http://models.test/v1', 'connectionType': 'api',
+                'protocol': 'openai', 'authMode': 'none', 'apiKey': '',
+            }
+            ModelConfigs.resolve = lambda *a, **k: dict(config)
+            ModelConfigs.list = lambda self: [dict(config)]
+            agent_module.runtime_available = lambda _name: True
+
+            async def stream(self, run):
+                yield {'type': 'delta', 'text': 'ok'}
+
+            agent_module.AgentRuntimes.stream = stream
+            scans = []
+            original_collect = getattr(skill_library, '_collect_readonly_root', None)
+            if original_collect is not None:
+                def collect(root_path):
+                    scans.append(str(root_path))
+                    return original_collect(root_path)
+                skill_library._collect_readonly_root = collect
+            opened = client.post(f'/api/creation/projects/{project_id}/open')
+            if opened.status_code != 200:
+                raise RuntimeError(f'project.open failed: {opened.status_code} {opened.text}')
+            turn_url = f'/api/creation/projects/{project_id}/assistant/turns'
+            admission, admission_spawned, admission_calls = timed_admission(
+                client, turn_url, args.warmup, args.runs,
+                scans if original_collect is not None else None)
+            admission['snapshot'] = snapshot_stats(project_directory)
         fixture_sizes = [
             (skill_root / f'fixture-{index:03d}' / 'SKILL.md').stat().st_size
             for index in range(args.padded)
@@ -178,13 +317,24 @@ def main():
             'skillsDirect': {**summary(direct_ms), 'subprocesses': direct_spawned},
             'durationsMs': {'api': [round(value, 2) for value in api_ms],
                             'direct': [round(value, 2) for value in direct_ms]},
+            **({'admission': admission} if admission is not None else {}),
         }
         print(json.dumps(result, indent=2) if args.json else result)
-        if args.require_no_subprocess and (api_spawned or direct_spawned):
-            raise SystemExit('skill discovery spawned a subprocess')
+        if args.require_no_subprocess and (api_spawned or direct_spawned or admission_spawned):
+            raise SystemExit('skill benchmark spawned a subprocess')
         if args.max_median_ms is not None and result['skillsApi']['medianMs'] > args.max_median_ms:
             raise SystemExit(
                 f"skills API median {result['skillsApi']['medianMs']}ms exceeds {args.max_median_ms}ms")
+        if args.baseline_api_median_ms is not None \
+                and result['skillsApi']['medianMs'] * 3 > args.baseline_api_median_ms:
+            raise SystemExit(
+                f"skills API median {result['skillsApi']['medianMs']}ms is not 3x faster than "
+                f"baseline {args.baseline_api_median_ms}ms")
+        if args.max_admission_median_ms is not None and admission is not None \
+                and admission['accepted']['medianMs'] > args.max_admission_median_ms:
+            raise SystemExit(
+                f"admission median {admission['accepted']['medianMs']}ms exceeds "
+                f"{args.max_admission_median_ms}ms")
     finally:
         client.close()
 
