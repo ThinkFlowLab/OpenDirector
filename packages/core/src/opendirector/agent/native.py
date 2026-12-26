@@ -237,6 +237,16 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
     return args, env
 
 
+def _utf8_safe(value):
+    if isinstance(value, str):
+        return value.encode('utf-8', errors='replace').decode('utf-8')
+    if isinstance(value, list):
+        return [_utf8_safe(item) for item in value]
+    if isinstance(value, dict):
+        return {_utf8_safe(key): _utf8_safe(item) for key, item in value.items()}
+    return value
+
+
 def native_line(line: bytes) -> tuple[dict | None, str | None]:
     text = line.decode('utf-8', errors='replace').strip()
     if not text:
@@ -245,7 +255,7 @@ def native_line(line: bytes) -> tuple[dict | None, str | None]:
         raw = json.loads(text)
     except ValueError:
         return None, text
-    return (raw, None) if isinstance(raw, dict) else (None, text)
+    return (_utf8_safe(raw), None) if isinstance(raw, dict) else (None, text)
 
 
 def redacted(text: str, config, token: str = '') -> str:

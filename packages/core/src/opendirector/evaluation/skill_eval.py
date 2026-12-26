@@ -999,9 +999,9 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
                         if status != 200:
                             turn_error = turn_error or f'turn request HTTP {status}: {sse_text[:300]}'
                         sse_events = _extract_events(sse_text)
-                        error_frames = [event.get('error') for event in sse_events if event.get('error')]
-                        if error_frames:
-                            turn_error = turn_error or str(error_frames[-1])[:500]
+                        error_frame = _sse_turn_error(sse_events)
+                        if error_frame:
+                            turn_error = turn_error or error_frame
                         audit_status, audit_value = _http_json(
                             'GET', base + assist + f'/turns/{turn_id}/audit',
                             headers=headers, timeout=timeout,
@@ -1169,6 +1169,16 @@ def _final_reply(events: list[dict[str, Any]]) -> str | None:
                         text = message.get('text')
                         if isinstance(text, str):
                             return text
+    return None
+
+
+def _sse_turn_error(events: list[dict[str, Any]]) -> str | None:
+    for event in reversed(events):
+        if event.get('type') == 'tool':
+            continue
+        error = event.get('error')
+        if error:
+            return str(error)[:500]
     return None
 
 
@@ -1658,9 +1668,12 @@ def run_evaluation(*, skill: str | None, evals_path: Path | str | None, scenario
         model_config, public_model = model_data['worker'], model_data['public']
     records: list[dict[str, Any]] = []
     counter = 0
-    for condition in normalized_conditions:
+    max_repeats = max(repeats_by_case.values(), default=1)
+    for repeat in range(1, max_repeats + 1):
         for case in selected_suite['cases']:
-            for repeat in range(1, repeats_by_case[case['id']] + 1):
+            if repeat > repeats_by_case[case['id']]:
+                continue
+            for condition in normalized_conditions:
                 counter += 1
                 run_id = f'{counter:03d}-{_safe_name(case["id"])}-{_safe_name(condition)}-r{repeat}'
                 record = _run_one(
@@ -1670,16 +1683,18 @@ def run_evaluation(*, skill: str | None, evals_path: Path | str | None, scenario
                     runner_double=runner_double, double_options={'double_usage': double_usage},
                 )
                 records.append(record)
-        for negative in selected_suite['negatives']:
-            counter += 1
-            run_id = f'{counter:03d}-{_safe_name(negative["id"])}-{_safe_name(condition)}-r1'
-            record = _run_one(
-                negative, 'negative', condition, 1, skill=skill_name, skill_root=skill_root_path,
-                stages=stages, output_dir=output, run_id=run_id, model_config=model_config,
-                public_model=public_model, runtime=runtime, timeout=timeout,
-                runner_double=runner_double, double_options={'double_usage': double_usage},
-            )
-            records.append(record)
+        if repeat == 1:
+            for negative in selected_suite['negatives']:
+                for condition in normalized_conditions:
+                    counter += 1
+                    run_id = f'{counter:03d}-{_safe_name(negative["id"])}-{_safe_name(condition)}-r1'
+                    record = _run_one(
+                        negative, 'negative', condition, 1, skill=skill_name, skill_root=skill_root_path,
+                        stages=stages, output_dir=output, run_id=run_id, model_config=model_config,
+                        public_model=public_model, runtime=runtime, timeout=timeout,
+                        runner_double=runner_double, double_options={'double_usage': double_usage},
+                    )
+                    records.append(record)
     gates = _evaluate_gates(selected_suite, records)
     exit_code = 0 if report_only else (0 if gates['passed'] else 1)
     report = {

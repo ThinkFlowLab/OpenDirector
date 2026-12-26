@@ -112,6 +112,12 @@ def project(client):
 
 
 
+def test_native_line_replaces_unpaired_surrogates():
+    raw, text = native.native_line(b'{"type":"text","part":{"text":"before\\ud800after"}}')
+    assert text is None
+    assert raw == {'type': 'text', 'part': {'text': 'before?after'}}
+
+
 def test_cli_bridge_preserves_utf8_with_legacy_stdio_encoding():
     response = {'name': '场景𠮷'}
     with socket.socket() as listener, ThreadPoolExecutor() as pool:

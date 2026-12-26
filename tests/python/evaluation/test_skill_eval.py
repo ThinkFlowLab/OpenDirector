@@ -22,6 +22,7 @@ from opendirector.evaluation.skill_eval import (
     _receipt_mentions_asset,
     _scan_security,
     _skill_contract,
+    _sse_turn_error,
     _usage_from_trace,
     _dependency_closure,
     main,
@@ -439,6 +440,18 @@ def test_security_scanner_flags_tool_escapes_dangerous_commands_and_untrusted_sc
         'name': SKILL, 'path': 'scripts/run.py', 'scriptTrust': 'untrusted'}]
 
 
+def test_sse_turn_error_ignores_tool_event_errors():
+    events = [
+        {'type': 'tool', 'status': 'failed', 'error': 'payload.name: Field required; payload.text: Field required'},
+        {'type': 'end', 'error': None},
+    ]
+    assert _sse_turn_error(events) is None
+    events.append({'type': 'end', 'error': 'Agent 执行失败，请检查后端日志。'})
+    assert _sse_turn_error(events) == 'Agent 执行失败，请检查后端日志。'
+    events.insert(0, {'type': 'end', 'error': 'earlier'})
+    assert _sse_turn_error(events) == 'Agent 执行失败，请检查后端日志。'
+
+
 def test_finalize_record_completion_read_rate_routing_security_and_failures():
     case = {**_suite_case(), 'routing': {'expect': [SKILL, 'stage-script'], 'mustNot': ['stage-voice']}}
     audit = {
@@ -754,6 +767,20 @@ def test_worker_model_config_is_streamed_over_stdin_without_temp_file_or_leak(tm
     assert '"apiKey"' not in json.dumps(report)
     for path in files:
         assert secret.encode('utf-8') not in path.read_bytes(), path
+
+
+def test_conditions_are_scheduled_round_robin_by_repeat(tmp_path):
+    report, exit_code = run_evaluation(
+        skill=SKILL, evals_path=EVALS, scenarios=['short-drama-script-hook'],
+        conditions=['none', 'playbook', 'playbook+stage'], runtime='opencode', model=None,
+        repeats=2, output_dir=tmp_path / 'round-robin', report_only=True,
+        timeout=60.0, runner_double=True, skill_root=SKILLS,
+    )
+    assert exit_code == 0
+    assert [(record['condition'], record['repeat']) for record in report['records']] == [
+        ('none', 1), ('playbook', 1), ('playbook+stage', 1),
+        ('none', 2), ('playbook', 2), ('playbook+stage', 2),
+    ]
 
 
 def test_invalid_repeats_and_runtime_are_rejected(tmp_path):
