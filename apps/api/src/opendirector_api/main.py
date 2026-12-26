@@ -26,7 +26,9 @@ from opendirector.application.creation.creation_generation import CreationGenera
 from opendirector.application.creation.creation_pipeline import PipelineExecutor
 from opendirector.application.providers.model_catalog import ModelCatalog
 from opendirector.application.providers.model_availability import ModelAvailability
-from opendirector.application.providers.local_engines import ComfyEngine, LocalEngines, H3ImageEngine, MossEngine, OmniEngine
+from opendirector.application.providers.local_engines import (
+    ComfyEngine, H3ImageEngine, LocalEngines, MossEngine, OmniEngine, QwenImageEngine,
+)
 from opendirector.application.providers.local_models import LocalModels
 from opendirector.application.preferences import Preferences
 from opendirector.application.prompt_optimization import PromptOptimization
@@ -35,6 +37,7 @@ from opendirector.application.motion.motion_web_render import motion_web_render_
 from opendirector.application.media_tools.tool_tasks import ToolTasks
 from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
 from opendirector.infrastructure.agent_work import prune_all
+from opendirector.infrastructure.timeline_package_imports import TimelinePackageImports
 from opendirector.infrastructure.local_projects import LocalProjects, is_transient_sqlite_error
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
@@ -50,7 +53,7 @@ from opendirector_api.skills import skill_routes
 from opendirector_api.voices import voice_routes
 from opendirector_api.local_h3 import local_h3_routes
 from opendirector.local_h3.manager import LocalH3Manager
-from opendirector.local_h3.moss_runtime import H3ImageManager, MossManager
+from opendirector.local_h3.moss_runtime import H3ImageManager, MossManager, QwenImageManager
 from opendirector.domain.providers.local_models import local_error
 from opendirector_api.lan import LanAccess
 from opendirector_api.local_models import local_model_routes
@@ -137,6 +140,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     motion_generation = MotionGeneration(model_configs, chat_provider or ChatCompletions())
     local_h3 = LocalH3Manager()
     local_image = creation_generation.provider.comfy_image.manager if generation_provider is None else H3ImageManager()
+    local_qwen = creation_generation.provider.comfy_qwen.manager if generation_provider is None else QwenImageManager()
     local_moss = creation_generation.provider.comfy_moss.manager if generation_provider is None else MossManager()
 
     def local_runtime_state(item: dict) -> dict:
@@ -163,7 +167,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
 
     comfy = ComfyEngine(local_h3, local_models)
     moss = MossEngine(local_moss, local_models)
-    images = (moss, H3ImageEngine(local_image, local_models))
+    images = (moss, H3ImageEngine(local_image, local_models), QwenImageEngine(local_qwen, local_models))
     image_managers = {engine.model.MODEL_ID: engine.manager for engine in images}
     engines = LocalEngines(comfy, OmniEngine(local_models), *images)
     creation_generation.local_engines = engines
@@ -179,6 +183,10 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
             await asyncio.to_thread(prune_all, store.root, store.state_dir / 'agent-work')
         except Exception:
             logger.exception('agent.work.prune.failed')
+        try:
+            await asyncio.to_thread(TimelinePackageImports(creation_projects).sweep)
+        except Exception:
+            logger.exception('timeline.package.imports.prune.failed')
         try:
             await creation_generation.start(workshop=character_workshop)
             await creation_tools.start()

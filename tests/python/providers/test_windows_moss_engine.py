@@ -1,20 +1,21 @@
 import asyncio
 import hashlib
 import sys
+import threading
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from opendirector import local_download_sources, local_hardware
-from opendirector.application.providers.local_engines import ComfyEngine, LocalAction, LocalEngines, MossEngine
+from opendirector.application.providers.local_engines import ComfyEngine, LocalAction, LocalEngines, MossEngine, QwenImageEngine
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.local_catalog import model_library
 from opendirector.infrastructure.model_configs import ModelConfigs
-from opendirector.local_h3 import catalog, moss
+from opendirector.local_h3 import catalog, moss, qwen_image
 from opendirector.local_h3.errors import LocalH3Error
 from opendirector.local_h3.manager import LocalH3Manager
-from opendirector.local_h3.moss_runtime import MossInstaller, MossManager
+from opendirector.local_h3.moss_runtime import MossInstaller, MossManager, QwenImageManager
 from opendirector.local_h3.supervisor import Running
 
 
@@ -153,7 +154,8 @@ def test_moss_lifecycle_with_range_download_and_persisted_modes(tmp_path, monkey
     monkeypatch.setattr(installer, '_run', lambda _: None)
     process = []
 
-    def launch(*, cuda_uuid, vram_args):
+    def launch(*, cuda_uuid, vram_args, timeout):
+        assert timeout == 240
         assert cuda_uuid == 'GPU-B'
         assert vram_args == (('--disable-dynamic-vram', '--lowvram', '--disable-smart-memory')
                              if profile == 'int8-lowvram' else ())
@@ -213,6 +215,10 @@ def test_moss_lifecycle_with_range_download_and_persisted_modes(tmp_path, monkey
             patch.setattr(local_hardware, 'nvidia_gpus', lambda: ())
             assert MossManager(manager.root).memory_profile == profile
         assert engines.job_metadata(config) == {'localEngine': 'comfyui', 'localRecipeId': moss.RECIPE_ID}
+        with pytest.raises(ProjectError) as busy:
+            command('start', accelerated=True)
+        assert busy.value.code == 'local_model_busy'
+        assert asyncio.run(engines.deployment(moss.RECIPE_ID))['state'] == 'ready'
         assert command('stop')['state'] == 'stopped'
         assert not MossManager(manager.root).accelerated
         assert command('start', accelerated=True)['state'] == 'ready'
@@ -860,3 +866,117 @@ def test_comfy_framework_remove_clears_mixed_legacy_and_shared_runtimes(tmp_path
     result = asyncio.run(engines.remove_framework('comfyui-cuda'))
     assert result['installed'] is False
     assert not legacy.exists() and not shared_runtime().exists()
+
+
+@pytest.fixture
+def deployed_qwen(tmp_path, monkeypatch):
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path), busy=lambda _: False)
+    manager = QwenImageManager()
+    engine = QwenImageEngine(manager, host)
+    engines = LocalEngines(engine)
+    key = qwen_image.RECIPE_ID
+    installer = manager.installer
+    monkeypatch.setattr(type(installer), 'platform_ok', True)
+    with pytest.raises(ProjectError) as missing:
+        asyncio.run(engines.execute(key, LocalAction(action='deploy')))
+    assert missing.value.code == 'local_qwen_image_license'
+    assert not engine.worker and not engine.connections()
+
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
+    monkeypatch.setattr(installer, 'runtime_ready', lambda: True)
+    monkeypatch.setattr(installer, '_version', lambda: catalog.COMFYUI_VERSION)
+    monkeypatch.setattr(installer, 'env_ready', lambda: True)
+    monkeypatch.setattr(manager, 'check_cuda', lambda: None)
+    manager.layout.source.mkdir(parents=True)
+    (manager.layout.source / 'main.py').touch()
+    content = b'qwen'
+    files = tuple(catalog.Artifact(a.path, len(content), hashlib.sha256(content).hexdigest())
+                  for a in qwen_image.ARTIFACTS)
+    monkeypatch.setattr(qwen_image, 'ARTIFACTS', files)
+    requested = []
+
+    def download(client, url, destination, **kwargs):
+        requested.append(url)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(content)
+        return 'downloaded'
+
+    monkeypatch.setattr('opendirector.local_h3.modelscope.download', download)
+    running = []
+
+    def launch(*, cuda_uuid, vram_args, timeout):
+        assert timeout == 480
+        running.append(Running(99, manager.port, 0))
+        return running[0]
+
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: next(iter(running), None))
+    monkeypatch.setattr(manager.supervisor, 'start', launch)
+    monkeypatch.setattr(manager.supervisor, 'stop', lambda: running.pop() if running else None)
+    monkeypatch.setattr(manager.supervisor, 'require_stopped', lambda: None)
+    asyncio.run(engines.execute(key, LocalAction(action='deploy', accept_license=True)))
+    engine.worker.join(5)
+    assert asyncio.run(engines.deployment(key))['state'] == 'ready'
+    assert requested == [qwen_image.url(a) for a in files]
+    config, = engine.connections()
+    assert config['modelId'] == qwen_image.MODEL_ID
+    assert config['localCapabilities'] == ['t2i', 'i2i']
+    assert engine.cached_weight().complete
+    return engine
+
+
+def test_qwen_deploy_consent_and_independent_removal(deployed_qwen):
+    engine = deployed_qwen
+    manager = engine.manager
+    engines = LocalEngines(engine)
+    key = qwen_image.RECIPE_ID
+    asyncio.run(engines.execute(key, LocalAction(action='stop', deployment_id=key)))
+    asyncio.run(engines.execute(key, LocalAction(action='remove', deployment_id=key, models=True)))
+    assert not engine.connections() and engine.cached_weight() is None
+    assert (manager.layout.source / 'main.py').exists()
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_qwen_cached_launch_progress_failure_and_recovery(deployed_qwen, monkeypatch, action):
+    engines = LocalEngines(deployed_qwen)
+    key = qwen_image.RECIPE_ID
+    supervisor = deployed_qwen.manager.supervisor
+    entered, release = threading.Event(), threading.Event()
+
+    def timeout(**kwargs):
+        entered.set()
+        assert release.wait(5)
+        raise LocalH3Error('local_h3_timeout', seconds=kwargs['timeout'])
+
+    async def execute(name):
+        return (await engines.execute(key, LocalAction(action=name, deployment_id=key)))['deployment']
+
+    async def run():
+        if action == 'start':
+            assert (await execute('stop'))['state'] == 'stopped'
+        with monkeypatch.context() as patch:
+            patch.setattr(supervisor, 'start', timeout)
+            request = asyncio.create_task(execute(action))
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                progress = await engines.deployment(key)
+                assert not request.done()
+                assert progress['installed'] and progress['state'] == 'starting'
+                assert progress['progress'] == {'phase': 'launching_process'}
+                assert not progress.get('errorCode')
+            finally:
+                release.set()
+            with pytest.raises(ProjectError) as failure:
+                await request
+            failed = await engines.deployment(key)
+            assert failed['installed'] and failed['state'] == 'failed'
+            assert failed['errorCode'] == failure.value.code == 'local_model_start'
+            assert not failed.get('progress')
+        if action == 'restart':
+            stopped = await execute('stop')
+            assert stopped['state'] == 'stopped' and not stopped.get('errorCode')
+        ready = await execute('start')
+        assert ready['state'] == 'ready' and not ready.get('errorCode')
+        assert not ready.get('progress')
+
+    asyncio.run(run())
