@@ -26,6 +26,7 @@ import json
 import math
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -406,7 +407,9 @@ def worker_main(root):
                 'metadata': {'mimeType': 'image/png'},
             },
         }
-        churn_store = MemoryStore(root_10k_assets)
+        churn_root = root / f'project-10k-churn-{os.getpid()}'
+        shutil.copytree(root_10k_assets, churn_root)
+        churn_store = MemoryStore(churn_root)
         churn_index = agent_memory.fold(versions_10k_assets)
         churn_values = []
         churn_value = None
