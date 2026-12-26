@@ -364,6 +364,25 @@ def _open_conversation(client, base):
     return conversation.json()['conversationId']
 
 
+def _wait_for_turn_extract(directory: Path, turn_id: UUID, *, timeout: float = 5.0) -> None:
+    path = directory / 'memory' / 'events.jsonl'
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            lines = path.read_text(encoding='utf-8').splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get('type') == 'extract' and str(event.get('turnId')) == str(turn_id):
+                return
+        time.sleep(0.02)
+    raise AssertionError(f'memory extraction did not record turn {turn_id}')
+
+
 def _run_turn(client, base, conversation_id, text, captured, *, turn_id=None):
     previous = len(captured)
     turn_id = turn_id or uuid5(NAMESPACE_URL, f'gate-turn:{uuid5(NAMESPACE_URL, text)}')
@@ -637,7 +656,7 @@ def _gate_g3(root: Path, observed: dict) -> list[str]:
         asset_ref=asset_ref_b,
     )
     _seed(root, project_a, [a_asset_record, a_text_record, b_text_record])
-    _, store_b = _seed(
+    directory_b, store_b = _seed(
         root,
         project_b,
         [
@@ -688,6 +707,7 @@ def _gate_g3(root: Path, observed: dict) -> list[str]:
                 client_b, base_b, conversation_b, f'gate g3 project b turn {index}',
                 captured_b, turn_id=turn_id,
             )
+            _wait_for_turn_extract(directory_b, turn_id)
             observed[f'G3:B-hot-{index}:{turn_id}'] = messages_b
             block_b = _memory_block(messages_b)
             rendered_b = json.dumps(messages_b, ensure_ascii=False)
