@@ -102,7 +102,7 @@ def test_exercise_timeout_prints_download_diagnostics(tmp_path, monkeypatch, cap
     })
     installer = SimpleNamespace(layout=layout, transfer=transfer, source_host='')
     supervisor = SimpleNamespace(log_tail=lambda: 'supervisor log tail')
-    manager = SimpleNamespace(installer=installer, supervisor=supervisor)
+    manager = SimpleNamespace(installer=installer, supervisor=supervisor, start_timeout=120)
     engine = SimpleNamespace(manager=manager)
     app = SimpleNamespace(state=SimpleNamespace(
         local_engines=SimpleNamespace(resolve=lambda recipe_id: (engine, None))))
@@ -113,7 +113,7 @@ def test_exercise_timeout_prints_download_diagnostics(tmp_path, monkeypatch, cap
     server = SimpleNamespace(should_exit=False, run=lambda **kwargs: None)
     monkeypatch.setenv('HF_ENDPOINT', 'http://127.0.0.1:9')
     monkeypatch.setattr(module, 'create_app', lambda: app)
-    monkeypatch.setattr(module.uvicorn, 'Config', lambda app, log_level: app)
+    monkeypatch.setattr(module.uvicorn, 'Config', lambda app, **kwargs: app)
     monkeypatch.setattr(module.uvicorn, 'Server', lambda config: server)
     monkeypatch.setattr(module.subprocess, 'run', timeout)
     with pytest.raises(subprocess.TimeoutExpired):
@@ -206,7 +206,7 @@ def test_exercise_timeout_preserves_original_error_when_diagnostics_fail(tmp_pat
     )
     installer = SimpleNamespace(layout=layout, transfer=None, source_host='')
     supervisor = SimpleNamespace(log_tail=lambda: 'supervisor log tail')
-    manager = SimpleNamespace(installer=installer, supervisor=supervisor)
+    manager = SimpleNamespace(installer=installer, supervisor=supervisor, start_timeout=120)
     engine = SimpleNamespace(manager=manager)
     app = SimpleNamespace(state=SimpleNamespace(
         local_engines=SimpleNamespace(resolve=lambda recipe_id: (engine, None))))
@@ -220,7 +220,7 @@ def test_exercise_timeout_preserves_original_error_when_diagnostics_fail(tmp_pat
     server = SimpleNamespace(should_exit=False, run=lambda **kwargs: None)
     monkeypatch.setenv('HF_ENDPOINT', 'http://127.0.0.1:9')
     monkeypatch.setattr(module, 'create_app', lambda: app)
-    monkeypatch.setattr(module.uvicorn, 'Config', lambda app, log_level: app)
+    monkeypatch.setattr(module.uvicorn, 'Config', lambda app, **kwargs: app)
     monkeypatch.setattr(module.uvicorn, 'Server', lambda config: server)
     monkeypatch.setattr(module.subprocess, 'run', timeout)
     monkeypatch.setattr(module, 'failure_diagnostics', broken_diagnostics)
@@ -229,3 +229,42 @@ def test_exercise_timeout_preserves_original_error_when_diagnostics_fail(tmp_pat
     output = capsys.readouterr().out
     assert 'Download diagnostics unavailable' in output
     assert 'supervisor log tail' in output
+
+
+def test_exercise_preserves_official_only_download_policy(tmp_path, monkeypatch):
+    module = load_smoke_moss()
+    workspace = tmp_path / '工程 data'
+    workspace.mkdir()
+    policy_path = workspace / '.opendirector' / 'local-inference' / 'download-sources.toml'
+    policy_path.parent.mkdir(parents=True)
+    policy_path.write_text('[policy]\nmode = "official-only"\n', encoding='utf-8')
+    layout = SimpleNamespace(
+        root=workspace.resolve() / '.opendirector' / 'local-inference' / 'local-moss-sft',
+        source=tmp_path / 'missing-source',
+        python=tmp_path / 'missing-python',
+        state=tmp_path / 'state.json',
+        portable=tmp_path / 'runtime' / 'portable-test',
+        logs=tmp_path / 'logs',
+    )
+    installer = SimpleNamespace(layout=layout, transfer=None, source_host='')
+    supervisor = SimpleNamespace(log_tail=lambda: 'supervisor log tail')
+    manager = SimpleNamespace(installer=installer, supervisor=supervisor, start_timeout=120)
+    engine = SimpleNamespace(manager=manager)
+    app = SimpleNamespace(state=SimpleNamespace(
+        local_engines=SimpleNamespace(resolve=lambda recipe_id: (engine, None))))
+
+    def timeout(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs.get('timeout'))
+
+    server = SimpleNamespace(should_exit=False, run=lambda **kwargs: None)
+    monkeypatch.setenv('HF_ENDPOINT', 'http://127.0.0.1:9')
+    monkeypatch.setattr(module, 'create_app', lambda: app)
+    monkeypatch.setattr(module.uvicorn, 'Config', lambda app, **kwargs: app)
+    monkeypatch.setattr(module.uvicorn, 'Server', lambda config: server)
+    monkeypatch.setattr(module.subprocess, 'run', timeout)
+    with pytest.raises(subprocess.TimeoutExpired):
+        module.exercise(workspace, (), [])
+    assert policy_path.read_text(encoding='utf-8') == '[policy]\nmode = "official-only"\n'
+    policy = local_download_sources.policy_for(layout.root.parent)
+    assert policy.mode == 'official-only'
+    assert all(mirrors == [] for mirrors in policy.mirrors.values())

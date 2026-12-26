@@ -385,8 +385,8 @@ class CreationGeneration(GenerationRuntime):
             from opendirector.domain.media.image_output import resolve_image_output
             params['size'] = resolve_image_output(config, input_rules(config), intent)
             if config['protocol'] == 'comfyui':
-                from opendirector.integrations.comfyui import moss_sampling
-                params = dict(size=params['size'], seed=new_seed(), **moss_sampling(config))
+                from opendirector.integrations.comfyui import comfy_image_sampling
+                params = dict(size=params['size'], seed=new_seed(), **comfy_image_sampling(config))
             if input_rules(config)['profile'] == 'vllm-omni-moss-image':
                 if adapter := config.get('imageAdapter'):
                     params.update(adapter['sampling'], imageAdapterId=adapter['id'])
@@ -670,7 +670,7 @@ class CreationGeneration(GenerationRuntime):
         if job.status == 'interrupted' and job.phase == 'queued' and failure is not None:
             if failure.category == 'local' and failure.stage == 'prepare':
                 return True
-        return self._dispatch_path(job.projectId, job.id, 'dispatch-pending').exists()
+        return self._undispatched(job) and self._dispatch_path(job.projectId, job.id, 'dispatch-pending').exists()
 
     async def _run(self, task, pinned, config, mode='submit'):
         claim = self._dispatch_claim(task['projectId'], task['id'])
@@ -1796,8 +1796,8 @@ class CreationGeneration(GenerationRuntime):
                     valid = draft_connection_matches(config, job)
                 if valid and job.inputSnapshot.spec.kind == 'image':
                     if config['protocol'] == 'comfyui':
-                        from opendirector.integrations.comfyui import moss_sampling_matches
-                        valid = moss_sampling_matches(config, job.adapterParameters)
+                        from opendirector.integrations.comfyui import comfy_image_sampling_matches
+                        valid = comfy_image_sampling_matches(config, job.adapterParameters)
                     else:
                         valid = config.get('imageAdapter', {}).get('id') == job.adapterParameters.get('imageAdapterId')
                 if valid and job.inputSnapshot.spec.kind == 'audio' and job.inputSnapshot.spec.parameters.voiceSelection is not None:

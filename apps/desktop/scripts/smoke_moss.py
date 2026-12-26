@@ -16,14 +16,16 @@ import uvicorn
 from fastapi.testclient import TestClient
 
 from opendirector import local_hardware
-from opendirector.local_h3 import catalog, moss
-from opendirector.local_h3.moss_runtime import MossManager
+from opendirector.local_comfyui import catalog
+from opendirector.local_comfyui.models import moss
+from opendirector.local_comfyui.image_runtime import MossManager
+from opendirector.workspace_directories import ensure_private
 from opendirector_api.main import create_app
 
 
 def configure_download_sources(workspace: Path) -> Path:
-    path = workspace / '.opendirector' / 'local-inference' / 'download-sources.toml'
-    path.parent.mkdir(parents=True, exist_ok=True)
+    directory = ensure_private(workspace / '.opendirector' / 'local-inference')
+    path = directory / 'download-sources.toml'
     path.write_text('[policy]\nmode = "official-only"\n', encoding='utf-8')
     return path
 
@@ -182,12 +184,16 @@ def exercise(workspace, weights, received):
         layout = installer.layout
         assert layout.root == workspace.resolve() / '.opendirector/local-inference/local-moss-sft'
         assert not layout.source.exists() and not layout.python.exists()
-        server = uvicorn.Server(uvicorn.Config(app, log_level='warning'))
+        server = uvicorn.Server(uvicorn.Config(app, log_level='warning', timeout_graceful_shutdown=15))
         thread = Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
         thread.start()
         try:
+            setup_seconds = 900
+            launch_seconds = engine.manager.start_timeout + 30
+            print(f'MOSS smoke: portable from GitHub, setup {setup_seconds}s, launch {launch_seconds}s', flush=True)
             subprocess.run(['node', Path(__file__).with_name('smoke-moss.mjs'), base,
-                            os.environ['HF_ENDPOINT'] + '/v1'], check=True, timeout=960)
+                            os.environ['HF_ENDPOINT'] + '/v1', str(setup_seconds), str(launch_seconds)],
+                           check=True, timeout=setup_seconds + launch_seconds + 60)
             record = httpx.get(base + url, headers=headers).raise_for_status().json()['deployment']
             supervisor = engine.manager.supervisor
             port = supervisor.running().port
@@ -210,7 +216,9 @@ def exercise(workspace, weights, received):
             raise
         finally:
             server.should_exit = True
-            thread.join(30)
+            thread.join(60)
+            if thread.is_alive():
+                raise RuntimeError('The first desktop API did not shut down before the restart test')
         assert record['state'] == 'ready' and record['configId'] and record['accelerated'], record
         subprocess.run([layout.python, '-s', '-X', 'utf8', '-c', '''
 import ctypes, sys, torch, torchvision, torchaudio

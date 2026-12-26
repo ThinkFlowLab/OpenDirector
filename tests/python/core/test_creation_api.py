@@ -762,6 +762,84 @@ def test_canvas_owner_survives_expiry_and_server_restart_until_takeover(tmp_path
         assert other.post(path + '/open-canvas', headers={**allow_preview, **editor}).json()['editing'] == {'mode': 'edit'}
 
 
+def test_idle_claim_is_atomic_and_never_displaces_an_editor(api):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    client, local = api
+    path, command, _ = create(client)
+    pid = command['projectId']
+    endpoint = path + '/edit-session'
+    claim = endpoint + '/claim-if-free'
+    headers = {'X-OpenDirector-Idle-Claim': '1', 'X-OpenDirector-Allow-Preview': 'true',
+               'X-OpenDirector-Client-Partition': 'profile'}
+    owner, *viewers = [
+        {**headers, 'X-OpenDirector-Session': str(uuid4()), 'X-OpenDirector-Page': page}
+        for page in ['owner', 'a', 'b']
+    ]
+    assert client.post(path + '/open-canvas', headers=owner).json()['editing'] == {'mode': 'edit'}
+    with local.lease_db_write() as db:
+        db.execute('UPDATE sessions SET detached_at=0 WHERE project_id=?', (pid,))
+    for viewer in viewers:
+        assert client.post(path + '/open-canvas', headers=viewer).json()['editing'] == {'mode': 'preview'}
+        assert client.post(claim, headers=viewer).json() == {'mode': 'preview'}
+        assert client.get(endpoint, headers=viewer).json() == {'mode': 'preview'}
+    assert client.get(endpoint, headers=owner).json() == {'mode': 'edit'}
+    assert client.delete('/api/creation/sessions/' + owner['X-OpenDirector-Session'], headers=owner).is_success
+    assert client.get(endpoint).json() == {'mode': 'preview'}
+    assert client.get(endpoint, headers=viewers[0]).json() == {'mode': 'preview', 'available': True}
+
+    ready = Barrier(2)
+
+    def race(viewer):
+        ready.wait(5)
+        return client.post(claim, headers=viewer).json()['mode']
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        modes = list(pool.map(race, viewers))
+    assert sorted(modes) == ['edit', 'preview']
+    winner = viewers[modes.index('edit')]
+    assert client.post(claim, headers=winner).json() == {'mode': 'edit'}
+    stale = {**winner, 'X-OpenDirector-Page': 'stale'}
+    assert client.post(claim, headers=stale).json() == {'mode': 'preview'}
+    assert client.get(endpoint, headers=stale).json() == {'mode': 'preview'}
+    assert client.delete('/api/creation/sessions/' + winner['X-OpenDirector-Session'], headers=stale).is_success
+    assert client.post(path + '/commands', json=rename(command), headers=owner).status_code == 409
+    assert client.post(path + '/commands', json=rename(command), headers=winner).json()['status'] == 'applied'
+
+
+def test_switch_releases_previous_project_and_late_idle_claim_cannot_move_session(api, monkeypatch):
+    client, _ = api
+    first, previous, _ = create(client)
+    second, current, _ = create(client, name='Next project')
+    headers = {'X-OpenDirector-Idle-Claim': '1', 'X-OpenDirector-Allow-Preview': 'true',
+               'X-OpenDirector-Client-Partition': 'profile', 'X-OpenDirector-Page': 'a'}
+    events = []
+    monkeypatch.setattr(client.app.state.event_hub, 'publish_edit_session', events.append)
+    for path in (first, second):
+        assert client.post(path + '/open-canvas', headers=headers).json()['editing'] == {'mode': 'edit'}
+    assert [str(event) for event in events] == [previous['projectId'], previous['projectId'], current['projectId']]
+    assert client.get(first + '/edit-session', headers=headers).json()['available']
+    assert client.post(first + '/edit-session/claim-if-free', headers=headers).json() == {'mode': 'preview'}
+    assert client.get(second + '/edit-session', headers=headers).json() == {'mode': 'edit'}
+
+
+def test_idle_claim_is_local_web_only(tmp_path):
+    from opendirector_api.lan import LanAccess
+
+    access = LanAccess('192.168.1.5', 18000, b'a' * 40)
+    headers = {'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4()), 'X-OpenDirector-Idle-Claim': '1',
+               'X-OpenDirector-Page': 'a', 'X-OpenDirector-Client-Partition': 'profile'}
+    for options in ({'desktop_updates': object()}, {'lan_access': access}):
+        base = 'https://' + access.authority if 'lan_access' in options else 'http://testserver'
+        with TestClient(create_app(LocalProjects(tmp_path), **options), base_url=base, headers=headers) as client:
+            if 'lan_access' in options:
+                client.auth = ('od', 'a' * 40)
+            path, _, _ = create(client, name='LAN' if 'lan_access' in options else 'Desktop')
+            assert client.get(path + '/edit-session').json() == {'mode': 'preview'}
+            assert client.post(path + '/edit-session/claim-if-free').status_code == 404
+
+
 def test_uploads_can_be_staged_during_project_publication(api, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
@@ -809,11 +887,13 @@ async def test_event_hub_coalesces_dirty_flags_and_preserves_terminal_phase():
     hub.publish_job_phase(pid, 'job-2', 'finishing')
     hub.publish_job_activity(pid, 'job-2', {'stage': 'queued', 'confirmedAt': 10})
     hub.publish_job_activity(pid, 'job-2', {'stage': 'running', 'confirmedAt': 20})
-    hub.publish_assistant_runs(pid, {'active': ['conv-1']})
+    hub.publish_assistant_runs(pid, {'active': ['conv-2']}, 'conv-2')
+    hub.publish_assistant_runs(pid, {'active': []}, 'conv-2')
+    hub.publish_assistant_runs(pid, {'active': ['conv-1']}, 'conv-1')
     commit, edit, runs, phases, activity, deleted = hub.drain(sub)
     assert commit is True
     assert edit is True
-    assert runs == {'active': ['conv-1']}
+    assert runs == {'active': ['conv-1'], 'changedConversationIds': ['conv-1', 'conv-2']}
     assert phases == {'job-1': None, 'job-2': 'finishing'}
     assert activity == {'job-2': {'stage': 'running', 'confirmedAt': 20}}
     assert deleted is False
@@ -821,8 +901,10 @@ async def test_event_hub_coalesces_dirty_flags_and_preserves_terminal_phase():
     assert hub.snapshot_job_activity(pid) == {'job-2': {'stage': 'running', 'confirmedAt': 20}}
     assert hub.snapshot_assistant_runs(pid) == {'active': ['conv-1']}
 
+    hub.publish_assistant_runs(pid, {'active': []}, 'conv-1')
     hub.publish_job_activity(pid, 'job-2', None)
     commit, edit, runs, phases, activity, deleted = hub.drain(sub)
+    assert runs == {'active': [], 'changedConversationIds': ['conv-1']}
     assert activity == {'job-2': None}
     assert hub.snapshot_job_activity(pid) == {}
     hub.publish_project_deleted(pid)
@@ -931,6 +1013,7 @@ async def check_subscribe_protocol_2_emits_bootstrap_hub_frames_and_deletion(tmp
                 (b'host', b'127.0.0.1'),
                 (b'x-opendirector-request', b'1'),
                 (b'x-opendirector-session', owner.encode('ascii')),
+                (b'x-opendirector-idle-claim', b'1'),
             ],
         }
 
@@ -996,6 +1079,10 @@ async def check_subscribe_protocol_2_emits_bootstrap_hub_frames_and_deletion(tmp
             assert [f for f in frames if f['type'] == 'job_phase'][-1]['data'] == {'jobId': 'job-boot', 'phase': None}
             assert [f for f in frames if f['type'] == 'job_activity'][-1]['data'] == {'jobId': 'job-boot', 'activity': None}
 
+            assert client.delete('/api/creation/sessions/' + other).is_success
+            available = await next_frame()
+            assert available['type'] == 'edit_session'
+            assert available['data'] == {'mode': 'preview', 'available': True}
             hub.publish_project_deleted(project_id)
             deleted_frame = await next_frame()
             assert deleted_frame == {'type': 'project_deleted', 'projectId': project_id, 'data': {}}

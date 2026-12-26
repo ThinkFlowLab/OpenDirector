@@ -5,10 +5,21 @@ from pathlib import Path
 import stat
 
 from opendirector.domain.projects import ProjectError
+from opendirector.workspace_directories import is_reparse_or_link
 
 
 class ExecutionFileInputError(ProjectError):
     pass
+
+
+_ROOTS = {'/': '/', **{f'{letter}:\\': f'{letter}:\\' for letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'}}
+
+
+def _anchor_root(anchor: str) -> str:
+    root = _ROOTS.get(anchor.upper() if len(anchor) == 3 else anchor)
+    if root is None:
+        raise ExecutionFileInputError('执行文件路径必须是绝对路径。')
+    return root
 
 
 @contextmanager
@@ -19,7 +30,7 @@ def _posix_file(work, parts, create, allow_empty=False):
         # The filesystem root is the anchor. Opening an absolute work path
         # directly would still follow links in its ancestors. Retain every
         # descriptor so replacing a directory cannot retarget later lookups.
-        parent = os.open(work.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        parent = os.open(_anchor_root(work.anchor), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         stack.callback(os.close, parent)
         for part in work.parts[1:]:
             parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
@@ -96,22 +107,6 @@ def execution_file(execution_directory: Path, path: str, *, create=False, allow_
         if create:
             stream.flush()
             os.fsync(stream.fileno())
-
-
-def is_reparse_or_link(path: Path) -> bool:
-    if path.is_symlink():
-        return True
-    is_junction = getattr(path, 'is_junction', None)
-    if callable(is_junction) and is_junction():
-        return True
-    if os.name == 'nt' and os.path.lexists(path):
-        try:
-            attrs = getattr(os.lstat(path), 'st_file_attributes', 0)
-            if attrs & 0x400:
-                return True
-        except OSError:
-            return True
-    return False
 
 
 def validate_execution_subdir(execution_directory: Path, path: str, *, create: bool = False) -> Path:

@@ -391,7 +391,8 @@ class LocalProjects:
         return row["page_id"] if row else None
 
     def acquire_edit_lease(self, db: sqlite3.Connection, project: dict[str, str], session: str, *,
-                           persistent=False, allow_preview=False, client_partition: str = "", page_id: str = "", kind: str = "browser") -> bool:
+                           persistent=False, allow_preview=False, client_partition: str = "", page_id: str = "",
+                           kind: str = "browser", recover_detached: bool = True) -> bool:
         identifier(session)
         now = time.time()
         previous = db.execute("SELECT kind FROM sessions WHERE id=? AND expires>?", (session, now)).fetchone()
@@ -406,7 +407,7 @@ class LocalProjects:
         editor = self.editor(db, project["id"], now=now)
         if editor and editor["id"] != session:
             can_self_heal = (
-                bool(client_partition)
+                recover_detached and bool(client_partition)
                 and editor["client_partition"] == client_partition
                 and int(editor["conn_count"] or 0) == 0
                 and editor["detached_at"] is not None
@@ -526,15 +527,29 @@ class LocalProjects:
                 if not coordinator.pending_detaches:
                     return
 
-    def editing_state(self, db, project_id, session):
+    def editing_state(self, db, project_id, session, *, report_idle=False, page_id=""):
         editor = self.editor(db, project_id)
+        if report_idle:
+            if not editor:
+                return {'mode': 'preview', 'available': True}
+            if editor['id'] == session and page_id and self.session_page(db, session) != page_id:
+                return {'mode': 'preview'}
         return {'mode': 'edit' if editor and editor['id'] == session else 'preview'}
 
-    def take_edit_ownership(self, db, project, session, *, persistent=True, client_partition: str = "", page_id: str = ""):
-        db.execute("DELETE FROM sessions WHERE id=? AND kind='cli'", (session,))
+    def take_edit_ownership(self, db, project, session, *, persistent=True, client_partition: str = "", page_id: str = "",
+                            only_if_free=False):
         editor = self.editor(db, project['id'])
-        if editor and editor['id'] != session:
-            db.execute("DELETE FROM sessions WHERE id=?", (editor['id'],))
+        if only_if_free:
+            if editor:
+                same = (editor['id'] == session and editor['client_partition'] == client_partition
+                        and self.session_page(db, session) == page_id and editor['path'] == project['path'])
+                return {'mode': 'edit' if same else 'preview'}
+            if db.execute("SELECT 1 FROM sessions WHERE id=?", (session,)).fetchone():
+                return {'mode': 'preview'}
+        else:
+            db.execute("DELETE FROM sessions WHERE id=? AND kind='cli'", (session,))
+            if editor and editor['id'] != session:
+                db.execute("DELETE FROM sessions WHERE id=?", (editor['id'],))
         self.acquire_edit_lease(db, project, session, persistent=persistent, client_partition=client_partition, page_id=page_id)
         return self.editing_state(db, project['id'], session)
 

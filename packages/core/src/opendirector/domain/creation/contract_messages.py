@@ -67,6 +67,10 @@ CONTRACT_MESSAGES = {
         '工作簿超出读取限制。请拆分工作表或缩小数据范围后重试。',
         'Workbook exceeds the read limit. Split the sheets or reduce the data range and try again.',
     ),
+    'document_incomplete': (
+        '无法完整放入画布。请简化或拆分表格，保存公式计算结果后重试。',
+        'Cannot place the entire document. Simplify or split tables and save formula results before retrying.',
+    ),
     'asset_not_readable': (
         '无法读取该素材。请选择支持的文档、工作簿、逗号分隔文件或不超过 65,536 字节的文本素材。',
         'Cannot read this asset. Choose DOCX, XLSX, CSV or a text asset up to 64 KB (65,536 bytes).',

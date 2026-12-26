@@ -34,6 +34,13 @@ The OpenCode hang tracked as #162 is unrelated and was not verified here.
 - Release checks 先运行静态门禁，再并行运行 Python、前端/打包、浏览器旅程和桌面安装检查。测试线失败不取消其他测试线。最终汇总允许按变更范围跳过的检查和明确关闭的静态检查。判别时同时查看静态检查、各测试线和最终汇总。
 - Release checks runs the static gate first, followed by independent Python, frontend/package, browser and desktop installer checks. The aggregate accepts skips justified by the change scope or an explicitly disabled static gate. Check the static result, individual jobs and aggregate when diagnosing a failure.
 
+## Local model settings and restart checks / 本地模型设置与重启检查
+
+- [Live folders](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/51941879905/job/160594234642) received HTTP 409 while the picker still ignored Escape. Delay response parsing to reproduce the blocked Settings click. Wait for the picker alert, press Escape and verify the picker closes. / 文件夹选择器收到 409 时仍可能忽略 Escape。延迟解析响应可复现设置按钮被遮挡。应等错误提示出现后再按 Escape，并确认选择器已关闭。
+- [Windows x64 MOSS](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/51941879905/job/160594234701) reached ready, then a connection reset preceded a restart blocked by the first host’s `manager.lock`. Check the first host’s shutdown before investigating the cleanup error. Match the desktop server’s graceful shutdown deadline and verify the server thread exits before restart. / Windows x64 上 MOSS 首次启动成功，连接重置后重启却遇到旧服务仍持有的 `manager.lock`。先检查首次关闭过程，再处理临时目录清理错误。冒烟测试应与桌面服务使用相同的优雅关闭时限，重启前确认服务线程已退出。
+- [MOSS cold start](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/51947355476/job/160611554531) timed out about 12 seconds after the last fixture weight request. Check the stage in the browser log. Stage 3 gets a separate deadline of `manager.start_timeout` plus 30 seconds for registration and polling. Verify **Done**, the saved model selection, stop, and restart without new downloads. / MOSS 最后一次请求测试权重约 12 秒后，浏览器等待超时。先查看日志中的部署阶段。第 3 阶段单独计时，在 `manager.start_timeout` 基础上为注册和轮询预留 30 秒。仍需验证**完成**、保存的模型选择、停止及重启复用权重。
+- [MOSS setup](https://github.com/ThinkFlowLab/OpenDirector/actions/runs/51947355476/job/160620426927) timed out in stage 1 at 13% of the portable archive from `gh-proxy.com`. Check the source and speed before investigating cleanup errors. Only the smoke workspace disables `comfyui-portable` mirrors. It downloads the archive and extractor directly from GitHub and verifies their checksums. / MOSS 第 1 阶段从 `gh-proxy.com` 下载便携包至 13% 时超时。先检查下载源和速度，再排查清理错误。仅冒烟测试工作区禁用 `comfyui-portable` 镜像，直接从 GitHub 下载便携包和解压工具并校验文件。
+
 ## 已知时序敏感模式（2026-11 观测）
 
 | 模式 | 涉及用例 | 现象 |
@@ -85,6 +92,34 @@ Windows 中等待原生成任务实际进入受控等待后再发送助手消息
 本地验证还需为原生技能读取设置独立且可写的上述三个 XDG 目录，避免全局 OpenCode 日志无权限造成
 `agent_dependency_unavailable`。本地中英文上传、延迟订阅及完整生产预览与开发服务器旅程已通过；
 Linux CI 和要求的 Node 24.22.1 环境仍需单独验证。
+
+## Canvas created-node undo and workspace autosave
+
+`tests/browser/canvas/created_node_focus.mjs` reads a `canvas_item` revision for
+the affected node and then submits `history.undo`. The browser workspace also
+persists canvas changes on a debounced autosave. When that save advances the
+item revision between the read and POST, the server rejects the stale supplied
+`expectedVersions` with `revision_conflict` even though the history operation is
+valid. `tests/browser/support/workspaceCommand.mjs` waits for the saved
+workspace state before reading, retries only a rejected receipt whose issues
+all name `revision_conflict` for the requested canvas item with a freshly read
+revision, and fails on other issues or exhausted bounded attempts; product
+history and save rules stay unchanged. `tests/browser/canvas/created_node_focus_retry.mjs`
+uses the isolated fixture API, Vite and Chromium to advance the item revision
+deterministically between GET and POST, checks that a stale one-shot undo
+receives `revision_conflict`, and verifies one retried undo applies while
+retaining viewport, selection and assistant focus.
+
+`created_node_focus.mjs` 先用受影响节点的 `canvas_item` revision 提交
+`history.undo`，而画布工作区的防抖自动保存可能在读取与提交之间推进该
+revision，导致服务端拒绝过期的 `expectedVersions` 并返回
+`revision_conflict`，即使历史操作本身有效。测试辅助模块先等待工作区保存
+状态，仅在 receipt 为 `rejected` 且全部 issue 都是请求节点的
+`revision_conflict` 时读取新 revision 做有限重试；其它问题或重试耗尽直接
+失败，不改变产品历史或保存规则。确定性浏览器回归在真实隔离 API、Vite 与
+Chromium 中于 GET 与 POST 之间推进 revision，验证第一次过期的一次性 undo
+返回 `revision_conflict`，重试后的单次 undo 成功，且视口、选择与助手焦点
+保持不变。
 
 ## Canvas pointer tests at reduced zoom
 
