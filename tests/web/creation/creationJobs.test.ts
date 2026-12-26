@@ -4,11 +4,14 @@ import {
   creationJobs,
   creationJobPreview,
   applyCreationPreview,
+  generationProjectionNeedsRefresh,
 } from "../../../apps/web/src/backend/creationJobs.ts";
 import { creationClient } from "../../../apps/web/src/backend/creationClient.ts";
-import type { ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
+import type { GenerationFailure, Job, ProjectSnapshot } from "../../../apps/web/src/contracts/generated.ts";
+import { videoIssuesByNode } from "../../../apps/web/src/features/canvas/generationActivity.ts";
 import projectFixture from "../../fixtures/creation-project.json" with { type: "json" };
 import { recoverGeneration } from "../../../apps/web/src/backend/generation.ts";
+import { getActiveLocale, setActiveLocale } from "../../../apps/web/src/i18n/messages.ts";
 import {
   generationTaskActions,
   parseGenerationJob,
@@ -18,6 +21,13 @@ import {
 import {
   JobFailureNotifications,
 } from "../../../apps/web/src/features/canvas/workspace/jobFailureNotifications.ts";
+
+test("generation projection refreshes on live revision changes at the same cursor", () => {
+  assert.equal(generationProjectionNeedsRefresh(5, 5, "zh-CN", "zh-CN", 2, 2), false);
+  assert.equal(generationProjectionNeedsRefresh(5, 5, "zh-CN", "zh-CN", 3, 2), true);
+  assert.equal(generationProjectionNeedsRefresh(5, 5, "en-US", "zh-CN", 2, 2), true);
+  assert.equal(generationProjectionNeedsRefresh(5, 4, "zh-CN", "zh-CN", 2, 2), true);
+});
 
 // Creation Jobs
 {
@@ -39,6 +49,250 @@ import {
       active,
     };
   }
+
+  function videoFailure(patch: Partial<Job> = {}, error: Partial<GenerationFailure> = {}): Job {
+    const { active } = fixture();
+    return {
+      ...active,
+      originItemId: "video-node",
+      status: "failed",
+      phase: "poll",
+      recovery: "retry",
+      resumeAllowed: false,
+      externalTaskId: "original-task",
+      inputSnapshot: {
+        ...active.inputSnapshot,
+        spec: {
+          ...active.inputSnapshot.spec,
+          kind: "video",
+          parameters: {
+            generateAudio: true, videoMode: "first_frame", durationSeconds: 4,
+            aspectRatio: "16:9", resolution: "480P",
+          },
+        },
+      },
+      execution: {
+        kind: "video", durationSeconds: 4, size: "832x480", resolution: "480P",
+        fps: 24, numFrames: 107, numInferenceSteps: 20, guidanceScale: null,
+        seed: null, watermark: null, generateAudio: null,
+      },
+      errorDetails: {
+        stage: "poll", category: "input", providerStatus: "failed",
+        message: "生成服务拒绝了输入内容或参数。", suggestion: "private provider text",
+        ...error,
+      },
+      ...patch,
+    };
+  }
+
+  test("reopening a video node localizes its terminal failure and next step without exposing raw diagnostics", () => {
+    const { snapshot } = fixture();
+    const failed = videoFailure();
+    const locale = getActiveLocale();
+    try {
+      for (const language of ["zh-CN", "en-US"] as const) {
+        setActiveLocale(language);
+        const rows = creationJobs({ ...snapshot, jobs: [structuredClone(failed)] });
+        const row = videoIssuesByNode(rows).get("video-node")!;
+        assert.equal(row.taskId, failed.id);
+        assert.equal(row.videoIssue?.kind, "failed");
+        assert.match(row.videoIssue!.detail, language === "zh-CN"
+          ? /拒绝.*检查提示词/ : /rejected.*Check the prompt/);
+        assert.doesNotMatch(row.videoIssue!.detail, /private provider text/);
+        assert.equal(generationTaskActions(row, true).recover, false);
+      }
+    } finally {
+      setActiveLocale(locale);
+    }
+  });
+
+  test("video recovery follows the receipt even when polling and downloading use the same remote ID", () => {
+    const { snapshot } = fixture();
+    const project = (job: Job) => creationJobs({ ...snapshot, jobs: [job] })[0]!;
+    const remote = { status: "interrupted", recovery: "remote", resumeAllowed: true } as const;
+    const transport = { category: "temporary", providerStatus: null, message: "生成服务连接超时或中断。" } as const;
+    const poll = videoFailure(remote, transport);
+    const download = videoFailure(remote, { ...transport, stage: "download" });
+    for (const [job, kind] of [
+      [poll, "waiting"],
+      [download, "download"],
+      [{ ...download, recovery: "download", externalTaskId: null }, "download"],
+      [{ ...poll, runningHubSucceededAt: "2026-12-14T10:00:00Z" }, "download"],
+      [{ ...poll, recovery: "local" }, "interrupted"],
+    ] as const) {
+      const row = project(job);
+      assert.equal(row.videoIssue?.kind, kind);
+      assert.equal(row.taskId, job.id);
+      assert.equal(generationTaskActions(row, true).recover, true);
+    }
+    const unknown = project(videoFailure(
+      { status: "interrupted", phase: "submit", externalTaskId: null, recovery: "review" },
+      { ...transport, category: "submission_unknown", stage: "submit" },
+    ));
+    assert.equal(unknown.videoIssue?.kind, "unknown");
+    assert.equal(generationTaskActions(unknown, true).recover, false);
+    assert.equal(generationTaskActions(project({ ...download, resumeAllowed: false }), true).recover, false);
+    assert.equal(generationTaskActions(project({
+      ...poll, cancelRequested: true, remoteCancellation: "confirmed",
+    }), true).recover, false);
+    const timeout = project(videoFailure(remote, { ...transport, httpStatus: 504 }));
+    assert.match(timeout.videoIssue!.title, /超时|timed out/i);
+    const blocked = project(videoFailure(remote, {
+      ...transport, stage: "download", message: "生成结果地址解析为非公网地址，下载已停止。",
+    }));
+    assert.match(blocked.videoIssue!.detail, /域名解析|DNS/);
+    const denied = project(videoFailure(remote, {
+      ...transport, category: "authentication", message: "生成服务鉴权失败。",
+    }));
+    assert.match(denied.videoIssue!.detail, /API key/i);
+  });
+
+  test("video download keeps a structured access failure actionable in the node and history", () => {
+    const { snapshot } = fixture();
+    const locale = getActiveLocale();
+    try {
+      for (const language of ["zh-CN", "en-US"] as const) {
+        setActiveLocale(language);
+        for (const category of ["authentication", "permission"] as const) {
+          const job = videoFailure(
+            { status: "interrupted", recovery: "remote", resumeAllowed: true },
+            { stage: "download", providerStatus: null, category, message: "生成结果下载失败。" },
+          );
+          const [row] = creationJobs({ ...snapshot, jobs: [job] });
+          assert.equal(row!.videoIssue?.kind, "download");
+          const reason = category === "authentication" ? /鉴权失败|authentication failed/i : /拒绝了访问|denied access/i;
+          assert.match(row!.videoIssue!.detail, reason);
+          assert.match(row!.videoIssue!.detail, /API key/i);
+          assert.equal(row!.message, row!.videoIssue!.detail);
+          assert.equal(generationTaskActions(row!, true).recover, true);
+        }
+      }
+    } finally {
+      setActiveLocale(locale);
+    }
+  });
+
+  test("a healthy remote poll stays active and a stalled result transfer retains its own timeout", () => {
+    const { snapshot } = fixture();
+    const active = videoFailure({ status: "running", phase: "poll", errorDetails: null,
+      createdAt: "2025-01-01T00:00:00Z", recovery: "remote", resumeAllowed: false });
+    const rows = creationJobs({ ...snapshot, jobs: [videoFailure(), active] });
+    assert.equal(videoIssuesByNode(rows).size, 0);
+    assert.equal(rows[0]!.status, "running");
+    assert.equal(generationTaskActions(rows[0]!, true).recover, false);
+    const transfer = videoFailure(
+      { status: "interrupted", recovery: "remote", resumeAllowed: true },
+      { stage: "download", category: "temporary", message: "下载生成结果时，等待超过允许时长。", providerStatus: null },
+    );
+    const [row] = creationJobs({ ...snapshot, jobs: [transfer] });
+    assert.equal(row!.videoIssue?.kind, "download");
+    assert.match(row!.videoIssue!.title, /下载超时|download timed out/i);
+    assert.equal(generationTaskActions(row!, true).recover, true);
+  });
+
+  test("the node and history give the same save-limit guidance for declared and streaming video", () => {
+    const { snapshot } = fixture();
+    const locale = getActiveLocale();
+    try {
+      for (const language of ["zh-CN", "en-US"] as const) {
+        setActiveLocale(language);
+        for (const sizeKind of ["total", "received"] as const) {
+          const job = videoFailure(
+            { recovery: "download", resumeAllowed: true },
+            { stage: "download", category: "local", httpStatus: 413, providerStatus: null,
+              videoSaveLimit: { bytes: 1048577, limitBytes: 1048576, sizeKind } },
+          );
+          const [row] = creationJobs({ ...snapshot, jobs: [job] });
+          assert.equal(row!.videoLimitExceeded, true);
+          assert.equal(row!.videoIssue?.kind, "download");
+          assert.equal(row!.videoIssue!.detail, row!.message);
+          assert.match(row!.videoIssue!.detail, language === "zh-CN" ? /1 MiB.*通用设置/ : /1 MiB.*General settings/);
+          assert.equal(/总大小未知|total size is unknown/.test(row!.videoIssue!.detail), sizeKind === "received");
+          assert.equal(generationTaskActions(row!, true).recover, true);
+        }
+      }
+    } finally {
+      setActiveLocale(locale);
+    }
+  });
+
+  test("only the latest video attempt can flag a node, independently of other jobs or old previews", () => {
+    const { snapshot, active } = fixture();
+    const failed = videoFailure();
+    const other = videoFailure({ originItemId: "other-video" });
+    for (const status of ["queued", "running", "succeeded", "cancelled"] as const) {
+      const next = { ...failed, id: crypto.randomUUID(), status, errorDetails: null };
+      const rows = creationJobs({ ...snapshot, jobs: [failed, other, next] });
+      assert.deepEqual([...videoIssuesByNode(rows).keys()], ["other-video"]);
+    }
+    const rows = creationJobs({
+      ...snapshot, jobs: [failed, { ...active, originItemId: failed.originItemId }],
+    });
+    assert.equal(videoIssuesByNode(rows).get("video-node")?.id, failed.id);
+  });
+
+  test("history distinguishes the recorded Harness execution model from its selection", () => {
+    const { snapshot, active } = fixture();
+    const job = {
+      ...active,
+      inputSnapshot: {
+        ...active.inputSnapshot,
+        model: {
+          ...active.inputSnapshot.model,
+          connectionType: "harness" as const,
+          modelId: "codex-agent",
+          harnessModelId: "selected-a",
+          harnessModelExplicit: true,
+        },
+      },
+    };
+    const rows = creationJobs({ ...snapshot, jobs: [job, { ...job, id: "finished", harnessExecutionModelId: "reported-b" }] });
+    assert.match(rows[0]!.generationSource!.label, /Codex/);
+    assert.equal(rows[0]!.generationSource!.executionModel, "reported-b");
+    assert.equal(rows[1]!.generationSource!.executionModel, undefined);
+    assert.equal(rows[1]!.generationSource!.selectedModel, "selected-a");
+    assert.equal(creationJobs(snapshot)[0]!.generationSource!.label, active.inputSnapshot.model.modelId);
+  });
+
+  test("the Chinese canvas notification keeps Harness recovery instructions", () => {
+    const { snapshot, active } = fixture();
+    const model = { ...active.inputSnapshot.model, protocol: "harness_cli" as const };
+    for (const [category, providerCode, expected] of [
+      ["submission_unknown", "harness_connection_lost", /先核对/],
+      ["submission_unknown", "harness_timeout", /先核对/],
+      ["protocol", "harness_text_invalid", /检查原结果/],
+    ] as const) {
+      const job = {
+        ...active, status: "failed" as const, inputSnapshot: { ...active.inputSnapshot, model },
+        errorDetails: { category, providerCode, stage: "submit" as const, message: "生成失败。", suggestion: "" },
+      };
+      const [row] = creationJobs({ ...snapshot, jobs: [job] });
+      assert.match(row!.failure!, expected);
+    }
+  });
+
+  test("catalogue timeouts say the generation was not sent in both locales", () => {
+    const { snapshot, active } = fixture();
+    const job = {
+      ...active, status: "failed" as const,
+      errorDetails: {
+        category: "temporary" as const, stage: "submit" as const, providerCode: "harness_catalog_timeout",
+        message: "读取 Harness 模型列表超时。未提交生成请求，请稍后重试。", suggestion: "可以保留当前能力验证。",
+      },
+    };
+    const previous = getActiveLocale();
+    try {
+      for (const [locale, expected] of [["en-US", /No generation request was sent\. Try again shortly/],
+        ["zh-CN", /未提交生成请求，请稍后重试/]] as const) {
+        setActiveLocale(locale);
+        const [row] = creationJobs({ ...snapshot, jobs: [job] });
+        assert.match(row!.message!, expected);
+        assert.match(row!.failure!, expected);
+      }
+    } finally {
+      setActiveLocale(previous);
+    }
+  });
 
   test("Creation Jobs — fixture / creationJobs", async () => {
     // the history projection retains the execution revision used by confirmed recovery
@@ -83,6 +337,30 @@ import {
       );
       assert.equal(rows.find((j) => j.id === active.id)!.status, "cancelled");
       assert.equal(rows.find((j) => j.id === active.id)!.activityPhase, undefined);
+      const [running] = creationJobs({
+        ...snapshot,
+        jobs: [{
+          ...active,
+          phase: "poll",
+          liveStage: "running",
+          liveConfirmedAt: 1234,
+        }],
+      });
+      assert.equal(running!.activityPhase, "generating");
+      assert.equal(running!.liveStage, "running");
+      assert.equal(running!.liveConfirmedAt, 1234);
+      const [queued] = creationJobs({
+        ...snapshot,
+        jobs: [{
+          ...active,
+          phase: "poll",
+          liveStage: "queued",
+          liveConfirmedAt: 5678,
+        }],
+      });
+      assert.equal(queued!.activityPhase, "queued");
+      assert.equal(queued!.liveStage, "queued");
+      assert.equal(queued!.liveConfirmedAt, 5678);
       release("blob:history");
       const preview = await pending;
       const historical = rows.find((j) => j.id !== active.id)!;

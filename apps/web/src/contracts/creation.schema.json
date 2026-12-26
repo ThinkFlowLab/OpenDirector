@@ -1729,6 +1729,20 @@
             "description": "Provider voice identifier or name; library voices retain provider naming.",
             "title": "Voice"
           },
+          "speechSubjectId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project character canvas item. On save, an omitted voice inherits its compatible default.",
+            "title": "Speechsubjectid"
+          },
           "voiceSelection": {
             "anyOf": [
               {
@@ -2079,6 +2093,7 @@
                   "reference.remove": "#/$defs/ReferenceRemoveCommandOperation",
                   "reference.restore": "#/$defs/ReferenceRestoreCommandOperation",
                   "reference.update": "#/$defs/ReferenceUpdateCommandOperation",
+                  "result.reject": "#/$defs/ResultRejectCommandOperation",
                   "result.select": "#/$defs/ResultSelectCommandOperation",
                   "timeline.create": "#/$defs/TimelineCreateCommandOperation"
                 },
@@ -2147,6 +2162,9 @@
                 },
                 {
                   "$ref": "#/$defs/ResultSelectCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/ResultRejectCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/EditorCreateCommandOperation"
@@ -5650,7 +5668,11 @@
               "missing_object",
               "reference_invalid",
               "result_not_adoptable",
+              "result_not_rejectable",
+              "history_model_restore_required",
+              "image_input_count",
               "image_quality_unsupported",
+              "harness_text_selection_changed",
               "h3_timeline_guides_source_limit",
               "keyframe_unsupported",
               "keyframe_mode",
@@ -5719,6 +5741,10 @@
               "higgsfield_frames",
               "higgsfield_references",
               "higgsfield_prompt",
+              "sandai_model",
+              "sandai_key",
+              "sandai_mode",
+              "sandai_media",
               "opendev_magi_model",
               "opendev_magi_key",
               "opendev_magi_prompt",
@@ -5726,6 +5752,12 @@
               "opendev_magi_reference_count",
               "opendev_magi_local_reference",
               "opendev_magi_reference_model",
+              "harness_image_selection_changed",
+              "harness_settings_changed",
+              "harness_not_ready",
+              "harness_model_unavailable",
+              "harness_settings",
+              "harness_catalog_timeout",
               "capability_unavailable",
               "capability_paused",
               "capability_connection_changed",
@@ -5733,6 +5765,7 @@
               "preview_expired",
               "storage_unavailable",
               "submission_unknown",
+              "generation_submission_unknown",
               "provider_error",
               "audio_music_unsupported",
               "audio_mode_required",
@@ -6093,6 +6126,7 @@
                 "reference.remove": "#/$defs/ReferenceRemoveCommand",
                 "reference.restore": "#/$defs/ReferenceRestoreCommand",
                 "reference.update": "#/$defs/ReferenceUpdateCommand",
+                "result.reject": "#/$defs/ResultRejectCommand",
                 "result.select": "#/$defs/ResultSelectCommand",
                 "timeline.create": "#/$defs/TimelineCreateCommand",
                 "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
@@ -6252,6 +6286,9 @@
                 "$ref": "#/$defs/ResultSelectCommand"
               },
               {
+                "$ref": "#/$defs/ResultRejectCommand"
+              },
+              {
                 "$ref": "#/$defs/EditorCreateCommand"
               },
               {
@@ -6291,7 +6328,8 @@
                 "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
                 "pipeline.plan": "#/$defs/PipelinePlanQuery",
                 "project.get": "#/$defs/ProjectQuery",
-                "receipt.get": "#/$defs/ReceiptQuery"
+                "receipt.get": "#/$defs/ReceiptQuery",
+                "result.feedback": "#/$defs/ResultFeedbackQuery"
               },
               "propertyName": "type"
             },
@@ -6334,6 +6372,9 @@
               },
               {
                 "$ref": "#/$defs/GenerationPrecheckQuery"
+              },
+              {
+                "$ref": "#/$defs/ResultFeedbackQuery"
               }
             ],
             "title": "Query"
@@ -7951,6 +7992,21 @@
       "GenerationSubmit": {
         "additionalProperties": false,
         "properties": {
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Current AI assistant model for this Harness generation attempt. Omit to follow the CLI default.",
+            "title": "Harnessmodelid"
+          },
           "specId": {
             "description": "Include its current generation_spec revision in expectedVersions.",
             "format": "uuid",
@@ -9414,9 +9470,12 @@
             "title": "Responseformat"
           },
           "outputFormat": {
-            "const": "png",
             "default": "png",
-            "description": "Generated image encoding.",
+            "description": "Requested encoding. Auto preserves the format returned by the image tool.",
+            "enum": [
+              "png",
+              "auto"
+            ],
             "title": "Outputformat",
             "type": "string"
           },
@@ -10461,6 +10520,37 @@
             "title": "Phase",
             "type": "string"
           },
+          "liveStage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "queued",
+                  "running"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Service-confirmed stage of a running execution; omitted unless a backend signal supplies it.",
+            "title": "Livestage"
+          },
+          "liveConfirmedAt": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Last confirmed backend response time for a running execution, in Unix milliseconds.",
+            "title": "Liveconfirmedat"
+          },
           "externalTaskId": {
             "anyOf": [
               {
@@ -10501,6 +10591,21 @@
             "default": null,
             "description": "First observed remote success, independent of media download and adoption.",
             "title": "Runninghubsucceededat"
+          },
+          "harnessExecutionModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Model reported at Harness thread start or passed to the text CLI, when known. Excludes internal tool models.",
+            "title": "Harnessexecutionmodelid"
           },
           "providerRequestId": {
             "anyOf": [
@@ -11877,10 +11982,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -11893,6 +11999,7 @@
               "openrouter",
               "higgsfield_open",
               "opendev_magi",
+              "sandai_magi",
               "bigmodel_video",
               "happywan_video",
               "bailian_image",
@@ -11907,7 +12014,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -12078,10 +12186,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -12094,6 +12203,7 @@
               "openrouter",
               "higgsfield_open",
               "opendev_magi",
+              "sandai_magi",
               "bigmodel_video",
               "happywan_video",
               "bailian_image",
@@ -12108,7 +12218,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -12266,10 +12377,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -12282,6 +12394,7 @@
               "openrouter",
               "higgsfield_open",
               "opendev_magi",
+              "sandai_magi",
               "bigmodel_video",
               "happywan_video",
               "bailian_image",
@@ -12296,7 +12409,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -12437,6 +12551,41 @@
             "title": "Modelid",
             "type": "string"
           },
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit CLI model or Harness default observed at job acceptance, when available.",
+            "title": "Harnessmodelid"
+          },
+          "harnessModelExplicit": {
+            "default": false,
+            "description": "Keep the requested Harness model through queueing and recovery.",
+            "title": "Harnessmodelexplicit",
+            "type": "boolean"
+          },
+          "harnessVerificationFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the verified Harness environment at job acceptance.",
+            "title": "Harnessverificationfingerprint"
+          },
           "url": {
             "description": "Provider API base URL.",
             "maxLength": 2048,
@@ -12452,6 +12601,7 @@
               "openrouter",
               "higgsfield_open",
               "opendev_magi",
+              "sandai_magi",
               "bigmodel_video",
               "happywan_video",
               "bailian_image",
@@ -12466,16 +12616,18 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -13886,6 +14038,19 @@
             ],
             "title": "Referencepolicy",
             "type": "string"
+          },
+          "restoreModel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Allow a historical version to replace the selected model. Set only when the user requests that model.",
+            "title": "Restoremodel"
           }
         },
         "required": [
@@ -14903,6 +15068,21 @@
       "PipelineRetry": {
         "additionalProperties": false,
         "properties": {
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Current AI assistant model for this Harness generation attempt. Omit to follow the CLI default.",
+            "title": "Harnessmodelid"
+          },
           "executionId": {
             "description": "Target settled Pipeline execution ID to retry.",
             "format": "uuid",
@@ -14992,6 +15172,21 @@
       "PipelineStart": {
         "additionalProperties": false,
         "properties": {
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Current AI assistant model for this Harness generation attempt. Omit to follow the CLI default.",
+            "title": "Harnessmodelid"
+          },
           "scope": {
             "description": "Target canvas scope to compile and execute.",
             "discriminator": {
@@ -16712,6 +16907,399 @@
         "title": "ResultCheck",
         "type": "object"
       },
+      "ResultFeedback": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "Latest explicit adoption or rejection decision recorded for the result.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured reason for the decision."
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "ResultFeedback",
+        "type": "object"
+      },
+      "ResultFeedbackCount": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "Recorded result decision.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reasonCode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ignored_instruction",
+                  "poor_quality",
+                  "duplicate_content",
+                  "text_error",
+                  "blurry",
+                  "unable_to_generate",
+                  "too_slow",
+                  "ignored_reference",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable reason code; null counts results without a recorded reason, including current adoption without an explicit reason.",
+            "title": "Reasoncode"
+          },
+          "count": {
+            "description": "Number of results with this decision and reason code.",
+            "minimum": 1,
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decision",
+          "count"
+        ],
+        "title": "ResultFeedbackCount",
+        "type": "object"
+      },
+      "ResultFeedbackEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "specId": {
+            "description": "Generation configuration ID.",
+            "format": "uuid",
+            "title": "Specid",
+            "type": "string"
+          },
+          "jobId": {
+            "description": "Generation job ID.",
+            "format": "uuid",
+            "title": "Jobid",
+            "type": "string"
+          },
+          "resultId": {
+            "description": "Generation result ID.",
+            "format": "uuid",
+            "title": "Resultid",
+            "type": "string"
+          },
+          "assetId": {
+            "description": "Result asset ID.",
+            "format": "uuid",
+            "title": "Assetid",
+            "type": "string"
+          },
+          "role": {
+            "description": "Result role in its generation job.",
+            "enum": [
+              "primary",
+              "dubbed_video",
+              "audio_track",
+              "subtitle",
+              "last_frame"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "decision": {
+            "description": "Effective decision for this result; current adoption overrides stale stored rejection feedback.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured reason recorded for the decision."
+          }
+        },
+        "required": [
+          "specId",
+          "jobId",
+          "resultId",
+          "assetId",
+          "role",
+          "decision"
+        ],
+        "title": "ResultFeedbackEntry",
+        "type": "object"
+      },
+      "ResultFeedbackQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "result.feedback",
+            "description": "Read effective result adoption and rejection feedback aggregated by reason with per-result details; current adoption overrides stale stored rejection feedback.",
+            "title": "Type",
+            "type": "string"
+          },
+          "specId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional generation configuration ID filter.",
+            "title": "Specid"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type"
+        ],
+        "title": "ResultFeedbackQuery",
+        "type": "object"
+      },
+      "ResultFeedbackReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "Stable adoption or rejection reason code; presentation labels are localized separately.",
+            "enum": [
+              "ignored_instruction",
+              "poor_quality",
+              "duplicate_content",
+              "text_error",
+              "blurry",
+              "unable_to_generate",
+              "too_slow",
+              "ignored_reference",
+              "other"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional free-form explanation for the decision, including the other code fallback.",
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "ResultFeedbackReason",
+        "type": "object"
+      },
+      "ResultFeedbackResult": {
+        "additionalProperties": false,
+        "properties": {
+          "specId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Applied generation configuration filter, omitted when all specs are included.",
+            "title": "Specid"
+          },
+          "counts": {
+            "default": [],
+            "description": "Adoption and rejection counts aggregated by decision and reason code.",
+            "items": {
+              "$ref": "#/$defs/ResultFeedbackCount"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "results": {
+            "default": [],
+            "description": "Per-result feedback details including job, result and asset identities.",
+            "items": {
+              "$ref": "#/$defs/ResultFeedbackEntry"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "title": "ResultFeedbackResult",
+        "type": "object"
+      },
+      "ResultReject": {
+        "additionalProperties": false,
+        "properties": {
+          "specId": {
+            "description": "Generation configuration ID.",
+            "format": "uuid",
+            "title": "Specid",
+            "type": "string"
+          },
+          "resultId": {
+            "description": "Generation result ID.",
+            "format": "uuid",
+            "title": "Resultid",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured rejection reason; omit to record an explicit rejection without a reason."
+          }
+        },
+        "required": [
+          "specId",
+          "resultId"
+        ],
+        "title": "ResultReject",
+        "type": "object"
+      },
+      "ResultRejectCommand": {
+        "additionalProperties": false,
+        "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "result.reject",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/ResultReject",
+            "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "payload"
+        ],
+        "title": "ResultRejectCommand",
+        "type": "object"
+      },
+      "ResultRejectCommandOperation": {
+        "additionalProperties": false,
+        "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption.",
+        "properties": {
+          "type": {
+            "const": "result.reject",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/ResultReject",
+            "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "ResultRejectCommandOperation",
+        "type": "object"
+      },
       "ResultSelect": {
         "additionalProperties": false,
         "properties": {
@@ -16726,6 +17314,18 @@
             "format": "uuid",
             "title": "Resultid",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured adoption reason. Omitted by legacy callers; when present, expectedVersions must include the result."
           }
         },
         "required": [
@@ -16737,7 +17337,7 @@
       },
       "ResultSelectCommand": {
         "additionalProperties": false,
-        "description": "Adopt an existing generation result.",
+        "description": "Adopt an existing generation result, optionally recording a structured adoption reason.",
         "properties": {
           "commandId": {
             "description": "Stable command ID for idempotent replay.",
@@ -16782,7 +17382,7 @@
           },
           "payload": {
             "$ref": "#/$defs/ResultSelect",
-            "description": "Adopt an existing generation result."
+            "description": "Adopt an existing generation result, optionally recording a structured adoption reason."
           }
         },
         "required": [
@@ -16796,7 +17396,7 @@
       },
       "ResultSelectCommandOperation": {
         "additionalProperties": false,
-        "description": "Adopt an existing generation result.",
+        "description": "Adopt an existing generation result, optionally recording a structured adoption reason.",
         "properties": {
           "type": {
             "const": "result.select",
@@ -16806,7 +17406,7 @@
           },
           "payload": {
             "$ref": "#/$defs/ResultSelect",
-            "description": "Adopt an existing generation result."
+            "description": "Adopt an existing generation result, optionally recording a structured adoption reason."
           }
         },
         "required": [
@@ -16898,6 +17498,18 @@
             "default": null,
             "description": "Separated stem identity, such as speaker:0.",
             "title": "Track"
+          },
+          "feedback": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedback"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Latest explicit adoption or rejection feedback recorded on this result; omitted until recorded. Current adoption in GenerationSpec remains authoritative."
           }
         },
         "required": [
@@ -17233,6 +17845,952 @@
         "title": "SelectionPipelineScope",
         "type": "object"
       },
+      "SkillCopyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "description": "Idempotency key for this copy operation.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operationid",
+            "type": "string"
+          },
+          "name": {
+            "description": "New user skill name for the copied entry.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "name"
+        ],
+        "title": "SkillCopyRequest",
+        "type": "object"
+      },
+      "SkillDeleteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "description": "Idempotency key for this delete operation.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operationid",
+            "type": "string"
+          },
+          "expectedVersion": {
+            "description": "Current version required for deletion.",
+            "minimum": 1,
+            "title": "Expectedversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion"
+        ],
+        "title": "SkillDeleteRequest",
+        "type": "object"
+      },
+      "SkillDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable skill identity for this source layer.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "source": {
+            "description": "Library source category exposed by the management API.",
+            "enum": [
+              "builtin",
+              "user",
+              "project"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "layer": {
+            "description": "Concrete discovery layer for this skill.",
+            "enum": [
+              "builtin",
+              "user",
+              "project",
+              "workspace"
+            ],
+            "title": "Layer",
+            "type": "string"
+          },
+          "state": {
+            "default": "active",
+            "description": "Whether this entry is active or deleted.",
+            "enum": [
+              "active",
+              "deleted"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "name": {
+            "description": "Normalized skill display name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "description": {
+            "description": "Skill summary from metadata.",
+            "title": "Description",
+            "type": "string"
+          },
+          "version": {
+            "description": "Selected immutable version number.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "createdAt": {
+            "description": "Creation timestamp of the selected version.",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "documentFingerprint": {
+            "description": "Stable fingerprint of normalized skill content.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Documentfingerprint",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/$defs/SkillMetadata",
+            "description": "Normalized metadata parsed from SKILL.md frontmatter."
+          },
+          "document": {
+            "description": "Normalized SKILL.md text.",
+            "title": "Document",
+            "type": "string"
+          },
+          "resources": {
+            "default": [],
+            "description": "Normalized resource contents for this version.",
+            "items": {
+              "$ref": "#/$defs/SkillResourceContent"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "readOnly": {
+            "description": "Whether this skill comes from a read-only discovery layer.",
+            "title": "Readonly",
+            "type": "boolean"
+          },
+          "shadowedSources": {
+            "default": [],
+            "description": "Lower-priority source categories hidden by this entry.",
+            "items": {
+              "enum": [
+                "builtin",
+                "user",
+                "project"
+              ],
+              "type": "string"
+            },
+            "title": "Shadowedsources",
+            "type": "array"
+          },
+          "shadowedLayers": {
+            "default": [],
+            "description": "Lower-priority layers hidden by this entry.",
+            "items": {
+              "enum": [
+                "builtin",
+                "user",
+                "project",
+                "workspace"
+              ],
+              "type": "string"
+            },
+            "title": "Shadowedlayers",
+            "type": "array"
+          },
+          "versions": {
+            "default": [],
+            "description": "Available immutable version numbers for this entry.",
+            "items": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "layer",
+          "name",
+          "description",
+          "version",
+          "createdAt",
+          "documentFingerprint",
+          "metadata",
+          "document",
+          "readOnly"
+        ],
+        "title": "SkillDetail",
+        "type": "object"
+      },
+      "SkillDocumentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "Skill document text or encoded archive content.",
+            "title": "Content",
+            "type": "string"
+          },
+          "encoding": {
+            "default": "utf8",
+            "description": "Decode mode for content: raw UTF-8 text or base64 bytes.",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "title": "Encoding",
+            "type": "string"
+          },
+          "format": {
+            "default": "auto",
+            "description": "Input document format; auto detects ZIP archives by magic bytes.",
+            "enum": [
+              "auto",
+              "text",
+              "zip"
+            ],
+            "title": "Format",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "SkillDocumentRequest",
+        "type": "object"
+      },
+      "SkillEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable user skill identity.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "Canonical user skill name.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "default": "active",
+            "description": "Active or deleted user library entry state.",
+            "enum": [
+              "active",
+              "deleted"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "Creation timestamp of this skill entry.",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "Last mutation timestamp of this skill entry.",
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "deletedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Deletion timestamp when the entry is no longer active.",
+            "title": "Deletedat"
+          },
+          "versions": {
+            "description": "Append-only immutable version history.",
+            "items": {
+              "$ref": "#/$defs/SkillVersionRecord"
+            },
+            "minItems": 1,
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "createdAt",
+          "updatedAt",
+          "versions"
+        ],
+        "title": "SkillEntry",
+        "type": "object"
+      },
+      "SkillImportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "Skill document text or encoded archive content.",
+            "title": "Content",
+            "type": "string"
+          },
+          "encoding": {
+            "default": "utf8",
+            "description": "Decode mode for content: raw UTF-8 text or base64 bytes.",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "title": "Encoding",
+            "type": "string"
+          },
+          "format": {
+            "default": "auto",
+            "description": "Input document format; auto detects ZIP archives by magic bytes.",
+            "enum": [
+              "auto",
+              "text",
+              "zip"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "operationId": {
+            "description": "Idempotency key for this import or update.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operationid",
+            "type": "string"
+          },
+          "skillId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Existing user skill ID when explicitly updating a skill.",
+            "title": "Skillid"
+          },
+          "expectedVersion": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Current version required for an explicit update.",
+            "title": "Expectedversion"
+          }
+        },
+        "required": [
+          "content",
+          "operationId"
+        ],
+        "title": "SkillImportRequest",
+        "type": "object"
+      },
+      "SkillIndex": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "const": 1,
+            "default": 1,
+            "description": "Skill library index format version.",
+            "title": "Version",
+            "type": "integer"
+          },
+          "revision": {
+            "default": 1,
+            "description": "Monotonic revision of the skill library index.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "entries": {
+            "additionalProperties": {
+              "$ref": "#/$defs/SkillEntry"
+            },
+            "description": "User skill entries, including deleted identities.",
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Entries",
+            "type": "object"
+          },
+          "operations": {
+            "additionalProperties": {
+              "$ref": "#/$defs/SkillOperationRecord"
+            },
+            "description": "Durable operationId receipts committed with writes.",
+            "title": "Operations",
+            "type": "object"
+          }
+        },
+        "title": "SkillIndex",
+        "type": "object"
+      },
+      "SkillList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "default": [],
+            "description": "Effective skill entries ordered by name then ID.",
+            "items": {
+              "$ref": "#/$defs/SkillSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Opaque cursor for the next page, or null on the final page.",
+            "title": "Nextcursor"
+          }
+        },
+        "title": "SkillList",
+        "type": "object"
+      },
+      "SkillMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Normalized skill display name.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "description": {
+            "description": "Skill summary from SKILL.md frontmatter.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "requiredTools": {
+            "default": [],
+            "description": "Declared tool names kept as metadata only.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "title": "Requiredtools",
+            "type": "array"
+          },
+          "extra": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "description": "Additional frontmatter fields preserved on export.",
+            "title": "Extra",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ],
+        "title": "SkillMetadata",
+        "type": "object"
+      },
+      "SkillMutationReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "description": "Idempotency key that produced this receipt.",
+            "title": "Operationid",
+            "type": "string"
+          },
+          "action": {
+            "description": "Mutation action recorded by this receipt.",
+            "enum": [
+              "create",
+              "update",
+              "copy",
+              "delete"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "skillId": {
+            "description": "Stable skill identity affected by the mutation.",
+            "format": "uuid",
+            "title": "Skillid",
+            "type": "string"
+          },
+          "version": {
+            "description": "Immutable version produced or deleted by the mutation.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "state": {
+            "description": "State of the skill entry after the mutation.",
+            "enum": [
+              "active",
+              "deleted"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "item": {
+            "$ref": "#/$defs/SkillSummary",
+            "description": "Summary of the skill entry after the mutation."
+          }
+        },
+        "required": [
+          "operationId",
+          "action",
+          "skillId",
+          "version",
+          "state",
+          "item"
+        ],
+        "title": "SkillMutationReceipt",
+        "type": "object"
+      },
+      "SkillOperationRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "description": "Client-supplied mutation idempotency key.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operationid",
+            "type": "string"
+          },
+          "action": {
+            "description": "Mutation kind associated with this receipt.",
+            "enum": [
+              "create",
+              "update",
+              "copy",
+              "delete"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "requestFingerprint": {
+            "description": "Canonical fingerprint of the original mutation request.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Requestfingerprint",
+            "type": "string"
+          },
+          "response": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "description": "Original successful response replayed for an identical request.",
+            "title": "Response",
+            "type": "object"
+          },
+          "createdAt": {
+            "description": "Commit timestamp of the stored receipt.",
+            "title": "Createdat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "action",
+          "requestFingerprint",
+          "response",
+          "createdAt"
+        ],
+        "title": "SkillOperationRecord",
+        "type": "object"
+      },
+      "SkillPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "Skill document text or encoded archive content.",
+            "title": "Content",
+            "type": "string"
+          },
+          "encoding": {
+            "default": "utf8",
+            "description": "Decode mode for content: raw UTF-8 text or base64 bytes.",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "title": "Encoding",
+            "type": "string"
+          },
+          "format": {
+            "default": "auto",
+            "description": "Input document format; auto detects ZIP archives by magic bytes.",
+            "enum": [
+              "auto",
+              "text",
+              "zip"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional project ID for project skill layer matches.",
+            "title": "Projectid"
+          },
+          "skillId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional existing skill ID being considered as an update target.",
+            "title": "Skillid"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "SkillPreviewRequest",
+        "type": "object"
+      },
+      "SkillPreviewResult": {
+        "additionalProperties": false,
+        "properties": {
+          "metadata": {
+            "$ref": "#/$defs/SkillMetadata",
+            "description": "Normalized metadata parsed from the uploaded document."
+          },
+          "document": {
+            "description": "Normalized SKILL.md text.",
+            "title": "Document",
+            "type": "string"
+          },
+          "documentFingerprint": {
+            "description": "Stable fingerprint of normalized skill content.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Documentfingerprint",
+            "type": "string"
+          },
+          "resources": {
+            "default": [],
+            "description": "Normalized resource manifest.",
+            "items": {
+              "$ref": "#/$defs/SkillResource"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "matches": {
+            "default": [],
+            "description": "Same-name skills across discovery layers, including shadowed entries.",
+            "items": {
+              "$ref": "#/$defs/SkillSummary"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Existing user skill named by the preview request, if present."
+          }
+        },
+        "required": [
+          "metadata",
+          "document",
+          "documentFingerprint"
+        ],
+        "title": "SkillPreviewResult",
+        "type": "object"
+      },
+      "SkillResource": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "POSIX path relative to the skill root.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "digest": {
+            "description": "SHA-256 hex digest of the stored resource bytes.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "size": {
+            "description": "Resource size in bytes.",
+            "minimum": 0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "digest",
+          "size"
+        ],
+        "title": "SkillResource",
+        "type": "object"
+      },
+      "SkillResourceContent": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "POSIX path relative to the skill root.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "digest": {
+            "description": "SHA-256 hex digest of the stored resource bytes.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "size": {
+            "description": "Resource size in bytes.",
+            "minimum": 0,
+            "title": "Size",
+            "type": "integer"
+          },
+          "content": {
+            "description": "Resource text content.",
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "digest",
+          "size",
+          "content"
+        ],
+        "title": "SkillResourceContent",
+        "type": "object"
+      },
+      "SkillSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable skill identity for this source layer.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "source": {
+            "description": "Library source category exposed by the management API.",
+            "enum": [
+              "builtin",
+              "user",
+              "project"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "layer": {
+            "description": "Concrete discovery layer, distinguishing project and workspace overlays.",
+            "enum": [
+              "builtin",
+              "user",
+              "project",
+              "workspace"
+            ],
+            "title": "Layer",
+            "type": "string"
+          },
+          "state": {
+            "default": "active",
+            "description": "Whether this entry is active or deleted.",
+            "enum": [
+              "active",
+              "deleted"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "name": {
+            "description": "Normalized skill display name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "description": {
+            "description": "Skill summary from metadata.",
+            "title": "Description",
+            "type": "string"
+          },
+          "version": {
+            "description": "Current or selected immutable version number.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "documentFingerprint": {
+            "description": "Stable fingerprint of normalized skill content.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Documentfingerprint",
+            "type": "string"
+          },
+          "readOnly": {
+            "description": "Whether this skill comes from a read-only discovery layer.",
+            "title": "Readonly",
+            "type": "boolean"
+          },
+          "effective": {
+            "default": true,
+            "description": "Whether this entry is the effective winner after source precedence.",
+            "title": "Effective",
+            "type": "boolean"
+          },
+          "shadowedSources": {
+            "default": [],
+            "description": "Lower-priority source categories hidden by this entry.",
+            "items": {
+              "enum": [
+                "builtin",
+                "user",
+                "project"
+              ],
+              "type": "string"
+            },
+            "title": "Shadowedsources",
+            "type": "array"
+          },
+          "shadowedLayers": {
+            "default": [],
+            "description": "Lower-priority layers hidden by this entry.",
+            "items": {
+              "enum": [
+                "builtin",
+                "user",
+                "project",
+                "workspace"
+              ],
+              "type": "string"
+            },
+            "title": "Shadowedlayers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "layer",
+          "name",
+          "description",
+          "version",
+          "documentFingerprint",
+          "readOnly"
+        ],
+        "title": "SkillSummary",
+        "type": "object"
+      },
+      "SkillVersionRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "description": "Immutable version number of this skill entry.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "createdAt": {
+            "description": "Creation timestamp of this immutable version.",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "documentFingerprint": {
+            "description": "Stable fingerprint of normalized SKILL.md and resources.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Documentfingerprint",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/$defs/SkillMetadata",
+            "description": "Normalized metadata parsed from SKILL.md frontmatter."
+          },
+          "document": {
+            "description": "SHA-256 blob identity of normalized SKILL.md bytes.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Document",
+            "type": "string"
+          },
+          "resources": {
+            "default": [],
+            "description": "Immutable resource manifest stored for this version.",
+            "items": {
+              "$ref": "#/$defs/SkillResource"
+            },
+            "title": "Resources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "version",
+          "createdAt",
+          "documentFingerprint",
+          "metadata",
+          "document"
+        ],
+        "title": "SkillVersionRecord",
+        "type": "object"
+      },
       "SpecCreateCommand": {
         "additionalProperties": false,
         "description": "Create a generation configuration without submitting a job.",
@@ -17472,6 +19030,19 @@
             ],
             "title": "Referencepolicy",
             "type": "string"
+          },
+          "restoreModel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Restore the historical model. Omit when the assistant is asked to restore settings only.",
+            "title": "Restoremodel"
           }
         },
         "required": [
@@ -18197,6 +19768,18 @@
       "SubjectData": {
         "additionalProperties": false,
         "properties": {
+          "defaultSpeechVoice": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SubjectSpeechVoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Default synthesized voice for new dialogue using this project subject."
+          },
           "description": {
             "default": "",
             "description": "User-facing annotation only; not subject media or a generation reference",
@@ -18348,6 +19931,42 @@
           "importId"
         ],
         "title": "SubjectLibrarySource",
+        "type": "object"
+      },
+      "SubjectSpeechVoice": {
+        "additionalProperties": false,
+        "properties": {
+          "modelConfigId": {
+            "description": "Project speech model configuration ID.",
+            "minLength": 1,
+            "title": "Modelconfigid",
+            "type": "string"
+          },
+          "voiceName": {
+            "description": "Provider voice identifier.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Voicename",
+            "type": "string"
+          },
+          "voiceSelection": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VoiceSelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Connection-scoped library voice, when selected."
+          }
+        },
+        "required": [
+          "modelConfigId",
+          "voiceName"
+        ],
+        "title": "SubjectSpeechVoice",
         "type": "object"
       },
       "TextCanvasItem": {
@@ -18520,11 +20139,25 @@
           },
           "maxTokens": {
             "default": 8192,
-            "description": "Maximum generated text tokens.",
+            "description": "Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.",
             "maximum": 32768,
             "minimum": 1,
             "title": "Maxtokens",
             "type": "integer"
+          },
+          "lengthMode": {
+            "anyOf": [
+              {
+                "const": "prompt_target",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A prompt target requests an approximate length and preserves the full response.",
+            "title": "Lengthmode"
           },
           "kind": {
             "const": "text",
@@ -18726,7 +20359,7 @@
           },
           "maxTokens": {
             "default": 8192,
-            "description": "Maximum generated text tokens.",
+            "description": "Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.",
             "maximum": 32768,
             "minimum": 1,
             "title": "Maxtokens",
@@ -21189,7 +22822,7 @@
           },
           "referenceMediaUrls": {
             "default": [],
-            "description": "OpenDev MAGI-2 remote references, in the order supplied.",
+            "description": "Sand AI and OpenDev MAGI-2 remote references, in the order supplied.",
             "items": {
               "$ref": "#/$defs/VideoReferenceUrl"
             },
@@ -23105,6 +24738,7 @@
             "reference.remove": "#/$defs/ReferenceRemoveCommand",
             "reference.restore": "#/$defs/ReferenceRestoreCommand",
             "reference.update": "#/$defs/ReferenceUpdateCommand",
+            "result.reject": "#/$defs/ResultRejectCommand",
             "result.select": "#/$defs/ResultSelectCommand",
             "timeline.create": "#/$defs/TimelineCreateCommand",
             "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
@@ -23264,6 +24898,9 @@
             "$ref": "#/$defs/ResultSelectCommand"
           },
           {
+            "$ref": "#/$defs/ResultRejectCommand"
+          },
+          {
             "$ref": "#/$defs/EditorCreateCommand"
           },
           {
@@ -23303,7 +24940,8 @@
             "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
             "pipeline.plan": "#/$defs/PipelinePlanQuery",
             "project.get": "#/$defs/ProjectQuery",
-            "receipt.get": "#/$defs/ReceiptQuery"
+            "receipt.get": "#/$defs/ReceiptQuery",
+            "result.feedback": "#/$defs/ResultFeedbackQuery"
           },
           "propertyName": "type"
         },
@@ -23346,6 +24984,9 @@
           },
           {
             "$ref": "#/$defs/GenerationPrecheckQuery"
+          },
+          {
+            "$ref": "#/$defs/ResultFeedbackQuery"
           }
         ],
         "title": "Query"
@@ -25253,6 +26894,20 @@
             "description": "Provider voice identifier or name; library voices retain provider naming.",
             "title": "Voice"
           },
+          "speechSubjectId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project character canvas item. On save, an omitted voice inherits its compatible default.",
+            "title": "Speechsubjectid"
+          },
           "voiceSelection": {
             "anyOf": [
               {
@@ -25610,6 +27265,7 @@
                   "reference.remove": "#/$defs/ReferenceRemoveCommandOperation",
                   "reference.restore": "#/$defs/ReferenceRestoreCommandOperation",
                   "reference.update": "#/$defs/ReferenceUpdateCommandOperation",
+                  "result.reject": "#/$defs/ResultRejectCommandOperation",
                   "result.select": "#/$defs/ResultSelectCommandOperation",
                   "timeline.create": "#/$defs/TimelineCreateCommandOperation"
                 },
@@ -25678,6 +27334,9 @@
                 },
                 {
                   "$ref": "#/$defs/ResultSelectCommandOperation"
+                },
+                {
+                  "$ref": "#/$defs/ResultRejectCommandOperation"
                 },
                 {
                   "$ref": "#/$defs/EditorCreateCommandOperation"
@@ -29294,7 +30953,11 @@
               "missing_object",
               "reference_invalid",
               "result_not_adoptable",
+              "result_not_rejectable",
+              "history_model_restore_required",
+              "image_input_count",
               "image_quality_unsupported",
+              "harness_text_selection_changed",
               "h3_timeline_guides_source_limit",
               "keyframe_unsupported",
               "keyframe_mode",
@@ -29363,6 +31026,10 @@
               "higgsfield_frames",
               "higgsfield_references",
               "higgsfield_prompt",
+              "sandai_model",
+              "sandai_key",
+              "sandai_mode",
+              "sandai_media",
               "opendev_magi_model",
               "opendev_magi_key",
               "opendev_magi_prompt",
@@ -29370,6 +31037,12 @@
               "opendev_magi_reference_count",
               "opendev_magi_local_reference",
               "opendev_magi_reference_model",
+              "harness_image_selection_changed",
+              "harness_settings_changed",
+              "harness_not_ready",
+              "harness_model_unavailable",
+              "harness_settings",
+              "harness_catalog_timeout",
               "capability_unavailable",
               "capability_paused",
               "capability_connection_changed",
@@ -29377,6 +31050,7 @@
               "preview_expired",
               "storage_unavailable",
               "submission_unknown",
+              "generation_submission_unknown",
               "provider_error",
               "audio_music_unsupported",
               "audio_mode_required",
@@ -29739,6 +31413,7 @@
                 "reference.remove": "#/$defs/ReferenceRemoveCommand",
                 "reference.restore": "#/$defs/ReferenceRestoreCommand",
                 "reference.update": "#/$defs/ReferenceUpdateCommand",
+                "result.reject": "#/$defs/ResultRejectCommand",
                 "result.select": "#/$defs/ResultSelectCommand",
                 "timeline.create": "#/$defs/TimelineCreateCommand",
                 "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
@@ -29898,6 +31573,9 @@
                 "$ref": "#/$defs/ResultSelectCommand"
               },
               {
+                "$ref": "#/$defs/ResultRejectCommand"
+              },
+              {
                 "$ref": "#/$defs/EditorCreateCommand"
               },
               {
@@ -29937,7 +31615,8 @@
                 "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
                 "pipeline.plan": "#/$defs/PipelinePlanQuery",
                 "project.get": "#/$defs/ProjectQuery",
-                "receipt.get": "#/$defs/ReceiptQuery"
+                "receipt.get": "#/$defs/ReceiptQuery",
+                "result.feedback": "#/$defs/ResultFeedbackQuery"
               },
               "propertyName": "type"
             },
@@ -29980,6 +31659,9 @@
               },
               {
                 "$ref": "#/$defs/GenerationPrecheckQuery"
+              },
+              {
+                "$ref": "#/$defs/ResultFeedbackQuery"
               }
             ],
             "title": "Query"
@@ -31660,6 +33342,21 @@
       "GenerationSubmit": {
         "additionalProperties": false,
         "properties": {
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Current AI assistant model for this Harness generation attempt. Omit to follow the CLI default.",
+            "title": "Harnessmodelid"
+          },
           "specId": {
             "description": "Include its current generation_spec revision in expectedVersions.",
             "format": "uuid",
@@ -33187,9 +34884,12 @@
             "title": "Responseformat"
           },
           "outputFormat": {
-            "const": "png",
             "default": "png",
-            "description": "Generated image encoding.",
+            "description": "Requested encoding. Auto preserves the format returned by the image tool.",
+            "enum": [
+              "png",
+              "auto"
+            ],
             "title": "Outputformat",
             "type": "string"
           },
@@ -34265,6 +35965,37 @@
             "title": "Phase",
             "type": "string"
           },
+          "liveStage": {
+            "anyOf": [
+              {
+                "enum": [
+                  "queued",
+                  "running"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Service-confirmed stage of a running execution; omitted unless a backend signal supplies it.",
+            "title": "Livestage"
+          },
+          "liveConfirmedAt": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Last confirmed backend response time for a running execution, in Unix milliseconds.",
+            "title": "Liveconfirmedat"
+          },
           "externalTaskId": {
             "anyOf": [
               {
@@ -34305,6 +36036,21 @@
             "default": null,
             "description": "First observed remote success, independent of media download and adoption.",
             "title": "Runninghubsucceededat"
+          },
+          "harnessExecutionModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Model reported at Harness thread start or passed to the text CLI, when known. Excludes internal tool models.",
+            "title": "Harnessexecutionmodelid"
           },
           "providerRequestId": {
             "anyOf": [
@@ -35745,10 +37491,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -35761,6 +37508,7 @@
               "openrouter",
               "higgsfield_open",
               "opendev_magi",
+              "sandai_magi",
               "bigmodel_video",
               "happywan_video",
               "bailian_image",
@@ -35775,7 +37523,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -35937,10 +37686,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -35953,6 +37703,7 @@
               "openrouter",
               "higgsfield_open",
               "opendev_magi",
+              "sandai_magi",
               "bigmodel_video",
               "happywan_video",
               "bailian_image",
@@ -35967,7 +37718,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -36131,10 +37883,11 @@
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -36147,6 +37900,7 @@
               "openrouter",
               "higgsfield_open",
               "opendev_magi",
+              "sandai_magi",
               "bigmodel_video",
               "happywan_video",
               "bailian_image",
@@ -36161,7 +37915,8 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
@@ -36306,6 +38061,41 @@
             "title": "Modelid",
             "type": "string"
           },
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Explicit CLI model or Harness default observed at job acceptance, when available.",
+            "title": "Harnessmodelid"
+          },
+          "harnessModelExplicit": {
+            "default": false,
+            "description": "Keep the requested Harness model through queueing and recovery.",
+            "title": "Harnessmodelexplicit",
+            "type": "boolean"
+          },
+          "harnessVerificationFingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the verified Harness environment at job acceptance.",
+            "title": "Harnessverificationfingerprint"
+          },
           "url": {
             "description": "Provider API base URL.",
             "maxLength": 2048,
@@ -36321,6 +38111,7 @@
               "openrouter",
               "higgsfield_open",
               "opendev_magi",
+              "sandai_magi",
               "bigmodel_video",
               "happywan_video",
               "bailian_image",
@@ -36335,16 +38126,18 @@
               "vllm_omni_score",
               "vllm_omni_bodies",
               "vllm_omni_asr",
-              "comfyui"
+              "comfyui",
+              "harness_cli"
             ],
             "title": "Protocol",
             "type": "string"
           },
           "connectionType": {
-            "description": "Hosted or local model connection type.",
+            "description": "Hosted, local, or native Harness connection type.",
             "enum": [
               "api",
-              "self_hosted"
+              "self_hosted",
+              "harness"
             ],
             "title": "Connectiontype",
             "type": "string"
@@ -37804,6 +39597,19 @@
             ],
             "title": "Referencepolicy",
             "type": "string"
+          },
+          "restoreModel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Allow a historical version to replace the selected model. Set only when the user requests that model.",
+            "title": "Restoremodel"
           }
         },
         "required": [
@@ -38846,6 +40652,21 @@
       "PipelineRetry": {
         "additionalProperties": false,
         "properties": {
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Current AI assistant model for this Harness generation attempt. Omit to follow the CLI default.",
+            "title": "Harnessmodelid"
+          },
           "executionId": {
             "description": "Target settled Pipeline execution ID to retry.",
             "format": "uuid",
@@ -38939,6 +40760,21 @@
       "PipelineStart": {
         "additionalProperties": false,
         "properties": {
+          "harnessModelId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Current AI assistant model for this Harness generation attempt. Omit to follow the CLI default.",
+            "title": "Harnessmodelid"
+          },
           "scope": {
             "description": "Target canvas scope to compile and execute.",
             "discriminator": {
@@ -40714,6 +42550,406 @@
         "title": "ResultCheck",
         "type": "object"
       },
+      "ResultFeedback": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "Latest explicit adoption or rejection decision recorded for the result.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured reason for the decision."
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "ResultFeedback",
+        "type": "object"
+      },
+      "ResultFeedbackCount": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "Recorded result decision.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reasonCode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ignored_instruction",
+                  "poor_quality",
+                  "duplicate_content",
+                  "text_error",
+                  "blurry",
+                  "unable_to_generate",
+                  "too_slow",
+                  "ignored_reference",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable reason code; null counts results without a recorded reason, including current adoption without an explicit reason.",
+            "title": "Reasoncode"
+          },
+          "count": {
+            "description": "Number of results with this decision and reason code.",
+            "minimum": 1,
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decision",
+          "reasonCode",
+          "count"
+        ],
+        "title": "ResultFeedbackCount",
+        "type": "object"
+      },
+      "ResultFeedbackEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "specId": {
+            "description": "Generation configuration ID.",
+            "format": "uuid",
+            "title": "Specid",
+            "type": "string"
+          },
+          "jobId": {
+            "description": "Generation job ID.",
+            "format": "uuid",
+            "title": "Jobid",
+            "type": "string"
+          },
+          "resultId": {
+            "description": "Generation result ID.",
+            "format": "uuid",
+            "title": "Resultid",
+            "type": "string"
+          },
+          "assetId": {
+            "description": "Result asset ID.",
+            "format": "uuid",
+            "title": "Assetid",
+            "type": "string"
+          },
+          "role": {
+            "description": "Result role in its generation job.",
+            "enum": [
+              "primary",
+              "dubbed_video",
+              "audio_track",
+              "subtitle",
+              "last_frame"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "decision": {
+            "description": "Effective decision for this result; current adoption overrides stale stored rejection feedback.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured reason recorded for the decision."
+          }
+        },
+        "required": [
+          "specId",
+          "jobId",
+          "resultId",
+          "assetId",
+          "role",
+          "decision"
+        ],
+        "title": "ResultFeedbackEntry",
+        "type": "object"
+      },
+      "ResultFeedbackQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "queryId": {
+            "description": "Caller-supplied query ID.",
+            "format": "uuid",
+            "title": "Queryid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "result.feedback",
+            "description": "Read effective result adoption and rejection feedback aggregated by reason with per-result details; current adoption overrides stale stored rejection feedback.",
+            "title": "Type",
+            "type": "string"
+          },
+          "specId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional generation configuration ID filter.",
+            "title": "Specid"
+          }
+        },
+        "required": [
+          "queryId",
+          "projectId",
+          "type"
+        ],
+        "title": "ResultFeedbackQuery",
+        "type": "object"
+      },
+      "ResultFeedbackReason": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "Stable adoption or rejection reason code; presentation labels are localized separately.",
+            "enum": [
+              "ignored_instruction",
+              "poor_quality",
+              "duplicate_content",
+              "text_error",
+              "blurry",
+              "unable_to_generate",
+              "too_slow",
+              "ignored_reference",
+              "other"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional free-form explanation for the decision, including the other code fallback.",
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "ResultFeedbackReason",
+        "type": "object"
+      },
+      "ResultFeedbackResult": {
+        "additionalProperties": false,
+        "properties": {
+          "specId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Applied generation configuration filter, omitted when all specs are included.",
+            "title": "Specid"
+          },
+          "counts": {
+            "default": [],
+            "description": "Adoption and rejection counts aggregated by decision and reason code.",
+            "items": {
+              "$ref": "#/$defs/ResultFeedbackCount"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "results": {
+            "default": [],
+            "description": "Per-result feedback details including job, result and asset identities.",
+            "items": {
+              "$ref": "#/$defs/ResultFeedbackEntry"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "counts",
+          "results"
+        ],
+        "title": "ResultFeedbackResult",
+        "type": "object"
+      },
+      "ResultReject": {
+        "additionalProperties": false,
+        "properties": {
+          "specId": {
+            "description": "Generation configuration ID.",
+            "format": "uuid",
+            "title": "Specid",
+            "type": "string"
+          },
+          "resultId": {
+            "description": "Generation result ID.",
+            "format": "uuid",
+            "title": "Resultid",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured rejection reason; omit to record an explicit rejection without a reason."
+          }
+        },
+        "required": [
+          "specId",
+          "resultId"
+        ],
+        "title": "ResultReject",
+        "type": "object"
+      },
+      "ResultRejectCommand": {
+        "additionalProperties": false,
+        "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption.",
+        "properties": {
+          "commandId": {
+            "description": "Stable command ID for idempotent replay.",
+            "format": "uuid",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "projectId": {
+            "description": "Owning project ID.",
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          },
+          "type": {
+            "const": "result.reject",
+            "description": "Command discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "expectedVersions": {
+            "default": [],
+            "description": "Current versions of mutated existing objects; payload revision fields do not replace these.",
+            "items": {
+              "$ref": "#/$defs/ObjectVersion"
+            },
+            "title": "Expectedversions",
+            "type": "array"
+          },
+          "expectedPreview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Fingerprint of the confirmed impact preview.",
+            "title": "Expectedpreview"
+          },
+          "payload": {
+            "$ref": "#/$defs/ResultReject",
+            "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption."
+          }
+        },
+        "required": [
+          "commandId",
+          "projectId",
+          "type",
+          "expectedVersions",
+          "expectedPreview",
+          "payload"
+        ],
+        "title": "ResultRejectCommand",
+        "type": "object"
+      },
+      "ResultRejectCommandOperation": {
+        "additionalProperties": false,
+        "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption.",
+        "properties": {
+          "type": {
+            "const": "result.reject",
+            "description": "Operation discriminator.",
+            "title": "Type",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/$defs/ResultReject",
+            "description": "Record an explicit rejection of a generation result; rejecting the current result also clears adoption."
+          }
+        },
+        "required": [
+          "type",
+          "payload"
+        ],
+        "title": "ResultRejectCommandOperation",
+        "type": "object"
+      },
       "ResultSelect": {
         "additionalProperties": false,
         "properties": {
@@ -40728,6 +42964,18 @@
             "format": "uuid",
             "title": "Resultid",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional structured adoption reason. Omitted by legacy callers; when present, expectedVersions must include the result."
           }
         },
         "required": [
@@ -40739,7 +42987,7 @@
       },
       "ResultSelectCommand": {
         "additionalProperties": false,
-        "description": "Adopt an existing generation result.",
+        "description": "Adopt an existing generation result, optionally recording a structured adoption reason.",
         "properties": {
           "commandId": {
             "description": "Stable command ID for idempotent replay.",
@@ -40784,7 +43032,7 @@
           },
           "payload": {
             "$ref": "#/$defs/ResultSelect",
-            "description": "Adopt an existing generation result."
+            "description": "Adopt an existing generation result, optionally recording a structured adoption reason."
           }
         },
         "required": [
@@ -40800,7 +43048,7 @@
       },
       "ResultSelectCommandOperation": {
         "additionalProperties": false,
-        "description": "Adopt an existing generation result.",
+        "description": "Adopt an existing generation result, optionally recording a structured adoption reason.",
         "properties": {
           "type": {
             "const": "result.select",
@@ -40810,7 +43058,7 @@
           },
           "payload": {
             "$ref": "#/$defs/ResultSelect",
-            "description": "Adopt an existing generation result."
+            "description": "Adopt an existing generation result, optionally recording a structured adoption reason."
           }
         },
         "required": [
@@ -40902,6 +43150,18 @@
             "default": null,
             "description": "Separated stem identity, such as speaker:0.",
             "title": "Track"
+          },
+          "feedback": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedback"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Latest explicit adoption or rejection feedback recorded on this result; omitted until recorded. Current adoption in GenerationSpec remains authoritative."
           }
         },
         "required": [
@@ -41246,6 +43506,989 @@
         "title": "SelectionPipelineScope",
         "type": "object"
       },
+      "SkillCopyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "description": "Idempotency key for this copy operation.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operationid",
+            "type": "string"
+          },
+          "name": {
+            "description": "New user skill name for the copied entry.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "name"
+        ],
+        "title": "SkillCopyRequest",
+        "type": "object"
+      },
+      "SkillDeleteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "description": "Idempotency key for this delete operation.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operationid",
+            "type": "string"
+          },
+          "expectedVersion": {
+            "description": "Current version required for deletion.",
+            "minimum": 1,
+            "title": "Expectedversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion"
+        ],
+        "title": "SkillDeleteRequest",
+        "type": "object"
+      },
+      "SkillDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable skill identity for this source layer.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "source": {
+            "description": "Library source category exposed by the management API.",
+            "enum": [
+              "builtin",
+              "user",
+              "project"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "layer": {
+            "description": "Concrete discovery layer for this skill.",
+            "enum": [
+              "builtin",
+              "user",
+              "project",
+              "workspace"
+            ],
+            "title": "Layer",
+            "type": "string"
+          },
+          "state": {
+            "default": "active",
+            "description": "Whether this entry is active or deleted.",
+            "enum": [
+              "active",
+              "deleted"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "name": {
+            "description": "Normalized skill display name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "description": {
+            "description": "Skill summary from metadata.",
+            "title": "Description",
+            "type": "string"
+          },
+          "version": {
+            "description": "Selected immutable version number.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "createdAt": {
+            "description": "Creation timestamp of the selected version.",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "documentFingerprint": {
+            "description": "Stable fingerprint of normalized skill content.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Documentfingerprint",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/$defs/SkillMetadata",
+            "description": "Normalized metadata parsed from SKILL.md frontmatter."
+          },
+          "document": {
+            "description": "Normalized SKILL.md text.",
+            "title": "Document",
+            "type": "string"
+          },
+          "resources": {
+            "default": [],
+            "description": "Normalized resource contents for this version.",
+            "items": {
+              "$ref": "#/$defs/SkillResourceContent"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "readOnly": {
+            "description": "Whether this skill comes from a read-only discovery layer.",
+            "title": "Readonly",
+            "type": "boolean"
+          },
+          "shadowedSources": {
+            "default": [],
+            "description": "Lower-priority source categories hidden by this entry.",
+            "items": {
+              "enum": [
+                "builtin",
+                "user",
+                "project"
+              ],
+              "type": "string"
+            },
+            "title": "Shadowedsources",
+            "type": "array"
+          },
+          "shadowedLayers": {
+            "default": [],
+            "description": "Lower-priority layers hidden by this entry.",
+            "items": {
+              "enum": [
+                "builtin",
+                "user",
+                "project",
+                "workspace"
+              ],
+              "type": "string"
+            },
+            "title": "Shadowedlayers",
+            "type": "array"
+          },
+          "versions": {
+            "default": [],
+            "description": "Available immutable version numbers for this entry.",
+            "items": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "layer",
+          "state",
+          "name",
+          "description",
+          "version",
+          "createdAt",
+          "documentFingerprint",
+          "metadata",
+          "document",
+          "resources",
+          "readOnly",
+          "shadowedSources",
+          "shadowedLayers",
+          "versions"
+        ],
+        "title": "SkillDetail",
+        "type": "object"
+      },
+      "SkillDocumentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "Skill document text or encoded archive content.",
+            "title": "Content",
+            "type": "string"
+          },
+          "encoding": {
+            "default": "utf8",
+            "description": "Decode mode for content: raw UTF-8 text or base64 bytes.",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "title": "Encoding",
+            "type": "string"
+          },
+          "format": {
+            "default": "auto",
+            "description": "Input document format; auto detects ZIP archives by magic bytes.",
+            "enum": [
+              "auto",
+              "text",
+              "zip"
+            ],
+            "title": "Format",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content",
+          "encoding",
+          "format"
+        ],
+        "title": "SkillDocumentRequest",
+        "type": "object"
+      },
+      "SkillEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable user skill identity.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "Canonical user skill name.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "default": "active",
+            "description": "Active or deleted user library entry state.",
+            "enum": [
+              "active",
+              "deleted"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "Creation timestamp of this skill entry.",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "Last mutation timestamp of this skill entry.",
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "deletedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Deletion timestamp when the entry is no longer active.",
+            "title": "Deletedat"
+          },
+          "versions": {
+            "description": "Append-only immutable version history.",
+            "items": {
+              "$ref": "#/$defs/SkillVersionRecord"
+            },
+            "minItems": 1,
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "createdAt",
+          "updatedAt",
+          "deletedAt",
+          "versions"
+        ],
+        "title": "SkillEntry",
+        "type": "object"
+      },
+      "SkillImportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "Skill document text or encoded archive content.",
+            "title": "Content",
+            "type": "string"
+          },
+          "encoding": {
+            "default": "utf8",
+            "description": "Decode mode for content: raw UTF-8 text or base64 bytes.",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "title": "Encoding",
+            "type": "string"
+          },
+          "format": {
+            "default": "auto",
+            "description": "Input document format; auto detects ZIP archives by magic bytes.",
+            "enum": [
+              "auto",
+              "text",
+              "zip"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "operationId": {
+            "description": "Idempotency key for this import or update.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operationid",
+            "type": "string"
+          },
+          "skillId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Existing user skill ID when explicitly updating a skill.",
+            "title": "Skillid"
+          },
+          "expectedVersion": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Current version required for an explicit update.",
+            "title": "Expectedversion"
+          }
+        },
+        "required": [
+          "content",
+          "encoding",
+          "format",
+          "operationId",
+          "skillId",
+          "expectedVersion"
+        ],
+        "title": "SkillImportRequest",
+        "type": "object"
+      },
+      "SkillIndex": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "const": 1,
+            "default": 1,
+            "description": "Skill library index format version.",
+            "title": "Version",
+            "type": "integer"
+          },
+          "revision": {
+            "default": 1,
+            "description": "Monotonic revision of the skill library index.",
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "entries": {
+            "additionalProperties": {
+              "$ref": "#/$defs/SkillEntry"
+            },
+            "description": "User skill entries, including deleted identities.",
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Entries",
+            "type": "object"
+          },
+          "operations": {
+            "additionalProperties": {
+              "$ref": "#/$defs/SkillOperationRecord"
+            },
+            "description": "Durable operationId receipts committed with writes.",
+            "title": "Operations",
+            "type": "object"
+          }
+        },
+        "required": [
+          "version",
+          "revision",
+          "entries",
+          "operations"
+        ],
+        "title": "SkillIndex",
+        "type": "object"
+      },
+      "SkillList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "default": [],
+            "description": "Effective skill entries ordered by name then ID.",
+            "items": {
+              "$ref": "#/$defs/SkillSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Opaque cursor for the next page, or null on the final page.",
+            "title": "Nextcursor"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "title": "SkillList",
+        "type": "object"
+      },
+      "SkillMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Normalized skill display name.",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "description": {
+            "description": "Skill summary from SKILL.md frontmatter.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "requiredTools": {
+            "default": [],
+            "description": "Declared tool names kept as metadata only.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 128,
+            "title": "Requiredtools",
+            "type": "array"
+          },
+          "extra": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "description": "Additional frontmatter fields preserved on export.",
+            "title": "Extra",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "requiredTools",
+          "extra"
+        ],
+        "title": "SkillMetadata",
+        "type": "object"
+      },
+      "SkillMutationReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "description": "Idempotency key that produced this receipt.",
+            "title": "Operationid",
+            "type": "string"
+          },
+          "action": {
+            "description": "Mutation action recorded by this receipt.",
+            "enum": [
+              "create",
+              "update",
+              "copy",
+              "delete"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "skillId": {
+            "description": "Stable skill identity affected by the mutation.",
+            "format": "uuid",
+            "title": "Skillid",
+            "type": "string"
+          },
+          "version": {
+            "description": "Immutable version produced or deleted by the mutation.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "state": {
+            "description": "State of the skill entry after the mutation.",
+            "enum": [
+              "active",
+              "deleted"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "item": {
+            "$ref": "#/$defs/SkillSummary",
+            "description": "Summary of the skill entry after the mutation."
+          }
+        },
+        "required": [
+          "operationId",
+          "action",
+          "skillId",
+          "version",
+          "state",
+          "item"
+        ],
+        "title": "SkillMutationReceipt",
+        "type": "object"
+      },
+      "SkillOperationRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "description": "Client-supplied mutation idempotency key.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Operationid",
+            "type": "string"
+          },
+          "action": {
+            "description": "Mutation kind associated with this receipt.",
+            "enum": [
+              "create",
+              "update",
+              "copy",
+              "delete"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "requestFingerprint": {
+            "description": "Canonical fingerprint of the original mutation request.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Requestfingerprint",
+            "type": "string"
+          },
+          "response": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "description": "Original successful response replayed for an identical request.",
+            "title": "Response",
+            "type": "object"
+          },
+          "createdAt": {
+            "description": "Commit timestamp of the stored receipt.",
+            "title": "Createdat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "action",
+          "requestFingerprint",
+          "response",
+          "createdAt"
+        ],
+        "title": "SkillOperationRecord",
+        "type": "object"
+      },
+      "SkillPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "description": "Skill document text or encoded archive content.",
+            "title": "Content",
+            "type": "string"
+          },
+          "encoding": {
+            "default": "utf8",
+            "description": "Decode mode for content: raw UTF-8 text or base64 bytes.",
+            "enum": [
+              "utf8",
+              "base64"
+            ],
+            "title": "Encoding",
+            "type": "string"
+          },
+          "format": {
+            "default": "auto",
+            "description": "Input document format; auto detects ZIP archives by magic bytes.",
+            "enum": [
+              "auto",
+              "text",
+              "zip"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "projectId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional project ID for project skill layer matches.",
+            "title": "Projectid"
+          },
+          "skillId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional existing skill ID being considered as an update target.",
+            "title": "Skillid"
+          }
+        },
+        "required": [
+          "content",
+          "encoding",
+          "format",
+          "projectId",
+          "skillId"
+        ],
+        "title": "SkillPreviewRequest",
+        "type": "object"
+      },
+      "SkillPreviewResult": {
+        "additionalProperties": false,
+        "properties": {
+          "metadata": {
+            "$ref": "#/$defs/SkillMetadata",
+            "description": "Normalized metadata parsed from the uploaded document."
+          },
+          "document": {
+            "description": "Normalized SKILL.md text.",
+            "title": "Document",
+            "type": "string"
+          },
+          "documentFingerprint": {
+            "description": "Stable fingerprint of normalized skill content.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Documentfingerprint",
+            "type": "string"
+          },
+          "resources": {
+            "default": [],
+            "description": "Normalized resource manifest.",
+            "items": {
+              "$ref": "#/$defs/SkillResource"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "matches": {
+            "default": [],
+            "description": "Same-name skills across discovery layers, including shadowed entries.",
+            "items": {
+              "$ref": "#/$defs/SkillSummary"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SkillSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Existing user skill named by the preview request, if present."
+          }
+        },
+        "required": [
+          "metadata",
+          "document",
+          "documentFingerprint",
+          "resources",
+          "matches",
+          "target"
+        ],
+        "title": "SkillPreviewResult",
+        "type": "object"
+      },
+      "SkillResource": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "POSIX path relative to the skill root.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "digest": {
+            "description": "SHA-256 hex digest of the stored resource bytes.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "size": {
+            "description": "Resource size in bytes.",
+            "minimum": 0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "digest",
+          "size"
+        ],
+        "title": "SkillResource",
+        "type": "object"
+      },
+      "SkillResourceContent": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "POSIX path relative to the skill root.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "digest": {
+            "description": "SHA-256 hex digest of the stored resource bytes.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "size": {
+            "description": "Resource size in bytes.",
+            "minimum": 0,
+            "title": "Size",
+            "type": "integer"
+          },
+          "content": {
+            "description": "Resource text content.",
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "digest",
+          "size",
+          "content"
+        ],
+        "title": "SkillResourceContent",
+        "type": "object"
+      },
+      "SkillSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Stable skill identity for this source layer.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "source": {
+            "description": "Library source category exposed by the management API.",
+            "enum": [
+              "builtin",
+              "user",
+              "project"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "layer": {
+            "description": "Concrete discovery layer, distinguishing project and workspace overlays.",
+            "enum": [
+              "builtin",
+              "user",
+              "project",
+              "workspace"
+            ],
+            "title": "Layer",
+            "type": "string"
+          },
+          "state": {
+            "default": "active",
+            "description": "Whether this entry is active or deleted.",
+            "enum": [
+              "active",
+              "deleted"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "name": {
+            "description": "Normalized skill display name.",
+            "title": "Name",
+            "type": "string"
+          },
+          "description": {
+            "description": "Skill summary from metadata.",
+            "title": "Description",
+            "type": "string"
+          },
+          "version": {
+            "description": "Current or selected immutable version number.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "documentFingerprint": {
+            "description": "Stable fingerprint of normalized skill content.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Documentfingerprint",
+            "type": "string"
+          },
+          "readOnly": {
+            "description": "Whether this skill comes from a read-only discovery layer.",
+            "title": "Readonly",
+            "type": "boolean"
+          },
+          "effective": {
+            "default": true,
+            "description": "Whether this entry is the effective winner after source precedence.",
+            "title": "Effective",
+            "type": "boolean"
+          },
+          "shadowedSources": {
+            "default": [],
+            "description": "Lower-priority source categories hidden by this entry.",
+            "items": {
+              "enum": [
+                "builtin",
+                "user",
+                "project"
+              ],
+              "type": "string"
+            },
+            "title": "Shadowedsources",
+            "type": "array"
+          },
+          "shadowedLayers": {
+            "default": [],
+            "description": "Lower-priority layers hidden by this entry.",
+            "items": {
+              "enum": [
+                "builtin",
+                "user",
+                "project",
+                "workspace"
+              ],
+              "type": "string"
+            },
+            "title": "Shadowedlayers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "layer",
+          "state",
+          "name",
+          "description",
+          "version",
+          "documentFingerprint",
+          "readOnly",
+          "effective",
+          "shadowedSources",
+          "shadowedLayers"
+        ],
+        "title": "SkillSummary",
+        "type": "object"
+      },
+      "SkillVersionRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "description": "Immutable version number of this skill entry.",
+            "minimum": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "createdAt": {
+            "description": "Creation timestamp of this immutable version.",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "documentFingerprint": {
+            "description": "Stable fingerprint of normalized SKILL.md and resources.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Documentfingerprint",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/$defs/SkillMetadata",
+            "description": "Normalized metadata parsed from SKILL.md frontmatter."
+          },
+          "document": {
+            "description": "SHA-256 blob identity of normalized SKILL.md bytes.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Document",
+            "type": "string"
+          },
+          "resources": {
+            "default": [],
+            "description": "Immutable resource manifest stored for this version.",
+            "items": {
+              "$ref": "#/$defs/SkillResource"
+            },
+            "title": "Resources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "version",
+          "createdAt",
+          "documentFingerprint",
+          "metadata",
+          "document",
+          "resources"
+        ],
+        "title": "SkillVersionRecord",
+        "type": "object"
+      },
       "SpecCreateCommand": {
         "additionalProperties": false,
         "description": "Create a generation configuration without submitting a job.",
@@ -41490,6 +44733,19 @@
             ],
             "title": "Referencepolicy",
             "type": "string"
+          },
+          "restoreModel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Restore the historical model. Omit when the assistant is asked to restore settings only.",
+            "title": "Restoremodel"
           }
         },
         "required": [
@@ -42249,6 +45505,18 @@
       "SubjectData": {
         "additionalProperties": false,
         "properties": {
+          "defaultSpeechVoice": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SubjectSpeechVoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Default synthesized voice for new dialogue using this project subject."
+          },
           "description": {
             "default": "",
             "description": "User-facing annotation only; not subject media or a generation reference",
@@ -42411,6 +45679,43 @@
           "importId"
         ],
         "title": "SubjectLibrarySource",
+        "type": "object"
+      },
+      "SubjectSpeechVoice": {
+        "additionalProperties": false,
+        "properties": {
+          "modelConfigId": {
+            "description": "Project speech model configuration ID.",
+            "minLength": 1,
+            "title": "Modelconfigid",
+            "type": "string"
+          },
+          "voiceName": {
+            "description": "Provider voice identifier.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Voicename",
+            "type": "string"
+          },
+          "voiceSelection": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VoiceSelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Connection-scoped library voice, when selected."
+          }
+        },
+        "required": [
+          "modelConfigId",
+          "voiceName",
+          "voiceSelection"
+        ],
+        "title": "SubjectSpeechVoice",
         "type": "object"
       },
       "TextCanvasItem": {
@@ -42594,11 +45899,25 @@
           },
           "maxTokens": {
             "default": 8192,
-            "description": "Maximum generated text tokens.",
+            "description": "Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.",
             "maximum": 32768,
             "minimum": 1,
             "title": "Maxtokens",
             "type": "integer"
+          },
+          "lengthMode": {
+            "anyOf": [
+              {
+                "const": "prompt_target",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A prompt target requests an approximate length and preserves the full response.",
+            "title": "Lengthmode"
           },
           "kind": {
             "const": "text",
@@ -42809,7 +46128,7 @@
           },
           "maxTokens": {
             "default": 8192,
-            "description": "Maximum generated text tokens.",
+            "description": "Maximum generated text tokens for API models. External Harnesses use this as a prompt target and may exceed it.",
             "maximum": 32768,
             "minimum": 1,
             "title": "Maxtokens",
@@ -45371,7 +48690,7 @@
           },
           "referenceMediaUrls": {
             "default": [],
-            "description": "OpenDev MAGI-2 remote references, in the order supplied.",
+            "description": "Sand AI and OpenDev MAGI-2 remote references, in the order supplied.",
             "items": {
               "$ref": "#/$defs/VideoReferenceUrl"
             },
@@ -47363,6 +50682,7 @@
             "reference.remove": "#/$defs/ReferenceRemoveCommand",
             "reference.restore": "#/$defs/ReferenceRestoreCommand",
             "reference.update": "#/$defs/ReferenceUpdateCommand",
+            "result.reject": "#/$defs/ResultRejectCommand",
             "result.select": "#/$defs/ResultSelectCommand",
             "timeline.create": "#/$defs/TimelineCreateCommand",
             "timeline.publishRender": "#/$defs/TimelinePublishRenderCommand",
@@ -47522,6 +50842,9 @@
             "$ref": "#/$defs/ResultSelectCommand"
           },
           {
+            "$ref": "#/$defs/ResultRejectCommand"
+          },
+          {
             "$ref": "#/$defs/EditorCreateCommand"
           },
           {
@@ -47561,7 +50884,8 @@
             "pipeline.executions.list": "#/$defs/PipelineExecutionsQuery",
             "pipeline.plan": "#/$defs/PipelinePlanQuery",
             "project.get": "#/$defs/ProjectQuery",
-            "receipt.get": "#/$defs/ReceiptQuery"
+            "receipt.get": "#/$defs/ReceiptQuery",
+            "result.feedback": "#/$defs/ResultFeedbackQuery"
           },
           "propertyName": "type"
         },
@@ -47604,6 +50928,9 @@
           },
           {
             "$ref": "#/$defs/GenerationPrecheckQuery"
+          },
+          {
+            "$ref": "#/$defs/ResultFeedbackQuery"
           }
         ],
         "title": "Query"

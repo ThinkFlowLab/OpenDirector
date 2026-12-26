@@ -1,5 +1,9 @@
 import { dataUrlToBlob, downloadFilename } from "./downloadAssets.ts";
-import type { CanvasDocument, TimelineTextSourceView } from "../providers/model.ts";
+import type {
+  CanvasDocument,
+  CanvasNode,
+  TimelineTextSourceView,
+} from "../providers/model.ts";
 import {
   TIMELINE_TEXT_CAPABILITY,
   timelineHasTextResources,
@@ -8,6 +12,7 @@ import { parseDocument } from "../canvas/storage.ts";
 import { createZip, readZip, type ZipEntry } from "./zipArchive.ts";
 import { tNow } from "../../i18n/messages.ts";
 import { parseAssetSource } from "../../backend/assetSource.ts";
+import { rewriteMotionMedia } from "../motion/motionWebDoc.ts";
 
 /** A `.canvas` file is a ZIP archive: `manifest.json` describes the export,
  * `canvas.json` is the document and `assets/` holds the media bytes. Keeps the
@@ -22,6 +27,46 @@ export const CANVAS_ASSET_DIRECTORY = "assets";
 const UNSAFE_FILE_NAME = /[\\/:*?"<>|\u0000-\u001f\u007f]/g;
 /** Field names that hold media: node sources, palettes and adopted outputs. */
 export const MEDIA_FIELDS = new Set(["src", "sourceImageUri", "output"]);
+
+function isMediaField(
+  key: string,
+  nodeType?: CanvasNode["type"],
+): boolean {
+  return MEDIA_FIELDS.has(key) && !(key === "output" && nodeType === "text");
+}
+
+function hasTransientBlob(
+  value: unknown,
+  path = "",
+  nodeType?: CanvasNode["type"],
+): boolean {
+  if (typeof value === "string") {
+    if (
+      nodeType === "text" &&
+      (path === "data.text" || path === "data.generationEvidence.output")
+    )
+      return false;
+    return /^blob:/i.test(value);
+  }
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value as Record<string, unknown>).some(([key, entry]) =>
+    hasTransientBlob(entry, path ? `${path}.${key}` : key, nodeType),
+  );
+}
+
+function documentHasTransientBlob(document: CanvasDocument): boolean {
+  if (
+    [...document.nodes, ...(document.hiddenNodes ?? [])].some((node) =>
+      hasTransientBlob(node, "", node.type),
+    )
+  )
+    return true;
+  for (const [key, value] of Object.entries(document)) {
+    if (key === "nodes" || key === "hiddenNodes") continue;
+    if (hasTransientBlob(value, key)) return true;
+  }
+  return false;
+}
 
 function textResources(document: CanvasDocument) {
   return [...document.nodes, ...(document.hiddenNodes ?? [])].flatMap(
@@ -54,6 +99,12 @@ function hasText(document: CanvasDocument): boolean {
   );
 }
 
+function hasTextNodes(document: CanvasDocument): boolean {
+  return [...document.nodes, ...(document.hiddenNodes ?? [])].some(
+    (node) => node.type === "text",
+  );
+}
+
 export interface CanvasArchive {
   blob: Blob;
   filename: string;
@@ -74,13 +125,26 @@ async function readMedia(src: string): Promise<Blob> {
   return response.blob();
 }
 
+function codePoints(value: string): string[] {
+  const points: string[] = [];
+  for (const point of value) {
+    const code = point.charCodeAt(0);
+    points.push(
+      point.length === 1 && code >= 0xd800 && code <= 0xdfff
+        ? "\uFFFD"
+        : point,
+    );
+  }
+  return points;
+}
+
 function fileName(value: string, fallback: string): string {
   const cleaned = value
     .replace(UNSAFE_FILE_NAME, "_")
     .replace(/\s+/g, "_")
     .replace(/_+/g, "_")
     .replace(/^[._]+|[._]+$/g, "");
-  return cleaned.slice(0, 80) || fallback;
+  return codePoints(cleaned).slice(0, 80).join("") || fallback;
 }
 
 function uniquePath(
@@ -165,10 +229,58 @@ function asProvenance(value: unknown): ArchiveProvenance | undefined {
 }
 
 /** Media lives in `assets/`; the document keeps a relative reference to it. */
+export interface ArchiveMedia {
+  assetId: string;
+  byteSize: number;
+  mimeType: string;
+  sha256: string;
+}
+
+export interface CanvasPlan {
+  filename: string;
+  canvas: string;
+  manifest: ArchiveManifest;
+  sources: Record<string, ({ assetId: string } | { inline: string })[]>;
+}
+
 export async function buildCanvasArchive(
   document: CanvasDocument,
   options: CanvasArchiveOptions = {},
 ): Promise<CanvasArchive> {
+  const { assets, manifest, canvasJson, filename } = await collectCanvas(document, options);
+  const entries: ZipEntry[] = [
+    {
+      path: "manifest.json",
+      data: new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`),
+      compress: true,
+    },
+    {
+      path: CANVAS_DOCUMENT_ENTRY,
+      data: new TextEncoder().encode(canvasJson),
+      compress: true,
+    },
+    ...assets.map((asset) => ({ path: asset.path, data: asset.data })),
+  ];
+  return {
+    blob: await createZip(entries, options.now ?? new Date()),
+    filename,
+    assets: assets.map((asset) => asset.path),
+  };
+}
+
+export async function planCanvasArchive(
+  document: CanvasDocument, options: CanvasArchiveOptions,
+  resolve: (src: string) => ArchiveMedia | undefined,
+): Promise<CanvasPlan> {
+  const { sources, filename, canvasJson, manifest } = await collectCanvas(document, options, resolve);
+  return { sources, filename, canvas: canvasJson, manifest };
+}
+
+async function collectCanvas(
+  document: CanvasDocument, options: CanvasArchiveOptions,
+  resolve?: (src: string) => ArchiveMedia | undefined,
+) {
+  const sources: CanvasPlan["sources"] = {};
   const read = options.read ?? readMedia;
   const copy = structuredClone(document);
   const paths = new Map<string, Promise<string>>();
@@ -185,18 +297,26 @@ export async function buildCanvasArchive(
     const known = paths.get(src);
     if (known) return known;
     const pending = (async () => {
-      const blob = await read(src, mimeType);
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      const type = blob.type || mimeType;
-      const digest = await sha256(bytes);
+      const media = resolve?.(src);
+      const blob = media ? undefined : await read(src, mimeType);
+      const bytes = blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array();
+      const type = media?.mimeType || blob?.type || mimeType;
+      const digest = media?.sha256 ?? await sha256(bytes);
       const shared = digest ? byDigest.get(digest) : undefined;
+      const path = shared ?? `${CANVAS_ASSET_DIRECTORY}/${uniquePath(title, type, taken)}`;
+      if (resolve) {
+        const list = (sources[path] ??= []);
+        if (media) {
+          if (!list.some((s) => "assetId" in s && s.assetId === media.assetId))
+            list.push({ assetId: media.assetId });
+        } else if (!shared) list.push({ inline: base64(bytes) });
+      }
       if (shared) return shared;
-      const path = `${CANVAS_ASSET_DIRECTORY}/${uniquePath(title, type, taken)}`;
       assets.push({
         path,
         data: bytes,
         mimeType: type,
-        byteSize: bytes.length,
+        byteSize: media?.byteSize ?? bytes.length,
         sha256: digest,
         provenance,
       });
@@ -211,7 +331,9 @@ export async function buildCanvasArchive(
     value: unknown,
     title: string,
     mimeType: string,
-    provenance?: ArchiveProvenance,
+    provenance: ArchiveProvenance | undefined,
+    nodeType: CanvasNode["type"],
+    isNodeData = false,
   ): Promise<void> => {
     if (!value || typeof value !== "object") return;
     const record = value as Record<string, unknown>;
@@ -223,17 +345,30 @@ export async function buildCanvasArchive(
       asProvenance(record.generationProvenance) ?? provenance;
     for (const [key, entry] of Object.entries(record)) {
       if (
-        MEDIA_FIELDS.has(key) &&
+        isMediaField(key, nodeType) &&
         typeof entry === "string" &&
         (/^(data|blob):/i.test(entry) ||
           parseAssetSource(entry) ||
           /^\/api\/creation\/projects\/[0-9a-f-]{8,64}\/assets\/[0-9a-f-]{8,64}\/(?:content|browser-image)$/i.test(
             entry,
           ))
-      )
+      ) {
+        const media = resolve?.(entry);
         record[key] = await register(entry, ownTitle, ownType, ownProvenance);
+        if (media && key === "src") {
+          if (isNodeData) record.backendAssetId ??= media.assetId;
+          else record.assetId ??= media.assetId;
+        }
+      }
       else if (typeof entry === "object")
-        await visit(entry, ownTitle, ownType, ownProvenance);
+        await visit(
+          entry,
+          ownTitle,
+          ownType,
+          ownProvenance,
+          nodeType,
+          key === "data" && typeof record.type === "string" && typeof record.id === "string",
+        );
     }
   };
 
@@ -246,13 +381,17 @@ export async function buildCanvasArchive(
       );
     view.src = await register(view.src, view.title, view.mimeType);
   }
-  await visit(copy, document.title, "");
+  for (const node of [...copy.nodes, ...(copy.hiddenNodes ?? [])])
+    await visit(node, document.title, "", undefined, node.type);
   if (paths.size > 0) {
     const exportMap = new Map<string, string>();
     for (const [origSrc, pendingPath] of paths) {
-      const archivePath = await pendingPath;
-      exportMap.set(origSrc, archivePath);
+      const path = await pendingPath;
       const parsedAsset = parseAssetSource(origSrc);
+      const sharedId = (sources[path]?.length ?? 0) > 1
+        ? parsedAsset?.assetId ?? resolve?.(origSrc)?.assetId : undefined;
+      const archivePath = sharedId ? `${path}#asset=${sharedId}` : path;
+      exportMap.set(origSrc, archivePath);
       if (parsedAsset) {
         exportMap.set(
           `/api/creation/projects/${parsedAsset.projectId}/assets/${parsedAsset.assetId}/content`,
@@ -270,26 +409,15 @@ export async function buildCanvasArchive(
         }
       } catch {}
     }
-    const rewriteWeb = (s: string) => {
-      let cur = s;
-      for (const [oldU, newU] of exportMap) {
-        if (cur.includes(oldU)) cur = cur.split(oldU).join(newU);
-      }
-      return cur;
-    };
     for (const node of [...copy.nodes, ...(copy.hiddenNodes ?? [])]) {
       const web = node.data.motion?.web;
-      if (web) {
-        web.html = rewriteWeb(web.html);
-        web.css = rewriteWeb(web.css);
-        if (web.script) web.script = rewriteWeb(web.script);
-      }
+      if (web) rewriteMotionMedia(web, exportMap);
     }
   }
 
-  const canvasJson = `${JSON.stringify(copy, null, 2)}\n`;
-  if (/:\s*"blob:/i.test(canvasJson))
+  if (documentHasTransientBlob(copy))
     throw new Error(tNow("errors.archive.transientMedia"));
+  const canvasJson = `${JSON.stringify(copy, null, 2)}\n`;
 
   const manifest = {
     magic: CANVAS_ARCHIVE_MAGIC,
@@ -297,6 +425,7 @@ export async function buildCanvasArchive(
     ...(hasText(copy)
       ? { requiredCapabilities: [TIMELINE_TEXT_CAPABILITY] }
       : {}),
+    ...(hasTextNodes(copy) ? { textEvidence: "literal" } : {}),
     name: document.title,
     exportedAt: (options.now ?? new Date()).toISOString(),
     document: CANVAS_DOCUMENT_ENTRY,
@@ -308,23 +437,9 @@ export async function buildCanvasArchive(
       ...(asset.provenance ? { provenance: asset.provenance } : {}),
     })),
   };
-  const entries: ZipEntry[] = [
-    {
-      path: "manifest.json",
-      data: new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`),
-      compress: true,
-    },
-    {
-      path: CANVAS_DOCUMENT_ENTRY,
-      data: new TextEncoder().encode(canvasJson),
-      compress: true,
-    },
-    ...assets.map((asset) => ({ path: asset.path, data: asset.data })),
-  ];
   return {
-    blob: await createZip(entries, options.now ?? new Date()),
+    sources, assets, manifest, canvasJson,
     filename: `${fileName(document.title, tNow("errors.archive.canvasFallback"))}.canvas`,
-    assets: assets.map((asset) => asset.path),
   };
 }
 
@@ -342,6 +457,7 @@ interface ArchiveManifest {
   formatVersion?: unknown;
   document?: unknown;
   requiredCapabilities?: unknown;
+  textEvidence?: unknown;
   assets?: {
     path?: unknown;
     mimeType?: unknown;
@@ -392,10 +508,24 @@ function base64(bytes: Uint8Array): string {
 
 /** Reads a `.canvas` archive back into a document whose media is inline again.
  * The exporter stores relative paths, so importing needs no project history. */
+export interface StagedCanvas {
+  operationId: string;
+  manifest: ArchiveManifest;
+  canvas: string;
+  media: Record<string, { token: string; byteSize: number; sha256: string }>;
+}
+
 export async function readCanvasArchive(
-  file: Blob,
+  file: Blob | StagedCanvas,
 ): Promise<CanvasArchiveContents> {
-  const files = await readZip(file);
+  const staged = "operationId" in file ? file : undefined;
+  const files = "operationId" in file
+    ? new Map([
+        ["manifest.json", new TextEncoder().encode(JSON.stringify(file.manifest))],
+        [CANVAS_DOCUMENT_ENTRY, new TextEncoder().encode(file.canvas)],
+      ])
+    : await readZip(file);
+  const media = new Map(Object.entries(staged?.media ?? {}));
   const manifestEntry = files.get("manifest.json");
   if (!manifestEntry) throw new Error(tNow("errors.archive.noManifest"));
   let manifest: ArchiveManifest;
@@ -431,6 +561,9 @@ export async function readCanvasArchive(
     (version === 3 && !capabilities.includes(TIMELINE_TEXT_CAPABILITY))
   )
     throw new Error(tNow("errors.timeline.capabilityUnsupported"));
+  const legacyTextEvidence = manifest.textEvidence === undefined;
+  if (!legacyTextEvidence && manifest.textEvidence !== "literal")
+    throw new Error(tNow("errors.archive.manifestInvalid"));
   const documentPath =
     typeof manifest.document === "string" && manifest.document
       ? manifest.document
@@ -458,16 +591,17 @@ export async function readCanvasArchive(
   for (const asset of manifest.assets ?? [])
     if (typeof asset?.path === "string" && typeof asset.mimeType === "string") {
       const bytes = files.get(asset.path);
-      if (!bytes)
+      const entry = media.get(asset.path);
+      if (!bytes && !entry)
         throw new Error(
           tNow("errors.archive.missingMedia", { entry: asset.path }),
         );
       if (
-        (asset.byteSize !== undefined && asset.byteSize !== bytes.length) ||
+        (asset.byteSize !== undefined && asset.byteSize !== (entry?.byteSize ?? bytes!.length)) ||
         (asset.sha256 !== undefined &&
           (typeof asset.sha256 !== "string" ||
             !/^[a-f0-9]{64}$/.test(asset.sha256) ||
-            (await sha256(bytes)) !== asset.sha256))
+            (entry?.sha256 ?? await sha256(bytes!)) !== asset.sha256))
       )
         throw new Error(tNow("errors.archive.integrity"));
       mimeTypes.set(asset.path, asset.mimeType);
@@ -478,50 +612,61 @@ export async function readCanvasArchive(
   const restoredUrls = new Map<string, string>();
   // Keyed by the inline data URL the document ends up holding.
   const provenance = new Map<string, ArchiveProvenance>();
-  const visit = (value: unknown): void => {
+  const restoreMedia = (entry: string): string => {
+    const bytes = files.get(entry);
+    const stagedAsset = media.get(entry);
+    if (staged ? !stagedAsset : !bytes)
+      throw new Error(tNow("errors.archive.missingMedia", { entry }));
+    const type = mimeTypes.get(entry) || "application/octet-stream";
+    const url = staged && stagedAsset
+      ? `opendirector-archive://${staged.operationId}/${stagedAsset.token}/${encodeURIComponent(type)}`
+      : `data:${type};base64,${base64(bytes!)}`;
+    restored.add(entry);
+    restoredUrls.set(entry, url);
+    const known = provenances.get(entry);
+    if (known) provenance.set(url, known);
+    return url;
+  };
+  const visit = (value: unknown, nodeType: CanvasNode["type"]): void => {
     if (!value || typeof value !== "object") return;
     const record = value as Record<string, unknown>;
     for (const [key, entry] of Object.entries(record)) {
       if (typeof entry === "object") {
-        visit(entry);
+        visit(entry, nodeType);
         continue;
       }
-      if (!MEDIA_FIELDS.has(key) || typeof entry !== "string") continue;
+      if (!isMediaField(key, nodeType) || typeof entry !== "string") continue;
       if (/^data:/i.test(entry)) continue;
       if (/^blob:/i.test(entry))
         throw new Error(tNow("errors.archive.transientReference"));
-      const bytes = files.get(entry);
-      if (!bytes)
-        throw new Error(tNow("errors.archive.missingMedia", { entry }));
-      const type = mimeTypes.get(entry) || "application/octet-stream";
-      const url = `data:${type};base64,${base64(bytes)}`;
-      record[key] = url;
-      restored.add(entry);
-      restoredUrls.set(entry, url);
-      const known = provenances.get(entry);
-      if (known) provenance.set(url, known);
+      record[key] = restoreMedia(entry);
     }
   };
   const bundledViews = textResources(document).filter(
     ({ view }) =>
-      view.src?.startsWith(`${CANVAS_ASSET_DIRECTORY}/`) && files.has(view.src),
+      view.src?.startsWith(`${CANVAS_ASSET_DIRECTORY}/`) && (files.has(view.src) || media.has(view.src)),
   );
-  visit(document);
-  if (restoredUrls.size > 0) {
-    const rewriteRestored = (s: string) => {
-      let cur = s;
-      for (const [archivePath, dataUrl] of restoredUrls) {
-        if (cur.includes(archivePath)) cur = cur.split(archivePath).join(dataUrl);
+  for (const node of [...document.nodes, ...(document.hiddenNodes ?? [])]) {
+    if (node.type === "text") {
+      const body = node.data.text;
+      const evidence = node.data.generationEvidence;
+      if (evidence && typeof evidence.output === "string") {
+        const output = evidence.output;
+        if (
+          legacyTextEvidence &&
+          output !== body &&
+          !/^(data|blob):/i.test(output) &&
+          mimeTypes.has(output)
+        )
+          evidence.output = restoreMedia(output);
       }
-      return cur;
-    };
+    }
+    visit(node, node.type);
+  }
+  if (restoredUrls.size > 0) {
     for (const node of [...document.nodes, ...(document.hiddenNodes ?? [])]) {
       const web = node.data.motion?.web;
-      if (web) {
-        web.html = rewriteRestored(web.html);
-        web.css = rewriteRestored(web.css);
-        if (web.script) web.script = rewriteRestored(web.script);
-      }
+      if (web) rewriteMotionMedia(web, restoredUrls);
     }
   }
   for (const { view, identity } of bundledViews) {

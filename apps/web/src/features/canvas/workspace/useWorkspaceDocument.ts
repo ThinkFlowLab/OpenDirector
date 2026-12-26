@@ -1,6 +1,11 @@
 
 import { pinnedReferenceAssets } from "../../library/pinnedReferenceAssets.ts";
 import { SaveQueue } from "../saveQueue.ts";
+import {
+  canRunScheduledAutosave,
+  enqueueWorkspaceSave,
+  installRefreshedProjection,
+} from "./autosave.ts";
 import { useCallback, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { errorMessage } from "../../../backend/api.ts";
@@ -56,6 +61,8 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
     setActionSession,
     setArrivingNodes,
     setAssistantSelectionRequest,
+    setAssistantSelectionSuppressed,
+    setComposerPromptFocusRequest,
     setBusinessHistory,
     setComposerNodeId,
     setDismissedComposer,
@@ -93,6 +100,10 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
   const invalidateScheduledAutosave = useCallback(() => {
     autosaveEpoch.current++;
   }, []);
+  const autosaveState = {
+    epoch: () => autosaveEpoch.current,
+    current: () => historyRef.current.present,
+  };
 
   const generationReferenceControls = (
     target: CanvasNode,
@@ -257,9 +268,13 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
       saveView = true,
       automatic = false,
     ): Promise<boolean> =>
-      saveQueue.current!.enqueue(
-        { snapshot, saveView },
-        automatic ? snapshot.id : undefined,
+      enqueueWorkspaceSave(
+        saveQueue.current!,
+        snapshot,
+        saveView,
+        automatic,
+        autosaveEpoch.current,
+        autosaveState,
       ),
     [],
   );
@@ -329,6 +344,8 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
       setSelectedEdges([]);
       setPanel(null);
       setAssistantSelectionRequest(0);
+      setAssistantSelectionSuppressed(null);
+      setComposerPromptFocusRequest(null);
       setMenu(null);
       setRename(null);
       setZoomMenu(false);
@@ -553,7 +570,14 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
     const timeout = setTimeout(() => {
       // An editor transaction explicitly flushes the current canvas draft.
       // Its preceding timer must not save that old document after the receipt.
-      if (epoch === autosaveEpoch.current && !switchPending.current && !editorSaving.current)
+      if (
+        canRunScheduledAutosave(
+          epoch,
+          doc,
+          autosaveState,
+          switchPending.current || editorSaving.current,
+        )
+      )
         void persist(doc, true, true);
     }, contentChanged ? 450 : 900);
     return () => clearTimeout(timeout);
@@ -668,8 +692,12 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
           if (projection.baseline && projection.baseline !== current)
             projection.supersedeDocument(projection.baseline);
           projection.markActiveDocument(merged);
-          projection.baseline = merged;
-          projection.basis = snapshot;
+          installRefreshedProjection(
+            projection,
+            snapshot,
+            merged,
+            invalidateScheduledAutosave,
+          );
           flushSync(() =>
             setHistory((history) => ({ ...history, present: merged })),
           );
@@ -688,7 +716,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
       active = false;
       unsubscribe();
     };
-  }, [doc.id, ready, notify, historyRenderVersion, readOnly, rt.history.transaction, workshopOpen]);
+  }, [doc.id, ready, notify, historyRenderVersion, readOnly, rt.history.transaction, workshopOpen, invalidateScheduledAutosave]);
   useEffect(() => {
     if (ready) workspaceProjection(doc.id).markActiveDocument(doc);
   }, [doc, ready]);

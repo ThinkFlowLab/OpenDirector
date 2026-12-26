@@ -59,6 +59,7 @@ export function ModelCapabilityCard({
     "kling_video",
     "bigmodel_video",
     "higgsfield_open",
+    "sandai_magi",
     "opendev_magi",
   ].includes(connection.protocol);
   const nativeKey = `${connection.protocol}:${modelId}`;
@@ -176,9 +177,13 @@ export function ModelCapabilityCard({
         {t(
           connection.protocol === "bigmodel_video"
             ? "models.service.bigmodelVideoSummary"
+            : connection.protocol === "sandai_magi"
+              ? "models.service.sandMagiSummary"
             : connection.protocol === "opendev_magi"
               ? "models.service.opendevMagiSummary"
-              : klingPreview || officialPreview
+              : officialPreview
+              ? "models.service.klingOfficialPreviewSummary"
+              : klingPreview
               ? "models.service.klingPreviewSummary"
               : muse
               ? "models.service.museSummary"
@@ -216,6 +221,8 @@ export function ModelCapabilityCard({
         {t(
           connection.protocol === "bigmodel_video"
             ? "models.service.bigmodelVideoReferences"
+            : connection.protocol === "sandai_magi"
+              ? "models.service.sandMagiReferences"
             : connection.protocol === "opendev_magi"
               ? "models.service.opendevMagiReferences"
               : officialPreview

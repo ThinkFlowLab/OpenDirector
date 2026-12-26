@@ -1,8 +1,9 @@
 import { withLease, withOperation, operationState } from './operations.js'
 import { availableMirrors, downloadPolicy, selectSource, failedSource } from './sources.js'
-import { findTool, privateTool } from './runtime-tools.js'
+import { findTool, hasManagedTools, privateTool } from './runtime-tools.js'
 import { layout, servicePath, launchWindowsService, windowsService } from './local-runtime.js'
 import {
+  compatibleDesktopPlatform,
   desktopCli,
   protectProjects,
   stoppedOffer,
@@ -45,6 +46,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createServer } from 'node:net'
 
 const home = homedir()
+const pluginVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
 const root = join(process.env.DSH_HOME || join(home, '.dsh'), 'opendirector-connector')
 const expand = (path) => resolve(path.replace(/^~(?=[\\/]|$)/, () => home))
 const workspace = process.env.OPENDIRECTOR_ROOT
@@ -177,9 +179,9 @@ async function probe(target, includeUpdates = false) {
     if (target.kind === 'desktop') {
       if (metadata.installation !== 'desktop' || !metadata.current) return null
       const desktop = { ...target, version: metadata.current }
-      if (includeUpdates && metadata.platform && metadata.platform === hostPlatform()) {
+      if (includeUpdates && metadata.platform && compatibleDesktopPlatform(metadata.platform, hostPlatform())) {
         Object.assign(desktop, runningOffer(metadata, downloadPolicy(config)))
-        desktop.platform = metadata.platform
+        desktop.platform = hostPlatform()
       }
       return desktop
     }
@@ -292,6 +294,7 @@ export async function status(refresh = false) {
   const version = installed && !active ? installedVersion(runtimeRoot()) : undefined
   return {
     revision: before.revision,
+    pluginVersion,
     interrupted: before.interrupted,
     autoConnect: !before.interrupted && !before.installFailed && saved !== null,
     workspaceOwner: record ? 'local' : desktop ? 'desktop' : undefined,
@@ -305,7 +308,7 @@ export async function status(refresh = false) {
     desktopInstaller:
       available?.installer &&
       installerSources(available.update, available.platform, downloadPolicy(config))[0],
-    managedTools: Boolean(hostPlatform()),
+    managedTools: hasManagedTools(),
     desktopManualQuit: Boolean(controls?.desktopCanUpgrade && process.platform === 'win32'),
     installed,
     uninstallId: installed && !active && !record && version ? runtimeId(runtimeRoot(), version) : undefined,

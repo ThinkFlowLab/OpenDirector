@@ -1,0 +1,57 @@
+name: Review-first dispatcher
+
+on:
+  workflow_run:
+    workflows: [Review-first signal, Release checks]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  identity:
+    if: startsWith(github.event.workflow_run.head_branch, 'ci-review-first/') && (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_review')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      ready: ${{ steps.key.outputs.ready }}
+      matrix: ${{ steps.key.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Resolve exact live PR identities for concurrency
+        id: key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/ci/review_first.py identify
+
+  dispatch:
+    needs: identity
+    if: needs.identity.outputs.ready == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.identity.outputs.matrix) }}
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+    concurrency:
+      group: review-first-dispatch-${{ matrix.key }}
+      cancel-in-progress: false
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Revalidate precheck and retry the original Release checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_FIRST_PR: ${{ matrix.number }}
+          REVIEW_FIRST_KEY: ${{ matrix.key }}
+        run: python scripts/ci/review_first.py dispatch

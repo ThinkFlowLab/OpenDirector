@@ -75,13 +75,13 @@ def request_size(payload, maximum):
         raise ProjectError('正文和参考编码后的请求过大，请减少参考或缩小文件；当前输入已保留。', 413)
 
 
-def reference_content(store, owner, message, *, manifest=None, overrides=None):
+def reference_content(store, owner, message, *, manifest=None, overrides=None, enforce_http_budget=True):
     agent_rules = input_rules({'kind': 'agent', 'url': '', 'modelId': ''})
     structured = message.get('content') is not None
     text = project_content(message['content'])[0] if structured else message['text']
     blocks = [{'type': 'text', 'text': text}] if text else []
     limit = agent_rules['requestBytes']
-    encoded_size = len(json.dumps(blocks, ensure_ascii=False).encode())
+    encoded_size = len(json.dumps(blocks, ensure_ascii=False).encode()) if enforce_http_budget else 0
     for index, (data, meta, kind) in enumerate(references(store, owner, [asset['id'] for asset in message['assets']], overrides), 1):
         previous = len(blocks)
         entry = {'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': kind,
@@ -102,15 +102,17 @@ def reference_content(store, owner, message, *, manifest=None, overrides=None):
                 raise ProjectError('当前对话支持图片及文本内容，视频和音频仅传素材信息；此文件格式不支持引用。')
             if len(data) > agent_rules['imageBytes']:
                 raise ProjectError('单张对话参考图片应不超过 32 MB。', 413)
-            if encoded_size + 4 * ((len(data) + 2) // 3) > limit:
+            if enforce_http_budget and encoded_size + 4 * ((len(data) + 2) // 3) > limit:
                 raise ProjectError('正文和参考编码后的请求过大，请减少参考或缩小文件；当前输入已保留。', 413)
             blocks.append({'type': 'image_url', 'image_url': {'url': data_uri(data, mime)}})
-        encoded_size += sum(len(json.dumps(block, ensure_ascii=False).encode()) + (2 if index else 0)
-                            for index, block in enumerate(blocks[previous:], previous))
-        if encoded_size > limit:
-            raise ProjectError('正文和参考编码后的请求过大，请减少参考或缩小文件；当前输入已保留。', 413)
+        if enforce_http_budget:
+            encoded_size += sum(len(json.dumps(block, ensure_ascii=False).encode()) + (2 if index else 0)
+                                for index, block in enumerate(blocks[previous:], previous))
+            if encoded_size > limit:
+                raise ProjectError('正文和参考编码后的请求过大，请减少参考或缩小文件；当前输入已保留。', 413)
     content = blocks if message['assets'] else text
-    request_size(content, limit)
+    if enforce_http_budget:
+        request_size(content, limit)
     return content
 
 
@@ -257,7 +259,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     kind = task['kind']
     rules = input_rules({**config, 'kind': 'agent' if kind == 'text' else kind})
     mode = task.get('videoMode', 'first_frame')
-    h3_image = rules['profile'] == 'vllm-omni-minimax-h3-image'
+    h3_image = rules['profile'] in {'vllm-omni-minimax-h3-image', 'comfyui-h3-image'}
     content = task.get('promptContent')
     prompt = project_content(content, speech=kind == 'audio')[0] if content is not None and not h3_image else task['prompt']
     result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'videoUrls': [], 'manifest': [], 'subtitle': None, 'rules': rules, 'adjustments': [], 'uploads': [], 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': [], 'videoDurationMs': None}
@@ -437,7 +439,8 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
                 result['imageRoles'].append(role)
                 number = len(result['images'])
                 if h3_image:
-                    image_labels[str(meta['id'])] = f'第{number}张参考图'
+                    image_labels[str(meta['id'])] = (f'<Picture {number}>' if rules['profile'] == 'comfyui-h3-image'
+                                                     else f'第{number}张参考图')
                 elif not dual_frames:
                     result['prompt'] += f'\n参考{index}：{meta["name"]}，对应第{number}张参考图片（图片{number}，<Picture {number}>）。'
                 result['manifest'].append({**entry, 'role': role, 'number': number})

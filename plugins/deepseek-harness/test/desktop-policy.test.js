@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process'
+import { createServer } from 'node:http'
+import { promisify } from 'node:util'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -17,15 +20,28 @@ test('configured proxies transport metadata and installer bytes but cannot autho
   const policy = downloadPolicy(dir)
   const platform = 'Windows x64'
   const measure = async () => 1
+  const metadataRequests = []
   const version = await latestDesktopVersion(
     platform,
     async (_, args) => {
-      assert.equal(args.at(-1), 'https://proxy.test/ThinkFlowLab/OpenDirector/releases/latest')
-      return { stdout: 'https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v1.2.3' }
+      const url = args.at(-1)
+      metadataRequests.push(url)
+      if (url.endsWith('/latest')) {
+        return {
+          stdout:
+            'HTTP/1.1 200 Connection established\r\n\r\nHTTP/2 302\r\nlocation: https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v1.2.3\r\n\r\n',
+        }
+      }
+      return { stdout: 'HTTP/2 200\r\n\r\n' }
     },
     policy,
     measure,
   )
+  assert.deepEqual(metadataRequests, [
+    'https://proxy.test/ThinkFlowLab/OpenDirector/releases/latest',
+    'https://proxy.test/ThinkFlowLab/OpenDirector/releases/download/v1.2.3/OpenDirector-v1.2.3-win-x64-unsigned.exe',
+    'https://github.com/ThinkFlowLab/OpenDirector/releases/download/v1.2.3/OpenDirector-v1.2.3-win-x64-unsigned.exe.sha256',
+  ])
   const hosts = []
   await fetchInstaller(
     dir,
@@ -79,4 +95,56 @@ test('running Desktop tries alternate metadata only on outage and honors skipped
   assert.equal(runningOffer(metadata, {}, check).update, '1.0.1')
   assert.equal(runningOffer({ ...metadata, skipped: '1.0.1' }, {}, check).update, undefined)
   assert.equal(runningOffer({ ...metadata, automatic: false }, {}, () => assert.fail()).update, undefined)
+})
+
+test('system curl resolves the stable Windows installer using HEAD requests for redirect and assets', async (t) => {
+  const requests = []
+  const server = createServer((request, response) => {
+    requests.push([request.method, request.url])
+    if (request.url === '/latest') {
+      response.writeHead(302, { Location: 'https://github.com/ThinkFlowLab/OpenDirector/releases/tag/v1.2.3' })
+    } else {
+      response.writeHead(200)
+    }
+    response.end()
+  })
+  await new Promise((ready) => server.listen(0, '127.0.0.1', ready))
+  t.after(() => server.close())
+  const version = await latestDesktopVersion('Windows x64', (curl, args, options) => {
+    const path = new URL(args.at(-1)).pathname.replace(/^\/ThinkFlowLab\/OpenDirector\/releases/, '')
+    const url = 'http://127.0.0.1:' + server.address().port + path
+    return promisify(execFile)(curl, [...args.slice(0, -1), url], options)
+  })
+  assert.equal(version, '1.2.3')
+  assert.deepEqual(requests, [
+    ['HEAD', '/latest'],
+    ['HEAD', '/download/v1.2.3/OpenDirector-v1.2.3-win-x64-unsigned.exe'],
+    ['HEAD', '/download/v1.2.3/OpenDirector-v1.2.3-win-x64-unsigned.exe.sha256'],
+  ])
+})
+
+test('HTML instead of a release redirect falls back without pinning the installer source', async () => {
+  const policy = { ...downloadPolicy(), selections: new Map() }
+  const hosts = []
+  const version = await latestDesktopVersion(
+    'Windows x64',
+    async (_, args) => {
+      const url = new URL(args.at(-1))
+      hosts.push(url.hostname)
+      if (url.pathname.endsWith('/latest')) {
+        return {
+          stdout:
+            url.hostname === 'atomgit.com'
+              ? 'HTTP/1.1 200 OK\r\n\r\n'
+              : 'HTTP/2 302\r\nLocation: tag/v1.2.3\r\n\r\n',
+        }
+      }
+      return { stdout: 'HTTP/2 200\r\n\r\n' }
+    },
+    policy,
+    async (url) => (url.startsWith('https://atomgit.com/') ? 1 : 2),
+  )
+  assert.equal(version, '1.2.3')
+  assert.deepEqual(hosts, ['atomgit.com', 'gh-proxy.com', 'gh-proxy.com', 'github.com'])
+  assert.equal(policy.selections.has('desktop'), false)
 })

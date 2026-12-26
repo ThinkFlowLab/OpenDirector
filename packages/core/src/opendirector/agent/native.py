@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 from opendirector.agent.capabilities import declared_model_input_modalities
 from opendirector.agent.model_gateway import ModelGateway
-from opendirector.agent import antigravity, cli_transport, deepseek, pi, windows_media, windows_powershell
+from opendirector.agent import antigravity, cli_transport, codex_failures, deepseek, pi, windows_media, windows_powershell
 from opendirector.agent.cli_discovery import cli_executable
 from opendirector.agent.context import RunContext
 from opendirector.agent.canvas_links import canvas_link_rule
@@ -207,7 +207,7 @@ def command(runtime: str, work: Path, socket: str, token: str, model: str | None
     else:
         plugin = work / 'plugin'
         (plugin / '.claude-plugin').mkdir(parents=True, exist_ok=True)
-        (plugin / '.claude-plugin/plugin.json').write_text(json.dumps({'name': 'opendirector', 'version': '0.1.9'}))
+        (plugin / '.claude-plugin/plugin.json').write_text(json.dumps({'name': 'opendirector', 'version': '0.1.10'}))
         skill_root = work / '.agents/skills'
         skill_root.mkdir(parents=True, exist_ok=True)
         unlink_directory(plugin / 'skills')
@@ -320,16 +320,45 @@ def event_like(runtime: str, raw: dict) -> bool:
     return True
 
 
-def text_events(runtime: str, raw: dict) -> list[dict]:
-    kind = raw.get('type')
+def codex_failure_code(error) -> str | None:
+    info = error.get('codexErrorInfo') if isinstance(error, dict) else None
+    if isinstance(info, dict):
+        info = next(iter(info), None)
+    if info == 'unauthorized':
+        return 'harness_authentication'
+    if info == 'usageLimitExceeded':
+        return 'harness_quota'
+    return None
+
+
+def codex_terminal_failure(raw: dict) -> str | None:
+    if raw.get('type') == 'turn.failed' or (raw.get('type') == 'error' and raw.get('willRetry') is False):
+        return codex_failure_code(raw.get('error'))
+    return None
+
+
+def check_cli_login(runtime: str, raw: dict) -> None:
+    if runtime == 'codex' and codex_terminal_failure(raw) == 'harness_authentication':
+        raise ProjectError('请重新登录 Codex。', 401, code='agent_cli_login')
     if runtime in CLAUDE_PROTOCOL and raw.get('error') == 'authentication_failed':
         raise ProjectError('Claude Code 登录已过期，请在终端执行 claude auth login 后重试。' if runtime == 'claude'
                            else 'WorkBuddy 登录已过期，请在终端运行 codebuddy 并执行 /login 后重试。', 401,
                            code='agent_cli_login')
+
+
+def cli_turn_failed(raw: dict) -> bool:
+    return raw.get('type') == 'turn.failed' or (raw.get('type') == 'result' and bool(raw.get('is_error')))
+
+
+def text_events(runtime: str, raw: dict) -> list[dict]:
+    check_cli_login(runtime, raw)
+    kind = raw.get('type')
     if runtime == 'codex' and kind == 'error':
         # Codex also emits this event while reconnecting. Wait for turn.failed or process exit.
         return []
-    if kind in {'error', 'turn.failed'} or kind == 'result' and raw.get('is_error'):
+    if runtime == 'codex' and kind == 'turn.failed':
+        raise codex_failures.failure(raw.get('error'))
+    if kind == 'error' or cli_turn_failed(raw):
         raise ProjectError(f'{runtime} 运行失败，请检查登录、模型或原生轨迹。', 502)
     if runtime == 'opencode' and kind == 'text':
         part = raw.get('part')
@@ -421,6 +450,7 @@ class NativeRuntime:
         pending = set()
         token = secrets.token_urlsafe(32)
         process = pump = stderr_task = waiting_guard = None
+        codex_turn_failed = False
         with TemporaryDirectory(prefix='od-agent-', dir=None if os.name == 'nt' else '/tmp') as temporary:
             reuse_workspace = session_directory is not None and runtime in {'codex', 'claude', 'workbuddy', 'deepseek', 'pi', 'antigravity'}
             candidate_work = run.work_directory()
@@ -589,6 +619,7 @@ class NativeRuntime:
                     diagnostic = ''.join(stderr_lines)[-8192:]
                     await queue.put({'native': {'type': 'diagnostic', 'stderr': diagnostic,
                                                 'exitCode': process.returncode}})
+                    return diagnostic
                 terminated_for_waiting = False
                 async def finish_waiting():
                     nonlocal terminated_for_waiting
@@ -681,12 +712,14 @@ class NativeRuntime:
                                     await terminate(process, group=True)
                                     break
                         exit_code = await process.wait()
-                        if exit_code and not terminated_for_waiting:
-                            await record_exit()
-                            raise ProjectError(f'{runtime} 进程退出（{process.returncode}），请检查 CLI 登录和配置。'
-                                               f'{cli_detail(plain, config, token)}', 502, code='agent_cli_exit')
-                        if runtime != 'deepseek' and not parsed and not terminated_for_waiting:
-                            await record_exit()
+                        if not terminated_for_waiting and (exit_code or (runtime != 'deepseek' and not parsed)):
+                            stderr = await record_exit()
+                            if runtime == 'codex':
+                                fallback = 'agent_cli_exit' if exit_code else 'agent_cli_output_invalid'
+                                raise codex_failures.failure(stderr + '\n' + (plain or ''), fallback)
+                            if exit_code:
+                                raise ProjectError(f'{runtime} 进程退出（{process.returncode}），请检查 CLI 登录和配置。'
+                                                   f'{cli_detail(plain, config, token)}', 502, code='agent_cli_exit')
                             raise ProjectError(f'{runtime} 未返回可识别的输出，请检查 CLI 登录和配置。'
                                                f'{cli_detail(plain, config, token)}', 502,
                                                code='agent_cli_output_invalid')
@@ -706,9 +739,11 @@ class NativeRuntime:
                 antigravity_state = {'redact': lambda text: redacted(text, config, token)}
                 with (run_dir / f'{turn_id}.{runtime}.jsonl').open('a', encoding='utf-8') as trace:
                     while (event := await queue.get()) is not None:
-                        trace.write(json.dumps(event, ensure_ascii=False) + '\n')
+                        stored = codex_failures.trace_event(event) if runtime == 'codex' else event
+                        trace.write(json.dumps(stored, ensure_ascii=False) + '\n')
                         trace.flush()
                         if 'native' in event:
+                            codex_turn_failed = runtime == 'codex' and event['native'].get('type') == 'turn.failed'
                             if reported := reported_model(runtime, event['native']):
                                 yield {'type': 'model', 'model': reported}
                             for item in (deepseek.events(event['native'], native_calls) if runtime == 'deepseek'
@@ -759,6 +794,8 @@ class NativeRuntime:
                     if runtime == 'deepseek' and pump and not pump.done():
                         pump.cancel()
                         await asyncio.gather(pump, return_exceptions=True)
+                    if codex_turn_failed and not pump.done():
+                        await asyncio.wait({pump}, timeout=0.25)
                 finally:
                     try:
                         await _close_process(process, pump, stderr_task, pending, primary)

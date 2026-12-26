@@ -51,11 +51,20 @@ class InfrastructurePorts(Protocol):
     def settings(self, repository: Path):
         """Application preference store for one data directory."""
 
+    def harness_generation_environment(self, configs, runtime: str, *, model_id=None):
+        """Read the active CLI and model for synchronous generation admission."""
+
+    async def generate_with_harness(self, config, prompt, *, thinking: str, max_tokens: int, before_dispatch, on_model=None):
+        """Run one generation through a configured native Harness."""
+
     def results(self, directory, task_id, *, video_limit_mib=None):
         """Private generation-result cache for one task."""
 
     def library(self, state_dir: Path):
         """Global library index and blob store."""
+
+    def skill_library(self, state_dir: Path):
+        """Global skill library index and immutable content store."""
 
     def media_kind(self, mime: str, name: str = ''):
         """Library media kind for a MIME type and file name."""
