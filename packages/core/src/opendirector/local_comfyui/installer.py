@@ -229,7 +229,7 @@ class ComfyUIInstaller:
                     if self.on_output:
                         self.on_output(line.rstrip())
         if process.returncode:
-            raise ComfyUIError('local_h3_python', detail=detail or f'exit {process.returncode}')
+            raise ComfyUIError('local_model_python', detail=detail or f'exit {process.returncode}')
         return detail
 
     def _from_source(self, route, transfer):
@@ -286,7 +286,12 @@ class ComfyUIInstaller:
                 if owned:
                     client.close()
             with tempfile.TemporaryDirectory(dir=directory) as stage:
-                self._run([extractor, 'x', '-y', '-bsp0', '-o' + stage, package])
+                try:
+                    self._run([extractor, 'x', '-y', '-bsp0', '-o' + stage, package])
+                except ComfyUIError as error:
+                    if error.code == 'local_model_python':
+                        raise ComfyUIError('local_h3_source', detail=error.params.get('detail', '')) from error
+                    raise
                 bundle = Path(stage) / 'ComfyUI_windows_portable'
                 if not (bundle / 'ComfyUI/main.py').is_file() or not (bundle / 'python_embeded/python.exe').is_file():
                     raise ComfyUIError('local_h3_source', detail=package.name)
