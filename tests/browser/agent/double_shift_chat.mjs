@@ -167,10 +167,7 @@ test("jiuwenswarm_picker", async () => {
     const editor = page.getByRole("textbox", { name: "消息内容", exact: true });
     await editor.fill("/");
     await page.getByRole("dialog", { name: "使用技能", exact: true }).waitFor();
-    await page
-      .getByRole("option")
-      .filter({ hasText: "character-replacement" })
-      .click();
+    await page.locator('[role="option"][data-skill-name="character-replacement"]').click();
     await page
       .getByLabel("技能：character-replacement", { exact: true })
       .waitFor();

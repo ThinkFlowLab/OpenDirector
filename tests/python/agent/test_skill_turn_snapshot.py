@@ -1135,3 +1135,53 @@ def test_admission_preflights_compact_catalog_before_resolving_bodies(tmp_path, 
     assert client.get(path).json()['messages'] == []
     assert not list(project_dir(tmp_path, project_id).rglob('agent-runs/skill-snapshots/*.json'))
     client.close()
+
+
+def test_dependency_stage_skills_are_not_directly_selectable(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    builtin = tmp_path / 'builtin'
+
+    def package(name, surface, dependencies=()):
+        folder = builtin / name
+        folder.mkdir(parents=True)
+        document = skill_doc(name, f'{name} skill', f'{name} body\n')
+        (folder / 'SKILL.md').write_text(document, encoding='utf-8')
+        digest = hashlib.sha256(document.encode('utf-8')).hexdigest()
+        contract = {
+            'schemaVersion': 1, 'name': name,
+            'displayName': {'zh-CN': name, 'en-US': name},
+            'description': {'zh-CN': name, 'en-US': name},
+            'version': '1.0.0', 'license': 'MIT', 'compatibleRuntime': ['*'],
+            'dependencies': list(dependencies), 'resources': [], 'entry': 'SKILL.md',
+            'checksums': {'SKILL.md': digest}, 'surface': surface, 'promptOptimization': None,
+        }
+        (folder / 'skill.json').write_text(json.dumps(contract), encoding='utf-8')
+
+    package('parent', 'selectable', ['stage'])
+    package('stage', 'dependency')
+    listed = client.get(path + '/skills')
+    assert listed.status_code == 200, listed.text
+    assert {row['name'] for row in listed.json()} == {'parent'}
+    detail = client.get(path + '/skills', params={'name': 'stage'})
+    assert detail.status_code == 200, detail.text
+    assert detail.json()['name'] == 'stage'
+
+    rejected = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'Use stage', 'skills': ['stage']})
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()['code'] == 'skill_stale'
+
+    runs = []
+
+    async def stream(self, run):
+        runs.append({item['name']: item['document'] for item in run.skills})
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    accepted = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'text': 'Use parent', 'skills': ['parent']})
+    assert accepted.status_code == 200, accepted.text
+    assert runs and {'parent', 'stage'} <= set(runs[0])
+    assert runs[0]['parent'].endswith('parent body\n')
+    assert runs[0]['stage'].endswith('stage body\n')
+    client.close()

@@ -45,7 +45,7 @@ def import_user(client, name: str, description: str):
     assert response.status_code == 200, response.text
 
 
-def write_contract_skill(root, name: str):
+def write_contract_skill(root, name: str, surface: str = 'selectable'):
     folder = write_skill(root, name, 'Frontmatter description')
     digest = sha256((folder / 'SKILL.md').read_bytes()).hexdigest()
     contract = {
@@ -60,7 +60,7 @@ def write_contract_skill(root, name: str):
         'resources': [],
         'entry': 'SKILL.md',
         'checksums': {'SKILL.md': digest},
-        'surface': 'selectable',
+        'surface': surface,
         'promptOptimization': None,
     }
     (folder / 'skill.json').write_text(json.dumps(contract, ensure_ascii=False), encoding='utf-8')
@@ -319,3 +319,17 @@ def test_skill_catalog_localizes_contract_rows_with_legacy_fallback(env):
     fallback = client.get(root + '/assistant/skills', headers={'Accept-Language': 'fr-FR'})
     assert fallback.status_code == 200, fallback.text
     assert {row['name']: row for row in fallback.json()}['localized']['displayName'] == 'English Skill'
+
+
+def test_dependency_surface_skills_are_hidden_from_list_but_readable_by_name(env):
+    local, client, root, project_id, directory, builtin = env
+    write_contract_skill(builtin, 'parent')
+    write_contract_skill(builtin, 'stage', surface='dependency')
+    catalog = asyncio.run(skills(local.repository, directory, project_id))
+    assert {row['name'] for row in catalog} == {'parent', 'stage'}
+    rows = client.get(root + '/assistant/skills')
+    assert rows.status_code == 200, rows.text
+    assert {row['name'] for row in rows.json()} == {'parent'}
+    detail = client.get(root + '/assistant/skills', params={'name': 'stage'})
+    assert detail.status_code == 200, detail.text
+    assert detail.json()['name'] == 'stage'

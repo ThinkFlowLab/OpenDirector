@@ -166,6 +166,22 @@ def test_character_workflow_assets_are_declared_on_demand():
         assert not any(path.startswith('assets/') for path in _files(folder))
 
 
+def test_builtin_markdown_links_and_references_resolve():
+    for folder in sorted(path for path in SKILLS.iterdir() if path.is_dir()):
+        for path in sorted(folder.rglob('*.md')):
+            text = path.read_text(encoding='utf-8')
+            for target in re.findall(r'\[[^\]\n]*\]\(([^)\n]+)\)', text):
+                target = target.strip().split()[0].strip('<>')
+                if target.startswith(('http://', 'https://', '#', 'mailto:')):
+                    continue
+                relative = target.split('#', 1)[0]
+                assert relative and (path.parent / relative).resolve().is_file(), f'{path}: {target}'
+            for removed in ('video-segment.md', 'prompt-writing.md'):
+                assert removed not in text, f'{path} references removed {removed}'
+    guide = (REPO / 'skills' / 'opendirector' / 'SKILL.md').read_text(encoding='utf-8')
+    assert 'opendirector skill read character-replacement workflow.md' not in guide
+
+
 def test_bundled_skill_copy_matches_source_tree(monkeypatch, tmp_path):
     spec = importlib.util.spec_from_file_location('od_build_backend_skills', REPO / 'build_backend.py')
     build_backend = importlib.util.module_from_spec(spec)

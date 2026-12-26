@@ -57,7 +57,7 @@
 
 预检（`POST /api/library/skills/preview`）执行相同解析但不写入存储、索引、blob 或 operation 回执。它返回规范化元数据、规范化文档、资源清单、文档指纹、跨层同名匹配项（并标明生效项）、契约与契约摘要以及可选的目标用户技能信息。
 
-`packages/agent/skills/` 下的每个内置技能包都提供经过校验的 `skill.json`（含双语元数据、校验和、声明资源）与 `evals/evals.json`。`character-replacement` 与 `science-explainer` 保留原有可选名称作为路由 playbook，并通过 `surface: dependency` 阶段包声明阶段内容；阶段规则只保存一份，不在 playbook 中重复整段流程。`character-replacement` 的两个 ComfyUI 工作流 JSON 模板保留为 playbook 的 `load=onDemand` 声明资源，因此会被校验并可读取，但不会复制到每一回合。提示词优化的 profile 到技能映射以及 H3 图像/离线技能常量均由内置 `skill.json` 的 `promptOptimization` 声明派生，不再维护第二份 profile 表。`GET /api/creation/projects/{project_id}/assistant/skills` 会按请求的 `Accept-Language`（zh-CN，缺省回退 en-US）为带契约的技能行返回本地化的 `displayName` 与 `description`，并保持 `name` 与 `source` 不变；没有契约的旧技能行仍使用 frontmatter 描述。助手的技能选择器优先显示 `displayName`，并同时搜索名称、显示名和描述。
+`packages/agent/skills/` 下的每个内置技能包都提供经过校验的 `skill.json`（含双语元数据、校验和、声明资源）与 `evals/evals.json`。`character-replacement` 与 `science-explainer` 保留原有可选名称作为路由 playbook，并通过 `surface: dependency` 阶段包声明阶段内容；阶段规则只保存一份，不在 playbook 中重复整段流程。`character-replacement` 的两个 ComfyUI 工作流 JSON 模板保留为 playbook 的 `load=onDemand` 声明资源，因此会被校验并可读取，但不会复制到每一回合。提示词优化的 profile 到技能映射以及 H3 图像/官方技能常量均由内置 `skill.json` 的 `promptOptimization` 声明派生，不再维护第二份 profile 表。`GET /api/creation/projects/{project_id}/assistant/skills` 会按请求的 `Accept-Language`（zh-CN，缺省回退 en-US）为带契约的技能行返回本地化的 `displayName` 与 `description`，并保持 `name` 与 `source` 不变；没有契约的旧技能行仍使用 frontmatter 描述。助手的技能选择器优先显示 `displayName`，并同时搜索名称、显示名和描述。`surface: dependency` 的阶段技能不进入 `/assistant/skills` 列表与技能选择器，但父技能仍可按名称读取其详情与资源，父技能被选中时阶段内容会一并固化到回合快照；直接选择阶段技能会返回 `skill_stale`。
 
 ## 独立存储
 

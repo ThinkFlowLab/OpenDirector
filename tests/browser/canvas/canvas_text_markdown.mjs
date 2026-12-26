@@ -325,9 +325,16 @@ async function checkScreenplay() {
   await reopenAssistant();
   const checkSkill = async (language, otherLanguage) => {
     await page.locator(".cw-assistant-panel .cw-skill-trigger").click();
-    const option = page.locator(".cw-skill-options [role=option]").filter({ hasText: "screenplay" });
+    const option = page.locator('.cw-skill-options [role=option][data-skill-name="screenplay"]');
+    await option.waitFor();
     const description = option.locator("small");
-    const text = await description.innerText();
+    let text = "";
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      text = await description.innerText();
+      if (language.test(text)) break;
+      await page.waitForTimeout(100);
+    }
     assert.match(text, language);
     assert.doesNotMatch(text, otherLanguage);
     assert.equal(await description.getAttribute("title"), text);

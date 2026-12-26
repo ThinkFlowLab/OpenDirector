@@ -43,7 +43,8 @@ from opendirector.agent.references import TurnReference, resolve_turn_references
 from opendirector.agent.citations import referenced_sources, with_trace_sources
 from opendirector.agent.runtime import AgentRuntimes, runtime_available, configured_runtimes, runtime_spec, runtime_catalog_cached, runtime_status
 from opendirector.agent.skills import (
-    SkillCatalog, legacy_skill_entries, resolve_skill_entries, skills, snapshot_preflight_entries,
+    SkillCatalog, is_selectable, legacy_skill_entries, resolve_skill_entries, skills,
+    snapshot_preflight_entries,
 )
 from opendirector.agent.skill_resources import present as present_skills
 from opendirector.agent.skill_snapshot import (
@@ -1589,6 +1590,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                       accept_language: AcceptLanguage = None):
         directory = await asyncio.to_thread(conversations.path, project_id)
         found = await skills(projects.local.repository, directory, project_id)
+        if name is None and isinstance(found, SkillCatalog):
+            found = SkillCatalog(item for item in found if is_selectable(item))
         if (name is not None and isinstance(found, SkillCatalog)
                 and any(item['name'] == name for item in found)):
             found = await asyncio.to_thread(
@@ -1679,7 +1682,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             discovered = await skills(
                 projects.local.repository, directory, project_id,
             ) if spec.supportsSkills else []
-            names = {item['name'] for item in discovered}
+            names = {item['name'] for item in discovered if is_selectable(item)}
             if set(selected_names) - names:
                 raise ProjectError('技能已失效，请重新选择。', 409, code='skill_stale')
             available = []

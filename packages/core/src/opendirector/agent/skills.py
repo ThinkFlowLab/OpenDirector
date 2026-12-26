@@ -33,6 +33,13 @@ class SkillCatalog(list):
     """Catalog rows produced by SkillLibrary discovery for turn capture."""
 
 
+def is_selectable(row: dict) -> bool:
+    contract = row.get('contract')
+    if not isinstance(contract, dict):
+        return True
+    return contract.get('surface', 'selectable') != 'dependency'
+
+
 def _desktop_skills(roots: list[Path], directory: Path | None) -> list[dict[str, str]]:
     found = {}
     for root in roots:
