@@ -1,4 +1,3 @@
-"""Skill package contract, trust confirmation and on-demand snapshot rules."""
 import base64
 from hashlib import sha256
 from io import BytesIO
@@ -258,6 +257,10 @@ def test_contract_validation_errors_are_specific_bilingual_and_do_not_echo_uploa
     add_case('wrong-name', lambda c: c.update(name='other-skill'))
     add_case('bad-display-name', lambda c: c['displayName'].pop('zh-CN'))
     add_case('bad-version', lambda c: c.update(version='v1'))
+    add_case('bad-version-prerelease', lambda c: c.update(version='1.0.0-..'))
+    add_case('bad-version-leading-zero', lambda c: c.update(version='01.0.0'))
+    add_case('bool-schema-version', lambda c: c.update(schemaVersion=True))
+    add_case('float-schema-version', lambda c: c.update(schemaVersion=1.0))
     add_case('bad-runtime', lambda c: c.update(compatibleRuntime=['*', 'pi']))
     add_case('self-dependency', lambda c: c.update(dependencies=['bad-skill']))
     add_case('bad-resource-path', lambda c: c.update(resources=[{
@@ -528,6 +531,23 @@ def test_v1_index_entry_with_invalid_legacy_sidecar_lists_gets_and_deletes(env):
     assert written['version'] == 2
 
 
+@pytest.mark.parametrize('entries,operations', [
+    ([], {}), ({}, []), ({}, None), ({}, 'operations'),
+])
+def test_index_rejects_malformed_v1_root_collections_without_overwrite(env, entries, operations):
+    index_path = env.tmp / '.opendirector' / 'skill-library' / 'index.json'
+    index_path.parent.mkdir(parents=True, exist_ok=True)
+    raw = json.dumps({
+        'version': 1, 'revision': 1, 'entries': entries, 'operations': operations,
+    }).encode('utf-8')
+    index_path.write_bytes(raw)
+    service = SkillLibrary(CreationProjects(env.local))
+    with pytest.raises(ProjectError) as caught:
+        service.list(source='user')
+    assert caught.value.code == 'skill_storage_corrupt'
+    assert index_path.read_bytes() == raw
+
+
 @pytest.mark.parametrize('bad_version', [True, 1.0])
 def test_index_rejects_non_integer_v1_version_without_overwrite(env, bad_version):
     response = env.client.post('/api/library/skills/import', json={
@@ -607,6 +627,44 @@ def test_readonly_page_checksum_mismatch_is_isolated(env):
     with pytest.raises(ProjectError) as error:
         service.get(bad.id, project_id=project_id)
     assert (error.value.status, error.value.code) == (422, 'skill_contract_invalid')
+
+
+def test_readonly_checksum_mismatch_does_not_shadow_lower_layer(env):
+    project_id, directory = make_project(env.tmp)
+    project_root = directory / '.opendirector' / 'skills'
+    bad_root, _ = write_project_skill(
+        project_root, 'shared-name', resources={'references/guide.md': 'Guide\n'})
+    workspace_root = env.tmp / '.opendirector' / 'skills'
+    write_project_skill(
+        workspace_root, 'shared-name', resources={'references/guide.md': 'Workspace\n'})
+    service = SkillLibrary(CreationProjects(env.local))
+    initial = service.list(source='project', project_id=project_id)
+    assert [item.name for item in initial.items] == ['shared-name']
+    assert initial.items[0].layer == 'project'
+    bad_id = initial.items[0].id
+    (bad_root / 'references' / 'guide.md').write_text('Tampered\n', encoding='utf-8')
+    listing = service.list(source='project', project_id=project_id)
+    assert [item.name for item in listing.items] == ['shared-name']
+    item = listing.items[0]
+    assert item.layer == 'workspace' and item.source == 'project'
+    assert item.id != bad_id
+    assert item.shadowedSources == () and item.shadowedLayers == ()
+    with pytest.raises(ProjectError) as error:
+        service.get(bad_id, project_id=project_id)
+    assert (error.value.status, error.value.code) == (422, 'skill_contract_invalid')
+
+
+def test_shadow_info_ignores_invalid_readonly_sidecar(env):
+    created = env.client.post('/api/library/skills/import', json={
+        'content': text_doc('shadowed-user'), 'operationId': 'shadowed-user-create'})
+    assert created.status_code == 200, created.text
+    skill_id = created.json()['skillId']
+    builtin_root = env.builtin
+    folder, _ = write_project_skill(builtin_root, 'shadowed-user')
+    (folder / 'skill.json').write_text(
+        '{"schemaVersion": 1, "name": "shadowed-user"}', encoding='utf-8')
+    detail = env.client.get(f'/api/library/skills/{skill_id}').json()
+    assert detail['shadowedSources'] == [] and detail['shadowedLayers'] == []
 
 
 def test_copy_rejects_contract_that_becomes_self_dependency(env):

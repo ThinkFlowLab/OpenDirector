@@ -158,7 +158,7 @@ class SkillContract(Contract):
     name: str = Field(min_length=1, max_length=128, description='Canonical skill name matching SKILL.md frontmatter.')
     displayName: dict[str, str] = Field(description='Bilingual display names keyed by zh-CN and en-US.')
     description: dict[str, str] = Field(description='Bilingual descriptions keyed by zh-CN and en-US.')
-    version: str = Field(min_length=1, max_length=64, pattern=r'^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$', description='Package semantic version string.')
+    version: str = Field(min_length=1, max_length=64, pattern=r'^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+(?:[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$', description='Package semantic version string.')
     license: str = Field(min_length=1, max_length=128, description='License identifier or notice for this skill package.')
     compatibleRuntime: tuple[str, ...] = Field(min_length=1, max_length=32, description='Harness identifiers supported by this skill, or a single wildcard.')
     dependencies: tuple[str, ...] = Field(default=(), max_length=64, description='Skill names this package can resolve as dependencies.')
@@ -167,6 +167,13 @@ class SkillContract(Contract):
     checksums: dict[str, Digest] = Field(description='SHA-256 checksums for SKILL.md and every declared non-contract resource.')
     surface: SkillContractSurface = Field(default='selectable', description='Whether the skill is directly selectable or only a dependency.')
     promptOptimization: SkillContractPromptOptimization | None = Field(default=None, description='Optional prompt optimization profile declaration.')
+
+    @field_validator('schemaVersion', mode='before')
+    @classmethod
+    def schema_version_is_strict_integer(cls, value):
+        if type(value) is not int or value != 1:
+            raise ValueError('schemaVersion must be integer 1')
+        return value
 
     @field_validator('displayName', 'description')
     @classmethod

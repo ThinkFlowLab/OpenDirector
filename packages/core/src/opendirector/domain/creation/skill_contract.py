@@ -1,4 +1,3 @@
-"""Validation and digest helpers for skill.json package contracts."""
 import hashlib
 import json
 from typing import Any

@@ -123,10 +123,6 @@ def _contract_too_large() -> ProjectError:
     return ProjectError('skill.json 超过大小上限。', 413, code='skill_too_large')
 
 
-def _untrusted_script_error() -> ProjectError:
-    return ProjectError('该技能包含需要确认的脚本，请先确认后再执行。', 403, code='skill_script_untrusted')
-
-
 def _trust_not_required_error() -> ProjectError:
     return ProjectError('该技能无需脚本确认。', 409, code='skill_trust_not_required')
 
@@ -842,32 +838,29 @@ class SkillLibrary:
         if layer is not None:
             candidates = [(order, candidate) for order, candidate in candidates
                           if candidate.layer == layer]
-        effective: dict[str, tuple[_Candidate, list[str], list[str]]] = {}
-        for layer_order, candidate in candidates:
-            key = candidate.name_key
-            if key not in effective:
-                effective[key] = (candidate, [], [])
-            elif candidate.id != effective[key][0].id:
-                _, sources, layers = effective[key]
-                if candidate.source not in sources:
-                    sources.append(candidate.source)
-                if candidate.layer not in layers:
-                    layers.append(candidate.layer)
+        groups: dict[str, list[_Candidate]] = {}
+        for _, candidate in candidates:
+            group = groups.setdefault(candidate.name_key, [])
+            if all(item.id != candidate.id for item in group):
+                group.append(candidate)
         needle = (search or '').strip().casefold()
         rows = []
-        for candidate, shadow_sources, shadow_layers in effective.values():
+        for group in groups.values():
+            top = group[0]
             if needle:
-                haystacks = [candidate.name, candidate.description]
-                if candidate.contract is not None:
-                    haystacks.extend(candidate.contract.displayName.values())
-                    haystacks.extend(candidate.contract.description.values())
+                haystacks = [top.name, top.description]
+                if top.contract is not None:
+                    haystacks.extend(top.contract.displayName.values())
+                    haystacks.extend(top.contract.description.values())
                 if not any(needle in text.casefold() for text in haystacks):
                     continue
-            rows.append((candidate, tuple(shadow_sources), tuple(shadow_layers)))
-        rows.sort(key=lambda row: (row[0].name_key, str(row[0].id)))
+            shadow_sources = tuple(dict.fromkeys(item.source for item in group[1:]))
+            shadow_layers = tuple(dict.fromkeys(item.layer for item in group[1:]))
+            rows.append((group, shadow_sources, shadow_layers))
+        rows.sort(key=lambda row: (row[0][0].name_key, str(row[0][0].id)))
         view = _digest_bytes(json.dumps(
-            [[str(row[0].id), row[0].version, row[0].view_token, row[0].name_key,
-              row[0].source, row[0].layer, row[1], row[2]] for row in rows]
+            [[str(row[0][0].id), row[0][0].version, row[0][0].view_token, row[0][0].name_key,
+              row[0][0].source, row[0][0].layer, row[1], row[2]] for row in rows]
             + [source, layer, str(project_id) if project_id else None, needle],
             ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
         offset = 0
@@ -878,10 +871,16 @@ class SkillLibrary:
         if offset + limit < len(rows):
             next_cursor = self._encode_cursor(offset + limit, view)
         items = []
-        for candidate, shadow_sources, shadow_layers in page:
-            summary = self._candidate_summary(index, candidate, shadow_sources, shadow_layers)
-            if summary is not None:
-                items.append(summary)
+        for group, _, _ in page:
+            for position, candidate in enumerate(group):
+                shadow_sources = tuple(dict.fromkeys(
+                    item.source for item in group[position + 1:]))
+                shadow_layers = tuple(dict.fromkeys(
+                    item.layer for item in group[position + 1:]))
+                summary = self._candidate_summary(index, candidate, shadow_sources, shadow_layers)
+                if summary is not None:
+                    items.append(summary)
+                    break
         return SkillList(items=tuple(items), nextCursor=next_cursor)
 
     def preview(self, data: bytes, *, format: SkillInputFormat = 'auto', project_id=None,
@@ -1176,7 +1175,7 @@ class SkillLibrary:
                 )
                 candidate = self._entry_candidate(entry)
                 summary = self._summary(
-                    candidate, (), (), script_trust='confirmed', script_approval=approval,
+                    candidate, (), (), script_trust='confirmed',
                 )
                 receipt = SkillMutationReceipt(
                     operationId=operation_id, action='trust', skillId=key,
@@ -1219,7 +1218,7 @@ class SkillLibrary:
             )
             summary = self._summary(
                 candidate, (), (), fingerprint=item.fingerprint,
-                script_trust='confirmed', script_approval=approval,
+                script_trust='confirmed',
             )
             receipt = SkillMutationReceipt(
                 operationId=operation_id, action='trust', skillId=item.id,
@@ -1788,19 +1787,18 @@ class SkillLibrary:
         if fingerprint is None:
             return None
         project_id = candidate.readonly.project_id if candidate.readonly is not None else None
-        script_trust, script_approval = self._trust_state(
+        script_trust, _ = self._trust_state(
             index, layer=candidate.layer, project_id=project_id, skill_id=candidate.id,
             version=candidate.version, fingerprint=fingerprint, scripts=candidate.scripts,
         )
         return self._summary(candidate, shadow_sources, shadow_layers,
                              effective=effective, fingerprint=fingerprint,
-                             script_trust=script_trust, script_approval=script_approval)
+                             script_trust=script_trust)
 
     @staticmethod
     def _summary(candidate: _Candidate, shadow_sources: tuple[str, ...],
                  shadow_layers: tuple[str, ...], *, effective: bool = True,
-                 fingerprint: str | None = None, script_trust: str = 'untrusted',
-                 script_approval: str | None = None) -> SkillSummary:
+                 fingerprint: str | None = None, script_trust: str = 'untrusted') -> SkillSummary:
         return SkillSummary(
             id=candidate.id,
             source=candidate.source,
@@ -2026,12 +2024,12 @@ class SkillLibrary:
             elif lower == 'builtin':
                 for meta in self._scan_readonly(
                         self._builtin_root(), 'builtin', 'builtin', None):
-                    if meta.name_key == name_key:
+                    if meta.name_key == name_key and not meta.contract_error:
                         matches.append((meta.source, meta.layer))
             elif lower == 'workspace':
                 for meta in self._scan_readonly(
                         self._workspace_root(), 'project', 'workspace', None):
-                    if meta.name_key == name_key:
+                    if meta.name_key == name_key and not meta.contract_error:
                         matches.append((meta.source, meta.layer))
             for source_name, layer_name in matches:
                 if source_name not in sources:

@@ -121,14 +121,18 @@ def test_agent_cli_reads_turn_snapshot(catalog, tmp_path):
     assert json.loads(result.stdout)['instructions'].endswith('Plan a shot.')
 
 
-def cli_contract_files(name, script_text):
+def cli_contract_files(name, script_text, extra_scripts=(), script_path='scripts/run.py'):
     from hashlib import sha256
     document = f'---\nname: {name}\ndescription: Cli script\n---\n\nUse it.\n'
-    files = {'SKILL.md': document.encode('utf-8'), 'scripts/run.py': script_text.encode('utf-8')}
-    declared = [{
-        'path': 'scripts/run.py', 'role': 'script', 'load': 'turn', 'executable': True,
-        'size': len(files['scripts/run.py']), 'sha256': sha256(files['scripts/run.py']).hexdigest(),
-    }]
+    files = {'SKILL.md': document.encode('utf-8')}
+    declared = []
+    for path, content in [(script_path, script_text), *extra_scripts]:
+        data = content.encode('utf-8')
+        files[path] = data
+        declared.append({
+            'path': path, 'role': 'script', 'load': 'turn', 'executable': True,
+            'size': len(data), 'sha256': sha256(data).hexdigest(),
+        })
     contract = {
         'schemaVersion': 1,
         'name': name,
@@ -141,7 +145,7 @@ def cli_contract_files(name, script_text):
         'resources': declared,
         'entry': 'SKILL.md',
         'checksums': {'SKILL.md': sha256(files['SKILL.md']).hexdigest(),
-                      'scripts/run.py': declared[0]['sha256']},
+                      **{item['path']: item['sha256'] for item in declared}},
         'surface': 'selectable',
         'promptOptimization': None,
     }
@@ -217,3 +221,52 @@ def test_turn_environment_sets_materialized_skill_root(catalog, tmp_path):
     with TemporaryDirectory() as socket_dir:
         value = asyncio.run(run(socket_dir))
     assert value == str(tmp_path / 'work' / '.agents' / 'skills')
+
+def test_cli_collision_with_builtin_executes_confirmed_project_scripts(
+        catalog, tmp_path, monkeypatch, capfd):
+    from project_paths import project_dir
+
+    name = 'demo'
+    check_text = 'print("project-collision")\n'
+    extra = [('scripts/run.py', 'import sys\nprint("project-run", *sys.argv[1:])\n')]
+    pid = str(uuid4())
+    with TestClient(create_app(LocalProjects(tmp_path)), headers={
+            'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as api:
+        assert api.post(f'/api/creation/projects/{pid}/commands', json={
+            'type': 'project.create', 'projectId': pid, 'commandId': str(uuid4()),
+            'payload': {'name': 'Cli collision'}}).status_code == 200
+        folder = project_dir(tmp_path, pid) / '.opendirector' / 'skills' / name
+        for relative, content in cli_contract_files(
+                name, check_text, extra_scripts=extra, script_path='scripts/check.py').items():
+            target = folder / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        listing = api.get('/api/library/skills', params={
+            'source': 'project', 'projectId': pid, 'layer': 'project'}).json()['items']
+        row = next(item for item in listing if item['name'] == name)
+        trust = api.post(f"/api/library/skills/{row['id']}/trust", json={
+            'operationId': 'cli-collision-trust', 'expectedVersion': 1, 'projectId': pid})
+        assert trust.status_code == 200, trust.text
+
+        def forward(request):
+            assert request.method == 'GET'
+            return api.get(str(request.url.path), params=request.url.params,
+                           headers=dict(request.headers))
+
+        client = httpx.Client
+        monkeypatch.setattr(cli.httpx, 'Client',
+                            lambda **kw: client(**kw, transport=httpx.MockTransport(forward)))
+        work = tmp_path / 'turn-work'
+        materialized = work / '.agents' / 'skills' / name
+        materialized.mkdir(parents=True)
+        for path, content in [('scripts/check.py', check_text), *extra]:
+            target = materialized / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding='utf-8')
+        monkeypatch.setenv('OPENDIRECTOR_SKILL_ROOT', str(work / '.agents' / 'skills'))
+        prefix = ['--url', 'http://testserver', '--project', pid, 'skill']
+        for script, expected in (('scripts/check.py', 'project-collision'),
+                                 ('scripts/run.py', 'project-run')):
+            result = CliRunner().invoke(cli.app, [*prefix, 'exec', name, script])
+            assert result.exit_code == 0, result.exception
+            assert expected in capfd.readouterr().out + result.output

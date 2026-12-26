@@ -1519,42 +1519,58 @@ def skill_read(ctx: typer.Context, name: str, path: str):
     emit(skill_content(ctx, name, path))
 
 
+def _selected_helper_script(ctx: typer.Context, selected: dict, name: str, script: str) -> Path:
+    source = selected.get("source")
+    if source == "builtin":
+        raise ProjectError("所选技能与本机内置版本不一致。", 409, code="skill_version_mismatch")
+    if selected.get("scriptTrust") == "untrusted":
+        raise ProjectError("该技能包含需要确认的脚本，请先确认后再执行。", 403,
+                           code="skill_script_untrusted")
+    scripts = selected.get("scripts")
+    if not isinstance(scripts, list) or script not in scripts:
+        raise ProjectError("只能运行内置或已确认技能的 Python 辅助脚本。", 403,
+                           code="skill_script_forbidden")
+    root = os.environ.get("OPENDIRECTOR_SKILL_ROOT")
+    script_detail = skill_content(ctx, name, script)
+    digest = script_detail.get("digest") if isinstance(script_detail, dict) else None
+    item = {
+        "name": name, "source": source, "scriptTrust": selected.get("scriptTrust", "untrusted"),
+        "scripts": scripts, "_materializedRoot": str(Path(root) / name) if root else "",
+        "_scriptDigests": {script: digest},
+    }
+    return helper_script([item], name, script)
+
+
 @group("skill").command("exec", context_settings={"allow_extra_args": True},
     help="Run an installed Python helper locally. Pass arguments after --. / 在本机运行内置脚本，用 -- 分隔脚本参数。")
 def skill_exec(ctx: typer.Context, name: str, script: str):
     from opendirector.agent.skills import installed_catalog
 
     catalog = installed_catalog()
+    selected = None
+    if ctx.obj.live or ctx.obj.project is not None:
+        selected = skill_content(ctx, name)
+        if (isinstance(selected, dict) and selected.get("name") == name
+                and selected.get("source") != "builtin"
+                and isinstance(selected.get("scripts"), list)
+                and script in selected["scripts"]):
+            path = _selected_helper_script(ctx, selected, name, script)
+            raise typer.Exit(subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(path), *ctx.args],
+                                            check=False).returncode)
     try:
         path = helper_script(catalog, name, script)
     except ProjectError as error:
         if not (ctx.obj.live or ctx.obj.project is not None) or error.code != "skill_not_found":
             raise
-        selected = skill_content(ctx, name)
+        if selected is None:
+            selected = skill_content(ctx, name)
         if not isinstance(selected, dict) or selected.get("name") != name:
             raise
-        source = selected.get("source")
-        if source == "builtin":
-            raise ProjectError("所选技能与本机内置版本不一致。", 409, code="skill_version_mismatch") from None
-        if selected.get("scriptTrust") == "untrusted":
-            raise ProjectError("该技能包含需要确认的脚本，请先确认后再执行。", 403,
-                               code="skill_script_untrusted") from None
-        scripts = selected.get("scripts")
-        if not isinstance(scripts, list) or script not in scripts:
-            raise ProjectError("只能运行内置或已确认技能的 Python 辅助脚本。", 403,
-                               code="skill_script_forbidden") from None
-        root = os.environ.get("OPENDIRECTOR_SKILL_ROOT")
-        script_detail = skill_content(ctx, name, script)
-        digest = script_detail.get("digest") if isinstance(script_detail, dict) else None
-        item = {
-            "name": name, "source": source, "scriptTrust": selected.get("scriptTrust", "untrusted"),
-            "scripts": scripts, "_materializedRoot": str(Path(root) / name) if root else "",
-            "_scriptDigests": {script: digest},
-        }
-        path = helper_script([item], name, script)
+        path = _selected_helper_script(ctx, selected, name, script)
     else:
         if ctx.obj.live or ctx.obj.project is not None:
-            selected = skill_content(ctx, name)
+            if selected is None:
+                selected = skill_content(ctx, name)
             if selected.get("source") != "builtin" or selected.get("digest") != present(catalog, name)["digest"]:
                 raise ProjectError("所选技能与本机内置版本不一致。", 409, code="skill_version_mismatch")
     raise typer.Exit(subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(path), *ctx.args],

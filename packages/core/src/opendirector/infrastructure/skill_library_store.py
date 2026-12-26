@@ -185,6 +185,8 @@ def _validate_raw_trust_record(key, raw) -> None:
 def _normalize_v1(raw: dict) -> dict:
     if set(raw) != {'version', 'revision', 'entries', 'operations'}:
         raise ValueError('Invalid skill index v1 root fields')
+    if not isinstance(raw['entries'], dict) or not isinstance(raw['operations'], dict):
+        raise ValueError('Invalid skill index v1 collections')
     operations = {}
     for key, operation in raw['operations'].items():
         if not isinstance(operation, dict):

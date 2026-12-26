@@ -1,4 +1,3 @@
-"""Contract metadata, trusted scripts and on-demand resources in turn snapshots."""
 from hashlib import sha256
 import json
 from pathlib import Path
