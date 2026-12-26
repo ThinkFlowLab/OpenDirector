@@ -756,10 +756,12 @@ test("skill_manager", async () => {
       .getByText(label.deleted(managerName), { exact: true })
       .waitFor();
     await deleteDetail.waitFor({ state: "hidden" });
-    assert.equal(
-      await deleteLibrary.locator(`.cw-skill-row[data-skill-name="${managerName}"]`).count(),
-      0,
+    const remainingRows = await until(
+      () => deleteLibrary.locator(`.cw-skill-row[data-skill-name="${managerName}"]`).count(),
+      (value) => value === 0,
+      "deleted manager skill removed from list",
     );
+    assert.equal(remainingRows, 0);
     const afterDelete = await jsonApi("/library/skills?source=user&limit=200");
     assert.ok(!afterDelete.items.some((item) => item.name === managerName));
     await closeLibrary(page, deleteLibrary, label);
@@ -827,6 +829,73 @@ test("skill_manager", async () => {
       .getByRole("button", { name: label.pickerTrigger, exact: true })
       .click();
     await reloadedPicker.waitFor({ state: "hidden" });
+    const catalogRows = await jsonApi(`${conversationPath}/skills`, { pageHeaders });
+    assert.ok(catalogRows.some((row) => row.name === "screenplay"));
+    assert.ok(!catalogRows.some((row) => row.name === "character-replacement-segment"));
+    assert.ok(!catalogRows.some((row) => row.name === "science-explainer-script"));
+    await page.getByRole("button", { name: "EN", exact: true }).click();
+    await reloadedPanel
+      .getByRole("button", { name: en.label.pickerTrigger, exact: true })
+      .waitFor();
+    await reloadedPanel
+      .getByRole("button", { name: en.label.pickerTrigger, exact: true })
+      .click();
+    const inplaceEnPicker = reloadedPanel.getByRole("dialog", {
+      name: en.label.pickerTrigger,
+      exact: true,
+    });
+    await inplaceEnPicker.waitFor();
+    const inplaceEnScreenplay = inplaceEnPicker
+      .locator('[role="option"][data-skill-name="screenplay"]');
+    await inplaceEnScreenplay.waitFor();
+    assert.equal(
+      (await inplaceEnScreenplay.locator("strong").textContent()).trim(),
+      "Screenplay",
+    );
+    assert.match(
+      (await inplaceEnScreenplay.locator("small").textContent()).trim(),
+      /Preview a sourced text storyboard/,
+    );
+    await shoot(page, "16-inplace-en-picker.png");
+    await inplaceEnPicker.locator(".cw-skill-search input").fill("character-replacement-segment");
+    const hiddenMatches = await until(
+      () => inplaceEnPicker.getByRole("option").count(),
+      (value) => value === 0,
+      "dependency stage skill hidden from picker",
+    );
+    assert.equal(hiddenMatches, 0);
+    await reloadedPanel
+      .getByRole("button", { name: en.label.pickerTrigger, exact: true })
+      .click();
+    await inplaceEnPicker.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "中文", exact: true }).click();
+    await reloadedPanel
+      .getByRole("button", { name: label.pickerTrigger, exact: true })
+      .waitFor();
+    await reloadedPanel
+      .getByRole("button", { name: label.pickerTrigger, exact: true })
+      .click();
+    const inplaceZhPicker = reloadedPanel.getByRole("dialog", {
+      name: label.pickerTrigger,
+      exact: true,
+    });
+    await inplaceZhPicker.waitFor();
+    const inplaceZhScreenplay = inplaceZhPicker
+      .locator('[role="option"][data-skill-name="screenplay"]');
+    await inplaceZhScreenplay.waitFor();
+    assert.equal(
+      (await inplaceZhScreenplay.locator("strong").textContent()).trim(),
+      "剧本与文字分镜",
+    );
+    assert.match(
+      (await inplaceZhScreenplay.locator("small").textContent()).trim(),
+      /从 DOCX 剧本预览带出处的文字分镜/,
+    );
+    await shoot(page, "17-inplace-zh-picker.png");
+    await reloadedPanel
+      .getByRole("button", { name: label.pickerTrigger, exact: true })
+      .click();
+    await inplaceZhPicker.waitFor({ state: "hidden" });
     const staleDocument = `---\nname: ${staleName}\ndescription: Browser stale description\n---\n\nStale body\n`;
     const staleReceipt = await jsonApi("/library/skills/import", {
       method: "POST",
