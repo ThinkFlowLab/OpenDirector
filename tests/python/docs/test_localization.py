@@ -740,3 +740,18 @@ def test_pipeline_issue_arabic_routing_exact_subtag():
         assert result['localizedMessages']['ar-EG'] == arabic
     for language in ('arn', 'arn-CL'):
         assert localized_pipeline_issue(language, issue)['message'] != arabic
+
+
+     
+    @pytest.mark.parametrize('code, chinese, english', [
+    ('library_index_invalid', '库索引格式无效。',
+     'The library index is damaged or incomplete. Original files were kept. Restore the index and try again.'),
+    ('library_index_missing', '库索引缺失，无法确认素材引用。',
+     'The library index is missing. Original files were kept. Restore the index and try again.'),
+])
+def test_library_index_errors_are_localized(code, chinese, english):
+    assert localized_error(request('zh-CN'), chinese=chinese, status=409, code=code) == chinese
+    message = localized_error(request('en-US'), chinese=chinese, status=409, code=code)
+    assert message == english
+    assert message != 'Project storage is busy. Try again shortly.'
+    assert localized_error_for_language('en-US', chinese=chinese, status=409, code=code) == english
