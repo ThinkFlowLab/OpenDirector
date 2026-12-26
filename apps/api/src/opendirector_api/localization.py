@@ -9,6 +9,7 @@ import re
 from fastapi import Request
 
 
+from opendirector.domain.generation import agent_test_category
 from opendirector.domain.memory_errors import observation_error_message
 from opendirector.domain.timeline_errors import timeline_error_message
 from opendirector.domain.library.url_import import url_import_message
@@ -470,6 +471,8 @@ ENGLISH_BY_CODE = {
     "chat_output_length_limit": "The model response reached the maximum output token limit and was truncated. Increase the max output tokens and try again.",
     "chat_content_filtered": "The model response was blocked by the provider's content safety rules. Adjust the prompt and try again.",
     "chat_incomplete_response": "The model response did not finish normally (it may have hit a length limit or content filter). Any generated content has been preserved.",
+    "chat_stream_required": "The chat request requires a streaming response (stream: true), but the service returned a regular JSON completion response. Check that the service supports streaming responses.",
+    "chat_stream_unrecognized": "No recognizable streaming response was received, so the response type could not be determined. Check the service address and Chat Completions compatibility.",
     "invalid_input": "The request is invalid. Check the required fields and their formats.",
     "invalid_project": "The project or asset identifier is invalid.",
     "command_conflict": "This operation ID was already used with different input. Use a new operation ID for changed input, or inspect the original receipt.",
@@ -534,6 +537,12 @@ ENGLISH_BY_CODE = {
     "tool_connection_changed": "The saved connection changed during the check. Refresh and try again.",
     "tool_model_probe_failed": "Could not read the model list. Check the service URL, API key and /models endpoint.",
     "model_list_http_error": "Could not load the model list from the service.",
+    "agent_test_stream_required": "Chat test failed: the service returned a regular JSON completion response instead of the requested stream. Check that the service supports stream: true (SSE streaming), then run the test again. Nothing was changed.",
+    "agent_test_stream_unrecognized": "Chat test did not receive a recognizable streaming response. Check the service address and Chat Completions compatibility, then run the test again. Nothing was changed.",
+    "agent_test_timeout": "The chat test timed out or could not connect to the model service. Check the service URL, network and model status. Nothing was changed.",
+    "agent_test_connection": "The chat test could not connect to the model service or the connection was interrupted. Check the service URL, network and proxy settings. Nothing was changed.",
+    "agent_test_empty_reply": "The chat test returned no reply text. Check Chat Completions compatibility. Nothing was changed.",
+    "agent_test_unknown": "Chat test failed: the service returned an unrecognized or incomplete response. Check Chat Completions compatibility. Nothing was changed.",
     "operation_rejected": "The operation was rejected. Reload the item and try again.",
     "storage_busy": "Project storage is busy. Try again shortly.",
     "model_busy": "The model is busy. Try again shortly.",
@@ -582,6 +591,43 @@ MODEL_LIST_HINTS = {
     405: "the address does not accept GET /models; check the Base URL",
     429: "the service is rate limiting or out of quota",
 }
+
+
+def agent_test_message(code: str, chinese: str, details: dict | None = None) -> str | None:
+    if code not in {'agent_test_authentication', 'agent_test_http_error'}:
+        return None
+    data = details if isinstance(details, dict) else {}
+    status = data.get('httpStatus')
+    if not isinstance(status, int) or isinstance(status, bool):
+        status_match = re.search(r'HTTP ([0-9]{3})', chinese)
+        status = int(status_match[1]) if status_match else None
+    category = data.get('category')
+    effective = agent_test_category(category if isinstance(category, str) else None, status)
+    where = f' (HTTP {status})' if status else ''
+    if code == 'agent_test_authentication':
+        if effective == 'permission':
+            hint = 'the service denied access; check that the API key is valid and allowed for this address and model'
+        elif effective == 'authentication':
+            hint = 'the service rejected authentication; check that the API key is valid, unexpired and allowed for this address'
+        else:
+            hint = 'the service rejected authentication or access; check the API key and service permissions'
+        return f'Chat test failed{where}: {hint}. Nothing was changed.'
+    if effective == 'quota':
+        hint = 'the account balance or plan quota is insufficient; check the account balance and plan quota'
+    elif effective == 'rate_limit':
+        hint = 'the service is rate limiting requests or the quota is limited; try again later'
+    elif effective == 'temporary':
+        hint = 'the model service is temporarily unavailable; try again later'
+    elif effective == 'input':
+        if status == 404:
+            hint = 'check the service address, /chat/completions endpoint and model ID'
+        else:
+            hint = 'the service rejected the chat test request; check the model ID and request parameters'
+    elif effective == 'provider':
+        hint = 'the service could not complete the chat test request; check the service address, model and API key'
+    else:
+        hint = 'check the service address, model and API key'
+    return f'Chat test failed{where}: {hint}. Nothing was changed.'
 
 
 def model_list_message(chinese: str) -> str | None:
@@ -633,6 +679,7 @@ def localized_error_for_language(
     status: int,
     code: str = "operation_rejected",
     required_capability: Capability | None = None,
+    details: dict | None = None,
 ) -> str:
     if code == 'reference_invalid' and chinese == PICTURE_MISMATCH and wants_english_language(language):
         return 'The picture numbers in the prompt do not match this segment’s image references.'
@@ -650,6 +697,10 @@ def localized_error_for_language(
         return missing_tool_model_message(required_capability, english=True)
     if code == 'model_list_http_error':
         translated = model_list_message(chinese)
+        if translated:
+            return translated
+    if code.startswith('agent_test_'):
+        translated = agent_test_message(code, chinese, details)
         if translated:
             return translated
     size_limit = re.fullmatch(r'模型声明超过 (\d+) MB，未修改配置。', chinese)
@@ -722,6 +773,7 @@ def localized_error(
     status: int,
     code: str = "operation_rejected",
     required_capability: Capability | None = None,
+    details: dict | None = None,
 ) -> str:
     return localized_error_for_language(
         request.headers.get("accept-language"),
@@ -729,6 +781,7 @@ def localized_error(
         status=status,
         code=code,
         required_capability=required_capability,
+        details=details,
     )
 
 

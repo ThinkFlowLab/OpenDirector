@@ -147,6 +147,125 @@ def test_model_list_failure_keeps_status_url_and_cause() -> None:
     assert 'no /models endpoint' in missing_endpoint
 
 
+def test_agent_test_errors_are_localized_by_code_and_keep_http_status() -> None:
+    cases = [
+        ('agent_test_stream_required',
+         '对话测试失败：服务返回了普通 JSON 完成响应，但对话请求要求流式响应。请核对服务是否支持 stream: true（SSE 流式响应）；未修改配置。',
+         'Chat test failed', 'model list'),
+        ('agent_test_stream_unrecognized',
+         '对话测试失败：未收到可识别的流式响应，无法确认响应类型。请检查服务地址与 Chat Completions 兼容性；未修改配置。',
+         'recognizable streaming response', 'does not support'),
+        ('agent_test_timeout',
+         '对话测试超时或无法连接模型服务，请检查服务地址、网络和模型状态；未修改配置。',
+         'chat test timed out', 'submission'),
+        ('agent_test_connection',
+         '对话测试无法连接模型服务或连接中断，请检查服务地址、网络和代理设置；未修改配置。',
+         'could not connect to the model service', 'submission'),
+        ('agent_test_empty_reply',
+         '对话测试未返回正文，请检查 Chat Completions 兼容性；未修改配置。',
+         'returned no reply text', '生成'),
+    ]
+    for code, chinese, english_fragment, forbidden in cases:
+        assert localized_error_for_language(
+            'zh-CN', chinese=chinese, status=502, code=code) == chinese
+        english = localized_error_for_language(
+            'en-US', chinese=chinese, status=502, code=code)
+        assert english_fragment in english
+        assert forbidden not in english.lower()
+        assert 'The upstream service failed' not in english
+    auth_zh = '对话测试失败（HTTP 401）：API Key 无效、已过期或未被该服务接受。未修改配置。'
+    assert localized_error_for_language(
+        'en-US', chinese=auth_zh, status=502, code='agent_test_authentication'
+    ) == (
+        'Chat test failed (HTTP 401): the service rejected authentication; check that the '
+        'API key is valid, unexpired and allowed for this address. Nothing was changed.'
+    )
+    assert localized_error_for_language(
+        'zh-CN', chinese=auth_zh, status=502, code='agent_test_authentication') == auth_zh
+    http_zh = '对话测试失败（HTTP 503）：服务端暂时不可用。未修改配置。'
+    assert localized_error_for_language(
+        'en-US', chinese=http_zh, status=502, code='agent_test_http_error'
+    ) == (
+        'Chat test failed (HTTP 503): the model service is temporarily unavailable; '
+        'try again later. Nothing was changed.'
+    )
+    assert '模型列表' not in localized_error_for_language(
+        'zh-CN', chinese=http_zh, status=502, code='agent_test_http_error')
+    detail_cases = [
+        ('agent_test_authentication', {'httpStatus': 403, 'category': 'permission'},
+         'HTTP 403', 'the service denied access'),
+        ('agent_test_http_error', {'httpStatus': 402, 'category': 'quota'},
+         'HTTP 402', 'the account balance or plan quota is insufficient'),
+        ('agent_test_http_error', {'httpStatus': 429, 'category': 'rate_limit'},
+         'HTTP 429', 'the service is rate limiting requests'),
+        ('agent_test_http_error', {'httpStatus': 404, 'category': 'input'},
+         'HTTP 404', 'check the service address, /chat/completions endpoint and model ID'),
+        ('agent_test_http_error', {'httpStatus': 500, 'category': 'temporary'},
+         'HTTP 500', 'the model service is temporarily unavailable'),
+        ('agent_test_http_error', {'httpStatus': 400, 'category': 'input'},
+         'HTTP 400', 'the service rejected the chat test request'),
+        ('agent_test_http_error', {'httpStatus': 413, 'category': 'input'},
+         'HTTP 413', 'the service rejected the chat test request'),
+        ('agent_test_http_error', {'httpStatus': 422, 'category': 'input'},
+         'HTTP 422', 'the service rejected the chat test request'),
+        ('agent_test_http_error', {'httpStatus': 200, 'category': 'quota'},
+         'HTTP 200', 'the account balance or plan quota is insufficient'),
+        ('agent_test_http_error', {'httpStatus': 200, 'category': 'temporary'},
+         'HTTP 200', 'the model service is temporarily unavailable'),
+        ('agent_test_http_error', {'httpStatus': 200, 'category': 'input'},
+         'HTTP 200', 'the service rejected the chat test request'),
+        ('agent_test_http_error', {'httpStatus': 200, 'category': 'rate_limit'},
+         'HTTP 200', 'the service is rate limiting requests'),
+        ('agent_test_http_error', {'httpStatus': 200, 'category': 'provider'},
+         'HTTP 200', 'the service could not complete the chat test request'),
+        ('agent_test_http_error', {'httpStatus': 403, 'category': 'quota'},
+         'HTTP 403', 'the account balance or plan quota is insufficient'),
+        ('agent_test_http_error', {'httpStatus': 401, 'category': 'input'},
+         'HTTP 401', 'the service rejected the chat test request'),
+        ('agent_test_http_error', {'httpStatus': 429, 'category': 'provider'},
+         'HTTP 429', 'the service could not complete the chat test request'),
+        ('agent_test_http_error', {'httpStatus': 500, 'category': 'quota'},
+         'HTTP 500', 'the account balance or plan quota is insufficient'),
+        ('agent_test_authentication', {'httpStatus': 403, 'category': 'authentication'},
+         'HTTP 403', 'the service rejected authentication'),
+        ('agent_test_authentication', {'httpStatus': 401, 'category': 'permission'},
+         'HTTP 401', 'the service denied access'),
+        ('agent_test_authentication', {'httpStatus': 401},
+         'HTTP 401', 'the service rejected authentication'),
+    ]
+    for code, details, status_fragment, expected_fragment in detail_cases:
+        english = localized_error_for_language(
+            'en-US', chinese='对话测试失败。未修改配置。', status=502,
+            code=code, details=details)
+        assert status_fragment in english and expected_fragment in english
+        assert 'Nothing was changed' in english
+        assert 'The upstream service failed' not in english
+
+
+def test_shared_chat_stream_errors_have_english_copy() -> None:
+    required = '对话请求要求流式响应（stream: true），但服务返回了普通 JSON 完成响应。请核对服务是否支持流式响应。'
+    assert localized_error_for_language(
+        'en-US', chinese=required, status=502, code='chat_stream_required'
+    ) == (
+        'The chat request requires a streaming response (stream: true), but the service '
+        'returned a regular JSON completion response. Check that the service supports '
+        'streaming responses.'
+    )
+    assert localized_error_for_language(
+        'zh-CN', chinese=required, status=502, code='chat_stream_required') == required
+    unrecognized = '未收到可识别的流式响应，无法确认响应类型。请检查服务地址与 Chat Completions 兼容性。'
+    assert localized_error_for_language(
+        'en-US', chinese=unrecognized, status=502, code='chat_stream_unrecognized'
+    ) == (
+        'No recognizable streaming response was received, so the response type could not '
+        'be determined. Check the service address and Chat Completions compatibility.'
+    )
+    assert 'does not support' not in localized_error_for_language(
+        'en-US', chinese=unrecognized, status=502, code='chat_stream_unrecognized').lower()
+    assert localized_error_for_language(
+        'zh-CN', chinese=unrecognized, status=502, code='chat_stream_unrecognized') == unrecognized
+
+
 def test_a_side_artifact_is_refused_in_the_interface_language():
     check_a_side_artifact_is_refused_in_the_interface_language()
     check_a_video_reference_is_refused_in_the_interface_language()

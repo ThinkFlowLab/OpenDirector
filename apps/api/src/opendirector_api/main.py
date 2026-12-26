@@ -79,6 +79,12 @@ def video_capabilities(value):
 logger = logging.getLogger(__name__)
 
 
+def serializable_error_details(details):
+    if hasattr(details, "model_dump"):
+        return details.model_dump(mode="json", exclude_none=True)
+    return details
+
+
 def model_options(value: ModelBatchInput):
     return {key: item.model_dump(exclude_unset=True) for key, item in value.modelOptions.items()}
 
@@ -735,6 +741,7 @@ def register_folder_actions(app: FastAPI, settings: FolderSettings):
     @app.exception_handler(ProjectError)
     async def project_error(request, error):
         required_capability = error.capability if isinstance(error, MissingToolModelError) else None
+        details = serializable_error_details(error.details) if error.details is not None else None
         return JSONResponse(
             {
                 "detail": localized_error(
@@ -743,10 +750,11 @@ def register_folder_actions(app: FastAPI, settings: FolderSettings):
                     status=error.status,
                     code=error.code,
                     required_capability=required_capability,
+                    details=details if isinstance(details, dict) else None,
                 ),
                 "code": error.code,
                 **({'requiredCapability': required_capability} if required_capability else {}),
-                **({"details": error.details} if error.details is not None else {}),
+                **({"details": details} if details is not None else {}),
             },
             status_code=error.status,
         )
