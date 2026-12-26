@@ -133,6 +133,21 @@ jobs:
         run: python -m pytest tests/python/desktop/test_launcher.py -q
       - name: Check MCP Unicode receipts and large Motion input on Windows
         run: python -m pytest -q tests/python/core/test_mcp_stdio.py::test_mcp_unicode_and_large_motion
+      - name: Verify Windows storage retention lock lifecycle
+        run: >-
+          python -m pytest -q
+          tests/python/assets/test_library.py::test_startup_collect_respects_native_cross_process_library_lock
+          tests/python/assets/test_library.py::test_startup_collect_respects_cross_process_staging_lock
+          tests/python/assets/test_library.py::test_startup_collect_preserves_staging_sidecar_when_content_delete_fails
+          tests/python/assets/test_library.py::test_startup_collect_preserves_staging_sidecar_with_open_content_on_windows
+          tests/python/assets/test_library.py::test_abort_preserves_staging_sidecar_when_content_delete_fails
+          tests/python/assets/test_library.py::test_commit_preserves_staging_sidecar_when_duplicate_cleanup_fails
+          tests/python/assets/test_library.py::test_maintenance_direct_release_failure_remains_pending_and_recovers
+          tests/python/assets/test_library.py::test_maintenance_release_failure_remains_pending_and_recovers
+          tests/python/assets/test_creation_assets.py::test_upload_lock_file_lifecycle_is_owned_by_retention
+          tests/python/assets/test_creation_assets.py::test_upload_staging_sweep_respects_cross_process_handle_lock
+          tests/python/assets/test_creation_assets.py::test_project_trash_probe_preserves_upload_lock_with_open_content_on_windows
+          tests/python/assets/test_creation_assets.py::test_upload_staging_sweep_retains_open_content_on_windows
       - name: Verify Windows MOSS live storage selection and restart
         run: >-
           python -m pytest -q

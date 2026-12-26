@@ -132,7 +132,7 @@ class CreationUploads:
     def lock(self, project_id, handle):
         project_id, handle = UUID(str(project_id)), UUID(str(handle))
         path = child(directory(self.projects.state_dir), f'creation-upload-{project_id}-{handle}.lock')
-        return FileLock(path, timeout=0, thread_local=False)
+        return FileLock(path, timeout=0, thread_local=False, preserve_lock_file=True)
 
     def _scope(self, project_id, session, trusted=False):
         if trusted:

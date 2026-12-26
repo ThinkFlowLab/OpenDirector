@@ -28,10 +28,10 @@ from opendirector.infrastructure.cuda_inference import CUDA_PROJECT, MODEL, Cuda
 from opendirector.infrastructure.local_inference import LocalInferenceBackend, Progress
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.integrations.providers import GenerationProviders
-from opendirector.local_h3 import catalog, supervisor
-from opendirector.local_h3.errors import LocalH3Error
-from opendirector.local_h3.installer import Installer
-from opendirector.local_h3.manager import LocalH3Manager
+from opendirector.local_comfyui import catalog, supervisor
+from opendirector.local_comfyui.errors import ComfyUIError
+from opendirector.local_comfyui.models import h3_lite
+from opendirector.local_comfyui.models.h3_lite import H3LiteInstaller, H3LiteManager
 from opendirector_api.main import create_app
 
 
@@ -814,16 +814,20 @@ def test_local_model_failed_merging_adapter_receipt_survives_reopen(tmp_path, mo
         assert reopened['progress']['total'] == 2
 
 
+H3_SETUP = '/api/local-models/recipes/comfyui-h3-lite/setup'
+H3_ACTIONS = '/api/local-models/recipes/comfyui-h3-lite/actions'
+
+
 def test_local_h3_status_reads_persisted_failure(tmp_path, monkeypatch):
     root = tmp_path / 'h3'
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(root))
-    installer = Installer(root)
+    installer = H3LiteInstaller(root)
     installer.record_phase('registering_model', milestone='registering_model')
     installer.record_failure('local_model_register', 'registering_model')
     with application(tmp_path) as (client, _, _):
-        body = client.get('/api/local-h3/status').json()
-        assert body['install']['error'] == 'local_model_register'
-        progress = body['install']['progress']
+        body = client.get(H3_SETUP).json()
+        assert body['status']['install']['error'] == 'local_model_register'
+        progress = body['status']['install']['progress']
         assert progress['phase'] == 'registering_model'
         assert progress['milestone'] == 'registering_model'
         assert isinstance(progress['phaseStartedAt'], int)
@@ -833,14 +837,14 @@ def test_local_h3_status_reads_persisted_failure(tmp_path, monkeypatch):
 def test_local_h3_status_exposes_extraction_progress(tmp_path, monkeypatch):
     root = tmp_path / 'h3'
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(root))
-    installer = Installer(root)
+    installer = H3LiteInstaller(root)
     snapshot = installer.record_phase(
         'extracting_environment', step='source', milestone='package_downloaded',
         artifact='ComfyUI_windows_portable_nvidia.7z')
     with application(tmp_path) as (client, _, _):
-        body = client.get('/api/local-h3/status').json()
-        progress = body['install']['progress']
-        assert body['install']['error'] is None
+        body = client.get(H3_SETUP).json()
+        progress = body['status']['install']['progress']
+        assert body['status']['install']['error'] is None
         assert progress['phase'] == 'extracting_environment'
         assert progress['milestone'] == 'package_downloaded'
         assert progress['artifact'] == 'ComfyUI_windows_portable_nvidia.7z'
@@ -851,7 +855,7 @@ def test_local_h3_status_exposes_extraction_progress(tmp_path, monkeypatch):
 def test_local_h3_status_clears_failure_while_retry_starts(tmp_path, monkeypatch):
     root = tmp_path / 'h3'
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(root))
-    installer = Installer(root)
+    installer = H3LiteInstaller(root)
     installer.record_phase('launching_process', milestone='launching_process')
     state = json.loads(installer.layout.state.read_text(encoding='utf-8'))
     old = 1_000_000
@@ -859,7 +863,8 @@ def test_local_h3_status_clears_failure_while_retry_starts(tmp_path, monkeypatch
     installer.layout.state.write_text(json.dumps(state), encoding='utf-8')
     installer.record_failure('local_model_start', 'launching_process')
     entered, release = threading.Event(), threading.Event()
-    with application(tmp_path) as (client, _, _):
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
         engine, _ = client.app.state.local_engines.resolve('comfyui-h3-lite')
 
         def start():
@@ -869,17 +874,18 @@ def test_local_h3_status_clears_failure_while_retry_starts(tmp_path, monkeypatch
 
         monkeypatch.setattr(engine.manager, 'start', start)
         monkeypatch.setattr(engine.manager, 'connection', lambda *args, **kwargs: {
-            'kind': 'video', 'url': 'http://127.0.0.1:18288', 'modelId': catalog.MODEL_ID,
+            'kind': 'video', 'url': 'http://127.0.0.1:18288', 'modelId': h3_lite.MODEL_ID,
             'localCapabilities': ['t2v']})
-        assert client.get('/api/local-h3/status').json()['install']['error'] == 'local_model_start'
+        assert client.get(H3_SETUP).json()['status']['install']['error'] == 'local_model_start'
         attempt_start = round(time.time() * 1000)
         with ThreadPoolExecutor(max_workers=1) as pool:
-            task = pool.submit(client.post, '/api/local-h3/start')
+            task = pool.submit(client.post, H3_ACTIONS, json={
+                'action': 'start', 'deploymentId': 'comfyui-h3-lite'})
             try:
                 assert entered.wait(3)
-                body = client.get('/api/local-h3/status').json()
-                assert body['install']['error'] is None
-                progress = body['install']['progress']
+                body = client.get(H3_SETUP).json()
+                assert body['status']['install']['error'] is None
+                progress = body['status']['install']['progress']
                 assert progress['phase'] == 'launching_process'
                 assert progress['milestone'] == 'launching_process'
                 assert progress['phaseStartedAt'] >= attempt_start
@@ -892,8 +898,52 @@ def test_local_h3_status_clears_failure_while_retry_starts(tmp_path, monkeypatch
                 release.set()
             assert task.result(3).status_code == 200
         assert installer.failure_info() == (None, None)
-        body = client.get('/api/local-h3/status').json()
-        assert body['install']['error'] is None
+        body = client.get(H3_SETUP).json()
+        assert body['status']['install']['error'] is None
+
+
+def test_local_h3_stop_clears_persisted_failure(tmp_path, monkeypatch):
+    root = tmp_path / 'h3'
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(root))
+    installer = H3LiteInstaller(root)
+    installer.record_phase('registering_model', milestone='registering_model')
+    installer.record_failure('local_model_register', 'registering_model')
+    with application(tmp_path) as (client, service, _):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, _ = client.app.state.local_engines.resolve('comfyui-h3-lite')
+        monkeypatch.setattr(engine.manager, 'status', lambda *args, **kwargs: {
+            'installed': True, 'running': True, 'pid': 11, 'port': 18188,
+            'env_ready': True, 'weights_bytes': 1, 'capabilities': {'t2v': True}})
+        monkeypatch.setattr(engine.manager, 'stop', lambda: True)
+        assert client.get(H3_SETUP).json()['status']['install']['error'] == 'local_model_register'
+        response = client.post(H3_ACTIONS, json={
+            'action': 'stop', 'deploymentId': 'comfyui-h3-lite'})
+        assert response.status_code == 200
+        assert response.json()['deployment']['errorCode'] is None
+        assert response.json()['deployment'].get('failureStage') is None
+        assert client.get(H3_SETUP).json()['status']['install']['error'] is None
+        assert installer.failure_info() == (None, None)
+
+
+def test_bind_cache_clears_failed_receipt_metadata(tmp_path):
+    from opendirector.application.providers.local_models import LocalModels
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    backend = FakeBackend(tmp_path)
+    service = LocalModels(ModelConfigs(tmp_path), backend)
+    service.records['failed'] = {
+        'id': 'failed', 'recipeId': 'moss-image-base', 'configId': 'cfg', 'state': 'failed',
+        'errorCode': 'local_model_start', 'failureStage': 'launching_process',
+        'progress': {'phase': 'launching_process'}, 'installed': False, 'registered': False,
+    }
+    service.bind_cache(tmp_path / 'home', tmp_path / 'hub',
+                       {'failed': {'installed': False, 'snapshot': None, 'revision': None,
+                                   'totalBytes': None, 'accelerated': None}})
+    record = service.deployments()[0]
+    assert record['state'] == 'stopped'
+    assert record['errorCode'] is None
+    assert record['failureStage'] is None
+    assert record['progress'] is None
 
 
 @pytest.mark.parametrize('cancelled', [False, True])
@@ -1114,8 +1164,8 @@ def test_library_reports_platform_support_without_starting_deployments(
         h3 = recipes['comfyui-h3-lite']
         assert h3['platformSupported'] is h3_supported
         assert h3['capabilities'] == ['t2v', 'i2v', 'flf2v', 'r2v']
-        assert h3['downloadBytes'] == catalog.artifact_bytes(catalog.artifacts_for(['t2v', 'r2v']))
-        assert h3['license'] == catalog.LICENSE
+        assert h3['downloadBytes'] == catalog.artifact_bytes(h3_lite.artifacts_for(['t2v', 'r2v']))
+        assert h3['license'] == h3_lite.LICENSE
         breeze = recipes['breeze-tts-2']
         assert breeze['platformSupported'] is omni_supported
         assert breeze['capabilities'] == ['tts']
@@ -1138,7 +1188,7 @@ def test_library_reports_platform_support_without_starting_deployments(
 
 
 def test_library_groups_by_model_id_and_rejects_ambiguous_recipes() -> None:
-    first = catalog.library_recipe(system='Windows', arch='AMD64')
+    first = h3_lite.library_recipe(system='Windows', arch='AMD64')
     second = replace(first, id='other-recipe', engine='other', capabilities=('t2v',))
     same_name = replace(first, id='third-recipe', model_id='different-model')
     models = model_library([first, second, same_name])
@@ -1171,11 +1221,11 @@ def test_omni_adapter_reads_the_existing_record_without_launching(
 def test_comfy_adapter_reports_only_installed_modes_and_no_private_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def status(self: LocalH3Manager) -> dict[str, object]:
+    def status(self: H3LiteManager) -> dict[str, object]:
         return {'installed': True, 'source_version': catalog.COMFYUI_VERSION, 'env_ready': True, 'weights_bytes': 123,
                 'capabilities': {'t2v': False, 'r2v': True}, 'running': True, 'root': 'private'}
 
-    monkeypatch.setattr(LocalH3Manager, 'status', status)
+    monkeypatch.setattr(H3LiteManager, 'status', status)
     with application(tmp_path) as (client, service, backend):
         url = '/api/local-models/recipes/comfyui-h3-lite'
         assert client.get(url).json() == {'deployment': None}
@@ -1208,11 +1258,11 @@ def test_actions_validate_recipe_identity_and_reuse_the_omni_lifecycle(tmp_path:
         assert len(backend.downloads) == 1
 
 
-def test_comfy_install_is_shared_by_both_routes_and_requires_consent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_comfy_recipe_install_requires_consent_and_blocks_concurrent_actions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
     entered = threading.Event()
 
-    def install(self: Installer, *, accept_license: bool, capabilities: list[str], progress) -> None:
+    def install(self: H3LiteInstaller, *, accept_license: bool, capabilities: list[str], progress) -> None:
         assert accept_license and capabilities == ['t2v']
         progress({'step': 'environment'})
         entered.set()
@@ -1227,7 +1277,7 @@ for _ in range(500):
     time.sleep(.01)
 ''', tmp_path / 'release'])
 
-    monkeypatch.setattr(Installer, 'install', install)
+    monkeypatch.setattr(H3LiteInstaller, 'install', install)
     with application(tmp_path) as (client, service, backend):
         url = '/api/local-models/recipes/comfyui-h3-lite/actions'
         request = {'action': 'deploy', 'capabilities': ['t2v']}
@@ -1235,9 +1285,9 @@ for _ in range(500):
         service.device.update(platform='Windows', arch='AMD64', supported=False)
         assert client.post(url, json=request).status_code == 409
         assert client.post(url, json={**request, 'acceptLicense': 'true'}).status_code == 422
-        assert client.post('/api/local-h3/install', json={'acceptLicense': 'true'}).status_code == 422
-        assert client.post('/api/local-h3/uninstall', json={'models': 'true'}).status_code == 422
-        assert client.post('/api/local-h3/uninstall', json={'framework': 1}).status_code == 422
+        remove = {'action': 'remove', 'deploymentId': 'comfyui-h3-lite'}
+        assert client.post(url, json={**remove, 'models': 'true'}).status_code == 422
+        assert client.post(url, json={**remove, 'framework': 1}).status_code == 422
         assert not entered.is_set()
         try:
             result = client.post(url, json={**request, 'acceptLicense': True})
@@ -1252,10 +1302,12 @@ for _ in range(500):
             assert part['phase'] == 'environment'
             assert part['rows'][1:] == [
                 ['info', 'Collecting torch'], ['warn', 'WARNING: [URL]'], ['info', '[REDACTED]']]
-            assert client.get('/api/local-h3/status').json()['install']['running']
-            assert client.post('/api/local-h3/stop').status_code == 409
-            assert client.post('/api/local-h3/uninstall', json={'models': True}).status_code == 409
-            assert client.post('/api/local-h3/install', json={'acceptLicense': True}).status_code == 409
+            recipe_url = url.removesuffix('/actions')
+            assert client.get(recipe_url + '/setup').json()['status']['install']['running']
+            assert client.post(url, json={'action': 'stop', 'deploymentId': 'comfyui-h3-lite'}).status_code == 409
+            assert client.post(url, json={**remove, 'models': True}).status_code == 409
+            assert client.post(url, json={**request, 'acceptLicense': True}).status_code == 409
+            assert client.put(recipe_url + '/root', json={'path': str(tmp_path / 'new-root')}).status_code == 409
         finally:
             (tmp_path / 'release').touch()
             engine, _ = client.app.state.local_engines.resolve('comfyui-h3-lite')
@@ -1264,11 +1316,11 @@ for _ in range(500):
 
 
 @pytest.mark.parametrize('managed', [True, False])
-def test_legacy_and_shared_comfy_actions_protect_active_jobs(
+def test_comfy_recipe_actions_protect_active_jobs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, managed: bool,
 ) -> None:
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
-    monkeypatch.setattr(LocalH3Manager, 'stop', lambda self: pytest.fail('busy runtime stopped'))
+    monkeypatch.setattr(H3LiteManager, 'stop', lambda self: pytest.fail('busy runtime stopped'))
     with application(tmp_path) as (client, service, backend):
         service.device.update(platform='Windows', arch='AMD64', supported=False)
         engine, recipe = client.app.state.local_engines.resolve('comfyui-h3-lite')
@@ -1279,15 +1331,15 @@ def test_legacy_and_shared_comfy_actions_protect_active_jobs(
         engine.busy = lambda key: key == config['id']
         url = '/api/local-models/recipes/comfyui-h3-lite/actions'
         assert client.post(url, json={'action': 'stop', 'deploymentId': recipe.id}).status_code == 409
-        assert client.post('/api/local-h3/stop').status_code == 409
-        assert client.post('/api/local-h3/uninstall', json={'models': True}).status_code == 409
+        remove = {'action': 'remove', 'deploymentId': recipe.id, 'models': True}
+        assert client.post(url, json=remove).status_code == 409
 
 
 @pytest.mark.parametrize('output', ['', 'invalid', 'null', '[4242]', '[]'])
 def test_windows_cleanup_requires_a_confirmed_empty_process_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str,
 ) -> None:
-    manager = LocalH3Manager(tmp_path / 'h3')
+    manager = H3LiteManager(tmp_path / 'h3')
     marker = manager.root / 'runtime' / 'marker'
     marker.parent.mkdir(parents=True)
     marker.write_bytes(b'in use')
@@ -1298,7 +1350,7 @@ def test_windows_cleanup_requires_a_confirmed_empty_process_list(
         manager.uninstall(framework=True)
         assert not marker.exists()
     else:
-        with pytest.raises(LocalH3Error) as blocked:
+        with pytest.raises(ComfyUIError) as blocked:
             manager.uninstall(framework=True)
         assert blocked.value.code == 'local_model_busy'
         assert marker.read_bytes() == b'in use'
@@ -1308,7 +1360,7 @@ def test_windows_cleanup_requires_a_confirmed_empty_process_list(
 def test_unresponsive_comfy_process_keeps_its_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str,
 ) -> None:
-    manager = LocalH3Manager(tmp_path / 'h3')
+    manager = H3LiteManager(tmp_path / 'h3')
     marker = manager.root / 'runtime' / 'marker'
     marker.parent.mkdir(parents=True)
     marker.write_bytes(b'in use')
@@ -1319,8 +1371,8 @@ def test_unresponsive_comfy_process_keeps_its_files(
     monkeypatch.setattr(manager.supervisor, 'healthy', lambda *args, **kwargs: False)
     monkeypatch.setattr(manager.supervisor, 'runtime_pids', lambda: [])
     monkeypatch.setattr(supervisor, '_terminate', Mock())
-    monkeypatch.setattr('opendirector.local_h3.manager.save_root', Mock())
-    with pytest.raises(LocalH3Error) as blocked:
+    monkeypatch.setattr(h3_lite, 'save_root', Mock())
+    with pytest.raises(ComfyUIError) as blocked:
         if operation == 'uninstall':
             manager.uninstall(framework=True)
         else:
@@ -1335,21 +1387,21 @@ def test_unresponsive_comfy_process_keeps_its_files(
 def test_comfy_preserves_files_when_the_runtime_stays_running(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reachable: bool,
 ) -> None:
-    manager = LocalH3Manager(tmp_path / 'h3')
+    manager = H3LiteManager(tmp_path / 'h3')
     monkeypatch.setattr(manager.supervisor, 'stop', lambda: False)
     monkeypatch.setattr(manager.supervisor, 'stop_all', lambda: 0)
     monkeypatch.setattr(manager.supervisor, 'running', lambda: Mock() if reachable else None)
     monkeypatch.setattr(manager.supervisor, 'runtime_pids', lambda: [] if reachable else [4242])
-    monkeypatch.setattr('opendirector.local_h3.manager.save_root', Mock())
+    monkeypatch.setattr(h3_lite, 'save_root', Mock())
     marker = manager.root / 'runtime' / 'marker'
     marker.parent.mkdir(parents=True)
     marker.write_bytes(b'in use')
     target = tmp_path / 'new-root'
 
-    with pytest.raises(LocalH3Error) as uninstall:
+    with pytest.raises(ComfyUIError) as uninstall:
         manager.uninstall(framework=True)
     assert uninstall.value.code == 'local_model_busy'
-    with pytest.raises(LocalH3Error) as relocate:
+    with pytest.raises(ComfyUIError) as relocate:
         manager.relocate(str(target))
     assert relocate.value.code == 'local_model_busy'
     assert not target.exists()
@@ -1359,23 +1411,24 @@ def test_comfy_preserves_files_when_the_runtime_stays_running(
 def test_reference_only_install_registers_without_a_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENDIRECTOR_LOCAL_MODELS_ROOT", str(tmp_path))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
-    monkeypatch.setattr(Installer, 'env_ready', lambda self: True)
-    monkeypatch.setattr(Installer, '_version', lambda self: catalog.COMFYUI_VERSION)
-    monkeypatch.setattr(Installer, 'capability_ready', lambda self, mode, files: mode == 'r2v')
+    monkeypatch.setattr(H3LiteInstaller, 'env_ready', lambda self: True)
+    monkeypatch.setattr(H3LiteInstaller, '_version', lambda self: catalog.COMFYUI_VERSION)
+    monkeypatch.setattr(H3LiteInstaller, 'capability_ready', lambda self, mode: mode == 'r2v')
 
-    def install(self: Installer, **kwargs: object) -> None:
+    def install(self: H3LiteInstaller, **kwargs: object) -> None:
         self.layout.ensure()
         self.layout.source.mkdir(exist_ok=True, parents=True)
         (self.layout.source / 'main.py').touch()
         self._write_enabled({'r2v'})
 
-    monkeypatch.setattr(Installer, 'install', install)
+    monkeypatch.setattr(H3LiteInstaller, 'install', install)
     with application(tmp_path) as (client, service, backend):
         service.device.update(platform='Windows', arch='AMD64', supported=False)
         engine, recipe = client.app.state.local_engines.resolve('comfyui-h3-lite')
         revision = client.get('/api/local-models').json()['catalogRevision']
-        value = client.post('/api/local-h3/install', json={'acceptLicense': True, 'capabilities': ['r2v']})
-        assert value.status_code == 202
+        value = client.post(f'/api/local-models/recipes/{recipe.id}/actions', json={
+            'action': 'deploy', 'acceptLicense': True, 'capabilities': ['r2v']})
+        assert value.status_code == 200
         engine.worker.join(5)
         assert engine.failure is None
         assert engine.manager.installer.status().installed

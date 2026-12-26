@@ -344,11 +344,11 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
   for (let index = 0; index < 4; index += 1) await abilities.nth(index).check();
   await reason.waitFor({ state: "detached" });
   assert.equal(await download.isEnabled(), true);
-  let installing = false;
-  let h3State = "extracting";
-  let installBody;
-  const submitted = Promise.withResolvers();
+  let phase = "idle";
   const release = Promise.withResolvers();
+  const h3Recipe = "**/api/local-models/recipes/comfyui-h3-lite";
+  const actions = `${h3Recipe}/actions`;
+  const capabilities = ["t2v", "i2v", "flf2v", "r2v"];
   const h3Progress = (state, now) => {
     if (state === "weights") {
       return {
@@ -365,30 +365,41 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
       lastProgressAt: now - (state === "stalled" ? 150000 : 3000),
     };
   };
-  await page.route("**/api/local-h3/status*", async (route) => {
+  await page.route(`${h3Recipe}/setup`, async (route) => {
     const response = await route.fetch();
     const value = await response.json();
-    if (installing) {
-      value.install = h3State === "failed"
+    if (phase === "installed") {
+      value.status.installed = true;
+      value.status.capabilities = Object.fromEntries(capabilities.map(id => [id, true]));
+      value.status.install = { running: false, error: null, progress: null };
+    } else if (phase !== "idle") {
+      value.status.install = phase === "failed"
         ? { running: false, error: "local_model_register", progress: null }
-        : { running: true, error: null, progress: h3Progress(h3State, Date.now()) };
+        : { running: true, error: null, progress: h3Progress(phase, Date.now()) };
     }
     await route.fulfill({ response, json: value });
   });
-  await page.route("**/api/local-h3/install", async (route) => {
-    installBody = route.request().postDataJSON();
-    submitted.resolve();
+  await page.route(actions, async (route) => {
+    if (route.request().postDataJSON().action === "remove") {
+      phase = "idle";
+      await route.fulfill({ json: { deployment: null } });
+      return;
+    }
     await release.promise;
-    installing = true;
-    await route.fulfill({ json: { started: true } });
+    phase = "extracting";
+    await route.fulfill({ json: { deployment: {
+      id: "comfyui-h3-lite", recipeId: "comfyui-h3-lite", state: "downloading", installed: false,
+    } } });
   });
+  const submitted = page.waitForRequest(actions);
   await download.click();
-  await submitted.promise;
-  assert.deepEqual(installBody, { acceptLicense: true, capabilities: ["t2v", "i2v", "flf2v", "r2v"] });
-  await waitReason(copy.busy);
-  await snap("busy");
-  installing = true;
-  release.resolve();
+  try {
+    assert.deepEqual((await submitted).postDataJSON(), { action: "deploy", acceptLicense: true, capabilities });
+    await waitReason(copy.busy);
+    await snap("busy");
+  } finally {
+    release.resolve();
+  }
   await waitReason(copy.installing);
   await page.waitForFunction(({ expected }) =>
     document.querySelector(".cw-local-dialog-actions .cw-settings-button-primary")?.innerText.trim() === expected,
@@ -398,24 +409,42 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
   assert.equal(await h3.locator(".cw-local-stall").count(), 0);
   await h3.getByText(/Elapsed 0:|已用时 0:/).waitFor();
   await snap("installing");
-  h3State = "stalled";
+  phase = "stalled";
   const stall = h3.locator(".cw-local-stall");
   await stall.waitFor({ timeout: 7000 });
   assert.match(await stall.innerText(), progressCopy.stall);
   assert.equal(await h3.locator(".od-log-view").count(), 0);
   await snap("h3-stalled");
-  h3State = "weights";
+  phase = "weights";
   await h3.getByText(progressCopy.weightsPhase, { exact: true }).waitFor({ timeout: 7000 });
   await h3.getByText(progressCopy.weightsRecent, { exact: true }).waitFor({ timeout: 7000 });
   assert.equal(await h3.locator(".cw-local-stall").count(), 0);
   await h3.locator(".cw-local-operation progress").waitFor();
   await snap("h3-weights");
-  h3State = "failed";
+  phase = "failed";
   await h3.getByRole("alert").filter({ hasText: progressCopy.registrationError }).waitFor({ timeout: 7000 });
   assert.equal(await h3.locator(".cw-local-progress").count(), 0);
   await snap("h3-failed");
-  await page.unroute("**/api/local-h3/status*");
-  await page.unroute("**/api/local-h3/install");
+  phase = "installed";
+  await h3.getByRole("button", { name: copy.close, exact: true }).click();
+  await h3.waitFor({ state: "detached" });
+  await page.locator(".cw-local-card").filter({ hasText: "MiniMax H3 Lite" })
+    .getByRole("button", { name: zh ? "部署模型" : "Set up model", exact: true }).click();
+  const reopenedAbilities = h3.locator(".cw-local-ability input");
+  await reopenedAbilities.first().waitFor();
+  for (let index = 0; index < 4; index += 1) await reopenedAbilities.nth(index).check();
+  const remove = h3.getByRole("button", { name: zh ? "卸载所选能力" : "Uninstall selected", exact: true });
+  await remove.waitFor();
+  const installed = h3.locator(".cw-local-ability-state.is-installed");
+  assert.equal(await installed.count(), capabilities.length);
+  const removal = page.waitForRequest(actions);
+  await remove.click();
+  assert.deepEqual((await removal).postDataJSON(), { action: "remove", deploymentId: "comfyui-h3-lite", capabilities });
+  await installed.first().waitFor({ state: "detached" });
+  await waitReason(copy.noCapability);
+  await remove.waitFor({ state: "detached" });
+  await page.unroute(`${h3Recipe}/setup`);
+  await page.unroute(actions);
   await h3.getByRole("button", { name: copy.close, exact: true }).click();
   await h3.waitFor({ state: "detached" });
 }
