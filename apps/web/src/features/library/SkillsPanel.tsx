@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError } from "../../backend/api";
 import { useI18n } from "../../i18n/I18nProvider";
 import { SkillDetailView } from "./SkillDetailView";
 import { SkillImportDialog } from "./SkillImportDialog";
 import { localizedSkillText, skillLayerLabel, skillSourceLabel, skillTrustLabel } from "./skillLabels";
 import {
-  listSkills,
+  fetchSkillPage,
   skillErrorText,
   type SkillMutationReceipt,
   type SkillSourceFilter,
@@ -18,12 +17,14 @@ export function SkillsPanel({
   query,
   projectId,
   disabled = false,
+  readOnly = false,
   reloadKey,
   onNotice,
 }: {
   query: string;
   projectId?: string;
   disabled?: boolean;
+  readOnly?: boolean;
   reloadKey: number;
   onNotice: (message: string) => void;
 }) {
@@ -40,31 +41,24 @@ export function SkillsPanel({
   const sequence = useRef(0);
 
   const fetchRows = useCallback(
-    async (cursor: string | null, append: boolean, retried = false) => {
+    async (cursor: string | null, append: boolean) => {
       const current = ++sequence.current;
       setLoading(true);
       setError("");
       try {
-        const result = await listSkills({
-          source,
-          search: query,
-          projectId,
-          limit: 50,
-          cursor,
-        });
+        const { page: result, retried } = await fetchSkillPage(
+          { source, search: query, projectId, limit: 50, cursor },
+          () => onNotice(t("library.skills.error.cursorStale")),
+        );
         if (current !== sequence.current) return;
         setItems((previous): SkillSummary[] =>
-          append
+          append && !retried
             ? [...previous, ...result.items.filter((item) => !previous.some((row) => row.id === item.id))]
             : [...result.items],
         );
         setNextCursor(result.nextCursor);
       } catch (reason) {
         if (current !== sequence.current) return;
-        if (!retried && reason instanceof ApiError && reason.code === "skill_cursor_stale") {
-          onNotice(t("library.skills.error.cursorStale"));
-          return fetchRows(null, false, true);
-        }
         setError(skillErrorText(reason, t));
       } finally {
         if (current === sequence.current) setLoading(false);
@@ -123,6 +117,7 @@ export function SkillsPanel({
       <SkillDetailView
         skillId={selectedId}
         projectId={projectId}
+        mutationsDisabled={readOnly}
         onBack={() => setSelectedId(null)}
         onDeleted={deleted}
         onUpdate={(target) => openImport(target)}
@@ -155,7 +150,7 @@ export function SkillsPanel({
           <button type="button" onClick={refresh} disabled={disabled || loading}>
             {t("library.skills.refresh")}
           </button>
-          <button type="button" onClick={() => openImport(null)} disabled={disabled || loading}>
+          <button type="button" onClick={() => openImport(null)} disabled={disabled || readOnly || loading}>
             {t("library.skills.import")}
           </button>
         </div>

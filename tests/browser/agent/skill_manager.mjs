@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createZip, readZip } from "../../../apps/web/src/features/library/zipArchive.ts";
 import { launchBrowser } from "../engine.mjs";
 
@@ -21,6 +21,11 @@ test("skill_manager", async () => {
   const sha256 = (text) => createHash("sha256").update(text).digest("hex");
   const managerName = "browser-manager-skill";
   const staleName = "browser-stale-skill";
+  const freshUpdateName = "browser-fresh-update-skill";
+  const projectTrustName = "readonly-project-skill";
+  const workspaceTrustName = "readonly-workspace-skill";
+  const shadowName = "shadow-layer-skill";
+  const paginationCount = 51;
   const scriptSource = "print('helper')\n";
   const guideSource = "Guide\n";
   const labels = {
@@ -35,6 +40,11 @@ test("skill_manager", async () => {
       sourceAll: "全部",
       sourceBuiltin: "内置",
       sourceUser: "用户库",
+      sourceProject: "工程",
+      sourceWorkspace: "工作区",
+      loadMore: "加载更多",
+      shadowBadge: "覆盖 工程",
+      cursorStale: "列表已更新，正在重新加载。",
       importTitle: "导入技能包",
       selectedFile: (name) => `已选择文件：${name}`,
       preview: "预览",
@@ -73,6 +83,10 @@ test("skill_manager", async () => {
       chipName: "技能：browser-manager-skill",
       staleChipName: "技能：browser-stale-skill",
       pickerQuery: "浏览器管理",
+      searchPlaceholder: "搜索",
+      freshUpdateBody: "Fresh body v2",
+      projectTrusted: "Project readonly body",
+      workspaceTrusted: "Workspace readonly body",
     },
     "en-US": {
       panelToggle: "Chat with AI",
@@ -188,7 +202,28 @@ test("skill_manager", async () => {
     }));
     entries.push({ path: "skill.json", data: encoder.encode(JSON.stringify(contract, null, 2)) });
     const blob = await createZip(entries);
-    return { bytes: new Uint8Array(await blob.arrayBuffer()), contract };
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), contract, files };
+  }
+  function simpleDoc(name, description, body) {
+    return `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}`;
+  }
+  function writeSimpleSkill(root, name, description, body) {
+    const folder = join(root, name);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "SKILL.md"), simpleDoc(name, description, body));
+    return folder;
+  }
+  async function writeReadonlyPackage(root, name, settings) {
+    const pkg = await packageBytes({ name, ...settings });
+    const folder = join(root, name);
+    mkdirSync(folder, { recursive: true });
+    for (const [path, content] of Object.entries(pkg.files)) {
+      const target = join(folder, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content);
+    }
+    writeFileSync(join(folder, "skill.json"), JSON.stringify(pkg.contract, null, 2));
+    return folder;
   }
   const health = await jsonApi("/creation-test-health");
   assert.equal(health.isolated, true);
@@ -210,6 +245,53 @@ test("skill_manager", async () => {
       payload: { name: `Skill manager ${projectId.slice(0, 8)}` },
     },
   });
+  const projectsRoot = join(health.root, "projects");
+  const projectDirectory = readdirSync(projectsRoot)
+    .map((entry) => join(projectsRoot, entry))
+    .find((directory) => {
+      try {
+        return JSON.parse(readFileSync(join(directory, "project.json"), "utf8")).id === projectId;
+      } catch {
+        return false;
+      }
+    });
+  assert.ok(projectDirectory, "isolated project directory resolved");
+  const projectSkillsRoot = join(projectDirectory, ".opendirector", "skills");
+  const workspaceSkillsRoot = join(health.root, ".opendirector", "skills");
+  await writeReadonlyPackage(projectSkillsRoot, projectTrustName, {
+    contractVersion: "1.0.0",
+    body: "Project readonly body\n",
+    displayZh: "工程只读技能",
+    displayEn: "Project readonly skill",
+    descriptionZh: "工程只读描述",
+    descriptionEn: "Project readonly description",
+  });
+  await writeReadonlyPackage(workspaceSkillsRoot, workspaceTrustName, {
+    contractVersion: "1.0.0",
+    body: "Workspace readonly body\n",
+    displayZh: "工作区只读技能",
+    displayEn: "Workspace readonly skill",
+    descriptionZh: "工作区只读描述",
+    descriptionEn: "Workspace readonly description",
+  });
+  writeSimpleSkill(workspaceSkillsRoot, shadowName, "Workspace shadow", "Workspace shadow body\n");
+  writeSimpleSkill(projectSkillsRoot, shadowName, "Project shadow", "Project shadow body\n");
+  for (let index = 0; index < paginationCount; index += 1) {
+    const suffix = String(index).padStart(2, "0");
+    writeSimpleSkill(workspaceSkillsRoot, `zz-page-${suffix}`, "Pagination skill", "Pagination body\n");
+  }
+  const freshV1 = simpleDoc(freshUpdateName, "Fresh update", "Fresh body v1\n");
+  const freshV2 = simpleDoc(freshUpdateName, "Fresh update", "Fresh body v2\n");
+  const freshSeed = await jsonApi("/library/skills/import", {
+    method: "POST",
+    body: {
+      content: freshV1,
+      encoding: "utf8",
+      format: "text",
+      operationId: crypto.randomUUID(),
+    },
+  });
+  assert.equal(freshSeed.item.version, 1);
   const setGate = (open) =>
     jsonApi("/creation-test-assistant-gate", { method: "POST", body: { open } });
   const v1 = await packageBytes({
@@ -508,12 +590,19 @@ test("skill_manager", async () => {
     assert.ok(v3Detail.document.includes("Body v3"));
     expectedFingerprint = v3Detail.documentFingerprint;
     await detail.getByText(label.badgeUnconfirmed, { exact: true }).waitFor();
+    await versionSelect.selectOption("1");
+    await detail.locator(".cw-skill-document").filter({ hasText: "Body v1" }).waitFor();
     await detail.getByRole("button", { name: label.trust, exact: true }).click();
     await library
       .locator(".cw-lib-footer")
       .getByText(label.trustDone, { exact: true })
       .waitFor();
+    await detail.locator(".cw-skill-document").filter({ hasText: "Body v3" }).waitFor();
     await detail.getByText(label.badgeConfirmed, { exact: true }).waitFor();
+    assert.equal(
+      await detail.getByRole("combobox", { name: label.version, exact: true }).inputValue(),
+      "3",
+    );
     const v3Trusted = await jsonApi(`/library/skills/${skillId}`);
     assert.equal(v3Trusted.scriptTrust, "confirmed");
     assert.equal(v3Trusted.documentFingerprint, expectedFingerprint);
@@ -637,9 +726,45 @@ test("skill_manager", async () => {
     assert.deepEqual(en.errors, []);
     await closePage(en.page, "skill-manager-en-US.webm");
     await detail.getByRole("button", { name: label.back, exact: true }).click();
-    await library
-      .locator(".cw-skill-list")
+    await library.locator(".cw-skill-list").waitFor();
+    await library.getByRole("button", { name: label.importSkill, exact: true }).click();
+    const freshRegion = library.getByRole("region", {
+      name: label.importTitle,
+      exact: true,
+    });
+    await freshRegion
+      .getByRole("textbox", { name: label.importPlaceholder, exact: true })
+      .fill(freshV2);
+    await freshRegion.getByRole("button", { name: label.preview, exact: true }).click();
+    const freshPreview = freshRegion.getByRole("region", {
+      name: label.previewTitle,
+      exact: true,
+    });
+    await freshPreview.getByText(freshUpdateName, { exact: false }).first().waitFor();
+    await freshPreview
+      .getByRole("button", { name: label.updateExisting(1), exact: true })
       .waitFor();
+    await shoot(page, "18-fresh-same-name-update.png");
+    await freshPreview
+      .getByRole("button", { name: label.updateExisting(1), exact: true })
+      .click();
+    await library
+      .locator(".cw-lib-footer")
+      .getByText(label.updated(freshUpdateName), { exact: true })
+      .waitFor();
+    const freshDetail = library.locator(".cw-skill-detail");
+    await freshDetail.waitFor();
+    await freshDetail
+      .locator(".cw-skill-document")
+      .filter({ hasText: label.freshUpdateBody })
+      .waitFor();
+    const freshUpdated = await jsonApi("/library/skills?source=user&limit=200");
+    const freshRow = freshUpdated.items.find((item) => item.name === freshUpdateName);
+    assert.ok(freshRow);
+    assert.equal(freshRow.id, freshSeed.skillId);
+    assert.equal(freshRow.version, 2);
+    await freshDetail.getByRole("button", { name: label.back, exact: true }).click();
+    await library.locator(".cw-skill-list").waitFor();
     await library
       .getByRole("button", { name: label.sourceBuiltin, exact: true })
       .click();
@@ -681,6 +806,175 @@ test("skill_manager", async () => {
     await builtinDetail.getByRole("button", { name: label.export, exact: true }).waitFor();
     await shoot(page, "08-builtin-readonly.png");
     await builtinDetail.getByRole("button", { name: label.back, exact: true }).click();
+    await library.locator(".cw-skill-list").waitFor();
+    await library
+      .getByRole("button", { name: label.sourceAll, exact: true })
+      .click();
+    await library.locator(`.cw-skill-row[data-skill-name="${managerName}"]`).waitFor();
+    const librarySearch = library.locator(".cw-lib-search input");
+    await librarySearch.fill(label.displayName);
+    await until(
+      () => library.locator(".cw-skill-row").count(),
+      (value) => value === 1,
+      "manager search narrows to one localized row",
+    );
+    const searchedRow = library.locator(`.cw-skill-row[data-skill-name="${managerName}"]`);
+    await searchedRow.waitFor();
+    await shoot(page, "19-manager-search.png");
+    await librarySearch.fill("");
+    await until(
+      () => library.locator(".cw-skill-row").count(),
+      (value) => value > 1,
+      "clearing manager search restores rows",
+    );
+    await library
+      .locator(`.cw-skill-row[data-skill-name="${shadowName}"]`)
+      .getByText(label.shadowBadge, { exact: true })
+      .waitFor();
+    await library
+      .getByRole("button", { name: label.sourceProject, exact: true })
+      .click();
+    const projectTrustRow = library.locator(
+      `.cw-skill-row[data-skill-name="${projectTrustName}"]`,
+    );
+    await projectTrustRow.waitFor();
+    const projectShadowRow = library.locator(
+      `.cw-skill-row[data-skill-name="${shadowName}"]`,
+    );
+    await projectShadowRow.waitFor();
+    assert.equal(
+      await library
+        .locator(`.cw-skill-row[data-skill-name="${workspaceTrustName}"]`)
+        .count(),
+      0,
+    );
+    await projectTrustRow.getByText(label.badgeReadOnly, { exact: true }).waitFor();
+    await projectTrustRow.getByText(label.badgeUnconfirmed, { exact: true }).waitFor();
+    await shoot(page, "20-project-filter-shadow.png");
+    const projectSkillId = await projectTrustRow.getAttribute("data-skill-id");
+    assert.ok(projectSkillId);
+    await projectTrustRow.click();
+    const projectDetail = library.locator(".cw-skill-detail");
+    await projectDetail.waitFor();
+    await projectDetail.getByText(label.badgeReadOnly, { exact: true }).first().waitFor();
+    assert.equal(
+      await projectDetail.getByRole("button", { name: label.update, exact: true }).count(),
+      0,
+    );
+    assert.equal(
+      await projectDetail.getByRole("button", { name: label.delete, exact: true }).count(),
+      0,
+    );
+    await projectDetail.getByRole("button", { name: label.trust, exact: true }).click();
+    await library
+      .locator(".cw-lib-footer")
+      .getByText(label.trustDone, { exact: true })
+      .waitFor();
+    await projectDetail.getByText(label.badgeConfirmed, { exact: true }).waitFor();
+    const projectTrusted = await jsonApi(
+      `/library/skills/${projectSkillId}?projectId=${projectId}`,
+    );
+    assert.equal(projectTrusted.scriptTrust, "confirmed");
+    assert.equal(projectTrusted.readOnly, true);
+    await shoot(page, "21-project-readonly-trusted.png");
+    await projectDetail.getByRole("button", { name: label.back, exact: true }).click();
+    await library
+      .getByRole("button", { name: label.sourceWorkspace, exact: true })
+      .click();
+    const workspaceTrustRow = library.locator(
+      `.cw-skill-row[data-skill-name="${workspaceTrustName}"]`,
+    );
+    await workspaceTrustRow.waitFor();
+    const workspaceShadowRow = library.locator(
+      `.cw-skill-row[data-skill-name="${shadowName}"]`,
+    );
+    await workspaceShadowRow.waitFor();
+    assert.equal(
+      await workspaceShadowRow.getByText(label.shadowBadge, { exact: true }).count(),
+      0,
+    );
+    assert.equal(
+      await library
+        .locator(`.cw-skill-row[data-skill-name="${projectTrustName}"]`)
+        .count(),
+      0,
+    );
+    await shoot(page, "22-workspace-filter.png");
+    const workspaceSkillId = await workspaceTrustRow.getAttribute("data-skill-id");
+    assert.ok(workspaceSkillId);
+    await workspaceTrustRow.click();
+    const workspaceDetail = library.locator(".cw-skill-detail");
+    await workspaceDetail.waitFor();
+    await workspaceDetail.getByRole("button", { name: label.trust, exact: true }).click();
+    await library
+      .locator(".cw-lib-footer")
+      .getByText(label.trustDone, { exact: true })
+      .waitFor();
+    await workspaceDetail.getByText(label.badgeConfirmed, { exact: true }).waitFor();
+    const workspaceTrusted = await jsonApi(
+      `/library/skills/${workspaceSkillId}?projectId=${projectId}`,
+    );
+    assert.equal(workspaceTrusted.scriptTrust, "confirmed");
+    assert.equal(workspaceTrusted.readOnly, true);
+    await shoot(page, "23-workspace-readonly-trusted.png");
+    await workspaceDetail.getByRole("button", { name: label.back, exact: true }).click();
+    await library.locator(".cw-skill-list").waitFor();
+    await until(
+      () => library.locator(".cw-skill-row").count(),
+      (value) => value === 50,
+      "workspace first page has 50 rows",
+    );
+    const loadMore = library.getByRole("button", { name: label.loadMore, exact: true });
+    await loadMore.waitFor();
+    writeFileSync(
+      join(workspaceSkillsRoot, "zz-page-25", "SKILL.md"),
+      simpleDoc("zz-page-25", "Pagination stale", "Pagination changed\n"),
+    );
+    const staleCursorResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes("/library/skills") &&
+        response.url().includes("cursor=") &&
+        response.request().method() === "GET",
+    );
+    const resetPageResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes("/library/skills") &&
+        !response.url().includes("cursor=") &&
+        response.request().method() === "GET",
+    );
+    await loadMore.click();
+    const cursorConflictResponse = await staleCursorResponse;
+    assert.equal(cursorConflictResponse.status(), 409);
+    assert.equal((await cursorConflictResponse.json()).code, "skill_cursor_stale");
+    assert.equal((await resetPageResponse).status(), 200);
+    await library
+      .locator(".cw-lib-footer")
+      .getByText(label.cursorStale, { exact: true })
+      .waitFor();
+    await until(
+      () => library.locator(".cw-skill-row").count(),
+      (value) => value === 50,
+      "stale cursor reload restores first page",
+    );
+    await loadMore.waitFor();
+    const loadedMoreResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes("/library/skills") &&
+        response.url().includes("cursor=") &&
+        response.request().method() === "GET",
+    );
+    await loadMore.click();
+    assert.equal((await loadedMoreResponse).status(), 200);
+    await until(
+      () => library.locator(".cw-skill-row").count(),
+      (value) => value === 53,
+      "load more reaches all workspace rows",
+    );
+    await shoot(page, "24-cursor-stale-reload.png");
+    for (let index = 0; index < paginationCount; index += 1) {
+      const suffix = String(index).padStart(2, "0");
+      rmSync(join(workspaceSkillsRoot, `zz-page-${suffix}`), { recursive: true, force: true });
+    }
     await library
       .getByRole("button", { name: label.sourceAll, exact: true })
       .click();
@@ -751,9 +1045,12 @@ test("skill_manager", async () => {
       (message) => message.role === "user" && (message.skills ?? []).includes(managerName),
     );
     assert.ok(userMessage.skillSnapshot);
-    assert.equal(userMessage.skillSnapshot.skills[0].name, managerName);
-    assert.equal(userMessage.skillSnapshot.skills[0].version, 3);
-    assert.equal(userMessage.skillSnapshot.skills[0].documentFingerprint, expectedFingerprint);
+    const snapshotSkill = userMessage.skillSnapshot.skills.find(
+      (item) => item.name === managerName,
+    );
+    assert.ok(snapshotSkill);
+    assert.equal(snapshotSkill.version, 3);
+    assert.equal(snapshotSkill.documentFingerprint, expectedFingerprint);
     await panel.getByText("已收到创作要求。", { exact: false }).waitFor();
     const deleteLibrary = await openLibrary(page, label);
     await deleteLibrary
@@ -765,6 +1062,10 @@ test("skill_manager", async () => {
     const deleteDetail = deleteLibrary.locator(".cw-skill-detail");
     await deleteDetail.waitFor();
     await deleteDetail.locator(".cw-skill-document").filter({ hasText: "Body v3" }).waitFor();
+    await deleteDetail
+      .getByRole("combobox", { name: label.version, exact: true })
+      .selectOption("1");
+    await deleteDetail.locator(".cw-skill-document").filter({ hasText: "Body v1" }).waitFor();
     await deleteDetail.getByRole("button", { name: label.delete, exact: true }).click();
     const confirm = deleteDetail.getByRole("alertdialog", {
       name: label.deleteTitle,
@@ -805,7 +1106,10 @@ test("skill_manager", async () => {
     const completedUser = completed.messages.find((message) => message.id === userMessage.id);
     assert.ok(completedUser);
     assert.ok(completedUser.skillSnapshot);
-    assert.equal(completedUser.skillSnapshot.skills[0].version, 3);
+    assert.equal(
+      completedUser.skillSnapshot.skills.find((item) => item.name === managerName).version,
+      3,
+    );
     const audit = await jsonApi(`${conversationPath}/turns/${turnId}/audit`, { pageHeaders });
     assert.ok(audit.skills.selected.includes(managerName));
     assert.ok(audit.skills.snapshotDigest.startsWith("sha256:"));

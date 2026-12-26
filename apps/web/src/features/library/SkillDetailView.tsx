@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
+import { ApiError } from "../../backend/api";
 import { useI18n } from "../../i18n/I18nProvider";
 import {
   deleteSkill,
   downloadSkillExport,
   exportSkill,
   getSkill,
+  latestSkillVersion,
   notifySkillsChanged,
   skillErrorText,
   skillVersionOptions,
@@ -16,7 +18,7 @@ import { localizedSkillText, skillLayerLabel, skillSourceLabel, skillSurfaceLabe
 export function SkillDetailView({
   skillId,
   projectId,
-  initialVersion,
+  mutationsDisabled = false,
   onBack,
   onDeleted,
   onUpdate,
@@ -24,14 +26,14 @@ export function SkillDetailView({
 }: {
   skillId: string;
   projectId?: string;
-  initialVersion?: number | null;
+  mutationsDisabled?: boolean;
   onBack: () => void;
   onDeleted: (name: string) => void;
   onUpdate: (target: { id: string; version: number }) => void;
   onNotice: (message: string) => void;
 }) {
   const { locale, t } = useI18n();
-  const [version, setVersion] = useState<number | null>(initialVersion ?? null);
+  const [version, setVersion] = useState<number | null>(null);
   const [detail, setDetail] = useState<SkillDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -42,7 +44,6 @@ export function SkillDetailView({
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError("");
     getSkill(skillId, { version, projectId })
       .then((value) => {
         if (!active) return;
@@ -60,20 +61,31 @@ export function SkillDetailView({
     };
   }, [skillId, version, projectId, reload]);
 
+  async function refreshLatest() {
+    try {
+      const latest = await getSkill(skillId, { projectId });
+      setDetail(latest);
+      setVersion(latest.version);
+    } catch {}
+  }
+
   async function trust() {
     if (!detail) return;
+    const latest = latestSkillVersion(detail);
     setBusy(true);
     setError("");
     try {
       await trustSkill(detail.id, {
         operationId: crypto.randomUUID(),
-        expectedVersion: detail.version,
+        expectedVersion: latest,
         projectId: projectId ?? null,
       });
       notifySkillsChanged();
       onNotice(t("library.skills.trustDone"));
+      setVersion(latest);
       setReload((value) => value + 1);
     } catch (reason) {
+      if (reason instanceof ApiError && reason.code === "skill_version_conflict") await refreshLatest();
       setError(skillErrorText(reason, t));
     } finally {
       setBusy(false);
@@ -102,11 +114,12 @@ export function SkillDetailView({
     try {
       await deleteSkill(detail.id, {
         operationId: crypto.randomUUID(),
-        expectedVersion: detail.version,
+        expectedVersion: latestSkillVersion(detail),
       });
       notifySkillsChanged();
       onDeleted(detail.name);
     } catch (reason) {
+      if (reason instanceof ApiError && reason.code === "skill_version_conflict") await refreshLatest();
       setError(skillErrorText(reason, t));
     } finally {
       setBusy(false);
@@ -147,7 +160,10 @@ export function SkillDetailView({
                 aria-label={t("library.skills.versionLabel")}
                 value={detail.version}
                 disabled={busy}
-                onChange={(event) => setVersion(Number(event.target.value))}
+                onChange={(event) => {
+                  setError("");
+                  setVersion(Number(event.target.value));
+                }}
               >
                 {skillVersionOptions(detail).map((item) => (
                   <option key={item} value={item}>
@@ -159,22 +175,25 @@ export function SkillDetailView({
             <button type="button" onClick={() => void exportDownload()} disabled={busy}>
               {t("library.skills.export")}
             </button>
-            {!detail.readOnly && (
+            {!detail.readOnly && !mutationsDisabled && (
               <button
                 type="button"
-                onClick={() => onUpdate({ id: detail.id, version: detail.version })}
+                onClick={() => onUpdate({ id: detail.id, version: latestSkillVersion(detail) })}
                 disabled={busy}
                 title={t("library.skills.updateHint")}
               >
                 {t("library.skills.update")}
               </button>
             )}
-            {!detail.readOnly && detail.scripts.length > 0 && detail.scriptTrust === "untrusted" && (
+            {!mutationsDisabled &&
+              detail.source !== "builtin" &&
+              detail.scripts.length > 0 &&
+              detail.scriptTrust === "untrusted" && (
               <button type="button" onClick={() => void trust()} disabled={busy}>
                 {t("library.skills.trust")}
               </button>
             )}
-            {!detail.readOnly && (
+            {!detail.readOnly && !mutationsDisabled && (
               <button
                 type="button"
                 className="cw-lib-danger"

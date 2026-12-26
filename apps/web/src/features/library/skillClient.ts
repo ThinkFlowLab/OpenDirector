@@ -4,7 +4,6 @@ import type {
   SkillList,
   SkillMutationReceipt,
   SkillPreviewResult,
-  SkillSummary,
 } from "../../contracts/generated.ts";
 import type { Translate } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/types";
@@ -54,21 +53,38 @@ export type SkillListQuery = {
   cursor?: string | null;
 };
 
+export function skillListPath(options: SkillListQuery = {}) {
+  return `/library/skills${queryString({
+    source:
+      options.source && options.source !== "all" && options.source !== "workspace"
+        ? options.source
+        : undefined,
+    layer:
+      options.layer ??
+      (options.source === "workspace" ? "workspace" : options.source === "project" ? "project" : undefined),
+    projectId: options.projectId,
+    search: options.search,
+    limit: options.limit,
+    cursor: options.cursor ?? undefined,
+  })}`;
+}
+
 export function listSkills(options: SkillListQuery = {}, signal?: AbortSignal) {
-  return request<SkillList>(
-    `/library/skills${queryString({
-      source:
-        options.source && options.source !== "all" && options.source !== "workspace"
-          ? options.source
-          : undefined,
-      layer: options.layer ?? (options.source === "workspace" ? "workspace" : undefined),
-      projectId: options.projectId,
-      search: options.search,
-      limit: options.limit,
-      cursor: options.cursor ?? undefined,
-    })}`,
-    { signal },
-  );
+  return request<SkillList>(skillListPath(options), { signal });
+}
+
+export async function fetchSkillPage(
+  options: SkillListQuery,
+  onStale?: () => void,
+  load: (query: SkillListQuery) => Promise<SkillList> = listSkills,
+) {
+  try {
+    return { page: await load(options), retried: false };
+  } catch (reason) {
+    if (!onStale || (reason as Partial<ApiError> | null)?.code !== "skill_cursor_stale") throw reason;
+    onStale();
+    return { page: await load({ ...options, cursor: null }), retried: true };
+  }
 }
 
 export type SkillDocumentInput = {
@@ -205,15 +221,18 @@ export function skillErrorText(error: unknown, t: Translate) {
   return error instanceof Error ? error.message : t("library.skills.error.failed");
 }
 
-export function filterSkills(rows: SkillSummary[], source: SkillSourceFilter) {
-  if (source === "all") return rows;
-  return source === "workspace"
-    ? rows.filter((row) => row.layer === "workspace")
-    : rows.filter((row) => row.source === source);
+export function previewUpdateTarget(preview: SkillPreviewResult) {
+  if (preview.target) return { id: preview.target.id, version: preview.target.version };
+  const match = preview.matches.find((item) => item.source === "user" && !item.readOnly);
+  return match ? { id: match.id, version: match.version } : null;
 }
 
 export function skillVersionOptions(detail: SkillDetail) {
   const versions = [...detail.versions];
   if (!versions.includes(detail.version)) versions.push(detail.version);
   return versions.sort((left, right) => right - left);
+}
+
+export function latestSkillVersion(detail: SkillDetail) {
+  return skillVersionOptions(detail)[0];
 }

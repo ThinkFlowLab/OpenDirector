@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  filterSkills,
+  fetchSkillPage,
+  latestSkillVersion,
+  previewUpdateTarget,
   skillErrorText,
+  skillListPath,
   skillVersionOptions,
   type SkillDetail,
   type SkillSummary,
@@ -44,18 +47,74 @@ const zh: Translate = (input) =>
 const en: Translate = (input) =>
   typeof input === "string" ? translate("en-US", input) : translate("en-US", input.key, input.params);
 
-test("skill manager filters rows by source", () => {
-  const rows = [
-    row({ id: "builtin", source: "builtin", layer: "builtin", readOnly: true }),
-    row({ id: "user", source: "user", layer: "user" }),
-    row({ id: "workspace", source: "project", layer: "workspace" }),
-    row({ id: "project", source: "project", layer: "project" }),
-  ];
-  assert.equal(filterSkills(rows, "all").length, 4);
-  assert.deepEqual(filterSkills(rows, "builtin").map((item) => item.id), ["builtin"]);
-  assert.deepEqual(filterSkills(rows, "user").map((item) => item.id), ["user"]);
-  assert.deepEqual(filterSkills(rows, "workspace").map((item) => item.id), ["workspace"]);
-  assert.deepEqual(filterSkills(rows, "project").map((item) => item.id), ["workspace", "project"]);
+test("skill manager maps source and layer filters in list requests", () => {
+  assert.equal(skillListPath(), "/library/skills");
+  assert.equal(skillListPath({ source: "all" }), "/library/skills");
+  assert.equal(skillListPath({ source: "builtin" }), "/library/skills?source=builtin");
+  assert.equal(skillListPath({ source: "user" }), "/library/skills?source=user");
+  assert.equal(
+    skillListPath({ source: "project", projectId: "project-1" }),
+    "/library/skills?source=project&layer=project&projectId=project-1",
+  );
+  assert.equal(
+    skillListPath({ source: "workspace", projectId: "project-1" }),
+    "/library/skills?layer=workspace&projectId=project-1",
+  );
+  assert.equal(
+    skillListPath({ source: "user", search: "demo", limit: 50, cursor: "next" }),
+    "/library/skills?source=user&search=demo&limit=50&cursor=next",
+  );
+});
+
+test("skill page retry clears a stale cursor and signals the caller", async () => {
+  const calls: unknown[] = [];
+  let notices = 0;
+  const stale = Object.assign(new Error("stale cursor"), { code: "skill_cursor_stale" });
+  const result = await fetchSkillPage(
+    { source: "workspace", projectId: "project-1", limit: 50, cursor: "old" },
+    () => {
+      notices += 1;
+    },
+    async (query) => {
+      calls.push({ ...query });
+      if (calls.length === 1) throw stale;
+      return { items: [], nextCursor: null } as never;
+    },
+  );
+  assert.equal(notices, 1);
+  assert.equal(result.retried, true);
+  assert.deepEqual(calls, [
+    { source: "workspace", projectId: "project-1", limit: 50, cursor: "old" },
+    { source: "workspace", projectId: "project-1", limit: 50, cursor: null },
+  ]);
+  await assert.rejects(
+    () =>
+      fetchSkillPage(
+        { cursor: "old" },
+        () => {},
+        async () => {
+          throw stale;
+        },
+      ),
+    stale,
+  );
+});
+
+test("fresh preview chooses an existing user skill as the update target", () => {
+  const user = row({ id: "user-id", version: 2, source: "user", layer: "user" });
+  const builtin = row({ id: "builtin-id", source: "builtin", layer: "builtin", readOnly: true });
+  assert.deepEqual(
+    previewUpdateTarget({ matches: [builtin, user] } as never),
+    { id: "user-id", version: 2 },
+  );
+  assert.deepEqual(
+    previewUpdateTarget({
+      matches: [builtin, user],
+      target: { ...user, id: "explicit-target", version: 3 },
+    } as never),
+    { id: "explicit-target", version: 3 },
+  );
+  assert.equal(previewUpdateTarget({ matches: [builtin] } as never), null);
 });
 
 test("skill manager maps localized source, trust, surface and error copy", () => {
@@ -76,8 +135,10 @@ test("skill version options include the active version once in descending order"
     version: 2,
   } as unknown as SkillDetail;
   assert.deepEqual(skillVersionOptions(detail), [3, 2, 1]);
+  assert.equal(latestSkillVersion(detail), 3);
   const unlisted = { versions: [1], version: 2 } as unknown as SkillDetail;
   assert.deepEqual(skillVersionOptions(unlisted), [2, 1]);
+  assert.equal(latestSkillVersion(unlisted), 2);
 });
 
 test("skill manager selects localized contract text with fallbacks", () => {

@@ -7,6 +7,7 @@ import {
   importSkill,
   notifySkillsChanged,
   previewSkill,
+  previewUpdateTarget,
   skillErrorText,
   type SkillMutationReceipt,
   type SkillPreviewResult,
@@ -83,7 +84,8 @@ export function SkillImportDialog({
         skillId: targetState?.id ?? null,
       });
       setPreview(result);
-      if (result.target) setTargetState({ id: result.target.id, version: result.target.version });
+      const nextTarget = previewUpdateTarget(result);
+      setTargetState(nextTarget ?? (target ? { id: target.id, version: target.version } : null));
     } catch (reason) {
       setError(skillErrorText(reason, t));
     } finally {

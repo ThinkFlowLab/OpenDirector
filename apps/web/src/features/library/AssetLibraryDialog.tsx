@@ -254,7 +254,8 @@ export function AssetLibraryDialog({
             <SkillsPanel
               query={query}
               projectId={currentId}
-              disabled={busy || readOnly}
+              disabled={busy}
+              readOnly={readOnly}
               reloadKey={reload}
               onNotice={notify}
             />

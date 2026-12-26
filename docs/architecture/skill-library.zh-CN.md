@@ -86,7 +86,7 @@
 
 ## 脚本信任
 
-内置技能自动信任（`scriptTrust=builtin`）。声明了脚本的用户、工程与工作区技能初始为 `scriptTrust=untrusted`；没有声明脚本的旧技能同样报告 `untrusted` 但不暴露脚本。确认脚本需调用 `POST /api/library/skills/{skill_id}/trust`，提供 `operationId`、`expectedVersion` 与经审查的 `documentFingerprint`，工程/工作区条目可提供 `projectId`。缺少或错误的指纹会被拒绝；确认前会重新解析当前条目并比较 `documentFingerprint`，不一致（包括工程/工作区目录在校验后被换成另一有效包）返回 `skill_version_conflict`（409），且指纹纳入幂等键；没有脚本时返回 `skill_trust_not_required`（409），`expectedVersion` 过期返回 `skill_version_conflict`（409），并沿用其他写操作的身份查找与只读约束。保存的批准摘要绑定信任键（`user:{skillId}` 或 `readonly:{layer}:{projectId or ""}:{skillId}`）、层、工程范围、版本、文档指纹与排序后的声明脚本路径。因此更新、复制或只读内容变化都会把信任重置为 `untrusted`，删除用户技能会移除其信任记录。
+内置技能自动信任（`scriptTrust=builtin`）。声明了脚本的用户、工程与工作区技能初始为 `scriptTrust=untrusted`；没有声明脚本的旧技能同样报告 `untrusted` 但不暴露脚本。确认脚本需调用 `POST /api/library/skills/{skill_id}/trust`，提供 `operationId`、`expectedVersion` 与经审查的 `documentFingerprint`，工程/工作区条目可提供 `projectId`。缺少或错误的指纹会被拒绝；确认前会重新解析当前条目并比较 `documentFingerprint`，不一致（包括工程/工作区目录在校验后被换成另一有效包）返回 `skill_version_conflict`（409），且指纹纳入幂等键；没有脚本时返回 `skill_trust_not_required`（409），`expectedVersion` 过期返回 `skill_version_conflict`（409），脚本确认是只读工程/工作区条目唯一允许的写操作；更新、复制与删除仍拒绝只读层。保存的批准摘要绑定信任键（`user:{skillId}` 或 `readonly:{layer}:{projectId or ""}:{skillId}`）、层、工程范围、版本、文档指纹与排序后的声明脚本路径。因此更新、复制或只读内容变化都会把信任重置为 `untrusted`，删除用户技能会移除其信任记录。
 
 未受信任技能的脚本（包括旧版无契约技能、v2 快照与大小写混合的 `.py` 路径）不会进入生成的 `.agents/skills` 目录与可读资源清单，读取资源或执行辅助脚本都返回 `skill_script_untrusted`（403）。已确认与内置脚本会以仅属主可读/可执行权限（`0500`）生成，普通文档与资源使用仅属主可读的 `0400`；返回辅助脚本前，会在不跟随链接的情况下重新读取其当前字节并对照快照/契约资源摘要校验，随后把已验证字节复制到每次调用独立、仅属主可访问的受保护临时文件再交给解释器，因此校验后替换回合目录中的脚本不会影响实际执行内容；篡改校验失败返回 `skill_script_forbidden`（403）。旧版无契约技能与 v2 快照继续以未受信任默认值读取，不暴露或执行脚本；内置旧版技能保留兼容信任。复制会携带重写名称与校验和后的契约，但信任状态重置。
 
@@ -106,7 +106,7 @@
 
 ## 技能管理器界面
 
-资产库的“技能”页签按来源筛选（全部、内置、用户库、工程、工作区）列出生效技能，展示遮挡、只读与脚本信任徽标，并支持分页、刷新和导入入口。导入接受 `SKILL.md`/文本/JSON 文档或技能包 ZIP 文件，先进行包含契约、资源与同名信息的预检，再按预检目标选择新建或携带乐观并发 `expectedVersion` 更新；版本过期时刷新目标并提示用户重新确认。详情页展示版本列表、导出 ZIP、更新、脚本确认、带确认步骤与持久回执的删除，以及元数据、资源、技能包契约与规范化文档；内置和工程技能不提供更新、确认脚本或删除操作。聊天技能选择器会在管理器变更后刷新，按当前语言显示契约中的 `displayName`/`description`，旧文档回退到 frontmatter；缓存中已消失的选中项返回 `skill_stale` 错误提示，而已接受回合在技能删除后仍保留冻结快照与审计证据。
+资产库的“技能”页签按来源筛选（全部、内置、用户库、工程、工作区）列出生效技能，展示遮挡、只读与脚本信任徽标，并支持分页、刷新和导入入口。导入接受 `SKILL.md`/文本/JSON 文档或技能包 ZIP 文件，先进行包含契约、资源与同名信息的预检，再按预检目标选择新建或携带乐观并发 `expectedVersion` 更新；版本过期时刷新目标并提示用户重新确认。详情页展示版本列表、导出 ZIP、更新、脚本确认、带确认步骤与持久回执的删除，以及元数据、资源、技能包契约与规范化文档。内置技能不提供更新、确认脚本或删除操作；只读的工程与工作区技能在脚本未确认时提供确认脚本操作，但不提供更新或删除。更新、确认脚本与删除始终针对最新版本，即使当前正在查看旧版本；版本冲突后会刷新最新详情再重试。聊天技能选择器会在管理器变更后刷新，按当前语言显示契约中的 `displayName`/`description`，旧文档回退到 frontmatter；缓存中已消失的选中项返回 `skill_stale` 错误提示，而已接受回合在技能删除后仍保留冻结快照与审计证据。
 
 ## HTTP API
 
