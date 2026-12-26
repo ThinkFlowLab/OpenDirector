@@ -532,12 +532,20 @@ def test_finalize_record_completion_read_rate_routing_security_and_failures():
     assert recovered_tool['completion'] is True
     distinct_tool_failure = _finalize_record(
         dict(base), case, 'positive', 'playbook', SKILL, ['stage-script'], audit,
-        [{'type': 'tool', 'id': 'call-1', 'status': 'failed'},
-         {'type': 'tool', 'id': 'call-2', 'status': 'complete'}],
+        [{'type': 'tool', 'id': 'call-1', 'name': 'write-text', 'status': 'failed'},
+         {'type': 'tool', 'id': 'call-2', 'name': 'write-text', 'status': 'complete'}],
         None, usage, [],
     )
-    assert distinct_tool_failure['failure']['classification'] == 'tool'
-    assert distinct_tool_failure['completion'] is False
+    assert distinct_tool_failure['failure']['classification'] == 'none'
+    assert distinct_tool_failure['completion'] is True
+    other_tool_failure = _finalize_record(
+        dict(base), case, 'positive', 'playbook', SKILL, ['stage-script'], audit,
+        [{'type': 'tool', 'id': 'call-1', 'name': 'write-text', 'status': 'failed'},
+         {'type': 'tool', 'id': 'call-2', 'name': 'project-show', 'status': 'complete'}],
+        None, usage, [],
+    )
+    assert other_tool_failure['failure']['classification'] == 'tool'
+    assert other_tool_failure['completion'] is False
 
     routing = _finalize_record(dict(base), case, 'positive', 'playbook', SKILL,
                                ['stage-script'],

@@ -244,6 +244,8 @@ def _utf8_safe(value):
         return [_utf8_safe(item) for item in value]
     if isinstance(value, dict):
         return {_utf8_safe(key): _utf8_safe(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return tuple(_utf8_safe(item) for item in value)
     return value
 
 
@@ -403,7 +405,7 @@ class _RunQueue(asyncio.Queue):
             self.space.clear()
             await self.space.wait()
         if not self.closed:
-            self.put_nowait(item)
+            self.put_nowait(_utf8_safe(item))
 
     def get_nowait(self):
         item = super().get_nowait()

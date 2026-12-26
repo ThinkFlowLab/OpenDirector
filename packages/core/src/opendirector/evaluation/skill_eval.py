@@ -1135,25 +1135,38 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
 
 
 def _tool_call_failed(events: list[dict[str, Any]]) -> bool:
-    statuses: dict[str, list[str]] = {}
-    unnamed_failed = False
-    for event in events:
+    statuses: dict[str, list[tuple[int, str]]] = {}
+    names: dict[str, str] = {}
+    failed_calls: list[tuple[int, str | None]] = []
+    successes: list[tuple[int, str]] = []
+    for index, event in enumerate(events):
         if event.get('type') != 'tool':
             continue
         status = event.get('status')
         if status not in {'running', 'complete', 'completed', 'failed', 'error'}:
             continue
+        name = event.get('name')
+        name = name if isinstance(name, str) and name else None
         call_id = event.get('id') or event.get('toolCallId') or event.get('callId')
+        if name and status in {'complete', 'completed'}:
+            successes.append((index, name))
         if call_id:
-            statuses.setdefault(str(call_id), []).append(status)
+            key = str(call_id)
+            statuses.setdefault(key, []).append((index, status))
+            if name:
+                names[key] = name
         elif status in {'failed', 'error'}:
-            unnamed_failed = True
-    if unnamed_failed:
-        return True
-    for sequence in statuses.values():
-        terminal = next((value for value in reversed(sequence)
+            failed_calls.append((index, name))
+    for key, sequence in statuses.items():
+        terminal = next((value for _, value in reversed(sequence)
                          if value in {'complete', 'completed', 'failed', 'error'}), None)
         if terminal in {'failed', 'error'}:
+            failed_index = next((index for index, value in reversed(sequence)
+                                 if value in {'complete', 'completed', 'failed', 'error'}), sequence[-1][0])
+            failed_calls.append((failed_index, names.get(key)))
+    for failed_index, name in failed_calls:
+        if not name or not any(index > failed_index and success_name == name
+                               for index, success_name in successes):
             return True
     return False
 
