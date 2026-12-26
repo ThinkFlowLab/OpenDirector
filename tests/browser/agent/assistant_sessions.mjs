@@ -761,7 +761,7 @@ test("assistant_sessions", async () => {
       await selectAsk();
     };
     const attachText = name => panel.getByLabel("选择对话参考文件", { exact: true }).setInputFiles({
-      name, mimeType: "text/plain", buffer: Buffer.from(name),
+      name, mimeType: name.endsWith(".csv") ? "text/csv" : "text/plain", buffer: Buffer.from(name),
     });
     const sendPrompt = async (text) => {
       await editor.fill(text);
@@ -1713,11 +1713,16 @@ test("assistant_sessions", async () => {
     await reopen(unanswered, pendingDraft);
     await collapse.click();
     await editor.locator("[data-reference]").waitFor();
-    await uploadWhileDisabled(panel.locator(`button[data-question-summary-card="${unanswered.requestId}"]`), "draft.txt");
+    await uploadWhileDisabled(panel.locator(`button[data-question-summary-card="${unanswered.requestId}"]`), "draft.csv");
     const withUpload = await waitForConversation((state) =>
-      state.assets.some((asset) => asset.name === "draft.txt"), "Save the upload to the ordinary draft");
+      state.assets.some((asset) => asset.name === "draft.csv"), "Save the upload to the ordinary draft");
+    const placeDocument = panel.getByRole("button", { name: /将原文放入画布/ });
+    await placeDocument.waitFor();
     await reopen(unanswered, pendingDraft);
+    assert.equal(await placeDocument.count(), 0);
     await collapse.click();
+    await placeDocument.waitFor();
+    assert.ok(await placeDocument.isEnabled());
     assert.equal(await editor.locator("[data-reference]").count(), 2);
     assert.deepEqual((await api(path)).assets, withUpload.assets);
 

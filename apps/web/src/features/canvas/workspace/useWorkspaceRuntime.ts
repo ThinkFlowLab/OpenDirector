@@ -122,7 +122,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
   const { notifications, notify, dismiss } = useCanvasNotifications();
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => needsFirstCanvasSetup() ? "agent" : readWorkspaceMode());
   const preferenceWarningShown = useRef(false);
-  const changeWorkspaceMode = (mode: WorkspaceMode) => {
+  const changeWorkspaceMode: WorkspaceRuntime["changeWorkspaceMode"] = (mode, options) => {
     if (mode !== workspaceMode) {
       pointerGesture.current.cancel();
       flowSurface.current?.cancel();
@@ -130,7 +130,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
       runtime.setMenu(null);
       setWorkspaceMode(mode);
     }
-    if (mode === "canvas" && needsFirstCanvasSetup()) dismissModelSetup("canvas");
+    if (mode === "canvas" && !options?.preserveModelSetup && needsFirstCanvasSetup()) dismissModelSetup("canvas");
     const saved = saveWorkspaceMode(mode);
     if (!saved && !preferenceWarningShown.current) {
       preferenceWarningShown.current = true;
