@@ -15,6 +15,8 @@
  */
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { existsSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import {
   discoverCommunityLocales,
   discoverJsonCommunityLocales,
@@ -27,6 +29,7 @@ import {
   loadDesktopBuiltInLocales,
   loadDesktopCommunityData,
   loadOfficialCatalogs,
+  loadWebBuiltInLocales,
   OFFICIAL_LOCALES,
   validateCommunityLocaleData,
   validateOfficialCatalog,
@@ -114,8 +117,40 @@ problems.push(
   }),
 );
 
-for (const discovered of await discoverCommunityLocales(root)) {
+const webBuiltIns = [];
+try {
+  for (const definition of await loadWebBuiltInLocales(root)) {
+    const locale = String(definition?.locale ?? "");
+    if (!locale) {
+      problems.push("web community: built-in registration is missing locale");
+      continue;
+    }
+    if (OFFICIAL_LOCALES.includes(locale)) {
+      problems.push(`web community: official locale ${locale} cannot be registered as community`);
+      continue;
+    }
+    if (webBuiltIns.some((item) => item.locale === locale)) {
+      problems.push(`web community ${locale}: duplicate built-in registration`);
+      continue;
+    }
+    webBuiltIns.push({ locale, definition });
+  }
+} catch (error) {
+  problems.push(`web community: failed to load built-in locales: ${error.message}`);
+}
+const webBuiltInByLocale = new Map(
+  webBuiltIns.map(({ locale, definition }) => [locale, definition]),
+);
+const discoveredWeb = await discoverCommunityLocales(root);
+const discoveredWebLocales = new Set(discoveredWeb.map((item) => item.locale));
+for (const discovered of discoveredWeb) {
   const { locale, catalogDir, metadataPath } = discovered;
+  const builtIn = webBuiltInByLocale.get(locale);
+  if (!builtIn) {
+    problems.push(
+      `web community ${locale}: catalog/metadata is not registered in community/index.ts`,
+    );
+  }
   let catalog;
   let metadata;
   try {
@@ -134,6 +169,45 @@ for (const discovered of await discoverCommunityLocales(root)) {
     problems.push(`${locale}: missing metadata ${relative(root, metadataPath)}`);
     metadata = null;
   }
+  if (builtIn) {
+    const builtInMessages = flattenMessages(builtIn.messages ?? {});
+    const catalogMessages = flattenMessages(catalog);
+    if (!isDeepStrictEqual(builtInMessages, catalogMessages)) {
+      problems.push(`web community ${locale}: built-in messages do not match catalog`);
+      const builtInResult = validateCommunityLocaleData({
+        locale,
+        sourceCatalog: enUS,
+        catalog: builtInMessages,
+        metadata: metadata ?? {
+          locale,
+          direction: builtIn.direction,
+          sourceLocale: "en-US",
+          sourceFingerprints: builtIn.sourceFingerprints ?? {},
+        },
+        coreKeys,
+        criticalKeys,
+      });
+      problems.push(...builtInResult.problems);
+    }
+    if (metadata) {
+      if (builtIn.direction !== metadata.direction) {
+        problems.push(`web community ${locale}: built-in direction does not match metadata`);
+      }
+      if ((builtIn.displayName ?? "") !== (metadata.displayName ?? "")) {
+        problems.push(`web community ${locale}: built-in displayName does not match metadata`);
+      }
+      if (
+        !isDeepStrictEqual(
+          builtIn.sourceFingerprints ?? {},
+          metadata.sourceFingerprints ?? {},
+        )
+      ) {
+        problems.push(
+          `web community ${locale}: built-in sourceFingerprints do not match metadata`,
+        );
+      }
+    }
+  }
   const result = validateCommunityLocaleData({
     locale,
     sourceCatalog: enUS,
@@ -150,6 +224,23 @@ for (const discovered of await discoverCommunityLocales(root)) {
     outdated: result.outdated,
     retired: result.retired,
   });
+}
+for (const { locale } of webBuiltIns) {
+  if (discoveredWebLocales.has(locale)) continue;
+  if (!existsSync(join(catalogRoot, locale, "index.ts"))) {
+    problems.push(
+      `web community ${locale}: built-in locale has no catalog messages/${locale}/index.ts`,
+    );
+  }
+  if (
+    !existsSync(
+      join(root, "apps", "web", "src", "i18n", "community", "locales", `${locale}.json`),
+    )
+  ) {
+    problems.push(
+      `web community ${locale}: built-in locale has no metadata community/locales/${locale}.json`,
+    );
+  }
 }
 
 let desktopSource = null;

@@ -66,7 +66,6 @@ try {
   });
   await page.goto(`${base}/ai-tool/ai-canvas/${projectId}?creation=unified`);
   await page.getByText("Saved on this device", { exact: true }).waitFor({ timeout: 15000 });
-  // A stale or invalid saved locale must not leak into lang/dir/title before React mounts.
   assert.equal(await page.locator("html").getAttribute("lang"), "en-US");
   assert.equal(await page.locator("html").getAttribute("dir"), "ltr");
   assert.equal(await page.title(), enUS["app.title"]);
@@ -98,8 +97,6 @@ try {
     "rtl",
   );
 
-  // Visible per-message fallback: compatible stale translation stays, missing and
-  // incompatible stale messages fall back to English on the same page.
   const railTimeline = page.locator('.cw-rail [data-node-kind="timeline"]');
   await railTimeline.waitFor();
   assert.equal(await railTimeline.innerText(), "مسار قديم");
@@ -140,7 +137,6 @@ try {
   assert.ok(geometry.saveStatus.x + geometry.saveStatus.width <= geometry.toggle.x + 1);
   assert.ok(geometry.overflow <= 1);
 
-  // The topbar language switch must support community locales in both directions.
   await page.locator(".cw-language-toggle button", { hasText: "EN" }).click();
   await page.locator('html[lang="en-US"][dir="ltr"]').waitFor({ state: "attached" });
   await page.getByText("Saved on this device", { exact: true }).waitFor();
@@ -148,8 +144,6 @@ try {
   await page.locator('html[lang="ar-EG"][dir="rtl"]').waitFor({ state: "attached" });
   await page.getByText("تم الحفظ على هذا الجهاز", { exact: true }).waitFor();
 
-  // Critical delete actions are visibly replaced by English, and the RTL popup
-  // stays inside the viewport instead of opening past the right edge.
   await page.locator(".cw-project-chevron").click();
   const dropdown = page.locator(".cw-project-dropdown");
   await dropdown.waitFor();
@@ -192,7 +186,6 @@ try {
   assert.equal(runtime.criticalPermission, enUS["errors.generationFailure.permission"]);
   assert.equal(runtime.pluralFallback, "Show 2 earlier calls");
 
-  // Canvas dragging must move in the pointer direction under RTL.
   await railTimeline.click();
   const node = page.locator(".react-flow__node-timeline");
   await node.waitFor();
@@ -316,7 +309,6 @@ try {
   assert.equal(timelineGeometry.direction, "ltr");
   assert.ok(timelineGeometry.label.x + timelineGeometry.label.width <= timelineGeometry.lane.x + 1);
 
-  // Dragging the audio clip right must move it right on the time axis.
   const audioClip = dialog.locator(".cw-timeline-clip.audio");
   const clipBefore = await audioClip.boundingBox();
   assert.ok(clipBefore);
@@ -334,7 +326,6 @@ try {
   assert.ok(clipAfter.x - clipBefore.x > 40, `clip dx ${clipAfter.x - clipBefore.x}`);
   assert.ok(Math.abs(clipAfter.y - clipBefore.y) <= 3);
 
-  // Zooming with Ctrl+wheel must keep the time under the pointer anchored.
   await zoom.evaluate((element, value) => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     setter.call(element, String(value));

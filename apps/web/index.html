@@ -67,7 +67,6 @@
           const saved = localStorage.getItem(key);
           if (typeof saved === "string" && saved) resolved = exact(saved);
         } catch {
-          // Storage can be unavailable; browser detection still works.
         }
         if (!resolved) {
           const language = navigator.languages?.[0] ?? navigator.language ?? "";

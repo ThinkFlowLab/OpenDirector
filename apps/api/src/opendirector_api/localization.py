@@ -569,6 +569,13 @@ ENGLISH_BY_STATUS = {
 }
 
 
+CONTRACT_PLACEHOLDER = re.compile(r'\{([A-Za-z_]\w*)\}')
+
+
+def contract_has_placeholders(text: str) -> bool:
+    return bool(CONTRACT_PLACEHOLDER.search(text))
+
+
 def english_source_catalog() -> dict[str, str]:
     from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
     from opendirector.domain.library.url_import import URL_IMPORT_MESSAGES
@@ -580,8 +587,12 @@ def english_source_catalog() -> dict[str, str]:
         for code, message in ENGLISH_BY_CODE.items()
         if isinstance(code, str) and isinstance(message, str)
     }
-    for messages in (TIMELINE_MESSAGES, OBSERVATION_MESSAGES, URL_IMPORT_MESSAGES, CONTRACT_MESSAGES):
+    for messages in (TIMELINE_MESSAGES, OBSERVATION_MESSAGES, URL_IMPORT_MESSAGES):
         source.update({code: pair[1] for code, pair in messages.items()})
+    for code, pair in CONTRACT_MESSAGES.items():
+        if code in source or contract_has_placeholders(pair[1]):
+            continue
+        source[code] = pair[1]
     return source
 
 
@@ -751,10 +762,23 @@ def _community_error_for_language(
     code: str,
     official: str,
 ) -> str | None:
+    from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
+
     base = ENGLISH_BY_CODE.get(code)
-    if base is not None and base != official:
-        return None
-    source = base if base is not None else official
+    contract = CONTRACT_MESSAGES.get(code)
+    if base is not None:
+        if contract is not None and not contract_has_placeholders(contract[1]):
+            source = base
+        elif base == official:
+            source = base
+        else:
+            return None
+    elif contract is not None:
+        if contract_has_placeholders(contract[1]):
+            return None
+        source = contract[1]
+    else:
+        source = official
     entry = resolve_community_entry(
         locale,
         code,

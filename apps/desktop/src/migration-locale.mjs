@@ -85,14 +85,14 @@ export const migrationMessages = {
 };
 
 export const MIGRATION_CRITICAL_KEYS = new Set([
-  'title',
-  'preserve',
-  'reasons.disk_space',
-  'reasons.permission',
-  'reasons.unsupported_format',
-  'reasons.unsupported_file',
+  'migration.title',
+  'migration.preserve',
+  'migration.reasons.disk_space',
+  'migration.reasons.permission',
+  'migration.reasons.unsupported_format',
+  'migration.reasons.unsupported_file',
 ]);
 
 export function migrationMessagesFor(locale) {
-  return localizedCatalog(migrationMessages, locale, MIGRATION_CRITICAL_KEYS);
+  return localizedCatalog(migrationMessages, locale, MIGRATION_CRITICAL_KEYS, 'migration');
 }

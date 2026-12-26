@@ -68,6 +68,7 @@ export function loadDesktopCommunityData(root: string): Promise<{
   criticalKeys: Set<string>;
 } | null>;
 export function loadDesktopBuiltInLocales(root: string): Promise<Array<Record<string, unknown>>>;
+export function loadWebBuiltInLocales(root: string): Promise<Array<Record<string, unknown>>>;
 export function loadApiCommunityData(root: string): Promise<{
   sourceCatalog: Record<string, unknown>;
   criticalKeys: Set<string>;

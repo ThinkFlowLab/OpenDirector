@@ -280,7 +280,6 @@ test("Community i18n — validation flags malformed/stale shapes and core keys",
     { key: "stringToPlural", critical: false },
   ]);
 
-  // Source text changed under the same key: old placeholders are a non-blocking notice.
   const changedSource = { ...staleSource, greeting: "Hello {other}" };
   const changed = validateCommunityLocaleData({
     locale: "ar-EG",
@@ -293,7 +292,6 @@ test("Community i18n — validation flags malformed/stale shapes and core keys",
   assert.ok(changed.outdated.some(({ key }) => key === "greeting"));
   assert.deepEqual(changed.problems, []);
 
-  // Updating a fingerprint without fixing a placeholder mismatch remains blocking.
   const current = validateCommunityLocaleData({
     locale: "ar-EG",
     sourceCatalog: changedSource,
@@ -451,11 +449,11 @@ test("Community i18n — refresh CLI confirms desktop and API catalogs", async (
     await mkdir(join(root, "scripts"), { recursive: true });
     await writeFile(
       join(root, "apps", "desktop", "src", "locale.mjs"),
-      'export const messages = { "en-US": { desktopGreeting: "Hello {name}" }, "zh-CN": { desktopGreeting: "你好 {name}" } };\nexport const DESKTOP_CRITICAL_KEYS = new Set();\n',
+      'export const messages = { "en-US": { retry: "Retry", desktopGreeting: "Hello {name}" }, "zh-CN": { retry: "重试", desktopGreeting: "你好 {name}" } };\nexport const DESKTOP_CRITICAL_KEYS = new Set();\n',
     );
     await writeFile(
       join(root, "apps", "desktop", "src", "migration-locale.mjs"),
-      'export const migrationMessages = { "en-US": { migrationGreeting: "Hi {name}" }, "zh-CN": { migrationGreeting: "嗨 {name}" } };\nexport const MIGRATION_CRITICAL_KEYS = new Set();\n',
+      'export const migrationMessages = { "en-US": { retry: "Retry unresolved projects", migrationGreeting: "Hi {name}" }, "zh-CN": { retry: "重试未完成项", migrationGreeting: "嗨 {name}" } };\nexport const MIGRATION_CRITICAL_KEYS = new Set(["migration.retry"]);\n',
     );
     const desktopPath = join(root, "apps", "desktop", "src", "community", "locales", "ar-Test.json");
     await writeFile(
@@ -466,8 +464,12 @@ test("Community i18n — refresh CLI confirms desktop and API catalogs", async (
         sourceLocale: "en-US",
         sourceFingerprints: {},
         messages: {
+          retry: "إعادة سطح المكتب",
           desktopGreeting: "مرحبا {name}",
-          migrationGreeting: "أهلا {name}",
+          migration: {
+            retry: "إعادة الترحيل",
+            migrationGreeting: "أهلا {name}",
+          },
         },
       }, null, 2)}\n`,
     );
@@ -491,15 +493,146 @@ test("Community i18n — refresh CLI confirms desktop and API catalogs", async (
       cwd: root,
       encoding: "utf8",
     });
-    assert.match(output, /refreshed 3 fingerprint/);
+    assert.match(output, /refreshed 5 fingerprint/);
     const desktop = JSON.parse(await readFile(desktopPath, "utf8"));
+    assert.equal(desktop.sourceFingerprints.retry, sourceFingerprint("Retry"));
+    assert.equal(
+      desktop.sourceFingerprints["migration.retry"],
+      sourceFingerprint("Retry unresolved projects"),
+    );
+    assert.notEqual(
+      desktop.sourceFingerprints.retry,
+      desktop.sourceFingerprints["migration.retry"],
+    );
     assert.equal(desktop.sourceFingerprints.desktopGreeting, sourceFingerprint("Hello {name}"));
-    assert.equal(desktop.sourceFingerprints.migrationGreeting, sourceFingerprint("Hi {name}"));
+    assert.equal(
+      desktop.sourceFingerprints["migration.migrationGreeting"],
+      sourceFingerprint("Hi {name}"),
+    );
     const api = JSON.parse(await readFile(apiPath, "utf8"));
     assert.equal(api.sourceFingerprints.apiGreeting, sourceFingerprint("Hello {name}"));
     assert.equal(api.sourceFingerprints.apiOnly, undefined);
     assert.equal(desktop.direction, "rtl");
     assert.equal(api.direction, "rtl");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Community i18n — selected refresh skips disjoint surfaces and writes nothing on error", async () => {
+  const root = await mkdtemp(join(tmpdir(), "od-i18n-refresh-multi-"));
+  try {
+    for (const locale of ["zh-CN", "en-US"]) {
+      await mkdir(join(root, "apps", "web", "src", "i18n", "messages", locale), { recursive: true });
+    }
+    await mkdir(join(root, "apps", "web", "src", "i18n", "messages", "ar-Test"), { recursive: true });
+    await mkdir(join(root, "apps", "web", "src", "i18n", "community", "locales"), { recursive: true });
+    await mkdir(join(root, "apps", "desktop", "src", "community", "locales"), { recursive: true });
+    await mkdir(join(root, "apps", "api", "src", "opendirector_api", "community_locales"), { recursive: true });
+    await mkdir(join(root, "scripts"), { recursive: true });
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "messages", "en-US", "index.ts"),
+      'export const enUS = { webKey: "Hello web {name}", sourceOnly: "Source only {name}" };\n',
+    );
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "messages", "zh-CN", "index.ts"),
+      'export const zhCN = { webKey: "你好 {name}", sourceOnly: "仅源 {name}" };\n',
+    );
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "messages", "ar-Test", "index.ts"),
+      'export const arTest = { webKey: "مرحبا {name}" };\n',
+    );
+    const webMetadataPath = join(root, "apps", "web", "src", "i18n", "community", "locales", "ar-Test.json");
+    const webMetadata = {
+      locale: "ar-Test",
+      direction: "rtl",
+      displayName: "Test",
+      sourceLocale: "en-US",
+      sourceFingerprints: {},
+    };
+    await writeFile(webMetadataPath, `${JSON.stringify(webMetadata, null, 2)}\n`);
+    await writeFile(
+      join(root, "apps", "desktop", "src", "locale.mjs"),
+      'export const messages = { "en-US": { desktopKey: "Desktop surface" }, "zh-CN": { desktopKey: "桌面" } };\nexport const DESKTOP_CRITICAL_KEYS = new Set();\n',
+    );
+    await writeFile(
+      join(root, "apps", "desktop", "src", "migration-locale.mjs"),
+      'export const migrationMessages = { "en-US": {}, "zh-CN": {} };\nexport const MIGRATION_CRITICAL_KEYS = new Set();\n',
+    );
+    const desktopPath = join(root, "apps", "desktop", "src", "community", "locales", "ar-Test.json");
+    await writeFile(
+      desktopPath,
+      `${JSON.stringify({
+        locale: "ar-Test",
+        direction: "rtl",
+        sourceLocale: "en-US",
+        sourceFingerprints: {},
+        messages: { desktopKey: "سطح المكتب" },
+      }, null, 2)}\n`,
+    );
+    await writeFile(
+      join(root, "scripts", "api_i18n_source.py"),
+      'import json\nprint(json.dumps({"source": {"apiKey": "API surface"}, "critical": []}))\n',
+    );
+    const apiPath = join(root, "apps", "api", "src", "opendirector_api", "community_locales", "ar-Test.json");
+    await writeFile(
+      apiPath,
+      `${JSON.stringify({
+        locale: "ar-Test",
+        direction: "rtl",
+        sourceLocale: "en-US",
+        sourceFingerprints: {},
+        messages: { apiKey: "واجهة API" },
+      }, null, 2)}\n`,
+    );
+    const script = resolve("scripts/refresh-i18n-fingerprints.mjs");
+    const beforeError = {
+      web: await readFile(webMetadataPath, "utf8"),
+      desktop: await readFile(desktopPath, "utf8"),
+      api: await readFile(apiPath, "utf8"),
+    };
+    const missing = spawnSync(process.execPath, [script, "ar-Test", "not-a-key"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /Unknown en-US key: not-a-key/);
+    assert.equal(await readFile(webMetadataPath, "utf8"), beforeError.web);
+    assert.equal(await readFile(desktopPath, "utf8"), beforeError.desktop);
+    assert.equal(await readFile(apiPath, "utf8"), beforeError.api);
+
+    const sourceOnly = spawnSync(process.execPath, [script, "ar-Test", "sourceOnly"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    assert.notEqual(sourceOnly.status, 0);
+    assert.match(sourceOnly.stderr, /Missing ar-Test translation: sourceOnly/);
+    assert.equal(await readFile(webMetadataPath, "utf8"), beforeError.web);
+
+    const webOnly = execFileSync(process.execPath, [script, "ar-Test", "webKey"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    assert.match(webOnly, /refreshed 1 fingerprint/);
+    const webAfter = JSON.parse(await readFile(webMetadataPath, "utf8"));
+    assert.equal(webAfter.sourceFingerprints.webKey, sourceFingerprint("Hello web {name}"));
+    assert.equal(await readFile(desktopPath, "utf8"), beforeError.desktop);
+    assert.equal(await readFile(apiPath, "utf8"), beforeError.api);
+    const webText = await readFile(webMetadataPath, "utf8");
+
+    const output = execFileSync(
+      process.execPath,
+      [script, "ar-Test", "desktopKey", "apiKey"],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.match(output, /refreshed 2 fingerprint/);
+    assert.equal(await readFile(webMetadataPath, "utf8"), webText);
+    const desktopAfter = JSON.parse(await readFile(desktopPath, "utf8"));
+    assert.equal(desktopAfter.sourceFingerprints.desktopKey, sourceFingerprint("Desktop surface"));
+    assert.equal(desktopAfter.sourceFingerprints.webKey, undefined);
+    const apiAfter = JSON.parse(await readFile(apiPath, "utf8"));
+    assert.equal(apiAfter.sourceFingerprints.apiKey, sourceFingerprint("API surface"));
+    assert.equal(apiAfter.sourceFingerprints.webKey, undefined);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -528,22 +661,28 @@ test("Community i18n — check:i18n validates desktop/API catalogs and core mode
       join(root, "apps", "web", "src", "i18n", "messages", "ar-Test", "index.ts"),
       'export const arTest = { greeting: "مرحبا {nom}", retired: "قديم" };\n',
     );
+    const webMetadata = {
+      locale: "ar-Test",
+      direction: "rtl",
+      displayName: "Test",
+      sourceLocale: "en-US",
+      sourceFingerprints: { greeting: "stale", retired: "stale" },
+    };
     await writeFile(
       join(root, "apps", "web", "src", "i18n", "community", "locales", "ar-Test.json"),
-      `${JSON.stringify({
-        locale: "ar-Test",
-        direction: "rtl",
-        sourceLocale: "en-US",
-        sourceFingerprints: { greeting: "stale", retired: "stale" },
-      }, null, 2)}\n`,
+      `${JSON.stringify(webMetadata, null, 2)}\n`,
+    );
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "community", "index.ts"),
+      `export const builtInCommunityLocales = [{ locale: "ar-Test", direction: "rtl", displayName: "Test", messages: { greeting: "مرحبا {nom}", retired: "قديم" }, sourceFingerprints: { greeting: "stale", retired: "stale" } }];\n`,
     );
     await writeFile(
       join(root, "apps", "desktop", "src", "locale.mjs"),
-      'export const messages = { "en-US": { desktopGreeting: "Hello {name}" }, "zh-CN": { desktopGreeting: "你好 {name}" } };\nexport const DESKTOP_CRITICAL_KEYS = new Set();\n',
+      'export const messages = { "en-US": { desktopGreeting: "Hello {name}", retry: "Retry" }, "zh-CN": { desktopGreeting: "你好 {name}", retry: "重试" } };\nexport const DESKTOP_CRITICAL_KEYS = new Set();\n',
     );
     await writeFile(
       join(root, "apps", "desktop", "src", "migration-locale.mjs"),
-      'export const migrationMessages = { "en-US": { migrationGreeting: "Hi {name}" }, "zh-CN": { migrationGreeting: "嗨 {name}" } };\nexport const MIGRATION_CRITICAL_KEYS = new Set();\n',
+      'export const migrationMessages = { "en-US": { migrationGreeting: "Hi {name}", retry: "Retry unresolved projects" }, "zh-CN": { migrationGreeting: "嗨 {name}", retry: "重试未完成项" } };\nexport const MIGRATION_CRITICAL_KEYS = new Set(["migration.retry"]);\n',
     );
     await writeFile(
       join(root, "apps", "desktop", "src", "community", "index.mjs"),
@@ -587,6 +726,101 @@ test("Community i18n — check:i18n validates desktop/API catalogs and core mode
     assert.match(output, /api community ar-Test: apiGreeting: unsupported brace syntax/);
     assert.match(output, /outdated greeting/);
     assert.match(output, /retired retired/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Community i18n — check:i18n rejects inconsistent web registrations", async () => {
+  const root = await mkdtemp(join(tmpdir(), "od-i18n-web-registration-"));
+  const runCheck = () =>
+    spawnSync(process.execPath, [resolve("scripts/check-i18n.mjs")], {
+      cwd: root,
+      encoding: "utf8",
+      env: process.env,
+    });
+  try {
+    for (const locale of ["zh-CN", "en-US"]) {
+      await mkdir(join(root, "apps", "web", "src", "i18n", "messages", locale), { recursive: true });
+    }
+    await mkdir(join(root, "apps", "web", "src", "i18n", "messages", "ar-Test"), { recursive: true });
+    await mkdir(join(root, "apps", "web", "src", "i18n", "community", "locales"), { recursive: true });
+    await mkdir(join(root, "scripts"), { recursive: true });
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "messages", "en-US", "index.ts"),
+      'export const enUS = { greeting: "Hello {name}" };\n',
+    );
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "messages", "zh-CN", "index.ts"),
+      'export const zhCN = { greeting: "你好 {name}" };\n',
+    );
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "messages", "ar-Test", "index.ts"),
+      'export const arTest = { greeting: "مرحبا {name}" };\n',
+    );
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "community", "locales", "ar-Test.json"),
+      `${JSON.stringify({
+        locale: "ar-Test",
+        direction: "rtl",
+        displayName: "Test",
+        sourceLocale: "en-US",
+        sourceFingerprints: { greeting: sourceFingerprint("Hello {name}") },
+      }, null, 2)}\n`,
+    );
+    await writeFile(
+      join(root, "scripts", "i18n-baseline.json"),
+      `${JSON.stringify({ total: 0, counts: {} }, null, 2)}\n`,
+    );
+    await writeFile(join(root, "scripts", "i18n-core-keys.json"), "[]\n");
+    await writeFile(
+      join(root, "apps", "web", "src", "i18n", "community", "critical-keys.json"),
+      "[]\n",
+    );
+    const indexPath = join(root, "apps", "web", "src", "i18n", "community", "index.ts");
+    const writeBuiltIns = (value: string) =>
+      writeFile(indexPath, `export const builtInCommunityLocales = ${value};\n`);
+
+    await writeBuiltIns(
+      '[{ locale: "ar-Test", direction: "ltr", displayName: "Test", messages: { greeting: "مرحبا {name}" }, sourceFingerprints: { greeting: "' +
+        sourceFingerprint("Hello {name}") +
+        '" } }]',
+    );
+    const directionMismatch = runCheck();
+    assert.notEqual(directionMismatch.status, 0);
+    assert.match(
+      `${directionMismatch.stdout}\n${directionMismatch.stderr}`,
+      /built-in direction does not match metadata/,
+    );
+
+    await writeBuiltIns(
+      '[{ locale: "ar-Test", direction: "rtl", displayName: "Test", messages: { greeting: "غير مطابق" }, sourceFingerprints: { greeting: "' +
+        sourceFingerprint("Hello {name}") +
+        '" } }]',
+    );
+    const messageMismatch = runCheck();
+    assert.notEqual(messageMismatch.status, 0);
+    assert.match(
+      `${messageMismatch.stdout}\n${messageMismatch.stderr}`,
+      /built-in messages do not match catalog/,
+    );
+
+    await writeBuiltIns("[]");
+    const orphan = runCheck();
+    assert.notEqual(orphan.status, 0);
+    assert.match(
+      `${orphan.stdout}\n${orphan.stderr}`,
+      /catalog\/metadata is not registered in community\/index\.ts/,
+    );
+
+    await writeBuiltIns(
+      '[{ locale: "ar-Missing", direction: "rtl", messages: {}, sourceFingerprints: {} }]',
+    );
+    const missing = runCheck();
+    assert.notEqual(missing.status, 0);
+    const missingOutput = `${missing.stdout}\n${missing.stderr}`;
+    assert.match(missingOutput, /ar-Missing: built-in locale has no catalog/);
+    assert.match(missingOutput, /ar-Missing: built-in locale has no metadata/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

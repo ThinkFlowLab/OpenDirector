@@ -613,3 +613,91 @@ def test_community_validation_stale_changes_retired_keys_and_plural_selection():
     finally:
         from opendirector_api.community_i18n import unregister_community_locale
         unregister_community_locale('ar-EG')
+
+
+def test_community_api_source_catalog_matches_runtime_resolution():
+    from opendirector_api.community_i18n import (
+        clear_community_locales,
+        register_community_locale,
+        source_fingerprint,
+        unregister_community_locale,
+        validate_community_locale,
+    )
+    from opendirector_api.localization import (
+        ENGLISH_BY_CODE,
+        english_source_catalog,
+        localized_error_for_language,
+    )
+    from opendirector.domain.creation.contract_messages import (
+        CONTRACT_MESSAGES,
+        contract_text,
+    )
+
+    source = english_source_catalog()
+    assert source['session_expired'] == ENGLISH_BY_CODE['session_expired']
+    assert source['preview_expired'] == ENGLISH_BY_CODE['preview_expired']
+    assert source['revision_conflict'] == ENGLISH_BY_CODE['revision_conflict']
+    assert '{current}' not in source['revision_conflict']
+    assert 'motion_source_limit' not in source
+    assert 'motion_theme_fields' not in source
+
+    messages = {
+        'session_expired': 'انتهت الجلسة',
+        'preview_expired': 'انتهت المعاينة',
+        'storyboard_save': 'احفظ المسودة',
+        'revision_conflict': 'تغير العنصر',
+        'motion_source_limit': 'الحركة {section} تتجاوز {limit} ({size})',
+    }
+    fingerprints = {
+        key: source_fingerprint(source[key])
+        for key in ('session_expired', 'preview_expired', 'storyboard_save', 'revision_conflict')
+    }
+    clear_community_locales()
+    register_community_locale(
+        'ar-EG',
+        direction='rtl',
+        messages=messages,
+        source_fingerprints=fingerprints,
+    )
+    try:
+        for code, status in (
+            ('session_expired', 409),
+            ('preview_expired', 409),
+            ('storyboard_save', 422),
+        ):
+            assert localized_error_for_language(
+                'ar-EG', chinese=CONTRACT_MESSAGES[code][0], status=status, code=code
+            ) == messages[code]
+            assert localized_error_for_language(
+                'ar-EG', chinese=contract_text(code), status=status, code=code
+            ) == messages[code]
+
+        assert localized_error_for_language(
+            'ar-EG',
+            chinese=CONTRACT_MESSAGES['revision_conflict'][0],
+            status=409,
+            code='revision_conflict',
+        ) == messages['revision_conflict']
+        formatted_conflict = contract_text('revision_conflict', current=2, expected=1)
+        assert localized_error_for_language(
+            'ar-EG', chinese=formatted_conflict, status=409, code='revision_conflict'
+        ) == formatted_conflict
+
+        formatted_limit = contract_text(
+            'motion_source_limit', section='intro', limit=10, size=12
+        )
+        assert localized_error_for_language(
+            'ar-EG',
+            chinese=CONTRACT_MESSAGES['motion_source_limit'][0],
+            status=422,
+            code='motion_source_limit',
+        ) == 'The request could not be applied to the current project state.'
+        assert localized_error_for_language(
+            'ar-EG', chinese=formatted_limit, status=422, code='motion_source_limit'
+        ) == formatted_limit
+        assert validate_community_locale('ar-EG', source, messages, fingerprints)['retired'] == [
+            'motion_source_limit'
+        ]
+    finally:
+        unregister_community_locale('ar-EG')
+        clear_community_locales()

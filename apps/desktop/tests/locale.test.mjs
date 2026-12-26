@@ -29,26 +29,29 @@ function fixture() {
       retry: 'إعادة قديمة',
       running: 'تحذير قديم بشأن الرسوم',
       commandWindowsPath: 'أضف {other} إلى Path',
-      title: 'ترحيل المشاريع القديمة',
-      reasons: {
-        permission: 'صلاحية قديمة',
-        unexpected: 'خطأ قديم',
-      },
-      found: {
-        zero: 'لا مشاريع، الحجم {size}، المتاح {free}',
-        one: 'مشروع واحد {count}، الحجم {size}، المتاح {free}',
-        two: 'مشروعان {count}، الحجم {size}، المتاح {free}',
-        few: '{count} مشاريع، الحجم {size}، المتاح {free}',
-        many: '{count} مشروعاً، الحجم {size}، المتاح {free}',
-        other: '{count} مشروع، الحجم {size}، المتاح {free}',
-      },
-      remaining: {
-        zero: 'لا مشاريع',
-        one: '{from} مشروع متبقٍ',
-        two: '{from} مشروعان متبقيان',
-        few: '{from} مشاريع متبقية',
-        many: '{from} مشروعاً متبقياً',
-        other: '{from} مشروع متبقٍ',
+      migration: {
+        retry: 'إعادة مشاريع قديمة',
+        title: 'ترحيل المشاريع القديمة',
+        reasons: {
+          permission: 'صلاحية قديمة',
+          unexpected: 'خطأ قديم',
+        },
+        found: {
+          zero: 'لا مشاريع، الحجم {size}، المتاح {free}',
+          one: 'مشروع واحد {count}، الحجم {size}، المتاح {free}',
+          two: 'مشروعان {count}، الحجم {size}، المتاح {free}',
+          few: '{count} مشاريع، الحجم {size}، المتاح {free}',
+          many: '{count} مشروعاً، الحجم {size}، المتاح {free}',
+          other: '{count} مشروع، الحجم {size}، المتاح {free}',
+        },
+        remaining: {
+          zero: 'لا مشاريع',
+          one: '{from} مشروع متبقٍ',
+          two: '{from} مشروعان متبقيان',
+          few: '{from} مشاريع متبقية',
+          many: '{from} مشروعاً متبقياً',
+          other: '{from} مشروع متبقٍ',
+        },
       },
     },
     sourceFingerprints: {
@@ -56,11 +59,12 @@ function fixture() {
       retry: 'stale',
       running: 'stale',
       commandWindowsPath: 'stale',
-      title: sourceFingerprint(migrationMessages['en-US'].title),
-      'reasons.permission': 'stale',
-      'reasons.unexpected': 'stale',
-      found: sourceFingerprint(migrationMessages['en-US'].found),
-      remaining: 'stale',
+      'migration.retry': sourceFingerprint(migrationMessages['en-US'].retry),
+      'migration.title': sourceFingerprint(migrationMessages['en-US'].title),
+      'migration.reasons.permission': 'stale',
+      'migration.reasons.unexpected': 'stale',
+      'migration.found': sourceFingerprint(migrationMessages['en-US'].found),
+      'migration.remaining': 'stale',
     },
   };
 }
@@ -101,6 +105,8 @@ test('desktop community locale uses shared fingerprints and fallback rules', () 
     assert.equal(localeMessages('zh-CN').running, messages['zh-CN'].running);
 
     const migration = migrationMessagesFor('ar-EG');
+    assert.equal(migration.retry, 'إعادة مشاريع قديمة');
+    assert.notEqual(english.retry, migration.retry);
     assert.equal(migration.title, 'ترحيل المشاريع القديمة');
     assert.equal(migration.reasons.permission, migrationMessages['en-US'].reasons.permission);
     assert.equal(migration.reasons.unexpected, 'خطأ قديم');

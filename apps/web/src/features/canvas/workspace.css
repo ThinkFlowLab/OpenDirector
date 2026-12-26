@@ -2097,7 +2097,6 @@ html[data-desktop-chrome] .cw-rail {
 .cw-project-search button { display: grid; place-items: center; padding: 3px; border: 0; background: transparent; color: var(--settings-muted); cursor: pointer; }
 .cw-project-search input::placeholder { color: var(--settings-muted); }
 
-/* Mirror topbar popups with the active text direction. */
 [dir="rtl"] .cw-project-dropdown {
   left: auto;
   right: -56px;

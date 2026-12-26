@@ -713,7 +713,6 @@
   max-height: none;
 }
 
-/* The time axis always advances left-to-right, including in RTL locales. */
 .cw-timeline-scroll,
 .cw-timeline-tracks {
   direction: ltr;

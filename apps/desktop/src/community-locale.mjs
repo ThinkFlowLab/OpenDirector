@@ -212,10 +212,18 @@ function setPath(target, path, value) {
   current[path[path.length - 1]] = value;
 }
 
-function resolveNode(source, definition, criticalKeys, path) {
+function communityTranslation(definition, prefix, path) {
+  const fullPath = prefix ? [prefix, ...path] : path;
+  const nested = getPath(definition.messages, fullPath);
+  if (nested !== undefined) return nested;
+  const flatKey = fullPath.join('.');
+  return Object.hasOwn(definition.messages, flatKey) ? definition.messages[flatKey] : undefined;
+}
+
+function resolveNode(source, definition, criticalKeys, path, prefix) {
   if (typeof source === 'string' || isPluralEntry(source)) {
-    const key = path.join('.');
-    const translation = getPath(definition.messages, path);
+    const key = (prefix ? [prefix, ...path] : path).join('.');
+    const translation = communityTranslation(definition, prefix, path);
     if (translation === undefined) return source;
     if (validateMessageEntry(source, translation, definition.locale).length) return source;
     const outdated = definition.sourceFingerprints[key] !== sourceFingerprint(source);
@@ -225,18 +233,18 @@ function resolveNode(source, definition, criticalKeys, path) {
   if (!isPlainObject(source)) return source;
   const result = {};
   for (const [name, value] of Object.entries(source)) {
-    setPath(result, [name], resolveNode(value, definition, criticalKeys, [...path, name]));
+    setPath(result, [name], resolveNode(value, definition, criticalKeys, [...path, name], prefix));
   }
   return result;
 }
 
-export function localizedCatalog(sourceCatalogs, locale, criticalKeys = new Set()) {
+export function localizedCatalog(sourceCatalogs, locale, criticalKeys = new Set(), prefix = '') {
   if (locale === 'zh-CN' || locale === 'en-US') {
     return sourceCatalogs[locale] ?? sourceCatalogs['en-US'];
   }
   const definition = registry.get(locale);
   if (!definition) return sourceCatalogs['en-US'];
-  return resolveNode(sourceCatalogs['en-US'], definition, criticalKeys, []);
+  return resolveNode(sourceCatalogs['en-US'], definition, criticalKeys, [], prefix);
 }
 
 for (const definition of builtInCommunityLocales) {

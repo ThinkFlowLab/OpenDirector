@@ -388,13 +388,20 @@ export async function loadDesktopCommunityData(root) {
   return {
     sourceCatalog: {
       ...flattenMessages(localeModule.messages?.[SOURCE_LOCALE]),
-      ...flattenMessages(migrationModule.migrationMessages?.[SOURCE_LOCALE]),
+      ...flattenMessages(migrationModule.migrationMessages?.[SOURCE_LOCALE], "migration"),
     },
     criticalKeys: new Set([
       ...(localeModule.DESKTOP_CRITICAL_KEYS ?? []),
       ...(migrationModule.MIGRATION_CRITICAL_KEYS ?? []),
     ]),
   };
+}
+
+export async function loadWebBuiltInLocales(root) {
+  const indexPath = join(root, "apps", "web", "src", "i18n", "community", "index.ts");
+  if (!existsSync(indexPath)) return [];
+  const module = await import(pathToFileURL(indexPath).href);
+  return Array.isArray(module.builtInCommunityLocales) ? module.builtInCommunityLocales : [];
 }
 
 export async function loadDesktopBuiltInLocales(root) {
@@ -467,39 +474,29 @@ async function writeJson(path, value) {
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, "utf8");
 }
 
-function refreshFingerprintsFor({
+function planFingerprintsFor({
   sourceCatalog,
   catalog,
   metadata,
-  locale,
   requestedKeys,
   changed,
-  requestedFound,
-  surface,
 }) {
   const flatCatalog = flattenMessages(catalog);
-  for (const key of requestedKeys) {
-    if (!Object.hasOwn(sourceCatalog, key)) throw new Error(`Unknown en-US key: ${key}`);
-    if (Object.hasOwn(flatCatalog, key)) requestedFound?.add(key);
-  }
   const targetKeys = requestedKeys.length
-    ? [...new Set(requestedKeys)].sort()
+    ? [...new Set(requestedKeys)].sort().filter(
+        (key) => Object.hasOwn(sourceCatalog, key) && Object.hasOwn(flatCatalog, key),
+      )
     : Object.keys(flatCatalog)
         .filter((key) => Object.hasOwn(sourceCatalog, key))
         .sort();
-  const next = requestedKeys.length
-    ? { ...(isPlainObject(metadata.sourceFingerprints) ? metadata.sourceFingerprints : {}) }
-    : {};
   const existingFingerprints = isPlainObject(metadata.sourceFingerprints)
     ? metadata.sourceFingerprints
     : {};
-  let updated = 0;
+  const next = requestedKeys.length ? { ...existingFingerprints } : {};
   for (const key of targetKeys) {
-    if (!Object.hasOwn(flatCatalog, key)) continue;
     const fingerprint = sourceFingerprint(sourceCatalog[key]);
     if (next[key] !== fingerprint) {
       changed.add(key);
-      updated += 1;
     }
     next[key] = fingerprint;
   }
@@ -507,7 +504,6 @@ function refreshFingerprintsFor({
     for (const key of Object.keys(existingFingerprints)) {
       if (!Object.hasOwn(next, key)) {
         changed.add(key);
-        updated += 1;
       }
     }
   }
@@ -516,7 +512,7 @@ function refreshFingerprintsFor({
       .sort()
       .map((key) => [key, next[key]]),
   );
-  return { next: sorted, updated, surface };
+  return sorted;
 }
 
 export async function refreshCommunityFingerprints(root, locale, requestedKeys = []) {
@@ -524,7 +520,7 @@ export async function refreshCommunityFingerprints(root, locale, requestedKeys =
     throw new Error(`Official locale ${locale} uses the source catalog and needs no fingerprints`);
   }
   const changed = new Set();
-  const requestedFound = new Set();
+  const uniqueRequested = [...new Set(requestedKeys)].sort();
   const webMetadataPath = join(
     root,
     "apps",
@@ -553,64 +549,78 @@ export async function refreshCommunityFingerprints(root, locale, requestedKeys =
     "community_locales",
     `${locale}.json`,
   );
-  let surfaces = 0;
+  const surfaces = [];
   if (existsSync(webMetadataPath)) {
-    surfaces += 1;
-    const metadata = JSON.parse(await readFile(webMetadataPath, "utf8"));
-    const source = (await loadOfficialCatalogs(root))[SOURCE_LOCALE];
-    const catalogDir = join(root, "apps", "web", "src", "i18n", "messages", locale);
-    const catalog = await loadCatalogDir(catalogDir);
-    const result = refreshFingerprintsFor({
-      sourceCatalog: source,
-      catalog,
-      metadata,
-      locale,
-      requestedKeys,
-      changed,
-      requestedFound,
-      surface: "web",
+    surfaces.push({
+      path: webMetadataPath,
+      metadata: JSON.parse(await readFile(webMetadataPath, "utf8")),
+      sourceCatalog: (await loadOfficialCatalogs(root))[SOURCE_LOCALE],
+      catalog: await loadCatalogDir(join(root, "apps", "web", "src", "i18n", "messages", locale)),
     });
-    await writeJson(webMetadataPath, { ...metadata, sourceFingerprints: result.next });
   }
   if (existsSync(desktopPath)) {
-    surfaces += 1;
     const data = await loadDesktopCommunityData(root);
     if (!data) throw new Error("Cannot load desktop en-US source catalog");
     const metadata = JSON.parse(await readFile(desktopPath, "utf8"));
-    const result = refreshFingerprintsFor({
+    surfaces.push({
+      path: desktopPath,
+      metadata,
       sourceCatalog: data.sourceCatalog,
       catalog: metadata.messages ?? {},
-      metadata,
-      locale,
-      requestedKeys,
-      changed,
-      requestedFound,
-      surface: "desktop",
     });
-    await writeJson(desktopPath, { ...metadata, sourceFingerprints: result.next });
   }
   if (existsSync(apiPath)) {
-    surfaces += 1;
     const data = await loadApiCommunityData(root);
     if (!data) throw new Error("Cannot load API en-US source catalog");
     const metadata = JSON.parse(await readFile(apiPath, "utf8"));
-    const result = refreshFingerprintsFor({
+    surfaces.push({
+      path: apiPath,
+      metadata,
       sourceCatalog: data.sourceCatalog,
       catalog: metadata.messages ?? {},
-      metadata,
-      locale,
-      requestedKeys,
-      changed,
-      requestedFound,
-      surface: "api",
     });
-    await writeJson(apiPath, { ...metadata, sourceFingerprints: result.next });
   }
-  if (!surfaces) {
+  if (!surfaces.length) {
     throw new Error(`No community catalogs found for ${locale}`);
   }
-  for (const key of requestedKeys) {
-    if (!requestedFound.has(key)) throw new Error(`Missing ${locale} translation: ${key}`);
+  if (uniqueRequested.length) {
+    const sourceKeys = new Set(
+      surfaces.flatMap((surface) => Object.keys(surface.sourceCatalog)),
+    );
+    const catalogKeys = new Set(
+      surfaces.flatMap((surface) => Object.keys(flattenMessages(surface.catalog))),
+    );
+    for (const key of uniqueRequested) {
+      if (!sourceKeys.has(key)) throw new Error(`Unknown en-US key: ${key}`);
+      if (!catalogKeys.has(key)) throw new Error(`Missing ${locale} translation: ${key}`);
+    }
+  }
+  const writes = [];
+  for (const surface of surfaces) {
+    if (
+      uniqueRequested.length &&
+      !uniqueRequested.some(
+        (key) =>
+          Object.hasOwn(surface.sourceCatalog, key) &&
+          Object.hasOwn(flattenMessages(surface.catalog), key),
+      )
+    ) {
+      continue;
+    }
+    const sourceFingerprints = planFingerprintsFor({
+      sourceCatalog: surface.sourceCatalog,
+      catalog: surface.catalog,
+      metadata: surface.metadata,
+      requestedKeys: uniqueRequested,
+      changed,
+    });
+    writes.push({
+      path: surface.path,
+      value: { ...surface.metadata, sourceFingerprints },
+    });
+  }
+  for (const write of writes) {
+    await writeJson(write.path, write.value);
   }
   return [...changed].sort();
 }
