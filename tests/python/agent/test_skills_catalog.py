@@ -333,3 +333,20 @@ def test_dependency_surface_skills_are_hidden_from_list_but_readable_by_name(env
     detail = client.get(root + '/assistant/skills', params={'name': 'stage'})
     assert detail.status_code == 200, detail.text
     assert detail.json()['name'] == 'stage'
+
+
+def test_malformed_contract_sidecar_is_hidden_from_list_and_rejected_on_detail(env):
+    local, client, root, project_id, directory, builtin = env
+    write_contract_skill(builtin, 'valid')
+    malformed = write_contract_skill(builtin, 'malformed')
+    (malformed / 'skill.json').write_text('{"surface": "selectable"}', encoding='utf-8')
+    mismatch = write_contract_skill(builtin, 'mismatch')
+    (mismatch / 'references').mkdir()
+    (mismatch / 'references/extra.md').write_text('Extra\n', encoding='utf-8')
+    rows = client.get(root + '/assistant/skills')
+    assert rows.status_code == 200, rows.text
+    assert {row['name'] for row in rows.json()} == {'valid'}
+    for name in ('malformed', 'mismatch'):
+        detail = client.get(root + '/assistant/skills', params={'name': name})
+        assert detail.status_code == 404, detail.text
+        assert detail.json()['code'] == 'skill_not_found'

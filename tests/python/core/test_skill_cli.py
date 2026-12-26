@@ -1,5 +1,6 @@
 """Skill discovery and content across the standalone CLI, HTTP and agent turns."""
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -100,22 +101,70 @@ def test_project_skill_reads_and_version_check(catalog, tmp_path, monkeypatch):
             assert message in failure.json()['detail']
 
 
+def offline_contract_package(root, name, body, *, surface='selectable', dependencies=(),
+                            resources=None, sidecar=None):
+    folder = root / name
+    folder.mkdir(parents=True)
+    document = f'---\nname: {name}\ndescription: {name} skill\n---\n{body}'
+    files = {'SKILL.md': document.encode('utf-8')}
+    for path, content in (resources or {}).items():
+        target = folder / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding='utf-8')
+        files[path] = content.encode('utf-8')
+    (folder / 'SKILL.md').write_text(document, encoding='utf-8')
+    declared = []
+    for path in sorted(files):
+        if path == 'SKILL.md':
+            continue
+        data = files[path]
+        declared.append({
+            'path': path, 'role': 'reference', 'load': 'turn', 'executable': False,
+            'size': len(data), 'sha256': hashlib.sha256(data).hexdigest(),
+        })
+    contract = {
+        'schemaVersion': 1, 'name': name,
+        'displayName': {'zh-CN': name, 'en-US': name},
+        'description': {'zh-CN': name, 'en-US': name},
+        'version': '1.0.0', 'license': 'MIT', 'compatibleRuntime': ['*'],
+        'dependencies': list(dependencies), 'resources': declared, 'entry': 'SKILL.md',
+        'checksums': {
+            'SKILL.md': hashlib.sha256(files['SKILL.md']).hexdigest(),
+            **{item['path']: item['sha256'] for item in declared},
+        },
+        'surface': surface, 'promptOptimization': None,
+    }
+    if sidecar is None:
+        sidecar = json.dumps(contract, ensure_ascii=False, sort_keys=True)
+    (folder / 'skill.json').write_text(sidecar, encoding='utf-8')
+    return folder
+
+
 def test_offline_skill_list_hides_dependency_stages(tmp_path, monkeypatch):
     builtin = tmp_path / 'installed'
-    parent = builtin / 'parent'
-    stage = builtin / 'stage'
-    parent.mkdir(parents=True)
-    stage.mkdir()
-    (parent / 'SKILL.md').write_text('---\nname: parent\ndescription: Parent\n---\nParent body.\n', encoding='utf-8')
-    (stage / 'SKILL.md').write_text('---\nname: stage\ndescription: Stage\n---\nStage body.\n', encoding='utf-8')
-    (parent / 'skill.json').write_text('{"surface": "selectable"}', encoding='utf-8')
-    (stage / 'skill.json').write_text('{"surface": "dependency"}', encoding='utf-8')
+    offline_contract_package(builtin, 'parent', 'Parent body.\n', resources={'references/guide.md': 'Guide\n'})
+    stage = offline_contract_package(
+        builtin, 'stage', 'Stage body.\n', surface='dependency',
+        resources={'evals/evals.json': '{"cases": []}'})
+    offline_contract_package(builtin, 'malformed', 'Malformed body.\n', sidecar='{"surface": "dependency"}')
+    mismatch = offline_contract_package(builtin, 'mismatch', 'Mismatch body.\n')
+    (mismatch / 'references').mkdir()
+    (mismatch / 'references/extra.md').write_text('Extra\n', encoding='utf-8')
+    offline_contract_package(
+        builtin, 'oversized', 'Oversized body.\n',
+        sidecar='{"surface": "selectable"}' + ' ' * 17000)
     monkeypatch.setattr(installation, 'builtin_skills', lambda: builtin)
     monkeypatch.setattr('opendirector.agent.skills.builtin_skills', lambda: builtin)
     for key in ('OPENDIRECTOR_AGENT_HOST', 'OPENDIRECTOR_AGENT_SOCKET', 'OPENDIRECTOR_PROJECT_ID'):
         monkeypatch.delenv(key, raising=False)
-    assert invoke('skill', 'list') == {'skills': [dict(name='parent', description='Parent', source='builtin')]}
-    assert invoke('skill', 'show', 'stage')['instructions'] == '---\nname: stage\ndescription: Stage\n---\nStage body.\n'
+    assert invoke('skill', 'list') == {'skills': [dict(name='parent', description='parent skill', source='builtin')]}
+    assert invoke('skill', 'show', 'stage')['instructions'].endswith('Stage body.\n')
+    for name in ('malformed', 'mismatch', 'oversized'):
+        result = CliRunner().invoke(cli.app, ['skill', 'show', name])
+        assert isinstance(result.exception, ProjectError)
+        assert result.exception.status == (413 if name == 'oversized' else 422)
+        assert result.exception.code == ('skill_too_large' if name == 'oversized' else 'skill_contract_invalid')
+    assert stage.exists()
 
 
 def test_agent_cli_reads_turn_snapshot(catalog, tmp_path):

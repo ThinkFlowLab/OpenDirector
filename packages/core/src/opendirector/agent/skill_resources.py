@@ -15,6 +15,7 @@ from opendirector.domain.creation.skill_contract import (
     SkillContractInvalidError,
     SkillContractTooLargeError,
     contract_scripts,
+    parse_contract_files,
     parse_contract_schema,
 )
 from opendirector.domain.projects import ProjectError
@@ -55,6 +56,15 @@ def _forbidden() -> ProjectError:
     return ProjectError('只能运行内置或已确认技能的 Python 辅助脚本。', 403, code='skill_script_forbidden')
 
 
+def _invalid_contract() -> ProjectError:
+    return ProjectError('技能包契约无效，请检查 skill.json、资源清单与校验和。', 422,
+                        code='skill_contract_invalid')
+
+
+def _contract_too_large() -> ProjectError:
+    return ProjectError('skill.json 超过大小上限。', 413, code='skill_too_large')
+
+
 def _select(catalog: list[dict], name: str) -> dict:
     matches = [item for item in catalog if item['name'] == name]
     if not matches:
@@ -87,6 +97,39 @@ def _files(root: Path) -> dict[str, Path]:
                         pending.append(child)
                 elif (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and child.suffix.lower() in _TEXT
                       and (folder != root or child.suffix.lower() in {'.md', '.txt'})):
+                    files[key] = child
+    except OSError:
+        raise _unavailable() from None
+    if 'SKILL.md' not in files:
+        raise _unavailable()
+    return files
+
+
+def _package_files(root: Path) -> dict[str, Path]:
+    files = {}
+    pending = [root]
+    remaining = 2048
+    try:
+        while pending:
+            folder = pending.pop()
+            if _is_link(folder) or folder.resolve() != folder.absolute():
+                continue
+            for child in folder.iterdir():
+                remaining -= 1
+                if remaining < 0:
+                    raise _too_large()
+                if (child.name.startswith('.') or child.name in {'__pycache__', 'node_modules'}
+                        or any(c in child.name for c in '\\:') or _is_link(child)):
+                    continue
+                info = child.lstat()
+                key = child.relative_to(root).as_posix()
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(child)
+                elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                    try:
+                        _resource_path(key)
+                    except ValueError:
+                        continue
                     files[key] = child
     except OSError:
         raise _unavailable() from None
@@ -186,6 +229,27 @@ def _presentable(key: str) -> bool:
     if len(parts) == 1:
         return suffix in {'.md', '.txt'}
     return parts[0] in _DIRECTORIES and suffix in _TEXT
+
+
+def _validated_file_contract(item: dict, files: dict[str, bytes]) -> dict | None:
+    sidecar = files.get('skill.json')
+    if sidecar is None:
+        return None
+    try:
+        contract, _ = parse_contract_files(sidecar, item.get('name', ''), files)
+    except SkillContractTooLargeError:
+        raise _contract_too_large() from None
+    except SkillContractInvalidError:
+        raise _invalid_contract() from None
+    return contract.model_dump(mode='json')
+
+
+def _normalized_contract_bytes(data: bytes) -> bytes:
+    try:
+        text = data.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return data
+    return text.replace('\r\n', '\n').replace('\r', '\n').encode('utf-8')
 
 
 def _contract_from_files(item: dict, files: dict[str, bytes]) -> dict | None:
@@ -334,11 +398,11 @@ def present(catalog: list[dict], name: str | None = None, path: str | None = Non
     item = _select(catalog, name)
     if _inline(item):
         return _present_inline(item, name, path, language)
-    files = _files(Path(item['filePath']).parent)
-    file_map = {}
-    if 'skill.json' in files:
-        file_map['skill.json'] = _read(files['skill.json'])
-    contract = _contract_from_files(item, file_map)
+    root = Path(item['filePath']).parent
+    files = _files(root)
+    package = _package_files(root)
+    file_map = {key: _normalized_contract_bytes(_read(file)) for key, file in package.items()}
+    contract = _validated_file_contract(item, file_map)
     declared, untrusted, trusted, trust = _script_state(item, contract, files)
     metadata = _metadata(item, language, contract)
     trust_row = {'scriptTrust': trust} if declared else {}

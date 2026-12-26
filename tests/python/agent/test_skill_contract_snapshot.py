@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 
 from opendirector.agent.skill_resources import helper_script, present
+from opendirector.agent.skills import skill_dependency_closure
 from opendirector.agent.skill_snapshot import (
     _fingerprint,
     load_skill_snapshot,
@@ -26,7 +27,7 @@ def document(name):
     return f'---\nname: {name}\ndescription: Snapshot contract\n---\n\nUse it.\n'
 
 
-def contract_files(name, *, scripts=(), on_demand=(), resources=None):
+def contract_files(name, *, scripts=(), on_demand=(), resources=None, dependencies=()):
     document_bytes = document(name).encode('utf-8')
     files = {'SKILL.md': document_bytes}
     for path, value in (resources or {}).items():
@@ -55,7 +56,7 @@ def contract_files(name, *, scripts=(), on_demand=(), resources=None):
         'version': '1.0.0',
         'license': 'MIT',
         'compatibleRuntime': ['*'],
-        'dependencies': [],
+        'dependencies': list(dependencies),
         'resources': declared,
         'entry': 'SKILL.md',
         'checksums': {'SKILL.md': sha256(document_bytes).hexdigest(),
@@ -68,7 +69,7 @@ def contract_files(name, *, scripts=(), on_demand=(), resources=None):
 
 
 def entry_from_files(name, *, source='user', layer=None, trust='untrusted', project_scope=None,
-                     script_list=None, resource_map=None, on_demand=None):
+                     script_list=None, resource_map=None, on_demand=None, dependencies=()):
     chosen_scripts = list(script_list) if script_list is not None else [
         ('scripts/run.py', 'import sys\nprint("script-ok", *sys.argv[1:])\n')]
     chosen_resources = dict(resource_map) if resource_map is not None else {
@@ -79,6 +80,7 @@ def entry_from_files(name, *, source='user', layer=None, trust='untrusted', proj
         scripts=chosen_scripts,
         resources=chosen_resources,
         on_demand=on_demand_paths,
+        dependencies=dependencies,
     )
     document_bytes = files['SKILL.md']
     resources = [
@@ -539,3 +541,17 @@ def test_materialized_modes_are_owner_only(tmp_path):
     for path in root.rglob('*'):
         if path.is_file():
             assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0
+
+
+def test_frozen_dependency_closure_requires_declared_stage(tmp_path):
+    parent = entry_from_files('closure-parent', dependencies=('closure-stage',))
+    stage = entry_from_files('closure-stage')
+    partial = load_skill_snapshot(tmp_path, write_skill_snapshot(tmp_path, [parent]))
+    with pytest.raises(ProjectError) as missing:
+        skill_dependency_closure(partial, ['closure-parent'], frozen=True)
+    assert (missing.value.status, missing.value.code) == (409, 'skill_snapshot_unavailable')
+    complete_ref = write_skill_snapshot(tmp_path, [parent, stage])
+    complete = load_skill_snapshot(tmp_path, complete_ref)
+    assert skill_dependency_closure(complete, ['closure-parent'], frozen=True) == [
+        'closure-parent', 'closure-stage']
+    assert {item['name'] for item in complete} == {'closure-parent', 'closure-stage'}

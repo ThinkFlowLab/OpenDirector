@@ -53,11 +53,11 @@
 
 技能包可在根目录提供 `skill.json` 声明可安装契约。`schemaVersion` 必须为 `1`。必填字段包括与 `SKILL.md` frontmatter 一致的 `name`、完整的 `zh-CN` 与 `en-US` `displayName` 与 `description`、语义化 `version`、`license`、非空且唯一的 `compatibleRuntime`（或单独的通配符 `*`）、`entry`（仅允许 `SKILL.md`）、`checksums` 与 `resources`；`dependencies`（合法且唯一的技能名，不能依赖自身）、`surface`（`selectable` 或 `dependency`）与可选 `promptOptimization`（`kind` 为 `image` 或 `video`，带唯一且有界的 `profiles`）有安全默认值。每个声明资源包含 `path`、`role`（`document`、`reference`、`example`、`asset`、`template`、`script` 或 `agent`）、`load`（`turn` 或 `onDemand`）、`executable`、`size` 与 `sha256`。`SKILL.md` 与 `skill.json` 不能声明为资源，也不能按需读取。可执行资源必须满足 `role=script`、`executable=true`、`load=turn`，且是 `scripts/` 下的直接 Python 文件；任何含 `scripts/` 直接 `.py` 文件（忽略大小写）的新包、ZIP 或复制都必须提供有效契约，且该类文件必须声明为可执行脚本；声明路径忽略大小写后必须唯一，`checksums` 必须恰好包含 `SKILL.md` 与全部声明资源，并与上传文件的规范化内容 SHA-256 一致。未知字段会被拒绝，校验错误不回显上传内容。
 
-`load=onDemand` 的资源仍会校验并保存在不可变版本与导出包中，但会存储在回合快照 blob 中，而不是复制到每回合的 `.agents/skills/<name>` 目录。契约校验失败返回 `skill_contract_invalid`（422）；sidecar 超过 16 KiB 返回 `skill_too_large`（413）。没有 `skill.json` 的技能继续以兼容默认值读写（`contract=null`，无声明脚本）。
+`load=onDemand` 的资源仍会校验并保存在不可变版本与导出包中，但会存储在回合快照 blob 中，而不是复制到每回合的 `.agents/skills/<name>` 目录。playbook 通过 `opendirector skill read <skill> <path>` 读取这些资源，并核对返回摘要与声明资源，而不是使用相对链接。契约校验失败返回 `skill_contract_invalid`（422）；sidecar 超过 16 KiB 返回 `skill_too_large`（413）。没有 `skill.json` 的技能继续以兼容默认值读写（`contract=null`，无声明脚本）。离线 `opendirector skill list` 以相同方式校验技能包，并隐藏格式错误或过大的 sidecar 行与依赖阶段；`opendirector skill show` 会校验完整物理包（包括 `evals/`），对损坏的技能包返回 `skill_contract_invalid`（422）或 `skill_too_large`（413）。
 
 预检（`POST /api/library/skills/preview`）执行相同解析但不写入存储、索引、blob 或 operation 回执。它返回规范化元数据、规范化文档、资源清单、文档指纹、跨层同名匹配项（并标明生效项）、契约与契约摘要以及可选的目标用户技能信息。
 
-`packages/agent/skills/` 下的每个内置技能包都提供经过校验的 `skill.json`（含双语元数据、校验和、声明资源）与 `evals/evals.json`。`character-replacement` 与 `science-explainer` 保留原有可选名称作为路由 playbook，并通过 `surface: dependency` 阶段包声明阶段内容；阶段规则只保存一份，不在 playbook 中重复整段流程。`character-replacement` 的两个 ComfyUI 工作流 JSON 模板保留为 playbook 的 `load=onDemand` 声明资源，因此会被校验并可读取，但不会复制到每一回合。提示词优化的 profile 到技能映射以及 H3 图像/官方技能常量均由内置 `skill.json` 的 `promptOptimization` 声明派生，不再维护第二份 profile 表。`GET /api/creation/projects/{project_id}/assistant/skills` 会按请求的 `Accept-Language`（zh-CN，缺省回退 en-US）为带契约的技能行返回本地化的 `displayName` 与 `description`，并保持 `name` 与 `source` 不变；没有契约的旧技能行仍使用 frontmatter 描述。助手的技能选择器优先显示 `displayName`，并同时搜索名称、显示名和描述。`surface: dependency` 的阶段技能不进入 `/assistant/skills` 列表、技能选择器与离线 CLI 列表，但父技能仍可按名称读取其详情与资源，父技能被选中时阶段内容会一并固化到回合快照；直接选择阶段技能会返回 `skill_stale`。
+`packages/agent/skills/` 下的每个内置技能包都提供经过校验的 `skill.json`（含双语元数据、校验和、声明资源）与 `evals/evals.json`。`character-replacement` 与 `science-explainer` 保留原有可选名称作为路由 playbook，并通过 `surface: dependency` 阶段包声明阶段内容；阶段规则只保存一份，不在 playbook 中重复整段流程。`character-replacement` 的两个 ComfyUI 工作流 JSON 模板保留为 playbook 的 `load=onDemand` 声明资源，因此会被校验并可读取，但不会复制到每一回合。提示词优化的 profile 到技能映射以及 H3 图像/官方技能常量均由内置 `skill.json` 的 `promptOptimization` 声明派生，不再维护第二份 profile 表。`GET /api/creation/projects/{project_id}/assistant/skills` 会按请求的 `Accept-Language`（zh-CN，缺省回退 en-US）为带契约的技能行返回本地化的 `displayName` 与 `description`，并保持 `name` 与 `source` 不变；没有契约的旧技能行仍使用 frontmatter 描述。助手的技能选择器优先显示 `displayName`，并同时搜索名称、显示名和描述。`surface: dependency` 的阶段技能不进入 `/assistant/skills` 列表、技能选择器与离线 CLI 列表，但父技能仍可按名称读取其详情与资源；直接选择阶段技能会返回 `skill_stale`。父技能被选中时，会按生效（考虑遮蔽）的包把其完整传递 `dependencies` 闭包固化到回合快照；阶段缺失或无效时，新选择会以 `skill_stale` 拒绝回合，恢复已固化快照时会以 `skill_snapshot_unavailable` 拒绝。
 
 ## 独立存储
 
@@ -147,5 +147,5 @@
 | `skill_blob_missing` / `skill_blob_corrupt` | 存储 blob 缺失或 SHA-256 校验失败 |
 | `skill_export_unsupported` | 只读资源树或路径无法在不丢失内容的前提下表示为可移植用户技能 |
 | `skill_project_required` | 工程层查询缺少 `projectId` |
-| `skill_stale` | 选中的助手技能已不可用 |
-| `skill_snapshot_unavailable` | 回合保存的技能快照缺失（包括升级前未保存快照的消息）、无效或被篡改 |
+| `skill_stale` | 选中的助手技能或所需阶段依赖已不可用 |
+| `skill_snapshot_unavailable` | 回合保存的技能快照缺失（包括升级前未保存快照的消息）、无效、被篡改或缺少所需阶段 |
