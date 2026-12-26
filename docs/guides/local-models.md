@@ -46,6 +46,23 @@ The latest 30 attempts per recipe have stage boundaries. Older unindexed files a
 
 Setup failures keep distinct results for environment preparation (`local_model_runtime`), disk space (`local_model_disk`), downloads (`local_model_download`), file verification (`local_model_integrity`), startup (`local_model_start`) and registration (`local_model_register`). The failure stage and complete technical logs remain available for diagnosis. A terminal failure result survives closing and reopening the app, and retrying clears it. Package download, disk and startup failures keep their cause instead of being reported as a generic environment failure.
 
+## Inspect the inference host from the CLI
+
+Start OpenDirector and run these commands in a separate terminal. For another workspace, put `--url <server>` before `model`. The CLI reads the running host’s vLLM-Omni manager without starting a project, installing a runtime or downloading weights. In an agent session use `model local` for the public inventory.
+
+```sh
+opendirector model preflight --json
+opendirector model status --recipe qwen3-asr-0.6b-cuda --json
+```
+
+Both commands print JSON. Add `--json` for one line and `--recipe` to select one host recipe. An empty deployment list means no matching deployment exists. Repeat the status query to read the current state, progress and any error code.
+
+Preflight reports the GPU and driver when detected, RAM, free bytes for the runtime and weight cache separately, and the runtime’s pinned Python, uv and package versions. The pins describe the planned environment. Each recipe shows the same platform requirements as Settings.
+
+`downloadBytes` estimates the full model download before reusing cached weights. For Metal MOSS-Image, this total includes the default Turbo LoRA when it is missing. The included amount appears as `adapterBytes`. For CUDA four-step images, allow another `mergedBytes` in the weights folder.
+
+On Linux, `unsupportedReason` distinguishes an unsupported platform, no visible GPU (including a failed probe) and insufficient total VRAM. Check driver compatibility and current free VRAM separately before deployment.
+
 ## Linux GPU setup
 
 Open **Settings → Model connections → Local models**. Under **Engines**, choose **vLLM-Omni · CUDA → View models**. Other platforms can browse these models. To run one, the inference host needs Linux x86_64 with glibc 2.31 or newer, a CUDA 13 compatible NVIDIA driver and a GPU with at least 24 GiB of memory. Keep 16 GiB free for image generation or 8 GiB for audio.
