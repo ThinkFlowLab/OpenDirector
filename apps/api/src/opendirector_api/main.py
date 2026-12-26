@@ -243,6 +243,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
         **({'imports': linked_imports.preparing_count()} if linked_imports else {}))
     app.state.local_engines = engines
     app.state.local_models = local_models
+    app.state.lan_access = lan_access
 
 
     @app.exception_handler(RequestValidationError)
