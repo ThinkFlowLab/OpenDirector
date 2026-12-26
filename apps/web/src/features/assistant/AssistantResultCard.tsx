@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { Asset, ProjectSnapshot } from "../../contracts/generated.ts";
+import { creationClient } from "../../backend/creationClient.ts";
+import type { Asset, ProjectSnapshot, ResultFeedbackReason, ResultFeedbackReasonInput } from "../../contracts/generated.ts";
 import { useT } from "../../i18n/I18nProvider.tsx";
 import { deliveredTimelineState, type DeliveredTimeline, type ProjectEditorTarget, type ProjectTimelineTarget } from "./assistantResultEditors.ts";
 import type { AssistantResult } from "./assistantResults.ts";
+import {
+  RESULT_FEEDBACK_CODES, RESULT_FEEDBACK_KEYS, resultFeedbackAvailable, resultFeedbackReasonLabel,
+} from "./resultFeedback.ts";
 import { AssetThumbnail } from "../library/CreationAssetPreview.tsx";
 import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
 import { assetDisplayName } from "../library/assetNames.ts";
@@ -49,54 +53,119 @@ export function AssistantResultCard({
   const t = useT();
   const { open, busy, error } = useResultAction();
   const [timelineId, setTimelineId] = useState("");
+  const [reasonCode, setReasonCode] = useState<ResultFeedbackReason["code"] | "">("");
+  const [reasonDetail, setReasonDetail] = useState("");
   const timeline = timelines.length === 1 ? timelines[0] : timelines.find(item => item.itemId === timelineId);
   const { asset, status } = result;
+  const canDecide = resultFeedbackAvailable(result);
   const title = assetDisplayName(asset?.name ?? result.name ?? t("assistant.result.unavailable"));
-  if (!asset) {
-    return (
-      <section className="cw-chat-result" aria-label={title} data-asset-id={result.assetId}>
+  async function decide(action: "adopt" | "reject") {
+    if (!result.resultId || !result.specId) return;
+    const detail = reasonCode === "other" ? reasonDetail.trim() : "";
+    const reason: ResultFeedbackReasonInput | undefined = reasonCode
+      ? { code: reasonCode, ...(detail ? { detail } : {}) }
+      : undefined;
+    const specId = result.specId;
+    const resultId = result.resultId;
+    await open(async () => {
+      const client = creationClient(projectId);
+      try {
+        if (action === "adopt") await client.selectResult(specId, resultId, reason);
+        else await client.rejectResult(specId, resultId, reason);
+        setReasonCode("");
+        setReasonDetail("");
+      } catch (cause) {
+        await client.refresh().catch(() => {});
+        throw cause instanceof Error && cause.message
+          ? cause : new Error(t("assistant.result.actionFailed"));
+      }
+    });
+  }
+  const reasonText = resultFeedbackReasonLabel(result.reason, t);
+  const feedbackControls = canDecide && (
+    <>
+      <div className="cw-chat-result-actions cw-chat-result-feedback">
+        <select disabled={readOnly || busy} aria-label={t("assistant.result.reasonLabel")} value={reasonCode}
+          onChange={event => {
+            const code = event.target.value as ResultFeedbackReason["code"] | "";
+            setReasonCode(code);
+            if (code !== "other") setReasonDetail("");
+          }}>
+          <option value="">{t("assistant.result.noReason")}</option>
+          {RESULT_FEEDBACK_CODES.map(code => (
+            <option key={code} value={code}>{t(RESULT_FEEDBACK_KEYS[code])}</option>
+          ))}
+        </select>
+        {reasonCode === "other" && (
+          <input type="text" disabled={readOnly || busy} maxLength={2000}
+            aria-label={t("assistant.result.reasonDetail")}
+            placeholder={t("assistant.result.reasonDetail")}
+            value={reasonDetail} onChange={event => setReasonDetail(event.target.value)} />
+        )}
+      </div>
+      <div className="cw-chat-result-actions">
+        <button type="button" disabled={readOnly} aria-disabled={readOnly || busy}
+          onClick={() => void decide("adopt")}>
+          {t("assistant.result.adopt")}
+        </button>
+        <button type="button" disabled={readOnly} aria-disabled={readOnly || busy}
+          onClick={() => void decide("reject")}>
+          {t("assistant.result.reject")}
+        </button>
+      </div>
+    </>
+  );
+  return (
+    <section className="cw-chat-result" aria-label={title} data-asset-id={result.assetId}
+      data-result-id={result.resultId ?? undefined} data-result-status={result.status}>
+      {asset ? (
+        <button type="button" className="cw-chat-result-preview"
+          aria-label={t("assistant.result.preview")} onClick={() => onPreview(asset)}>
+          <AssetThumbnail key={asset.id} projectId={projectId} asset={asset} />
+          <span className="cw-chat-result-details">
+            <strong>{title}</strong>
+            <small>
+              {t(`canvasNodes.kind.${asset.kind}`)}
+              {status !== "asset" && <> · {t(`assistant.result.${status}`)}</>}
+            </small>
+            <span className="cw-chat-result-preview-label">
+              <CanvasIcon name="preview" size={14} /> {t("assistant.result.preview")}
+            </span>
+          </span>
+        </button>
+      ) : (
         <div className="cw-chat-result-preview">
           <span className="cw-chat-result-details">
             <strong>{title}</strong>
             {result.name && <small>{t("assistant.result.unavailable")}</small>}
           </span>
         </div>
-      </section>
-    );
-  }
-  return (
-    <section className="cw-chat-result" aria-label={title} data-asset-id={result.assetId}>
-      <button type="button" className="cw-chat-result-preview"
-        aria-label={t("assistant.result.preview")} onClick={() => onPreview(asset)}>
-        <AssetThumbnail key={asset.id} projectId={projectId} asset={asset} />
-        <span className="cw-chat-result-details">
-          <strong>{title}</strong>
-          <small>
-            {t(`canvasNodes.kind.${asset.kind}`)}
-            {status !== "asset" && <> · {t(`assistant.result.${status}`)}</>}
-          </small>
-          <span className="cw-chat-result-preview-label">
-            <CanvasIcon name="preview" size={14} /> {t("assistant.result.preview")}
-          </span>
-        </span>
-      </button>
-      <div className="cw-chat-result-actions">
-        <button type="button" disabled={referenceDisabled}
-          onClick={() => onReference(asset)}>
-          <CanvasIcon name="link" size={14} />{t("assistant.result.reference")}
-        </button>
-        {["image", "audio", "video"].includes(asset.kind) && (
-          <button type="button" disabled={readOnly} aria-disabled={readOnly || busy}
-            onClick={() => void open(signal => onEdit({ kind: "media", asset, itemId: result.itemId }, signal))}>
-            <CanvasIcon name="edit" size={14} />{t("assistant.result.editMedia")}
+      )}
+      {result.reason && reasonText && (
+        <p className="cw-chat-result-reason" data-reason-code={result.reason.code}>
+          {t("assistant.result.reasonDisplay", { reason: reasonText })}
+        </p>
+      )}
+      {asset && (
+        <div className="cw-chat-result-actions">
+          <button type="button" disabled={referenceDisabled}
+            onClick={() => onReference(asset)}>
+            <CanvasIcon name="link" size={14} />{t("assistant.result.reference")}
           </button>
-        )}
-        <button type="button" disabled={locateDisabled} aria-disabled={locateDisabled || busy}
-          onClick={() => void open(() => onViewOnCanvas(asset, result.itemId))}>
-          <CanvasIcon name="canvas" size={14} />{t("assistant.result.viewOnCanvas")}
-        </button>
-      </div>
-      {timelines.length > 0 && (
+          {["image", "audio", "video"].includes(asset.kind) && (
+            <button type="button" disabled={readOnly} aria-disabled={readOnly || busy}
+              onClick={() => void open(signal => onEdit({ kind: "media", asset, itemId: result.itemId }, signal))}>
+              <CanvasIcon name="edit" size={14} />{t("assistant.result.editMedia")}
+            </button>
+          )}
+          <button type="button" disabled={locateDisabled} aria-disabled={locateDisabled || busy}
+            onClick={() => void open(() => onViewOnCanvas(asset, result.itemId))}>
+            <CanvasIcon name="canvas" size={14} />{t("assistant.result.viewOnCanvas")}
+          </button>
+        </div>
+      )}
+      {feedbackControls}
+      {asset && timelines.length > 0 && (
         <div className="cw-chat-result-actions">
           {timelines.length > 1 && (
             <select disabled={readOnly} aria-label={t("assistant.result.timeline")} value={timeline?.itemId ?? ""}

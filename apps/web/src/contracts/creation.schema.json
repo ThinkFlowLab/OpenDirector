@@ -21958,6 +21958,95 @@
         "title": "TransformFrame",
         "type": "object"
       },
+      "TurnResultFeedback": {
+        "additionalProperties": false,
+        "properties": {
+          "turnId": {
+            "description": "Assistant turn whose jobs produced the results.",
+            "format": "uuid",
+            "title": "Turnid",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TurnResultFeedbackSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Derived terminal decision for the turn, omitted when no result has an effective decision."
+          },
+          "results": {
+            "default": [],
+            "description": "Effective feedback rows for results produced by the turn jobs.",
+            "items": {
+              "$ref": "#/$defs/ResultFeedbackEntry"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "turnId"
+        ],
+        "title": "TurnResultFeedback",
+        "type": "object"
+      },
+      "TurnResultFeedbackSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "Effective turn-level terminal decision.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Reason for the latest effective decision; omitted when that decision has no reason."
+          },
+          "specId": {
+            "description": "Generation configuration of the deciding result.",
+            "format": "uuid",
+            "title": "Specid",
+            "type": "string"
+          },
+          "jobId": {
+            "description": "Generation job of the deciding result.",
+            "format": "uuid",
+            "title": "Jobid",
+            "type": "string"
+          },
+          "resultId": {
+            "description": "Deciding result ID.",
+            "format": "uuid",
+            "title": "Resultid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "specId",
+          "jobId",
+          "resultId"
+        ],
+        "title": "TurnResultFeedbackSummary",
+        "type": "object"
+      },
       "UploadInfo": {
         "additionalProperties": false,
         "properties": {
@@ -47789,6 +47878,96 @@
           "value"
         ],
         "title": "TransformFrame",
+        "type": "object"
+      },
+      "TurnResultFeedback": {
+        "additionalProperties": false,
+        "properties": {
+          "turnId": {
+            "description": "Assistant turn whose jobs produced the results.",
+            "format": "uuid",
+            "title": "Turnid",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TurnResultFeedbackSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Derived terminal decision for the turn, omitted when no result has an effective decision."
+          },
+          "results": {
+            "default": [],
+            "description": "Effective feedback rows for results produced by the turn jobs.",
+            "items": {
+              "$ref": "#/$defs/ResultFeedbackEntry"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "turnId",
+          "results"
+        ],
+        "title": "TurnResultFeedback",
+        "type": "object"
+      },
+      "TurnResultFeedbackSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "description": "Effective turn-level terminal decision.",
+            "enum": [
+              "adopted",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResultFeedbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Reason for the latest effective decision; omitted when that decision has no reason."
+          },
+          "specId": {
+            "description": "Generation configuration of the deciding result.",
+            "format": "uuid",
+            "title": "Specid",
+            "type": "string"
+          },
+          "jobId": {
+            "description": "Generation job of the deciding result.",
+            "format": "uuid",
+            "title": "Jobid",
+            "type": "string"
+          },
+          "resultId": {
+            "description": "Deciding result ID.",
+            "format": "uuid",
+            "title": "Resultid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "specId",
+          "jobId",
+          "resultId"
+        ],
+        "title": "TurnResultFeedbackSummary",
         "type": "object"
       },
       "UploadInfo": {

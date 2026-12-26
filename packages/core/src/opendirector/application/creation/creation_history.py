@@ -11,7 +11,10 @@ from opendirector.application.creation.creation_canvas import (
     validate_frame_reference_limit, visible_item_ids,
 )
 from opendirector.domain.creation.base import Contract, digest
-from opendirector.domain.creation.history import EDITABLE, UNDOABLE, entry_states, undo_dependencies
+from opendirector.domain.creation.commands import ResultFeedbackReason, TurnResultFeedback, TurnResultFeedbackSummary
+from opendirector.domain.creation.history import (
+    EDITABLE, UNDOABLE, entry_states, result_feedback_operations, undo_dependencies,
+)
 from opendirector.domain.creation.project import ProjectSnapshot, asset_references
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.projects import ProjectError
@@ -151,6 +154,73 @@ class CreationHistory:
     def states(self, project_id):
         cleared, entries = self.projects.history_index(project_id)
         return self._entry_states(cleared, entries)
+
+    def turn_result_feedback(self, project_id, turn_id):
+        basis = self.projects.history_basis(project_id)
+        snapshot = basis.head.snapshot
+        if basis.index is not None:
+            entries = tuple(dict(
+                commandId=entry.command_id, type=entry.command_type, cursor=entry.cursor,
+                source=entry.source, targetCommandId=entry.target_command_id,
+            ) for entry in basis.index.entries if entry.visible)
+        else:
+            entries = tuple(entry for record in basis.records if (entry := record.history_entry()))
+        states = self._entry_states(0, entries)
+        events = []
+        if basis.index is not None:
+            for position, entry in enumerate(reversed(basis.index.entries)):
+                if not entry.visible or states.get(entry.command_id) != 'applied':
+                    continue
+                for offset, operation in enumerate(entry.feedback):
+                    events.append((position, offset, operation))
+        else:
+            prior_snapshot = None
+            for position, record in enumerate(reversed(basis.records)):
+                operations = result_feedback_operations(record.command, prior_snapshot)
+                prior_snapshot = record.snapshot
+                if states.get(record.command.commandId) != 'applied':
+                    continue
+                for offset, operation in enumerate(operations):
+                    events.append((position, offset, operation))
+        turn_jobs = {job.id for job in snapshot.jobs if job.agentRunId == turn_id}
+        rows = tuple(row for row in CreationCanvas.result_feedback_rows(snapshot) if row.jobId in turn_jobs)
+        if not rows:
+            return TurnResultFeedback(turnId=turn_id, results=())
+        latest = {}
+        for position, offset, operation in events:
+            latest[(operation.spec_id, operation.result_id)] = (position, offset, operation)
+        current = {(spec.id, spec.currentResultId) for spec in snapshot.generationSpecs
+                   if spec.currentResultId is not None}
+        indexed = []
+        normalized = []
+        for index, row in enumerate(rows):
+            latest_entry = latest.get((row.specId, row.resultId))
+            order_key = latest_entry[:2] if latest_entry is not None else (-1, index)
+            if latest_entry is not None:
+                operation = latest_entry[2]
+                expected_type = 'result.select' if row.decision == 'adopted' else 'result.reject'
+                if operation.type == expected_type:
+                    reason = (ResultFeedbackReason(code=operation.reason_code, detail=operation.reason_detail)
+                              if operation.reason_code is not None else None)
+                    if reason != row.reason:
+                        row = row.model_copy(update={'reason': reason})
+            normalized.append(row)
+            indexed.append((order_key, row))
+        adopted = [item for item in indexed
+                   if item[1].decision == 'adopted' and (item[1].specId, item[1].resultId) in current]
+        rejected = [item for item in indexed if item[1].decision == 'rejected']
+        pool = adopted or rejected
+        results = tuple(normalized)
+        if not pool:
+            return TurnResultFeedback(turnId=turn_id, results=results)
+        _, selected = max(pool, key=lambda item: item[0])
+        return TurnResultFeedback(
+            turnId=turn_id,
+            summary=TurnResultFeedbackSummary(
+                decision=selected.decision, reason=selected.reason,
+                specId=selected.specId, jobId=selected.jobId, resultId=selected.resultId),
+            results=results,
+        )
 
     @staticmethod
     def _states(records):
