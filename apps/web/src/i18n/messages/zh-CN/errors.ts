@@ -82,6 +82,7 @@ export const errors = {
     "所选模型配置已删除或尚未读取，请在设置中重新选择。",
   "errors.rules.modelKind": "模型类型与节点不符，请重新选择模型。",
   "errors.rules.depthModel": "视频深度模型仅用于深度动作捕捉，请选择生成模型。",
+  "errors.rules.regenerateICModel": "请选择生成模型。Regenerate IC 可在视频超清中使用。",
   "errors.rules.bodyModel": "三维人体模型仅用于视频脱模，请选择生成模型。",
   "errors.rules.transcriptionModel":
     "扒谱模型仅用于参照音乐生成，请选择音乐生成模型。",

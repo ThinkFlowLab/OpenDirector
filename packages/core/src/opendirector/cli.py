@@ -1152,6 +1152,29 @@ def compression_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument
     tool_task_command(ctx, 'compression_task', 'video-compress', 'Select a video compression task.', task_id, action)
 
 
+@group("video").command("upscale", help="Refine one existing video with Regenerate IC and return its task ID.")
+def video_upscale(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()],
+                  operation_id: Annotated[UUID, typer.Option()], prompt: Annotated[str, typer.Option()],
+                  resolution: Annotated[Literal['1080P', '2K', '4K'], typer.Option()] = '2K'):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        value = client.call('video_upscale', dict(taskId=str(operation_id), sourceAssetId=str(asset_id),
+                                                  resolution=resolution, prompt=prompt), identity=operation_id)
+    else:
+        client.open()
+        value = client.request('POST', client.path('/tool-tasks'), json=dict(id=str(operation_id),
+            tool='video-upscale', sourceAssetIds=[str(asset_id)],
+            parameters={'mode': 'ic', 'resolution': resolution, 'prompt': prompt}))
+    emit(value)
+
+
+@group("video").command("upscale-task", help="Query or cancel an upscale task, or publish its successful output.")
+def upscale_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
+                 action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+    tool_task_command(ctx, 'upscale_task', 'video-upscale', 'Select a video upscale task.', task_id, action)
+
+
 @group("video").command("structure-reference", help="Render one video as a structure reference in the background; keeps the original. Query the returned task ID.")
 def video_structure_reference(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()],
                               operation_id: Annotated[UUID, typer.Option()],

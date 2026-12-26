@@ -42,6 +42,7 @@ from opendirector.domain.creation.commands import (
     Query, COMMAND_MODELS, CommandReceipt, command_fingerprint, parse_command)
 from opendirector.domain.creation.models import ModelSnapshot
 from opendirector.domain.memory_errors import observation_error
+from opendirector.domain.providers.capabilities import VIDEO_UPSCALE_SIZES
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.local_models import local_error
 from opendirector.domain.voices import VOICE_CREATE_TEXT_LIMITS
@@ -304,6 +305,17 @@ def tools() -> list[dict]:
         {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
          'action': TASK_ACTION.json_schema()},
          'required': ['taskId', 'action'], 'additionalProperties': False}))
+    result.append(tool_schema('video_upscale',
+        'Refine an existing video with Regenerate IC. Inspect the returned task with upscale_task and publish its output after success.',
+        {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
+         'sourceAssetId': {'type': 'string', 'format': 'uuid'}, 'prompt': {'type': 'string'},
+         'resolution': {'type': 'string', 'enum': list(VIDEO_UPSCALE_SIZES), 'default': '2K'}},
+         'required': ['taskId', 'sourceAssetId', 'prompt'], 'additionalProperties': False}))
+    result.append(tool_schema('upscale_task',
+        'Inspect, cancel, or publish a video upscale task using its original ID.',
+        {'type': 'object', 'properties': {'taskId': {'type': 'string', 'format': 'uuid'},
+         'action': {'type': 'string', 'enum': ['get', 'cancel', 'publish']}},
+         'required': ['taskId', 'action'], 'additionalProperties': False}))
     result.append(tool_schema('video_matting',
         'Start video matting or produce a black and white tracked mask. Uses the same video-matting submission validation as the UI; the source remains unchanged. '
         'Returns a durable task; inspect with matting_task and publish explicitly after success.',
@@ -487,6 +499,7 @@ async def cli_prompt_rewrite(runtime, model, thinking, messages):
 
 
 TASK_TOOLS = {'transcription_task': ('audio-transcribe', 'Select a transcription task.'),
+              'upscale_task': ('video-upscale', 'Select a video upscale task.'),
               'compression_task': ('video-compress', 'Select a video compression task.'),
               'matting_task': ('video-matting', 'Select a video matting task.'),
               'depth_capture_task': ('video-depth-capture', 'Select a depth capture task.'),
@@ -683,7 +696,7 @@ class AgentTools:
             catalog = [dict(item, filePath=str(snapshots[item['name']] / 'SKILL.md'))
                        for item in skill_catalog or () if item['name'] in snapshots]
             return await asyncio.to_thread(present_skills, catalog, query.get('name'), query.get('path'))
-        if name in {'audio_transcribe', 'video_compress', 'video_matting', 'video_depth_capture', 'video_mask_composite',
+        if name in {'audio_transcribe', 'video_compress', 'video_upscale', 'video_matting', 'video_depth_capture', 'video_mask_composite',
                     'video_structure_reference', 'video_blockout', *TASK_TOOLS}:
             try:
                 task_id = str(TOOL_UUID.validate_python(arguments['taskId']))
@@ -699,6 +712,11 @@ class AgentTools:
                     request = dict(id=task_id, tool='video-compress',
                         sourceAssetIds=[str(TOOL_UUID.validate_python(arguments['sourceAssetId']))],
                         parameters={'preset': arguments['preset']})
+                elif name == 'video_upscale':
+                    request = dict(id=task_id, tool='video-upscale',
+                        sourceAssetIds=[str(TOOL_UUID.validate_python(arguments['sourceAssetId']))],
+                        parameters={'mode': 'ic', 'resolution': arguments.get('resolution', '2K'),
+                                    'prompt': arguments['prompt']})
                 elif name == 'video_matting':
                     request = dict(id=task_id, tool='video-matting',
                         sourceAssetIds=[str(TOOL_UUID.validate_python(arguments['sourceAssetId']))],

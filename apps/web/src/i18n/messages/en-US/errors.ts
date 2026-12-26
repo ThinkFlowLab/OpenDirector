@@ -116,6 +116,7 @@ export const errors = {
     "The model type does not match this node. Choose another model.",
   "errors.rules.depthModel":
     "A video depth model is only for depth motion capture. Choose a generation model.",
+  "errors.rules.regenerateICModel": "Choose a generation model. Regenerate IC is available in Video Upscale.",
   "errors.rules.bodyModel":
     "3D body models are used only for video blockout. Choose a generation model.",
   "errors.rules.transcriptionModel":

@@ -578,7 +578,20 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
     "video-upscale",
     "视频超清",
     "视频增强有 2K 与 4K 输出路径，支持条件由服务判断。",
-    [choice("resolution", "清晰度", ["2K", "4K"])],
+    [
+      {
+        key: "mode",
+        label: translate("zh-CN", "tools.videoEditor.upscale.mode"),
+        type: "select",
+        default: "local",
+        options: [
+          { value: "local", label: translate("zh-CN", "tools.videoEditor.upscale.local") },
+          { value: "ic", label: translate("zh-CN", "tools.videoEditor.upscale.ic") },
+        ],
+      },
+      choice("resolution", "清晰度", ["1080P", "2K", "4K"]),
+      { key: "prompt", label: translate("zh-CN", "tools.videoEditor.upscale.promptLabel"), type: "textarea" },
+    ],
     { category: "video", sources: ["video"] },
   ),
   tool(

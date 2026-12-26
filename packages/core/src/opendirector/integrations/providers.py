@@ -130,6 +130,8 @@ class GenerationProviders(VolcengineGeneration):
             raise ProjectError('语音识别模型仅用于转录，请选择语音合成模型。', code='transcription_generation')
         if input_rules(config)['profile'] == 'vllm-omni-segmentation':
             raise ProjectError('视觉分割模型仅用于选区、分割和抠像，请选择生成模型。')
+        if input_rules(config)['profile'] == 'vllm-omni-regenerate-ic':
+            raise ProjectError('请选择生成模型。Regenerate IC 可在视频超清中使用。', code='regenerate_ic_tool_only')
         if input_rules(config)['profile'] == 'vllm-omni-depth':
             raise ProjectError('视频深度模型仅用于深度动作捕捉，请选择生成模型。')
         if input_rules(config)['profile'] == 'vllm-omni-bodies':

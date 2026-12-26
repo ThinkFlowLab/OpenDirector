@@ -14,6 +14,7 @@ _TOOL_OPERATIONS = {
     'image.segment': 'image segmentation', 'video.matting': 'video matting',
     'video.motion_capture': 'depth motion capture', 'video.camera': 'camera and scene estimation',
     'video.body_capture': '3D body reconstruction', 'audio.separate': 'audio separation',
+    'video.upscale': 'AI video upscaling',
 }
 
 

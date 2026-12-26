@@ -458,6 +458,15 @@ opendirector video compression-task TASK_ID
 opendirector video compression-task TASK_ID --action publish
 ```
 
+使用已接入的 Regenerate IC 放大画布中的视频时，提交源素材 ID、输出档位和场景描述。成功后可将成片发布到画布。
+
+```bash
+opendirector video upscale --asset-id ASSET_ID --operation-id TASK_ID --resolution 1080P --prompt "A red fox walks across snow"
+opendirector video upscale-task TASK_ID
+opendirector video upscale-task TASK_ID --action publish
+```
+
+
 ## Structure reference / 结构参考
 
 **Structure reference** turns a clip of up to 30 seconds into a silent reference video on the source's timeline: the scene as gray relief and each tracked subject (people by default) in one solid color. It needs a video tracking model (such as SAM 3) and a model on the vLLM-Omni depth protocol. The task keeps the original; publishing a successful task places the structure reference on a new canvas node.

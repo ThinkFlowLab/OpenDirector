@@ -58,6 +58,10 @@ const EN: Record<string, string> = {
   "普通超清或增加细节的 Pro 超清，可批量处理图片。":
     "Standard upscale or detail-enhancing Pro upscale; batch image processing is supported.",
   "模式": "Mode",
+  "放大方式": "Upscale method",
+  "本地放大": "Local upscale",
+  "AI 视频放大": "AI video upscale",
+  "场景描述": "Scene description",
   "细节强度": "Detail strength",
   "多角度": "Multi-angle",
   "调节相机水平角、俯仰角与距离。":

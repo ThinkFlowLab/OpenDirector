@@ -13,7 +13,7 @@ from PIL import Image
 
 from opendirector.domain.providers.capabilities import (
     BodyCapture, BodyRequest, CameraRequest, CameraTrack, ChatRequest, CutoutRequest, DepthRequest, ImageRequest,
-    SegmentRequest, TrackRequest, Tracks, VideoEditRequest, VideoRequest,
+    SegmentRequest, TrackRequest, Tracks, VideoEditRequest, VideoRequest, VideoUpscaleRequest,
 )
 from opendirector.domain.projects import ProjectError
 from opendirector.media import processing as media
@@ -48,7 +48,7 @@ class ToolContext:
     def __init__(self, *, sources, mask, boxes, parameters, image_model, video_model, progress, video_submitted=None, cutout_model=None,
                  edit_model=None, edit_seconds=(4.0, 15.0), chat_model=None, segment_model=None, track_model=None,
                  edit_keeps_layout=True, annotation=None, edit_max_images=1, segment_available=False, depth_model=None,
-                 native_mask=False, video_execution=None, camera_model=None, body_model=None, transcription_model=None):
+                 native_mask=False, video_execution=None, camera_model=None, body_model=None, transcription_model=None, upscale_model=None):
         self.sources: list[Source] = sources
         self.mask: bytes | None = mask
         self.annotation: bytes | None = annotation
@@ -61,6 +61,7 @@ class ToolContext:
         self._image, self._video, self._cutout, self._edit = image_model, video_model, cutout_model, edit_model
         self._segment, self._track, self._depth = segment_model, track_model, depth_model
         self._camera, self._bodies = camera_model, body_model
+        self._upscale = upscale_model
         self._transcription = transcription_model
         # img2img models redraw in place by strength; instruction editors recompose the picture.
         self.edit_keeps_layout = edit_keeps_layout
@@ -172,6 +173,10 @@ class ToolContext:
     async def video_prompt(self, user: str, instruction: str) -> str:
         user = await self.english(user)
         return f'{user}. {instruction}' if user else instruction
+
+    async def upscale(self, source: bytes, prompt: str, output_size: str) -> bytes:
+        result = await self._upscale(VideoUpscaleRequest(source=source, prompt=prompt, output_size=output_size))
+        return result.data
 
     async def redraw(self, clip: bytes, seconds: float, width: int, height: int, prompt: str, picture=None, sound=None) -> bytes:
         result = await self._edit(VideoEditRequest(prompt=f'{prompt} {CLEAN_PICTURE}', source=clip, seconds=seconds, width=width,

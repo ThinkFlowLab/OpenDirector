@@ -25,7 +25,7 @@ from opendirector.domain.library.assets import MAX_ASSET_BYTES
 from opendirector.domain.providers.capability_messages import constraint_rejection
 from opendirector.domain.providers.capabilities import (BodyCapture, BodyRequest, CameraRequest, CameraTrack, ChatRequest, CutoutRequest,
                                           DepthRequest, EditMask, ImageRequest, MediaResult, MusicRequest, ScoreRequest, Segment,
-                                          SegmentRequest, SpeechRequest, TrackRequest, Tracks, VideoEditRequest, VideoRequest)
+                                          SegmentRequest, SpeechRequest, TrackRequest, Tracks, VideoEditRequest, VideoRequest, VideoUpscaleRequest)
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.media.image_inputs import image_input_policy, validate_image_request
 from opendirector.domain.providers import bailian
@@ -139,6 +139,9 @@ class ModelAdapter:
 
     async def edit_video(self, config, request: VideoEditRequest, *, remote_job=None) -> MediaResult:
         raise ProjectError('所选模型不支持视频局部重绘。', 409)
+
+    async def upscale_video(self, config, request: VideoUpscaleRequest, *, remote_job=None) -> MediaResult:
+        raise NotImplementedError
 
     async def cancel_video(self, config, external_id):
         return 'unsupported'
@@ -866,6 +869,17 @@ class VllmOmniVideo(ModelAdapter):
         return await _call('poll', work)
 
 
+class VllmOmniRegenerateIC(VllmOmniVideo):
+    capabilities = frozenset({'video.upscale'})
+
+    async def upscale_video(self, config, request: VideoUpscaleRequest, *, remote_job=None) -> MediaResult:
+        fields = {'model': config['modelId'], 'prompt': request.prompt, 'output_size': request.output_size}
+        if request.output_size == '3840x2160':
+            fields['extra_params'] = json.dumps({'preencode_mp4': True, 'preencode_batch_frames': 4})
+        files = [('source_video', ('source.mp4', request.source, 'video/mp4'))]
+        return await self._remote_job(remote_job, config, fields, files)
+
+
 class FastH3VideoEdit(VllmOmniVideo):
 
     capabilities = frozenset({'video.edit'})
@@ -1327,6 +1341,8 @@ def adapter_for(config, transport=None, poll_interval=3, *, image_policy=None, l
                             response_format=False, reference_field='image[]')
     if kind == 'image' and protocol == 'openai':
         return OpenAIImages(transport, poll_interval, **image_options)
+    if kind == 'video' and profile == 'vllm-omni-regenerate-ic':
+        return VllmOmniRegenerateIC(transport, poll_interval)
     if kind == 'video' and profile == 'vllm-omni-h3':
         return VllmOmniVideo(transport, poll_interval)
     if kind == 'video' and profile == 'fasth3-omni':

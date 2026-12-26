@@ -323,6 +323,17 @@ Open the conversation trace page and choose **Download original trace (.zip)** t
 - A source file that does not exist is listed as `missing` in `manifest.json`. A failed Jobs lookup is recorded as `jobsStatus: "unavailable"`, which differs from a turn that has no linked Jobs (`jobs: []`).
 - The total is capped at 64 MiB including ZIP overhead. A source that does not fit (for example a very large raw model log) is left out, the rest is still saved, and the page names what was omitted; `manifest.json` records each omitted source and its original size. If a read fails, times out or ends early, the page names the turn and source and no ZIP is saved. You can cancel while it is preparing.
 
+## Refine an existing video with Regenerate IC
+
+Add a self-hosted vLLM-Omni video connection for
+`Efficient-Large-Model/Open-H3-Regenerate-2K-IC`. Serve the IC model with that
+model ID and use its `/v1` base URL.
+
+Select an MP4 on the canvas. In **Quality & compression**, open **Smart upscale**,
+select **Regenerate IC**, choose 1080p, 2K or 4K, and describe the source scene.
+The service's default input canvas is 1344×768 for 124 frames at 24 fps.
+OpenDirector saves the output as a separate video on the canvas.
+
 ## Edit images, video, and audio
 
 For presets shared with the image composer, select an image and choose **Presets** in the toolbar. Generating creates an editable image node linked to the source. Its prompt chip and preset selector show the same preset.

@@ -13,7 +13,7 @@ from opendirector.domain.projects import ProjectError
 Capability = Literal[
     'text.chat', 'image.generate', 'image.edit', 'image.cutout', 'video.generate', 'video.first_frame', 'video.edit',
     'audio.speech', 'audio.music', 'audio.score', 'image.segment', 'video.matting', 'video.motion_capture',
-    'video.camera', 'video.body_capture', 'audio.transcribe',
+    'video.camera', 'video.body_capture', 'video.upscale', 'audio.transcribe',
     # Declared so operations can name what they lack; no current adapter offers it.
     'audio.separate',
 ]
@@ -36,6 +36,7 @@ LABELS: dict[str, str] = {
     'video.motion_capture': '深度动作捕捉',
     'video.camera': '相机与场景估计',
     'video.body_capture': '三维人体重建',
+    'video.upscale': 'AI 视频放大',
 }
 
 
@@ -170,6 +171,16 @@ class EditMask:
     region: tuple[tuple[float, ...], ...] | None = None
     start: float | None = None
     end: float | None = None
+
+
+VIDEO_UPSCALE_SIZES = {'1080P': '1920x1080', '2K': '2560x1440', '4K': '3840x2160'}
+
+
+@dataclass(frozen=True)
+class VideoUpscaleRequest:
+    source: bytes
+    prompt: str
+    output_size: str
 
 
 @dataclass(frozen=True)

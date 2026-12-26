@@ -225,6 +225,9 @@ def _adapter_rules(config):
         return rules
     adapter = config.get('videoAdapter', 'auto')
     name = model.rsplit('/', 1)[-1].lower()
+    if kind == 'video' and config.get('protocol') == 'vllm_omni' and name == 'open-h3-regenerate-2k-ic':
+        rules.update(profile='vllm-omni-regenerate-ic', allowedKinds=['text', 'video'], maxVideos=1, videoModes=[])
+        return rules
     if adapter == 'auto':
         adapter = ('minimax_h3' if name in {'minimax-h3', 'minimax-h3-ref2va'} else
                    'fasth3' if name in {'fasth3', 'fasth3-omni'} or name.startswith('fasth3-omni-') else 'standard')

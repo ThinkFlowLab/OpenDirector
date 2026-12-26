@@ -676,6 +676,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         raise ValueError('所选模型与生成类型不匹配。')
     if model.inputRules.profile == 'vllm-omni-segmentation':
         raise ValueError('视觉分割模型仅用于选区、分割和抠像，请选择生成模型。')
+    if model.inputRules.profile == 'vllm-omni-regenerate-ic':
+        raise ValueError('请选择生成模型。Regenerate IC 可在视频超清中使用。')
     if model.inputRules.profile == 'vllm-omni-depth':
         raise ValueError('视频深度模型仅用于深度动作捕捉，请选择生成模型。')
     if model.inputRules.profile == 'vllm-omni-bodies':

@@ -389,6 +389,67 @@ def test_submission_rejects_tools_without_a_capable_model(project):
             project_id, {'id': str(uuid4()), 'tool': 'video-upscale', 'sourceAssetIds': [source], 'parameters': {}}, session))
 
 
+@pytest.mark.parametrize(('resolution', 'output_size'), [('1080P', '1920x1080'), ('4K', '3840x2160')])
+def test_ic_upscale_submits_source_video_and_registers_a_new_asset(project, resolution, output_size):
+    store, project_id, session = project
+    model_id = 'Efficient-Large-Model/Open-H3-Regenerate-2K-IC'
+    configs = configure(store, ('video', 'http://gpu:8010/v1', model_id))
+    assert capabilities_of(configs.list()[0]) == frozenset({'video.upscale'})
+    original = mp4(size='64x36')
+    refined = mp4(size='192x108')
+    source = upload(store, project_id, session, 'source.mp4', original)
+    calls = []
+
+    def handle(request):
+        calls.append((request.method, request.url.path))
+        if request.method == 'POST':
+            body = request.read()
+            assert b'name="source_video"; filename="source.mp4"' in body
+            assert f'name="output_size"\r\n\r\n{output_size}'.encode() in body
+            assert b'name="prompt"\r\n\r\nA moving test pattern' in body
+            assert model_id.encode() in body and original in body
+            if resolution == '4K':
+                assert b'"preencode_mp4": true' in body and b'"preencode_batch_frames": 4' in body
+            else:
+                assert b'name="extra_params"' not in body
+            assert all(field not in body for field in (b'latent_upscale', b'noise_mask', b'name="num_frames"'))
+            return httpx.Response(200, json={'id': 'ic-job', 'status': 'queued'})
+        if request.url.path.endswith('/content'):
+            return httpx.Response(200, content=refined, headers={'content-type': 'video/mp4'})
+        return httpx.Response(200, json={'id': 'ic-job', 'status': 'completed'})
+
+    assets = CreationToolAssets(store)
+
+    async def execute():
+        tools = ToolTasks(store.local, configs, assets, transport=httpx.MockTransport(handle), poll_interval=0, projects=store)
+        agent = AgentTools(store, SimpleNamespace(tool_tasks=tools), configs)
+        task_id = str(uuid4())
+
+        async def call(name, **arguments):
+            return await agent.execute(UUID(project_id), uuid4(), session, str(uuid4()), name, arguments, [], None)
+
+        try:
+            with pytest.raises(ProjectError) as rejected:
+                await call('video_upscale', taskId=str(uuid4()), sourceAssetId=source, prompt=' ')
+            assert rejected.value.code == 'tool_video_upscale_prompt'
+            assert tools.list(project_id) == [] and calls == []
+            await call('video_upscale', taskId=task_id, sourceAssetId=source, resolution=resolution, prompt='A moving test pattern')
+            await asyncio.gather(*tools.jobs.values())
+            task = await call('upscale_task', taskId=task_id, action='get')
+            assert (await call('upscale_task', taskId=task_id, action='publish'))['placement'] == 'placed'
+            return task
+        finally:
+            await tools.close()
+
+    task = asyncio.run(execute())
+    assert task['status'] == 'succeeded', task.get('error')
+    assert calls == [('POST', '/v1/videos'), ('GET', '/v1/videos/ic-job'), ('GET', '/v1/videos/ic-job/content')]
+    assert task['modelCalls'][0]['externalTaskId'] == 'ic-job'
+    assert task['outputs'][0]['id'] != source
+    assert assets.read_bytes(project_id, task['outputs'][0]['id']) == refined
+    assert assets.read_bytes(project_id, source) == original
+
+
 def video_server(log, *, hold=False):
     clip = mp4(1)
 
