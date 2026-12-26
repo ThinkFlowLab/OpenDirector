@@ -175,6 +175,19 @@ Apple Silicon 上的本地 MOSS 转录服务会在采样前和 CPU 读取结果�
 
 在 Apple Silicon Mac 上，从**设置 → 模型接入 → 本地模型 → 音频**选择 **YuE2-3B**，点击**下载并启动**。应用会复用 Metal 共享环境，检查本地缓存并按需下载模型及解码器。停止和移除部署都会保留权重。
 
+## 在项目中验证本地语音识别
+
+在 `opendirector model local` 中选择已就绪的语音识别部署，例如 `qwen3-asr-0.6b-cuda`。把一段语音导入项目，记下素材 ID 并为本次操作生成新的 UUID。将下面的占位符替换为实际的 UUID。
+
+```sh
+opendirector --project PROJECT model verify --deployment DEPLOYMENT --asset-id ASSET --operation-id TASK
+opendirector --project PROJECT audio transcription-task TASK
+```
+
+验证命令用选定的模型配置提交普通转写任务，默认最多等待 120 秒。JSON 回执包含任务、输入指纹、模型和已保存的文本素材。用 `opendirector --project PROJECT asset read --id OUTPUT` 检查转写内容。需要放到画布时，另行执行 `opendirector --project PROJECT audio transcription-task TASK --action publish`。
+
+`--timeout` 限制提交后的轮询时间。使用 `--timeout 0` 可在提交后立即返回。等待超时时，命令以非零状态退出并输出最后一份已核对的 `queued` 或 `running` 回执，服务端任务仍会继续。轮询通信中断时，回执还会包含 `"pollError": "unavailable"`。可查询原任务确认当前状态。用同一 UUID 重复提交相同请求会复用原结果。要重新推理请换用新的 UUID。回执成功只表示技术流程完成，采用前请核对文本。
+
 ## 兼容性与诊断
 
 本地 MOSS 和 Qwen3-ASR 模型目前均为实验性功能。安装和服务检查不能证明
