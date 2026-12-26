@@ -4,6 +4,7 @@ import { AssetsPanel } from "./AssetsPanel";
 import { SubjectsPanel } from "./SubjectsPanel";
 import { CanvasesPanel } from "./CanvasesPanel";
 import { TrashPanel } from "./TrashPanel";
+import { SkillsPanel } from "./SkillsPanel";
 import { errorMessage } from "../../backend/api";
 import { useT } from "../../i18n/I18nProvider";
 import type { MessageKey } from "../../i18n/messages";
@@ -11,11 +12,12 @@ import { toggleSelection } from "./libraryClient";
 import type { LibraryItem } from "./libraryClient";
 import type { SubjectLibraryItem } from "../../backend/subjectLibrary";
 import type { CanvasSource } from "../../backend/canvasSources";
-export type LibraryTab = "assets" | "subjects" | "canvases" | "trash";
+export type LibraryTab = "assets" | "subjects" | "canvases" | "skills" | "trash";
 const tabs: readonly { key: LibraryTab; labelKey: MessageKey }[] = [
   { key: "assets", labelKey: "library.tab.assets" },
   { key: "subjects", labelKey: "library.tab.subjects" },
   { key: "canvases", labelKey: "library.tab.canvases" },
+  { key: "skills", labelKey: "library.skills.tab" },
   { key: "trash", labelKey: "library.tab.trash" },
 ];
 export function AssetLibraryDialog({
@@ -98,7 +100,7 @@ export function AssetLibraryDialog({
   const invalidFrame = frameMode && selected.size > 0 && (tab === "canvases"
     ? canvasChoices[0]?.kind !== "image"
     : chosenItems[0]?.mediaKind !== "image");
-  const issue = invalidFrame ? t("generation.error.referenceUnavailable") : busy
+  const issue = tab === "skills" ? null : invalidFrame ? t("generation.error.referenceUnavailable") : busy
     ? t("library.busy")
     : loading
       ? t("library.loading")
@@ -248,6 +250,16 @@ export function AssetLibraryDialog({
               disabled={busy}
             />
           )}
+          {tab === "skills" && (
+            <SkillsPanel
+              query={query}
+              projectId={currentId}
+              disabled={busy}
+              readOnly={readOnly}
+              reloadKey={reload}
+              onNotice={notify}
+            />
+          )}
           {tab === "trash" && (
             <TrashPanel
               query={query}
@@ -261,13 +273,13 @@ export function AssetLibraryDialog({
         </div>
         <footer className="cw-lib-footer">
           <span role="status">
-            {notice || (invalidFrame && issue) ||
+            {notice || (tab === "skills" ? "" : (invalidFrame && issue) ||
               (busy
                 ? t("library.processing")
-                : t("library.selected", { count: selected.size }))}
+                : t("library.selected", { count: selected.size })))}
           </span>
           <div>
-            {tab === "trash" ? (
+            {tab === "trash" || tab === "skills" ? (
               <button type="button" onClick={onClose}>
                 {t("library.action.close")}
               </button>

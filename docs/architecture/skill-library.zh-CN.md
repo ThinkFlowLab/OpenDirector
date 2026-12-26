@@ -86,7 +86,7 @@
 
 ## 脚本信任
 
-内置技能自动信任（`scriptTrust=builtin`）。声明了脚本的用户、工程与工作区技能初始为 `scriptTrust=untrusted`；没有声明脚本的旧技能同样报告 `untrusted` 但不暴露脚本。确认脚本需调用 `POST /api/library/skills/{skill_id}/trust`，提供 `operationId`、`expectedVersion` 与经审查的 `documentFingerprint`，工程/工作区条目可提供 `projectId`。缺少或错误的指纹会被拒绝；确认前会重新解析当前条目并比较 `documentFingerprint`，不一致（包括工程/工作区目录在校验后被换成另一有效包）返回 `skill_version_conflict`（409），且指纹纳入幂等键；没有脚本时返回 `skill_trust_not_required`（409），`expectedVersion` 过期返回 `skill_version_conflict`（409），并沿用其他写操作的身份查找与只读约束。保存的批准摘要绑定信任键（`user:{skillId}` 或 `readonly:{layer}:{projectId or ""}:{skillId}`）、层、工程范围、版本、文档指纹与排序后的声明脚本路径。因此更新、复制或只读内容变化都会把信任重置为 `untrusted`，删除用户技能会移除其信任记录。
+内置技能自动信任（`scriptTrust=builtin`）。声明了脚本的用户、工程与工作区技能初始为 `scriptTrust=untrusted`；没有声明脚本的旧技能同样报告 `untrusted` 但不暴露脚本。确认脚本需调用 `POST /api/library/skills/{skill_id}/trust`，提供 `operationId`、`expectedVersion` 与经审查的 `documentFingerprint`，工程/工作区条目可提供 `projectId`。缺少或错误的指纹会被拒绝；确认前会重新解析当前条目并比较 `documentFingerprint`，不一致（包括工程/工作区目录在校验后被换成另一有效包）返回 `skill_version_conflict`（409），且指纹纳入幂等键；没有脚本时返回 `skill_trust_not_required`（409），`expectedVersion` 过期返回 `skill_version_conflict`（409），脚本确认是只读工程/工作区条目唯一允许的写操作；更新、复制与删除仍拒绝只读层。保存的批准摘要绑定信任键（`user:{skillId}` 或 `readonly:{layer}:{projectId or ""}:{skillId}`）、层、工程范围、版本、文档指纹与排序后的声明脚本路径。因此更新、复制或只读内容变化都会把信任重置为 `untrusted`，删除用户技能会移除其信任记录。
 
 未受信任技能的脚本（包括旧版无契约技能、v2 快照与大小写混合的 `.py` 路径）不会进入生成的 `.agents/skills` 目录与可读资源清单，读取资源或执行辅助脚本都返回 `skill_script_untrusted`（403）。已确认与内置脚本会以仅属主可读/可执行权限（`0500`）生成，普通文档与资源使用仅属主可读的 `0400`；返回辅助脚本前，会在不跟随链接的情况下重新读取其当前字节并对照快照/契约资源摘要校验，随后把已验证字节复制到每次调用独立、仅属主可访问的受保护临时文件再交给解释器，因此校验后替换回合目录中的脚本不会影响实际执行内容；篡改校验失败返回 `skill_script_forbidden`（403）。旧版无契约技能与 v2 快照继续以未受信任默认值读取，不暴露或执行脚本；内置旧版技能保留兼容信任。复制会携带重写名称与校验和后的契约，但信任状态重置。
 
@@ -103,6 +103,10 @@
 接受一个回合时，系统在一次技能库索引读取与有界逐根只读目录扫描内解析完整可见目录（沿用同一有界重试预算），并保存为 `agent-runs/skill-snapshots/` 下的不可变快照：紧凑清单 `<digest>.json` 仅包含模式版本 3 与按名称排序的紧凑引用（`name`、`description`、`source`、`layer`、`skillId`、`version`、`documentFingerprint`、`contractDigest`、`scriptTrust`、`scriptApproval`、`scriptProjectId`、`scripts`、`contentDigest`、`onDemandResources`），而每个技能正文独立保存为 `blobs/<contentDigest>.json` 下的内容寻址 blob；按需资源保存在独立的按内容寻址 blob 中，并通过 `onDemandResources`（路径、十六进制摘要、大小、blob 摘要）引用，不随回合复制。已接受用户消息只记录清单摘要与这些紧凑引用；文档与资源正文保存在 blob 中。接收回合前会仅基于紧凑目录引用（`name`、描述、来源、身份、版本、契约摘要、脚本与批准摘要等，不解析正文）先做完整清单大小预检，超过 64 MiB 时在解析任何正文或写入 blob 前返回 `skill_too_large`（413）；随后逐条流式写入并再次校验最终清单大小，发现溢出时不保留任何本次写入的 blob，且内存占用按条目有界；写入复用已验证的既有 blob，失败时保留可能被已接受快照共享的 blob。每个条目正文沿用只读技能 16 MiB 资源上限。模式版本 2 的清单继续以兼容默认值读取（`contractDigest=null`、无脚本、信任为 `untrusted`）。排队、重试和恢复的回合读取该快照、校验清单/正文/按需 blob 摘要及有界大小，校验契约 sidecar、资源校验和、声明脚本以及重新计算的脚本批准摘要（含工程范围）是否与快照一致，并从快照生成该回合的 `.agents/skills/<name>` 目录，使外部编码 Harness 读取的正是已接受版本。按需资源不会每回合生成，`skill_content` 在校验摘要后按需读取。信任状态在接受回合时冻结到快照中，之后的确认、更新或删除不会改变已接受回合。接受后更新或删除技能不会影响已接受回合；即使原始工程源文件被删除，恢复仍可从持久化 blob 成功执行；排队回合绑定其被接受时的当前目录。选择已不可用的技能返回 `skill_stale`，快照缺失（包括升级前消息未保存快照）、无效或被篡改返回 `skill_snapshot_unavailable`。未选中的技能若无法解析或序列化会被排除在快照之外，选中的不可用技能会在消息接受前失败；紧凑清单过大时在消息接受前返回 `skill_too_large`（413）。每个受支持的运行时都会写入空目录清单，即使当前没有可见技能。升级前已选择技能但没有 `skillSnapshot` 的排队消息，以及没有快照的升级前任务续跑，会明确返回 `skill_snapshot_unavailable`，而不会静默扫描当前源或替换为新内容；用户需要重新发送消息或新建任务。
 
 运行时 `skill_content` 读取会把纯元数据证据追加到回合审计的 `skills.selected`、`skills.resolved`、`skills.reads`（`manifest` 或 `resource`，含名称、路径、技能身份、版本、指纹、契约摘要、脚本信任与摘要）及 `skills.snapshotDigest`；审计记录不包含文档与资源正文。
+
+## 技能管理器界面
+
+资产库的“技能”页签按来源筛选（全部、内置、用户库、工程、工作区）列出生效技能，展示遮挡、只读与脚本信任徽标，并支持分页、刷新和导入入口。导入接受 `SKILL.md`/文本/JSON 文档或技能包 ZIP 文件，先进行包含契约、资源与同名信息的预检，再按预检目标选择新建或携带乐观并发 `expectedVersion` 更新；版本过期时刷新目标并提示用户重新确认。详情页展示版本列表、导出 ZIP、更新、脚本确认、带确认步骤与持久回执的删除，以及元数据、资源、技能包契约与规范化文档。内置技能不提供更新、确认脚本或删除操作；只读的工程与工作区技能在脚本未确认时提供确认脚本操作，但不提供更新或删除。更新、确认脚本与删除始终针对最新版本，即使当前正在查看旧版本；版本冲突后会刷新最新详情再重试。聊天技能选择器会在管理器变更后刷新，按当前语言显示契约中的 `displayName`/`description`，旧文档回退到 frontmatter；缓存中已消失的选中项返回 `skill_stale` 错误提示，而已接受回合在技能删除后仍保留冻结快照与审计证据。
 
 ## HTTP API
 
