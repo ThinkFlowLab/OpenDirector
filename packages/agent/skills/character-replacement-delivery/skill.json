@@ -1,0 +1,35 @@
+{
+  "checksums": {
+    "SKILL.md": "e86e2f5617df487c5bcb41d0cbecde709633270e8e123a5d911ba0cd16bbe16e",
+    "evals/evals.json": "bff636b1dcd69305698e026c29bca21994a9ab95ab842bec030d4765c0dcf8f4"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Verify a published OpenDirector delivery plan, timeline lineage, file fingerprints, video geometry, and audio duration after assembly.",
+    "zh-CN": "在组装后核验 OpenDirector 交付的发布计划、时间线来源、文件指纹、画面规格和音频时长。"
+  },
+  "displayName": {
+    "en-US": "Character Replacement Delivery Verification",
+    "zh-CN": "人物替换 · 交付核验"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "character-replacement-delivery",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "bff636b1dcd69305698e026c29bca21994a9ab95ab842bec030d4765c0dcf8f4",
+      "size": 1002
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "dependency",
+  "version": "1.0.0"
+}

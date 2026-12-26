@@ -1,0 +1,35 @@
+{
+  "checksums": {
+    "SKILL.md": "551ee02c0c2110cce4ad99803dc6fdf9e10cb4d71d5ba13f2a1f745963edd042",
+    "evals/evals.json": "4f29e40fbe82b903ac3d49cdc13e28ee5ba9a9bcc16e80e9705aee15c0b719df"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Import a video from a webpage link into the project and canvas with opendirector asset import-url.",
+    "zh-CN": "使用 opendirector asset import-url 从视频网页链接导入视频到工程和画布。"
+  },
+  "displayName": {
+    "en-US": "Video Link Import",
+    "zh-CN": "视频链接导入"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "video-link-import",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "4f29e40fbe82b903ac3d49cdc13e28ee5ba9a9bcc16e80e9705aee15c0b719df",
+      "size": 844
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "selectable",
+  "version": "1.0.0"
+}

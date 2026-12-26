@@ -1,0 +1,35 @@
+{
+  "checksums": {
+    "SKILL.md": "6d5f3748605b5aebfec66d8a590cac78e7b91d5495772982a5a04eb5cd1ba479",
+    "evals/evals.json": "1fa304aed6c388c64265026f4f648447698baa3c00cad37b72d7acbfe42ad97d"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Refine an existing MiniMax H3 or FastH3 video prompt while preserving references, scene, dialogue, and delivery constraints.",
+    "zh-CN": "精炼 MiniMax H3 或 FastH3 视频提示词，保留引用、场景、对白和表达约束。"
+  },
+  "displayName": {
+    "en-US": "H3 Prompt Optimization",
+    "zh-CN": "H3 提示词优化"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "h3-prompt-optimization",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "1fa304aed6c388c64265026f4f648447698baa3c00cad37b72d7acbfe42ad97d",
+      "size": 773
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "selectable",
+  "version": "1.0.0"
+}

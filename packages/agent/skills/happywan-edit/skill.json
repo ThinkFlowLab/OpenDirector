@@ -1,0 +1,116 @@
+{
+  "checksums": {
+    "SKILL.md": "3ad62868563a08abe30bbff304f0aaf3e926bd1a3a894927b02298c712ef42eb",
+    "SKILL.zh.md": "6f29a136c4be66ee4b8432805bd9d707a0b718e48e36766e34b8bd7ef46f0d1b",
+    "agents/openai.yaml": "17287a53be142fe77b49a5b46922a0e8ee0e82399dee795ce88ffec89cc1572b",
+    "evals/evals.json": "022d7b31913ec22d6b5ea188d5a58ce86a0b40e5c869c7e1fab28af68793c797",
+    "references/continuity.md": "c43943d262f6e91fdb8264f532b73ef883ca729d5d107ed793d677da961b064a",
+    "references/dialogue.csv": "9a18b182e22f9d3ce23be06052b3e2273f3de8037649b2ba303f2dee5bf71666",
+    "references/example.csv": "e6e706444a7a2e465cd52903b41210b1f38bd32529a80b81e6952f91138bd7fa",
+    "references/guide.md": "b6d7caf49f7e6dbe4c106a0b713b90879e76b4c5233f2708dccf28bf83d3edc3",
+    "references/repair.csv": "137996208403ed070c68da08291dee96a7037ede4fff1499b3a45d476425c29a",
+    "scripts/check_audio.py": "84105414fff9e0f9e0363d0c58e68428b384d9f3987ddce94e575aa0a5d6b286",
+    "scripts/check_plan.py": "d1b6fb4195d711f8dd4321ae7f625ab9bf44838f8fad22003787658755a181f1"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Edit existing footage with HappyWan Edit for source replacement, local replacement, occlusion repair, shot budgets, original audio preservation, and subtitle conform.",
+    "zh-CN": "使用 HappyWan Edit 编辑原视频，覆盖换人、局部替换、遮挡修复、分镜预算、原声保留和字幕回套。"
+  },
+  "displayName": {
+    "en-US": "HappyWan Edit",
+    "zh-CN": "HappyWan 原视频编辑"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "happywan-edit",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "SKILL.zh.md",
+      "role": "document",
+      "sha256": "6f29a136c4be66ee4b8432805bd9d707a0b718e48e36766e34b8bd7ef46f0d1b",
+      "size": 4965
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "agents/openai.yaml",
+      "role": "agent",
+      "sha256": "17287a53be142fe77b49a5b46922a0e8ee0e82399dee795ce88ffec89cc1572b",
+      "size": 233
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "022d7b31913ec22d6b5ea188d5a58ce86a0b40e5c869c7e1fab28af68793c797",
+      "size": 898
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/continuity.md",
+      "role": "reference",
+      "sha256": "c43943d262f6e91fdb8264f532b73ef883ca729d5d107ed793d677da961b064a",
+      "size": 7095
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/dialogue.csv",
+      "role": "reference",
+      "sha256": "9a18b182e22f9d3ce23be06052b3e2273f3de8037649b2ba303f2dee5bf71666",
+      "size": 109
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/example.csv",
+      "role": "reference",
+      "sha256": "e6e706444a7a2e465cd52903b41210b1f38bd32529a80b81e6952f91138bd7fa",
+      "size": 156
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/guide.md",
+      "role": "reference",
+      "sha256": "b6d7caf49f7e6dbe4c106a0b713b90879e76b4c5233f2708dccf28bf83d3edc3",
+      "size": 11826
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/repair.csv",
+      "role": "reference",
+      "sha256": "137996208403ed070c68da08291dee96a7037ede4fff1499b3a45d476425c29a",
+      "size": 114
+    },
+    {
+      "executable": true,
+      "load": "turn",
+      "path": "scripts/check_audio.py",
+      "role": "script",
+      "sha256": "84105414fff9e0f9e0363d0c58e68428b384d9f3987ddce94e575aa0a5d6b286",
+      "size": 1881
+    },
+    {
+      "executable": true,
+      "load": "turn",
+      "path": "scripts/check_plan.py",
+      "role": "script",
+      "sha256": "d1b6fb4195d711f8dd4321ae7f625ab9bf44838f8fad22003787658755a181f1",
+      "size": 4523
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "selectable",
+  "version": "1.0.0"
+}

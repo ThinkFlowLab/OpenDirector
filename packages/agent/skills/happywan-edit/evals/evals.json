@@ -1,0 +1,45 @@
+{
+  "skill": "happywan-edit",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "replace-person-in-footage",
+      "prompt": "Edit this existing footage to replace the actor while preserving the original soundtrack and shot continuity.",
+      "fixtures": [
+        "source footage"
+      ],
+      "routing": {
+        "expect": [
+          "happywan-edit"
+        ],
+        "mustNot": [
+          "character-replacement"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "edit plan"
+        ],
+        "commands": [
+          "check_plan"
+        ],
+        "artifacts": [
+          {
+            "kind": "plan",
+            "path": "edit-plan.json"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Generate a new video from a text prompt only.",
+      "routing": {
+        "mustNot": [
+          "happywan-edit"
+        ]
+      }
+    }
+  ]
+}

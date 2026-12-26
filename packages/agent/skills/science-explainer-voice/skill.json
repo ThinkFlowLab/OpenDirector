@@ -1,0 +1,35 @@
+{
+  "checksums": {
+    "SKILL.md": "83fabf13a3f111c309b042f09c509e2bc8ca59f51b4599d5ed66cac6f7f66ea8",
+    "evals/evals.json": "9f1a0677f0a38196b69a3c9fefbe769e8c7c419f72a8dc0301c5cea43894ccaf"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Create the character reference image first, then choose a matching voice, optimize pauses, generate per-line narration, and write measured durations back into the storyboard.",
+    "zh-CN": "先生成定妆图，再按人物形象选音色、优化断句并逐句生成配音，用实测时长回写分镜镜长。"
+  },
+  "displayName": {
+    "en-US": "Science Explainer Visual and Voice",
+    "zh-CN": "科普短片 · 定妆图与配音"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "science-explainer-voice",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "9f1a0677f0a38196b69a3c9fefbe769e8c7c419f72a8dc0301c5cea43894ccaf",
+      "size": 1000
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "dependency",
+  "version": "1.0.0"
+}

@@ -1,0 +1,43 @@
+{
+  "checksums": {
+    "SKILL.md": "cdeab48f0104466c464bae07f0194f8b82c5c7ceb22e14ea93eb0626483e8189",
+    "evals/evals.json": "b4fc31446463b204554e27c7f591f1bd24764273faeaee53c5c35e141f6e29b2"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Rewrite a MiniMax H3 video draft into the official prompt structure while preserving inline reference markers.",
+    "zh-CN": "将 MiniMax H3 视频草稿改写为官方提示词结构，同时保留内联引用标记。"
+  },
+  "displayName": {
+    "en-US": "H3 Official Prompt Optimization",
+    "zh-CN": "H3 官方结构提示词优化"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "h3-official-prompt-optimization",
+  "promptOptimization": {
+    "kind": "video",
+    "profiles": [
+      "fasth3-omni",
+      "vllm-omni-h3",
+      "comfyui-h3",
+      "minimax-h3-official"
+    ]
+  },
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "b4fc31446463b204554e27c7f591f1bd24764273faeaee53c5c35e141f6e29b2",
+      "size": 852
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "selectable",
+  "version": "1.0.0"
+}

@@ -1,0 +1,45 @@
+{
+  "skill": "character-replacement-segment",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "inspect-and-segment",
+      "prompt": "Inspect the 24 FPS source video, establish shot boundaries and people timelines, and produce the replacement segment plan.",
+      "fixtures": [
+        "24fps source video"
+      ],
+      "routing": {
+        "expect": [
+          "character-replacement-segment"
+        ],
+        "mustNot": [
+          "character-replacement-prompt"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "segment plan"
+        ],
+        "commands": [
+          "validate_frame_plan"
+        ],
+        "artifacts": [
+          {
+            "kind": "plan",
+            "path": "plan.json"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Write the final narration script for a science video.",
+      "routing": {
+        "mustNot": [
+          "character-replacement-segment"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "skill": "science-explainer-video",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "generate-per-shot-videos",
+      "prompt": "Write the six-part storyboard-video prompts and generate every shot with locked camera and closed lips.",
+      "fixtures": [
+        "updated storyboard-v4.md",
+        "reference image"
+      ],
+      "routing": {
+        "expect": [
+          "science-explainer-video"
+        ],
+        "mustNot": [
+          "science-explainer-post"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "video-prompts.md",
+          "shot videos"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "video",
+            "path": "shots",
+            "ffprobe": {
+              "resolution": "1280x720"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Create only the BGM track.",
+      "routing": {
+        "mustNot": [
+          "science-explainer-video"
+        ]
+      }
+    }
+  ]
+}

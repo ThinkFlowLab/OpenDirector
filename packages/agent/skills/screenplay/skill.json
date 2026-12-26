@@ -1,0 +1,35 @@
+{
+  "checksums": {
+    "SKILL.md": "2b5815281b898370894b7e0ec3c699846bee668aed77fe090dd98592a00dbe57",
+    "evals/evals.json": "2b9c1a6fcdedf308ed6baf70c1e7438e12a09352407411718c58e5d90439957e"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Preview a sourced text storyboard from a DOCX script, cross-check shot lists and sound cues, and adapt or review a screenplay.",
+    "zh-CN": "从 DOCX 剧本预览带出处的文字分镜，核对分镜表和声音清单，改编或审阅剧本。"
+  },
+  "displayName": {
+    "en-US": "Screenplay",
+    "zh-CN": "剧本与文字分镜"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "screenplay",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "2b9c1a6fcdedf308ed6baf70c1e7438e12a09352407411718c58e5d90439957e",
+      "size": 811
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "selectable",
+  "version": "1.0.0"
+}

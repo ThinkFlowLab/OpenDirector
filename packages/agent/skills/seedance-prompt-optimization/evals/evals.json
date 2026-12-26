@@ -1,0 +1,38 @@
+{
+  "skill": "seedance-prompt-optimization",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "seedance-prompt-refine",
+      "prompt": "Refine this Seedance 2.6 prompt and keep every [[OD_REF_n]] marker and audio instruction unchanged.",
+      "fixtures": [
+        "Seedance draft prompt"
+      ],
+      "routing": {
+        "expect": [
+          "seedance-prompt-optimization"
+        ],
+        "mustNot": [
+          "h3-official-prompt-optimization"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "rewritten prompt"
+        ],
+        "commands": [],
+        "artifacts": []
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Optimize a MiniMax H3 prompt in official structure.",
+      "routing": {
+        "mustNot": [
+          "seedance-prompt-optimization"
+        ]
+      }
+    }
+  ]
+}

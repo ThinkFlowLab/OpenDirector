@@ -1,0 +1,41 @@
+{
+  "skill": "screenplay",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "preview-sourced-storyboard",
+      "prompt": "Preview a sourced storyboard from this DOCX script and list scene breaks, dialogue, and sound cues with citations.",
+      "fixtures": [
+        "script.docx"
+      ],
+      "routing": {
+        "expect": [
+          "screenplay"
+        ],
+        "mustNot": [
+          "science-explainer"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "text storyboard"
+        ],
+        "commands": [
+          "project show",
+          "asset read"
+        ],
+        "artifacts": []
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Import a video from a webpage URL.",
+      "routing": {
+        "mustNot": [
+          "screenplay"
+        ]
+      }
+    }
+  ]
+}
