@@ -17,6 +17,7 @@ import inspect
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import shlex
 import subprocess
@@ -1733,6 +1734,34 @@ def model_availability(ctx: typer.Context,
         emit(client.request('POST', '/api/model-configs/availability', json=arguments))
     else:
         emit(client.request('GET', '/api/model-configs/availability'))
+
+
+@group('model').command('deploy', help='Manage setup on the running host. / 管理运行中主机的本地模型部署。')
+def model_deploy(ctx: typer.Context,
+                 recipe: Annotated[str, typer.Option(help='Recipe ID from model local. / model local 中的配方 ID。')],
+                 action: Literal['deploy', 'status', 'retry', 'stop'] = 'deploy',
+                 deployment: Annotated[UUID | None, typer.Option(help='vLLM-Omni only. UUID required for retry and stop. / 仅限 vLLM-Omni，重试和停止时须提供部署 UUID。')] = None,
+                 accept_license: Annotated[bool, typer.Option('--accept-license', help='Accept the selected recipe license. / 接受所选配方的许可协议。')] = False,
+                 capability: Annotated[list[str] | None, typer.Option(help='H3 mode, repeat as needed. / H3 模式，可重复。')] = None):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        raise typer.BadParameter('Deploy from a user terminal. / 请在用户终端中部署。')
+    if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}', recipe):
+        raise typer.BadParameter('Choose a recipe from model local. / 请从 model local 中选择配方。')
+    if (action in ('retry', 'stop')) != (deployment is not None):
+        raise typer.BadParameter('Use --deployment <UUID> only for vLLM-Omni retry or stop. / 仅 vLLM-Omni 重试和停止时须指定 --deployment <UUID>。')
+    if action != 'deploy' and (accept_license or capability):
+        raise typer.BadParameter('License and capability options require deploy. / 许可和模式选项仅用于部署。')
+    path = f'/api/local-models/recipes/{recipe}'
+    if action == 'status':
+        emit(client.request('GET', path))
+        return
+    if action == 'deploy':
+        payload = {'action': 'deploy', 'acceptLicense': accept_license, 'capabilities': capability or []}
+    else:
+        payload = {'action': 'start' if action == 'retry' else 'stop', 'deploymentId': str(deployment)}
+    emit(client.request('POST', path + '/actions', json=payload))
 
 
 @group("model").command("list", help="Find model configurations by media kind or model name.")

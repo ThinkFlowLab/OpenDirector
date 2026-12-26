@@ -107,6 +107,28 @@ Ask the assistant to list local models or start and stop an installed model. Use
 
 Run `opendirector model local` to find the recipe and deployment IDs. Pass both to `opendirector model local --action start --recipe <recipe> --deployment <id>`. Check the list again for readiness. Each generation job keeps its original engine and recipe even if you switch later.
 
+## Deploy from a user terminal
+
+Use `opendirector model local` to find a supported recipe on the running host. Review its model terms and disk requirements before requesting a download. These commands use the same deployment as Settings. An accepted request can still be preparing, downloading or starting.
+
+```sh
+opendirector model deploy --recipe qwen3-asr-0.6b-cuda
+opendirector model deploy --recipe qwen3-asr-0.6b-cuda --action status
+```
+
+Check `deployment.progress`, `deployment.state` and `deployment.errorCode` in the response. Agent sessions retain their existing list, start and stop permissions.
+
+**vLLM-Omni** starts the model as part of deployment. Wait for `ready` before inference. Keep the deployment UUID. Use `--action stop --deployment <UUID>` to cancel setup or stop an idle service. After a failure, cancellation or host restart, use `--action retry --deployment <UUID>` to reuse the configuration and cache checks. Repeating a request while busy does not launch a second copy. Omit `--accept-license` and `--capability` for this engine.
+
+**Windows H3 Lite** installs the selected modes separately from starting the service. Read the license in Settings. Only if you agree, run `opendirector model deploy --recipe comfyui-h3-lite --capability t2v --accept-license`. Repeat `--capability` for more modes. To retry installation, repeat the install command.
+
+Check `opendirector model deploy --recipe comfyui-h3-lite --action status`. When `deployment.installed` is `true` and the state is `stopped`, start H3 using its recipe ID as the deployment ID. Check for `running` before inference. The workflow loads weights on demand.
+
+```sh
+opendirector model local --action start --recipe comfyui-h3-lite --deployment comfyui-h3-lite
+opendirector model deploy --recipe comfyui-h3-lite --action status
+```
+
 ## Apple Silicon
 
 Open **Settings → Model connections → Local models** on an Apple Silicon Mac
