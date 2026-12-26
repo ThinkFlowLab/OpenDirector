@@ -209,12 +209,12 @@ jobs:
           $python = Join-Path $rt (Get-Content "$rt/manifest.json" | ConvertFrom-Json).python
           & $python -I -B -X utf8 apps/desktop/scripts/smoke_directories.py
           if ($LASTEXITCODE -ne 0) { throw 'Installed directory recovery failed' }
+          npm install --prefix "$env:RUNNER_TEMP/browser" --no-save --no-package-lock playwright-core@1.58.2
+          if ($LASTEXITCODE -ne 0) { throw 'Browser driver installation failed' }
+          $env:PLAYWRIGHT_MODULE = "$env:RUNNER_TEMP/browser/node_modules/playwright-core/index.mjs"
+          & $python -I -B -X utf8 apps/desktop/scripts/smoke_moss.py (Join-Path $install 'OpenDirector.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed MOSS deployment or restart failed' }
           if ('${{ matrix.arch }}' -eq 'x64') {
-            npm install --prefix "$env:RUNNER_TEMP/browser" --no-save --no-package-lock playwright-core@1.58.2
-            if ($LASTEXITCODE -ne 0) { throw 'Browser driver installation failed' }
-            $env:PLAYWRIGHT_MODULE = "$env:RUNNER_TEMP/browser/node_modules/playwright-core/index.mjs"
-            & $python -I -B -X utf8 apps/desktop/scripts/smoke_moss.py (Join-Path $install 'OpenDirector.exe')
-            if ($LASTEXITCODE -ne 0) { throw 'Installed MOSS deployment or restart failed' }
             & $python -I -B -X utf8 apps/desktop/scripts/ffmpeg-win/verify.py "$rt/bin" "$env:RUNNER_TEMP/baseline.exe"
           } else {
             & $python -I -B -X utf8 apps/desktop/scripts/ffmpeg-win/verify.py "$rt/bin"

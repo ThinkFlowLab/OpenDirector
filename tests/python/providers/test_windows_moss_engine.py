@@ -60,12 +60,14 @@ def test_only_active_comfy_runtime_is_busy(tmp_path, active):
 
 def test_windows_nvidia_gate_precedes_install(tmp_path, monkeypatch):
     engine = engine_for(tmp_path)
-    for system, arch in [('Linux', 'x86_64'), ('Darwin', 'arm64'), ('Windows', 'ARM64')]:
+    for system, arch in [('Linux', 'x86_64'), ('Darwin', 'arm64'), ('Windows', 'x86')]:
         engine.device.update(platform=system, arch=arch)
         assert engine.recipes() == []
-    engine.device.update(platform='Windows', arch='AMD64')
-    recipe, = engine.recipes()
-    assert recipe.acceleration == 'available'
+    for arch in ('AMD64', 'ARM64'):
+        engine.device.update(platform='Windows', arch=arch)
+        recipe, = engine.recipes()
+        assert recipe.acceleration == 'available'
+        assert recipe.platform_supported is True
     monkeypatch.setattr(MossInstaller, 'platform_ok', False)
     with pytest.raises(ProjectError) as stale:
         engine.manager.client()
@@ -254,13 +256,14 @@ def test_portable_transfer_reports_current_file_and_resets_on_retry(tmp_path, mo
     engine = engine_for(tmp_path)
     engine.worker = SimpleNamespace(is_alive=lambda: True)
     installer = engine.manager.installer
+    portable = catalog.portable_artifact(local_hardware.host().arch)
     attempts = []
 
     def transfer(client, url, target, *, size, sha256, progress):
         progress(0, size)
         progress(100, size)
         current = asyncio.run(engine.deployment(moss.RECIPE_ID))['progress']
-        assert current['artifact'] == module.PORTABLE.filename
+        assert current['artifact'] == portable.filename
         assert current['completedBytes'] == 100 and current['totalBytes'] == size
         assert current['phase'] == 'downloading_package' and 'secret' not in str(current)
         attempts.append(current['sourceHost'])
@@ -269,9 +272,9 @@ def test_portable_transfer_reports_current_file_and_resets_on_retry(tmp_path, mo
 
     monkeypatch.setattr(module.modelscope, 'download', transfer)
     with pytest.raises(LocalH3Error):
-        installer._package(None, 'https://secret@mirror.test/', module.PORTABLE, tmp_path)
+        installer._package(None, 'https://secret@mirror.test/', portable, tmp_path)
     assert installer.transfer is None
-    installer._package(None, 'https://official.test/', module.PORTABLE, tmp_path)
+    installer._package(None, 'https://official.test/', portable, tmp_path)
     assert attempts == ['mirror.test', 'official.test']
     assert installer.transfer is None
 
@@ -289,7 +292,7 @@ def test_moss_space_error_identifies_weight_volume_and_missing_bytes(tmp_path, m
     models.mkdir(parents=True)
     (models / cached.path).write_bytes(b'data')
     plan = installer.space_plan([cached, moss.VAE])
-    runtime_download = sum(item.size for item in catalog.RUNTIME_ARTIFACTS)
+    runtime_download = sum(item.size for item in catalog.runtime_artifacts(local_hardware.host().arch))
     assert plan['runtime']['state'] == 'missing'
     assert plan['runtime']['remainingDownloadBytes'] == runtime_download
     runtime_volume, weight_volume = plan['volumes']
@@ -322,7 +325,7 @@ def test_moss_space_plan_deducts_partial_runtime_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(installer, 'model_files', lambda *args: [item])
     root = installer.layout.root
     runtime_dir = root / 'runtime'
-    portable = catalog.PORTABLE
+    portable = catalog.portable_artifact(local_hardware.host().arch)
     part = runtime_dir / (portable.filename + '.part')
     runtime_dir.mkdir(parents=True)
     with part.open('wb') as handle:
@@ -333,7 +336,7 @@ def test_moss_space_plan_deducts_partial_runtime_cache(tmp_path, monkeypatch):
     free = 40 << 30
     monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: free)
     expected_required = 4 + catalog.EXTRA_BYTES - modelscope.CHUNK_BYTES
-    remaining_runtime = sum(artifact.size for artifact in catalog.RUNTIME_ARTIFACTS) - modelscope.CHUNK_BYTES
+    remaining_runtime = sum(artifact.size for artifact in catalog.runtime_artifacts(local_hardware.host().arch)) - modelscope.CHUNK_BYTES
     plan = installer.space_plan([item])
     assert plan['runtime']['state'] == 'partial'
     assert plan['runtime']['cachedBytes'] == modelscope.CHUNK_BYTES
@@ -373,7 +376,7 @@ def test_moss_install_does_not_deduct_stale_runtime_tree(tmp_path, monkeypatch):
     assert plan['volumes'][0]['installPeakBytes'] == catalog.EXTRA_BYTES + item.size
     assert plan['volumes'][0]['deficitBytes'] == catalog.EXTRA_BYTES + item.size - free
     assert plan['totals']['newDownloadBytes'] == (
-        item.size + sum(artifact.size for artifact in catalog.RUNTIME_ARTIFACTS))
+        item.size + sum(artifact.size for artifact in catalog.runtime_artifacts(local_hardware.host().arch)))
     with pytest.raises(LocalH3Error) as error:
         installer.install(accept_license=True)
     assert error.value.code == 'local_h3_space'
@@ -464,11 +467,11 @@ def test_moss_bad_hash_does_not_publish_weights(tmp_path, monkeypatch):
 def _small_runtime(monkeypatch, extra_bytes=8 * 1024 * 1024):
     chunk = 1024 * 1024
     portable_payload = b'p' * (3 * chunk)
-    portable = catalog.Artifact(catalog.PORTABLE.filename, len(portable_payload),
+    portable = catalog.Artifact(catalog.portable_artifact(local_hardware.host().arch).filename, len(portable_payload),
                                 hashlib.sha256(portable_payload).hexdigest())
     extractor = catalog.Artifact('7zr.exe', chunk, hashlib.sha256(b'e' * chunk).hexdigest())
     msvc = catalog.Artifact('msvc.whl', chunk, hashlib.sha256(b'm' * chunk).hexdigest())
-    monkeypatch.setattr(catalog, 'RUNTIME_ARTIFACTS', (portable, extractor, msvc))
+    monkeypatch.setattr(catalog, 'runtime_artifacts', lambda arch=None: (portable, extractor, msvc))
     monkeypatch.setattr(catalog, 'EXTRA_BYTES', extra_bytes)
     return portable, extractor, msvc
 
@@ -841,6 +844,8 @@ def test_comfy_framework_remove_clears_mixed_legacy_and_shared_runtimes(tmp_path
     from opendirector.local_h3.manager import LocalH3Manager
     from opendirector.local_h3.moss_runtime import H3ImageManager
 
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30))
     monkeypatch.delenv('OPENDIRECTOR_LOCAL_H3_ROOT', raising=False)
     legacy = tmp_path / 'local-h3' / 'runtime'
     (legacy / f'portable-{catalog.COMFYUI_VERSION}').mkdir(parents=True)

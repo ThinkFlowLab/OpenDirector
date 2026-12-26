@@ -14,7 +14,7 @@ from opendirector import local_hardware
 from opendirector.domain.providers.local_models import load_catalog
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.local_h3 import catalog as h3_catalog, hardware as h3_hardware
-from opendirector.local_h3 import modelscope as h3_modelscope
+from opendirector.local_h3 import installer as h3_installer, modelscope as h3_modelscope
 from opendirector.local_model_paths import huggingface_paths
 from opendirector_api.main import create_app
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'python' / 'providers'))
@@ -146,6 +146,11 @@ async def windows(low: bool = False, distinct: bool = False) -> dict[str, str]:
     if low:
         card = local_hardware.NvidiaGpu(uuid='GPU-B', name='NVIDIA RTX 3060 Laptop GPU', vram_mb=6144, driver='590.2')
     local_hardware.nvidia_gpus = lambda: (card,)
+    target_shared = h3_installer.shared_runtime()
+    for engine in app.state.local_engines.engines:
+        layout = getattr(getattr(getattr(engine, 'manager', None), 'installer', None), 'layout', None)
+        if layout is not None and layout.shared is not None:
+            layout.shared = target_shared
     moss_engine = next((engine for engine in app.state.local_engines.engines
                         if getattr(engine, 'directory_key', None) == 'moss-image-sft-comfyui'), None)
     if moss_engine is not None:
@@ -182,7 +187,7 @@ async def moss_runtime(state: str = 'missing') -> dict[str, object]:
     if runtime_dir.exists():
         shutil.rmtree(runtime_dir)
     sparse_runtime_files.clear()
-    artifacts = getattr(h3_catalog, 'RUNTIME_ARTIFACTS', ())
+    artifacts = h3_catalog.runtime_artifacts(local_hardware.host().arch)
     if state in ('full', 'partial') and artifacts:
         runtime_dir.mkdir(parents=True)
         if state == 'full':

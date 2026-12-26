@@ -54,6 +54,45 @@ def test_distinguish_empty_inventory_from_invalid_output():
             check_distinguish_empty_inventory_from_invalid_output(monkeypatch, output, expected)
 
 
+def test_nvidia_gpus_skips_dla_npu_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    gpu_id = 'GPU-fb70ae5b-94bb-50fa-9e8c-131ae36936e9'
+    gpu_name = 'NVIDIA RTX Spark N1X (6144-core Blackwell RTX GPU)'
+    dla_prefix = 'DLA-28469e90-187e-afc7-84f8-35a8f9c308d3, NVIDIA NPU, [N/A], 621.01'
+    base_row = f'{gpu_id}, {gpu_name}, 32768, 621.01'
+    for usage, suffix, used_mb in [(False, '', None), (True, ', 1536', 1536)]:
+        dla_row = f'{dla_prefix}, [N/A]' if usage else dla_prefix
+        stdout = f'{base_row}{suffix}\n{dla_row}\n'
+        monkeypatch.setattr(subprocess, 'run', lambda args, s=stdout, **kwargs: subprocess.CompletedProcess(args, 0, s))
+        assert local_hardware.nvidia_gpus(usage=usage) == (
+            local_hardware.NvidiaGpu(uuid=gpu_id, name=gpu_name, vram_mb=32768, driver='621.01', used_mb=used_mb),
+        )
+
+
+def test_windows_host_resolves_arm64_under_wow64_and_prism_emulation(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+    import sysconfig
+
+    monkeypatch.setattr(local_hardware.platform, 'system', lambda: 'Windows')
+    monkeypatch.setattr(local_hardware.platform, 'machine', lambda: 'AMD64')
+    for proc, native, plat, expected in [
+        (0x8664, 0xAA64, 'win-amd64', 'ARM64'),
+        (0, 0xAA64, 'win-amd64', 'ARM64'),
+        (0, 0xAA64, 'win-arm64', 'AMD64'),
+    ]:
+        def query(_handle, proc_ptr, native_ptr, p=proc, n=native) -> int:
+            proc_ptr._obj.value, native_ptr._obj.value = p, n
+            return 1
+
+        kernel32 = SimpleNamespace(
+            GlobalMemoryStatusEx=lambda _ref: 0,
+            GetCurrentProcess=Mock(return_value=1),
+            IsWow64Process2=query,
+        )
+        monkeypatch.setattr(ctypes, 'windll', SimpleNamespace(kernel32=kernel32), raising=False)
+        monkeypatch.setattr(sysconfig, 'get_platform', lambda plat=plat: plat)
+        assert local_hardware.host().arch == expected
+
+
 def check_distinguish_empty_inventory_from_invalid_output(
     monkeypatch: pytest.MonkeyPatch, output: str, expected: tuple[local_hardware.NvidiaGpu, ...] | None,
 ) -> None:
@@ -102,24 +141,31 @@ def check_h3_checks_the_install_volume(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert target.exists() is has_install_dir
 
 
-def test_windows_arm_does_not_pass_x64_check(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    host = local_hardware.Host(system='Windows', arch='ARM64', memory_bytes=32 << 30)
-    monkeypatch.setattr(local_hardware, 'host', lambda: host)
+def test_windows_arm64_and_x64_pass_os_check_while_other_hosts_fail(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(local_hardware, 'nvidia_gpus', lambda: ())
-    rows = hardware.checks(['t2v'], tmp_path)['checks']
-    os_check = next(row for row in rows if row['id'] == 'os')
-    assert not os_check['ok']
-    assert os_check['detected'] == 'Windows ARM64'
+    for system, arch, ok, label in [
+        ('Windows', 'AMD64', True, 'Windows x64'),
+        ('Windows', 'ARM64', True, 'Windows ARM64'),
+        ('Windows', 'x86', False, 'Windows x86'),
+        ('Linux', 'x86_64', False, 'Linux x86_64'),
+    ]:
+        host = local_hardware.Host(system=system, arch=arch, memory_bytes=32 << 30)
+        monkeypatch.setattr(local_hardware, 'host', lambda host=host: host)
+        rows = hardware.checks(['t2v'], tmp_path)['checks']
+        os_check = next(row for row in rows if row['id'] == 'os')
+        assert os_check['ok'] is ok
+        assert os_check['detected'] == label
+        assert os_check['required'] == 'Windows x64 / ARM64'
 
 
-def test_h3_install_and_start_require_windows_x64(tmp_path_factory):
-    for arch, supported in [('AMD64', True), ('x86_64', True), ('ARM64', False)]:
+def test_h3_install_and_start_require_supported_windows_arch(tmp_path_factory):
+    for arch, supported in [('AMD64', True), ('x86_64', True), ('ARM64', True), ('aarch64', True), ('x86', False)]:
         with pytest.MonkeyPatch.context() as monkeypatch:
             tmp_path = tmp_path_factory.mktemp('case')
-            check_h3_install_and_start_require_windows_x64(monkeypatch, tmp_path, arch, supported)
+            check_h3_install_and_start_require_supported_windows_arch(monkeypatch, tmp_path, arch, supported)
 
 
-def check_h3_install_and_start_require_windows_x64(
+def check_h3_install_and_start_require_supported_windows_arch(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, arch: str, supported: bool,
 ) -> None:
     monkeypatch.setattr(platform, 'system', lambda: 'Windows')

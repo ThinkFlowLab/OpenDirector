@@ -106,18 +106,30 @@ def exercise(workspace, weights, received):
             server.should_exit = True
             thread.join(30)
         assert record['state'] == 'ready' and record['configId'] and record['accelerated'], record
+        expected_arch = catalog.windows_arch(local_hardware.host().arch)
+        assert expected_arch in ('x64', 'arm64'), expected_arch
         subprocess.run([layout.python, '-s', '-X', 'utf8', '-c', '''
-import ctypes, sys, torch, torchvision, torchaudio
+import ctypes, struct, sys, torch, torchvision, torchaudio
 from pathlib import Path
+def pe_machine(path):
+    data = Path(path).read_bytes()
+    offset = struct.unpack_from('<I', data, 0x3C)[0]
+    return struct.unpack_from('<H', data, offset + 4)[0]
+is_arm64 = sys.argv[1] == 'arm64'
+expected_machine = 0xAA64 if is_arm64 else 0x8664
+assert pe_machine(sys.executable) == expected_machine, hex(pe_machine(sys.executable))
 for dll in ('msvcp140.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140_threads.dll'):
     name = ctypes.create_unicode_buffer(32768)
     handle = ctypes.c_void_p(ctypes.WinDLL(dll)._handle)
     assert ctypes.windll.kernel32.GetModuleFileNameW(handle, name, len(name))
-    assert Path(name.value).samefile(Path(sys.executable).with_name(dll)), name.value
+    loaded = Path(name.value)
+    assert loaded.samefile(Path(sys.executable).with_name(dll)), name.value
+    assert pe_machine(loaded) == expected_machine, (dll, hex(pe_machine(loaded)))
     print('App-local runtime:', dll)
 print(sys.version, torch.__version__, torch.version.cuda)
-assert sys.version_info[:2] == (3, 13) and torch.version.cuda == '13.0'
-'''], check=True)
+expected_python, expected_cuda = ((3, 14), '13.4') if is_arm64 else ((3, 13), '13.0')
+assert sys.version_info[:2] == expected_python and torch.version.cuda == expected_cuda
+''', expected_arch], check=True)
         assert sorted(received) == sorted(item.path for item in weights), received
         assert all((layout.models / item.path).read_bytes() == item.path.encode() for item in weights)
         print('MOSS fresh deployment reached ready with installed packages and verified fixture weights')

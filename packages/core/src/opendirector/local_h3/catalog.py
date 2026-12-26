@@ -7,6 +7,7 @@ and INT8 video VAE.
 """
 from __future__ import annotations
 
+import platform
 from dataclasses import dataclass
 
 from opendirector.domain.providers.local_catalog import Recipe
@@ -77,15 +78,22 @@ MODEL_FOLDERS = ('diffusion_models', 'text_encoders', 'vae', 'loras')
 
 EXTRACTOR = Artifact('ip7z/7zip/releases/download/26.06/7zr.exe', 600064,
                      'e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc')
-PORTABLE = Artifact(
+PORTABLE_X64 = Artifact(
     f'Comfy-Org/ComfyUI/releases/download/v{COMFYUI_VERSION}/ComfyUI_windows_portable_nvidia.7z',
     2061674932, 'e9b0c0ca2cb171082f814489e106e377aaa20034aa3a9acb3ffd32667e95405d')
-MSVC = Artifact(
+PORTABLE_ARM64 = Artifact(
+    f'Comfy-Org/ComfyUI/releases/download/v{COMFYUI_VERSION}/ComfyUI_windows_portable_nvidia_arm64.7z',
+    1895865453, '1776b6b8256b2dbb12a58c4614f486890953cf445297a827533ce22da7d5a726')
+MSVC_X64 = Artifact(
     'c2/6e/7ba5696e9d8c1bcb01352f06e441497c308e84f75aba598400646ab31ca7/'
     'msvc_runtime-14.51.36231-cp313-cp313-win_amd64.whl',
     2052033, 'f3c3ac4f733a774f6ae209567e533bfde6f72dc1c10977733bfe09ce01e5b624')
+MSVC_ARM64 = Artifact(
+    '72/9e/41b6b4d354f4f4a0c95d0071513c7d9d2a01e6d8589ceef279fc1219627e/'
+    'msvc_runtime-14.51.36231-cp314-cp314-win_arm64.whl',
+    3571701, '5def206b61611097a03a64a3c2f8e0fa7e78e5e57ccd310fc1c83c8e2b75cafa')
 MSVC_LIBRARIES = ('msvcp140.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140_threads.dll')
-RUNTIME_ARTIFACTS = (PORTABLE, EXTRACTOR, MSVC)
+HOST_REQUIREMENT = 'Windows x64 / ARM64 · NVIDIA CUDA'
 
 EXTRA_BYTES = 12 * 1024 ** 3
 
@@ -128,15 +136,44 @@ MODEL_ID = 'minimax-h3-lite'
 LICENSE = 'GPL-3.0 (ComfyUI) + MiniMax H3 Community License'
 
 
+def windows_arch(arch: str) -> str | None:
+    lowered = arch.lower()
+    if lowered in ('amd64', 'x86_64', 'x64'):
+        return 'x64'
+    if lowered in ('arm64', 'aarch64'):
+        return 'arm64'
+    return None
+
+
+def runtime_artifacts(arch: str | None = None) -> tuple[Artifact, Artifact, Artifact]:
+    if windows_arch(platform.machine() if arch is None else arch) == 'arm64':
+        return (PORTABLE_ARM64, EXTRACTOR, MSVC_ARM64)
+    return (PORTABLE_X64, EXTRACTOR, MSVC_X64)
+
+
+def portable_artifact(arch: str | None = None) -> Artifact:
+    return runtime_artifacts(arch)[0]
+
+
+def host_label(system: str, arch: str) -> str:
+    if system == 'Windows':
+        target = windows_arch(arch)
+        if target == 'x64':
+            return 'Windows x64'
+        if target == 'arm64':
+            return 'Windows ARM64'
+    return f'{system} {arch}'
+
+
 def supported_host(system: str, arch: str) -> bool:
-    return system == 'Windows' and arch.lower() in ('amd64', 'x86_64', 'x64')
+    return system == 'Windows' and windows_arch(arch) is not None
 
 
 def library_recipe(*, system: str, arch: str) -> Recipe:
     return Recipe(id='comfyui-h3-lite', model_id=MODEL_ID, name='MiniMax H3 Lite', kind='video',
                   engine='comfyui', backend='cuda', capabilities=CAPABILITY_IDS,
                   actions=('deploy', 'start', 'stop', 'restart', 'remove'),
-                  setup='h3', requirement='Windows x64 · NVIDIA CUDA',
+                  setup='h3', requirement=HOST_REQUIREMENT,
                   platform_supported=supported_host(system, arch),
                   download_bytes=artifact_bytes(artifacts_for(CAPABILITY_IDS)),
                   license=LICENSE)

@@ -83,7 +83,7 @@ ENGLISH_BY_CODE = {
     'local_h3_not_running': 'The local H3 runtime is not running. Start it before generating.',
     'local_h3_installing': 'The local H3 runtime is already being installed.',
     'local_h3_license': 'Installing downloads and runs ComfyUI (GPL-3.0) and the MiniMax H3 weights. Confirm the license first.',
-    'local_h3_platform': 'The local H3 runtime only supports Windows x64.',
+    'local_h3_platform': 'The local H3 runtime only supports Windows (x64 or ARM64).',
     'local_h3_space': 'Not enough free disk space for the local H3 runtime.',
     'local_h3_start': 'The local H3 runtime failed to start. Check the runtime log.',
     'local_h3_timeout': 'The local H3 runtime did not become ready in time.',

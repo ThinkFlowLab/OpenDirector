@@ -1,6 +1,6 @@
 # Local H3 runtime
 
-New Windows deployments of MiniMax H3 Lite, MOSS-Image-SFT and MiniMax-H3-Image share the official ComfyUI 0.49.0 NVIDIA portable build. It includes Python 3.13 and PyTorch 2.14.1+cu130. No system Git, Python or pip is required.
+New Windows deployments of MiniMax H3 Lite, MOSS-Image-SFT and MiniMax-H3-Image share the official ComfyUI 0.49.0 NVIDIA portable build matching the Windows host architecture: x64 (`ComfyUI_windows_portable_nvidia.7z`, Python 3.13, PyTorch 2.14.1+cu130) or ARM64 (`ComfyUI_windows_portable_nvidia_arm64.7z`, Python 3.14, PyTorch 2.16.0.dev20261026+cu134). No system Git, Python or pip is required.
 
 The version and portable package digest identify the engine directory. A cross-process file lock covers setup and verification and is released before downloading weights. Processes, ports, inputs, outputs, user settings and logs remain separate. Existing standalone installations keep their directories.
 
@@ -10,8 +10,8 @@ The version and portable package digest identify the engine directory. A cross-p
 
 | Component | Source | Size |
 | --- | --- | --- |
-| ComfyUI NVIDIA portable | GitHub Releases or gh-proxy.com | ~2.06 GB download, ~4.6 GB extracted |
-| App-local C++ runtime | Pinned `msvc-runtime 14.51.36231` from PyPI. Verify size and SHA-256 and extract only three DLLs beside embedded Python | ~2 MB download |
+| ComfyUI NVIDIA portable | GitHub Releases or gh-proxy.com | ~2.06 GB download / ~4.6 GB extracted (x64), or ~1.90 GB download / ~4.1 GB extracted (ARM64) |
+| App-local C++ runtime | Pinned `msvc-runtime 14.51.36231` from PyPI (`cp313-win_amd64` on x64, `cp314-win_arm64` on ARM64). Verify size and SHA-256 and extract only three DLLs beside embedded Python | ~2 MB (x64) or ~3.6 MB (ARM64) download |
 | Diffusion model `minimax_h3_fl2va_pruned_w6a8` | `Comfy-Org/minimax-H3` on ModelScope | 15.98 GB |
 | Text encoder `qwen3vl_32b_minimax_h3_nvfp4_awq` | ModelScope | 15.69 GB |
 | Video VAE `minimax_h3_video_vae_int8_convrot` | ModelScope | 2.81 GB |
@@ -48,7 +48,7 @@ and `POST /api/local-models/frameworks/{id}/remove`.
 
 ## Requirements
 
-- Windows x64 with an NVIDIA GPU. 8 GB of VRAM runs the lite tier through
+- Windows x64 or Windows ARM64 with an NVIDIA GPU. 8 GB of VRAM runs the lite tier through
   ComfyUI dynamic loading; 16 GB or more is comfortable.
 - About 46.5 GiB of free disk space for t2v/i2v/flf2v (34.5 GiB of
   deduplicated weights plus a 12 GiB environment reserve); all four

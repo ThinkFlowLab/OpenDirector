@@ -11,6 +11,7 @@ from PIL import Image
 from generation_helpers import command, new_project, settled
 from test_creation_canvas_service import image_material
 from test_creation_generation_service import anyio_backend  # noqa: F401
+from opendirector import local_hardware
 from opendirector.agent.tools import AgentTools
 from opendirector.application.creation.creation_generation import CreationGeneration
 from opendirector.application.providers.local_engines import H3ImageEngine, LocalEngines
@@ -172,6 +173,8 @@ async def test_comfy_image_edit_persists_graph_result(tmp_path):
 
 @pytest.mark.parametrize('private', [False, True])
 def test_relocate_preserves_comfy_runtime_choice(tmp_path, monkeypatch, private):
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
     monkeypatch.setenv('OPENDIRECTOR_ROOT', str(tmp_path / 'app'))
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'old'))

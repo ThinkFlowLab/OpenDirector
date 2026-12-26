@@ -8,8 +8,12 @@ import platform
 import re
 import shutil
 import subprocess
+import sysconfig
 from dataclasses import dataclass
 from pathlib import Path
+
+_WIN_NATIVE_ARCH = {0xAA64: 'ARM64', 0x8664: 'AMD64'}
+_WIN_PROCESS_ARCH = {'win-arm64': 'ARM64', 'win-amd64': 'AMD64'}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -38,13 +42,42 @@ class MemoryStatus(ctypes.Structure):
     ]
 
 
+def _wow64_native_arch() -> str | None:
+    if not hasattr(ctypes, 'windll'):
+        return None
+    try:
+        kernel32 = ctypes.windll.kernel32
+        query = getattr(kernel32, 'IsWow64Process2', None)
+        if query is None:
+            return None
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        query.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort)]
+        query.restype = ctypes.c_int
+        process_machine = ctypes.c_ushort(0)
+        native_machine = ctypes.c_ushort(0)
+        if not query(kernel32.GetCurrentProcess(), ctypes.byref(process_machine), ctypes.byref(native_machine)):
+            return None
+        native = _WIN_NATIVE_ARCH.get(native_machine.value)
+        if native is None:
+            return None
+        if process_machine.value != 0:
+            return native
+        process_arch = _WIN_PROCESS_ARCH.get(sysconfig.get_platform().lower())
+        return native if process_arch != native else None
+    except (AttributeError, OSError):
+        return None
+
+
 def host() -> Host:
     system = platform.system()
     if system == 'Windows':
-        status = MemoryStatus()
-        status.length = ctypes.sizeof(status)
-        has_status = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
-        memory = status.total_phys if has_status else None
+        if hasattr(ctypes, 'windll'):
+            status = MemoryStatus()
+            status.length = ctypes.sizeof(status)
+            has_status = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+            memory = status.total_phys if has_status else None
+        else:
+            memory = None
     elif system == 'Linux':
         try:
             pages = os.sysconf('SC_PHYS_PAGES')
@@ -60,7 +93,8 @@ def host() -> Host:
             memory = None
     else:
         memory = None
-    return Host(system=system, arch=platform.machine(), memory_bytes=memory)
+    arch = (_wow64_native_arch() if system == 'Windows' else None) or platform.machine()
+    return Host(system=system, arch=arch, memory_bytes=memory)
 
 
 def os_name(system: str | None = None) -> str:
@@ -115,6 +149,8 @@ def nvidia_gpus(*, usage: bool = False) -> tuple[NvidiaGpu, ...] | None:
             uuid, name, memory, driver = (field.strip() for field in row)
             if not uuid or not name or not driver:
                 return None
+            if uuid.startswith('DLA-'):
+                continue
             devices.append(NvidiaGpu(
                 uuid=uuid, name=name, vram_mb=int(memory), driver=driver,
                 used_mb=int(used) if used.isdecimal() else None,

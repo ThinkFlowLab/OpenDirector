@@ -1,6 +1,6 @@
 # 本地 H3 运行时
 
-Windows 新部署的 MiniMax H3 Lite、MOSS-Image-SFT 与 MiniMax-H3-Image 共享官方 ComfyUI 0.49.0 NVIDIA 便携包。包内含 Python 3.13 和 PyTorch 2.14.1+cu130，无需系统 Git、Python 或 pip。
+Windows 新部署的 MiniMax H3 Lite、MOSS-Image-SFT 与 MiniMax-H3-Image 按宿主机架构共享官方 ComfyUI 0.49.0 NVIDIA 便携包：x64 使用 `ComfyUI_windows_portable_nvidia.7z`（内含 Python 3.13 和 PyTorch 2.14.1+cu130），ARM64 使用 `ComfyUI_windows_portable_nvidia_arm64.7z`（内含 Python 3.14 和 PyTorch 2.16.0.dev20261026+cu134），均无需系统 Git、Python 或 pip。
 
 引擎目录按版本和便携包摘要区分。跨进程文件锁保护安装和校验，下载模型权重时释放锁。各模型保留独立的进程、端口、输入输出、用户配置和日志。已有独立运行时继续使用原目录。
 
@@ -10,8 +10,8 @@ Windows 新部署的 MiniMax H3 Lite、MOSS-Image-SFT 与 MiniMax-H3-Image 共�
 
 | 组件 | 来源 | 大小 |
 | --- | --- | --- |
-| ComfyUI NVIDIA 便携包 | GitHub Releases 或 gh-proxy.com | 下载约 2.06 GB，解压后约 4.6 GB |
-| 本地 C++ 运行库 | PyPI 上固定的 `msvc-runtime 14.51.36231`，校验大小和 SHA-256，仅提取三个 DLL 到内嵌 Python 目录 | 下载约 2 MB |
+| ComfyUI NVIDIA 便携包 | GitHub Releases 或 gh-proxy.com | 下载约 2.06 GB、解压约 4.6 GB（x64），或下载约 1.90 GB、解压约 4.1 GB（ARM64） |
+| 本地 C++ 运行库 | PyPI 上固定的 `msvc-runtime 14.51.36231`（x64 用 `cp313-win_amd64`，ARM64 用 `cp314-win_arm64`），校验大小和 SHA-256，仅提取三个 DLL 到内嵌 Python 目录 | 下载约 2 MB（x64）或约 3.6 MB（ARM64） |
 | 扩散模型 `minimax_h3_fl2va_pruned_w6a8` | ModelScope `Comfy-Org/minimax-H3` | 15.98 GB |
 | 文本编码器 `qwen3vl_32b_minimax_h3_nvfp4_awq` | ModelScope | 15.69 GB |
 | 视频 VAE `minimax_h3_video_vae_int8_convrot` | ModelScope | 2.81 GB |
@@ -45,7 +45,7 @@ ModelScope 的真实 Range 下载速度，选择更快的可用来源。传输�
 
 ## 环境要求
 
-- Windows x64 + NVIDIA 显卡。8 GB 显存可通过 ComfyUI 动态加载运行轻量档，
+- Windows x64 或 Windows ARM64 + NVIDIA 显卡。8 GB 显存可通过 ComfyUI 动态加载运行轻量档，
   16 GB 以上更宽裕。
 - 仅安装文生视频/图生视频/首尾帧需约 46.5 GiB 可用磁盘（去重后 34.5 GiB
   权重 + 12 GiB 环境预留）；四项能力全选约需 63.2 GiB（去重后 51.2 GiB 权重）。

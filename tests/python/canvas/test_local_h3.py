@@ -775,7 +775,7 @@ def test_space_plan_deduplicates_shared_weights_and_reports_runtime(tmp_path, mo
     monkeypatch.setattr(local_hardware, 'existing_parent', lambda path: SimpleNamespace(
         stat=lambda: SimpleNamespace(st_dev=1)))
     monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 200 << 30)
-    runtime_download = sum(item.size for item in catalog.RUNTIME_ARTIFACTS)
+    runtime_download = sum(item.size for item in catalog.runtime_artifacts(local_hardware.host().arch))
     frame = catalog.artifacts_for(['t2v'])
     all_files = catalog.artifacts_for(catalog.CAPABILITY_IDS)
     frame_plan = space_plan(root, models, ['t2v'], runtime_ready=False)
@@ -856,11 +856,11 @@ def test_space_plan_runtime_partial_cache_and_ready_state(tmp_path, monkeypatch)
     chunk = 1024 * 1024
     monkeypatch.setattr(modelscope, 'CHUNK_BYTES', chunk)
     portable_payload = b'p' * (3 * chunk)
-    portable = catalog.Artifact(catalog.PORTABLE.filename, len(portable_payload),
+    portable = catalog.Artifact(catalog.portable_artifact(local_hardware.host().arch).filename, len(portable_payload),
                                 hashlib.sha256(portable_payload).hexdigest())
     extractor = catalog.Artifact('7zr.exe', chunk, hashlib.sha256(b'e' * chunk).hexdigest())
     msvc = catalog.Artifact('msvc.whl', chunk, hashlib.sha256(b'm' * chunk).hexdigest())
-    monkeypatch.setattr(catalog, 'RUNTIME_ARTIFACTS', (portable, extractor, msvc))
+    monkeypatch.setattr(catalog, 'runtime_artifacts', lambda arch=None: (portable, extractor, msvc))
     monkeypatch.setattr(catalog, 'EXTRA_BYTES', 4 * chunk)
     root, models = tmp_path / 'root', tmp_path / 'models'
     monkeypatch.setattr(local_hardware, 'existing_parent', lambda path: SimpleNamespace(
@@ -876,7 +876,7 @@ def test_space_plan_runtime_partial_cache_and_ready_state(tmp_path, monkeypatch)
         'done': [[0, 0, chunk - 1]]}), encoding='utf-8')
     weights = catalog.artifact_bytes(catalog.artifacts_for(['t2v']))
     partial = space_plan(root, models, ['t2v'], runtime_ready=False)
-    remaining_runtime = sum(item.size for item in catalog.RUNTIME_ARTIFACTS) - chunk
+    remaining_runtime = sum(item.size for item in catalog.runtime_artifacts()) - chunk
     assert partial['runtime']['state'] == 'partial'
     assert partial['runtime']['cachedBytes'] == chunk
     assert partial['runtime']['remainingDownloadBytes'] == remaining_runtime
@@ -917,9 +917,9 @@ def test_h3_corrupt_runtime_archive_is_not_reusable_cache(tmp_path, monkeypatch)
     from opendirector.local_h3.installer import Installer
 
     payload = b'good' * 16
-    portable = catalog.Artifact(catalog.PORTABLE.filename, len(payload),
+    portable = catalog.Artifact(catalog.portable_artifact(local_hardware.host().arch).filename, len(payload),
                                 hashlib.sha256(payload).hexdigest())
-    monkeypatch.setattr(catalog, 'RUNTIME_ARTIFACTS', (portable,))
+    monkeypatch.setattr(catalog, 'runtime_artifacts', lambda arch=None: (portable,))
     monkeypatch.setattr(catalog, 'EXTRA_BYTES', 1024)
     root, models = tmp_path / 'root', tmp_path / 'models'
     installer = Installer(root)
@@ -1099,7 +1099,7 @@ def test_h3_checks_oserror_fallback_keeps_plan_shape_and_ready_long_term(tmp_pat
     assert fallback['totals']['cachedBytes'] == 256
     assert fallback['ok'] is False
 
-    runtime_download = sum(item.size for item in catalog.RUNTIME_ARTIFACTS)
+    runtime_download = sum(item.size for item in catalog.runtime_artifacts(local_hardware.host().arch))
     missing = checks(['t2v'], root, models, runtime_ready=False)['space']
     assert missing['verifiedArtifacts'] == []
     assert missing['runtime']['state'] == 'missing'
@@ -1211,7 +1211,7 @@ def test_h3_corrupt_same_size_weight_excluded_from_plan_and_install(tmp_path, mo
     free = fresh_needed - 1
     monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: free)
     plan = space_plan(root, models, ['t2v'], runtime_ready=False)
-    runtime_download = sum(artifact.size for artifact in catalog.RUNTIME_ARTIFACTS)
+    runtime_download = sum(artifact.size for artifact in catalog.runtime_artifacts(local_hardware.host().arch))
     assert plan['verifiedArtifacts'] == []
     assert plan['totals']['cachedBytes'] == 0
     assert plan['totals']['newDownloadBytes'] == item.size + runtime_download
@@ -1470,7 +1470,7 @@ def test_space_plan_splits_volumes_and_reports_deficit(tmp_path, monkeypatch):
     assert len(plan['volumes']) == 2
     runtime_row, weights_row = plan['volumes']
     weights = catalog.artifact_bytes(catalog.artifacts_for(['t2v', 'r2v']))
-    runtime_download = sum(item.size for item in catalog.RUNTIME_ARTIFACTS)
+    runtime_download = sum(item.size for item in catalog.runtime_artifacts(local_hardware.host().arch))
     for row in plan['volumes']:
         assert set(row) >= {'volume', 'freeBytes', 'newDownloadBytes', 'longTermBytes',
                             'installPeakBytes', 'cachedBytes', 'deficitBytes'}

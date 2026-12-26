@@ -204,7 +204,7 @@ def runtime_space(root: Path, runtime_ready: bool, runtime_dir: Path | None = No
                 'remainingDownloadBytes': 0, 'reserveBytes': 0, 'longTermBytes': occupied}
     package_cached = 0
     remaining_download = 0
-    for item in catalog.RUNTIME_ARTIFACTS:
+    for item in catalog.runtime_artifacts(local_hardware.host().arch):
         target = runtime_dir / item.filename
         if modelscope.verify(target, item.size, item.sha256):
             cached = item.size
@@ -344,7 +344,7 @@ def checks(capabilities: list[str] | tuple[str, ...] | None, root: Path,
     devices = local_hardware.nvidia_gpus()
     detected_gpu = largest_gpu(devices or ())
     host = local_hardware.host()
-    is_windows_x64 = catalog.supported_host(host.system, host.arch)
+    is_supported_windows = catalog.supported_host(host.system, host.arch)
     ram = host.memory_bytes or 0
     models_path = models or root
     try:
@@ -392,9 +392,9 @@ def checks(capabilities: list[str] | tuple[str, ...] | None, root: Path,
         free = needed = 0
         disk_ok = True
     rows = [
-        {'id': 'os', 'ok': is_windows_x64,
-         'detected': 'Windows x64' if is_windows_x64 else f'{host.system} {host.arch}',
-         'required': 'Windows x64'},
+        {'id': 'os', 'ok': is_supported_windows,
+         'detected': catalog.host_label(host.system, host.arch),
+         'required': 'Windows x64 / ARM64'},
         {'id': 'gpu', 'ok': detected_gpu is not None,
          'detected': detected_gpu.name if detected_gpu else '未检测到',
          'required': 'NVIDIA GeForce（驱动 ≥ 580）'},

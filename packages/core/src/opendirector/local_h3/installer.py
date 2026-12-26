@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -30,10 +29,7 @@ from opendirector.local_h3.hardware import (
     require_space, runtime_space, weight_path,
 )
 
-MSVC = catalog.MSVC
 MSVC_LIBRARIES = catalog.MSVC_LIBRARIES
-EXTRACTOR = catalog.EXTRACTOR
-PORTABLE = catalog.PORTABLE
 
 
 @dataclass
@@ -55,7 +51,7 @@ class Layout:
     def python(self) -> Path: return self.portable / 'python_embeded' / 'python.exe'
 
     def select_runtime(self) -> None:
-        if not self.portable.is_dir():
+        if catalog.windows_arch(local_hardware.host().arch) == 'arm64' or not self.portable.is_dir():
             self.shared = shared_runtime()
 
     def temporary_env(self) -> dict[str, str]:
@@ -157,7 +153,8 @@ def managed_runtime_root(name: str) -> Path:
 
 
 def shared_runtime() -> Path:
-    return managed_runtime_root('engines') / f'comfyui-nvidia-{catalog.COMFYUI_VERSION}-{PORTABLE.sha256[:12]}'
+    portable = catalog.portable_artifact(local_hardware.host().arch)
+    return managed_runtime_root('engines') / f'comfyui-nvidia-{catalog.COMFYUI_VERSION}-{portable.sha256[:12]}'
 
 
 def runtime_lock_path(layout: Layout) -> Path:
@@ -240,7 +237,11 @@ class Installer:
 
     @property
     def platform_ok(self) -> bool:
-        return catalog.supported_host(platform.system(), platform.machine())
+        host = local_hardware.host()
+        return catalog.supported_host(host.system, host.arch)
+
+    def runtime_artifacts(self) -> tuple[catalog.Artifact, catalog.Artifact, catalog.Artifact]:
+        return catalog.runtime_artifacts(local_hardware.host().arch)
 
     def _run(self, args, cwd: Path | None = None) -> str:
         env = {**os.environ, **self.layout.temporary_env(),
@@ -292,22 +293,23 @@ class Installer:
             return self._version()
         directory = layout.portable.parent
         directory.mkdir(parents=True, exist_ok=True)
-        route = SourceRoute(config_root(), 'comfyui-portable', '/' + ORIGINS['github'] + PORTABLE.path)
+        portable_artifact, extractor_artifact, msvc_artifact = self.runtime_artifacts()
+        route = SourceRoute(config_root(), 'comfyui-portable', '/' + ORIGINS['github'] + portable_artifact.path)
 
         def portable(endpoint):
             prefix = ORIGINS['github']
             if endpoint != ORIGINS['comfyui-portable']:
                 prefix = endpoint + '/' + prefix
-            return (self._package(client, prefix, EXTRACTOR, directory),
-                    self._package(client, prefix, PORTABLE, directory))
+            return (self._package(client, prefix, extractor_artifact, directory),
+                    self._package(client, prefix, portable_artifact, directory))
 
         try:
             client, owned = self._client_or_new()
             try:
                 extractor, package = self._from_source(route, portable)
                 wheel = self._from_source(
-                    SourceRoute(config_root(), 'pypi', ORIGINS['pypi'] + MSVC.path),
-                    lambda prefix: self._package(client, prefix, MSVC, directory))
+                    SourceRoute(config_root(), 'pypi', ORIGINS['pypi'] + msvc_artifact.path),
+                    lambda prefix: self._package(client, prefix, msvc_artifact, directory))
             finally:
                 if owned:
                     client.close()

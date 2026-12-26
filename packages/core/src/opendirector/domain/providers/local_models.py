@@ -78,7 +78,7 @@ class CachedWeight(BaseModel):
 
 BUSY = frozenset({'preparing', 'downloading', 'starting', 'stopping'})
 ERRORS = {
-    'local_moss_cuda': ('请在 Windows x64 上使用 NVIDIA 显卡，检查驱动和 CUDA 是否可用。', 'Use an NVIDIA GPU on Windows x64 and check the driver and CUDA availability.'),
+    'local_moss_cuda': ('请在 Windows（x64 / ARM64）上使用 NVIDIA 显卡，检查驱动和 CUDA 是否可用。', 'Use an NVIDIA GPU on Windows (x64 or ARM64) and check the driver and CUDA availability.'),
     'local_cuda_memory': ('空闲显存不足。图片模型需要 16 GiB，音频模型需要 8 GiB。', 'Insufficient free GPU memory. Image models require 16 GiB and audio models require 8 GiB.'),
     'local_cuda_probe': ('无法读取 NVIDIA 显存，请检查驱动。', 'Cannot read NVIDIA memory. Check the driver.'),
     'local_cuda_weights': ('模型权重不完整或版本不匹配，请重试部署。', 'Model weights are incomplete or have a different revision. Retry deployment.'),

@@ -562,9 +562,11 @@ def test_portable_rejects_corruption_and_retries_without_touching_weights(tmp_pa
         for name in (*libraries, 'other.dll'):
             archive.writestr('msvc_runtime-14.51.36231.data/data/' + name, name.encode())
     runtime = wheel.getvalue()
-    monkeypatch.setattr(module, 'MSVC', catalog.Artifact('runtime.whl', len(runtime), hashlib.sha256(runtime).hexdigest()))
-    monkeypatch.setattr(module, 'EXTRACTOR', catalog.Artifact('7zr.exe', 2, hashlib.sha256(b'MZ').hexdigest()))
-    monkeypatch.setattr(module, 'PORTABLE', catalog.Artifact('runtime.7z', 4, hashlib.sha256(b'good').hexdigest()))
+    msvc_artifact = catalog.Artifact('runtime.whl', len(runtime), hashlib.sha256(runtime).hexdigest())
+    extractor_artifact = catalog.Artifact('7zr.exe', 2, hashlib.sha256(b'MZ').hexdigest())
+    portable_artifact = catalog.Artifact('runtime.7z', 4, hashlib.sha256(b'good').hexdigest())
+    monkeypatch.setattr(catalog, 'runtime_artifacts',
+                        lambda arch=None: (portable_artifact, extractor_artifact, msvc_artifact))
     requests = []
 
     async def probe(client, name, endpoint, sample, timeout):
@@ -625,6 +627,48 @@ def test_portable_rejects_corruption_and_retries_without_touching_weights(tmp_pa
         assert weight.read_bytes() == b'weight' and incomplete.exists()
         layout.python.with_name('msvcp140_atomic_wait.dll').unlink()
         assert not installer.runtime_ready()
+
+
+def test_comfyui_runtime_selection_separates_windows_x64_and_arm64(tmp_path, monkeypatch):
+    from opendirector import local_hardware
+    from opendirector.local_h3 import catalog, hardware, installer as module
+
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
+    monkeypatch.setenv('HF_HUB_CACHE', str(tmp_path / 'hub'))
+    x64_bundle = catalog.runtime_artifacts('AMD64')
+    arm64_bundle = catalog.runtime_artifacts('ARM64')
+    assert x64_bundle == (catalog.PORTABLE_X64, catalog.EXTRACTOR, catalog.MSVC_X64)
+    assert arm64_bundle == (catalog.PORTABLE_ARM64, catalog.EXTRACTOR, catalog.MSVC_ARM64)
+    assert catalog.runtime_artifacts('aarch64') == arm64_bundle
+    assert catalog.PORTABLE_ARM64.filename == 'ComfyUI_windows_portable_nvidia_arm64.7z'
+    assert 'win_arm64.whl' in catalog.MSVC_ARM64.filename
+    assert len(catalog.PORTABLE_ARM64.sha256) == 64 and len(catalog.MSVC_ARM64.sha256) == 64
+
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30))
+    x64_dir = module.shared_runtime()
+    x64_space = hardware.runtime_space(tmp_path / 'x64', False)
+    assert x64_dir.name == f'comfyui-nvidia-{catalog.COMFYUI_VERSION}-{catalog.PORTABLE_X64.sha256[:12]}'
+    assert x64_space['remainingDownloadBytes'] == sum(item.size for item in x64_bundle)
+
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='ARM64', memory_bytes=64 << 30))
+    arm64_dir = module.shared_runtime()
+    arm64_space = hardware.runtime_space(tmp_path / 'arm64', False)
+    assert arm64_dir.name == f'comfyui-nvidia-{catalog.COMFYUI_VERSION}-{catalog.PORTABLE_ARM64.sha256[:12]}'
+    assert arm64_dir != x64_dir
+    assert arm64_space['remainingDownloadBytes'] == sum(item.size for item in arm64_bundle)
+    assert module.Installer().runtime_artifacts() == arm64_bundle
+
+    legacy_root = tmp_path / 'legacy-h3'
+    legacy_portable = legacy_root / 'runtime' / f'portable-{catalog.COMFYUI_VERSION}'
+    legacy_portable.mkdir(parents=True)
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(legacy_root))
+    assert module.Installer().layout.shared == arm64_dir
+    assert legacy_portable.is_dir()
+    monkeypatch.setattr(local_hardware, 'host', lambda: local_hardware.Host(
+        system='Windows', arch='AMD64', memory_bytes=64 << 30))
+    assert module.Installer().layout.shared is None
 
 
 def test_comfyui_children_use_writable_model_temp_without_changing_host(tmp_path, monkeypatch):
