@@ -233,7 +233,7 @@ def _adapter_rules(config):
                      outputResolutions=['480P', '768P'], maxKeyframes=H3_KEYFRAMES,
                      referenceImageEdges=H3_REFERENCE_IMAGE_EDGES)
         return rules
-    if kind == 'video' and config.get('protocol') == 'vllm_omni' and adapter in {'fasth3', 'fasth3_dual'}:
+    if kind == 'video' and config.get('protocol') == 'vllm_omni' and adapter in {'h3', 'fasth3', 'fasth3_dual'}:
         rules.update(profile='fasth3-omni', allowedKinds=['text', 'image', 'video', 'audio'],
                      maxImages=9, maxVideos=3, maxAudios=3, imageBytes=30 * 1024 * 1024,
                      requestBytes=160 * 1024 * 1024, videoModes=['reference', 'control', 'continuation'],
@@ -331,6 +331,21 @@ def _adapter_rules(config):
 
 def model_input_rules(config):
     rules = _adapter_rules(config)
+    if rules['profile'] in {'fasth3-omni', 'vllm-omni-h3'} and config.get('videoInputs'):
+        plan = config['videoInputs']
+        modes = set(plan['modes'])
+        if rules['profile'] == 'vllm-omni-h3':
+            modes.intersection_update({'text', 'image', 'audio', 'first', 'continuation'})
+        slots = [role for key, role in [('first', 'first_frame'), ('last', 'last_frame')]
+                 if key in modes or 'pair' in modes]
+        allowed = ['reference'] if modes.intersection({'text', 'image', 'video', 'audio'}) else []
+        if slots:
+            allowed.append('first_frame')
+        allowed.extend(key for key in ('continuation', 'control') if key in modes)
+        rules.update(videoInputs=plan, videoModes=allowed, frameRoles=slots,
+                     maxImages=9 if 'image' in modes else len(slots),
+                     maxVideos=3 if 'video' in modes else int('control' in modes),
+                     maxAudios=3 if 'audio' in modes else 0)
     if config['kind'] == 'video':
         rules.setdefault('generateAudioOptions', [True, False] if config.get('protocol') in {'volcengine', 'bigmodel_video', 'higgsfield_open'} else [True])
     if config['kind'] == 'image' and rules['profile'] != 'vllm-omni-segmentation':
