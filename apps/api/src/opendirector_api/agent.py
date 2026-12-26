@@ -11,6 +11,7 @@ from pathlib import Path
 import threading
 import time
 from datetime import datetime, timezone
+from hashlib import sha256
 from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
 
@@ -1948,15 +1949,23 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 memory_store = None
                 try:
                     memory_store = MemoryStore(plan['directory'])
-                    memory_context = await asyncio.to_thread(
-                        agent_memory.prepare_memory_context,
-                        memory_store,
-                        memory_mode_value,
-                        references=references,
-                        assets=assets,
-                        conversation_id=chain.conversation_id,
-                        turn_id=turn_id,
+                    memory_context = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            agent_memory.prepare_memory_context,
+                            memory_store,
+                            memory_mode_value,
+                            references=references,
+                            assets=assets,
+                            conversation_id=chain.conversation_id,
+                            turn_id=turn_id,
+                            config_fingerprint=config_fingerprint_value,
+                            project_id=project_id,
+                        ),
+                        timeout=agent_memory.PREPARE_TIMEOUT_SECONDS,
                     )
+                except TimeoutError:
+                    logger.warning(f'agent.memory.context.timeout project_id={project_id} turn_id={turn_id}')
+                    memory_context = agent_memory.MemoryContext('', 0, None, {})
                 except Exception:
                     logger.exception(f'agent.memory.context.failed project_id={project_id} turn_id={turn_id}')
                     memory_context = agent_memory.MemoryContext('', 0, None, {})
@@ -1981,6 +1990,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
             if memory_prefix:
                 context[-1]['content'] = memory_prefix + agent_memory.MEMORY_SEPARATOR + (context[-1].get('content') or '')
                 memory_injected_version = memory_version_candidate
+            memory_fingerprint = (
+                'sha256:' + sha256(memory_prefix.encode('utf-8')).hexdigest()
+                if memory_prefix else None
+            )
             if memory_event and memory_prefix:
                 schedule_memory_event(project_id, memory_event)
             check_dispatch = segment_meta is not None or bool(task_record and task_record.get('referencedAssetIds'))
@@ -2010,6 +2023,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 skills=plan['available'],
                 conversation_id=chain.conversation_id,
                 config_fingerprint=config_fingerprint_value,
+                memory_fingerprint=memory_fingerprint,
                 image_capability=image_capability,
                 image_attachments=tuple(attachment_plan.selected),
                 observation_audit=observation_audit,
