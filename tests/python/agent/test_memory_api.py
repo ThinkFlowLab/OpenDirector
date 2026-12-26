@@ -620,6 +620,118 @@ def check_transition_lock_race_with_retired_directory(api, monkeypatch, tmp_path
         assert archived_store.state_path.read_bytes() == state_before
 
 
+def test_confirm_guard_prevents_retired_directory_recreation(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_api_case(tmp_path, monkeypatch) as api:
+            check_confirm_guard_prevents_retired_directory_recreation(api, monkeypatch, tmp_path)
+
+
+def check_confirm_guard_prevents_retired_directory_recreation(api, monkeypatch, tmp_path):
+    client, app, project, pid, project_dir, session = api
+    original_lease = LocalProjects.lease_db_write
+
+    @contextmanager
+    def extended_lease(self, *, timeout=20.0):
+        with original_lease(self, timeout=20.0) as db:
+            yield db
+
+    monkeypatch.setattr(LocalProjects, 'lease_db_write', extended_lease)
+    command = {'type': 'asset.writeText', 'commandId': str(uuid4()), 'projectId': str(pid),
+               'payload': {'name': 'shot.md', 'text': 'wide'}}
+    assert client.post(project + '/commands', json=command).json()['status'] == 'applied'
+    asset = client.get(project).json()['assets'][0]
+    ref = AssetRef(assetId=UUID(asset['id']), revision=asset['revision'],
+                   fingerprint=asset['fingerprint'], kind=asset['kind'])
+    store = MemoryStore(project_dir)
+    observation_id = _api_observation(store, pid, CONVERSATION_A, ref, summary='confirm race')
+    records_before = store.records_path.read_bytes() if store.records_path.exists() else None
+    state_before = store.state_path.read_bytes() if store.state_path.exists() else None
+    archive = tmp_path / 'archived-confirm-project'
+    monkeypatch.setattr(recycle, 'remove', lambda path, *, recoverable: path.rename(archive))
+    paused = threading.Event()
+    allow_write = threading.Event()
+    original_append = MemoryStore.append_record
+    original_replace = MemoryStore.replace_records
+
+    def pause_write():
+        if not paused.is_set():
+            paused.set()
+            assert allow_write.wait(10)
+
+    def paused_append(self, record):
+        pause_write()
+        return original_append(self, record)
+
+    def paused_replace(self, versions):
+        pause_write()
+        return original_replace(self, versions)
+
+    monkeypatch.setattr(MemoryStore, 'append_record', paused_append)
+    monkeypatch.setattr(MemoryStore, 'replace_records', paused_replace)
+    pool = ThreadPoolExecutor()
+    trash_done = threading.Event()
+    trash_result = {}
+    try:
+        pending = pool.submit(
+            client.post,
+            project + f'/memory/observations/{observation_id}/confirm',
+            params={'conversationId': str(CONVERSATION_A)},
+        )
+        assert paused.wait(5)
+
+        def retire():
+            try:
+                with TestClient(app, headers={
+                    'X-OpenDirector-Request': '1',
+                    'X-OpenDirector-Session': session,
+                }) as second:
+                    trash_result['released'] = second.delete('/api/creation/sessions/' + session)
+                    revision = second.get(project).json()['project']['revision']
+                    trash_result['response'] = second.post(project + '/commands', json={
+                        'type': 'project.trash',
+                        'commandId': str(uuid4()),
+                        'projectId': str(pid),
+                        'payload': {},
+                        'expectedVersions': [{
+                            'objectType': 'project',
+                            'id': str(pid),
+                            'revision': revision,
+                        }],
+                    })
+            except Exception as error:
+                trash_result['error'] = error
+            finally:
+                trash_done.set()
+
+        pool.submit(retire)
+        retired_first = trash_done.wait(1.0)
+        allow_write.set()
+        result = pending.result(timeout=10)
+        assert trash_done.wait(10)
+        assert 'error' not in trash_result, trash_result
+        assert trash_result['released'].status_code == 200, trash_result['released'].text
+        trashed = trash_result['response']
+        assert trashed.status_code == 200, trashed.text
+        assert trashed.json()['status'] != 'rejected', trashed.text
+        if retired_first:
+            assert result.status_code in {404, 409}, result.text
+            assert not project_dir.exists()
+            archived = MemoryStore(archive)
+            current_records = archived.records_path.read_bytes() if archived.records_path.exists() else None
+            assert current_records == records_before
+            if state_before is not None:
+                assert archived.state_path.read_bytes() == state_before
+        else:
+            assert result.status_code == 200, result.text
+            assert not project_dir.exists()
+            assert archive.is_dir()
+            assert len(MemoryStore(archive).read_versions()[0]) == 1
+    finally:
+        allow_write.set()
+        pool.shutdown()
+
+
 def test_records_do_not_leak_between_projects(api):
     client, _, project, pid, project_dir, _ = api
     store = MemoryStore(project_dir)

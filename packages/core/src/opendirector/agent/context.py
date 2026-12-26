@@ -73,7 +73,8 @@ class RunContext:
         if (
             saved['selection'] == selection
             and saved['messages'] == len(self.messages) - 1
-            and saved.get('memoryFingerprint') == self.memory_fingerprint
+            and 'memoryFingerprint' in saved
+            and saved['memoryFingerprint'] == self.memory_fingerprint
         ):
             return saved
         return None

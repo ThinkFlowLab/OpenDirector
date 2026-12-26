@@ -523,7 +523,7 @@ def test_opencode_resume_rejects_unexpected_or_changing_session_ids(tmp_path, mo
     engine_directory = tmp_path / 'agent-runs' / str(uuid4()) / 'work'
     engine_directory.mkdir(parents=True)
     previous = dict(sessionId='original', messages=2, directory=str(engine_directory),
-                    selection=dict(model='test-model', thinking='auto'))
+                    selection=dict(model='test-model', thinking='auto'), memoryFingerprint=None)
     saved.write_text(json.dumps(previous))
     source = 'import json; ' + '; '.join('print(' + repr(json.dumps(dict(
         type='text', sessionID=identity, part=dict(text='output')))) + ')' for identity in identities)

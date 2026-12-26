@@ -2466,6 +2466,36 @@ def check_native_session_reuse_resets_when_memory_changes(assistant, monkeypatch
     assert saved['memoryFingerprint'] is None
 
 
+def test_legacy_native_session_without_memory_fingerprint_is_not_resumed(assistant, monkeypatch, tmp_path):
+    client, path, _ = assistant
+    calls = []
+
+    async def stream(self, run):
+        saved = run.native_session({})
+        calls.append({
+            'resumed': saved['sessionId'] if saved else None,
+            'messages': [dict(item) for item in run.messages],
+        })
+        run.save_native_session('native-session', {})
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    first = frames(send(client, path, cid, 'first turn'))
+    assert first[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    directory, _ = _memory_directory(tmp_path, path.removesuffix('/assistant'))
+    session_file = directory / 'agent-runs' / 'default-sessions' / cid / 'session.json'
+    saved = json.loads(session_file.read_text(encoding='utf-8'))
+    saved.pop('memoryFingerprint')
+    session_file.write_text(json.dumps(saved), encoding='utf-8')
+    second = frames(send(client, path, cid, 'second turn'))
+    assert second[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert calls[0]['resumed'] is None
+    assert calls[1]['resumed'] is None
+    assert calls[1]['messages'][-1]['content'].endswith('second turn')
+    assert len(calls[1]['messages']) > len(calls[0]['messages'])
+
+
 @pytest.mark.parametrize('sender,reader', [('zh-CN', 'en-US'), ('en-US', 'zh-CN')])
 @pytest.mark.parametrize('mode', ['auto', 'ask'])
 def test_turn_failure_follows_reader_language(assistant, monkeypatch, sender, reader, mode):
