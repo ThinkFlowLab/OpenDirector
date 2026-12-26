@@ -642,9 +642,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
             } else if (!sameCanvasContent(current, rebased.merged)) {
               notify(t("canvas.workspace.conflict.autoMerged"));
             }
-            flushSync(() =>
-              setHistory((history) => ({ ...history, present: rebased.merged })),
-            );
+            setHistory((history) => ({ ...history, present: rebased.merged }));
           } catch (error) {
             if (active) notify(errorMessage(error));
           }
@@ -698,9 +696,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
             merged,
             invalidateScheduledAutosave,
           );
-          flushSync(() =>
-            setHistory((history) => ({ ...history, present: merged })),
-          );
+          setHistory((history) => ({ ...history, present: merged }));
           const created = next.nodes.filter((node) => !known.has(node.id));
           if (created.length) requestAnimationFrame(() => {
             // Installing the refresh restarts this listener. Its viewport work
