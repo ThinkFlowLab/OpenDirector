@@ -133,18 +133,26 @@ def _events(lines):
         yield json.loads(line[6:])
 
 
-def timed_admission(client, url: str, warmup: int, runs: int,
+def timed_admission(client, project_base: str, warmup: int, runs: int,
                     scans: list[str] | None) -> tuple[dict, int, list]:
     results = []
     subprocesses = 0
     calls = []
+    url = project_base + '/assistant/turns'
     for index in range(warmup + runs):
         turn_id = str(uuid4())
+        created = client.post(project_base + '/assistant/conversations',
+                              json={'id': str(uuid4())})
+        if created.status_code != 200:
+            raise RuntimeError(
+                f'conversation create failed: {created.status_code} {created.text}')
+        conversation_id = created.json()['conversationId']
         scan_start = len(scans) if scans is not None else 0
         with SpawnCounter() as counter:
             started = time.perf_counter()
             with client.stream('POST', url, json={
-                    'id': turn_id, 'runtime': 'default', 'text': f'hello {index}'}) as response:
+                    'id': turn_id, 'conversationId': conversation_id,
+                    'runtime': 'default', 'text': f'hello {index}'}) as response:
                 if response.status_code != 200:
                     raise RuntimeError(
                         f'assistant turn failed: {response.status_code} {response.read()}')
@@ -293,12 +301,12 @@ def main():
                     scans.append(str(root_path))
                     return original_collect(root_path)
                 skill_library._collect_readonly_root = collect
-            opened = client.post(f'/api/creation/projects/{project_id}/open')
+            project_base = f'/api/creation/projects/{project_id}'
+            opened = client.post(project_base + '/open')
             if opened.status_code != 200:
                 raise RuntimeError(f'project.open failed: {opened.status_code} {opened.text}')
-            turn_url = f'/api/creation/projects/{project_id}/assistant/turns'
             admission, admission_spawned, admission_calls = timed_admission(
-                client, turn_url, args.warmup, args.runs,
+                client, project_base, args.warmup, args.runs,
                 scans if original_collect is not None else None)
             admission['snapshot'] = snapshot_stats(project_directory)
         fixture_sizes = [
