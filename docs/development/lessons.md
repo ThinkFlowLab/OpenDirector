@@ -551,3 +551,9 @@ When work exposes a consequential risk or a recurring problem, add a lesson or u
 [PR #1330](https://github.com/ThinkFlowLab/OpenDirector/pull/1330) exposed two risks when routing MCP through an isolated CLI. Redirected text output can use a legacy encoding after a successful write, and large inline source arguments can prevent process startup. Check explicit UTF-8 across both streams, replay a Unicode write and compare the full persisted Motion source above the platform argument limit.
 
 通过隔离的 CLI 转发 MCP 请求时，写入成功后重定向输出仍可能使用旧编码，大段源码也可能超过进程参数上限。应核对输入输出编码，重放含中文和表情符号的写入，并逐字比较超过系统参数长度限制的动效源码与保存结果。
+
+## Closing a turn must not move tool rows
+
+- **Trigger:** Reconciling a harness's final result with the text already streamed to the chat. / 用 harness 的最终结果核对聊天中已经流式显示的文字。
+- **Lesson:** [Issue #710](https://github.com/ThinkFlowLab/OpenDirector/issues/710): agy joins every response step of a turn into `result.response`. The adapter read that as a revised reply and replaced the whole text. Tool rows are placed by text offset and only the text after the last row is the reply, so the reply lost its opening characters. The fake CLI returned only the last step, so its tests passed. / agy 会把本轮各段回复拼进 `result.response`，适配层误当成改写而整段替换。工具行按文字偏移定位，最后一行之后的文字才是正式回复，因此回复开头被截掉。替身 CLI 只返回末段，测试没有发现。
+- **Check:** Compare the final field with the streamed steps in a recorded real turn before trusting it. When a turn closes, assert the text after the last tool row, not only the full saved text. / 使用最终字段前，先用真实轨迹对照各段流式文字。收尾后断言最后一个工具行之后的文字，不能只核对保存的全文。
