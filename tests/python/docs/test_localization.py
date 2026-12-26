@@ -359,3 +359,345 @@ def test_library_index_errors_are_localized(code, chinese, english):
     assert message == english
     assert message != 'Project storage is busy. Try again shortly.'
     assert localized_error_for_language('en-US', chinese=chinese, status=409, code=code) == english
+
+
+def test_community_locale_fingerprints_and_fallbacks():
+    from opendirector_api.community_i18n import (
+        clear_community_locales,
+        direction_for_locale,
+        locale_for_language,
+        register_community_locale,
+        source_fingerprint,
+        unregister_community_locale,
+    )
+    from opendirector_api.localization import ENGLISH_BY_CODE, localized_decision_record
+
+    assert source_fingerprint('Hello {name}') == '80018fa4ae83dda7'
+    assert source_fingerprint({'one': '1 {count}', 'other': '{count} items'}) == 'cec33224793906ba'
+
+    codes = ['storage_busy', 'folder_changed', 'motion_provider_quota', 'folder_unavailable', 'generation_submission_unknown']
+    source = {code: ENGLISH_BY_CODE[code] for code in codes}
+    messages = {
+        'storage_busy': 'تخزين مشغول',
+        'folder_changed': 'رسالة قديمة',
+        'motion_provider_quota': 'حصة قديمة',
+        'generation_submission_unknown': 'حالة إرسال غير مؤكدة',
+    }
+    fingerprints = {
+        'storage_busy': source_fingerprint(source['storage_busy']),
+        'folder_changed': 'stale',
+        'motion_provider_quota': 'stale',
+        'generation_submission_unknown': source_fingerprint(source['generation_submission_unknown']),
+    }
+    from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
+    from opendirector.domain.library.url_import import URL_IMPORT_MESSAGES
+    from opendirector.domain.memory_errors import OBSERVATION_MESSAGES
+    from opendirector.domain.timeline_errors import TIMELINE_MESSAGES
+    clear_community_locales()
+    register_community_locale(
+        'ar-EG',
+        direction='rtl',
+        messages=messages,
+        source_fingerprints=fingerprints,
+    )
+    try:
+        assert locale_for_language('ar-EG') == 'ar-EG'
+        assert locale_for_language('ar') == 'ar-EG'
+        assert direction_for_locale('ar-EG') == 'rtl'
+        assert localized_error_for_language(
+            'ar-EG', chinese='项目存储正忙', status=409, code='storage_busy'
+        ) == 'تخزين مشغول'
+        assert localized_error_for_language(
+            'ar-EG', chinese='已切换文件夹', status=400, code='folder_changed'
+        ) == 'رسالة قديمة'
+        assert localized_error_for_language(
+            'ar-EG', chinese='任意', status=502, code='motion_provider_quota'
+        ) == ENGLISH_BY_CODE['motion_provider_quota']
+        assert localized_error_for_language(
+            'ar-EG', chinese='任意', status=400, code='folder_unavailable'
+        ) == ENGLISH_BY_CODE['folder_unavailable']
+        assert localized_error_for_language(
+            'zh-CN', chinese='项目存储正忙', status=409, code='storage_busy'
+        ) == '项目存储正忙'
+        issue = {'code': 'generation_submission_unknown', 'message': '原任务是否已提交尚不明确，请先核对该任务。'}
+        localized = localized_pipeline_issue('ar-EG', issue)
+        assert localized['message'] == 'حالة إرسال غير مؤكدة'
+        assert localized['localizedMessages']['ar-EG'] == 'حالة إرسال غير مؤكدة'
+        assert localized['localizedMessages']['en-US'] == ENGLISH_BY_CODE['generation_submission_unknown']
+        assert localized_pipeline_issue('zh-CN', issue)['localizedMessages'] == {
+            'zh-CN': issue['message'],
+            'en-US': ENGLISH_BY_CODE['generation_submission_unknown'],
+        }
+        assert localized_error_for_language(
+            'ar-EG', chinese='字体文件不能超过 32 MiB。', status=400, code='timeline_font_too_large'
+        ) == TIMELINE_MESSAGES['timeline_font_too_large'][1]
+        assert localized_error_for_language(
+            'ar-EG', chinese='缺少当前会话上下文，无法记录媒体观察。', status=422,
+            code='observation_context_missing',
+        ) == OBSERVATION_MESSAGES['observation_context_missing'][1]
+        assert localized_error_for_language(
+            'ar-EG', chinese='不能从本机或局域网地址下载视频。', status=400, code='url_import_private'
+        ) == URL_IMPORT_MESSAGES['url_import_private'][1]
+        assert localized_error_for_language(
+            'ar-EG', chinese=CONTRACT_MESSAGES['preview_expired'][0], status=409, code='preview_expired'
+        ) == ENGLISH_BY_CODE['preview_expired']
+        storyboard_limit = localized_error_for_language(
+            'ar-EG', chinese=CONTRACT_MESSAGES['storyboard_limit'][0], status=422,
+            code='storyboard_limit',
+        )
+        assert storyboard_limit == 'The request could not be applied to the current project state.'
+
+        register_community_locale(
+            'zh-TW',
+            direction='ltr',
+            messages={'storage_busy': '專案儲存空間忙碌'},
+            source_fingerprints={'storage_busy': source_fingerprint(source['storage_busy'])},
+        )
+        assert locale_for_language('zh-CN') == 'zh-CN'
+        assert locale_for_language('zh-TW') == 'zh-TW'
+        assert locale_for_language('zh-Hant') == 'zh-CN'
+        assert localized_error_for_language(
+            'zh-TW', chinese='项目存储正忙', status=409, code='storage_busy'
+        ) == '專案儲存空間忙碌'
+        decision = localized_decision_record(
+            {'errorCode': 'continuation_resume_failed', 'error': '接续启动失败'},
+            'zh-TW',
+        )
+        assert decision['error'] == ENGLISH_BY_CODE['continuation_resume_failed']
+        unregister_community_locale('zh-TW')
+
+        register_community_locale(
+            'en-GB',
+            direction='ltr',
+            messages={},
+            source_fingerprints={},
+        )
+        assert locale_for_language('en-US') == 'en-US'
+        assert locale_for_language('en-GB') == 'en-GB'
+        assert locale_for_language('en-AU') == 'en-US'
+        assert localized_error_for_language(
+            'en-US', chinese='项目存储正忙', status=409, code='storage_busy'
+        ) == source['storage_busy']
+        unregister_community_locale('en-GB')
+    finally:
+        unregister_community_locale('ar-EG')
+        unregister_community_locale('zh-TW')
+        unregister_community_locale('en-GB')
+    assert locale_for_language('ar-EG') == 'en-US'
+    assert direction_for_locale('ar-EG') == 'ltr'
+
+
+def test_community_validation_checks_placeholders_and_plural_forms():
+    from opendirector_api.community_i18n import (
+        validate_community_locale,
+        validate_message_entry,
+    )
+
+    assert validate_message_entry('Hello {name}', 'مرحبا {nom}', 'ar-EG')
+    assert validate_message_entry('Hello {name}', 'مرحبا {{name}}', 'ar-EG')
+    plural_source = {'one': '{count} item', 'other': '{count} items'}
+    plural_translation = {
+        'zero': 'لا عناصر',
+        'one': '{count} عنصر',
+        'two': '{count} عنصران',
+        'few': '{count} عناصر',
+        'other': '{count} عنصر',
+    }
+    problems = validate_message_entry(plural_source, plural_translation, 'ar-EG')
+    assert any('missing plural form "many"' in problem for problem in problems)
+    result = validate_community_locale(
+        'ar-EG',
+        {'greeting': 'Hello {name}', 'items': plural_source},
+        {'greeting': 'مرحبا {name}'},
+        {'greeting': 'stale'},
+    )
+    assert result['missing'] == ['items']
+    assert result['outdated'] == ['greeting']
+    assert result['problems'] == []
+
+
+def test_community_validation_stale_changes_retired_keys_and_plural_selection():
+    from opendirector_api.community_i18n import (
+        render_message,
+        source_fingerprint,
+        validate_community_locale,
+    )
+
+    source = {
+        'greeting': 'Hello {name}',
+        'items': {'one': '{count} item', 'other': '{count} items'},
+        'removed': 'Old message',
+    }
+    arabic_plural = {
+        'zero': 'لا عناصر',
+        'one': '{count} عنصر',
+        'two': '{count} عنصران',
+        'few': '{count} عناصر',
+        'many': '{count} عنصراً',
+        'other': '{count} عنصر',
+    }
+    catalog = {
+        'greeting': 'مرحبا {nom}',
+        'items': arabic_plural,
+        'old_key': 'قديم',
+    }
+    result = validate_community_locale(
+        'ar-EG',
+        source,
+        catalog,
+        {'greeting': 'stale', 'items': source_fingerprint(source['items']), 'old_key': 'stale'},
+    )
+    assert result['problems'] == []
+    assert result['outdated'] == ['greeting']
+    assert result['retired'] == ['old_key']
+    assert result['missing'] == ['removed']
+    current = validate_community_locale(
+        'ar-EG',
+        source,
+        catalog,
+        {
+            'greeting': source_fingerprint(source['greeting']),
+            'items': source_fingerprint(source['items']),
+            'old_key': 'stale',
+        },
+    )
+    assert any('greeting: placeholders are' in problem for problem in current['problems'])
+    malformed = validate_community_locale(
+        'ar-EG',
+        source,
+        {'greeting': 'مرحبا {{name}}', 'items': {'one': '{count} عنصر'}},
+        {'greeting': 'stale', 'items': 'stale'},
+    )
+    assert any('unsupported brace syntax' in problem for problem in malformed['problems'])
+    assert any('missing plural form "many"' in problem for problem in malformed['problems'])
+
+    ar = {
+        'zero': 'لا شيء {count}',
+        'one': 'واحد {count}',
+        'two': 'اثنان {count}',
+        'few': 'قليل {count}',
+        'many': 'كثير {count}',
+        'other': 'آخر {count}',
+    }
+    assert render_message(ar, 'ar-EG', {'count': 0}) == 'لا شيء 0'
+    assert render_message(ar, 'ar-EG', {'count': 1}) == 'واحد 1'
+    assert render_message(ar, 'ar-EG', {'count': 2}) == 'اثنان 2'
+    assert render_message(ar, 'ar-EG', {'count': 3}) == 'قليل 3'
+    assert render_message(ar, 'ar-EG', {'count': 11}) == 'كثير 11'
+    assert render_message(ar, 'ar-EG', {'count': 100}) == 'آخر 100'
+    french = {'one': 'un {count}', 'many': 'million {count}', 'other': 'autres {count}'}
+    assert render_message(french, 'fr-FR', {'count': 0}) == 'un 0'
+    assert render_message(french, 'fr-FR', {'count': 2}) == 'autres 2'
+    assert render_message(french, 'fr-FR', {'count': 1000000}) == 'million 1000000'
+    english = {'one': '{count} call', 'other': '{count} calls'}
+    assert render_message(english, 'en-US', {'count': 1}) == '1 call'
+    assert render_message(english, 'en-US', {'count': 2}) == '2 calls'
+
+    from opendirector_api.community_i18n import (
+        register_community_locale,
+        resolve_community_entry,
+    )
+    register_community_locale(
+        'ar-EG',
+        direction='rtl',
+        messages={'storage_busy': 'تخزين {slot}', 'folder_changed': {'one': 'واحد', 'other': 'آخر'}},
+        source_fingerprints={'storage_busy': 'stale', 'folder_changed': 'stale'},
+    )
+    try:
+        assert resolve_community_entry(
+            'ar-EG', 'storage_busy', 'Project storage is busy. Try again shortly.'
+        ) is None
+        assert resolve_community_entry(
+            'ar-EG', 'folder_changed', 'Folder selection changed. Restart and try again.'
+        ) is None
+    finally:
+        from opendirector_api.community_i18n import unregister_community_locale
+        unregister_community_locale('ar-EG')
+
+
+def test_community_api_source_catalog_matches_runtime_resolution():
+    from opendirector_api.community_i18n import (
+        clear_community_locales,
+        register_community_locale,
+        source_fingerprint,
+        unregister_community_locale,
+        validate_community_locale,
+    )
+    from opendirector_api.localization import (
+        ENGLISH_BY_CODE,
+        english_source_catalog,
+        localized_error_for_language,
+    )
+    from opendirector.domain.creation.contract_messages import (
+        CONTRACT_MESSAGES,
+        contract_text,
+    )
+
+    source = english_source_catalog()
+    assert source['session_expired'] == ENGLISH_BY_CODE['session_expired']
+    assert source['preview_expired'] == ENGLISH_BY_CODE['preview_expired']
+    assert source['revision_conflict'] == ENGLISH_BY_CODE['revision_conflict']
+    assert '{current}' not in source['revision_conflict']
+    assert 'motion_source_limit' not in source
+    assert 'motion_theme_fields' not in source
+
+    messages = {
+        'session_expired': 'انتهت الجلسة',
+        'preview_expired': 'انتهت المعاينة',
+        'storyboard_save': 'احفظ المسودة',
+        'revision_conflict': 'تغير العنصر',
+        'motion_source_limit': 'الحركة {section} تتجاوز {limit} ({size})',
+    }
+    fingerprints = {
+        key: source_fingerprint(source[key])
+        for key in ('session_expired', 'preview_expired', 'storyboard_save', 'revision_conflict')
+    }
+    clear_community_locales()
+    register_community_locale(
+        'ar-EG',
+        direction='rtl',
+        messages=messages,
+        source_fingerprints=fingerprints,
+    )
+    try:
+        for code, status in (
+            ('session_expired', 409),
+            ('preview_expired', 409),
+            ('storyboard_save', 422),
+        ):
+            assert localized_error_for_language(
+                'ar-EG', chinese=CONTRACT_MESSAGES[code][0], status=status, code=code
+            ) == messages[code]
+            assert localized_error_for_language(
+                'ar-EG', chinese=contract_text(code), status=status, code=code
+            ) == messages[code]
+
+        assert localized_error_for_language(
+            'ar-EG',
+            chinese=CONTRACT_MESSAGES['revision_conflict'][0],
+            status=409,
+            code='revision_conflict',
+        ) == messages['revision_conflict']
+        formatted_conflict = contract_text('revision_conflict', current=2, expected=1)
+        assert localized_error_for_language(
+            'ar-EG', chinese=formatted_conflict, status=409, code='revision_conflict'
+        ) == formatted_conflict
+
+        formatted_limit = contract_text(
+            'motion_source_limit', section='intro', limit=10, size=12
+        )
+        assert localized_error_for_language(
+            'ar-EG',
+            chinese=CONTRACT_MESSAGES['motion_source_limit'][0],
+            status=422,
+            code='motion_source_limit',
+        ) == 'The request could not be applied to the current project state.'
+        assert localized_error_for_language(
+            'ar-EG', chinese=formatted_limit, status=422, code='motion_source_limit'
+        ) == formatted_limit
+        assert validate_community_locale('ar-EG', source, messages, fingerprints)['retired'] == [
+            'motion_source_limit'
+        ]
+    finally:
+        unregister_community_locale('ar-EG')
+        clear_community_locales()

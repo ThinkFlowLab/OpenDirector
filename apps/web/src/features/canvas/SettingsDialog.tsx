@@ -8,6 +8,7 @@ import type { BackendModels } from "../../backend/models";
 import type { SettingsModelKind } from "../providers/ModelServiceForm";
 import type { Theme, ThemeControls } from "./theme";
 import { useI18n } from "../../i18n/I18nProvider";
+import { communityLocaleLabel, supportedLocales } from "../../i18n/community";
 import type { Locale } from "../../i18n/types";
 
 const categories = [
@@ -67,8 +68,15 @@ function GeneralSettings({
           value={locale}
           onChange={(event) => setLocale(event.target.value as Locale)}
         >
-          <option value="zh-CN">{t("common.chinese")}</option>
-          <option value="en-US">{t("common.english")}</option>
+          {supportedLocales().map((code) => (
+            <option key={code} value={code}>
+              {code === "zh-CN"
+                ? t("common.chinese")
+                : code === "en-US"
+                  ? t("common.english")
+                  : communityLocaleLabel(code) ?? code}
+            </option>
+          ))}
         </select>
       </div>
       <div className="cw-settings-field">

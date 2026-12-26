@@ -712,3 +712,8 @@
   height: auto;
   max-height: none;
 }
+
+.cw-timeline-scroll,
+.cw-timeline-tracks {
+  direction: ltr;
+}

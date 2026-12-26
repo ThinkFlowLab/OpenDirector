@@ -49,6 +49,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     // locale before children render, not after the effect below.
     setActiveLocale(detected);
     setRequestLocale(detected);
+    applyDocumentLocale(detected);
     return detected;
   });
 

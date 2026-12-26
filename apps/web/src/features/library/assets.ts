@@ -24,7 +24,7 @@ type ExampleCopy = {
 };
 
 /** Sample content follows the interface language; it is created once and then stays user-editable. */
-const EXAMPLE_COPY: Record<Locale, ExampleCopy> = {
+const EXAMPLE_COPY: Partial<Record<Locale, ExampleCopy>> = {
   "zh-CN": {
     projectTitle: "光与山之间 · 镜头研究",
     imageTitles: ["光与山之间", "暮色抵达之前"],
@@ -65,14 +65,21 @@ const EXAMPLE_COPY: Record<Locale, ExampleCopy> = {
   },
 };
 
-export const EXAMPLE_PROJECT_TITLE = EXAMPLE_COPY["zh-CN"].projectTitle;
+const EXAMPLE_COPY_ZH = EXAMPLE_COPY["zh-CN"]!;
+const EXAMPLE_COPY_EN = EXAMPLE_COPY["en-US"]!;
+
+function exampleCopy(locale: Locale): ExampleCopy {
+  return EXAMPLE_COPY[locale] ?? EXAMPLE_COPY_EN;
+}
+
+export const EXAMPLE_PROJECT_TITLE = EXAMPLE_COPY_ZH.projectTitle;
 
 export function exampleProjectTitle(locale: Locale = getActiveLocale()): string {
-  return EXAMPLE_COPY[locale].projectTitle;
+  return exampleCopy(locale).projectTitle;
 }
 
 /** Original vector study assets; these are illustrations, not AI results or remote media. */
-export function studyImage(seed = 0, title = EXAMPLE_COPY["zh-CN"].imageTitles[0]): string {
+export function studyImage(seed = 0, title = EXAMPLE_COPY_ZH.imageTitles[0]): string {
   const palettes = [
     ["#b0c8be", "#446e64", "#1b413e", "#e5cdb0"],
     ["#c7b5ab", "#876d78", "#393545", "#edb497"],
@@ -98,7 +105,7 @@ export function studyImage(seed = 0, title = EXAMPLE_COPY["zh-CN"].imageTitles[0
 export async function exampleDocument(
   locale: Locale = getActiveLocale(),
 ): Promise<CanvasDocument> {
-  const copy = EXAMPLE_COPY[locale];
+  const copy = exampleCopy(locale);
   const images = await Promise.all(
     copy.imageTitles.map(async (title, index) => {
       const image = await loadLayerImage(studyImage(index, title));

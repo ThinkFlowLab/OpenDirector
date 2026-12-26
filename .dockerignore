@@ -25,6 +25,7 @@
 !.nvmrc
 !tsconfig.json
 !vite.config.ts
+!vite.community-locale-meta.ts
 **/node_modules
 **/__pycache__
 **/_bundled

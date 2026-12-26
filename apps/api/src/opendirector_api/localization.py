@@ -7,6 +7,13 @@ English, so a missing translation never leaks Chinese into an English UI.
 import re
 
 from fastapi import Request
+from opendirector_api.community_i18n import (
+    CRITICAL_ERROR_CODES,
+    is_community_locale,
+    locale_for_language,
+    render_message,
+    resolve_community_entry,
+)
 
 
 from opendirector.domain.memory_errors import observation_error_message
@@ -562,6 +569,33 @@ ENGLISH_BY_STATUS = {
 }
 
 
+CONTRACT_PLACEHOLDER = re.compile(r'\{([A-Za-z_]\w*)\}')
+
+
+def contract_has_placeholders(text: str) -> bool:
+    return bool(CONTRACT_PLACEHOLDER.search(text))
+
+
+def english_source_catalog() -> dict[str, str]:
+    from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
+    from opendirector.domain.library.url_import import URL_IMPORT_MESSAGES
+    from opendirector.domain.memory_errors import OBSERVATION_MESSAGES
+    from opendirector.domain.timeline_errors import TIMELINE_MESSAGES
+
+    source = {
+        code: message
+        for code, message in ENGLISH_BY_CODE.items()
+        if isinstance(code, str) and isinstance(message, str)
+    }
+    for messages in (TIMELINE_MESSAGES, OBSERVATION_MESSAGES, URL_IMPORT_MESSAGES):
+        source.update({code: pair[1] for code, pair in messages.items()})
+    for code, pair in CONTRACT_MESSAGES.items():
+        if code in source or contract_has_placeholders(pair[1]):
+            continue
+        source[code] = pair[1]
+    return source
+
+
 def wants_english_language(value: str | None) -> bool:
     """Use the primary Accept-Language tag, matching the browser decision."""
     value = (value or "").strip()
@@ -622,11 +656,18 @@ def localized_pipeline_issue(language, issue):
         return issue
     messages = {locale: localized_error_for_language(locale, chinese=issue['message'], status=422, code=issue['code'])
                 for locale in ('zh-CN', 'en-US')}
-    locale = 'en-US' if wants_english_language(language) else 'zh-CN'
+    requested = locale_for_language(language)
+    if is_community_locale(requested):
+        messages[requested] = localized_error_for_language(
+            language, chinese=issue['message'], status=422, code=issue['code']
+        )
+        locale = requested
+    else:
+        locale = 'zh-CN' if requested == 'zh-CN' else 'en-US'
     return {**issue, 'message': messages[locale], 'localizedMessages': messages}
 
 
-def localized_error_for_language(
+def _official_error_for_language(
     language: str | None,
     *,
     chinese: str,
@@ -715,6 +756,69 @@ def localized_error_for_language(
     )
 
 
+def _community_error_for_language(
+    locale: str,
+    *,
+    code: str,
+    official: str,
+) -> str | None:
+    from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES
+
+    base = ENGLISH_BY_CODE.get(code)
+    contract = CONTRACT_MESSAGES.get(code)
+    if base is not None:
+        if contract is not None and not contract_has_placeholders(contract[1]):
+            source = base
+        elif base == official:
+            source = base
+        else:
+            return None
+    elif contract is not None:
+        if contract_has_placeholders(contract[1]):
+            return None
+        source = contract[1]
+    else:
+        source = official
+    entry = resolve_community_entry(
+        locale,
+        code,
+        source,
+        critical=code in CRITICAL_ERROR_CODES,
+    )
+    if entry is None:
+        return None
+    return render_message(entry, locale)
+
+
+def localized_error_for_language(
+    language: str | None,
+    *,
+    chinese: str,
+    status: int,
+    code: str = "operation_rejected",
+    required_capability: Capability | None = None,
+) -> str:
+    target = locale_for_language(language)
+    if is_community_locale(target):
+        official = _official_error_for_language(
+            'en-US',
+            chinese=chinese,
+            status=status,
+            code=code,
+            required_capability=required_capability,
+        )
+        community = _community_error_for_language(target, code=code, official=official)
+        return community if community is not None else official
+    official_language = 'zh-CN' if target == 'zh-CN' else 'en-US'
+    return _official_error_for_language(
+        official_language,
+        chinese=chinese,
+        status=status,
+        code=code,
+        required_capability=required_capability,
+    )
+
+
 def localized_error(
     request: Request,
     *,
@@ -744,7 +848,14 @@ def localized_decision_record(record: dict, language: str | None) -> dict:
     code = record.get("errorCode")
     if code not in DECISION_ERRORS:
         return record
-    return {**record, "error": ENGLISH_BY_CODE[code] if wants_english_language(language) else DECISION_ERRORS[code]}
+    english = ENGLISH_BY_CODE[code]
+    locale = locale_for_language(language)
+    if is_community_locale(locale):
+        entry = resolve_community_entry(locale, code, english, critical=code in CRITICAL_ERROR_CODES)
+        if entry is not None:
+            return {**record, "error": render_message(entry, locale)}
+        return {**record, "error": english}
+    return {**record, "error": DECISION_ERRORS[code] if locale == 'zh-CN' else english}
 
 
 def localized_receipt(request: Request, receipt: CommandReceipt) -> CommandReceipt:

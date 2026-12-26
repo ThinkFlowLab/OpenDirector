@@ -16,6 +16,7 @@ npm test
 .venv/bin/lint-imports
 npm run build
 npm run check:i18n
+npm run i18n:refresh-fingerprints -- <locale> [key ...]   # optional: confirm/update community translation fingerprints
 .venv/bin/python scripts/generate_contracts.py --check
 ```
 
@@ -360,7 +361,7 @@ Add request and output tests for the operation. On each platform record startup,
 | 修改范围 | 应核对的重点 |
 | --- | --- |
 | 业务规则、参考及上传 | 实际类型、字节预算、来源身份、跟随与固定、拒绝后状态不变 |
-| 中英界面与后端错误 | 中英文键集合一致、`check:i18n` 通过、切换语言无需刷新、英文界面无中文且中文界面无硬编码英文、新增后端错误与目录项双语、`document.documentElement.lang` 随语言变化 |
+| 中英界面、社区翻译与后端错误 | 中英文键集合一致、`check:i18n` 通过（含占位符/复数、Web/desktop/API 社区目录、Web 内置注册与目录/元数据一致性、源形状/已移除键与风险/过期/核心键清单）、切换语言无需刷新、英文界面无中文且中文界面无硬编码英文、新增后端错误与目录项双语、`document.documentElement.lang` 与 `dir` 随语言变化、社区语言首屏元数据在 React 挂载前生效且失效保存值回退；社区语言缺失/兼容非关键过期保留旧译文、不兼容过期与关键过期回退英文、`web/desktop/API` 一致 |
 | 存储与版本 | 幂等、对象冲突、写入中断、重启恢复、回执与事件一致 |
 | 生成与工具任务 | 接受、排队、取消、未知提交、恢复、固定输入和候选采用 |
 | 编辑器与时间线 | 结构往返、素材保护、重开续编、真实文件播放及导出 |
@@ -426,6 +427,10 @@ Ubuntu 浏览器任务复用 `.github/actions/linux-media` 通过 APT 安装 FFm
 Ubuntu browser jobs reuse `.github/actions/linux-media` to install FFmpeg and FFprobe from APT packages. The action verifies cached archives against a SHA-256 manifest derived from the current APT installation plan, then checks the `ffmpeg` and `ffprobe` versions and `libx264`. Compare the browser phase wall time and summed runner time, recording media setup and test execution separately.
 
 页面语言也可以用 `addInitScript` 写入 `opendirector.locale.v1` 偏好：应用优先使用已保存的偏好，语言同样确定，`check:browser-locale` 认可这种写法。
+
+社区翻译机制由 `npm run check:i18n` 校验（包括 Web 内置注册与目录/元数据一致性）；`tests/web/docs/communityBoot.test.ts` 覆盖 Vite 社区元数据注入与 `apps/web/index.html` 首屏脚本对 `lang`/`dir`/标题/描述的设置和失效保存值回退。`tests/browser/docs/community_locale.mjs`（追加在 `scripts/run-browser-suite.mjs` 末尾，登记于 `tests/browser/manifest.json` 的 `gate` lane）在真实 web 运行时通过模块导入注册仅用于测试的 `ar-EG` RTL fixture，覆盖失效保存 locale 的首屏校验与 `dir`/标题、顶栏语言切换与激活态、可见界面的缺失/不兼容/关键过期英文回退与非关键旧译文保留、RTL 弹出层几何、画布正向拖动、时间线片段正向拖动与 Ctrl+滚轮缩放锚点及 `html dir=rtl`。运行 `npm run check:browser-locale` 与 `npm run check:browser-manifest` 验证脚本登记约定。指纹刷新或确认使用 `npm run i18n:refresh-fingerprints -- <locale> [key ...]`（同时覆盖已有 Web/桌面端/API 目录，跳过不含请求键的表面，写入前统一校验）；社区语言规则、桌面端 `migration.*` 命名空间、API 源目录、元数据与 PR #836 落地顺序见 [i18n 指南](i18n.md#社区翻译与缺失过期标记)。
+
+Community locale CI lives in `npm run check:i18n` (including Web built-in registration consistency); `tests/web/docs/communityBoot.test.ts` covers Vite community metadata injection and the `apps/web/index.html` boot script for `lang`/`dir`/title/description and invalid saved-locale fallback. `tests/browser/docs/community_locale.mjs` (appended last in `scripts/run-browser-suite.mjs` and registered in the `gate` lane of `tests/browser/manifest.json`) imports the community module to register a test-only `ar-EG` RTL fixture in the real web runtime and covers saved-locale boot validation (`lang`/`dir`/title), topbar language switching and active state, visible missing/incompatible/critical-outdated English fallback with kept compatible non-critical translation, RTL popup geometry, direction-correct canvas node dragging, timeline clip dragging, Ctrl+wheel zoom anchor, and `html dir=rtl`. Run `npm run check:browser-locale` and `npm run check:browser-manifest` for registration conventions. Refresh or confirm fingerprints with `npm run i18n:refresh-fingerprints -- <locale> [key ...]` across Web, desktop, and API catalogs, skipping surfaces without the requested key and validating before writing; see the [localization guide](i18n.md#社区翻译与缺失过期标记) for metadata, desktop `migration.*` namespacing, API source-catalog rules, core/critical keys, source-shape/retired notices, and the PR #836 landing order.
 
 等待异步保存时，不要用会改名的按钮判断编辑器是否关闭：保存中的按钮会变成 `Processing…` 或 `Applying…`，locator 匹配不到元素时 `waitFor({ state: "hidden" })` 立即满足，测试会在确认回执到达前继续，随后 reload 恢复未确认的草稿。改为等编辑器对话框 detach 或服务端回执出现；图层编辑器的这一等待封装在 [tests/browser/layerApply.mjs](../../tests/browser/layerApply.mjs)。
 

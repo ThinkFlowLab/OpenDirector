@@ -229,7 +229,7 @@ export function useAssistantChat(
     if (!runtimesLoading && !askModeSupported && requestedMode === "ask") setTaskMode("auto");
   }, [runtimesLoading, askModeSupported, requestedMode]);
   const displayError = (text: string) =>
-    getActiveLocale() === "en-US" && /[\u3400-\u9fff]/.test(text)
+    getActiveLocale() !== "zh-CN" && /[\u3400-\u9fff]/.test(text)
       ? t("assistant.error.replyFailed")
       : text;
   const requestError = (reason: unknown) =>

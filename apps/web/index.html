@@ -26,23 +26,64 @@
     <script>
       try {
         const key = "opendirector.locale.v1";
-        const saved = localStorage.getItem(key);
-        const language = navigator.languages?.[0] ?? navigator.language ?? "";
-        const locale =
-          saved === "en-US" || saved === "zh-CN"
-            ? saved
-            : /^zh\b/i.test(language)
-              ? "zh-CN"
-              : "en-US";
+        const community = /*__OPENDIRECTOR_COMMUNITY_LOCALES__*/[];
+        const byLocale = new Map(
+          community
+            .filter((item) => item && typeof item.locale === "string" && item.locale)
+            .map((item) => [
+              item.locale.toLowerCase(),
+              {
+                locale: item.locale,
+                direction: item.direction === "rtl" ? "rtl" : "ltr",
+                title: typeof item.title === "string" ? item.title : "",
+                description: typeof item.description === "string" ? item.description : "",
+              },
+            ]),
+        );
+        const official = {
+          "zh-cn": { locale: "zh-CN", direction: "ltr" },
+          "en-us": { locale: "en-US", direction: "ltr" },
+        };
+        const exact = (value) => {
+          const normalized = String(value ?? "").trim().replaceAll("_", "-").toLowerCase();
+          if (!normalized) return null;
+          return official[normalized] ?? byLocale.get(normalized) ?? null;
+        };
+        const matchLanguage = (value) => {
+          const found = exact(value);
+          if (found) return found;
+          const normalized = String(value ?? "").trim().replaceAll("_", "-").toLowerCase();
+          if (!normalized) return null;
+          const primary = normalized.split("-")[0];
+          if (primary === "zh") return official["zh-cn"];
+          if (primary === "en") return official["en-us"];
+          for (const entry of byLocale.values()) {
+            if (entry.locale.toLowerCase().split("-")[0] === primary) return entry;
+          }
+          return null;
+        };
+        let resolved = null;
+        try {
+          const saved = localStorage.getItem(key);
+          if (typeof saved === "string" && saved) resolved = exact(saved);
+        } catch {
+        }
+        if (!resolved) {
+          const language = navigator.languages?.[0] ?? navigator.language ?? "";
+          resolved = matchLanguage(language) ?? official["en-us"];
+        }
+        const locale = resolved.locale;
         document.documentElement.lang = locale;
         document.documentElement.dataset.locale = locale;
-        if (locale === "en-US") {
-          document.title = "OpenDirector · Creation Canvas";
+        document.documentElement.dir = resolved.direction;
+        if (locale !== "zh-CN") {
+          document.title = resolved.title || "OpenDirector · Creation Canvas";
           document
             .querySelector('meta[name="description"]')
             ?.setAttribute(
               "content",
-              "A local creation canvas for organizing assets, editing images, arranging timelines and previewing scenes.",
+              resolved.description ||
+                "A local creation canvas for organizing assets, editing images, arranging timelines and previewing scenes.",
             );
         }
       } catch {

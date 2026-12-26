@@ -1,4 +1,5 @@
 import { webNotices } from "./apps/web/webNotices";
+import { communityLocaleMetaPlugin } from "./vite.community-locale-meta.ts";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -166,7 +167,12 @@ const ignoredDirectories = [
 export default defineConfig({
   root: WEB_ROOT,
   publicDir: "public",
-  plugins: [webNotices(REPO_ROOT), react(), motionThreeBundlePlugin()],
+  plugins: [
+    webNotices(REPO_ROOT),
+    communityLocaleMetaPlugin(path.join(WEB_ROOT, "src", "i18n", "community", "locales")),
+    react(),
+    motionThreeBundlePlugin(),
+  ],
   build: {
     outDir: path.join(REPO_ROOT, "dist"),
     emptyOutDir: true,

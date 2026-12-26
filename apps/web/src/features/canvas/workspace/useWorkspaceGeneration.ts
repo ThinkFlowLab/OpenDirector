@@ -77,7 +77,7 @@ type PipelineIssue = {
   code: string;
   message: string;
   itemId?: string | null;
-  localizedMessages?: Record<Locale, string>;
+  localizedMessages?: Partial<Record<Locale, string>>;
 };
 export type PipelineStep = {
   itemId: string;

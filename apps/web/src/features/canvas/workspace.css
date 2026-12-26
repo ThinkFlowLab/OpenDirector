@@ -2096,3 +2096,22 @@ html[data-desktop-chrome] .cw-rail {
 .cw-project-search input::-webkit-search-cancel-button { display: none; }
 .cw-project-search button { display: grid; place-items: center; padding: 3px; border: 0; background: transparent; color: var(--settings-muted); cursor: pointer; }
 .cw-project-search input::placeholder { color: var(--settings-muted); }
+
+[dir="rtl"] .cw-project-dropdown {
+  left: auto;
+  right: -56px;
+}
+[dir="rtl"] .cw-project-actions {
+  left: auto;
+  right: calc(100% + 4px);
+}
+[dir="rtl"] .cw-project-option,
+[dir="rtl"] .cw-project-actions button {
+  text-align: start;
+}
+@media (max-width: 780px) {
+  [dir="rtl"] .cw-project-dropdown {
+    left: auto;
+    right: -38px;
+  }
+}

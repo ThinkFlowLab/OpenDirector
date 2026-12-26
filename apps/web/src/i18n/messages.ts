@@ -1,6 +1,9 @@
 /** Pure message lookup used by React and non-React modules. */
 import { enUS } from "./messages/en-US/index.ts";
 import { zhCN } from "./messages/zh-CN/index.ts";
+import {
+  resolveCommunityEntry,
+} from "./community.ts";
 import { DEFAULT_LOCALE } from "./locale.ts";
 import type {
   Locale,
@@ -12,7 +15,7 @@ import type {
 
 export type { Locale, MessageDescriptor, MessageKey, MessageParams } from "./types.ts";
 
-export const catalogs: Record<Locale, Record<string, MessageEntry>> = {
+export const catalogs: Record<string, Record<string, MessageEntry>> = {
   "zh-CN": zhCN,
   "en-US": enUS,
 };
@@ -34,8 +37,39 @@ function interpolate(template: string, params?: MessageParams): string {
   );
 }
 
-function entryFor(locale: Locale, key: string): MessageEntry | undefined {
-  return catalogs[locale][key] ?? catalogs[DEFAULT_LOCALE][key];
+const enUsCatalog: Record<string, MessageEntry> = enUS;
+const zhCnCatalog: Record<string, MessageEntry> = zhCN;
+
+type ResolvedEntry = {
+  entry: MessageEntry;
+  pluralLocale: Locale;
+};
+
+function sourceEntryFor(key: string): ResolvedEntry | undefined {
+  if (Object.hasOwn(enUsCatalog, key)) {
+    return { entry: enUsCatalog[key], pluralLocale: "en-US" };
+  }
+  if (Object.hasOwn(zhCnCatalog, key)) {
+    return { entry: zhCnCatalog[key], pluralLocale: "zh-CN" };
+  }
+  return undefined;
+}
+
+function entryFor(locale: Locale, key: string): ResolvedEntry | undefined {
+  if (locale === "zh-CN" || locale === "en-US") {
+    const catalog = catalogs[locale];
+    if (catalog && Object.hasOwn(catalog, key)) {
+      return { entry: catalog[key], pluralLocale: locale };
+    }
+    return sourceEntryFor(key);
+  }
+  const source = sourceEntryFor(key);
+  if (source === undefined) return undefined;
+  const community = resolveCommunityEntry(locale, key, source.entry);
+  if (community !== undefined) {
+    return { entry: community, pluralLocale: locale };
+  }
+  return source;
 }
 
 export function hasMessage(key: string): key is MessageKey {
@@ -48,9 +82,9 @@ export function translate(
   key: MessageKey,
   params?: MessageParams,
 ): string {
-  const entry = entryFor(locale, key);
-  if (entry === undefined) return key;
-  return renderEntry(locale, entry, params);
+  const resolved = entryFor(locale, key);
+  if (resolved === undefined) return key;
+  return renderEntry(resolved.pluralLocale, resolved.entry, params);
 }
 
 /**
@@ -80,11 +114,16 @@ function renderEntry(
 ): string {
   if (typeof entry === "string") return interpolate(entry, params);
   const count = Number(params?.count);
-  const category = Number.isFinite(count)
-    ? new Intl.PluralRules(locale).select(count)
-    : "other";
+  let category = "other";
+  if (Number.isFinite(count)) {
+    try {
+      category = new Intl.PluralRules(locale).select(count);
+    } catch {
+      category = new Intl.PluralRules("en-US").select(count);
+    }
+  }
   const template =
-    category === "one" ? entry.one : entry.other;
+    entry[category as keyof typeof entry] ?? entry.other;
   return interpolate(template, params);
 }
 
