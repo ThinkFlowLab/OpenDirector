@@ -2,6 +2,7 @@
 import asyncio
 from collections import OrderedDict
 import hashlib
+import json
 import os
 from pathlib import Path
 import stat
@@ -64,8 +65,23 @@ def _desktop_skills(roots: list[Path], directory: Path | None) -> list[dict[str,
     return list(found.values())
 
 
-def installed_catalog() -> list[dict[str, str]]:
-    return _desktop_skills([builtin_skills()], None)
+def _sidecar_contract(path: Path) -> dict | None:
+    sidecar = path.parent / 'skill.json'
+    if sidecar.is_symlink() or not sidecar.is_file() or sidecar.stat().st_size > 16384:
+        return None
+    try:
+        data = json.loads(sidecar.read_text(encoding='utf-8'))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def installed_catalog(*, selectable: bool = False) -> list[dict[str, str]]:
+    rows = _desktop_skills([builtin_skills()], None)
+    if not selectable:
+        return rows
+    return [row for row in rows
+            if is_selectable({'contract': _sidecar_contract(Path(row['filePath']))})]
 
 
 class _ScopedProjects:
