@@ -5,6 +5,7 @@ import os
 import shutil
 import stat
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -457,6 +458,16 @@ class ComfyEngine:
         except Exception:
             logger.exception('failed to stop local service after registration failure')
 
+    def shutdown(self, *, deadline: float) -> None:
+        try:
+            self.manager.shutdown(deadline=deadline)
+        finally:
+            for worker in (self.worker, self.runtime_worker):
+                if worker is not None and worker.is_alive():
+                    worker.join(max(0, deadline - time.monotonic()))
+                    if worker.is_alive():
+                        raise ComfyUIError('local_model_busy')
+
     def _bind_logs(self) -> None:
         self.logs = DeploymentLogs(self.manager.layout.logs, self.model.RECIPE_ID, comfy=True)
         self.manager.installer.on_output = self.logs.append_runtime_line
@@ -587,8 +598,9 @@ class ComfyEngine:
                 self.runtime_stage = None
                 self.logs.mark('failed', error=self.runtime_failure)
 
-        self.runtime_worker = threading.Thread(target=run, name='local-comfy-runtime', daemon=True)
-        self.runtime_worker.start()
+        with self.manager.supervisor.while_open():
+            self.runtime_worker = threading.Thread(target=run, name='local-comfy-runtime', daemon=True)
+            self.runtime_worker.start()
         return next((item for item in self.frameworks() if item['id'] == framework_id), None)
 
     def remove_framework(self, framework_id: str) -> dict[str, object] | None:
@@ -689,11 +701,12 @@ class ComfyEngine:
             error = ComfyUIError('local_h3_not_installed')
             raise ProjectError(str(error), 409, code=error.code)
         existing = next(iter(self.connections()), None)
-        saved = self.configs.save(value['kind'], value['url'], value['modelId'], '',
-                                 existing['id'] if existing else None, connection_type='self_hosted',
-                                 protocol='comfyui', auth_mode='none', local_capabilities=value['localCapabilities'])
-        self.catalog_revision += 1
-        return saved
+        with self.manager.supervisor.while_open():
+            saved = self.configs.save(value['kind'], value['url'], value['modelId'], '',
+                                     existing['id'] if existing else None, connection_type='self_hosted',
+                                     protocol='comfyui', auth_mode='none', local_capabilities=value['localCapabilities'])
+            self.catalog_revision += 1
+            return saved
 
     async def stop(self) -> None:
         async with self.lock:
@@ -749,8 +762,9 @@ class H3LiteEngine(ComfyEngine):
                 code = self._mark_failure(error)
                 self.logs.mark('failed', error=code)
 
-        self.worker = threading.Thread(target=run, name='local-h3-install', daemon=True)
-        self.worker.start()
+        with self.manager.supervisor.while_open():
+            self.worker = threading.Thread(target=run, name='local-h3-install', daemon=True)
+            self.worker.start()
 
     async def execute(self, recipe: Recipe, command: LocalAction) -> None:
         if command.deployment_id != (None if command.action == 'deploy' else recipe.id):
@@ -953,9 +967,10 @@ class ComfyImageEngine(ComfyEngine):
                 await asyncio.to_thread(self.manager.installer.select_profile)
                 self._clear_failure()
                 self.install_accelerated = bool(recipe.acceleration) and command.accelerated is not False
-                self.worker = threading.Thread(target=self.install, args=(self.install_accelerated,),
-                                               name=f'{recipe.id}-install', daemon=True)
-                self.worker.start()
+                with self.manager.supervisor.while_open():
+                    self.worker = threading.Thread(target=self.install, args=(self.install_accelerated,),
+                                                   name=f'{recipe.id}-install', daemon=True)
+                    self.worker.start()
                 return
             prior = (False, None) if command.action == 'restart' else None
             self._clear_failure()
