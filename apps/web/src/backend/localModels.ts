@@ -693,10 +693,11 @@ export function useLocalModels(onCatalogChanged: () => Promise<void>) {
       action: LocalAction,
       deploymentId?: string,
       accelerated?: boolean,
+      acceptLicense?: boolean,
     ) =>
       act(
         "/local-models/recipes/" + encodeURIComponent(recipe) + "/actions",
-        json("POST", { action, deploymentId, accelerated }),
+        json("POST", { action, deploymentId, accelerated, acceptLicense }),
         action,
         recipe,
       ),

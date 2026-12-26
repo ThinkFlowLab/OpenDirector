@@ -16,9 +16,9 @@ from filelock import FileLock, Timeout
 from .deployment_logs import DeploymentLogs
 from opendirector.application.providers.local_models import LocalModels
 from opendirector.domain.providers.local_catalog import ActionName, Recipe, model_library
-from opendirector.domain.providers.local_models import CachedWeight, local_error
+from opendirector.domain.providers.local_models import CachedWeight, local_error, recipe_requirement
 from opendirector.domain.projects import ProjectError
-from opendirector.local_h3 import catalog, h3_image, moss
+from opendirector.local_h3 import catalog, h3_image, moss, qwen_image
 from opendirector.local_h3.errors import LocalH3Error
 from opendirector.local_h3.installer import runtime_lock_path
 from opendirector.local_h3.manager import LocalH3Manager
@@ -269,18 +269,14 @@ class OmniEngine:
         recipes = []
         for item in (*self.service.recipes.values(), *self.other_platform_recipes):
             is_local = item['id'] in self.service.recipes
-            if is_local and 'optionalAdapter' in item:
-                acceleration = self.service.backend.acceleration(item)
-            else:
-                acceleration = None
-            adapter_bytes = item['optionalAdapter']['bytes'] if acceleration == 'missing' else 0
+            download_bytes, adapter_bytes, acceleration = self.service.recipe_download(item)
             recipes.append(Recipe(id=item['id'], model_id=item['modelId'], name=item['name'], kind=item['kind'],
                    engine='vllm-omni', backend=item.get('backend', 'metal'), capabilities=(item['operation'],),
                    actions=('deploy', 'start', 'stop', 'restart', 'remove'),
-                   requirement=item.get('requirement', 'macOS 15+ · Apple Silicon · Python 3.12'),
+                   requirement=recipe_requirement(item),
                    setup=item.get('setup', 'standard'),
                    platform_supported=is_local and self.service.device['supported'],
-                   download_bytes=item['downloadBytes'] + adapter_bytes, adapter_bytes=adapter_bytes,
+                   download_bytes=download_bytes, adapter_bytes=adapter_bytes,
                    dependencies=tuple(dep['modelId'] for dep in item.get('dependencies', ())),
                    acceleration=acceleration,
                     experimental=item['experimental'], reference_audio=item['referenceAudio']))
@@ -765,6 +761,7 @@ class ComfyImageEngine(ComfyEngine):
     kind = 'image'
     manager: ComfyImageManager
     install_accelerated = True
+    starting = False
 
     def cached_weight(self) -> CachedWeight | None:
         if not self.recipes() or not self.manager.layout.models.is_dir():
@@ -807,6 +804,9 @@ class ComfyImageEngine(ComfyEngine):
                 record['state'] = 'ready'
             record['accelerated'] = self.install_accelerated if self.installing else self.manager.accelerated
             record['configId'] = next((item['id'] for item in self.connections()), None)
+            if self.starting:
+                record.update(state='starting', progress={'phase': 'launching_process'})
+                return record
             if self.failure:
                 record.update(state='failed', errorCode=self.failure)
             if progress := record.get('progress'):
@@ -862,6 +862,7 @@ class ComfyImageEngine(ComfyEngine):
             raise local_error('local_model_recipe', 404)
         if command.action == 'stop':
             await self.perform(command)
+            self.failure = None
             return
         async with self.lock:
             self.check_idle()
@@ -895,19 +896,31 @@ class ComfyImageEngine(ComfyEngine):
                     raise
                 return
             self.failure = None
+            previous_attempt, previous_revision = self._attempt, self._status_revision
+            previous_signature = self._observed_signature
+            self.starting = True
             self._begin_transition('starting', installed=True,
                                    progress={'phase': 'launching_process'})
             try:
-                try:
-                    if command.action == 'restart':
-                        await asyncio.to_thread(self.manager.stop)
-                    self.logs.mark('start', begin=True)
-                    await asyncio.to_thread(self.start_and_connect, command.accelerated)
-                except Exception:
-                    self.failure = 'local_model_start'
-                    self.logs.mark('failed', error='local_model_start')
-                    raise
+                self.logs.mark('start', begin=True)
+                if command.action == 'restart':
+                    await asyncio.to_thread(self.manager.stop)
+                await asyncio.to_thread(self.start_and_connect, command.accelerated)
+            except Exception as error:
+                code = error.code if isinstance(error, (ProjectError, LocalH3Error)) else 'local_model_start'
+                if code == 'local_model_busy':
+                    self._attempt = previous_attempt
+                    self._status_revision = previous_revision
+                    self._observed_signature = previous_signature
+                    self._persist_revision()
+                else:
+                    self.failure = code
+                self.logs.mark('failed', error=code)
+                if isinstance(error, LocalH3Error):
+                    raise ProjectError(str(error), error.status, code=code) from None
+                raise
             finally:
+                self.starting = False
                 self._transition = None
 
 
@@ -928,17 +941,34 @@ class MossEngine(ComfyImageEngine):
         )]
 
 
-class H3ImageEngine(ComfyImageEngine):
-    model = h3_image
-    directory_key = h3_image.RECIPE_ID
+class FixedImageEngine(ComfyImageEngine):
+    license = None
+
+    @property
+    def directory_key(self):
+        return self.model.RECIPE_ID
 
     def recipes(self) -> list[Recipe]:
         if not catalog.supported_host(self.device['platform'], self.device['arch']):
             return []
         return [Recipe(
-            id=self.directory_key, model_id=self.model.MODEL_ID, name='MiniMax-H3-Image', kind='image',
-            engine='comfyui', backend='cuda', capabilities=h3_image.CAPABILITIES,
+            id=self.directory_key, model_id=self.model.MODEL_ID, name=self.model.MODEL_ID.split('/')[-1], kind='image',
+            engine='comfyui', backend='cuda', capabilities=self.model.CAPABILITIES,
             actions=('deploy', 'start', 'stop', 'restart', 'remove'), platform_supported=True,
-            requirement='Windows x64 · NVIDIA CUDA', download_bytes=catalog.artifact_bytes(h3_image.ARTIFACTS),
-            experimental=True,
+            requirement='Windows x64 · NVIDIA CUDA', download_bytes=catalog.artifact_bytes(self.model.ARTIFACTS),
+            experimental=True, license=self.license,
         )]
+
+
+class H3ImageEngine(FixedImageEngine):
+    model = h3_image
+
+
+class QwenImageEngine(FixedImageEngine):
+    model = qwen_image
+    license = 'https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE'
+
+    async def execute(self, recipe: Recipe, command: LocalAction) -> None:
+        if command.action == 'deploy' and not command.accept_license:
+            raise local_error('local_qwen_image_license', 422)
+        await super().execute(recipe, command)

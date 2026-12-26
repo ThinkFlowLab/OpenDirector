@@ -7,6 +7,7 @@ import type {
 
 const errorKeys: Record<string, MessageKey> = {
   local_moss_cuda: "localModels.error.cuda",
+  local_qwen_image_license: "localModels.error.qwenLicense",
   local_model_platform: "localModels.error.platform",
   local_runtime_in_use: "localModels.error.runtimeInUse",
   local_model_busy: "localModels.error.busy",
