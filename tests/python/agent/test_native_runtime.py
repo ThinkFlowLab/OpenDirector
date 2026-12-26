@@ -810,7 +810,10 @@ def test_real_opencode_native_skill_and_gateway_write(tmp_path, runtime, resume,
         print('stage: discover skills', flush=True)
         catalog = client.get(path + '/assistant/skills').json()
         assert 'od-native-runtime-test-skill' in {item['name'] for item in catalog}
-        assert all(set(item) == {'name', 'description', 'source'} for item in catalog)
+        assert all(
+            set(item) == ({'name', 'description', 'source', 'displayName'}
+                          if item['source'] == 'builtin' else {'name', 'description', 'source'})
+            for item in catalog)
         assert client.put(path + '/assistant/draft', json={'draft': 'Save a plan', 'skills': ['od-native-runtime-test-skill'],
             'harnessModels': {'codex': 'test-model'}}).status_code == 200
         turn = {'id':str(uuid4()), 'modelId':config['id'], 'runtime':runtime,
