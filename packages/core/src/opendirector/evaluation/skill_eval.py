@@ -894,9 +894,6 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
         root = temp_root / 'data'
         builtins = temp_root / 'builtins'
         _prepare_builtins(skill_root, skill, condition, builtins)
-        model_path = temp_root / 'model.json'
-        model_path.write_text(json.dumps(model_config, ensure_ascii=False), encoding='utf-8')
-        os.chmod(model_path, 0o600)
         plan_path = None
         if runner_double:
             plan = _build_double_plan(case, case_type, condition, skill, stages, double_options)
@@ -936,15 +933,18 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
         command = [
             sys.executable, '-m', 'opendirector.evaluation.worker',
             '--port', str(port), '--root', str(root),
-            '--builtins', str(builtins), '--model-config', str(model_path),
+            '--builtins', str(builtins), '--model-config', '-',
         ]
         if plan_path is not None:
             command.extend(['--double-plan', str(plan_path)])
         with worker_log.open('wb') as log_stream:
             process = subprocess.Popen(
                 command, cwd=str(REPO_ROOT), env=env,
-                stdout=log_stream, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                stdout=log_stream, stderr=subprocess.STDOUT, stdin=subprocess.PIPE,
             )
+            if process.stdin is not None:
+                process.stdin.write(json.dumps(model_config, ensure_ascii=True).encode('utf-8'))
+                process.stdin.close()
             ready = _wait_worker(base, process, headers)
             if not ready:
                 worker_failed = True

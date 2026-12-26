@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sys
 from pathlib import Path
 
 
@@ -17,10 +18,11 @@ def _install_builtins(root: Path) -> None:
     installation.builtin_prompt_optimization_skills = lambda kind=None: {}
 
 
-def _seed_model(path: Path, root: Path) -> None:
+def _seed_model(source: str, root: Path) -> None:
     from opendirector.infrastructure.model_configs import ModelConfigs
 
-    data = json.loads(path.read_text(encoding='utf-8'))
+    text = sys.stdin.read() if source == '-' else Path(source).read_text(encoding='utf-8')
+    data = json.loads(text)
     if isinstance(data, list):
         entries = data
     else:
@@ -128,13 +130,13 @@ def main() -> None:
     parser.add_argument('--port', type=int, required=True)
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--builtins', type=Path, required=True)
-    parser.add_argument('--model-config', type=Path, required=True)
+    parser.add_argument('--model-config', required=True)
     parser.add_argument('--double-plan', type=Path)
     args = parser.parse_args()
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     _install_builtins(args.builtins.resolve())
-    _seed_model(args.model_config, root)
+    _seed_model(str(args.model_config), root)
     if args.double_plan:
         _install_double(json.loads(args.double_plan.read_text(encoding='utf-8')))
     import uvicorn
