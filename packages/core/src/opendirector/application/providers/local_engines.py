@@ -483,7 +483,7 @@ class ComfyEngine:
         if pids is None or any(pid != os.getpid() for pid in pids):
             return True
         return any(self.busy(item['id']) for item in self.configs.list()
-                   if item.get('protocol') == 'comfyui' and item.get('kind') == self.kind)
+                   if is_local_comfyui(item) and item.get('kind') == self.kind)
 
     def install_framework(self, framework_id: str) -> dict[str, object] | None:
         if framework_id != self.framework_id:
@@ -571,7 +571,7 @@ class ComfyEngine:
     def check_idle(self) -> None:
         if self.installing or any(
             self.busy(item['id']) for item in self.configs.list()
-            if item['protocol'] == 'comfyui' and item['kind'] == self.kind
+            if is_local_comfyui(item) and item['kind'] == self.kind
             and (self.kind == 'video' or not item.get('modelId') or item['modelId'] == self.model.MODEL_ID)
         ):
             raise local_error('local_model_busy')
