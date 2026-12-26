@@ -137,7 +137,12 @@ export function getSkill(
 
 export function trustSkill(
   skillId: string,
-  input: { operationId: string; expectedVersion: number; projectId?: string | null },
+  input: {
+    operationId: string;
+    expectedVersion: number;
+    documentFingerprint: string;
+    projectId?: string | null;
+  },
 ) {
   return request<SkillMutationReceipt>(
     `/library/skills/${encodeURIComponent(skillId)}/trust`,

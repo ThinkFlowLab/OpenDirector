@@ -71,18 +71,22 @@ export function SkillDetailView({
 
   async function trust() {
     if (!detail) return;
-    const latest = latestSkillVersion(detail);
     setBusy(true);
     setError("");
     try {
+      const latest =
+        detail.version === latestSkillVersion(detail)
+          ? detail
+          : await getSkill(skillId, { projectId });
       await trustSkill(detail.id, {
         operationId: crypto.randomUUID(),
-        expectedVersion: latest,
+        expectedVersion: latest.version,
+        documentFingerprint: latest.documentFingerprint,
         projectId: projectId ?? null,
       });
       notifySkillsChanged();
       onNotice(t("library.skills.trustDone"));
-      setVersion(latest);
+      setVersion(latest.version);
       setReload((value) => value + 1);
     } catch (reason) {
       if (reason instanceof ApiError && reason.code === "skill_version_conflict") await refreshLatest();
