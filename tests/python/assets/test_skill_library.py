@@ -431,7 +431,7 @@ def test_operation_ids_replay_conflict_and_concurrent_imports(env):
     rows = env.client.get('/api/library/skills', params={'source': 'user'}).json()['items']
     assert [row['name'] for row in rows].count('race-skill') == 1
     index = json.loads((env.tmp / '.opendirector' / 'skill-library' / 'index.json').read_text(encoding='utf-8'))
-    assert index['version'] == 1
+    assert index['version'] == 2 and index['trust'] == {}
     assert sum(1 for entry in index['entries'].values() if entry['name'] == 'race-skill') == 1
 
 
@@ -473,8 +473,8 @@ def test_atomic_crash_recovery_corrupt_index_and_blob_verification(env):
         restarted.import_skill(text_doc('blocked', 'D', 'Body').encode(), operation_id='blocked')
     assert caught.value.code == 'skill_storage_corrupt'
     assert index_path.read_bytes() == corrupt
-    index_path.write_text(json.dumps({'version': 2, 'revision': 1, 'entries': {}, 'operations': {}}),
-                          encoding='utf-8')
+    index_path.write_text(json.dumps({'version': 3, 'revision': 1, 'entries': {}, 'operations': {},
+                                      'trust': {}}), encoding='utf-8')
     unknown = index_path.read_bytes()
     with pytest.raises(ProjectError) as caught:
         restarted.list()
@@ -815,7 +815,7 @@ def test_incomplete_or_corrupt_index_is_rejected_without_overwrite(env):
     index_path = env.tmp / '.opendirector' / 'skill-library' / 'index.json'
     base = json.loads(index_path.read_bytes())
     cases = [('empty', {})]
-    for key in ('version', 'revision', 'entries', 'operations'):
+    for key in ('version', 'revision', 'entries', 'operations', 'trust'):
         value = json.loads(json.dumps(base))
         value.pop(key)
         cases.append((f'missing-{key}', value))
@@ -823,7 +823,7 @@ def test_incomplete_or_corrupt_index_is_rejected_without_overwrite(env):
     cases.append(('bool-version', value))
     value = json.loads(json.dumps(base)); value['version'] = 1.0
     cases.append(('float-version', value))
-    value = json.loads(json.dumps(base)); value['version'] = 2
+    value = json.loads(json.dumps(base)); value['version'] = 3
     cases.append(('unknown-version', value))
     value = json.loads(json.dumps(base)); value['entries'] = []
     cases.append(('entries-list', value))
@@ -963,11 +963,12 @@ def test_nested_index_field_removal_and_types_are_rejected_without_overwrite(env
     for field in ('operationId', 'action', 'requestFingerprint', 'response', 'createdAt'):
         cases.append(mutate(f'operation-missing-{field}',
                             lambda value, field=field: value['operations']['nested-op'].pop(field)))
-    for field in ('operationId', 'action', 'skillId', 'version', 'state', 'item'):
+    for field in ('operationId', 'action', 'skillId', 'version', 'state', 'item', 'source', 'sha256'):
         cases.append(mutate(f'receipt-missing-{field}',
                             lambda value, field=field: value['operations']['nested-op']['response'].pop(field)))
     for field in ('id', 'source', 'layer', 'state', 'name', 'description', 'version',
-                  'documentFingerprint', 'readOnly', 'effective', 'shadowedSources', 'shadowedLayers'):
+                  'documentFingerprint', 'readOnly', 'effective', 'shadowedSources', 'shadowedLayers',
+                  'contract', 'contractDigest', 'scripts', 'scriptTrust'):
         cases.append(mutate(f'receipt-item-missing-{field}',
                             lambda value, field=field: value['operations']['nested-op']['response']['item'].pop(field)))
     cases.extend([
@@ -1251,7 +1252,7 @@ def test_readonly_snapshot_rename_after_metadata_scan(env):
 
     def mutate():
         (target / 'SKILL.md').write_text(
-            text_doc('snapshot-new', 'New', 'New body\n'), encoding='utf-8')
+            text_doc('snapshot-new', 'New', 'New body longer\n'), encoding='utf-8')
 
     reset()
     seed = SkillLibrary(CreationProjects(env.local))

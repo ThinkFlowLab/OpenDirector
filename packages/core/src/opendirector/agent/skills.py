@@ -12,6 +12,14 @@ import yaml
 
 from opendirector.application.library.skill_library import SkillLibrary
 from opendirector.agent.skill_snapshot import _fingerprint, _is_link, _resource_path
+from opendirector.domain.creation.skill_contract import (
+    SkillContractInvalidError,
+    SkillContractTooLargeError,
+    approval_digest,
+    contract_on_demand_paths,
+    contract_scripts,
+    parse_contract_files,
+)
 from opendirector.domain.projects import ProjectError
 from opendirector.installation import builtin_skills
 from opendirector.ports.gateway import gateway
@@ -135,6 +143,11 @@ def _discover(repository: Path, directory: Path, project_id) -> SkillCatalog:
                 'skillId': str(summary.id),
                 'version': summary.version,
                 'documentFingerprint': summary.documentFingerprint,
+                'contract': (summary.contract.model_dump(mode='json')
+                             if summary.contract is not None else None),
+                'contractDigest': summary.contractDigest,
+                'scripts': list(summary.scripts),
+                'scriptTrust': summary.scriptTrust,
             })
         if page.nextCursor is None:
             break
@@ -144,6 +157,46 @@ def _discover(repository: Path, directory: Path, project_id) -> SkillCatalog:
 
 async def skills(repository: Path, directory: Path, project_id=None) -> SkillCatalog:
     return await asyncio.to_thread(_discover, repository, directory, project_id)
+
+
+def snapshot_preflight_entries(catalog: list[dict], project_id) -> list[dict]:
+    rows = []
+    for row in catalog:
+        if not isinstance(row, dict):
+            rows.append(row)
+            continue
+        source, layer = row.get('source'), row.get('layer')
+        item = {
+            'name': row.get('name'),
+            'description': row.get('description'),
+            'source': source,
+            'layer': layer,
+            'skillId': row.get('skillId'),
+            'version': row.get('version'),
+            'documentFingerprint': row.get('documentFingerprint'),
+            'contract': row.get('contract'),
+            'contractDigest': row.get('contractDigest'),
+            'scripts': row.get('scripts', []),
+            'scriptTrust': row.get('scriptTrust', 'builtin' if source == 'builtin' else 'untrusted'),
+        }
+        if item['scriptTrust'] == 'confirmed':
+            scope = None
+            if layer == 'project':
+                scope = str(project_id) if project_id is not None else None
+            try:
+                skill_id = str(UUID(str(row.get('skillId'))))
+                key = (f'user:{skill_id}' if source == 'user'
+                       else f'readonly:{layer}:{scope or ""}:{skill_id}')
+                item['scriptProjectId'] = scope
+                item['scriptApproval'] = approval_digest(
+                    key=key, skill_id=skill_id, layer=layer, project_id=scope,
+                    version=row.get('version'), fingerprint=row.get('documentFingerprint'),
+                    scripts=list(row.get('scripts') or ()),
+                )
+            except (ValueError, TypeError, KeyError):
+                pass
+        rows.append(item)
+    return rows
 
 
 def _validated_row(row: dict) -> dict:
@@ -179,6 +232,14 @@ def _content_entry(row: dict, content) -> dict:
              'data': bytes(resource.data)}
             for resource in content.resources
         ],
+        'contract': (content.contract.model_dump(mode='json')
+                     if content.contract is not None else None),
+        'contractDigest': content.contract_digest,
+        'scripts': list(content.scripts),
+        'scriptTrust': content.script_trust,
+        'scriptApproval': content.script_approval,
+        'scriptProjectId': content.project_id if content.script_trust == 'confirmed' else None,
+        'onDemandPaths': list(contract_on_demand_paths(content.contract)),
     }
 
 
@@ -341,6 +402,21 @@ def _legacy_entry(row: dict) -> dict:
     if type(version) is not int or version < 1:
         version = 1
     fingerprint = _fingerprint(document_bytes, resources)
+    contract = None
+    contract_digest = None
+    scripts = []
+    on_demand = []
+    sidecar = next((data for resource_path, data in resources if resource_path == 'skill.json'), None)
+    if sidecar is not None:
+        try:
+            contract, contract_digest = parse_contract_files(
+                sidecar, name, {'SKILL.md': document_bytes, **dict(resources)},
+            )
+        except (SkillContractInvalidError, SkillContractTooLargeError):
+            contract, contract_digest = None, None
+        scripts = list(contract_scripts(contract))
+        on_demand = list(contract_on_demand_paths(contract))
+    script_trust = 'builtin' if source == 'builtin' else 'untrusted'
     return {
         'name': name,
         'description': description,
@@ -355,6 +431,13 @@ def _legacy_entry(row: dict) -> dict:
              'size': len(data), 'data': data}
             for resource_path, data in resources
         ],
+        'contract': contract.model_dump(mode='json') if contract is not None else None,
+        'contractDigest': contract_digest,
+        'scripts': scripts,
+        'scriptTrust': script_trust,
+        'scriptApproval': None,
+        'scriptProjectId': None,
+        'onDemandPaths': on_demand,
     }
 
 

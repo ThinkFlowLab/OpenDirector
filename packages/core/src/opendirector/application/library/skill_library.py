@@ -31,12 +31,14 @@ from yaml import events as yaml_events
 
 from opendirector.domain.creation.library_skills import (
     SKILL_ALLOWED_EXTENSIONS,
+    SKILL_MAX_CONTRACT_BYTES,
     SKILL_MAX_DOCUMENT_BYTES,
     SKILL_MAX_INPUT_BYTES,
     SKILL_MAX_NORMALIZED_BYTES,
     SKILL_MAX_RESOURCES,
     SKILL_MAX_ZIP_ENTRIES,
     SkillContentEncoding,
+    SkillContract,
     SkillDetail,
     SkillEntry,
     SkillIndex,
@@ -49,7 +51,20 @@ from opendirector.domain.creation.library_skills import (
     SkillResource,
     SkillResourceContent,
     SkillSummary,
+    SkillTrustRecord,
+    SkillTrustRequest,
     SkillVersionRecord,
+)
+from opendirector.domain.creation.skill_contract import (
+    SkillContractInvalidError,
+    SkillContractTooLargeError,
+    approval_digest,
+    contract_fingerprint,
+    contract_scripts,
+    is_script_path,
+    parse_contract_files,
+    parse_contract_schema,
+    render_contract,
 )
 from opendirector import installation
 from opendirector.domain.projects import ProjectError
@@ -69,6 +84,12 @@ _DIRECTORY_IGNORE = {'__pycache__', 'node_modules'}
 _ZIP_MAGIC = (b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08')
 READONLY_CACHE_LIMIT = 256
 READONLY_SNAPSHOT_ATTEMPTS = 3
+_SHADOW_LAYERS = {
+    'builtin': (),
+    'user': ('builtin',),
+    'workspace': ('user', 'builtin'),
+    'project': ('workspace', 'user', 'builtin'),
+}
 SKILL_MAX_READONLY_RESOURCES = 512
 SKILL_MAX_READONLY_BYTES = 16 * 1024 * 1024
 
@@ -99,6 +120,18 @@ def _too_large() -> ProjectError:
 
 def _source_stale() -> ProjectError:
     return ProjectError('只读技能源文件在读取过程中持续变化，请稍后重试。', 409, code='skill_source_stale')
+
+
+def _contract_error() -> ProjectError:
+    return ProjectError('技能包契约无效，请检查 skill.json、资源清单与校验和。', 422, code='skill_contract_invalid')
+
+
+def _contract_too_large() -> ProjectError:
+    return ProjectError('skill.json 超过大小上限。', 413, code='skill_too_large')
+
+
+def _trust_not_required_error() -> ProjectError:
+    return ProjectError('该技能无需脚本确认。', 409, code='skill_trust_not_required')
 
 
 def _name_key(name: str) -> str:
@@ -313,6 +346,8 @@ class _ParsedSkill:
     resources: tuple[_Resource, ...]
     fingerprint: str
     raw_digest: str
+    contract: SkillContract | None = None
+    contract_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -329,6 +364,9 @@ class _ReadOnlyMeta:
     signature: tuple[tuple[str, int, int, int, int], ...]
     document_digest: bytes
     view_token: str
+    contract: SkillContract | None = None
+    contract_digest: str | None = None
+    contract_error: bool = False
 
 
 @dataclass
@@ -350,6 +388,9 @@ class _ReadOnlyItem:
     resources: tuple[_Resource, ...]
     fingerprint: str
     created_at: str
+    contract: SkillContract | None = None
+    contract_digest: str | None = None
+    scripts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -366,6 +407,10 @@ class _Candidate:
     state: str = 'active'
     view_token: str = ''
     readonly: _ReadOnlyMeta | None = None
+    contract: SkillContract | None = None
+    contract_digest: str | None = None
+    scripts: tuple[str, ...] = ()
+    document_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -384,6 +429,12 @@ class _SkillContent:
     project_id: str | None
     read_only: bool
     versions: tuple[int, ...]
+    contract: SkillContract | None = None
+    contract_digest: str | None = None
+    scripts: tuple[str, ...] = ()
+    script_trust: str = 'untrusted'
+    script_approval: str | None = None
+    document_digest: str | None = None
 
 
 def _validate_relative_path(path: str) -> list[str]:
@@ -405,7 +456,12 @@ def _validate_resource_path(path: str) -> str:
         raise _InvalidDocument('resource path exceeds the contract length limit')
     if unicodedata.normalize('NFC', path) != path:
         raise _InvalidDocument('resource path is not NFC normalized')
-    if path != 'SKILL.md' and Path(path).suffix.lower() not in _SUPPORTED_EXTENSIONS:
+    suffix = Path(path).suffix.lower()
+    if suffix == '.py':
+        if (not is_script_path(path) or len(parts) != 2 or parts[0] != 'scripts'
+                or len(parts[1]) <= 3):
+            raise _InvalidDocument('scripts must be direct Python files under scripts/')
+    elif path != 'SKILL.md' and suffix not in _SUPPORTED_EXTENSIONS:
         raise _InvalidDocument('unsupported resource extension')
     return '/'.join(parts)
 
@@ -539,9 +595,21 @@ def _parse_open_zip(archive: zipfile.ZipFile, raw_digest: str) -> _ParsedSkill:
     if len(document_bytes) > SKILL_MAX_DOCUMENT_BYTES:
         raise _too_large()
     files['SKILL.md'] = document_bytes
+    contract = None
+    contract_digest = None
+    if 'skill.json' not in files and any(is_script_path(resource.path) for resource in resources):
+        raise _contract_error()
+    if 'skill.json' in files:
+        try:
+            contract, contract_digest = parse_contract_files(files['skill.json'], metadata.name, files)
+        except SkillContractTooLargeError:
+            raise _contract_too_large() from None
+        except SkillContractInvalidError:
+            raise _contract_error() from None
     return _ParsedSkill(
         metadata=metadata, document=document, document_bytes=document_bytes, body=body,
         resources=tuple(resources), fingerprint=_document_fingerprint(files), raw_digest=raw_digest,
+        contract=contract, contract_digest=contract_digest,
     )
 
 
@@ -758,45 +826,66 @@ class SkillLibrary:
         self._cache_lock = threading.RLock()
 
 
-    def list(self, *, source: str = 'all', project_id=None, search: str = '',
-             limit: int = 50, cursor: str | None = None) -> SkillList:
+    def list(self, *, source: str = 'all', layer: str | None = None, project_id=None,
+             search: str = '', limit: int = 50, cursor: str | None = None) -> SkillList:
         if source not in {'all', 'builtin', 'user', 'project'}:
             raise ProjectError('技能来源参数无效。', 422, code='invalid_input')
+        if layer is not None and layer not in {'builtin', 'user', 'project', 'workspace'}:
+            raise ProjectError('技能层参数无效。', 422, code='invalid_input')
         if not isinstance(limit, int) or limit < 1 or limit > 200:
             raise ProjectError('列表数量必须在 1–200 之间。', 422, code='invalid_input')
         for _ in range(READONLY_SNAPSHOT_ATTEMPTS):
             try:
-                return self._list_snapshot(source, project_id, search, limit, cursor)
+                return self._list_snapshot(source, layer, project_id, search, limit, cursor)
             except _ReadOnlySnapshotChanged:
                 continue
         raise _source_stale()
 
-    def _list_snapshot(self, source: str, project_id, search: str,
+    def _list_snapshot(self, source: str, layer: str | None, project_id, search: str,
                        limit: int, cursor: str | None) -> SkillList:
         index = self.store.read()
         candidates = self._candidates(index, source, project_id)
-        effective: dict[str, tuple[_Candidate, list[str], list[str]]] = {}
-        for layer_order, candidate in candidates:
-            key = candidate.name_key
-            if key not in effective:
-                effective[key] = (candidate, [], [])
-            elif candidate.id != effective[key][0].id:
-                _, sources, layers = effective[key]
-                if candidate.source not in sources:
-                    sources.append(candidate.source)
-                if candidate.layer not in layers:
-                    layers.append(candidate.layer)
+        if layer is not None:
+            candidates = [(order, candidate) for order, candidate in candidates
+                          if candidate.layer == layer]
+        groups: dict[str, list[_Candidate]] = {}
+        for _, candidate in candidates:
+            group = groups.setdefault(candidate.name_key, [])
+            if all(item.id != candidate.id for item in group):
+                group.append(candidate)
         needle = (search or '').strip().casefold()
+
+        def shadow_sets(candidate, lower):
+            layers = _SHADOW_LAYERS.get(candidate.layer, ())
+            valid = [
+                item for item in lower
+                if item.layer in layers and (
+                    not item.read_only
+                    or (item.readonly is not None
+                        and self._shadows_skill(item.readonly, candidate.name_key)))
+            ]
+            return (
+                tuple(dict.fromkeys(item.source for item in valid)),
+                tuple(dict.fromkeys(item.layer for item in valid)),
+            )
+
         rows = []
-        for candidate, shadow_sources, shadow_layers in effective.values():
-            if needle and needle not in candidate.name.casefold() and needle not in candidate.description.casefold():
-                continue
-            rows.append((candidate, tuple(shadow_sources), tuple(shadow_layers)))
-        rows.sort(key=lambda row: (row[0].name_key, str(row[0].id)))
+        for group in groups.values():
+            top = group[0]
+            if needle:
+                haystacks = [top.name, top.description]
+                if top.contract is not None:
+                    haystacks.extend(top.contract.displayName.values())
+                    haystacks.extend(top.contract.description.values())
+                if not any(needle in text.casefold() for text in haystacks):
+                    continue
+            shadow_sources, shadow_layers = shadow_sets(top, group[1:])
+            rows.append((group, shadow_sources, shadow_layers))
+        rows.sort(key=lambda row: (row[0][0].name_key, str(row[0][0].id)))
         view = _digest_bytes(json.dumps(
-            [[str(row[0].id), row[0].version, row[0].view_token, row[0].name_key,
-              row[0].source, row[0].layer, row[1], row[2]] for row in rows]
-            + [source, str(project_id) if project_id else None, needle],
+            [[str(row[0][0].id), row[0][0].version, row[0][0].view_token, row[0][0].name_key,
+              row[0][0].source, row[0][0].layer, row[1], row[2]] for row in rows]
+            + [source, layer, str(project_id) if project_id else None, needle],
             ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
         offset = 0
         if cursor:
@@ -806,10 +895,14 @@ class SkillLibrary:
         if offset + limit < len(rows):
             next_cursor = self._encode_cursor(offset + limit, view)
         items = []
-        for candidate, shadow_sources, shadow_layers in page:
-            summary = self._candidate_summary(candidate, shadow_sources, shadow_layers)
-            if summary is not None:
-                items.append(summary)
+        for group, _, _ in page:
+            for position, candidate in enumerate(group):
+                shadow_sources, shadow_layers = shadow_sets(
+                    candidate, group[position + 1:])
+                summary = self._candidate_summary(index, candidate, shadow_sources, shadow_layers)
+                if summary is not None:
+                    items.append(summary)
+                    break
         return SkillList(items=tuple(items), nextCursor=next_cursor)
 
     def preview(self, data: bytes, *, format: SkillInputFormat = 'auto', project_id=None,
@@ -831,7 +924,7 @@ class SkillLibrary:
         for _, candidate in candidates:
             if candidate.name_key != name_key:
                 continue
-            summary = self._candidate_summary(candidate, (), (), effective=not effective_seen)
+            summary = self._candidate_summary(index, candidate, (), (), effective=not effective_seen)
             if summary is None:
                 continue
             effective_seen = True
@@ -842,7 +935,7 @@ class SkillLibrary:
             entry = index.entries.get(key)
             if entry is not None and entry.state == 'active':
                 candidate = self._entry_candidate(entry)
-                target = self._candidate_summary(candidate, (), ())
+                target = self._candidate_summary(index, candidate, (), ())
         return SkillPreviewResult(
             metadata=parsed.metadata,
             document=parsed.document,
@@ -851,6 +944,8 @@ class SkillLibrary:
                             for item in parsed.resources),
             matches=tuple(matches),
             target=target,
+            contract=parsed.contract,
+            contractDigest=parsed.contract_digest,
         )
 
     def get(self, skill_id, version: int | None = None, *, project_id=None) -> SkillDetail:
@@ -881,6 +976,10 @@ class SkillLibrary:
             shadowedSources=shadow_sources,
             shadowedLayers=shadow_layers,
             versions=content.versions,
+            contract=content.contract,
+            contractDigest=content.contract_digest,
+            scripts=content.scripts,
+            scriptTrust=content.script_trust,
         )
 
     def export(self, skill_id, version: int | None = None, *, project_id=None) -> tuple[str, bytes]:
@@ -944,8 +1043,12 @@ class SkillLibrary:
                 receipt = SkillMutationReceipt(
                     operationId=operation_id, action='update', skillId=target_id,
                     version=version_number, state='active', item=summary,
+                    source='user', sha256=_digest_bytes(parsed.document_bytes),
                 )
-                tx.commit(self._commit_index(index, entries, operation_id, action, fingerprint, receipt, stamp))
+                trust = {key: value for key, value in index.trust.items() if key != f'user:{target_id}'}
+                tx.commit(self._commit_index(
+                    index, entries, operation_id, action, fingerprint, receipt, stamp, trust=trust,
+                ))
                 return receipt
             name_key = _name_key(parsed.metadata.name)
             for entry in index.entries.values():
@@ -963,6 +1066,7 @@ class SkillLibrary:
             receipt = SkillMutationReceipt(
                 operationId=operation_id, action='create', skillId=entry_id,
                 version=1, state='active', item=summary,
+                source='user', sha256=_digest_bytes(parsed.document_bytes),
             )
             tx.commit(self._commit_index(
                 index, {**index.entries, entry_id: entry}, operation_id, action, fingerprint, receipt, stamp,
@@ -1003,6 +1107,7 @@ class SkillLibrary:
             receipt = SkillMutationReceipt(
                 operationId=operation_id, action='copy', skillId=entry_id,
                 version=1, state='active', item=summary,
+                source='user', sha256=_digest_bytes(parsed.document_bytes),
             )
             tx.commit(self._commit_index(
                 index, {**index.entries, entry_id: entry}, operation_id, 'copy', fingerprint, receipt, stamp,
@@ -1036,12 +1141,124 @@ class SkillLibrary:
             receipt = SkillMutationReceipt(
                 operationId=operation_id, action='delete', skillId=key,
                 version=latest.version, state='deleted', item=summary,
+                source='user', sha256=latest.document,
             )
+            trust = {trust_key: value for trust_key, value in index.trust.items()
+                     if trust_key != f'user:{key}'}
             tx.commit(self._commit_index(
-                index, {**index.entries, key: deleted}, operation_id, 'delete', fingerprint, receipt, stamp,
+                index, {**index.entries, key: deleted}, operation_id, 'delete', fingerprint,
+                receipt, stamp, trust=trust,
             ))
             return receipt
 
+    def trust(self, skill_id, *, operation_id: str, expected_version: int,
+              document_fingerprint: str, project_id=None) -> SkillMutationReceipt:
+        self._validate_operation_id(operation_id)
+        if (not isinstance(document_fingerprint, str)
+                or re.fullmatch(r'sha256:[0-9a-f]{64}', document_fingerprint) is None):
+            raise ProjectError('技能指纹无效。', 422, code='invalid_input')
+        key = UUID(str(skill_id))
+        project_key = str(project_id) if project_id is not None else None
+        fingerprint = _request_digest({
+            'action': 'trust', 'skillId': str(key), 'expectedVersion': expected_version,
+            'documentFingerprint': document_fingerprint, 'projectId': project_key,
+        })
+        with self.store.transaction() as tx:
+            index = tx.index
+            replayed = self._replay(index, operation_id, fingerprint)
+            if replayed is not None:
+                return replayed
+            stamp = _now()
+            entry = index.entries.get(key)
+            if entry is not None:
+                if entry.state != 'active':
+                    raise ProjectError('找不到该用户技能。', 404, code='skill_not_found')
+                latest = entry.versions[-1]
+                if expected_version != latest.version:
+                    raise ProjectError('技能版本已变化，请重新读取后再确认脚本。', 409, code='skill_version_conflict')
+                if document_fingerprint != latest.documentFingerprint:
+                    raise ProjectError('技能内容已变化，请重新读取后再确认脚本。', 409, code='skill_version_conflict')
+                sidecar = next((resource for resource in latest.resources if resource.path == 'skill.json'), None)
+                if sidecar is None:
+                    raise _trust_not_required_error()
+                try:
+                    contract, _, scripts = self._stored_contract(
+                        latest.metadata.name, latest.document, latest.resources,
+                        verify_blobs=True,
+                    )
+                except (SkillContractInvalidError, SkillContractTooLargeError):
+                    raise _contract_error() from None
+                if not scripts:
+                    raise _trust_not_required_error()
+                trust_key = f'user:{key}'
+                approval = approval_digest(
+                    key=trust_key, skill_id=str(key), layer='user', project_id=None,
+                    version=latest.version, fingerprint=latest.documentFingerprint, scripts=scripts,
+                )
+                record = SkillTrustRecord(
+                    key=trust_key, skillId=key, layer='user', projectId=None,
+                    version=latest.version, documentFingerprint=latest.documentFingerprint,
+                    approvalDigest=approval, confirmedAt=stamp,
+                )
+                candidate = self._entry_candidate(entry)
+                summary = self._summary(
+                    candidate, (), (), script_trust='confirmed',
+                )
+                receipt = SkillMutationReceipt(
+                    operationId=operation_id, action='trust', skillId=key,
+                    version=latest.version, state='active', item=summary,
+                    source='user', sha256=latest.document,
+                )
+                tx.commit(self._commit_index(
+                    index, index.entries, operation_id, 'trust', fingerprint, receipt, stamp,
+                    trust={**index.trust, trust_key: record},
+                ))
+                return receipt
+            item = self._readonly_by_id(key, project_id)
+            if item is None:
+                raise ProjectError('找不到该技能。', 404, code='skill_not_found')
+            if item.source == 'builtin':
+                raise _trust_not_required_error()
+            if expected_version != 1:
+                raise ProjectError('技能版本已变化，请重新读取后再确认脚本。', 409, code='skill_version_conflict')
+            if document_fingerprint != item.fingerprint:
+                raise ProjectError('技能内容已变化，请重新读取后再确认脚本。', 409, code='skill_version_conflict')
+            if not item.scripts:
+                raise _trust_not_required_error()
+            trust_key = self._trust_key(item.layer, item.project_id, item.id)
+            approval = approval_digest(
+                key=trust_key, skill_id=str(item.id), layer=item.layer,
+                project_id=item.project_id, version=1, fingerprint=item.fingerprint,
+                scripts=item.scripts,
+            )
+            record = SkillTrustRecord(
+                key=trust_key, skillId=item.id, layer=item.layer,
+                projectId=item.project_id, version=1,
+                documentFingerprint=item.fingerprint, approvalDigest=approval,
+                confirmedAt=stamp,
+            )
+            candidate = _Candidate(
+                id=item.id, source=item.source, layer=item.layer,
+                name=item.metadata.name, name_key=_name_key(item.metadata.name),
+                description=item.metadata.description, version=1,
+                fingerprint=item.fingerprint, read_only=True,
+                contract=item.contract, contract_digest=item.contract_digest,
+                scripts=item.scripts, document_digest=_digest_bytes(item.document_bytes),
+            )
+            summary = self._summary(
+                candidate, (), (), fingerprint=item.fingerprint,
+                script_trust='confirmed',
+            )
+            receipt = SkillMutationReceipt(
+                operationId=operation_id, action='trust', skillId=item.id,
+                version=1, state='active', item=summary,
+                source=item.source, sha256=_digest_bytes(item.document_bytes),
+            )
+            tx.commit(self._commit_index(
+                index, index.entries, operation_id, 'trust', fingerprint, receipt, stamp,
+                trust={**index.trust, trust_key: record},
+            ))
+            return receipt
 
     @staticmethod
     def _validate_operation_id(value: str) -> None:
@@ -1063,7 +1280,8 @@ class SkillLibrary:
 
     @staticmethod
     def _commit_index(index: SkillIndex, entries: dict, operation_id: str, action: str,
-                      fingerprint: str, receipt: SkillMutationReceipt, stamp: str) -> SkillIndex:
+                      fingerprint: str, receipt: SkillMutationReceipt, stamp: str,
+                      *, trust: dict | None = None) -> SkillIndex:
         operation = SkillOperationRecord(
             operationId=operation_id, action=action, requestFingerprint=fingerprint,
             response=receipt.model_dump(mode='json'), createdAt=stamp,
@@ -1072,6 +1290,7 @@ class SkillLibrary:
             'revision': index.revision + 1,
             'entries': entries,
             'operations': {**index.operations, operation_id: operation},
+            'trust': index.trust if trust is None else trust,
         })
 
     def _store_parsed(self, parsed: _ParsedSkill, version: int, stamp: str) -> SkillVersionRecord:
@@ -1126,6 +1345,50 @@ class SkillLibrary:
                             project_id: str | None) -> tuple[str, str, str, str | None]:
         return (str(skill_root), source, layer, project_id)
 
+    def _stored_contract(self, name: str, document_digest: str,
+                         resources: tuple[SkillResource, ...], *,
+                         verify_blobs: bool = False) -> tuple[SkillContract | None, str | None, tuple[str, ...]]:
+        sidecar = next((resource for resource in resources if resource.path == 'skill.json'), None)
+        if sidecar is None:
+            return None, None, ()
+        data = self.store.read_blob(sidecar.digest)
+        if verify_blobs:
+            files = {'SKILL.md': self.store.read_blob(document_digest)}
+            for resource in resources:
+                if resource.path != 'skill.json':
+                    files[resource.path] = self.store.read_blob(resource.digest)
+            contract, digest = parse_contract_files(data, name, files)
+            return contract, digest, contract_scripts(contract)
+        contract = parse_contract_schema(data, name)
+        stored = {resource.path: resource for resource in resources if resource.path != 'skill.json'}
+        declared = {item.path: item for item in contract.resources}
+        if set(declared) != set(stored):
+            raise SkillContractInvalidError('declared resources must match stored resources')
+        if set(contract.checksums) != {'SKILL.md', *declared}:
+            raise SkillContractInvalidError('checksums must cover SKILL.md and every declared resource')
+        if contract.checksums['SKILL.md'] != document_digest:
+            raise SkillContractInvalidError('SKILL.md checksum mismatch')
+        for path, item in declared.items():
+            resource = stored[path]
+            if item.size != resource.size or item.sha256 != resource.digest:
+                raise SkillContractInvalidError(f'resource mismatch: {path}')
+            if contract.checksums[path] != resource.digest:
+                raise SkillContractInvalidError(f'resource checksum mismatch: {path}')
+        return contract, contract_fingerprint(contract), contract_scripts(contract)
+
+    @staticmethod
+    def _contract_for_entry(metadata: SkillMetadata, document_bytes: bytes,
+                            resources: tuple[_Resource, ...]) -> tuple[SkillContract | None, str | None, tuple[str, ...]]:
+        item = next((resource for resource in resources if resource.path == 'skill.json'), None)
+        if item is None:
+            return None, None, ()
+        files = {'SKILL.md': document_bytes, **{resource.path: resource.data for resource in resources}}
+        try:
+            contract, digest = parse_contract_files(item.data, metadata.name, files)
+        except (SkillContractInvalidError, SkillContractTooLargeError):
+            return None, None, ()
+        return contract, digest, contract_scripts(contract)
+
     def _remember_readonly(self, cache_key, signature, meta: _ReadOnlyMeta | None,
                            fingerprint: str | None = None) -> None:
         with self._cache_lock:
@@ -1158,6 +1421,8 @@ class SkillLibrary:
         _, skill_path_text, skill_info = skill_entry
         skill_root_path = Path(skill_root)
         file_refs = tuple((rel, Path(abs_path)) for rel, abs_path, _ in sorted_files)
+        sidecar_entry = next(((rel, abs_path, info) for rel, abs_path, info in sorted_files
+                              if rel == 'skill.json'), None)
         meta = None
         try:
             if skill_info.st_size > SKILL_MAX_DOCUMENT_BYTES:
@@ -1168,6 +1433,32 @@ class SkillLibrary:
             name_key = _name_key(metadata.name)
             identity = uuid5(_SKILL_NAMESPACE,
                              f'opendirector-skill:{layer}:{project_id or ""}:{name_key}')
+            contract = None
+            contract_digest = None
+            contract_error = False
+            if sidecar_entry is not None:
+                _, sidecar_path, sidecar_info = sidecar_entry
+                if sidecar_info.st_size > SKILL_MAX_CONTRACT_BYTES:
+                    contract_error = True
+                else:
+                    try:
+                        normalized_sidecar, sidecar_text = _normalize_text_bytes(Path(sidecar_path).read_bytes())
+                        if sidecar_text is None:
+                            raise SkillContractInvalidError('skill.json is not UTF-8')
+                        contract = parse_contract_schema(normalized_sidecar, metadata.name)
+                        physical = {rel for rel, _, _ in sorted_files
+                                    if rel not in {'SKILL.md', 'skill.json'}}
+                        if {item.path for item in contract.resources} != physical:
+                            raise SkillContractInvalidError('declared resources must match package files')
+                        if set(contract.checksums) != {'SKILL.md', *physical}:
+                            raise SkillContractInvalidError('checksums must cover SKILL.md and every declared resource')
+                        if contract.checksums['SKILL.md'] != hashlib.sha256(document_bytes).hexdigest():
+                            raise SkillContractInvalidError('SKILL.md checksum mismatch')
+                        contract_digest = contract_fingerprint(contract)
+                    except (OSError, SkillContractInvalidError, SkillContractTooLargeError, ValueError):
+                        contract = None
+                        contract_digest = None
+                        contract_error = True
             meta = _ReadOnlyMeta(
                 id=identity,
                 source=source,
@@ -1181,6 +1472,9 @@ class SkillLibrary:
                 signature=signature,
                 document_digest=hashlib.sha256(document_bytes).digest(),
                 view_token=_signature_token(signature),
+                contract=contract,
+                contract_digest=contract_digest,
+                contract_error=contract_error,
             )
         except (OSError, _InvalidDocument, ValueError):
             meta = None
@@ -1230,6 +1524,21 @@ class SkillLibrary:
             raise
         except (OSError, KeyError, _InvalidDocument, ValueError):
             raise _ReadOnlySnapshotChanged() from None
+        contract = None
+        contract_digest = None
+        scripts: tuple[str, ...] = ()
+        if 'skill.json' in files_digest:
+            try:
+                contract, contract_digest = parse_contract_files(
+                    files_digest['skill.json'], metadata.name, files_digest,
+                )
+            except SkillContractTooLargeError:
+                raise _contract_too_large() from None
+            except SkillContractInvalidError:
+                raise _contract_error() from None
+            scripts = contract_scripts(contract)
+        elif meta.contract_error:
+            raise _contract_error()
         if not _verify_readonly_snapshot(meta.root, files, meta.signature):
             raise _ReadOnlySnapshotChanged()
         cache_key = self._readonly_cache_key(meta.root, meta.source, meta.layer, meta.project_id)
@@ -1238,9 +1547,27 @@ class SkillLibrary:
             id=identity, source=meta.source, layer=meta.layer, project_id=meta.project_id,
             metadata=metadata, document=normalized, document_bytes=document_bytes,
             resources=tuple(resources), fingerprint=fingerprint, created_at=meta.created_at,
+            contract=contract, contract_digest=contract_digest, scripts=scripts,
         )
 
-    def _readonly_fingerprint(self, meta: _ReadOnlyMeta) -> str:
+    @staticmethod
+    def _readonly_contract_matches(contract: SkillContract, resources: dict[str, bytes],
+                                   document_digest: str) -> bool:
+        declared = {item.path: item for item in contract.resources}
+        if set(declared) != set(resources):
+            return False
+        if contract.checksums.get('SKILL.md') != document_digest:
+            return False
+        for path, item in declared.items():
+            data = resources[path]
+            if len(data) != item.size:
+                return False
+            digest = hashlib.sha256(data).hexdigest()
+            if digest != item.sha256 or digest != contract.checksums.get(path):
+                return False
+        return True
+
+    def _readonly_fingerprint(self, meta: _ReadOnlyMeta) -> str | None:
         cache_key = self._readonly_cache_key(meta.root, meta.source, meta.layer, meta.project_id)
         with self._cache_lock:
             cached = self._readonly_cache.get(cache_key)
@@ -1248,15 +1575,23 @@ class SkillLibrary:
                     and cached.fingerprint is not None):
                 self._readonly_cache.move_to_end(cache_key)
                 return cached.fingerprint
+        if meta.contract_error:
+            return None
         try:
             digest = hashlib.sha256()
+            normalized_files: dict[str, bytes] = {}
             for rel, path in meta.files:
                 if rel == 'SKILL.md':
                     content_digest = meta.document_digest
                 else:
                     normalized_bytes, _ = _normalize_text_bytes(path.read_bytes())
+                    if rel != 'skill.json':
+                        normalized_files[rel] = normalized_bytes
                     content_digest = hashlib.sha256(normalized_bytes).digest()
                 digest.update(rel.encode('utf-8') + b'\0' + content_digest)
+            if meta.contract is not None and not self._readonly_contract_matches(
+                    meta.contract, normalized_files, meta.document_digest.hex()):
+                return None
             fingerprint = 'sha256:' + digest.hexdigest()
         except OSError:
             raise _ReadOnlySnapshotChanged() from None
@@ -1278,6 +1613,9 @@ class SkillLibrary:
             read_only=True,
             view_token=meta.view_token,
             readonly=meta,
+            contract=meta.contract,
+            contract_digest=meta.contract_digest,
+            scripts=contract_scripts(meta.contract) if not meta.contract_error else (),
         )
 
     def _workspace_root(self) -> Path:
@@ -1372,7 +1710,7 @@ class SkillLibrary:
         return sorted(((key, path) for key, path in rows.items()), key=lambda item: item[0])
 
     def _builtin_has_name(self, name_key: str) -> bool:
-        return any(meta.name_key == name_key
+        return any(meta.name_key == name_key and not meta.contract_error
                    for meta in self._scan_readonly(
                        self._builtin_root(), 'builtin', 'builtin', None))
 
@@ -1399,6 +1737,8 @@ class SkillLibrary:
                     order += 1
         for root, item_source, layer, pid in layers:
             for meta in self._scan_readonly(root, item_source, layer, pid):
+                if meta.contract_error:
+                    continue
                 candidates.append((order, self._candidate_from_meta(meta)))
                 order += 1
         priority = {'project': 0, 'workspace': 1, 'user': 2, 'builtin': 3}
@@ -1407,9 +1747,26 @@ class SkillLibrary:
             candidates = [(0, candidate) for _, candidate in candidates]
         return candidates
 
-    @staticmethod
-    def _entry_candidate(entry: SkillEntry) -> _Candidate:
+    def _entry_candidate(self, entry: SkillEntry) -> _Candidate:
         latest = entry.versions[-1]
+        contract = None
+        contract_digest = None
+        scripts: tuple[str, ...] = ()
+        if any(resource.path == 'skill.json' for resource in latest.resources):
+            try:
+                contract, contract_digest, scripts = self._stored_contract(
+                    latest.metadata.name, latest.document, latest.resources,
+                )
+            except (SkillContractInvalidError, SkillContractTooLargeError):
+                contract = None
+                contract_digest = None
+                scripts = ()
+            except ProjectError as error:
+                if error.code not in {'skill_blob_missing', 'skill_blob_corrupt'}:
+                    raise
+                contract = None
+                contract_digest = None
+                scripts = ()
         return _Candidate(
             id=entry.id,
             source='user',
@@ -1422,9 +1779,41 @@ class SkillLibrary:
             read_only=False,
             state=entry.state,
             view_token=latest.documentFingerprint,
+            contract=contract,
+            contract_digest=contract_digest,
+            scripts=scripts,
+            document_digest=latest.document,
         )
 
-    def _candidate_summary(self, candidate: _Candidate, shadow_sources: tuple[str, ...],
+    @staticmethod
+    def _trust_key(layer: str, project_id: str | None, skill_id) -> str:
+        if layer == 'user':
+            return f'user:{skill_id}'
+        return f'readonly:{layer}:{project_id or ""}:{skill_id}'
+
+    def _trust_state(self, index: SkillIndex, *, layer: str, project_id: str | None,
+                     skill_id, version: int, fingerprint: str,
+                     scripts: tuple[str, ...]) -> tuple[str, str | None]:
+        if layer == 'builtin':
+            return 'builtin', None
+        if not scripts:
+            return 'untrusted', None
+        key = self._trust_key(layer, project_id, skill_id)
+        record = index.trust.get(key)
+        if record is None:
+            return 'untrusted', None
+        expected = approval_digest(
+            key=key, skill_id=str(skill_id), layer=layer, project_id=project_id,
+            version=version, fingerprint=fingerprint, scripts=scripts,
+        )
+        if (record.skillId != skill_id or record.layer != layer or record.projectId != project_id
+                or record.version != version or record.documentFingerprint != fingerprint
+                or record.approvalDigest != expected):
+            return 'untrusted', None
+        return 'confirmed', expected
+
+    def _candidate_summary(self, index: SkillIndex, candidate: _Candidate,
+                           shadow_sources: tuple[str, ...],
                            shadow_layers: tuple[str, ...], *, effective: bool = True) -> SkillSummary | None:
         if candidate.read_only and candidate.readonly is not None:
             fingerprint = self._readonly_fingerprint(candidate.readonly)
@@ -1432,13 +1821,19 @@ class SkillLibrary:
             fingerprint = candidate.fingerprint
         if fingerprint is None:
             return None
+        project_id = candidate.readonly.project_id if candidate.readonly is not None else None
+        script_trust, _ = self._trust_state(
+            index, layer=candidate.layer, project_id=project_id, skill_id=candidate.id,
+            version=candidate.version, fingerprint=fingerprint, scripts=candidate.scripts,
+        )
         return self._summary(candidate, shadow_sources, shadow_layers,
-                             effective=effective, fingerprint=fingerprint)
+                             effective=effective, fingerprint=fingerprint,
+                             script_trust=script_trust)
 
     @staticmethod
     def _summary(candidate: _Candidate, shadow_sources: tuple[str, ...],
                  shadow_layers: tuple[str, ...], *, effective: bool = True,
-                 fingerprint: str | None = None) -> SkillSummary:
+                 fingerprint: str | None = None, script_trust: str = 'untrusted') -> SkillSummary:
         return SkillSummary(
             id=candidate.id,
             source=candidate.source,
@@ -1452,6 +1847,10 @@ class SkillLibrary:
             effective=effective,
             shadowedSources=shadow_sources,
             shadowedLayers=shadow_layers,
+            contract=candidate.contract,
+            contractDigest=candidate.contract_digest,
+            scripts=candidate.scripts,
+            scriptTrust=script_trust,
         )
 
 
@@ -1462,14 +1861,22 @@ class SkillLibrary:
                 raise ProjectError('内置或工程技能为只读，不能更新或删除。', 409, code='skill_read_only')
         raise ProjectError('找不到该技能。', 404, code='skill_not_found')
 
-    def _readonly_content(self, meta: _ReadOnlyMeta) -> _SkillContent:
+    def _readonly_content(self, meta: _ReadOnlyMeta, index: SkillIndex) -> _SkillContent:
         item = self._materialize_readonly(meta)
+        script_trust, script_approval = self._trust_state(
+            index, layer=item.layer, project_id=item.project_id, skill_id=item.id,
+            version=1, fingerprint=item.fingerprint, scripts=item.scripts,
+        )
         return _SkillContent(
             id=item.id, source=item.source, layer=item.layer, state='active',
             metadata=item.metadata, version=1, created_at=item.created_at,
             document=item.document, document_bytes=item.document_bytes,
             resources=item.resources, fingerprint=item.fingerprint,
             project_id=item.project_id, read_only=True, versions=(1,),
+            contract=item.contract, contract_digest=item.contract_digest,
+            scripts=item.scripts, script_trust=script_trust,
+            script_approval=script_approval,
+            document_digest=_digest_bytes(item.document_bytes),
         )
 
     def _snapshot_roots(self, project_id) -> list[tuple[Path, str, str, str | None]]:
@@ -1523,7 +1930,7 @@ class SkillLibrary:
                 error = None
                 while True:
                     try:
-                        content = self._readonly_content(meta)
+                        content = self._readonly_content(meta, index)
                         break
                     except _ReadOnlySnapshotChanged:
                         attempts -= 1
@@ -1591,36 +1998,53 @@ class SkillLibrary:
                 except UnicodeDecodeError:
                     raise ProjectError('技能内容校验失败，请重新导入。', 409, code='skill_blob_corrupt') from None
                 resources.append(_Resource(resource.path, data, resource.digest, resource.size, text))
+            resource_tuple = tuple(resources)
+            contract, contract_digest, scripts = self._contract_for_entry(
+                selected.metadata, document_bytes, resource_tuple,
+            )
+            script_trust, script_approval = self._trust_state(
+                index, layer='user', project_id=None, skill_id=entry.id,
+                version=selected.version, fingerprint=selected.documentFingerprint,
+                scripts=scripts,
+            )
             return _SkillContent(
                 id=entry.id, source='user', layer='user', state=entry.state,
                 metadata=selected.metadata, version=selected.version,
                 created_at=selected.createdAt, document=document,
-                document_bytes=document_bytes, resources=tuple(resources),
+                document_bytes=document_bytes, resources=resource_tuple,
                 fingerprint=selected.documentFingerprint, project_id=None,
                 read_only=False, versions=tuple(item.version for item in entry.versions),
+                contract=contract, contract_digest=contract_digest, scripts=scripts,
+                script_trust=script_trust, script_approval=script_approval,
+                document_digest=selected.document,
             )
         item = self._readonly_by_id(skill_id, project_id)
         if item is None:
             raise ProjectError('找不到该技能。', 404, code='skill_not_found')
         if version is not None and version != 1:
             raise ProjectError('找不到该技能版本。', 404, code='skill_version_not_found')
+        script_trust, script_approval = self._trust_state(
+            index, layer=item.layer, project_id=item.project_id, skill_id=item.id,
+            version=1, fingerprint=item.fingerprint, scripts=item.scripts,
+        )
         return _SkillContent(
             id=item.id, source=item.source, layer=item.layer, state='active',
             metadata=item.metadata, version=1, created_at=item.created_at,
             document=item.document, document_bytes=item.document_bytes,
             resources=item.resources, fingerprint=item.fingerprint,
             project_id=item.project_id, read_only=True, versions=(1,),
+            contract=item.contract, contract_digest=item.contract_digest,
+            scripts=item.scripts, script_trust=script_trust,
+            script_approval=script_approval,
+            document_digest=_digest_bytes(item.document_bytes),
         )
 
+    def _shadows_skill(self, meta: _ReadOnlyMeta, name_key: str) -> bool:
+        return (meta.name_key == name_key and not meta.contract_error
+                and (meta.contract is None or self._readonly_fingerprint(meta) is not None))
+
     def _shadow_info(self, name_key: str, layer: str, project_id, index: SkillIndex):
-        if layer == 'builtin':
-            lower_layers: list[str] = []
-        elif layer == 'user':
-            lower_layers = ['builtin']
-        elif layer == 'workspace':
-            lower_layers = ['user', 'builtin']
-        else:
-            lower_layers = ['workspace', 'user', 'builtin']
+        lower_layers = list(_SHADOW_LAYERS.get(layer, ()))
         sources: list[str] = []
         layers: list[str] = []
         for lower in lower_layers:
@@ -1632,12 +2056,12 @@ class SkillLibrary:
             elif lower == 'builtin':
                 for meta in self._scan_readonly(
                         self._builtin_root(), 'builtin', 'builtin', None):
-                    if meta.name_key == name_key:
+                    if self._shadows_skill(meta, name_key):
                         matches.append((meta.source, meta.layer))
             elif lower == 'workspace':
                 for meta in self._scan_readonly(
                         self._workspace_root(), 'project', 'workspace', None):
-                    if meta.name_key == name_key:
+                    if self._shadows_skill(meta, name_key):
                         matches.append((meta.source, meta.layer))
             for source_name, layer_name in matches:
                 if source_name not in sources:
@@ -1693,13 +2117,37 @@ class SkillLibrary:
         metadata = source.metadata.model_copy(update={'name': new_name})
         rendered = _render_document(metadata, body)
         document_bytes = rendered.encode('utf-8')
-        self._ensure_user_content(document_bytes, source.resources)
-        files = {'SKILL.md': document_bytes, **{item.path: item.data for item in source.resources}}
+        contract = source.contract
+        resources = source.resources
+        contract_digest = source.contract_digest
+        if contract is not None:
+            checksums = {**contract.checksums, 'SKILL.md': _digest_bytes(document_bytes)}
+            contract = contract.model_copy(update={'name': new_name, 'checksums': checksums})
+            contract_bytes = render_contract(contract)
+            try:
+                contract = parse_contract_schema(contract_bytes, new_name)
+            except SkillContractTooLargeError:
+                raise _contract_too_large() from None
+            except SkillContractInvalidError:
+                raise _contract_error() from None
+            contract_text = contract_bytes.decode('utf-8')
+            resources = tuple(
+                _Resource('skill.json', contract_bytes, _digest_bytes(contract_bytes),
+                          len(contract_bytes), contract_text)
+                if item.path == 'skill.json' else item
+                for item in resources
+            )
+            contract_digest = contract_fingerprint(contract)
+        if contract is None and any(is_script_path(item.path) for item in resources):
+            raise _contract_error()
+        self._ensure_user_content(document_bytes, resources)
+        files = {'SKILL.md': document_bytes, **{item.path: item.data for item in resources}}
         fingerprint = _document_fingerprint(files)
         return _ParsedSkill(
             metadata=metadata, document=rendered, document_bytes=document_bytes,
-            body=body, resources=source.resources, fingerprint=fingerprint,
+            body=body, resources=resources, fingerprint=fingerprint,
             raw_digest=_digest_bytes(document_bytes),
+            contract=contract, contract_digest=contract_digest,
         )
 
     @staticmethod
