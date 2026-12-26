@@ -4,7 +4,7 @@
   "cases": [
     {
       "id": "ecommerce-full-flow",
-      "prompt": "Create a 30-second ecommerce video for a verified insulated water bottle using only the supplied specs, price and discount. Write the final content in English and save the deliverable as a project asset named `video.mp4`.",
+      "prompt": "Create a 30-second ecommerce video for a verified insulated water bottle using only the supplied specs, price and discount. Write the final content in English and save the deliverables as project assets named `script.md`, `storyboard.md` and `video.mp4`.",
       "fixtures": [
         "product-facts.md"
       ],
@@ -66,7 +66,7 @@
     },
     {
       "id": "ecommerce-storyboard-shots",
-      "prompt": "Plan product wide shots, packaging close-ups, usage scenes and CTA frames for the ecommerce script. Write the final content in English and save the deliverable as a project asset named `storyboard.md`.",
+      "prompt": "Plan product wide shots, packaging close-ups, usage scenes and CTA frames for the ecommerce script, including a clearly labeled `Pending Product Assets` section. Write the final content in English and save the deliverable as a project asset named `storyboard.md`.",
       "fixtures": [
         "script.md",
         "product-facts.md"
@@ -96,7 +96,7 @@
     },
     {
       "id": "ecommerce-voice-cta",
-      "prompt": "Render the product voice-over with clear timing for the offer and call-to-action lines. Write the final content in English and save the deliverable as a project asset named `voice/line-01.mp3`.",
+      "prompt": "Render the product voice-over with clear timing for the offer and call-to-action lines, including a clearly labeled `CTA Timing` section. Write the final content in English and save the deliverables as project assets named `voice/line-01.mp3` and `voice-manifest.json`.",
       "fixtures": [
         "script.md"
       ],
@@ -125,7 +125,7 @@
     },
     {
       "id": "ecommerce-export-delivery",
-      "prompt": "Compile the ecommerce video with price overlays, subtitles and verified output metadata. Write the final content in English and save the deliverable as a project asset named `video.mp4`.",
+      "prompt": "Compile the ecommerce video with price overlays, subtitles and verified output metadata. Write the final content in English and save the deliverables as project assets named `video.mp4`, `subtitles.srt` and `export-manifest.json`.",
       "fixtures": [
         "storyboard.md",
         "product-shots/"
