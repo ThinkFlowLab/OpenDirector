@@ -610,6 +610,109 @@ def test_moss_start_and_restart_expose_in_progress_state_during_slow_start(tmp_p
     assert second['statusRevision'] > first['statusRevision']
 
 
+def test_moss_busy_start_check_does_not_expose_starting_state_or_rewind_counters(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    recipe, = engine.recipes()
+    manager = engine.manager
+    manager.layout.root.mkdir(parents=True, exist_ok=True)
+    manager.layout.state.write_text('{"accelerated": false}', encoding='utf-8')
+    status = {
+        'installed': True, 'env_ready': True, 'weights_bytes': 12,
+        'capabilities': {'t2i': True}, 'running': True,
+    }
+    monkeypatch.setattr(manager, 'status', lambda: status)
+    engine._begin_attempt()
+    before = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert before['state'] == 'ready' and before['attempt'] == 1
+
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def running():
+        calls.append('running')
+        entered.set()
+        assert release.wait(5)
+        return Running(11, 18288, 0)
+
+    monkeypatch.setattr(manager.supervisor, 'running', running)
+
+    async def scenario():
+        task = asyncio.create_task(engine.execute(
+            recipe, LocalAction(action='start', deployment_id=moss.RECIPE_ID, accelerated=True)))
+        for _ in range(200):
+            if entered.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert entered.is_set()
+        try:
+            during = await engine.deployment(moss.RECIPE_ID)
+            assert during['state'] == 'ready'
+            assert during['attempt'] == before['attempt']
+            assert during['statusRevision'] == before['statusRevision']
+        finally:
+            release.set()
+        with pytest.raises(ProjectError) as busy:
+            await task
+        assert busy.value.code == 'local_model_busy'
+        return during, await engine.deployment(moss.RECIPE_ID)
+
+    during, after = asyncio.run(scenario())
+    assert calls == ['running']
+    assert after['state'] == 'ready' and after['errorCode'] is None
+    assert after['attempt'] == during['attempt'] == before['attempt']
+    assert after['statusRevision'] == during['statusRevision'] == before['statusRevision']
+
+
+def test_moss_busy_start_after_transition_keeps_counters_monotonic(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    recipe, = engine.recipes()
+    manager = engine.manager
+    status = {
+        'installed': True, 'env_ready': True, 'weights_bytes': 12,
+        'capabilities': {'t2i': True}, 'running': True,
+    }
+    monkeypatch.setattr(manager, 'status', lambda: status)
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: Running(11, 18288, 0))
+    engine._begin_attempt()
+    before = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert before['state'] == 'ready' and before['attempt'] == 1
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    def busy_start(accelerated):
+        entered.set()
+        assert release.wait(5)
+        raise ProjectError('busy', 409, code='local_model_busy')
+
+    monkeypatch.setattr(engine, 'start_and_connect', busy_start)
+
+    async def scenario():
+        task = asyncio.create_task(engine.execute(
+            recipe, LocalAction(action='start', deployment_id=moss.RECIPE_ID, accelerated=True)))
+        for _ in range(200):
+            if entered.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert entered.is_set()
+        try:
+            during = await engine.deployment(moss.RECIPE_ID)
+            assert during['state'] == 'starting'
+            assert during['attempt'] == before['attempt'] + 1
+        finally:
+            release.set()
+        with pytest.raises(ProjectError) as busy:
+            await task
+        assert busy.value.code == 'local_model_busy'
+        return during, await engine.deployment(moss.RECIPE_ID)
+
+    during, after = asyncio.run(scenario())
+    assert after['state'] == 'ready' and after['errorCode'] is None
+    assert after['attempt'] == during['attempt']
+    assert after['statusRevision'] >= during['statusRevision']
+
+
 def test_engine_revision_counters_survive_restart(tmp_path, monkeypatch):
     engine = engine_for(tmp_path)
     engine._begin_attempt()

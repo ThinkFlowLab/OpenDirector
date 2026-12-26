@@ -895,9 +895,12 @@ class ComfyImageEngine(ComfyEngine):
                     self._transition = None
                     raise
                 return
+            if command.action == 'start':
+                requested = self.manager.accelerated if command.accelerated is None else command.accelerated
+                if (await asyncio.to_thread(self.manager.supervisor.running)
+                        and requested != self.manager.accelerated):
+                    raise local_error('local_model_busy')
             self.failure = None
-            previous_attempt, previous_revision = self._attempt, self._status_revision
-            previous_signature = self._observed_signature
             self.starting = True
             self._begin_transition('starting', installed=True,
                                    progress={'phase': 'launching_process'})
@@ -908,12 +911,7 @@ class ComfyImageEngine(ComfyEngine):
                 await asyncio.to_thread(self.start_and_connect, command.accelerated)
             except Exception as error:
                 code = error.code if isinstance(error, (ProjectError, LocalH3Error)) else 'local_model_start'
-                if code == 'local_model_busy':
-                    self._attempt = previous_attempt
-                    self._status_revision = previous_revision
-                    self._observed_signature = previous_signature
-                    self._persist_revision()
-                else:
+                if code != 'local_model_busy':
                     self.failure = code
                 self.logs.mark('failed', error=code)
                 if isinstance(error, LocalH3Error):
