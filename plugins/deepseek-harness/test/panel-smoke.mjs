@@ -14,13 +14,19 @@ const harness = buildSync({
  import React from 'react'
  import {createRoot} from 'react-dom/client'
  window.__ModuleLoader__={load(module){
-  let Panel,strings
+  const slots = {}
+  let strings
   module.factory(()=>React).apply({
    effect:fn=>fn(),
    locale:{register:(_,s)=>strings=s,bind:()=>key=>strings[window.language][key]},
-   slots:{inject:(_,fn)=>fn(),register:({name},component)=>{if(name==='main')Panel=component}},
+   slots:{inject:(_,fn)=>fn(),register:({name},component)=>{slots[name]=component}},
   })
-  createRoot(document.body).render(React.createElement(Panel))
+  const h = React.createElement
+  createRoot(document.body).render(h(React.Fragment, null,
+    h('aside', {style:{position:'absolute', visibility:'hidden'}},
+      ...[16, 18].map(size => h(slots['sidebar.panellist'], {size, key:size}))),
+    h(slots.main)
+  ))
  }}
  `,
   },
@@ -66,6 +72,34 @@ try {
       desktopState: 'desktopStopped',
       desktopControl: { ...desktop, state: 'stopped' },
     })
+    const sidebar = page.locator('aside')
+    const icons = sidebar.locator('svg')
+    const geometry = await icons.evaluateAll((nodes) =>
+      nodes.map((svg) => {
+        const { width, height } = svg.getBoundingClientRect()
+        const box = svg.getBBox()
+        const scale = 16 / svg.viewBox.baseVal.width
+        const bounds = [box.x, box.y, box.width, box.height].map((n) => Math.round(n * scale))
+        return { size: [width, height], bounds }
+      }),
+    )
+    assert.deepEqual(geometry, [
+      { size: [16, 16], bounds: [2, 1, 12, 14] },
+      { size: [18, 18], bounds: [2, 1, 12, 14] },
+    ])
+    for (const color of ['rgb(249, 250, 251)', 'rgb(15, 17, 21)']) {
+      await sidebar.evaluate((el, color) => (el.style.color = color), color)
+      for (const icon of await icons.all()) {
+        const outline = await icon.locator('rect').evaluateAll((nodes) =>
+          nodes.map((node) => [getComputedStyle(node).stroke, getComputedStyle(node).fill]),
+        )
+        assert.deepEqual(outline, [[color, 'none']])
+        const paints = await icon.locator('path, rect').evaluateAll((nodes) =>
+          nodes.flatMap((node) => [getComputedStyle(node).stroke, getComputedStyle(node).fill]),
+        )
+        assert.deepEqual([...new Set(paints.filter((paint) => paint !== 'none'))], [color])
+      }
+    }
     const plugin = page.locator('.odc header .odc-plugin')
     await plugin.waitFor()
     assert.equal(await plugin.innerText(), 'dsh-opendirector v0.2.5')

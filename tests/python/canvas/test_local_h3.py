@@ -681,14 +681,24 @@ def test_local_h3_api_status_and_license(tmp_path, monkeypatch):
         assert rejected.json()['code'] == 'local_h3_license'
 
 
-def test_supervisor_detaches_runtime_from_inherited_stdin(tmp_path, monkeypatch):
+@pytest.mark.parametrize('qwen,ready_after,expires', [
+    (False, 0, None), (False, 250, 240), (True, 250, None), (True, 500, 480),
+])
+def test_supervisor_detaches_and_bounds_startup(tmp_path, monkeypatch, qwen, ready_after, expires):
     import subprocess
+    from types import SimpleNamespace
     from opendirector.local_h3 import supervisor as module
     from opendirector.local_h3.installer import Installer
 
-    installer = Installer(tmp_path)
+    from opendirector.local_h3.moss_runtime import QwenImageManager
+
+    manager = QwenImageManager(tmp_path) if qwen else None
+    installer = manager.installer if manager else Installer(tmp_path)
     installer.layout.ensure()
-    running = module.Supervisor(installer, port=18188)
+    running = manager.supervisor if manager else module.Supervisor(installer, port=18188)
+    if manager:
+        monkeypatch.setattr(installer, 'check_device', lambda: SimpleNamespace(uuid='GPU-0'))
+        monkeypatch.setattr(manager, 'check_cuda', lambda: None)
 
     class Status:
         installed = True
@@ -698,6 +708,9 @@ def test_supervisor_detaches_runtime_from_inherited_stdin(tmp_path, monkeypatch)
 
         def poll(self):
             return None
+
+        def wait(self, timeout):
+            return 0
 
     captured = {}
     real_popen = subprocess.Popen
@@ -715,13 +728,32 @@ def test_supervisor_detaches_runtime_from_inherited_stdin(tmp_path, monkeypatch)
     monkeypatch.setattr(module, '_port_available', lambda port: True)
     monkeypatch.setattr(module, '_guard_child', lambda process: None)
     monkeypatch.setattr(module.subprocess, 'Popen', fake_popen)
-    monkeypatch.setattr(running, 'healthy', lambda port, timeout=2: True)
+    clock = SimpleNamespace(seconds=0)
+
+    def advance(seconds):
+        clock.seconds += seconds
+
+    monkeypatch.setattr(module, 'time', SimpleNamespace(time=lambda: 1, monotonic=lambda: clock.seconds, sleep=advance))
+    monkeypatch.setattr(running, 'healthy', lambda port: clock.seconds >= ready_after)
     monkeypatch.setattr(running, '_ours', lambda port: False)
     monkeypatch.setattr(running, '_watch_exit', lambda process: None)
+    stopped = []
+    monkeypatch.setattr(module, '_terminate', stopped.append)
 
-    started = running.start(timeout=5)
-
-    assert started.pid == 4242 and started.port == 18188
+    start = manager.start if manager else running.start
+    if expires:
+        with pytest.raises(LocalH3Error) as failed:
+            start()
+        assert failed.value.code == 'local_h3_timeout' and clock.seconds == expires
+        assert stopped == [4242] and not installer.layout.runtime_state.exists()
+        with module.FileLock(str(module.runtime_lock_path(installer.layout)), timeout=0):
+            with pytest.raises(LocalH3Error) as busy:
+                running.start(timeout=0)
+            assert busy.value.code == 'local_model_busy'
+        return
+    started = start()
+    assert clock.seconds == ready_after and not stopped
+    assert started.pid == 4242 and started.port == (18488 if qwen else 18188)
     for key in ('TMPDIR', 'TEMP', 'TMP'):
         assert captured['env'][key] == str(tmp_path / 'runtime' / 'tmp')
     assert captured['stdin'] is subprocess.DEVNULL
