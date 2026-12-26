@@ -840,6 +840,7 @@ def test_idle_claim_is_local_web_only(tmp_path):
             assert client.post(path + '/edit-session/claim-if-free').status_code == 404
             assert client.get(path + '/edit-session/handoffs/unknown').status_code == 404
             opted = {'X-OpenDirector-Allow-Preview': 'true', 'X-OpenDirector-Handoff': '1'}
+            assert client.post(path + '/open', headers=opted).is_success
             assert client.post(path + '/open-canvas', headers=opted).json()['editing'] == {'mode': 'edit'}
             other = {**opted, 'X-OpenDirector-Session': str(uuid4()), 'X-OpenDirector-Page': 'b'}
             assert client.post(path + '/edit-session', headers=other).json() == {'mode': 'edit'}
@@ -1288,6 +1289,25 @@ def _poll_handoff(client, path, handoff, headers, status_value='pending'):
     value = response.json()
     assert value['id'] == handoff['id'] and value['status'] == status_value
     return value
+
+
+@pytest.mark.parametrize('endpoint', ['/open', '/open-canvas'])
+def test_browser_edit_handoff_survives_reopening_a_released_project(api, endpoint):
+    client, _ = api
+    path, command, _ = create(client)
+    owner, requester = _open_preview_pair(client, path)
+    assert client.delete('/api/creation/sessions/' + owner['X-OpenDirector-Session'], headers=owner).is_success
+    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'preview'}
+    del owner['X-OpenDirector-Allow-Preview']
+    owner['X-OpenDirector-Persistent'] = 'true'
+    assert client.post(path + endpoint, headers=owner).is_success
+
+    state = _start_handoff(client, path, requester)
+    assert state['mode'] == 'preview'
+    assert state['handoff']['status'] == 'pending'
+    _poll_handoff(client, path, state['handoff'], requester)
+    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
+    assert client.post(path + '/commands', json=rename(command), headers=owner).json()['status'] == 'applied'
 
 
 def test_browser_edit_handoff_waits_for_old_editor_and_rejects_late_writes(api):

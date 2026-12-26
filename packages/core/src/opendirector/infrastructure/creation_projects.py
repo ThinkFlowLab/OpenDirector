@@ -355,9 +355,11 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
         snapshot = record.snapshot.model_copy(deep=True) if copy_snapshot else record.snapshot
         return snapshot, state
 
-    def open(self, project_id: UUID | str, session: str, *, persistent=False, client_partition='', page_id='', kind='browser') -> ProjectSnapshot:
+    def open(self, project_id: UUID | str, session: str, *, persistent=False, client_partition='',
+             page_id='', kind='browser', handoff=False) -> ProjectSnapshot:
         snapshot, _ = self.open_canvas(project_id, session, allow_preview=False, persistent=persistent,
-                                       client_partition=client_partition, page_id=page_id, kind=kind)
+                                       client_partition=client_partition, page_id=page_id, kind=kind,
+                                       handoff=handoff, recover_detached=not handoff)
         return snapshot
 
     def editing_state(self, project_id, session, *, report_idle=False, page_id=''):

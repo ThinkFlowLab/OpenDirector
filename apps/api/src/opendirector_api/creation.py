@@ -202,6 +202,7 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
     @router.post('/projects/{project_id}/open', response_model=ProjectSnapshot)
     def open_project(project_id: UUID, x_opendirector_session: UUID = Header(),
                      x_opendirector_persistent: bool = Header(default=False),
+                     x_opendirector_handoff: bool = Header(default=False),
                      x_opendirector_client_partition: str = Header(default='', max_length=64),
                      x_opendirector_page: str = Header(default='', max_length=64),
                      x_opendirector_client_kind: Literal['browser', 'cli'] = Header(default='browser')):
@@ -209,7 +210,8 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
             return projects.open(project_id, str(x_opendirector_session), kind='cli')
         if x_opendirector_client_partition:
             return projects.open(project_id, str(x_opendirector_session), persistent=x_opendirector_persistent,
-                                 client_partition=x_opendirector_client_partition, page_id=x_opendirector_page)
+                                 client_partition=x_opendirector_client_partition, page_id=x_opendirector_page,
+                                 handoff=local_web and x_opendirector_handoff and bool(x_opendirector_page))
         if x_opendirector_persistent:
             return projects.open(project_id, str(x_opendirector_session), persistent=True)
         return projects.open(project_id, str(x_opendirector_session))
@@ -229,8 +231,8 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
             background = BackgroundTasks()
             editing = {}
             resolved: list[Path] = []
+            handoff = local_web and x_opendirector_handoff and bool(x_opendirector_client_partition and x_opendirector_page)
             if x_opendirector_allow_preview:
-                handoff = local_web and x_opendirector_handoff and bool(x_opendirector_client_partition and x_opendirector_page)
                 idle_claim = local_web and (x_opendirector_idle_claim or handoff)
                 snapshot, state = projects.open_canvas(
                     project_id, session, allow_preview=True, after_response=background.add_task,
@@ -243,7 +245,8 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                 editing['editing'] = state
             else:
                 snapshot = (
-                    projects.open(project_id, session, client_partition=x_opendirector_client_partition, page_id=x_opendirector_page)
+                    projects.open(project_id, session, client_partition=x_opendirector_client_partition,
+                                  page_id=x_opendirector_page, handoff=handoff)
                     if x_opendirector_client_partition
                     else projects.open(project_id, session)
                 )
