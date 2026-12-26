@@ -1,4 +1,3 @@
-"""Shared connection classification for the ComfyUI protocol."""
 from __future__ import annotations
 
 from ipaddress import ip_address
