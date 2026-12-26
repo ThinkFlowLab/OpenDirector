@@ -977,6 +977,112 @@ def test_upload_staging_sweep_leaves_an_unremovable_lock_and_continues(storage, 
     assert not lock.exists()
 
 
+def test_upload_staging_sweep_uses_pre_acquire_lock_mtime(storage, monkeypatch):
+    from opendirector.infrastructure import creation_uploads_retention
+
+    projects, project_id, _ = storage
+    handle = uuid4()
+    lock = projects.state_dir / f'creation-upload-{project_id}-{handle}.lock'
+    lock.write_bytes(b'')
+    stamp = time.time() - 8 * 86400
+    os.utime(lock, (stamp, stamp))
+    original = creation_uploads_retention._acquire_lock
+
+    def refreshing(path):
+        acquired = original(path)
+        if acquired is not None and path == lock:
+            path.write_bytes(b'')
+            os.utime(path, None)
+        return acquired
+
+    monkeypatch.setattr(creation_uploads_retention, '_acquire_lock', refreshing)
+    CreationProjects(LocalProjects(projects.local.repository))
+    assert not lock.exists()
+
+
+def test_startup_sweep_preserves_staging_referenced_by_pending_commit(storage):
+    projects, project_id, session = storage
+    info = upload(storage, 'recover.png')
+    operation = import_command(project_id, info)
+
+    def crash(stage):
+        if stage == 'journaled':
+            raise OSError('simulated shutdown')
+
+    projects._checkpoint = crash
+    with pytest.raises(OSError):
+        projects.execute(operation, session=session)
+    assert (projects.intents / f'{project_id}.json').exists()
+    age_upload_staging(projects, project_id, info.id, 8 * 86400)
+    blocking = projects._publication_lock(project_id)
+    blocking.acquire()
+    try:
+        blocked = CreationProjects(LocalProjects(projects.local.repository))
+        folder = upload_directory(projects.state_dir, project_id, info.id)
+        assert (folder / 'content').read_bytes() == png()
+        assert blocked.snapshot(project_id).assets == ()
+    finally:
+        blocking.release()
+
+    restored = CreationProjects(LocalProjects(projects.local.repository))
+    asset = restored.snapshot(project_id).assets[0]
+    stream, returned = CreationAssets(restored).open_media(project_id, asset.id)
+    with stream:
+        assert stream.read() == png()
+    assert returned == asset
+    assert restored.receipt(project_id, operation.commandId).status == 'applied'
+
+
+def test_startup_sweep_preserves_orphan_lock_referenced_by_pending_commit(storage):
+    projects, project_id, session = storage
+    info = upload(storage, 'orphan.png')
+    operation = import_command(project_id, info)
+
+    def crash(stage):
+        if stage == 'journaled':
+            raise OSError('simulated shutdown')
+
+    projects._checkpoint = crash
+    with pytest.raises(OSError):
+        projects.execute(operation, session=session)
+    folder = upload_directory(projects.state_dir, project_id, info.id)
+    shutil.rmtree(folder)
+    lock = projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock'
+    lock.write_bytes(b'')
+    stamp = time.time() - 8 * 86400
+    os.utime(lock, (stamp, stamp))
+    blocking = projects._publication_lock(project_id)
+    blocking.acquire()
+    try:
+        CreationProjects(LocalProjects(projects.local.repository))
+        assert lock.exists()
+        assert not folder.exists()
+    finally:
+        blocking.release()
+
+
+def test_cleanup_unreadable_clears_upload_staging_without_media_bindings(storage, monkeypatch):
+    from opendirector.infrastructure import creation_projects
+
+    monkeypatch.setattr(creation_projects.recycle, 'remove',
+                        lambda path, *, recoverable: shutil.rmtree(path))
+    projects, project_id, session = storage
+    info = upload(storage, 'unreadable.png')
+    lock = projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock'
+    lock.touch(exist_ok=True)
+    head = projects.head(project_id)
+    (project_dir(projects, project_id) / 'commits' / f'{head}.json').write_text('{broken')
+    projects.local.release(session)
+    assert projects.media_bindings is None
+
+    result = projects.cleanup_unreadable()
+
+    assert len(result['removed']) == 1 and result['failed'] == []
+    assert not upload_directory(projects.state_dir, project_id, info.id).exists()
+    assert not (projects.state_dir / 'creation-uploads' / str(project_id)).exists()
+    assert not lock.exists()
+
+
 def test_canvas_thumbnail_uses_the_committed_head_but_checks_asset_bytes(storage, monkeypatch):
     projects, pid, _ = storage
     asset, _, _ = import_asset(storage)

@@ -195,4 +195,4 @@ if ($LASTEXITCODE -ne 0) { throw "install_source.py ($LASTEXITCODE)" }
 
 ### 上传暂存保留期
 
-Creation 上传暂存句柄及其锁文件自最后活动起保留 7 天。已导入句柄的内容会立即从暂存中移除，其句柄元数据保留到保留期结束，以维持 `GET/DELETE /uploads/{handle}` 与取消上传后的重试恢复。该清扫不会删除已导入的工程素材。删除工程时会立即清理其未被占用的暂存句柄和锁文件，启动时清扫过期项。自托管管理员可在启动 Host 前设置 `OPENDIRECTOR_CREATION_UPLOAD_RETENTION_DAYS`（1–3650 的整数）。
+Creation 上传暂存句柄及其锁文件自最后活动起保留 7 天。已导入句柄的内容会立即从暂存中移除，其句柄元数据保留到保留期结束，以维持 `GET/DELETE /uploads/{handle}` 与取消上传后的重试恢复。该清扫不会删除已导入的工程素材。删除工程时会立即清理其未被占用的暂存句柄和锁文件，启动时清扫过期项。待恢复工程提交引用的暂存内容会保留到恢复完成。自托管管理员可在启动 Host 前设置 `OPENDIRECTOR_CREATION_UPLOAD_RETENTION_DAYS`（1–3650 的整数）。

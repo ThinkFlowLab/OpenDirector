@@ -14,7 +14,7 @@ from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure.app_settings import creation_upload_retention_seconds
 from opendirector.infrastructure.creation_files import upload_directory
 from opendirector.infrastructure.directories import directory, sync_directory
-from opendirector.infrastructure.local_projects import child
+from opendirector.infrastructure.local_projects import child, read_json
 from opendirector.workspace_directories import is_reparse_or_link
 
 LOCK_PREFIX = 'creation-upload-'
@@ -46,14 +46,64 @@ def _lock_path(state_dir, project_id, handle):
     return child(directory(state_dir), f'{LOCK_PREFIX}{project_id}-{handle}.lock')
 
 
-def _mtime(path):
+def _status(path):
     try:
         info = path.lstat()
     except OSError:
         return None
     if stat.S_ISLNK(info.st_mode):
         return None
-    return info.st_mtime
+    return info
+
+
+def _mtime(path):
+    info = _status(path)
+    return None if info is None else info.st_mtime
+
+
+def _identity(info):
+    if info.st_ino:
+        return info.st_dev, info.st_ino
+    return info.st_dev, info.st_ctime_ns
+
+
+def _pending_upload_handles(state_dir):
+    protected = set()
+    protected_projects = set()
+    intents = state_dir / 'creation-commits'
+    if is_reparse_or_link(intents) or not intents.is_dir():
+        return protected, protected_projects
+    try:
+        with os.scandir(intents) as entries:
+            journals = list(entries)
+    except OSError:
+        return protected, protected_projects
+    for entry in journals:
+        if not entry.name.endswith('.json'):
+            continue
+        project_id = _canonical_uuid(entry.name[:-5])
+        path = Path(entry.path)
+        if project_id is None or is_reparse_or_link(path) or not path.is_file():
+            continue
+        try:
+            raw = read_json(path)
+        except (OSError, ValueError, TypeError, ProjectError):
+            protected_projects.add(project_id)
+            continue
+        stack = [raw]
+        while stack:
+            current = stack.pop()
+            if isinstance(current, dict):
+                for key, value in current.items():
+                    if key == 'uploadHandle' and isinstance(value, str):
+                        handle = _canonical_uuid(value)
+                        if handle is not None:
+                            protected.add((project_id, handle))
+                    elif isinstance(value, (dict, list)):
+                        stack.append(value)
+            elif isinstance(current, list):
+                stack.extend(item for item in current if isinstance(item, (dict, list)))
+    return protected, protected_projects
 
 
 def _folder_mtime(folder):
@@ -122,6 +172,13 @@ def _unlink_lock(path):
     return not os.path.lexists(path)
 
 
+def _restore_lock_mtime(path, info):
+    try:
+        os.utime(path, (info.st_atime, info.st_mtime), follow_symlinks=False)
+    except (OSError, NotImplementedError):
+        pass
+
+
 def _cleanup_handle(state_dir, project_id, handle, *, cutoff=None, force=False):
     try:
         lock_path = _lock_path(state_dir, project_id, handle)
@@ -130,8 +187,11 @@ def _cleanup_handle(state_dir, project_id, handle, *, cutoff=None, force=False):
         return False, False
     if is_reparse_or_link(folder):
         return False, False
-    existed = os.path.lexists(lock_path)
-    if existed and is_reparse_or_link(lock_path):
+    lock_stat = _status(lock_path)
+    existed = lock_stat is not None
+    if existed and not stat.S_ISREG(lock_stat.st_mode):
+        return False, False
+    if os.path.lexists(lock_path) and is_reparse_or_link(lock_path):
         return False, False
     lock = _acquire_lock(lock_path)
     if lock is None:
@@ -139,7 +199,17 @@ def _cleanup_handle(state_dir, project_id, handle, *, cutoff=None, force=False):
     released = False
     removed_folder = False
     removed_lock = False
+    restore_mtime = False
     try:
+        current_lock = _status(lock_path)
+        if existed and (
+                current_lock is None or not stat.S_ISREG(current_lock.st_mode)
+                or _identity(current_lock) != _identity(lock_stat)):
+            return False, False
+        lock_modified = lock_stat.st_mtime if existed else (
+            current_lock.st_mtime if current_lock is not None else None
+        )
+        restore_mtime = existed
         if is_reparse_or_link(folder):
             return False, False
         folder_exists = folder.is_dir()
@@ -155,12 +225,9 @@ def _cleanup_handle(state_dir, project_id, handle, *, cutoff=None, force=False):
             sync_directory(folder.parent)
             removed_folder = True
             folder_exists = False
-        lock_modified = _mtime(lock_path)
-        should_remove_lock = not existed or (
-            not folder_exists and (
-                force or removed_folder
-                or (existed and lock_modified is not None and cutoff is not None and lock_modified <= cutoff)
-            )
+        should_remove_lock = not folder_exists and (
+            force or removed_folder
+            or (existed and lock_modified is not None and cutoff is not None and lock_modified <= cutoff)
         )
         if should_remove_lock:
             if os.name == 'nt':
@@ -169,9 +236,13 @@ def _cleanup_handle(state_dir, project_id, handle, *, cutoff=None, force=False):
                 removed_lock = _unlink_lock(lock_path)
             else:
                 removed_lock = _unlink_lock(lock_path)
+        if removed_lock:
+            restore_mtime = False
     except (OSError, ProjectError):
         logger.warning('Creation upload staging cleanup failed for %s', project_id, exc_info=True)
     finally:
+        if restore_mtime:
+            _restore_lock_mtime(lock_path, lock_stat)
         if not released:
             _release_lock(lock)
     return removed_folder, removed_lock
@@ -200,6 +271,7 @@ def sweep_expired_uploads(state_dir, *, now=None):
     except ProjectError:
         return {'handles': 0, 'locks': 0}
     cutoff = (time.time() if now is None else now) - creation_upload_retention_seconds()
+    protected, protected_projects = _pending_upload_handles(state_dir)
     root = state_dir / 'creation-uploads'
     if not is_reparse_or_link(root) and root.is_dir():
         try:
@@ -210,7 +282,7 @@ def sweep_expired_uploads(state_dir, *, now=None):
         for project_entry in projects:
             project_id = _canonical_uuid(project_entry.name)
             project_path = Path(project_entry.path)
-            if project_id is None or is_reparse_or_link(project_path) or not project_path.is_dir():
+            if project_id is None or project_id in protected_projects or is_reparse_or_link(project_path) or not project_path.is_dir():
                 continue
             try:
                 with os.scandir(project_path) as entries:
@@ -220,7 +292,7 @@ def sweep_expired_uploads(state_dir, *, now=None):
             for handle_entry in handles:
                 handle = _canonical_uuid(handle_entry.name)
                 folder = Path(handle_entry.path)
-                if handle is None or is_reparse_or_link(folder) or not folder.is_dir():
+                if handle is None or (project_id, handle) in protected or is_reparse_or_link(folder) or not folder.is_dir():
                     continue
                 modified = _folder_mtime(folder)
                 if modified is None or modified > cutoff:
@@ -241,6 +313,8 @@ def sweep_expired_uploads(state_dir, *, now=None):
         if parsed is None:
             continue
         project_id, handle = parsed
+        if project_id in protected_projects or (project_id, handle) in protected:
+            continue
         lock_path = Path(entry.path)
         if is_reparse_or_link(lock_path) or not lock_path.is_file():
             continue

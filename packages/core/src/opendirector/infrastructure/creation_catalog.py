@@ -347,7 +347,7 @@ class ProjectCatalog:
                     if current['id']:
                         db.execute('DELETE FROM sessions WHERE project_id=?', (current['id'],))
                         self.local.bump_project_fence(db, current['id'], '')
-                if self.media_bindings and current['id'] and candidate_id == current['id']:
+                if current['id'] and candidate_id == current['id']:
                     self._forget_removed_project(current['id'], check_remaining=True)
         if removed:
             sync_directory(self.root)
