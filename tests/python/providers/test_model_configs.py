@@ -1574,6 +1574,263 @@ def test_batch_validation_does_not_resolve_voice_accounts_before_commit(tmp_path
     assert 'test-account' not in json.dumps([first, second])
 
 
+def test_batch_save_keeps_and_clears_the_saved_preset_identity(api):
+    client, _ = api
+    body = {
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "modelId": "m", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "openai", "authMode": "none",
+        "presetId": "vllm-omni-local", "modelIds": ["m"], "modelOptions": {},
+        "configId": None, "storage": None,
+    }
+    saved = client.post("/api/model-configs/batch", json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()[0]["presetId"] == "vllm-omni-local"
+    listed = client.get("/api/model-configs")
+    assert listed.status_code == 200, listed.text
+    assert [model.get("presetId") for model in listed.json()] == ["vllm-omni-local"]
+
+    cleared = client.post("/api/model-configs/batch", json={
+        **body, "presetId": None, "url": "https://api.example/v1",
+        "modelIds": ["m2"], "modelId": "m2",
+        "configId": saved.json()[0]["id"],
+    })
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()[0]["id"] == saved.json()[0]["id"]
+    assert "presetId" not in cleared.json()[0]
+    listed = client.get("/api/model-configs")
+    assert len(listed.json()) == 1 and "presetId" not in listed.json()[0]
+
+def test_single_save_route_keeps_and_clears_the_preset_identity(api):
+    client, _ = api
+    body = {
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "modelId": "single",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "openai",
+        "authMode": "none", "presetId": "vllm-omni-local",
+    }
+    created = client.post("/api/model-configs", json=body)
+    assert created.status_code == 200, created.text
+    assert created.json()["presetId"] == "vllm-omni-local"
+    config_id = created.json()["id"]
+
+    updated = client.patch(f"/api/model-configs/{config_id}", json={**body, "presetId": "custom-clear"})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["presetId"] == "custom-clear"
+
+    cleared = client.patch(f"/api/model-configs/{config_id}", json={**body, "presetId": None})
+    assert cleared.status_code == 200, cleared.text
+    assert "presetId" not in cleared.json()
+    listed = client.get("/api/model-configs")
+    assert len(listed.json()) == 1 and "presetId" not in listed.json()[0]
+
+
+def test_updating_one_service_model_keeps_the_preset_identity_consistent(api):
+    client, _ = api
+    saved = client.post("/api/model-configs/batch", json={
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "openai", "authMode": "none",
+        "presetId": "vllm-omni-local", "modelIds": ["one", "two"], "modelOptions": {},
+        "configId": None, "storage": None,
+    })
+    assert saved.status_code == 200, saved.text
+    first = saved.json()[0]
+    patched = client.patch(f"/api/model-configs/{first['id']}", json={
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "modelId": "one",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "openai",
+        "authMode": "none", "presetId": None,
+    })
+    assert patched.status_code == 200, patched.text
+    assert "presetId" not in patched.json()
+    listed = client.get("/api/model-configs").json()
+    assert len(listed) == 2 and all("presetId" not in model for model in listed)
+
+
+def test_append_only_does_not_join_a_connection_with_another_preset(api):
+    client, _ = api
+    generic = client.post("/api/model-configs", json={
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "modelId": "shared",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "openai",
+        "authMode": "none",
+    })
+    assert generic.status_code == 200 and "presetId" not in generic.json()
+    added = client.post("/api/model-configs/batch", json={
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "openai", "authMode": "none",
+        "presetId": "vllm-omni-local", "modelIds": ["shared"], "modelOptions": {},
+        "configId": None, "storage": None, "appendOnly": True,
+    })
+    assert added.status_code == 200, added.text
+    row = added.json()[0]
+    assert row["id"] != generic.json()["id"] and row["presetId"] == "vllm-omni-local"
+    listed = client.get("/api/model-configs").json()
+    assert len(listed) == 2
+    assert next(model for model in listed if model["id"] == generic.json()["id"]).get("presetId") is None
+
+
+def test_append_only_reuses_legacy_connections_without_a_saved_preset(api):
+    client, _ = api
+    legacy_chat = client.post("/api/model-configs", json={
+        "kind": "agent", "url": "https://open.bigmodel.cn/api/paas/v4",
+        "modelId": "legacy-chat", "apiKey": "test-secret",
+        "connectionType": "api", "protocol": "openai", "authMode": "bearer",
+    }).json()
+    legacy_video = client.post("/api/model-configs", json={
+        "kind": "video", "url": "http://127.0.0.1:8000/v1",
+        "modelId": "legacy-video", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "vllm_omni", "authMode": "none",
+    }).json()
+    assert "presetId" not in legacy_chat and "presetId" not in legacy_video
+
+    for legacy, kind, body in [
+        (legacy_chat, "agent", {
+            "url": "https://open.bigmodel.cn/api/paas/v4", "connectionType": "api",
+            "protocol": "openai", "authMode": "bearer", "presetId": "zhipu",
+            "modelIds": ["new-chat"], "modelOptions": {},
+        }),
+        (legacy_video, "video", {
+            "url": "http://127.0.0.1:8000/v1", "connectionType": "self_hosted",
+            "protocol": "vllm_omni", "authMode": "none", "presetId": "vllm-omni-local",
+            "modelIds": ["new-video"], "modelOptions": {},
+        }),
+    ]:
+        added = client.post("/api/model-configs/batch", json={
+            "kind": kind, "apiKey": "", "configId": legacy["id"],
+            "storage": None, "appendOnly": True, **body,
+        })
+        assert added.status_code == 200, added.text
+        assert added.json()[0]["presetId"] == body["presetId"]
+    listed = client.get("/api/model-configs").json()
+    assert next(model for model in listed if model["modelId"] == "legacy-chat").get("presetId") is None
+    assert next(model for model in listed if model["modelId"] == "legacy-video").get("presetId") is None
+    assert next(model for model in listed if model["modelId"] == "new-chat")["presetId"] == "zhipu"
+    assert next(model for model in listed if model["modelId"] == "new-video")["presetId"] == "vllm-omni-local"
+
+
+def test_append_only_rejects_clearing_an_existing_preset(api):
+    client, _ = api
+    saved = client.post("/api/model-configs", json={
+        "kind": "audio", "url": "http://127.0.0.1:8000/v1", "modelId": "saved-asr",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "vllm_omni_asr",
+        "authMode": "none", "presetId": "vllm-omni-local",
+    }).json()
+    conflict = client.post("/api/model-configs/batch", json={
+        "kind": "audio", "url": "http://127.0.0.1:8000/v1", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "vllm_omni_asr", "authMode": "none",
+        "presetId": None, "modelIds": ["another-asr"], "modelOptions": {},
+        "configId": saved["id"], "storage": None, "appendOnly": True,
+    })
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "model_append_conflict"
+
+
+def test_changing_video_protocol_resets_inherited_adapter_and_capabilities(api):
+    client, _ = api
+    video = client.post("/api/model-configs", json={
+        "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-gen",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "vllm_omni",
+        "authMode": "none", "videoAdapter": "fasth3",
+    })
+    assert video.status_code == 200, video.text
+    changed = client.post("/api/model-configs/batch", json={
+        "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-gen",
+        "modelIds": ["video-gen"], "modelOptions": {}, "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "vllm_omni_depth",
+        "authMode": "none", "configId": video.json()["id"], "storage": None,
+    })
+    assert changed.status_code == 200, changed.text
+    row = changed.json()[0]
+    assert row["protocol"] == "vllm_omni_depth"
+    assert row["videoAdapter"] == "auto" and row["videoCapabilities"] is None
+
+    single = client.post("/api/model-configs", json={
+        "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-body",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "vllm_omni",
+        "authMode": "none", "videoAdapter": "minimax_h3",
+    }).json()
+    patched = client.patch(f"/api/model-configs/{single['id']}", json={
+        "kind": "video", "url": "http://127.0.0.1:8000/v1", "modelId": "video-body",
+        "apiKey": "", "connectionType": "self_hosted", "protocol": "vllm_omni_bodies",
+        "authMode": "none",
+    })
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["videoAdapter"] == "auto" and patched.json()["videoCapabilities"] is None
+
+
+@pytest.mark.parametrize("preset_id", [5, ["a"], "", "x" * 65])
+def test_malformed_saved_preset_id_is_rejected_on_read(tmp_path, preset_id):
+    configs = ModelConfigs(tmp_path)
+    configs.save("image", "http://127.0.0.1:8000/v1", "m", "",
+                 connection_type="self_hosted", protocol="openai", auth_mode="none",
+                 preset_id="vllm-omni-local")
+    path = configs.path
+    data = json.loads(path.read_text())
+    data["models"][0]["presetId"] = preset_id
+    path.write_text(json.dumps(data))
+    with pytest.raises(ProjectError, match="模型配置文件无法读取"):
+        ModelConfigs(tmp_path).list()
+
+
+@pytest.mark.parametrize("preset_id", [5, ["a"], "", "x" * 65])
+def test_preset_id_is_bounded_on_write(tmp_path, preset_id):
+    configs = ModelConfigs(tmp_path)
+    with pytest.raises(ProjectError) as rejected:
+        configs.save("image", "http://127.0.0.1:8000/v1", "m", "",
+                     connection_type="self_hosted", protocol="openai", auth_mode="none",
+                     preset_id=preset_id)
+    assert rejected.value.code == "model_preset_invalid"
+    with pytest.raises(ProjectError) as rejected_many:
+        configs.save_many("image", "http://127.0.0.1:8000/v1", ["m"], "",
+                          connection_type="self_hosted", protocol="openai", auth_mode="none",
+                          preset_id=preset_id)
+    assert rejected_many.value.code == "model_preset_invalid"
+    assert ModelConfigs(tmp_path).list() == []
+
+
+def test_saved_preset_id_none_is_allowed_on_read(tmp_path):
+    configs = ModelConfigs(tmp_path)
+    configs.save("image", "http://127.0.0.1:8000/v1", "m", "",
+                 connection_type="self_hosted", protocol="openai", auth_mode="none",
+                 preset_id="vllm-omni-local")
+    data = json.loads(configs.path.read_text())
+    data["models"][0]["presetId"] = None
+    configs.path.write_text(json.dumps(data))
+    assert ModelConfigs(tmp_path).list()[0]["presetId"] is None
+
+
+def test_omitted_preset_update_preserves_compatible_peer_identity(api):
+    client, _ = api
+    saved = client.post("/api/model-configs/batch", json={
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "openai", "authMode": "none",
+        "presetId": "vllm-omni-local", "modelIds": ["one", "two"], "modelOptions": {},
+        "configId": None, "storage": None,
+    }).json()
+    one = next(model for model in saved if model["modelId"] == "one")
+    two = next(model for model in saved if model["modelId"] == "two")
+    base = {
+        "kind": "image", "url": "http://127.0.0.1:8000/v1", "modelId": "one",
+        "apiKey": "", "connectionType": "self_hosted", "authMode": "none",
+    }
+    segmented = client.patch(f"/api/model-configs/{one['id']}", json={
+        **base, "protocol": "vllm_omni_segmentation",
+    })
+    assert segmented.status_code == 200, segmented.text
+    cleared = client.patch(f"/api/model-configs/{one['id']}", json={
+        **base, "protocol": "vllm_omni_segmentation", "presetId": None,
+    })
+    assert cleared.status_code == 200 and "presetId" not in cleared.json()
+    after_clear = {model["modelId"]: model for model in client.get("/api/model-configs").json()}
+    assert after_clear["one"].get("presetId") is None
+    assert after_clear["two"]["presetId"] == "vllm-omni-local"
+    restored = client.patch(f"/api/model-configs/{one['id']}", json={
+        **base, "protocol": "openai",
+    })
+    assert restored.status_code == 200, restored.text
+    listed = {model["modelId"]: model for model in client.get("/api/model-configs").json()}
+    assert listed["one"]["presetId"] == "vllm-omni-local"
+    assert listed["two"]["presetId"] == "vllm-omni-local"
+    assert listed["two"]["id"] == two["id"]
+
+
 def test_harness_capabilities_are_saved_and_verified_per_runtime(api, monkeypatch):
     from opendirector.agent import harness_generation
     from opendirector.integrations.providers import GeneratedArtifact
@@ -1984,3 +2241,78 @@ def test_save_response_does_not_restore_stale_harness_verification(api, monkeypa
     save_result = client.put(endpoint, json={'runtime': 'codex', 'capabilities': ['agent', 'image']}).raise_for_status().json()
     assert save_result['connections'][0]['verified'] == []
     assert save_result['models'] == []
+
+
+def test_connection_retry_preserves_saved_preset_identity(api):
+    client, _ = api
+    saved = client.post("/api/model-configs/batch", json={
+        "kind": "video", "url": "http://127.0.0.1:8000/v1", "apiKey": "",
+        "connectionType": "self_hosted", "protocol": "vllm_omni", "authMode": "none",
+        "presetId": "vllm-omni-local", "modelIds": ["omni-video"], "modelOptions": {},
+        "configId": None, "storage": None,
+    }).json()[0]
+    request_id = str(uuid4())
+    body = {
+        "url": saved["url"], "apiKey": "", "connectionType": "self_hosted", "authMode": "none",
+        "providerId": saved["providerId"], "requestId": request_id,
+        "entries": [{"kind": "video", "protocol": "vllm_omni", "modelIds": ["omni-video"]}],
+    }
+    first = client.post("/api/model-configs/connections", json=body)
+    assert first.status_code == 200, first.text
+    assert first.json()["saved"][0]["id"] == saved["id"]
+    assert first.json()["saved"][0]["presetId"] == "vllm-omni-local"
+    replay = client.post("/api/model-configs/connections", json=body)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == first.json()
+    listed = client.get("/api/model-configs").json()
+    assert len(listed) == 1
+    assert listed[0]["id"] == saved["id"] and listed[0]["presetId"] == "vllm-omni-local"
+
+
+def test_bailian_connection_retry_preserves_saved_preset_identity(api):
+    client, _ = api
+    url = "https://ws-demo.cn-beijing.maas.aliyuncs.com/api/v1"
+    key = "bailian-private-test-key"
+    saved = client.post("/api/model-configs/batch", json={
+        "kind": "image", "url": url, "apiKey": key, "connectionType": "api",
+        "protocol": "bailian_image", "authMode": "bearer", "presetId": "bailian-beijing",
+        "modelIds": ["qwen-image-3.0"], "modelOptions": {}, "configId": None, "storage": None,
+    }).json()[0]
+    request_id = str(uuid4())
+    body = {
+        "url": saved["url"], "apiKey": key, "connectionType": "api", "authMode": "bearer",
+        "providerId": saved["providerId"], "requestId": request_id,
+        "entries": [{"kind": "image", "protocol": "bailian_image", "modelIds": ["qwen-image-3.0"]}],
+    }
+    first = client.post("/api/model-configs/connections", json=body)
+    assert first.status_code == 200, first.text
+    assert first.json()["saved"][0]["id"] == saved["id"]
+    assert first.json()["saved"][0]["presetId"] == "bailian-beijing"
+    replay = client.post("/api/model-configs/connections", json=body)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == first.json()
+    listed = client.get("/api/model-configs").json()
+    assert len(listed) == 1
+    assert listed[0]["id"] == saved["id"] and listed[0]["presetId"] == "bailian-beijing"
+
+
+def test_changing_comfyui_video_protocol_preserves_saved_credential(api):
+    client, store = api
+    legacy = client.post("/api/model-configs", json={
+        "kind": "video", "url": "https://video.example/v1", "modelId": "video-gen",
+        "apiKey": "saved-legacy-secret", "connectionType": "self_hosted",
+        "protocol": "comfyui", "authMode": "bearer", "capabilityAutoCheck": False,
+    })
+    assert legacy.status_code == 200, legacy.text
+    repaired = client.post("/api/model-configs/batch", json={
+        "kind": "video", "url": "https://video.example/v1", "modelIds": ["video-gen"],
+        "modelOptions": {}, "apiKey": "", "connectionType": "self_hosted",
+        "protocol": "vllm_omni", "authMode": "bearer", "presetId": "vllm-omni-local",
+        "configId": legacy.json()["id"], "storage": None,
+    })
+    assert repaired.status_code == 200, repaired.text
+    row = repaired.json()[0]
+    assert row["id"] == legacy.json()["id"]
+    assert row["protocol"] == "vllm_omni" and row["presetId"] == "vllm-omni-local"
+    raw = json.loads((store.state_dir / "models.json").read_text())
+    assert raw["services"][row["providerId"]]["apiKey"] == "saved-legacy-secret"

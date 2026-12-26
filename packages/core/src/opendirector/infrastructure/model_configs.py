@@ -62,6 +62,14 @@ def _validate_model(item):
         check_video_config(item['kind'], 'vllm_omni', adapter, item['videoCapabilities'])
 
 
+def preset_identity(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or not 0 < len(value) <= 64:
+        raise ProjectError('模型预设标识无效。', 422, code='model_preset_invalid')
+    return value
+
+
 def storage_settings(storage, *, existing=None):
     if not isinstance(storage, dict) or set(storage) - set(STORAGE_KEYS):
         raise ProjectError("对象存储设置无效，请检查 Access Key、Secret Key、Bucket 和 Region。", 409,
@@ -135,10 +143,12 @@ class ModelConfigs:
                     item.update(services[item['providerId']])
             seen = set()
             for item in value["models"]:
-                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken'}:
+                if not {'id', 'kind', 'url', 'modelId', 'apiKey'} <= set(item) or set(item) - {'id', 'kind', 'url', 'modelId', 'apiKey', 'connectionType', 'protocol', 'authMode', 'proxyMode', 'videoAdapter', 'videoCapabilities', 'providerId', 'inputModalities', 'capabilityAutoCheck', 'storage', 'localCapabilities', 'nextLabsToken', 'presetId'}:
                     raise ValueError()
                 if 'capabilityAutoCheck' in item and type(item['capabilityAutoCheck']) is not bool:
                     raise ValueError()
+                if 'presetId' in item:
+                    preset_identity(item['presetId'])
                 identifier(item["id"])
                 if 'storage' in item:
                     storage_settings(item['storage'])
@@ -170,6 +180,7 @@ class ModelConfigs:
     def _public(item: dict) -> dict:
         storage = item.get('storage') or {}
         return {**({'providerId': item['providerId']} if 'providerId' in item else {}),
+                **({'presetId': item['presetId']} if 'presetId' in item else {}),
                 **({'capabilityAutoCheck': item['capabilityAutoCheck']} if 'capabilityAutoCheck' in item else {}),
                 **{key: item[key] for key in ("id", "kind", "url", "modelId", "connectionType", "protocol", "authMode", "proxyMode", "videoAdapter", "videoCapabilities", "inputModalities")},
                 **({'localCapabilities': item['localCapabilities']} if 'localCapabilities' in item else {}),
@@ -383,7 +394,8 @@ class ModelConfigs:
                                   auth_mode=config['authMode'], proxy_mode=config['proxyMode'],
                                   capability_auto_check=source.get('capabilityAutoCheck') if source else None)[0]
 
-    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, next_labs_token=None, local_capabilities=None, _create=False) -> dict:
+    def save(self, kind: str, url: str, model_id: str, api_key: str, config_id: str | None = None, *, connection_type='api', protocol=None, auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None, capabilities_supplied=False, input_modalities=None, capability_auto_check=None, next_labs_token=None, local_capabilities=None, _create=False, preset_id=None, clear_preset=False) -> dict:
+        preset_id = preset_identity(preset_id)
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
         if kind not in MODEL_KINDS:
@@ -413,8 +425,9 @@ class ModelConfigs:
             if auto_check is not None:
                 item['capabilityAutoCheck'] = auto_check
             item['inputModalities'] = agent_input_modalities(kind, input_modalities if input_modalities is not None else (existing or {}).get('inputModalities'))
-            item['videoAdapter'] = video_adapter if video_adapter is not None else (existing or {}).get('videoAdapter', 'auto')
-            raw = video_capabilities if capabilities_supplied or video_capabilities is not None else (existing or {}).get('videoCapabilities')
+            protocol_changed = existing is not None and existing.get('protocol') != connection['protocol']
+            item['videoAdapter'] = video_adapter if video_adapter is not None else ('auto' if protocol_changed else (existing or {}).get('videoAdapter', 'auto'))
+            raw = video_capabilities if capabilities_supplied or video_capabilities is not None else (None if protocol_changed else (existing or {}).get('videoCapabilities'))
             if existing and 'storage' in existing:
                 item['storage'] = existing['storage']
             caps = _deployment_capabilities(existing, item, raw)
@@ -424,6 +437,12 @@ class ModelConfigs:
                 if not isinstance(local, (list, tuple)) or not all(isinstance(value, str) for value in local):
                     raise ProjectError('本地模型能力配置无效。', 409, code='local_h3_capabilities')
                 item['localCapabilities'] = list(dict.fromkeys(local))
+            if clear_preset:
+                item.pop('presetId', None)
+            else:
+                identity = preset_id if preset_id is not None else (existing or {}).get('presetId')
+                if identity:
+                    item['presetId'] = identity
             _validate_model(item)
             if existing:
                 models[models.index(existing)] = item
@@ -431,11 +450,23 @@ class ModelConfigs:
                 models.append(item)
             if existing and 'providerId' in existing:
                 item['providerId'] = existing['providerId']
+                if 'presetId' not in item and not clear_preset:
+                    adopted = next((peer['presetId'] for peer in models
+                                    if peer is not item and peer.get('providerId') == item['providerId']
+                                    and peer.get('kind') == item['kind'] and peer.get('protocol') == item['protocol']
+                                    and peer.get('presetId')), None)
+                    if adopted:
+                        item['presetId'] = adopted
                 for peer in models:
                     if peer is not item and peer.get('providerId') == item['providerId']:
                         updated = {**peer, **{key: item[key] for key in ('url', 'apiKey', 'connectionType', 'authMode', 'proxyMode')}}
                         updated['videoCapabilities'] = _deployment_capabilities(peer, updated, peer['videoCapabilities'])
                         peer.update(updated)
+                        if peer.get('kind') == item['kind'] and peer.get('protocol') == item['protocol']:
+                            if 'presetId' in item:
+                                peer['presetId'] = item['presetId']
+                            elif clear_preset:
+                                peer.pop('presetId', None)
                         if 'storage' in item:
                             peer['storage'] = item['storage']
                         if auto_check is not None:
@@ -514,7 +545,8 @@ class ModelConfigs:
                     auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None,
                     input_modalities=None, model_options=None, capabilities_supplied=False,
                     capability_auto_check=None, provider_id=None, storage=None, next_labs_token=None,
-                    append_only=False) -> tuple[list[dict], list[dict]]:
+                    append_only=False, preset_id=None, clear_preset=False) -> tuple[list[dict], list[dict]]:
+        preset_id = preset_identity(preset_id)
         if capability_auto_check is not None and type(capability_auto_check) is not bool:
             raise ProjectError('自动能力检查设置必须为布尔值。')
         if kind not in MODEL_KINDS or not 1 <= len(model_ids) <= 200:
@@ -546,11 +578,21 @@ class ModelConfigs:
         if append_only:
             identity = {'kind': kind, 'url': fields[0]['url'], 'apiKey': key, **connection}
             if not existing:
+                search = identity
+                if preset_id is not None:
+                    search = {**identity, 'presetId': preset_id}
+                elif clear_preset:
+                    search = {**identity, 'presetId': None}
                 requested = {field['modelId'] for field in fields}
                 existing = next((item for item in models if item['modelId'] in requested and
-                                 all(item.get(k) == v for k, v in identity.items())), None)
+                                 all(item.get(k) == v for k, v in search.items())), None)
             if existing:
                 if any(existing.get(k) != v for k, v in identity.items()):
+                    raise ProjectError('此操作只能添加模型，请在设置中修改服务连接。', 409, code='model_append_conflict')
+                stored_preset = existing.get('presetId')
+                if stored_preset is not None and (
+                        (preset_id is not None and stored_preset != preset_id)
+                        or (preset_id is None and clear_preset)):
                     raise ProjectError('此操作只能添加模型，请在设置中修改服务连接。', 409, code='model_append_conflict')
                 capability_auto_check = existing.get('capabilityAutoCheck')
                 storage = None
@@ -579,16 +621,24 @@ class ModelConfigs:
                 old = existing
             item = {'id': old['id'] if old else str(uuid4()), 'kind': kind, **field, **connection,
                     'apiKey': key, 'providerId': provider_id, 'videoAdapter': video_adapter or 'auto'}
+            if clear_preset:
+                item.pop('presetId', None)
+            else:
+                identity = preset_id if preset_id is not None else (old or existing or {}).get('presetId')
+                if identity:
+                    item['presetId'] = identity
             self._upload_token(item, old or existing, next_labs_token)
             if auto_check is not None:
                 item['capabilityAutoCheck'] = auto_check
             if storage_values is not None:
                 item['storage'] = dict(storage_values)
             options = model_options.get(field['modelId'], {})
-            item['videoAdapter'] = options.get('videoAdapter') or video_adapter or (old or {}).get('videoAdapter', 'auto')
+            protocol_changed = old is not None and old.get('protocol') != connection['protocol']
+            item['videoAdapter'] = options.get('videoAdapter') or video_adapter or ('auto' if protocol_changed else (old or {}).get('videoAdapter', 'auto'))
             modalities = options.get('inputModalities', input_modalities if input_modalities is not None else (old or {}).get('inputModalities'))
             item['inputModalities'] = agent_input_modalities(kind, modalities)
-            caps = options.get('videoCapabilities', video_capabilities if capabilities_supplied or video_capabilities is not None else (old or {}).get('videoCapabilities'))
+            inherited_caps = None if protocol_changed else (old or {}).get('videoCapabilities')
+            caps = options.get('videoCapabilities', video_capabilities if capabilities_supplied or video_capabilities is not None else inherited_caps)
             caps = _deployment_capabilities(old, item, caps)
             item['videoCapabilities'] = check_video_config(kind, connection['protocol'], item['videoAdapter'], caps, item['modelId'])
             _validate_model(item)
@@ -615,7 +665,7 @@ class ModelConfigs:
                   auth_mode=None, proxy_mode=None, video_adapter=None, video_capabilities=None,
                   input_modalities=None, model_options=None, capabilities_supplied=False,
                   capability_auto_check=None, provider_id=None, storage=None, next_labs_token=None,
-                  append_only=False) -> list[dict]:
+                  append_only=False, preset_id=None, clear_preset=False) -> list[dict]:
         with self.lock:
             models = self._read()
             updated, saved = self._apply_many(
@@ -625,7 +675,8 @@ class ModelConfigs:
                 video_capabilities=video_capabilities, input_modalities=input_modalities,
                 model_options=model_options, capabilities_supplied=capabilities_supplied,
                 capability_auto_check=capability_auto_check, provider_id=provider_id,
-                storage=storage, next_labs_token=next_labs_token, append_only=append_only)
+                storage=storage, next_labs_token=next_labs_token, append_only=append_only,
+                preset_id=preset_id, clear_preset=clear_preset)
             if updated is not models:
                 self._write(updated)
             return saved

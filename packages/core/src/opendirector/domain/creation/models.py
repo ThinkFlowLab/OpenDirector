@@ -166,6 +166,7 @@ class ModelConnection(Contract):
     connectionType: Literal['api', 'self_hosted', 'harness'] = Field(description='Hosted, local, or native Harness connection type.')
     protocol: Protocol = Field(description='Provider wire protocol.')
     authMode: Literal['none', 'bearer'] = Field(description='Authentication mode for the provider connection.')
+    presetId: str | None = Field(default=None, max_length=64, exclude_if=lambda value: value is None, description='Provider preset the connection was created from.')
     proxyMode: Literal['system', 'direct'] = Field(default='system', description='Use the system proxy or connect directly to the model service.')
     inputModalities: tuple[AgentInputModality, ...] | None = Field(default=None, description='Supported model input media kinds.')
     videoAdapter: VideoAdapter = Field(default='auto', description='Provider-specific video adapter.')
@@ -206,7 +207,7 @@ class ModelConnection(Contract):
             return self
         allowed = {'agent': {'openai'}, 'image': {'openai', 'volcengine', 'openrouter', 'bailian_image', 'vllm_omni_segmentation', 'comfyui'},
                    'video': {'openrouter', 'higgsfield_open', 'opendev_magi', 'sandai_magi', 'bigmodel_video', 'happywan_video', 'kling_video', 'runninghub', 'minimax_video_v2', 'vllm_omni', 'volcengine', 'vllm_omni_segmentation', 'vllm_omni_depth', 'vllm_omni_bodies', 'comfyui'},
-                   'audio': {'openai', 'volcengine', 'bailian_audio', 'vllm_omni_music', 'vllm_omni_score'}, 'vision': {'vllm_omni'}}
+                   'audio': {'openai', 'volcengine', 'bailian_audio', 'vllm_omni_music', 'vllm_omni_score', 'vllm_omni_asr'}, 'vision': {'vllm_omni'}}
         if self.protocol not in allowed[self.kind]:
             raise ValueError('Protocol is incompatible with model category')
         try:

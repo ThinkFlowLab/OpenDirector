@@ -2,9 +2,11 @@ import { getNodeGenerationSettings } from "../../../apps/web/src/features/canvas
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  LOCAL_OMNI_PRESET_ID,
   PROVIDER_PRESETS,
   discoveredModelSelection,
   matchingConnections,
+  presetIdentityForReuse,
   presetProtocol,
   protocolServiceUrl,
   providerLabel,
@@ -28,6 +30,7 @@ import {
   backendAspectRatios,
 } from "../../../apps/web/src/backend/rules.ts";
 import { bailianBaseUrl, bailianCanonicalBase, bailianCanonicalRegion, bailianCompatibleUrl, bailianUrlRegion, bailianWorkspace, connectionUrlsMatch } from "../../../apps/web/src/features/canvas/bailianWorkspace.ts";
+import { firstRunModelKind } from "../../../apps/web/src/features/providers/firstRunModels.ts";
 import { modelDescription } from "../../../apps/web/src/features/providers/modelDescriptions.ts";
 import { getActiveLocale, setActiveLocale, translate } from "../../../apps/web/src/i18n/messages.ts";
 import {
@@ -139,7 +142,7 @@ test("Provider Presets — BigModel video uses its native endpoint and preserves
     assert.deepEqual(official.modelsByKind?.video, ["MiniMax-H3", "MiniMax-H3-Highspeed", "MiniMax-H3-Lite", "MiniMax-H3-Max"]);
     const model: ServiceModelConfig = { ...official, id: "one", kind: "video", modelId: "MiniMax-H3", inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] } };
     assert.equal(providerPresetFor(model), "minimax-video");
-    assert.equal(providerPresetFor({ ...model, connectionType: "self_hosted", protocol: "vllm_omni" }), "vllm-omni-video");
+    assert.equal(providerPresetFor({ ...model, connectionType: "self_hosted", protocol: "vllm_omni" }), "vllm-omni-local");
     assert.deepEqual(matchingConnections([{ ...model, providerId: "shared" }, { ...model, id: "two", providerId: "shared" }, { ...model, id: "three", providerId: "other" }], "video", { ...model, protocol: "minimax_video_v2", authMode: "bearer", apiKey: "" }).map((item) => item.id), ["one", "three"]);
   }
 });
@@ -1593,4 +1596,325 @@ test("Seedance 2.6 uses standard Ark and checks the edit source before submissio
   assert.equal(backendBlocker({ ...settings, seedance }, [], [ark]), null);
   const other = config("video", "other");
   assert.equal(serviceGenerationSettings(settings, other, [], true).seedance, undefined);
+});
+
+test("vLLM-Omni is one local service with an endpoint per stage", () => {
+  const preset = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  assert.equal(preset.url, "http://127.0.0.1:8000/v1");
+  assert.equal(preset.connectionType, "self_hosted");
+  assert.equal(preset.authMode, "none");
+  assert.deepEqual(preset.kinds, ["agent", "image", "video", "audio", "vision"]);
+  assert.deepEqual(preset.stages, {
+    agent: [{ paths: ["/chat/completions"], protocol: "openai" }],
+    image: [
+      { paths: ["/images/generations", "/images/edits"], protocol: "openai" },
+      {
+        paths: ["/images/segmentations", "/videos/segmentations"],
+        protocol: "vllm_omni_segmentation",
+      },
+    ],
+    video: [
+      { paths: ["/videos"], protocol: "vllm_omni" },
+      {
+        paths: ["/images/segmentations", "/videos/segmentations"],
+        protocol: "vllm_omni_segmentation",
+      },
+      { paths: ["/videos/depth"], protocol: "vllm_omni_depth" },
+      { paths: ["/videos/bodies"], protocol: "vllm_omni_bodies" },
+    ],
+    audio: [
+      { paths: ["/audio/speech"], protocol: "openai" },
+      { paths: ["/audio/speech"], protocol: "vllm_omni_music" },
+      { paths: ["/audio/transcriptions"], protocol: "vllm_omni_asr" },
+      { paths: ["/audio/transcriptions"], protocol: "vllm_omni_score" },
+    ],
+    vision: [
+      {
+        paths: ["/images/segmentations", "/videos/segmentations"],
+        protocol: "vllm_omni",
+      },
+    ],
+  });
+  for (const kind of ["agent", "image", "video", "audio", "vision"] as const) {
+    assert.equal(presetProtocol(preset, kind), preset.stages![kind]![0]!.protocol);
+  }
+  assert.equal(presetProtocol(preset, "audio", "vllm_omni_music"), "vllm_omni_music");
+  assert.equal(presetProtocol(preset, "audio", "vllm_omni_depth"), "openai");
+  for (const kind of ["agent", "image", "video", "audio", "vision"] as const) {
+    const omni = providerOptions(kind).filter((item) => item.id.startsWith("vllm-omni"));
+    assert.deepEqual(omni.map((item) => item.id), [LOCAL_OMNI_PRESET_ID]);
+    assert.equal(omni[0]?.group, getActiveLocale() === "en-US" ? "vLLM-Omni compatible" : "vLLM-Omni 兼容");
+  }
+});
+
+test("saved self-hosted vLLM-Omni connections resolve to the local service", () => {
+  const preset = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  const saved = (protocol: ModelConfig["protocol"], kind: ModelConfig["kind"]): ModelConfig => ({
+    ...preset, id: `saved-${protocol}`, kind, protocol, modelId: "m",
+    inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+  });
+  for (const [protocol, kind] of [
+    ["vllm_omni", "video"],
+    ["vllm_omni_music", "audio"],
+    ["vllm_omni_score", "audio"],
+    ["vllm_omni_asr", "audio"],
+    ["vllm_omni_depth", "video"],
+    ["vllm_omni_segmentation", "image"],
+    ["vllm_omni_segmentation", "video"],
+    ["vllm_omni", "vision"],
+  ] as const) {
+    assert.equal(providerPresetFor(saved(protocol, kind)), LOCAL_OMNI_PRESET_ID);
+  }
+  assert.equal(
+    providerPresetFor({ ...saved("vllm_omni", "video"), url: "http://127.0.0.1:8188/v1" }),
+    LOCAL_OMNI_PRESET_ID,
+  );
+  assert.equal(providerPresetFor({ ...saved("vllm_omni", "video"), connectionType: "api", url: "https://elsewhere.test/v1" }), "custom");
+  assert.equal(providerPresetFor({ ...saved("vllm_omni", "video"), connectionType: "api" }), LOCAL_OMNI_PRESET_ID);
+});
+
+test("a saved generic self-hosted OpenAI connection stays custom", () => {
+  const omni = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  for (const [kind, url] of [
+    ["agent", "http://127.0.0.1:8000/v1"],
+    ["image", "http://127.0.0.1:8000/v1"],
+    ["audio", "http://127.0.0.1:8000/v1"],
+    ["image", "http://127.0.0.1:8188/v1"],
+    ["audio", "http://127.0.0.1:8188/v1"],
+    ["audio", "http://localhost:8000/v1"],
+    ["audio", "http://192.168.1.5:8000/v1"],
+  ] as const) {
+    const model: ModelConfig = {
+      ...omni, id: "saved-openai", kind, protocol: "openai", url, modelId: "m",
+      inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+    };
+    assert.equal(providerPresetFor(model), "custom");
+  }
+});
+
+test("a generic OpenAI API connection on the local URL stays custom", () => {
+  const local = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  const rules = { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] };
+  const previous = getActiveLocale();
+  try {
+    for (const kind of ["agent", "image", "audio"] as const) {
+      const model: ModelConfig = {
+        ...local, id: "saved-generic-api", kind, protocol: "openai", connectionType: "api",
+        authMode: "bearer", modelId: "m", inputRules: rules,
+      };
+      assert.equal(providerPresetFor(model), "custom");
+      assert.equal(providerPresetFor({ ...model, presetId: LOCAL_OMNI_PRESET_ID }), "custom");
+      assert.equal(presetIdentityForReuse(model, kind), null);
+      setActiveLocale("en-US");
+      assert.equal(providerLabel(model), "OpenAI compatible");
+      setActiveLocale("zh-CN");
+      assert.equal(providerLabel(model), "OpenAI 兼容");
+    }
+  } finally {
+    setActiveLocale(previous);
+  }
+});
+
+test("the music setup keeps the local service and its music stage", () => {
+  const options = providerOptions("audio", (protocol) =>
+    firstRunModelKind({ kind: "audio", protocol }, "lyrics_to_music"));
+  assert.deepEqual(options.map((option) => option.id), [LOCAL_OMNI_PRESET_ID]);
+});
+
+test("a connection saved from the local service reopens on it at every stage", () => {
+  const preset = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  const rules = { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] };
+  for (const [kind, protocol] of [
+    ["agent", "openai"],
+    ["image", "openai"],
+    ["audio", "openai"],
+    ["video", "vllm_omni"],
+    ["audio", "vllm_omni_music"],
+  ] as const) {
+    const model: ModelConfig = {
+      ...preset, id: `saved-${kind}-${protocol}`, kind, protocol, presetId: LOCAL_OMNI_PRESET_ID,
+      modelId: "m", inputRules: rules,
+    };
+    assert.equal(providerPresetFor(model), LOCAL_OMNI_PRESET_ID);
+    assert.equal(presetProtocol(preset, kind, model.protocol), protocol);
+    const previous = getActiveLocale();
+    try {
+      setActiveLocale("en-US");
+      assert.equal(providerLabel(model), "vLLM-Omni local service");
+    } finally {
+      setActiveLocale(previous);
+    }
+  }
+  const foreign: ModelConfig = {
+    ...preset, id: "saved-foreign", kind: "image", protocol: "openai", presetId: "zhipu",
+    modelId: "m", inputRules: rules,
+  };
+  assert.equal(providerPresetFor(foreign), "custom");
+});
+
+test("a saved preset identity outside the local service still follows the saved URL", () => {
+  const zhipu = PROVIDER_PRESETS.find((item) => item.id === "zhipu")!;
+  const model: ModelConfig = {
+    ...zhipu, id: "saved-zhipu-url", kind: "audio", protocol: "openai",
+    modelId: "glm-tts", presetId: "zhipu", url: "https://other.test/v1",
+    inputRules: { profile: "zhipu-speech", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+  };
+  assert.equal(providerPresetFor(model), "custom");
+  assert.equal(providerPresetFor({ ...model, url: zhipu.url }), "zhipu");
+  const local: ModelConfig = {
+    ...PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!,
+    id: "saved-local-url", kind: "image", protocol: "openai",
+    presetId: LOCAL_OMNI_PRESET_ID, modelId: "m", url: "http://192.168.1.5:8000/v1",
+    inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+  };
+  assert.equal(providerPresetFor(local), LOCAL_OMNI_PRESET_ID);
+});
+
+test("a saved local preset identity does not match an incompatible protocol", () => {
+  const local = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  const model: ModelConfig = {
+    ...local, id: "saved-local-wrong-protocol", kind: "image", protocol: "volcengine",
+    connectionType: "api", authMode: "bearer", presetId: LOCAL_OMNI_PRESET_ID,
+    modelId: "m", url: "https://other.test/v1",
+    inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+  };
+  assert.notEqual(providerPresetFor(model), LOCAL_OMNI_PRESET_ID);
+  assert.equal(providerPresetFor({
+    ...model, protocol: "openai", connectionType: "api", authMode: "bearer",
+    presetId: LOCAL_OMNI_PRESET_ID,
+  }), "custom");
+});
+
+test("reusing a connection preserves stored non-staged preset identities", () => {
+  const zhipu = PROVIDER_PRESETS.find((item) => item.id === "zhipu")!;
+  const rules = { profile: "zhipu-speech", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] };
+  const legacy: ModelConfig = {
+    ...zhipu, id: "legacy-zhipu", kind: "audio", protocol: "openai",
+    modelId: "glm-tts", inputRules: rules,
+  };
+  assert.equal(providerPresetFor(legacy), "zhipu");
+  assert.equal(presetIdentityForReuse(legacy, "audio"), null);
+  const stored: ModelConfig = { ...legacy, presetId: "zhipu" };
+  assert.equal(presetIdentityForReuse(stored, "audio"), "zhipu");
+  const local: ModelConfig = {
+    ...PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!,
+    id: "legacy-local", kind: "audio", protocol: "vllm_omni_music",
+    modelId: "m", inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+  };
+  assert.equal(presetIdentityForReuse(local, "audio"), LOCAL_OMNI_PRESET_ID);
+});
+
+test("the local service stays selectable for the music first-run capability", () => {
+  const options = providerOptions("audio", (protocol) => protocol === "vllm_omni_music");
+  assert.ok(options.some((option) => option.id === LOCAL_OMNI_PRESET_ID));
+  const speech = providerOptions("audio", (protocol) => protocol === "openai");
+  assert.ok(speech.some((option) => option.id === LOCAL_OMNI_PRESET_ID));
+});
+
+test("reopening a saved vLLM-Omni stage keeps its protocol", () => {
+  const preset = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  for (const [kind, protocol] of [
+    ["video", "vllm_omni_depth"],
+    ["video", "vllm_omni_bodies"],
+    ["video", "vllm_omni_segmentation"],
+    ["audio", "vllm_omni_music"],
+    ["audio", "vllm_omni_score"],
+    ["audio", "vllm_omni_asr"],
+    ["vision", "vllm_omni"],
+  ] as const) {
+    const model: ModelConfig = {
+      ...preset, id: "saved-stage", kind, protocol, modelId: "m",
+      inputRules: { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] },
+    };
+    assert.equal(providerPresetFor(model), LOCAL_OMNI_PRESET_ID);
+    assert.equal(presetProtocol(preset, kind, model.protocol), protocol);
+  }
+});
+
+test("the speech recognition stage note requires a transcription server in both languages", () => {
+  const en = translate("en-US", "models.service.asrNote");
+  const zh = translate("zh-CN", "models.service.asrNote");
+  assert.match(en, /requires an ASR server that implements \/audio\/transcriptions/);
+  assert.match(en, /not the default vLLM-Omni server at http:\/\/127\.0\.0\.1:8000/);
+  assert.match(zh, /需要实现 \/audio\/transcriptions 的 ASR 服务/);
+  assert.match(zh, /而不是 http:\/\/127\.0\.0\.1:8000 上的默认 vLLM-Omni 服务/);
+  assert.doesNotMatch(en, /[\u4e00-\u9fff]/);
+  assert.doesNotMatch(zh, /Speech recognition/);
+});
+
+test("the local vLLM-Omni service reads in both languages", () => {
+  const preset = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  const previous = getActiveLocale();
+  try {
+    for (const [locale, name, label] of [
+      ["zh-CN", "vLLM-Omni 本地服务", "本地服务"],
+      ["en-US", "vLLM-Omni local service", "Local service"],
+    ] as const) {
+      setActiveLocale(locale);
+      const option = providerOptions("video").find((item) => item.id === preset.id);
+      assert.equal(option?.name, name);
+      assert.equal(option?.optionLabel, label);
+    }
+  } finally {
+    setActiveLocale(previous);
+  }
+});
+
+test("legacy vLLM-Omni preset identities resolve to the local service stage", () => {
+  const local = PROVIDER_PRESETS.find((item) => item.id === LOCAL_OMNI_PRESET_ID)!;
+  const rules = { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] };
+  const previous = getActiveLocale();
+  try {
+    setActiveLocale("en-US");
+    for (const [legacyId, kind, protocol] of [
+      ["vllm-omni-image", "image", "openai"],
+      ["vllm-omni-speech", "audio", "openai"],
+      ["vllm-omni-music", "audio", "vllm_omni_music"],
+      ["vllm-omni-score", "audio", "vllm_omni_score"],
+      ["vllm-omni-video", "video", "vllm_omni"],
+      ["vllm-omni-segmentation", "image", "vllm_omni_segmentation"],
+      ["vllm-omni-segmentation", "video", "vllm_omni_segmentation"],
+      ["vllm-omni-depth", "video", "vllm_omni_depth"],
+      ["vllm-omni-bodies", "video", "vllm_omni_bodies"],
+    ] as const) {
+      const model: ModelConfig = {
+        ...local, id: `saved-${legacyId}-${kind}`, kind, protocol, presetId: legacyId,
+        modelId: "m", url: "http://192.168.1.5:8000/v1", inputRules: rules,
+      };
+      assert.equal(providerPresetFor(model), LOCAL_OMNI_PRESET_ID, legacyId);
+      assert.equal(presetProtocol(local, kind, model.protocol), protocol, legacyId);
+      assert.equal(presetIdentityForReuse(model, kind), LOCAL_OMNI_PRESET_ID, legacyId);
+      assert.equal(providerLabel(model), "vLLM-Omni local service", legacyId);
+    }
+  } finally {
+    setActiveLocale(previous);
+  }
+  for (const [kind, protocol, presetId, connectionType, url] of [
+    ["video", "comfyui", "vllm-omni-video", "self_hosted", local.url],
+    ["image", "comfyui", "vllm-omni-image", "self_hosted", local.url],
+    ["video", "openai", "vllm-omni-video", "self_hosted", local.url],
+    ["video", "vllm_omni", "vllm-omni-video", "api", "https://other.test/v1"],
+  ] as const) {
+    const model: ModelConfig = {
+      ...local, id: `saved-incompatible-${presetId}`, kind, protocol, presetId,
+      connectionType, url, modelId: "m", inputRules: rules,
+    };
+    assert.notEqual(providerPresetFor(model), LOCAL_OMNI_PRESET_ID, `${presetId} ${protocol} ${connectionType}`);
+  }
+});
+
+test("reusing a Bailian connection keeps its resolved preset and stored identity", () => {
+  const bailian = PROVIDER_PRESETS.find((item) => item.id === "bailian-beijing")!;
+  const rules = { profile: "", allowedKinds: [], maxImages: 0, maxVideos: 0, maxAudios: 0, videoModes: [] };
+  const model: ModelConfig = {
+    ...bailian, id: "saved-bailian-video", kind: "video", protocol: "happywan_video",
+    url: "https://ws-demo.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    modelId: "happywan", inputRules: rules,
+  };
+  assert.equal(providerPresetFor(model), "bailian-beijing");
+  assert.equal(presetProtocol(bailian, "video", model.protocol), "happywan_video");
+  assert.equal(presetIdentityForReuse(model, "video"), null);
+  assert.equal(presetIdentityForReuse({ ...model, presetId: "bailian-beijing" }, "video"), "bailian-beijing");
+  assert.deepEqual(providerOptions("image", (protocol) => protocol === "bailian_image").map((item) => item.id).includes("bailian-beijing"), true);
+  assert.deepEqual(providerOptions("audio", (protocol) => protocol === "bailian_audio").map((item) => item.id).includes("bailian-beijing"), true);
 });

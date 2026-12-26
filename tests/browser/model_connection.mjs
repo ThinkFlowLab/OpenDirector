@@ -1393,13 +1393,13 @@ try {
   await legacyService.getByRole("button", { name: "Manage" }).click();
   const editService = dialog.getByRole("form", { name: "Edit service" });
   await editService.getByRole("combobox", { name: "Provider" }).click();
-  await page.getByRole("option", { name: /vLLM-Omni video API/ }).click();
+  await page.getByRole("option", { name: "vLLM-Omni local service", exact: true }).click();
   await editService.getByRole("button", { name: "Save service" }).click();
   await legacyService.waitFor();
   const repaired = (await (await fetch(base + "/api/model-configs", { headers })).json())
     .filter((item) => item.url === legacyUrl);
-  assert.deepEqual(repaired.map((item) => [item.id, item.modelId, item.protocol, item.authMode]),
-    [[legacy.id, retriedVideoModel, "vllm_omni", "bearer"]]);
+  assert.deepEqual(repaired.map((item) => [item.id, item.modelId, item.protocol, item.authMode, item.presetId]),
+    [[legacy.id, retriedVideoModel, "vllm_omni", "bearer", "vllm-omni-local"]]);
   assert.notEqual(repaired[0].localRuntimeRunning, false);
 
   const wizardProjectId = crypto.randomUUID();

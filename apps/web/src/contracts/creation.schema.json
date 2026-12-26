@@ -5842,7 +5842,8 @@
               "voice_name_taken",
               "voice_provider_quota",
               "model_storage_invalid",
-              "model_storage_incomplete"
+              "model_storage_incomplete",
+              "transcription_generation"
             ],
             "title": "Code",
             "type": "string"
@@ -12029,6 +12030,20 @@
             "title": "Authmode",
             "type": "string"
           },
+          "presetId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Provider preset the connection was created from.",
+            "title": "Presetid"
+          },
           "proxyMode": {
             "default": "system",
             "description": "Use the system proxy or connect directly to the model service.",
@@ -12233,6 +12248,20 @@
             "title": "Authmode",
             "type": "string"
           },
+          "presetId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Provider preset the connection was created from.",
+            "title": "Presetid"
+          },
           "proxyMode": {
             "default": "system",
             "description": "Use the system proxy or connect directly to the model service.",
@@ -12423,6 +12452,20 @@
             ],
             "title": "Authmode",
             "type": "string"
+          },
+          "presetId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Provider preset the connection was created from.",
+            "title": "Presetid"
           },
           "proxyMode": {
             "default": "system",
@@ -31127,7 +31170,8 @@
               "voice_name_taken",
               "voice_provider_quota",
               "model_storage_invalid",
-              "model_storage_incomplete"
+              "model_storage_incomplete",
+              "transcription_generation"
             ],
             "title": "Code",
             "type": "string"
@@ -37538,6 +37582,20 @@
             "title": "Authmode",
             "type": "string"
           },
+          "presetId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Provider preset the connection was created from.",
+            "title": "Presetid"
+          },
           "proxyMode": {
             "default": "system",
             "description": "Use the system proxy or connect directly to the model service.",
@@ -37732,6 +37790,20 @@
             ],
             "title": "Authmode",
             "type": "string"
+          },
+          "presetId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Provider preset the connection was created from.",
+            "title": "Presetid"
           },
           "proxyMode": {
             "default": "system",
@@ -37929,6 +38001,20 @@
             ],
             "title": "Authmode",
             "type": "string"
+          },
+          "presetId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Provider preset the connection was created from.",
+            "title": "Presetid"
           },
           "proxyMode": {
             "default": "system",

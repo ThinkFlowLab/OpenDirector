@@ -120,6 +120,8 @@ export const errors = {
     "3D body models are used only for video blockout. Choose a generation model.",
   "errors.rules.transcriptionModel":
     "A transcription model is only for reference-music generation. Choose a music generation model.",
+  "errors.rules.speechRecognitionModel":
+    "A speech recognition model is only for audio transcription. Choose a generation model.",
   "errors.rules.segmentationModel":
     "A visual segmentation model is only for selections, segmentation, and matting. Choose a generation model.",
   "errors.rules.promptRequired": "Enter a generation prompt.",

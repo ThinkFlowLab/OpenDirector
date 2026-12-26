@@ -494,7 +494,9 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                                  model_options=model_options(value), append_only=value.appendOnly,
                                  capabilities_supplied='videoCapabilities' in value.model_fields_set, capability_auto_check=value.capabilityAutoCheck,
                                  next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
-                                 storage=value.storage.model_dump() if value.storage is not None else None)
+                                 storage=value.storage.model_dump() if value.storage is not None else None,
+                                 preset_id=value.presetId,
+                                 clear_preset='presetId' in value.model_fields_set and value.presetId is None)
 
     @app.post('/api/model-configs/connect-tool', response_model=ModelConfigPublic)
     async def connect_tool_model(value: ToolModelConnection):
@@ -546,7 +548,9 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
                             capability_auto_check=value.capabilityAutoCheck,
-                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
+                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
+                            preset_id=value.presetId,
+                            clear_preset='presetId' in value.model_fields_set and value.presetId is None)
 
     @app.post('/api/model-configs/capabilities')
     async def model_capabilities(value: ModelCapabilityRequest):
@@ -563,7 +567,9 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                             video_adapter=value.videoAdapter, video_capabilities=video_capabilities(value),
                             capabilities_supplied='videoCapabilities' in value.model_fields_set, input_modalities=value.inputModalities,
                             capability_auto_check=value.capabilityAutoCheck,
-                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None)
+                            next_labs_token=value.nextLabsToken.get_secret_value() if value.nextLabsToken is not None else None,
+                            preset_id=value.presetId,
+                            clear_preset='presetId' in value.model_fields_set and value.presetId is None)
 
     @app.delete("/api/model-configs/{config_id}", status_code=204)
     def delete_model_config(config_id: UUID):

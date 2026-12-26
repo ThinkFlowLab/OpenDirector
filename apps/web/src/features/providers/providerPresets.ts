@@ -23,25 +23,11 @@ const EN_NAMES: Record<string, string> = {
   "火山方舟 / Agent Plan": "Volcano Ark / Agent Plan",
   "OpenDev 视频": "OpenDev video",
   "火山方舟 / 内容生成": "Volcano Ark / Content Generation",
-  "vLLM-Omni 图片接口": "vLLM-Omni image API",
-  "vLLM-Omni 语音合成接口": "vLLM-Omni speech synthesis API",
-  "vLLM-Omni 音乐生成接口": "vLLM-Omni music generation API",
-  "vLLM-Omni 扒谱接口": "vLLM-Omni transcription API",
-  "vLLM-Omni 视频接口": "vLLM-Omni video API",
-  "vLLM-Omni 分割接口": "vLLM-Omni segmentation API",
-  "vLLM-Omni 深度接口": "vLLM-Omni depth API",
-  "vLLM-Omni 三维人体接口": "vLLM-Omni 3D body API",
+  "vLLM-Omni 本地服务": "vLLM-Omni local service",
 };
 
 const EN_OPTION_LABELS: Record<string, string> = {
-  图片接口: "Image API",
-  语音合成接口: "Speech synthesis API",
-  音乐生成接口: "Music generation API",
-  扒谱接口: "Transcription API",
-  视频接口: "Video API",
-  分割接口: "Segmentation API",
-  深度接口: "Depth API",
-  三维人体接口: "3D body API",
+  本地服务: "Local service",
 };
 
 const EN_GROUPS: Record<string, string> = {
@@ -76,6 +62,11 @@ function groupLabel(value: string | undefined): string | undefined {
   return getActiveLocale() === "en-US" ? (EN_GROUPS[value] ?? value) : value;
 }
 
+export interface ProviderStage {
+  paths: readonly string[];
+  protocol: ModelConfigInput["protocol"];
+}
+
 export interface ProviderPreset {
   id: string;
   name: string;
@@ -91,6 +82,7 @@ export interface ProviderPreset {
   connectionType: ModelConfigInput["connectionType"];
   authMode: ModelConfigInput["authMode"];
   modelsByKind?: Partial<Record<ModelKind, readonly string[]>>;
+  stages?: Partial<Record<ModelKind, readonly ProviderStage[]>>;
 }
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
@@ -432,47 +424,50 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     authMode: "bearer",
     modelsByKind: { audio: ["doubao-seed-audio-1-5-261128"] },
   },
-  ...(
-    [
-      ["vllm-omni-image", "vLLM-Omni 图片接口", "openai", ["image"]],
-      ["vllm-omni-speech", "vLLM-Omni 语音合成接口", "openai", ["audio"]],
-      [
-        "vllm-omni-music",
-        "vLLM-Omni 音乐生成接口",
-        "vllm_omni_music",
-        ["audio"],
-      ],
-      ["vllm-omni-score", "vLLM-Omni 扒谱接口", "vllm_omni_score", ["audio"]],
-      ["vllm-omni-video", "vLLM-Omni 视频接口", "vllm_omni", ["video"]],
-      [
-        "vllm-omni-segmentation",
-        "vLLM-Omni 分割接口",
-        "vllm_omni_segmentation",
-        ["image", "video", "vision"],
-      ],
-      ["vllm-omni-depth", "vLLM-Omni 深度接口", "vllm_omni_depth", ["video"]],
-      ["vllm-omni-bodies", "vLLM-Omni 三维人体接口", "vllm_omni_bodies", ["video"]],
-    ] as const
-  ).map(([id, name, protocol, kinds]) => ({
-    id,
-    name,
-    group: "vLLM-Omni",
+  {
+    id: "vllm-omni-local",
     logoOrganization: "vllm-project",
-    optionLabel: name.replace("vLLM-Omni ", ""),
-    protocol,
-    kinds: [...kinds],
-    url: "",
-    connectionType: "self_hosted" as const,
-    authMode: "none" as const,
-  })),
+    name: "vLLM-Omni 本地服务",
+    optionLabel: "本地服务",
+    group: "vLLM-Omni",
+    kinds: ["agent", "image", "video", "audio", "vision"],
+    url: "http://127.0.0.1:8000/v1",
+    protocol: "vllm_omni",
+    connectionType: "self_hosted",
+    authMode: "none",
+    stages: {
+      agent: [{ paths: ["/chat/completions"], protocol: "openai" }],
+      image: [
+        { paths: ["/images/generations", "/images/edits"], protocol: "openai" },
+        {
+          paths: ["/images/segmentations", "/videos/segmentations"],
+          protocol: "vllm_omni_segmentation",
+        },
+      ],
+      video: [
+        { paths: ["/videos"], protocol: "vllm_omni" },
+        {
+          paths: ["/images/segmentations", "/videos/segmentations"],
+          protocol: "vllm_omni_segmentation",
+        },
+        { paths: ["/videos/depth"], protocol: "vllm_omni_depth" },
+        { paths: ["/videos/bodies"], protocol: "vllm_omni_bodies" },
+      ],
+      audio: [
+        { paths: ["/audio/speech"], protocol: "openai" },
+        { paths: ["/audio/speech"], protocol: "vllm_omni_music" },
+        { paths: ["/audio/transcriptions"], protocol: "vllm_omni_asr" },
+        { paths: ["/audio/transcriptions"], protocol: "vllm_omni_score" },
+      ],
+      vision: [
+        {
+          paths: ["/images/segmentations", "/videos/segmentations"],
+          protocol: "vllm_omni",
+        },
+      ],
+    },
+  },
 ];
-
-export function presetProtocol(
-  preset: ProviderPreset,
-  kind: ModelKind,
-): ModelConfigInput["protocol"] {
-  return preset.protocolsByKind?.[kind] ?? preset.protocol;
-}
 
 export function needsObjectStorage(
   protocol: ModelConfig["protocol"],
@@ -486,6 +481,48 @@ export function needsObjectStorage(
   );
 }
 
+export const LOCAL_OMNI_PRESET_ID = "vllm-omni-local";
+
+const LEGACY_LOCAL_PRESET_IDS = new Set([
+  "vllm-omni-image",
+  "vllm-omni-speech",
+  "vllm-omni-music",
+  "vllm-omni-score",
+  "vllm-omni-video",
+  "vllm-omni-segmentation",
+  "vllm-omni-depth",
+  "vllm-omni-bodies",
+]);
+
+export function presetStages(
+  preset: ProviderPreset | undefined,
+  kind: ModelKind,
+): readonly ProviderStage[] {
+  return preset?.stages?.[kind] ?? [];
+}
+
+export function presetProtocol(
+  preset: ProviderPreset,
+  kind: ModelKind,
+  protocol?: ModelConfig["protocol"] | null,
+): ModelConfigInput["protocol"];
+export function presetProtocol(
+  preset: ProviderPreset | undefined,
+  kind: ModelKind,
+  protocol?: ModelConfig["protocol"] | null,
+): ModelConfigInput["protocol"] | undefined;
+export function presetProtocol(
+  preset: ProviderPreset | undefined,
+  kind: ModelKind,
+  protocol?: ModelConfig["protocol"] | null,
+): ModelConfigInput["protocol"] | undefined {
+  if (!preset) return undefined;
+  const stages = presetStages(preset, kind);
+  const matched = protocol && stages.find((stage) => stage.protocol === protocol);
+  if (matched) return matched.protocol;
+  return stages[0]?.protocol ?? preset.protocolsByKind?.[kind] ?? preset.protocol;
+}
+
 export function presetMatchesUrl(preset: ProviderPreset, url: string): boolean {
   const normalized = url.replace(/\/+$/, "");
   return (
@@ -495,7 +532,25 @@ export function presetMatchesUrl(preset: ProviderPreset, url: string): boolean {
   );
 }
 
+function localPresetForLegacyIdentity(model: ModelConfig): ProviderPreset | undefined {
+  if (!model.presetId || !LEGACY_LOCAL_PRESET_IDS.has(model.presetId))
+    return undefined;
+  const local = PROVIDER_PRESETS.find((preset) => preset.id === LOCAL_OMNI_PRESET_ID);
+  if (!local || model.connectionType !== local.connectionType ||
+      !local.kinds.includes(model.kind))
+    return undefined;
+  return presetStages(local, model.kind).some((stage) => stage.protocol === model.protocol)
+    ? local
+    : undefined;
+}
+
 export function providerPresetFor(model: ModelConfig): string {
+  const savedId = localPresetForLegacyIdentity(model)?.id ?? model.presetId;
+  const saved = PROVIDER_PRESETS.find((preset) => preset.id === savedId);
+  if (saved && saved.kinds.includes(model.kind) &&
+      model.connectionType === saved.connectionType &&
+      presetStages(saved, model.kind).some((stage) => stage.protocol === model.protocol))
+    return saved.id;
   const url = model.url.replace(/\/+$/, "");
   const candidates = PROVIDER_PRESETS.filter(
     (preset) =>
@@ -507,10 +562,20 @@ export function providerPresetFor(model: ModelConfig): string {
   const explicit =
     candidates.find((preset) => presetMatchesUrl(preset, url)) ?? candidates[0];
   if (explicit) return explicit.id;
+  const staged = PROVIDER_PRESETS.find(
+    (preset) =>
+      model.connectionType === "self_hosted" &&
+      model.protocol !== "openai" &&
+      preset.kinds.includes(model.kind) &&
+      presetStages(preset, model.kind).some(
+        (stage) => stage.protocol === model.protocol,
+      ),
+  );
+  if (staged) return staged.id;
   const deployed = PROVIDER_PRESETS.find(
     (preset) =>
       preset.connectionType === "self_hosted" &&
-      presetProtocol(preset, model.kind) === model.protocol &&
+      preset.protocol === model.protocol &&
       preset.kinds.includes(model.kind),
   );
   if (deployed && model.connectionType === "self_hosted") return deployed.id;
@@ -520,9 +585,21 @@ export function providerPresetFor(model: ModelConfig): string {
       (preset) =>
         preset.kinds.includes(model.kind) &&
         presetProtocol(preset, model.kind) === model.protocol &&
-        presetMatchesUrl(preset, url),
+        presetMatchesUrl(preset, url) &&
+        (preset.connectionType === "api" || model.protocol !== "openai"),
     )?.id ?? "custom"
   );
+}
+
+export function presetIdentityForReuse(
+  model: ModelConfig,
+  kind: ModelKind = model.kind,
+): string | null {
+  const resolved = providerPresetFor(model);
+  const preset = PROVIDER_PRESETS.find((item) => item.id === resolved);
+  if (resolved !== "custom" && preset && presetStages(preset, kind).length > 0)
+    return resolved;
+  return model.presetId ?? null;
 }
 
 export function providerOptions(
@@ -533,7 +610,8 @@ export function providerOptions(
   "id" | "name" | "logoOrganization" | "group" | "optionLabel"
 >[] {
   return PROVIDER_PRESETS.filter((preset) => preset.kinds.includes(kind) &&
-    (!allowProtocol || allowProtocol(presetProtocol(preset, kind)))).map(
+    (!allowProtocol || allowProtocol(presetProtocol(preset, kind)) ||
+      presetStages(preset, kind).some((stage) => allowProtocol(stage.protocol)))).map(
     (preset) => ({
       ...preset,
       name: providerName(preset.name),

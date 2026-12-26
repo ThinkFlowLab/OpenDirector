@@ -471,6 +471,7 @@ ENGLISH_BY_CODE = {
     "chat_content_filtered": "The model response was blocked by the provider's content safety rules. Adjust the prompt and try again.",
     "chat_incomplete_response": "The model response did not finish normally (it may have hit a length limit or content filter). Any generated content has been preserved.",
     "invalid_input": "The request is invalid. Check the required fields and their formats.",
+    "model_preset_invalid": "The model preset identifier is invalid.",
     "invalid_project": "The project or asset identifier is invalid.",
     "command_conflict": "This operation ID was already used with different input. Use a new operation ID for changed input, or inspect the original receipt.",
     "missing_receipt": "No committed receipt was found for this command or operation ID.",

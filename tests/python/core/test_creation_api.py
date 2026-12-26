@@ -1175,3 +1175,53 @@ def check_rename_without_noreplace_support_still_never_replaces(tmp_path, monkey
     with pytest.raises(ProjectError, match="已存在"):
         rename_path(source, target)
     assert source.exists() and ((target / "keep") if directory else target).read_text() == "original"
+
+
+def test_asr_generation_receipt_is_localized(api):
+    client, _ = api
+    config = client.post('/api/model-configs', json={
+        'kind': 'audio', 'url': 'http://127.0.0.1:8000/v1', 'modelId': 'asr',
+        'apiKey': '', 'connectionType': 'self_hosted', 'protocol': 'vllm_omni_asr',
+        'authMode': 'none',
+    }).json()
+    project_id = str(uuid4())
+    path = f'/api/creation/projects/{project_id}'
+    assert client.post(path + '/commands', json={
+        'commandId': str(uuid4()), 'projectId': project_id, 'type': 'project.create',
+        'payload': {'name': 'ASR receipt'},
+    }).json()['status'] == 'applied'
+    assert client.post(path + '/open').status_code == 200
+    spec_id, item_id = str(uuid4()), str(uuid4())
+    assert client.post(path + '/commands', json={
+        'commandId': str(uuid4()), 'projectId': project_id, 'type': 'generationSpec.create',
+        'payload': {'spec': {
+            'id': spec_id, 'projectId': project_id, 'kind': 'audio', 'purpose': 'generation',
+            'modelConfigId': config['id'], 'prompt': 'hello',
+        }},
+    }).json()['status'] == 'applied'
+    assert client.post(path + '/commands', json={
+        'commandId': str(uuid4()), 'projectId': project_id, 'type': 'canvas.show',
+        'payload': {'item': {
+            'id': item_id, 'projectId': project_id, 'kind': 'audio', 'title': 'Speech',
+            'binding': {'role': 'generation', 'objectRef': {
+                'objectType': 'generation_spec', 'id': spec_id,
+            }},
+        }},
+    }).json()['status'] == 'applied'
+    submit = {
+        'type': 'generation.submit', 'commandId': str(uuid4()), 'projectId': project_id,
+        'expectedVersions': [
+            {'objectType': 'generation_spec', 'id': spec_id, 'revision': 1},
+            {'objectType': 'canvas_item', 'id': item_id, 'revision': 1},
+        ],
+        'payload': {'specId': spec_id, 'expectedSpecRevision': 1, 'originItemId': item_id},
+    }
+    english = client.post(path + '/commands', json=submit, headers={'Accept-Language': 'en-US'}).json()
+    assert english['status'] == 'rejected'
+    issue, = english['issues']
+    assert issue['code'] == 'transcription_generation'
+    assert issue['message'] == 'Speech recognition models serve the transcription tool. Choose a speech synthesis model for generation.'
+    chinese = client.post(path + '/commands', json={**submit, 'commandId': str(uuid4())}, headers={'Accept-Language': 'zh-CN'}).json()
+    issue, = chinese['issues']
+    assert issue['code'] == 'transcription_generation'
+    assert issue['message'] == '语音识别模型仅用于音频转录，请选择生成模型。'

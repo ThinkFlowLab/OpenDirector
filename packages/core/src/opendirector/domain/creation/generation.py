@@ -682,6 +682,8 @@ def validate_generation(spec: GenerationSpec, model: ModelConfigPublic, referenc
         raise ValueError('三维人体模型仅用于视频脱模，请选择生成模型。')
     if model.inputRules.profile == 'vllm-omni-score':
         raise ValueError('扒谱模型仅用于参照音乐生成，请选择音乐生成模型。')
+    if model.inputRules.profile == 'vllm-omni-asr':
+        raise ProjectError('语音识别模型仅用于音频转录，请选择生成模型。', 422, code='transcription_generation')
     long_prompt = (model.inputRules.profile in {'runninghub', higgsfield.KLING_PROFILE, higgsfield.MUSE_PROFILE}
                    or model.protocol == 'kling_video' and model.modelId == kling_models.PREVIEW)
     if not long_prompt and (len(spec.prompt) > PROMPT_MAX_LENGTH or any(
