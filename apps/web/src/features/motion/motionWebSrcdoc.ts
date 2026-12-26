@@ -36,7 +36,11 @@ export function buildWebMotionSrcdoc(options: {
   const mediaBindings = options.mediaBindings ?? [];
   const interactive = options.interactive !== false;
   const exportMode = Boolean(options.exportMode);
-  const lang = options.locale === "en-US" ? "en-US" : "zh-CN";
+  const lang =
+    options.locale === "en-US" || options.locale === "ar-EG"
+      ? options.locale
+      : "zh-CN";
+  const dir = lang === "ar-EG" ? ' dir="rtl"' : "";
 
   const origin =
     typeof window !== "undefined" &&
@@ -87,7 +91,7 @@ export function buildWebMotionSrcdoc(options: {
   });
 
   return `<!doctype html>
-<html ${htmlAttrs}>
+<html ${htmlAttrs}${dir}>
 <head>
 <meta charset="utf-8" />
 ${cspTag}${baseTag}<meta name="viewport" content="width=device-width,initial-scale=1" />

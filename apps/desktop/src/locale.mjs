@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 export const messages = {
   'en-US': {
     app: 'OpenDirector', startup: 'OpenDirector could not start', retry: 'Retry', quit: 'Quit', cancel: 'Cancel',
@@ -51,5 +52,51 @@ export const messages = {
     commandRecovery: '无法恢复先前的命令入口，原入口保存在 {directory}。',
     failed: '操作失败', close: '关闭', save: '保存文件',
   },
+  'ar-EG': {
+    app: 'OpenDirector', startup: 'تعذّر بدء OpenDirector', retry: 'حاول مرة أخرى', quit: 'إنهاء', cancel: 'إلغاء',
+    interrupted: 'توقفت الخدمة المحلية. أعد تشغيل OpenDirector لإعادة الاتصال. لن تُلغى المهام البعيدة الحالية تلقائيًا.',
+    running: 'يعمل الوكيل أو مهمة إنشاء أو تصدير، أو تعذّر التحقق من حالتها. سيؤدي الإنهاء إلى مقاطعة العمل المحلي. قد تستمر المهام البعيدة وتترتب عليها رسوم. هل تريد الإنهاء الآن؟',
+    edit: 'تحرير', view: 'عرض', undo: 'تراجع', redo: 'إعادة', cut: 'قص', copy: 'نسخ', paste: 'لصق', selectAll: 'تحديد الكل', fullscreen: 'تبديل ملء الشاشة', devtools: 'أدوات المطوّر', checkUpdates: 'التحقق من التحديثات…',
+    menu: 'ملف', logs: 'فتح مجلد التشخيص', data: 'فتح مجلد البيانات', command: 'إدارة أمر الطرفية',
+    install: 'تثبيت', repair: 'إصلاح', remove: 'إزالة',
+    commandMissing: 'تثبيت أمر OpenDirector في الطرفية',
+    commandInstalled: 'أمر سطح المكتب مثبّت.',
+    commandOutdated: 'يشير أمر سطح المكتب إلى تثبيت سابق.',
+    commandOccupied: 'مسار الأمر قيد الاستخدام بالفعل.',
+    commandDestination: 'أمر سطح المكتب:',
+    commandOnPath: 'الأمر في PATH:',
+    commandTarget: 'هدف المشغّل:',
+    commandNotOnPath: 'غير موجود',
+    commandPathUnknown: 'تعذّر فحص PATH الخاص بالصدفة',
+    commandOtherOnPath: 'هذا الأمر له الأسبقية. استخدم المسار الكامل لأمر سطح المكتب أو غيّر ترتيب PATH.',
+    commandTry: 'افتح طرفية جديدة وشغّل opendirector --help.',
+    commandUnixPath: 'أضف ~/.local/bin إلى PATH الخاص بالصدفة، ثم افتح طرفية جديدة وشغّل opendirector --help. في Bash أو Zsh أضف export PATH="$HOME/.local/bin:$PATH" إلى إعدادات الصدفة.',
+    commandWindowsPath: 'أضف {directory} إلى Path في متغيرات بيئة المستخدم، ثم افتح طرفية جديدة وشغّل opendirector --help.',
+    commandChanged: 'تغيّر إدخال الأمر. افتح الدليل مرة أخرى للتحقق من حالته الحالية.',
+    commandOperationFailed: 'تأكد من وجود مشغّل سطح المكتب ومن إمكانية الكتابة في مجلد الأوامر.',
+    commandRecovery: 'تعذّرت استعادة الأمر السابق. الإدخال الأصلي محفوظ في {directory}.',
+    failed: 'فشلت العملية', close: 'إغلاق', save: 'حفظ الملف',
+  },
 };
-export const localeFor = value => value?.startsWith('zh') ? 'zh-CN' : 'en-US';
+export const supportedLocales = ['en-US', 'zh-CN', 'ar-EG'];
+export const isSupportedLocale = value => supportedLocales.includes(value);
+export const localeFor = value => {
+  const subtag = String(value ?? '').trim().toLowerCase().split(/[-_]/, 1)[0];
+  if (subtag === 'zh') return 'zh-CN';
+  if (subtag === 'ar') return 'ar-EG';
+  return 'en-US';
+};
+
+export function writeLocalePreference(file, value) {
+  if (!isSupportedLocale(value)) return false;
+  writeFileSync(file, value, { mode: 0o600 });
+  return true;
+}
+
+export function readLocalePreference(file, systemLocale) {
+  try { return localeFor(readFileSync(file, 'utf8')); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return localeFor(systemLocale);
+  }
+}

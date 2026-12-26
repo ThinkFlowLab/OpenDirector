@@ -1,6 +1,7 @@
 import { RULE_FACTS } from "../../contracts/ruleFacts.generated.ts";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -43,6 +44,7 @@ import {
   removeTimelineAsset,
   snapTimelineTime,
   timelineRulerStep,
+  timelineZoomScrollLeft,
   timelineLibraryResources,
   type TimelineLibraryKind,
   type TimelineLibrarySource,
@@ -342,18 +344,43 @@ export function TimelineEditor({
     { length: Math.ceil(viewportWidth / pixelsPerSecond / rulerStep) + 4 },
     (_, i) => rulerStart + i * rulerStep,
   ).filter((time) => time <= visibleDuration);
+  const zoomPending = useRef<{ scale: number; scrollLeft: number } | null>(
+    null,
+  );
   const zoomTo = (next: number, anchor?: number) => {
     const element = scrollRef.current;
     if (!element) return;
     const value = Math.max(0.01, Math.min(800, next));
     const x = anchor ?? Math.max(0, (element.clientWidth - 191) / 2);
-    const time = Math.max(0, (element.scrollLeft + x) / pixelsPerSecond);
+    const pending = zoomPending.current;
+    if (value === (pending?.scale ?? pixelsPerSecond)) return;
+    const nextScrollLeft = timelineZoomScrollLeft(
+      pending?.scrollLeft ?? element.scrollLeft,
+      x,
+      pending?.scale ?? pixelsPerSecond,
+      value,
+    );
+    zoomPending.current = { scale: value, scrollLeft: nextScrollLeft };
     setPixelsPerSecond(value);
-    requestAnimationFrame(() => {
-      if (scrollRef.current === element)
-        element.scrollLeft = Math.max(0, time * value - x);
-    });
+    if (value === pixelsPerSecond) {
+      element.scrollLeft = nextScrollLeft;
+      zoomPending.current = null;
+    }
   };
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    const pending = zoomPending.current;
+    if (pending && pending.scale === pixelsPerSecond) {
+      if (element) element.scrollLeft = pending.scrollLeft;
+      zoomPending.current = null;
+    }
+  }, [pixelsPerSecond]);
+  useEffect(
+    () => () => {
+      zoomPending.current = null;
+    },
+    [],
+  );
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
@@ -372,7 +399,8 @@ export function TimelineEditor({
       event.preventDefault();
       if (busy || clipDrag.current) return;
       zoomTo(
-        pixelsPerSecond * Math.exp(-event.deltaY * 0.01),
+        (zoomPending.current?.scale ?? pixelsPerSecond) *
+          Math.exp(-event.deltaY * 0.01),
         event.clientX - element.getBoundingClientRect().left - 169,
       );
     };
@@ -2092,6 +2120,7 @@ export function TimelineEditor({
           }}
         />
         <div
+          dir="ltr"
           className="cw-timeline-scroll"
           ref={scrollRef}
           style={{ height: trackHeight }}

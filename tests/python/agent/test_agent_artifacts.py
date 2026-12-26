@@ -323,6 +323,8 @@ def test_docx_outline_integer_spellings(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('case')
     check_docx_outline_integer_spellings(tmp_path)
     tmp_path = tmp_path_factory.mktemp('case')
+    check_docx_arabic_headings_keep_text_and_positions(tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
     check_read_docx_failures(tmp_path)
 
 
@@ -337,6 +339,22 @@ def check_docx_outline_integer_spellings(tmp_path):
     assert result['headings'] == [
         {'level': level, 'paragraph': index, 'textLine': index}
         for index, level in enumerate([2, 2, 1, 2, 9], 1)]
+
+
+def check_docx_arabic_headings_keep_text_and_positions(tmp_path):
+    script = tmp_path / 'arabic.docx'
+    docx(script,
+         '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>المشهد ١ داخلي. المحطة – نهار</w:t></w:r></w:p>'
+         '<w:p><w:r><w:t>تدفع ليلى التذكرة الأخيرة عبر الطاولة.</w:t></w:r></w:p>'
+         '<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>المشهد ۲ داخلي. الرصيف – ليل</w:t></w:r></w:p>'
+         '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t> </w:t></w:r></w:p>')
+    with script.open('rb') as stream:
+        result = read_docx(stream, script.stat().st_size)
+    assert result == {
+        'text': 'المشهد ١ داخلي. المحطة – نهار\nتدفع ليلى التذكرة الأخيرة عبر الطاولة.\nالمشهد ۲ داخلي. الرصيف – ليل\n ',
+        'skippedTables': 0,
+        'headings': [{'level': 1, 'paragraph': 1, 'textLine': 1},
+                     {'level': 2, 'paragraph': 3, 'textLine': 3}]}
 
 
 def check_read_docx_failures(tmp_path):

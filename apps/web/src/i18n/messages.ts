@@ -1,4 +1,5 @@
 /** Pure message lookup used by React and non-React modules. */
+import { arEG } from "./messages/ar-EG/index.ts";
 import { enUS } from "./messages/en-US/index.ts";
 import { zhCN } from "./messages/zh-CN/index.ts";
 import { DEFAULT_LOCALE } from "./locale.ts";
@@ -15,6 +16,7 @@ export type { Locale, MessageDescriptor, MessageKey, MessageParams } from "./typ
 export const catalogs: Record<Locale, Record<string, MessageEntry>> = {
   "zh-CN": zhCN,
   "en-US": enUS,
+  "ar-EG": arEG,
 };
 
 let activeLocale: Locale = DEFAULT_LOCALE;
@@ -27,15 +29,30 @@ export function getActiveLocale(): Locale {
   return activeLocale;
 }
 
-function interpolate(template: string, params?: MessageParams): string {
+function interpolate(
+  template: string,
+  params?: MessageParams,
+  locale: Locale = activeLocale,
+): string {
   if (!params) return template;
-  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
-    params[name] === undefined ? match : String(params[name]),
-  );
+  const isolate = locale === "ar-EG";
+  return template.replace(/\{(\w+)\}/g, (match, name: string) => {
+    const value = params[name];
+    if (value === undefined) return match;
+    const text =
+      typeof value === "number" && locale === "ar-EG"
+        ? new Intl.NumberFormat("ar-EG-u-nu-latn").format(value)
+        : String(value);
+    return isolate ? `\u2068${text}\u2069` : text;
+  });
 }
 
 function entryFor(locale: Locale, key: string): MessageEntry | undefined {
-  return catalogs[locale][key] ?? catalogs[DEFAULT_LOCALE][key];
+  return (
+    catalogs[locale][key] ??
+    (locale === "ar-EG" ? catalogs["en-US"][key] : undefined) ??
+    catalogs[DEFAULT_LOCALE][key]
+  );
 }
 
 export function hasMessage(key: string): key is MessageKey {
@@ -78,14 +95,14 @@ function renderEntry(
   entry: MessageEntry,
   params?: MessageParams,
 ): string {
-  if (typeof entry === "string") return interpolate(entry, params);
+  if (typeof entry === "string") return interpolate(entry, params, locale);
   const count = Number(params?.count);
   const category = Number.isFinite(count)
     ? new Intl.PluralRules(locale).select(count)
     : "other";
   const template =
-    category === "one" ? entry.one : entry.other;
-  return interpolate(template, params);
+    entry[category as keyof typeof entry] ?? entry.other;
+  return interpolate(template, params, locale);
 }
 
 /** For event handlers and non-React utilities that cannot call `useI18n`. */

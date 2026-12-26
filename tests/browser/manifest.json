@@ -1013,6 +1013,15 @@
       "note": "Manual acceptance against a real Kimi chat endpoint; KIMI_ROUTE=open needs MOONSHOT_API_KEY, KIMI_ROUTE=coding needs KIMI_CODING_API_KEY. Both incur charges, so no lane runs it."
     },
     {
+      "file": "docs/arabic_rtl.mjs",
+      "previewSafe": true,
+      "lanes": [
+        "gate",
+        "production"
+      ],
+      "note": "Arabic RTL cold start with a stored ar-EG preference, long-timeline scroll and pointer-zoom anchor under RTL, locale switching persistence across Arabic, English and Chinese, and the Arabic first-run harness walk (model search, no-match state, filter, back trail, continue) on its own project. No model calls."
+    },
+    {
       "file": "zhipu_real.mjs",
       "helper": true,
       "note": "Manual acceptance against the real Zhipu BigModel service; needs ZHIPU_API_KEY and incurs charges, so no lane runs it."

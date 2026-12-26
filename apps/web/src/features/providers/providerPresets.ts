@@ -50,15 +50,62 @@ const EN_GROUPS: Record<string, string> = {
   "自定义 API": "Custom API",
 };
 
+const AR_NAMES: Record<string, string> = {
+  "智谱 BigModel 视频": "فيديو Zhipu BigModel",
+  "OpenAI 兼容": "متوافق مع OpenAI",
+  "MiniMax（中国站）": "MiniMax (الصين)",
+  "MiniMax（国际站）": "MiniMax (عالمي)",
+  "MiniMax 官方视频": "فيديو MiniMax الرسمي",
+  "智谱 BigModel": "Zhipu BigModel",
+  "阿里云百炼": "Alibaba Cloud Model Studio",
+  "阿里云百炼（北京）": "Alibaba Cloud Model Studio (بكين)",
+  "月之暗面 Kimi 开放平台": "منصة Moonshot Kimi المفتوحة",
+  "月之暗面 Kimi Code 订阅": "اشتراك Moonshot Kimi Code",
+  "可灵官方视频": "فيديو Kling الرسمي",
+  "MiniMax 官方图片": "صور MiniMax الرسمية",
+  "MiniMax 官方语音": "كلام MiniMax الرسمي",
+  "MOSS 开放平台": "منصة MOSS المفتوحة",
+  "火山方舟 / Agent Plan": "Volcano Ark / Agent Plan",
+  "OpenDev 视频": "فيديو OpenDev",
+  "火山方舟 / 内容生成": "Volcano Ark / توليد المحتوى",
+  "vLLM-Omni 图片接口": "واجهة صور vLLM-Omni",
+  "vLLM-Omni 语音合成接口": "واجهة تركيب كلام vLLM-Omni",
+  "vLLM-Omni 音乐生成接口": "واجهة توليد موسيقى vLLM-Omni",
+  "vLLM-Omni 扒谱接口": "واجهة نسخ vLLM-Omni",
+  "vLLM-Omni 视频接口": "واجهة فيديو vLLM-Omni",
+  "vLLM-Omni 分割接口": "واجهة تقسيم vLLM-Omni",
+  "vLLM-Omni 深度接口": "واجهة عمق vLLM-Omni",
+  "vLLM-Omni 三维人体接口": "واجهة جسم ثلاثي الأبعاد vLLM-Omni",
+};
+
+const AR_OPTION_LABELS: Record<string, string> = {
+  图片接口: "واجهة الصور",
+  语音合成接口: "واجهة تركيب الكلام",
+  音乐生成接口: "واجهة توليد الموسيقى",
+  扒谱接口: "واجهة النسخ",
+  视频接口: "واجهة الفيديو",
+  分割接口: "واجهة التقسيم",
+  深度接口: "واجهة العمق",
+  三维人体接口: "واجهة الجسم ثلاثي الأبعاد",
+};
+
+const AR_GROUPS: Record<string, string> = {
+  "OpenDev 视频": "فيديو OpenDev",
+  "vLLM-Omni 兼容": "متوافق مع vLLM-Omni",
+  "自定义 API": "API مخصص",
+};
+
 function providerName(value: string): string {
-  return getActiveLocale() === "en-US" ? (EN_NAMES[value] ?? value) : value;
+  const locale = getActiveLocale();
+  if (locale === "ar-EG") return AR_NAMES[value] ?? EN_NAMES[value] ?? value;
+  return locale === "en-US" ? (EN_NAMES[value] ?? value) : value;
 }
 
 function bailianProviderName(region: BailianRegion): string {
   const regionLabel = tNow(`models.service.bailianRegion.${region}` as MessageKey);
-  return getActiveLocale() === "en-US"
-    ? `Alibaba Cloud Model Studio (${regionLabel})`
-    : `阿里云百炼（${regionLabel}）`;
+  return getActiveLocale() === "zh-CN"
+    ? `阿里云百炼（${regionLabel}）`
+    : `Alibaba Cloud Model Studio (${regionLabel})`;
 }
 
 export function providerNameForBailian(input: string): string {
@@ -66,14 +113,18 @@ export function providerNameForBailian(input: string): string {
 }
 
 function optionLabel(value: string): string {
-  return getActiveLocale() === "en-US"
+  const locale = getActiveLocale();
+  if (locale === "ar-EG") return AR_OPTION_LABELS[value] ?? EN_OPTION_LABELS[value] ?? value;
+  return locale === "en-US"
     ? (EN_OPTION_LABELS[value] ?? value)
     : value;
 }
 
 function groupLabel(value: string | undefined): string | undefined {
   if (!value) return value;
-  return getActiveLocale() === "en-US" ? (EN_GROUPS[value] ?? value) : value;
+  const locale = getActiveLocale();
+  if (locale === "ar-EG") return AR_GROUPS[value] ?? EN_GROUPS[value] ?? value;
+  return locale === "en-US" ? (EN_GROUPS[value] ?? value) : value;
 }
 
 export interface ProviderPreset {
@@ -549,7 +600,8 @@ export function providerOptions(
 
 export function providerLabel(model: ModelConfig) {
   if (model.protocol === "comfyui") {
-    return getActiveLocale() === "en-US" ? "Local model" : "本地模型";
+    const locale = getActiveLocale();
+    return locale === "ar-EG" ? "نموذج محلي" : locale === "en-US" ? "Local model" : "本地模型";
   }
   const presetId = providerPresetFor(model);
   if (presetId === "bailian-beijing") {
@@ -557,7 +609,7 @@ export function providerLabel(model: ModelConfig) {
   }
   return (
     providerOptions(model.kind).find((item) => item.id === presetId)?.name ??
-    (getActiveLocale() === "en-US" ? "Custom service" : "未预设服务")
+    (getActiveLocale() === "ar-EG" ? "خدمة مخصصة" : getActiveLocale() === "en-US" ? "Custom service" : "未预设服务")
   );
 }
 

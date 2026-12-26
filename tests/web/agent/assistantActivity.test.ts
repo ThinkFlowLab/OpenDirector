@@ -206,8 +206,7 @@ test("Assistant Activity — message", () => {
   }
 });
 
-test("Assistant Activity — compaction progress takes priority over thinking, plan, and replying in both locales", async () => {
-  // compaction progress takes priority over thinking, plan, and replying in both locales
+test("Assistant Activity — compaction progress takes priority over thinking, plan, and replying in each locale", async () => {
   {
     const { getActiveLocale, setActiveLocale } = await import("../../../apps/web/src/i18n/messages.ts");
     const original = getActiveLocale();
@@ -219,6 +218,8 @@ test("Assistant Activity — compaction progress takes priority over thinking, p
         "正在压缩上下文…");
       setActiveLocale("en-US");
       assert.equal(activityProgress(reply, true, undefined, true), "Compacting context…");
+      setActiveLocale("ar-EG");
+      assert.equal(activityProgress(reply, true, undefined, true), "جارٍ ضغط السياق…");
     } finally {
       setActiveLocale(original);
     }
@@ -868,13 +869,18 @@ test("Assistant Failure — translates a stored failure code in the language sho
     const message = { error: "Pi 自动压缩上下文连续失败，本轮已停止。", errorCode: "pi_compaction_failed" };
     const chinese = inLocale("zh-CN", () => assistantFailureText(message, tNow));
     const english = inLocale("en-US", () => assistantFailureText(message, tNow));
+    const arabic = inLocale("ar-EG", () => assistantFailureText(message, tNow));
     assert.equal(chinese, inLocale("zh-CN", () => tNow("assistant.failure.compaction")));
     assert.equal(english, inLocale("en-US", () => tNow("assistant.failure.compaction")));
+    assert.equal(arabic, inLocale("ar-EG", () => tNow("assistant.failure.compaction")));
     assert.match(chinese, /压缩上下文/);
     assert.match(chinese, /新建对话/);
     assert.match(english, /failed to compact/);
     assert.match(english, /Start a new conversation/);
+    assert.match(arabic, /ضغط سياق المحادثة/);
+    assert.match(arabic, /ابدأ محادثة جديدة/);
     assert.notEqual(chinese, english);
+    assert.notEqual(arabic, english);
   }
   // keeps the stored reason for a code the interface does not translate
   {

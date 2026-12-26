@@ -874,3 +874,24 @@ test("Keyframe References — a copied node keeps its keyframe times on the copi
     assert.deepEqual(rewritten, [[following.id, "keyframe", 2000]]);
   }
 });
+
+test("port icons keep their physical direction in RTL", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const view = await readFile(
+    new URL(
+      "../../../apps/web/src/features/canvas/workspace/WorkspaceView.tsx",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const portIcon = view.slice(view.indexOf("referencePortIcon("));
+  assert.match(portIcon.slice(0, 400), /mirrorInRtl=\{false\}/);
+  const icon = await readFile(
+    new URL(
+      "../../../apps/web/src/features/canvas/CanvasIcon.tsx",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(icon, /data-directional=\{directional \? "" : undefined\}/);
+});

@@ -65,12 +65,35 @@ test('Proxy forwards only the owned Host and streams media range responses', asy
   assert.equal(calls, 1);
 });
 
-test('Native dialogs have matching bilingual keys', () => {
-  assert.deepEqual(Object.keys(messages['en-US']).sort(), Object.keys(messages['zh-CN']).sort());
-  for (const key of ['reasons', 'statuses']) {
-    assert.deepEqual(Object.keys(migrationMessages['en-US'][key]).sort(), Object.keys(migrationMessages['zh-CN'][key]).sort());
+const placeholders = value => typeof value === 'string'
+  ? [...value.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort()
+  : Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, placeholders(entry)]));
+
+test('Native dialogs have matching keys and placeholders in every locale', () => {
+  for (const locale of ['zh-CN', 'ar-EG']) {
+    assert.deepEqual(Object.keys(messages[locale]).sort(), Object.keys(messages['en-US']).sort());
+    assert.deepEqual(placeholders(messages[locale]), placeholders(messages['en-US']));
+    assert.deepEqual(Object.keys(migrationMessages[locale]).sort(), Object.keys(migrationMessages['en-US']).sort());
+    for (const key of ['reasons', 'statuses']) {
+      assert.deepEqual(Object.keys(migrationMessages[locale][key]).sort(),
+        Object.keys(migrationMessages['en-US'][key]).sort(), `${locale} ${key}`);
+    }
   }
-  assert.deepEqual(Object.keys(migrationMessages['en-US']).sort(), Object.keys(migrationMessages['zh-CN']).sort());
+  for (const key of ['found', 'remaining']) {
+    assert.deepEqual(Object.keys(migrationMessages['ar-EG'][key]).sort(),
+      ['few', 'many', 'one', 'other', 'two', 'zero'], `ar-EG ${key}`);
+    const english = placeholders(migrationMessages['en-US'][key].other);
+    for (const [form, entry] of Object.entries(migrationMessages['ar-EG'][key])) {
+      const expected = ['zero', 'one', 'two'].includes(form)
+        ? english.filter(name => name !== 'count')
+        : english;
+      assert.deepEqual(placeholders(entry), expected, `ar-EG ${key}.${form}`);
+    }
+  }
+  const withoutPlurals = value => Object.fromEntries(
+    Object.entries(value).filter(([key]) => !['found', 'remaining'].includes(key)));
+  assert.deepEqual(placeholders(withoutPlurals(migrationMessages['ar-EG'])),
+    placeholders(withoutPlurals(migrationMessages['en-US'])));
 });
 
 test('Command registration preserves existing files and supports repeated installation', async () => {

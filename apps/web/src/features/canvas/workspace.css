@@ -542,7 +542,7 @@
 .cw-project-actions {
   position: absolute;
   z-index: 2;
-  left: calc(100% + 4px);
+  inset-inline-start: calc(100% + 4px);
   display: flex;
   flex-direction: column;
   gap: 2px;

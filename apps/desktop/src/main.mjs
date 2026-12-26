@@ -9,7 +9,7 @@ import { migrationMessages } from './migration-locale.mjs';
 import { createUpdates } from './updates.mjs';
 import { Host, ownedURL, proxyRequest, videoPlayback } from './host.mjs';
 import { resolveHostEnv } from './environment.mjs';
-import { messages, localeFor } from './locale.mjs';
+import { messages, localeFor, isSupportedLocale, readLocalePreference, writeLocalePreference } from './locale.mjs';
 import { commandPath } from './command.mjs';
 import { showCommandGuide } from './command-guide.mjs';
 import { permissionGranted } from './permissions.mjs';
@@ -44,8 +44,8 @@ let migrationDeferred = false;
 mkdirSync(logs, { recursive: true });
 const logFile = join(logs, 'desktop.log');
 const log = createWriteStream(logFile, { flags: 'a', mode: 0o600 });
-try { locale = localeFor(readFileSync(join(userData, 'locale'), 'utf8')); }
-catch (error) { if (error.code !== 'ENOENT') log.write(`Locale read failed: ${error.message}\n`); }
+try { locale = readLocalePreference(join(userData, 'locale'), app.getLocale()); }
+catch (error) { log.write(`Locale read failed: ${error.message}\n`); }
 
 try { migrationDeferred = readFileSync(deferredMigration, 'utf8') === 'true'; }
 catch (error) { if (error.code !== 'ENOENT') log.write('Legacy migration preference could not be read\n'); }
@@ -89,9 +89,9 @@ function trusted(event) {
   return !!current && event.sender === current.webContents && event.senderFrame === current.webContents.mainFrame && ownedURL(event.senderFrame.url);
 }
 ipcMain.on('desktop:locale', (event, value) => {
-  if (!trusted(event) || !['en-US', 'zh-CN'].includes(value)) return;
+  if (!trusted(event) || !isSupportedLocale(value)) return;
   locale = value;
-  writeFileSync(join(userData, 'locale'), value, { mode: 0o600 });
+  writeLocalePreference(join(userData, 'locale'), value);
   migration?.localize();
   menu();
 });

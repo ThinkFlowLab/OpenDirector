@@ -3,6 +3,7 @@ import type { ReactNode, SVGProps } from "react";
 export interface CanvasIconProps extends Omit<SVGProps<SVGSVGElement>, "name"> {
   name: string;
   size?: number;
+  mirrorInRtl?: boolean;
 }
 
 /** One shape per content type, shared by creation tools, nodes and pickers. */
@@ -526,8 +527,16 @@ const aliases: Record<string, string> = {
   copy: "duplicate",
 };
 /** Small authored icons shared by the canvas controls and node views. */
-export function CanvasIcon({ name, size = 18, ...props }: CanvasIconProps) {
+export function CanvasIcon({ name, size = 18, mirrorInRtl, ...props }: CanvasIconProps) {
   const icon = aliases[name] ?? name;
+  const directional =
+    mirrorInRtl ??
+    (icon === "chevronRight" ||
+      icon === "arrowRight" ||
+      icon === "arrowLeft" ||
+      icon === "arrowUpRight" ||
+      icon === "undo" ||
+      icon === "redo");
   return (
     <svg
       width={size}
@@ -540,6 +549,7 @@ export function CanvasIcon({ name, size = 18, ...props }: CanvasIconProps) {
       strokeLinejoin="round"
       aria-hidden="true"
       data-dropdown-chevron={icon === "chevronDown" ? "" : undefined}
+      data-directional={directional ? "" : undefined}
       {...props}
     >
       {icons[icon] ?? icons.file}

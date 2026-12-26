@@ -10,7 +10,7 @@ import {
 import { assetSource } from "../../backend/assetSource.ts";
 import type { LinkedMediaResult } from "../canvas/linkedResults.ts";
 import { translate } from "../../i18n/messages.ts";
-import type { MessageKey } from "../../i18n/types.ts";
+import type { Locale, MessageKey } from "../../i18n/types.ts";
 import type { MotionDirectorMessage } from "./MotionDirectorChat.tsx";
 import {
   downloadWebMotionRenderBlob,
@@ -77,7 +77,7 @@ export interface MotionNodeBackgroundStatus {
 
 export interface MotionAiRunEnv {
   projectId?: string;
-  locale: string;
+  locale: Locale;
   t: (key: MessageKey, params?: Record<string, string | number>) => string;
   agentModels: MotionAgentModelOption[];
   connectedInputs: MotionInputData[];
@@ -642,7 +642,7 @@ export async function startMotionAiTurn(
         messages: historyMessages,
         modelId: effectiveModelId || undefined,
         thinking: turn.thinking,
-        language: locale === "en-US" ? "en-US" : "zh-CN",
+        language: locale,
         width: entry.snapshot.draft.width,
         height: entry.snapshot.draft.height,
         fps: entry.snapshot.draft.fps,

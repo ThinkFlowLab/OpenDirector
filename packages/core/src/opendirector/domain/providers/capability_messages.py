@@ -3,6 +3,7 @@ import re
 
 from opendirector.domain.providers.capabilities import Capability, LABELS
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.providers.capability_messages_ar import _MESSAGES_AR, _TOOL_OPERATIONS_AR
 
 
 _TOOL_OPERATIONS = {
@@ -17,7 +18,12 @@ _TOOL_OPERATIONS = {
 }
 
 
-def missing_tool_model_message(capability: Capability | None, *, english=False):
+
+
+def missing_tool_model_message(capability: Capability | None, *, english=False, arabic=False):
+    if arabic:
+        operation = _TOOL_OPERATIONS_AR.get(capability, 'مناسب')
+        return f'لا يتوفر نموذج {operation}. أضف واحدًا في اتصالات النماذج.'
     if english:
         operation = _TOOL_OPERATIONS.get(capability, 'suitable')
         return f'No {operation} model is available. Add one in Model connections.'
@@ -66,6 +72,27 @@ for _label, _english in _INPUTS.items():
 for _label, _english in _PARAMETERS.items():
     _MESSAGES[f'{_label}不符合服务要求。'] = f'{_english} does not meet the service requirements.'
 _MESSAGES['图片尺寸不符合服务要求。'] = 'Image dimensions do not meet the service requirements.'
+
+_INPUTS_AR = {
+    '图片': 'صور',
+    '音频': 'مقطع صوتي',
+    '视频': 'فيديو',
+    '文字': 'نص',
+    '音色': 'صوت',
+    '参考音频': 'صوت مرجعي',
+    '风格说明': 'وصف أسلوب',
+    '参考文本': 'نص مرجعي مفرّغ',
+    '选区': 'تحديد',
+    '标注参考图片': 'مرجع تعليق توضيحي',
+    '素材': 'إدخالات',
+    '参考图片': 'صور مرجعية',
+    '首帧图片': 'صورة إطار أول',
+    '尾帧图片': 'صورة إطار أخير',
+    '参考视频': 'فيديو مرجعي',
+    '编辑源视频': 'فيديو مصدر للتحرير',
+    '视频编辑蒙版': 'قناع تحرير فيديو',
+    '音频编辑蒙版': 'قناع تحرير صوت',
+}
 
 
 def constraint_rejection(reason, details):
@@ -119,4 +146,59 @@ def english_capability_message(message):
         roles = message[3:-1].split('或')
         if all(role in _INPUTS for role in roles):
             return 'Provide ' + ' or '.join(_INPUTS[role] for role in roles) + '.'
+    return None
+
+
+def _arabic_count_phrase(count: int, forms: dict[str, str]) -> str:
+    if count == 0:
+        form = "zero"
+    elif count == 1:
+        form = "one"
+    elif count == 2:
+        form = "two"
+    elif 3 <= count % 100 <= 10:
+        form = "few"
+    elif 11 <= count % 100 <= 99:
+        form = "many"
+    else:
+        form = "other"
+    return forms[form].format(count=count)
+
+
+_IMAGES_FORMS = {
+    "zero": "لا صور", "one": "صورة واحدة", "two": "صورتين",
+    "few": "{count} صور", "many": "{count} صورةً", "other": "{count} صورة",
+}
+_IMAGES_SUBJECT_FORMS = {
+    "zero": "لا صور مصدرية", "one": "صورة مصدرية واحدة", "two": "صورتين مصدريتين",
+    "few": "{count} صور مصدرية", "many": "{count} صورةً مصدريةً",
+    "other": "{count} صورة مصدرية",
+}
+_ADDED_FORMS = {
+    "zero": "لم تُضف أي صورة", "one": "أُضيفت صورة واحدة", "two": "أُضيفت صورتان",
+    "few": "أُضيفت {count} صور", "many": "أُضيفت {count} صورةً",
+    "other": "أُضيفت {count} صورة",
+}
+
+
+def arabic_capability_message(message):
+    if message in _MESSAGES_AR:
+        return _MESSAGES_AR[message]
+    count = re.fullmatch(r'(.+)输入数量不足：至少需要 (\d+)，当前请求提供 (\d+)。', message)
+    if count and count[1] in _INPUTS_AR:
+        return f'مدخلات غير كافية ({_INPUTS_AR[count[1]]}): يلزم {count[2]} على الأقل؛ يوفر هذا الطلب {count[3]}.'
+    count = re.fullmatch(r'最多支持 (\d+) 张图片，当前为 (\d+) 张。', message)
+    if count:
+        return (f'حتى {_arabic_count_phrase(int(count[1]), _IMAGES_FORMS)}؛ '
+                f'{_arabic_count_phrase(int(count[2]), _ADDED_FORMS)}.')
+    count = re.fullmatch(r'该工具需要 (\d+) 张来源图片。', message)
+    if count:
+        return f'تتطلب هذه الأداة {_arabic_count_phrase(int(count[1]), _IMAGES_SUBJECT_FORMS)}.'
+    count = re.fullmatch(r'最多支持 (\d+) 个(.+)输入，当前为 (\d+) 个。', message)
+    if count and count[2] in _INPUTS_AR:
+        return f'حتى {count[1]} من مدخلات {_INPUTS_AR[count[2]]}؛ أُضيف {count[3]}.'
+    if message.startswith('请提供') and message.endswith('。'):
+        roles = message[3:-1].split('或')
+        if all(role in _INPUTS_AR for role in roles):
+            return 'قدّم ' + ' أو '.join(_INPUTS_AR[role] for role in roles) + '.'
     return None

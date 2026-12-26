@@ -79,10 +79,10 @@ export function ExampleCanvasDialog({
             return (
               <li key={entry.id} className="cw-example-item" data-example-id={entry.id}>
                 <div className="cw-example-item-heading">
-                  <strong>{entry.title[locale]}</strong>
+                  <strong>{(entry.title[locale] ?? entry.title["en-US"])}</strong>
                   {size && <small>{size}</small>}
                 </div>
-                {entry.summary && <p className="cw-example-summary">{entry.summary[locale]}</p>}
+                {entry.summary && <p className="cw-example-summary">{(entry.summary[locale] ?? entry.summary["en-US"])}</p>}
                 <div className="cw-example-actions">
                   {running ? (
                     <>
@@ -109,7 +109,7 @@ export function ExampleCanvasDialog({
                   ) : status.phase === "done" ? (
                     <>
                       <span role="status" aria-live="polite">
-                        {t("canvas.example.state.done", { title: status.title ?? entry.title[locale] })}
+                        {t("canvas.example.state.done", { title: status.title ?? (entry.title[locale] ?? entry.title["en-US"]) })}
                       </span>
                       <button type="button" onClick={onClose}>
                         {t("canvas.example.action.close")}

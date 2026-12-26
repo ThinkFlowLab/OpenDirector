@@ -69,6 +69,7 @@ function GeneralSettings({
         >
           <option value="zh-CN">{t("common.chinese")}</option>
           <option value="en-US">{t("common.english")}</option>
+          <option value="ar-EG">{t("common.arabic")}</option>
         </select>
       </div>
       <div className="cw-settings-field">

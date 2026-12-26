@@ -7,7 +7,7 @@ export interface DesktopBridge {
     import("./features/library/canvasArchive.ts").StagedCanvas | { errorCode: string; message?: string } | undefined>;
   videoPlayback?(project: string, asset: string, revision: number): Promise<string | undefined>;
   registerSession(id: string): void;
-  setLocale(locale: "zh-CN" | "en-US"): void;
+  setLocale(locale: "zh-CN" | "en-US" | "ar-EG"): void;
   showMore?(): void;
   updates?: DesktopUpdates;
   setExporting(active: boolean): void;

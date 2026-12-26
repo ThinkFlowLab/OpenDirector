@@ -26,6 +26,7 @@ export const common = {
   "common.languageHint": "选择应用的显示语言",
   "common.chinese": "中文",
   "common.english": "English",
+  "common.arabic": "العربية",
   "common.englishShort": "EN",
   "common.theme": "主题",
   "common.themeHint": "选择浅色或深色主题",

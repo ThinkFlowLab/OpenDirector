@@ -19,9 +19,11 @@ import { join, relative } from "node:path";
 const root = process.cwd();
 const browserDir = join(root, "tests", "browser");
 const extraScripts = [join(root, "scripts", "verify_creation_browser.mjs")];
-const locales = ["en-US", "zh-CN"];
-const switching = new Set(["locale.mjs", "bilingual_defaults.mjs", "codex_failure_guidance.mjs"]);
+const locales = ["en-US", "zh-CN", "ar-EG"];
+const switching = new Set(["locale.mjs", "bilingual_defaults.mjs", "arabic_rtl.mjs", "codex_failure_guidance.mjs"]);
 const cjk = /[\u3400-\u9fff]/;
+const arabic = /[\u0600-\u06ff]/;
+const localeNames = { "zh-CN": "Chinese", "en-US": "English", "ar-EG": "Arabic" };
 const selector = /\bgetBy[A-Za-z]*\(|hasText\s*:|\btext=/;
 
 /** Skip the string literal starting at `start`; return the index after it. */
@@ -108,17 +110,21 @@ for (const file of files) {
     const storesLocale =
       /localStorage\.setItem\(\s*["']opendirector\.locale\.v1["']/.test(text);
     if (calls.length === 0) continue;
-    const assertsChinese = text
-      .split(/\r?\n/)
-      .some((line) => cjk.test(line) && selector.test(line));
-    const expected = assertsChinese ? "zh-CN" : "en-US";
+    const lines = text.split(/\r?\n/);
+    const assertsChinese = lines.some(
+      (line) => cjk.test(line) && selector.test(line),
+    );
+    const assertsArabic = lines.some(
+      (line) => arabic.test(line) && selector.test(line),
+    );
+    const expected = assertsChinese ? "zh-CN" : assertsArabic ? "ar-EG" : "en-US";
     for (const call of calls) {
       checked += 1;
       const found = /locale:\s*"([^"]+)"/.exec(call.args)?.[1];
       if (!found) {
         if (storesLocale) continue;
         problems.push(
-          `${rel}:${offset + call.line}: browser.newPage() must pin locale: "${expected}" (the page asserts ${expected === "zh-CN" ? "Chinese" : "English"} text)`,
+          `${rel}:${offset + call.line}: browser.newPage() must pin locale: "${expected}" (the page asserts ${localeNames[expected]} text)`,
         );
         continue;
       }
@@ -130,7 +136,7 @@ for (const file of files) {
       }
       if (!switching.has(name) && !storesLocale && found !== expected) {
         problems.push(
-          `${rel}:${offset + call.line}: pins locale "${found}" but the script asserts ${expected === "zh-CN" ? "Chinese" : "English"} text`,
+          `${rel}:${offset + call.line}: pins locale "${found}" but the script asserts ${localeNames[expected]} text`,
         );
       }
     }

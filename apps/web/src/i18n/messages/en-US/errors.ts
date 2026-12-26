@@ -547,8 +547,10 @@ export const errors = {
   "errors.mask.size":
     "The mask size does not match the source image. Try again.",
   "errors.mask.sizeShort": "The mask size does not match the source image.",
-  "errors.mask.recognized":
-    "{count, plural, one {Recognized # object. Adjust it with quick select, the brush, or the eraser.} other {Recognized # objects. Adjust them with quick select, the brush, or the eraser.}}",
+  "errors.mask.recognized": {
+    one: "Recognized {count} object. Adjust it with quick select, the brush, or the eraser.",
+    other: "Recognized {count} objects. Adjust them with quick select, the brush, or the eraser.",
+  },
   "errors.mask.none":
     "No objects recognized. Draw a box around the subject or describe it more specifically.",
   "errors.mask.failed":

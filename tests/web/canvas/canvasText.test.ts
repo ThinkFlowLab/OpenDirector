@@ -173,6 +173,24 @@ test("Canvas Text — parseScreenplay", () => {
     ].join("\n"));
     assert.deepEqual(scenes.map(scene => scene.number), [1, 2, 3]);
   }
+  {
+    const body = "\nالشخصيات: ليلى، عمر\n△ تدفع ليلى التذكرة الأخيرة عبر الطاولة.\nعمر (بهدوء): وأنت؟";
+    for (const digits of ["12", "١٢", "۱۲", "١2"]) {
+      const script = parseScreenplay(`## المشهد ${digits} داخلي. المحطة – ليل${body}`);
+      assert.equal(script.scenes.length, 1);
+      assert.equal(script.scenes[0]?.number, 12);
+      assert.deepEqual(script.scenes[0]?.cast, ["ليلى", "عمر"]);
+      assert.equal(script.dialogueCount, 1);
+      assert.deepEqual([...script.scenes[0]!.speakers.keys()], ["عمر"]);
+    }
+    const script = parseScreenplay([
+      "## المشهد ١ داخلي. المحطة – نهار", "الشخصيات: ليلى", "ليلى: مرحبًا.",
+      "## المشهد ۲ داخلي. الرصيف – ليل", "الشخصيات: عمر", "عمر: أهلًا.",
+    ].join("\n"));
+    assert.deepEqual(script.scenes.map(scene => scene.number), [1, 2]);
+    assert.deepEqual([...script.scenes[1]!.speakers.keys()], ["عمر"]);
+    assert.equal(script.dialogueCount, 2);
+  }
   // indented code cannot open or close a screenplay fence
   {
     for (const marker of ["```", "~~~"]) {
