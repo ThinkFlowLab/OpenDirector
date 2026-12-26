@@ -174,6 +174,14 @@ function recoverDraft(base: CanvasDocument, local: CanvasDocument, remote: Canva
   }
 }
 
+export function hasCanvasDraft(projectId: string) {
+  try {
+    return sessionStorage.getItem(canvasDraftKey(projectId)) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export function readCanvasDraft(server: CanvasDocument) {
   try {
     const raw = sessionStorage.getItem(canvasDraftKey(server.id));

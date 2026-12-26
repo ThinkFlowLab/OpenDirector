@@ -33,9 +33,13 @@ const {
 } = await import("../../../apps/web/src/backend/chatDrafts.ts");
 const {
   clearCanvasDraft,
+  hasCanvasDraft,
   readCanvasDraft,
   writeCanvasDraft,
 } = await import("../../../apps/web/src/backend/workspaceDrafts.ts");
+const { CreationClient } = await import("../../../apps/web/src/backend/creationClient.ts");
+const { CreationProjection } = await import("../../../apps/web/src/backend/creationProjection.ts");
+const projectFixture = (await import("../../fixtures/creation-project.json", { with: { type: "json" } })).default;
 const { installEditingState } = await import("../../../apps/web/src/backend/editSession.ts");
 const { workspaceProjection } = await import("../../../apps/web/src/backend/workspace.ts");
 const { checkConflictChoices, setPendingRebase } = await import("../../../apps/web/src/features/canvas/workspace/canvasConflictStore.ts");
@@ -116,6 +120,54 @@ const { pasteFragment } = await import("../../../apps/web/src/features/canvas/op
 const { SaveQueue } = await import("../../../apps/web/src/features/canvas/saveQueue.ts");
 const { applyCommand, createNode } = await import("../../../apps/web/src/features/providers/model.ts");
 const { rebaseCanvasDocument, resolveNodeConflicts } = await import("../../../apps/web/src/backend/canvasRebase.ts");
+
+test("canvas draft hydration failure rejects open without clearing the saved draft", async () => {
+  const originalFetch = globalThis.fetch;
+  const snapshot = structuredClone(projectFixture) as any;
+  const projectId = snapshot.project.id;
+  const text = snapshot.assets.find((asset: any) => asset.kind === "text");
+  assert.ok(text);
+  const node = createNode("text", undefined, { title: "Notes", text: "base body" });
+  const base = { ...document(projectId), nodes: [node] };
+  const local = {
+    ...base,
+    nodes: [{ ...node, data: { ...node.data, text: "local body" } }],
+  };
+  assert.equal(writeCanvasDraft(projectId, local, base), true);
+  assert.equal(hasCanvasDraft(projectId), true);
+  const key = [...Array(sessionStorage.length).keys()]
+    .map((index) => sessionStorage.key(index)!)
+    .find((candidate) => candidate.includes(projectId) && candidate.includes("canvasDraft"))!;
+  const rawBefore = sessionStorage.getItem(key);
+  assert.ok(rawBefore?.includes("local body"));
+  let fail = true;
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    if (path.endsWith("/open-canvas"))
+      return Response.json({ snapshot, edges: [], textsDeferred: true, view: null });
+    if (path.includes("/canvas-texts")) {
+      if (fail) return Response.json({ detail: "canvas texts unavailable" }, { status: 503 });
+      return Response.json({ cursor: snapshot.eventCursor, texts: { [text.id]: "server body" } });
+    }
+    if (path.includes("/subscribe")) return new Response(new ReadableStream({ start() {} }));
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const client = new CreationClient(projectId);
+  const projection = new CreationProjection(client);
+  try {
+    await assert.rejects(projection.open(), /canvas texts unavailable/);
+    assert.equal(sessionStorage.getItem(key), rawBefore);
+    assert.equal(hasCanvasDraft(projectId), true);
+    fail = false;
+    const retried = await projection.open();
+    assert.equal(retried.nodes.find((item) => item.data.backendAssetId === text.id)?.data.assetState, "ready");
+    assert.equal(sessionStorage.getItem(key), rawBefore);
+  } finally {
+    client.close();
+    globalThis.fetch = originalFetch;
+    clearCanvasDraft(projectId);
+  }
+});
 
 test("canvas recovery keeps only the edited objects and rebases against newer server fields", () => {
   const projectId = crypto.randomUUID();

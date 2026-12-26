@@ -215,11 +215,12 @@ export function waitChatDraft(projectId: string) {
 
 export function markDraftSubmitted(projectId: string, value: Conversation, accepted?: Conversation) {
   const entry = latest.get(projectId);
-  if (entry?.value !== value || entry.conflict) return;
+  if (entry?.value !== value || entry.conflict) return false;
   entry.submitted = true;
   if (accepted) entry.session.saved = draftOf(accepted);
   remove(entry.backup);
   entry.backup = undefined;
+  return true;
 }
 
 export async function settleChatDraft(projectId: string): Promise<void> {

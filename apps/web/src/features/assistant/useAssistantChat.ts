@@ -770,6 +770,7 @@ export function useAssistantChat(
       const id = pending && previous === digest ? pending : turn;
       turnId.current = id;
       if (pending === id) {
+        if (!editing) markDraftSubmitted(projectId, input);
         const readPending = async () => {
           const saved = await conversation(projectId);
           signal.throwIfAborted();

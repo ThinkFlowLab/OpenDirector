@@ -129,6 +129,7 @@ export class CreationClient {
   private subscription: AbortController | undefined;
   private textRead?: AbortController;
   private deferredTexts?: { cursor: number; contents?: Record<string, string> };
+  private deferredTextsRead?: { cursor: number; controller: AbortController; promise: Promise<void> };
   private referenceCheck: AbortController | undefined;
   private media = new Map<string, Promise<string>>();
   private sourceAssets = new Map<string, string>();
@@ -323,6 +324,7 @@ export class CreationClient {
     // The view belongs to this project and browser tab across switches.
     this.historyRead = undefined;
     this.textRead?.abort();
+    this.deferredTextsRead = undefined;
     this.referenceCheck?.abort();
     this.referenceStates = new Map();
     let canvas:
@@ -382,6 +384,7 @@ export class CreationClient {
         } else {
           void this.view().catch(() => {});
         }
+        this.deferredTextsRead = undefined;
         this.deferredTexts = canvas?.textsDeferred ? { cursor: canvas.snapshot.eventCursor } : undefined;
         this.install(canvas ? canvas.snapshot : (opened as ProjectSnapshot));
         break;
@@ -404,7 +407,7 @@ export class CreationClient {
       }
     }
     if (!canvas) await this.refresh();
-    if (canvas?.textsDeferred) this.readDeferredTexts();
+    if (canvas?.textsDeferred) void this.readDeferredTexts().catch(() => {});
     if (canvas?.referenceChecksDeferred) this.checkReferences(canvas.snapshot);
     this.subscribe();
     return this.snapshot;
@@ -416,7 +419,8 @@ export class CreationClient {
       return;
     const changed = this.snapshot && this.snapshot.eventCursor !== snapshot.eventCursor;
     this.snapshot = snapshot;
-    if (changed && this.deferredTexts && !this.deferredTexts.contents) this.readDeferredTexts();
+    if (changed && this.deferredTexts && (!this.deferredTexts.contents || this.deferredTextsRead))
+      void this.readDeferredTexts().catch(() => {});
     for (const [id, receipt] of this.workshopReceipts) {
       const current = snapshot.editorDocuments.find((doc) => doc.id === id);
       if (current && current.revision >= receipt.revision)
@@ -433,29 +437,57 @@ export class CreationClient {
       return this.deferredTexts.cursor === this.snapshot.eventCursor ? { state: "missing" as const } : undefined;
     return { state: "ready" as const, text };
   }
-  private readDeferredTexts() {
+  private readDeferredTexts(): Promise<void> {
     const pending = this.deferredTexts;
-    if (!pending || pending.contents) return;
-    this.textRead?.abort();
+    if (!pending) return Promise.resolve();
+    const target = this.snapshot.eventCursor;
+    if (pending.contents && pending.cursor === target) return Promise.resolve();
+    if (this.deferredTextsRead?.cursor === target) return this.deferredTextsRead.promise;
+    this.deferredTextsRead?.controller.abort();
     const controller = new AbortController();
     this.textRead = controller;
-    const cursor = this.snapshot.eventCursor;
-    void storageRequest<{ cursor: number; texts: Record<string, string> }>(
-      `${creationPath(this.id)}/canvas-texts?cursor=${cursor}`,
+    const promise = storageRequest<{ cursor: number; texts: Record<string, string> }>(
+      `${creationPath(this.id)}/canvas-texts?cursor=${target}`,
       { signal: controller.signal },
-    ).then((result) => {
+    ).then(async (result) => {
       if (controller.signal.aborted || this.deferredTexts !== pending) return;
-      if (result.cursor !== cursor || this.snapshot.eventCursor !== cursor) return;
-      pending.cursor = cursor;
+      if (result.cursor !== target) {
+        if (result.cursor > this.snapshot.eventCursor) await this.refresh(result.cursor);
+        return;
+      }
+      if (this.snapshot.eventCursor !== target) return;
+      pending.cursor = target;
       pending.contents = result.texts;
       for (const [id, text] of Object.entries(result.texts))
         this.text.set(id, Promise.resolve(text));
       for (const listener of this.mediaListeners) listener();
-    }).catch(() => {
-      if (controller.signal.aborted || this.deferredTexts !== pending) return;
-      pending.contents = {};
-      for (const listener of this.mediaListeners) listener();
+    }).catch((error) => {
+      if (controller.signal.aborted) return;
+      throw error;
+    }).finally(() => {
+      if (this.deferredTextsRead?.controller === controller) this.deferredTextsRead = undefined;
     });
+    this.deferredTextsRead = { cursor: target, controller, promise };
+    return promise;
+  }
+  hasPendingDeferredTexts() {
+    return Boolean(this.deferredTexts &&
+      (!this.deferredTexts.contents || this.deferredTexts.cursor !== this.snapshot.eventCursor));
+  }
+  async whenTextsReady(): Promise<void> {
+    for (;;) {
+      const pending = this.deferredTexts;
+      if (!pending) return;
+      const target = this.snapshot.eventCursor;
+      if (pending.contents && pending.cursor === target) return;
+      await this.readDeferredTexts();
+      const current = this.deferredTexts;
+      if (!current) return;
+      if (current.contents && current.cursor === this.snapshot.eventCursor) return;
+      if (this.snapshot.eventCursor !== target) continue;
+      if (this.deferredTextsRead) continue;
+      throw new Error(tNow("errors.backend.mediaReadFailed"));
+    }
   }
   private checkReferences(snapshot: ProjectSnapshot) {
     this.referenceCheck?.abort();
@@ -1467,6 +1499,7 @@ export class CreationClient {
   pauseDisplayReads() {
     this.referenceCheck?.abort();
     this.textRead?.abort();
+    this.deferredTextsRead = undefined;
     this.stopSubscription();
     for (const read of this.mediaReads.values()) {
       if (!read.retained) read.controller.abort();
@@ -1475,7 +1508,7 @@ export class CreationClient {
   resumeDisplayReads() {
     if (this.snapshot) {
       this.subscribe();
-      this.readDeferredTexts();
+      void this.readDeferredTexts().catch(() => {});
       if ([...this.referenceStates.values()].includes("unknown")) this.checkReferences(this.snapshot);
     }
   }
@@ -1483,6 +1516,7 @@ export class CreationClient {
     this.stopSubscription();
     this.subscription = undefined;
     this.textRead?.abort();
+    this.deferredTextsRead = undefined;
     this.deferredTexts = undefined;
     this.referenceCheck?.abort();
     for (const read of this.mediaReads.values()) read.controller.abort();

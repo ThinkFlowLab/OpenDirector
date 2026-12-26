@@ -39,6 +39,7 @@ import { audioTaskParameters } from "../features/media-tools/audioTask.ts";
 import { assemblyResource, staleAssembly } from "../features/media-tools/editorAssembly.ts";
 import { RULE_FACTS } from "../contracts/ruleFacts.generated.ts";
 import { ApiError, sessionId } from "./api.ts";
+import { hasCanvasDraft } from "./workspaceDrafts.ts";
 import { canvasReferenceFrameTime, canvasReferenceRole, MUSIC_SECONDS } from "./rules.ts";
 import {
   assetReference,
@@ -1233,6 +1234,9 @@ export class CreationProjection {
   }
   async open() {
     await this.client.open();
+    if (hasCanvasDraft(this.client.id)) {
+      while (this.client.hasPendingDeferredTexts()) await this.client.whenTextsReady();
+    }
     this.baseline = await this.read();
     this.basis = this.client.snapshot;
     return this.baseline;

@@ -2189,6 +2189,58 @@ test("creationClient — mediaFixture", async () => {
   }
 });
 
+test("creationClient — deferred texts refetch when the snapshot advances during the initial read", async () => {
+  const original = globalThis.fetch;
+  const { snapshot } = mediaFixture();
+  const text = snapshot.assets.find((asset) => asset.kind === "text")!;
+  const identifier = snapshot.project.id;
+  const initialCursor = snapshot.eventCursor;
+  const nextCursor = initialCursor + 1;
+  let finishFirst!: (response: Response) => void;
+  const firstTexts = new Promise<Response>((resolve) => { finishFirst = resolve; });
+  const requests: string[] = [];
+  const signals: AbortSignal[] = [];
+  globalThis.fetch = async (url, options) => {
+    const path = String(url);
+    requests.push(path);
+    if (options?.signal) signals.push(options.signal);
+    if (path.endsWith("/open-canvas"))
+      return Response.json({ snapshot, edges: [], textsDeferred: true, view: null });
+    if (path.includes("/canvas-texts")) {
+      if (path.endsWith(`cursor=${initialCursor}`)) return firstTexts;
+      if (path.endsWith(`cursor=${nextCursor}`))
+        return Response.json({ cursor: nextCursor, texts: { [text.id]: "newer body" } });
+      throw new Error(`Unexpected canvas texts request ${path}`);
+    }
+    if (path.includes("/subscribe")) return new Response(new ReadableStream({ start() {} }));
+    throw new Error(`Unexpected request ${path}`);
+  };
+  const client = new CreationClient(identifier);
+  const projection = new CreationProjection(client);
+  try {
+    const document = await projection.open();
+    assert.equal(document.nodes.find((node) => node.data.backendAssetId === text.id)?.data.assetState, "loading");
+    const ready = new Promise<void>((resolve) => client.listenMedia(() => resolve()));
+    client.install({ ...snapshot, eventCursor: nextCursor });
+    await ready;
+    assert.ok(requests.some((path) => path.endsWith(`cursor=${nextCursor}`)));
+    assert.equal(signals.some((signal) => signal.aborted), true);
+    const loaded = projection.withMediaAvailability(document).nodes
+      .find((node) => node.data.backendAssetId === text.id);
+    assert.equal(loaded?.data.text, "newer body");
+    assert.equal(loaded?.data.assetState, "ready");
+    finishFirst(Response.json({ cursor: initialCursor, texts: { [text.id]: "stale body" } }));
+    await new Promise((resolve) => setTimeout(resolve));
+    const afterStale = projection.withMediaAvailability(document).nodes
+      .find((node) => node.data.backendAssetId === text.id);
+    assert.equal(afterStale?.data.text, "newer body");
+  } finally {
+    finishFirst(Response.json({ cursor: initialCursor, texts: {} }));
+    client.close();
+    globalThis.fetch = original;
+  }
+});
+
 test("creationClient — a deferred text body leaves the canvas available and hydrates its original binding", async () => {
   // a deferred text body leaves the canvas available and hydrates its original binding
   {

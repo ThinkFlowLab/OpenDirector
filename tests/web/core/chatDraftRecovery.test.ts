@@ -61,6 +61,28 @@ test("a queued save and a stale submission never replace or clear the latest dra
   assert.ok(chatDraftDirty(project));
 });
 
+test("a pending retry acknowledgement marks only the current draft and keeps newer input recoverable", async (t) => {
+  const project = crypto.randomUUID();
+  const saved = conversation("server");
+  const input = { ...saved, draft: "Result card: timeline" };
+  primeChatDraft(project, saved);
+  rememberChat(project, input);
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  assert.equal(markDraftSubmitted(project, input), true);
+  assert.equal(chatDraftDirty(project), false);
+  rememberChat(project, { ...input });
+  await flushChatDraft(project);
+  assert.equal(request.mock.callCount(), 0);
+  assert.equal(readChatDraftBackup(project, saved.conversationId), undefined);
+  const newer = { ...input, draft: "typed after retry" };
+  rememberChat(project, newer);
+  assert.equal(markDraftSubmitted(project, input), false);
+  assert.ok(chatDraftDirty(project));
+  assert.equal(readChatDraftBackup(project, saved.conversationId)?.draft, "typed after retry");
+  await flushChatDraft(project);
+  assert.equal(request.mock.callCount(), 1);
+});
+
 test("an independent server change survives recovery and a concurrent text edit requires a choice", async (t) => {
   const project = crypto.randomUUID();
   const saved = conversation("original");
