@@ -3,6 +3,7 @@ from dataclasses import replace
 from contextlib import asynccontextmanager
 import logging
 import sqlite3
+import time
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -173,11 +174,26 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     active_agents = {}
     creation_projects.register_activity_checker(active_agents.__contains__)
 
+    comfy_shutdown = None
+
+    def begin_comfy_shutdown():
+        nonlocal comfy_shutdown
+        if comfy_shutdown is None:
+            deadline = time.monotonic() + 15
+            deployments = [engine for engine in (comfy, *images) if engine.recipes()]
+            for engine in deployments:
+                engine.manager.installer.cancel.set()
+            comfy_shutdown = asyncio.gather(
+                *(asyncio.to_thread(engine.shutdown, deadline=deadline) for engine in deployments),
+                return_exceptions=True,
+            )
+
     @asynccontextmanager
     async def lifespan(app):
         if creation_projects.media_bindings is not None:
             await asyncio.to_thread(creation_projects.media_bindings.recover)
         await local_models.start()
+        app.state.begin_comfy_shutdown = begin_comfy_shutdown
         try:
             await asyncio.to_thread(prune_all, store.root, store.state_dir / 'agent-work')
         except Exception:
@@ -192,6 +208,7 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
             await pipelines.start()
             yield
         finally:
+            begin_comfy_shutdown()
             if linked_imports:
                 await asyncio.to_thread(linked_imports.close)
             agents = [entry.task for runs in list(active_agents.values()) for entry in list(runs.values()) if entry.task is not None]
@@ -209,12 +226,11 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
                     availability.probe.close()
                 finally:
                     try:
-                        await local_models.close()
+                        for result in await comfy_shutdown:
+                            if isinstance(result, BaseException):
+                                raise result
                     finally:
-                        await asyncio.to_thread(h3_lite.shutdown)
-                        for engine in images:
-                            if engine.recipes():
-                                await asyncio.to_thread(engine.manager.shutdown)
+                        await local_models.close()
 
     app = FastAPI(title="OpenDirector Local API", version="0.1.10", lifespan=lifespan)
     event_hub = ProjectEventHub()
@@ -229,7 +245,8 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
     creation_generation.publish_activity = event_hub.publish_job_activity
     app.include_router(update_routes(store.state_dir, desktop_updates))
     app.include_router(creation_routes(creation_projects, creation_generation,
-        prompt_optimization, event_hub=event_hub, workshop=character_workshop, linked_imports=linked_imports))
+        prompt_optimization, event_hub=event_hub, workshop=character_workshop, linked_imports=linked_imports,
+        local_web=lan_access is None and desktop_updates is None and desktop_media is None))
     app.include_router(agent_routes(creation_projects, creation_generation, model_configs, chat_provider, active=active_agents, event_hub=event_hub))
     app.include_router(memory_routes(creation_projects))
     app.include_router(motion_routes(motion_generation, projects=creation_projects))

@@ -11,8 +11,9 @@ from threading import Lock
 from time import monotonic
 from uuid import UUID, uuid5
 
+from opendirector.application.library.document_text import docx_text, spreadsheet_text
 from opendirector.media.csv_reader import read_csv
-from opendirector.media.docx import read_docx
+from opendirector.media.docx import read_docx_projection
 from opendirector.media.xlsx import read_xlsx
 from opendirector.domain.creation.assets import Asset, AssetDownloadFile, AssetDownloadReceipt, AssetInputError, AssetProvenance
 from opendirector.domain.creation.contract_messages import contract_text
@@ -381,18 +382,23 @@ class CreationAssets:
         except ContractError:
             raise ProjectError('素材不在当前工程中。', 404) from None
 
-    def read_text(self, project_id, asset_id):
+    def read_text(self, project_id, asset_id, *, canvas=False):
         stream, asset = self.open_media(project_id, asset_id)
         with stream:
-            if asset.kind in ('file', 'text') and asset.name.lower().endswith('.csv'):
-                return read_csv(stream, asset.metadata.size)
-            if asset.kind == 'file' and asset.name.lower().endswith('.docx'):
-                return read_docx(stream, asset.metadata.size)
-            if asset.kind == 'file' and asset.name.lower().endswith('.xlsx'):
-                return read_xlsx(stream, asset.metadata.size)
-            if asset.kind != 'text' or asset.metadata.size > 65536:
+            name = asset.name.lower()
+            size = asset.metadata.size
+            if asset.kind == 'file' and name.endswith('.docx'):
+                document = read_docx_projection(stream, size)
+                return docx_text(document) if canvas else document.content
+            if asset.kind in ('file', 'text') and name.endswith('.csv'):
+                data = read_csv(stream, size)
+            elif asset.kind == 'file' and name.endswith('.xlsx'):
+                data = read_xlsx(stream, size)
+            elif asset.kind == 'text' and size <= 65536:
+                return stream.read().decode('utf-8-sig')
+            else:
                 raise ProjectError(contract_text('asset_not_readable'), code='asset_not_readable')
-            return stream.read().decode('utf-8-sig')
+            return spreadsheet_text(data) if canvas else data
 
     def open_media(self, project_id, asset_id, *, snapshot=None, revision=None, purpose='managed'):
         """Pin and verify bytes against a checked, immutable snapshot.

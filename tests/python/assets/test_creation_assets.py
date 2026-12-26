@@ -656,6 +656,56 @@ def test_spreadsheet_upload_validates_before_registration(api):
             assert projects.snapshot(project_id).assets == ()
 
 
+def test_document_canvas_text_preserves_order_and_literal_cells(api):
+    client, base, projects, pid = api
+    book = BytesIO()
+    xlsx(book, '<row r="12"><c r="H12"><f>2+2</f><v>4</v></c><c r="B12" t="s"><v>0</v></c></row>')
+    script = docx_bytes('<w:p><w:r><w:t>A</w:t><w:br/><w:t>B</w:t></w:r></w:p>'
+                        '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+                        '<w:p><w:r><w:t>D</w:t></w:r></w:p>')
+    for name, content, expected in [
+        ('script.docx', script, 'A\n\nB\n\n| C |\n|---|\n\nD'),
+        ('shots.xlsx', book.getvalue(), '## 分镜\n\n|  | B | H |\n|---|---|---|\n| 12 | 07 | 4 |\n\n'
+         '## 道具\n\n|  | B |\n|---|---|\n| 12 | 钥匙 |'),
+        ('sound.csv', b'id,line\n07,"one|two,\nthree"', '| id | line |\n|---|---|\n| 07 | one\\|two,<br>three |'),
+    ]:
+        _, _, aid = api_upload(client, base, data=content, name=name)
+        before = projects.snapshot(pid)
+        assert client.get(f'{base}/assets/{aid}/text?canvas=true').json() == expected
+        assert projects.snapshot(pid) == before
+
+
+def test_table_only_docx_keeps_adjacent_tables_without_a_phantom_paragraph(api):
+    client, base, _, _ = api
+    table = '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+    data = docx_bytes(table.format('0007') + table.format('0008'))
+    _, _, aid = api_upload(client, base, data=data, name='shots.docx')
+    url = f'{base}/assets/{aid}/text'
+    assert client.get(url + '?canvas=true').json() == '| 0007 |\n|---|\n\n| 0008 |\n|---|'
+    assert client.get(url).json() == {
+        'text': '', 'skippedTables': 0,
+        'tables': [{'afterParagraph': 0, 'rows': [[value]]} for value in ('0007', '0008')],
+    }
+
+
+def test_document_canvas_rejects_skipped_tables(api):
+    client, base, _, _ = api
+    data = docx_bytes('<w:p><w:r><w:t>Scene</w:t></w:r></w:p><w:tbl><w:tbl/></w:tbl>')
+    _, _, aid = api_upload(client, base, data=data, name='script.docx')
+    url = f'{base}/assets/{aid}/text'
+    assert client.get(url).json()['skippedTables'] == 1
+    assert client.get(url + '?canvas=true').status_code == 422
+
+
+def test_document_canvas_rejects_missing_formula_result(api):
+    client, base, _, _ = api
+    book = BytesIO()
+    xlsx(book, '<row r="1"><c r="A1"><f>1+1</f></c></row>')
+    _, _, aid = api_upload(client, base, data=book.getvalue(), name='sheet.xlsx')
+    response = client.get(f'{base}/assets/{aid}/text?canvas=true', headers={'Accept-Language': 'en-US'})
+    assert response.status_code == 422 and 'save formula results' in response.text
+
+
 def test_canvas_thumbnail_retains_local_protection_and_project_scope(api):
     client, base, _, pid = api
     _, _, aid = api_upload(client, base)
