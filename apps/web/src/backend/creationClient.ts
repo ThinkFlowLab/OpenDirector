@@ -1,5 +1,5 @@
 import type { AgentRuntime } from "./chat.ts";
-import { installEditingState, parseEditHandoffNotice, parseEditingState, type EditHandoffNotice } from "./editSession.ts";
+import { type EditingState, type EditHandoffNotice, idleClaimHeaders, installEditingState, parseEditHandoffNotice, parseEditingState } from "./editSession.ts";
 import type {
   Asset,
   AssetRef,
@@ -154,9 +154,10 @@ export class CreationClient {
   private viewState: ViewState | undefined;
   private viewPersisted = false;
   private viewRead: Promise<ViewState> | undefined;
-  private lastEditingState?: { mode: "edit" | "preview" };
-  private editSessionListeners = new Set<(state: { mode: "edit" | "preview" }) => void>();
+  private lastEditingState?: EditingState;
+  private editSessionListeners = new Set<(state: EditingState) => void>();
   private editHandoffListeners = new Set<(notice: EditHandoffNotice) => void>();
+  private pendingHandoff?: EditHandoffNotice;
   private assistantRunsListeners = new Set<(runs: unknown) => void>();
   private livePhases = new Map<string, string>();
   private jobPhaseListeners = new Set<(jobId: string, phase: string | null) => void>();
@@ -215,7 +216,7 @@ export class CreationClient {
       for (const listener of this.jobActivityListeners) listener(id, activity);
     }
   }
-  listenEditSession(listener: (state: { mode: "edit" | "preview" }) => void) {
+  listenEditSession(listener: (state: EditingState) => void) {
     this.editSessionListeners.add(listener);
     if (this.lastEditingState) listener(this.lastEditingState);
     return () => {
@@ -224,6 +225,7 @@ export class CreationClient {
   }
   listenEditHandoff(listener: (notice: EditHandoffNotice) => void) {
     this.editHandoffListeners.add(listener);
+    if (this.pendingHandoff) listener(this.pendingHandoff);
     return () => {
       this.editHandoffListeners.delete(listener);
     };
@@ -350,6 +352,7 @@ export class CreationClient {
           method: "POST",
           priority: "high",
           headers: {
+            ...idleClaimHeaders,
             "X-OpenDirector-Allow-Preview": "true",
             "X-OpenDirector-Defer-Texts": "true",
             "X-OpenDirector-View-Client": viewClientId,
@@ -675,6 +678,7 @@ export class CreationClient {
   }
   private subscribe() {
     this.lastEditingState = undefined;
+    this.pendingHandoff = undefined;
     this.subscription?.abort();
     this.resetLiveOverlay();
     const controller = new AbortController();
@@ -685,7 +689,7 @@ export class CreationClient {
         try {
           const response = await fetch(
             `/api${creationPath(this.id)}/subscribe?after=${this.snapshot.eventCursor}&protocol=2`,
-            { headers, signal: AbortSignal.any([controller.signal, attempt.signal]) },
+            { headers: { ...headers, ...idleClaimHeaders }, signal: AbortSignal.any([controller.signal, attempt.signal]) },
           );
           if (!response.ok || !response.body)
             throw new Error(tNow("errors.backend.subscribeFailed"));
@@ -757,7 +761,7 @@ export class CreationClient {
       case "bootstrap": {
         const payload = data as {
           eventCursor?: number;
-          editSession?: { mode: "edit" | "preview" } | null;
+          editSession?: EditingState | null;
           editHandoff?: unknown;
           assistantRuns?: unknown;
           jobPhases?: Record<string, string | null>;
@@ -768,6 +772,7 @@ export class CreationClient {
           for (const listener of this.editSessionListeners) listener(this.lastEditingState);
         }
         const handoff = parseEditHandoffNotice(payload.editHandoff);
+        this.pendingHandoff = handoff?.status === "pending" ? handoff : undefined;
         if (handoff) for (const listener of this.editHandoffListeners) listener(handoff);
         if (payload.assistantRuns !== undefined) {
           for (const listener of this.assistantRunsListeners) listener(payload.assistantRuns);
@@ -787,6 +792,7 @@ export class CreationClient {
         break;
       case "edit_handoff": {
         const notice = parseEditHandoffNotice(data);
+        this.pendingHandoff = notice?.status === "pending" ? notice : undefined;
         if (notice) for (const listener of this.editHandoffListeners) listener(notice);
         break;
       }

@@ -26,6 +26,7 @@ from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.media.filenames import with_extension
 from opendirector_api.main import create_app
 from PIL import Image
+from process_helpers import held_file_lock
 from project_paths import project_dir
 from xlsx_fixture import xlsx
 
@@ -655,6 +656,56 @@ def test_spreadsheet_upload_validates_before_registration(api):
             assert projects.snapshot(project_id).assets == ()
 
 
+def test_document_canvas_text_preserves_order_and_literal_cells(api):
+    client, base, projects, pid = api
+    book = BytesIO()
+    xlsx(book, '<row r="12"><c r="H12"><f>2+2</f><v>4</v></c><c r="B12" t="s"><v>0</v></c></row>')
+    script = docx_bytes('<w:p><w:r><w:t>A</w:t><w:br/><w:t>B</w:t></w:r></w:p>'
+                        '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+                        '<w:p><w:r><w:t>D</w:t></w:r></w:p>')
+    for name, content, expected in [
+        ('script.docx', script, 'A\n\nB\n\n| C |\n|---|\n\nD'),
+        ('shots.xlsx', book.getvalue(), '## 分镜\n\n|  | B | H |\n|---|---|---|\n| 12 | 07 | 4 |\n\n'
+         '## 道具\n\n|  | B |\n|---|---|\n| 12 | 钥匙 |'),
+        ('sound.csv', b'id,line\n07,"one|two,\nthree"', '| id | line |\n|---|---|\n| 07 | one\\|two,<br>three |'),
+    ]:
+        _, _, aid = api_upload(client, base, data=content, name=name)
+        before = projects.snapshot(pid)
+        assert client.get(f'{base}/assets/{aid}/text?canvas=true').json() == expected
+        assert projects.snapshot(pid) == before
+
+
+def test_table_only_docx_keeps_adjacent_tables_without_a_phantom_paragraph(api):
+    client, base, _, _ = api
+    table = '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+    data = docx_bytes(table.format('0007') + table.format('0008'))
+    _, _, aid = api_upload(client, base, data=data, name='shots.docx')
+    url = f'{base}/assets/{aid}/text'
+    assert client.get(url + '?canvas=true').json() == '| 0007 |\n|---|\n\n| 0008 |\n|---|'
+    assert client.get(url).json() == {
+        'text': '', 'skippedTables': 0,
+        'tables': [{'afterParagraph': 0, 'rows': [[value]]} for value in ('0007', '0008')],
+    }
+
+
+def test_document_canvas_rejects_skipped_tables(api):
+    client, base, _, _ = api
+    data = docx_bytes('<w:p><w:r><w:t>Scene</w:t></w:r></w:p><w:tbl><w:tbl/></w:tbl>')
+    _, _, aid = api_upload(client, base, data=data, name='script.docx')
+    url = f'{base}/assets/{aid}/text'
+    assert client.get(url).json()['skippedTables'] == 1
+    assert client.get(url + '?canvas=true').status_code == 422
+
+
+def test_document_canvas_rejects_missing_formula_result(api):
+    client, base, _, _ = api
+    book = BytesIO()
+    xlsx(book, '<row r="1"><c r="A1"><f>1+1</f></c></row>')
+    _, _, aid = api_upload(client, base, data=book.getvalue(), name='sheet.xlsx')
+    response = client.get(f'{base}/assets/{aid}/text?canvas=true', headers={'Accept-Language': 'en-US'})
+    assert response.status_code == 422 and 'save formula results' in response.text
+
+
 def test_canvas_thumbnail_retains_local_protection_and_project_scope(api):
     client, base, _, pid = api
     _, _, aid = api_upload(client, base)
@@ -906,6 +957,76 @@ def test_expired_upload_staging_and_locks_are_swept_on_startup(storage):
         assert stream.read() == png()
     assert returned == asset
     assert (project_dir(restored, project_id) / asset.path).is_file()
+
+
+def test_upload_lock_file_lifecycle_is_owned_by_retention(storage):
+    projects, project_id, _ = storage
+    handle = uuid4()
+    lock = CreationUploads(projects).lock(project_id, handle)
+    lock_path = projects.state_dir / f'creation-upload-{project_id}-{handle}.lock'
+    with lock:
+        assert lock_path.is_file()
+    assert lock_path.is_file()
+
+
+def test_upload_staging_sweep_respects_cross_process_handle_lock(storage):
+    projects, project_id, _ = storage
+    info = upload(storage, 'cross-process.png')
+    age_upload_staging(projects, project_id, info.id, 8 * 86400)
+    folder = upload_directory(projects.state_dir, project_id, info.id)
+    lock = projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock'
+
+    with held_file_lock(lock):
+        CreationProjects(LocalProjects(projects.local.repository))
+        assert (folder / 'content').is_file()
+        assert lock.is_file()
+
+    CreationProjects(LocalProjects(projects.local.repository))
+    assert not folder.exists()
+    assert not lock.exists()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires Windows open-handle sharing semantics')
+def test_project_trash_probe_preserves_upload_lock_with_open_content_on_windows(storage):
+    projects, project_id, session = storage
+    info = upload(storage, 'trash-open.png')
+    folder = upload_directory(projects.state_dir, project_id, info.id)
+    lock = projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock'
+    stamp = time.time() - 8 * 86400
+    os.utime(lock, (stamp, stamp))
+    before = lock.stat()
+    projects.local.release(session)
+    trash = parse_command(dict(projectId=project_id, commandId=uuid4(), type='project.trash', payload={},
+                               expectedVersions=[dict(objectType='project', id=project_id, revision=1)]))
+
+    with (folder / 'content').open('rb'):
+        projects.execute(trash)
+        assert (folder / 'content').is_file()
+        assert folder.is_dir()
+        after = lock.stat()
+        assert after.st_ino == before.st_ino
+        assert after.st_mtime_ns == before.st_mtime_ns
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires Windows open-handle sharing semantics')
+def test_upload_staging_sweep_retains_open_content_on_windows(storage):
+    projects, project_id, _ = storage
+    info = upload(storage, 'open-content.png')
+    age_upload_staging(projects, project_id, info.id, 8 * 86400)
+    folder = upload_directory(projects.state_dir, project_id, info.id)
+    lock = projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock'
+    content = folder / 'content'
+
+    with content.open('rb'):
+        CreationProjects(LocalProjects(projects.local.repository))
+        assert content.is_file()
+        assert folder.is_dir()
+        assert lock.is_file()
+
+    age_upload_staging(projects, project_id, info.id, 8 * 86400)
+    CreationProjects(LocalProjects(projects.local.repository))
+    assert not folder.exists()
+    assert not lock.exists()
 
 
 def test_upload_staging_sweep_respects_active_locks_and_configurable_ttl(storage, monkeypatch):

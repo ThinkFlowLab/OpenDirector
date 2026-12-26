@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { Conversation } from "../../../apps/web/src/backend/chat.ts";
+
+const items = new Map<string, string>();
+const storage = {
+  getItem: (key: string) => items.get(key) ?? null,
+  setItem: (key: string, value: string) => items.set(key, value),
+  removeItem: (key: string) => items.delete(key),
+};
+Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+const {
+  chatDraftConflict, chatDraftDirty, chatDraftMemoryOnly, flushChatDraft, markDraftSubmitted,
+  primeChatDraft, readChatDraftBackup, rememberChat, resolveChatDraft,
+} = await import("../../../apps/web/src/backend/chatDrafts.ts");
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function conversation(draft: string): Conversation {
+  return {
+    conversationId: crypto.randomUUID(), draft, draftContent: null, assets: [], messages: [],
+    skills: [], thinking: "auto", modelSelections: { image: "original" },
+  };
+}
+
+test("a queued save and a stale submission never replace or clear the latest draft on reload", async (t) => {
+  const project = crypto.randomUUID();
+  const saved = conversation("server");
+  const first = { ...saved, draft: "A" };
+  const second = { ...saved, draft: "B" };
+  const newest = { ...saved, draft: "C" };
+  const sent = [deferred(), deferred()];
+  const release = [deferred(), deferred()];
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    const index = requests++;
+    sent[index].resolve();
+    await release[index].promise;
+    return Response.json({});
+  });
+  primeChatDraft(project, saved);
+  rememberChat(project, first);
+  const a = flushChatDraft(project);
+  await sent[0].promise;
+  rememberChat(project, second);
+  const b = flushChatDraft(project);
+  rememberChat(project, newest);
+  release[0].resolve();
+  await sent[1].promise;
+  assert.equal(readChatDraftBackup(project, saved.conversationId)?.draft, "C");
+  markDraftSubmitted(project, first);
+  assert.equal(readChatDraftBackup(project, saved.conversationId)?.draft, "C");
+  assert.equal(primeChatDraft(project, first).draft, "C");
+  release[1].resolve();
+  await Promise.all([a, b]);
+  assert.equal(readChatDraftBackup(project, saved.conversationId)?.draft, "C");
+  assert.ok(chatDraftDirty(project));
+});
+
+test("an independent server change survives recovery and a concurrent text edit requires a choice", async (t) => {
+  const project = crypto.randomUUID();
+  const saved = conversation("original");
+  primeChatDraft(project, saved);
+  const local: Conversation = { ...saved, draft: "local", draftContent: [{ type: "text", text: "local" }] };
+  rememberChat(project, local);
+  const remote = { ...saved, modelSelections: { image: "newer" } };
+  const restored = primeChatDraft(project, remote);
+  assert.equal(restored.draft, "local");
+  assert.deepEqual(restored.modelSelections, remote.modelSelections);
+  assert.equal(chatDraftConflict(project), false);
+  const changed = { ...remote, draft: "another window" };
+  assert.deepEqual(primeChatDraft(project, changed), changed);
+  assert.ok(chatDraftConflict(project));
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  await assert.rejects(flushChatDraft(project), { code: "revision_conflict" });
+  assert.equal(request.mock.callCount(), 0);
+  assert.equal(readChatDraftBackup(project, saved.conversationId)?.draft, "local");
+  const choice = resolveChatDraft(project, true)!;
+  assert.equal(choice.draft, "local");
+  assert.deepEqual(choice.modelSelections, changed.modelSelections);
+  await flushChatDraft(project);
+  assert.equal(readChatDraftBackup(project, saved.conversationId), undefined);
+  assert.equal(request.mock.callCount(), 1);
+  rememberChat(project, { ...choice, draft: "pending" });
+  primeChatDraft(project, changed);
+  assert.equal(resolveChatDraft(project, false)?.draft, changed.draft);
+  assert.equal(readChatDraftBackup(project, saved.conversationId), undefined);
+});
+
+test("a late receipt cannot clear another tab's generation even with matching text", async (t) => {
+  const project = crypto.randomUUID();
+  const saved = conversation("server");
+  primeChatDraft(project, saved);
+  rememberChat(project, { ...saved, draft: "same text" });
+  const key = [...items.keys()].find(k => k.includes(project))!;
+  t.mock.method(globalThis, "fetch", async () => {
+    storage.setItem(key, JSON.stringify({ ...JSON.parse(items.get(key)!), generation: crypto.randomUUID() }));
+    return Response.json({});
+  });
+  await flushChatDraft(project);
+  assert.equal(readChatDraftBackup(project, saved.conversationId)?.draft, "same text");
+});
+
+test("a quota error retains the unsaved text in memory and a successful retry clears the warning", async (t) => {
+  const project = crypto.randomUUID();
+  const saved = conversation("server");
+  primeChatDraft(project, saved);
+  t.mock.method(storage, "setItem", () => { throw new Error("quota"); });
+  let failed = true;
+  t.mock.method(globalThis, "fetch", async () => failed
+    ? Response.json({ code: "session_expired" }, { status: 409 })
+    : Response.json({}));
+  rememberChat(project, { ...saved, draft: "limited space" });
+  await assert.rejects(flushChatDraft(project), { code: "session_expired" });
+  assert.equal(chatDraftMemoryOnly(project), true);
+  assert.equal(primeChatDraft(project, saved).draft, "limited space");
+  assert.equal(primeChatDraft(project, conversation("another thread")).draft, "another thread");
+  assert.equal(primeChatDraft(project, saved).draft, "limited space");
+  failed = false;
+  await flushChatDraft(project);
+  assert.equal(chatDraftMemoryOnly(project), false);
+  assert.equal(chatDraftDirty(project), false);
+});
+
+test("queued writes from a previous activation do not replay after a conflict on reacquire", async (t) => {
+  const project = crypto.randomUUID();
+  const saved = conversation("original");
+  const sent = deferred();
+  const release = deferred();
+  const request = t.mock.method(globalThis, "fetch", async () => {
+    sent.resolve();
+    await release.promise;
+    return Response.json({});
+  });
+  primeChatDraft(project, saved);
+  rememberChat(project, { ...saved, draft: "sending" });
+  const first = flushChatDraft(project);
+  await sent.promise;
+  rememberChat(project, { ...saved, draft: "newer" });
+  const queued = flushChatDraft(project);
+  primeChatDraft(project, { ...saved, draft: "different owner" });
+  assert.ok(chatDraftConflict(project));
+  release.resolve();
+  await Promise.all([first, queued]);
+  assert.equal(request.mock.callCount(), 1);
+  assert.equal(readChatDraftBackup(project, saved.conversationId)?.draft, "newer");
+});
+
+test("a stale choice cannot clear or replace another tab's newer recovery", () => {
+  const project = crypto.randomUUID();
+  const saved = conversation("server");
+  primeChatDraft(project, saved);
+  rememberChat(project, { ...saved, draft: "earlier local" });
+  primeChatDraft(project, { ...saved, draft: "server changed" });
+  const key = [...items.keys()].find(k => k.includes(project))!;
+  const record = JSON.parse(items.get(key)!);
+  storage.setItem(key, JSON.stringify({
+    ...record, generation: crypto.randomUUID(), draft: { ...record.draft, draft: "other tab" },
+  }));
+  assert.equal(resolveChatDraft(project, false), undefined);
+  assert.equal(resolveChatDraft(project, true), undefined);
+  assert.ok(chatDraftConflict(project));
+  assert.equal(readChatDraftBackup(project, saved.conversationId)?.draft, "other tab");
+});
+
+test("saving a newer memory-only draft does not resurrect the previous durable draft", async (t) => {
+  const project = crypto.randomUUID();
+  const saved = conversation("server");
+  primeChatDraft(project, saved);
+  rememberChat(project, { ...saved, draft: "old local" });
+  t.mock.method(storage, "setItem", () => { throw new Error("quota"); });
+  t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  const latest = { ...saved, draft: "newer local" };
+  rememberChat(project, latest);
+  await flushChatDraft(project);
+  assert.equal(readChatDraftBackup(project, saved.conversationId), undefined);
+  assert.equal(primeChatDraft(project, latest).draft, latest.draft);
+  assert.equal(chatDraftConflict(project), false);
+});
+
+test("a storage-busy reply cannot retry an old draft into the next editing session", async (t) => {
+  const { installEditingState } = await import("../../../apps/web/src/backend/editSession.ts");
+  const { rotateSession } = await import("../../../apps/web/src/backend/api.ts");
+  const project = crypto.randomUUID();
+  installEditingState(project, { mode: "edit" });
+  const saved = conversation("server");
+  const sent = deferred();
+  const request = t.mock.method(globalThis, "fetch", async () => {
+    sent.resolve();
+    return Response.json({ code: "storage_busy" }, { status: 409 });
+  });
+  primeChatDraft(project, saved);
+  rememberChat(project, { ...saved, draft: "old owner" });
+  const pending = flushChatDraft(project);
+  await sent.promise;
+  installEditingState(project, { mode: "preview" });
+  await rotateSession();
+  installEditingState(project, { mode: "edit" });
+  await pending;
+  primeChatDraft(project, { ...saved, draft: "new owner" });
+  assert.equal(request.mock.callCount(), 1);
+  assert.equal(readChatDraftBackup(project, saved.conversationId)?.draft, "old owner");
+  assert.ok(chatDraftConflict(project));
+});

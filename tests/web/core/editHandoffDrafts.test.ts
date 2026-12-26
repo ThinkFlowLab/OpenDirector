@@ -24,14 +24,11 @@ Object.defineProperty(globalThis, "window", {
 
 const { clientPartitionId } = await import("../../../apps/web/src/backend/api.ts");
 const {
-  applyChatDraftBackup,
   chatDraftDirty,
-  clearChatDraftBackup,
   flushChatDraft,
   primeChatDraft,
   readChatDraftBackup,
   rememberChat,
-  writeChatDraftBackup,
 } = await import("../../../apps/web/src/backend/chatDrafts.ts");
 const {
   clearCanvasDraft,
@@ -89,8 +86,7 @@ test("chat draft backups restore after a failed save and stay scoped to the brow
     await assert.rejects(flushChatDraft(projectId), { code: "revision_conflict" });
     assert.equal(readChatDraftBackup(projectId, server.conversationId)?.draft, "unsaved second sentence");
 
-    primeChatDraft(projectId, server);
-    const restored = applyChatDraftBackup(projectId, server);
+    const restored = primeChatDraft(projectId, server);
     assert.equal(restored.draft, "unsaved second sentence");
 
     globalThis.fetch = (async (url: string, options?: RequestInit) => {
@@ -103,34 +99,134 @@ test("chat draft backups restore after a failed save and stay scoped to the brow
     assert.equal(readChatDraftBackup(projectId, server.conversationId), undefined);
     assert.equal(chatDraftDirty(projectId), false);
 
-    writeChatDraftBackup(projectId, local);
+    rememberChat(projectId, { ...local, draft: "other local edit" });
     const stored = JSON.parse(storage.getItem(backupKey!)!);
     stored.clientId = "another-browser-partition";
     storage.setItem(backupKey!, JSON.stringify(stored));
     assert.equal(readChatDraftBackup(projectId, server.conversationId), undefined);
-    clearChatDraftBackup(projectId, server.conversationId);
+    storage.removeItem(backupKey!);
   } finally {
     globalThis.fetch = original;
   }
 });
 
-test("canvas draft backups survive reload and reject another browser partition", () => {
+const { createNode } = await import("../../../apps/web/src/features/providers/model.ts");
+const { resolveNodeConflicts } = await import("../../../apps/web/src/backend/canvasRebase.ts");
+
+test("canvas recovery keeps only the edited objects and rebases against newer server fields", () => {
   const projectId = crypto.randomUUID();
-  const saved = document(projectId, "Saved");
-  assert.equal(readCanvasDraft(projectId), undefined);
-  assert.equal(writeCanvasDraft(projectId, document(projectId, "Unsaved local edit")), true);
-  assert.equal(readCanvasDraft(projectId)?.title, "Unsaved local edit");
-  const key = [...Array(storage.length).keys()]
-    .map((index) => storage.key(index)!)
-    .find((candidate) => candidate.includes(projectId))!;
+  const target = createNode("text", undefined, { title: "Original title" });
+  const untouched = createNode("text", undefined, { text: "Large untouched payload".repeat(3000) });
+  const base = { ...document(projectId), nodes: [target, untouched] };
+  const renamed = { ...target, data: { ...target.data, title: "My unsaved title" } };
+  const edited = { ...base, nodes: [renamed, untouched] };
+  assert.equal(writeCanvasDraft(projectId, edited, base), true);
+  const key = Array.from({ length: sessionStorage.length }, (_, index) => sessionStorage.key(index)!)
+    .find(candidate => candidate.includes(projectId))!;
   assert.ok(key.includes(clientPartitionId));
-  const stored = JSON.parse(storage.getItem(key)!);
+  const raw = sessionStorage.getItem(key)!;
+  assert.ok(!raw.includes("Large untouched payload"));
+  const remote = {
+    ...base, title: "New project name",
+    nodes: [{ ...target, position: { x: 100, y: 200 } }, createNode("image")],
+  };
+  const recovered = readCanvasDraft(remote)!;
+  assert.deepEqual(recovered.conflicts, []);
+  assert.equal(recovered.merged.title, remote.title);
+  assert.equal(recovered.merged.nodes[0].data.title, renamed.data.title);
+  assert.deepEqual(recovered.merged.nodes[0].position, remote.nodes[0].position);
+  assert.equal(recovered.merged.nodes[1].id, remote.nodes[1].id);
+  assert.equal(readCanvasDraft({ ...remote, id: crypto.randomUUID() }), undefined);
+  const stored = JSON.parse(raw);
   stored.clientId = "another-browser-partition";
-  storage.setItem(key, JSON.stringify(stored));
-  assert.equal(readCanvasDraft(projectId), undefined);
-  assert.equal(writeCanvasDraft(projectId, saved), true);
+  sessionStorage.setItem(key, JSON.stringify(stored));
+  assert.equal(readCanvasDraft(remote), undefined);
   clearCanvasDraft(projectId);
-  assert.equal(readCanvasDraft(projectId), undefined);
+  assert.equal(sessionStorage.getItem(key), null);
+});
+
+test("a recovered canvas conflict keeps the server value pending explicit resolution", () => {
+  const projectId = crypto.randomUUID();
+  const node = createNode("text");
+  const withTitle = (title: string, x = 0) => ({
+    ...document(projectId),
+    nodes: [{ ...node, position: { x, y: 0 }, data: { ...node.data, title } }],
+  });
+  const base = withTitle("Original");
+  const latest = withTitle("Local");
+  assert.equal(writeCanvasDraft(projectId, latest, base), true);
+  const remote = withTitle("Agent edit", 25);
+  const recovered = readCanvasDraft(remote)!;
+  assert.equal(recovered.merged.nodes[0].data.title, "Agent edit");
+  assert.equal(recovered.conflicts.length, 1);
+  assert.equal(recovered.conflicts[0].localNode?.data.title, "Local");
+  const chosen = resolveNodeConflicts(recovered, { [node.id]: "keepMine" });
+  assert.equal(chosen.nodes[0].data.title, "Local");
+  assert.equal(chosen.nodes[0].position.x, 25);
+  assert.equal(readCanvasDraft(remote)?.conflicts.length, 1);
+  assert.equal(readCanvasDraft(chosen), undefined);
+  assert.equal(readCanvasDraft(base), undefined);
+});
+
+test("canvas recovery protects newer server links and retains a new hidden reference source", () => {
+  const projectId = crypto.randomUUID();
+  const source = createNode("image");
+  const target = createNode("video");
+  const edge = { id: "ref", source: source.id, target: target.id };
+  const base = { ...document(projectId), nodes: [source, target] };
+  const removed = { ...base, nodes: [target] };
+  assert.equal(writeCanvasDraft(projectId, removed, base), true);
+  const conflict = readCanvasDraft({ ...base, edges: [edge] })!;
+  assert.deepEqual(conflict.conflicts.map(entry => entry.nodeId), [source.id]);
+  assert.deepEqual(conflict.merged.edges, [edge]);
+
+  const local = { ...removed, hiddenNodes: [source], edges: [edge] };
+  assert.equal(writeCanvasDraft(projectId, local, removed), true);
+  const restored = readCanvasDraft(removed)!;
+  assert.deepEqual(restored.conflicts, []);
+  assert.equal(restored.merged.hiddenNodes?.[0].id, source.id);
+  assert.deepEqual(restored.merged.edges, [edge]);
+  clearCanvasDraft(projectId);
+});
+
+test("undo and a failed replacement cannot leave a stale canvas draft to replay", () => {
+  const projectId = crypto.randomUUID();
+  const base = document(projectId);
+  const edited = { ...base, nodes: [createNode("text")] };
+  assert.equal(writeCanvasDraft(projectId, edited, base), true);
+  assert.equal(writeCanvasDraft(projectId, base, base), true);
+  assert.equal(readCanvasDraft(base), undefined);
+
+  assert.equal(writeCanvasDraft(projectId, edited, base), true);
+  try {
+    Object.defineProperty(sessionStorage, "setItem", {
+      configurable: true,
+      value() { throw new Error("storage full"); },
+    });
+    const newer = { ...base, nodes: [createNode("image")] };
+    assert.equal(writeCanvasDraft(projectId, newer, base), false);
+    assert.equal(readCanvasDraft(base), undefined);
+  } finally {
+    Reflect.deleteProperty(sessionStorage, "setItem");
+  }
+});
+
+test("canvas backup failure is reported when session storage is unavailable", () => {
+  const session = sessionStorage;
+  const projectId = crypto.randomUUID();
+  const base = document(projectId);
+  const edited = { ...base, nodes: [createNode("text")] };
+  try {
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, get() { throw new Error("denied"); } });
+    assert.equal(writeCanvasDraft(projectId, edited, base), false);
+    assert.equal(readCanvasDraft(base), undefined);
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+      setItem() { throw new Error("storage full"); },
+    } });
+    assert.equal(writeCanvasDraft(projectId, edited, base), false);
+  } finally {
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: session });
+  }
 });
 
 function runtimeFor(
@@ -215,15 +311,28 @@ test("handoff preparation flushes dirty chat and canvas and keeps a local backup
     assert.equal(draftSaves, 1);
     assert.equal(canvasSaves, 1);
 
-    const failing = document(projectId, "Will fail");
+    const failing = { ...saved, nodes: [createNode("text", undefined, { title: "Will fail" })] };
     projection.baseline = saved;
     const noChatRuntime = runtimeFor(projectId, failing, {
       persist: async () => false,
       saveError: { current: "network failed" },
     });
     assert.deepEqual(await prepareWorkspaceHandoff(noChatRuntime), { ok: false, reason: "save_failed" });
-    assert.equal(readCanvasDraft(projectId)?.title, "Will fail");
+    assert.equal(readCanvasDraft(saved)?.merged.nodes[0].data.title, "Will fail");
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test("a pending attachment prevents handoff and stalled saves have a deadline", async () => {
+  const { watchPendingInput } = await import("../../../apps/web/src/backend/editSession.ts");
+  const id = crypto.randomUUID();
+  installEditingState(id, { mode: "edit" });
+  const original = document(id);
+  workspaceProjection(id).baseline = original;
+  const current = runtimeFor(id, document(id, "New title"), { persist: () => new Promise(() => {}) });
+  const stop = watchPendingInput(id, () => true);
+  assert.deepEqual(await prepareWorkspaceHandoff(current, 10), { ok: false, reason: "busy" });
+  stop();
+  assert.deepEqual(await prepareWorkspaceHandoff(current, 10), { ok: false, reason: "timeout" });
 });

@@ -466,7 +466,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     openModelSettings("image");
     return new Promise(resolve => { canvasEntry.current = resolve; });
   }
-  const { viewChatResult, locateCanvasItem } = useChatResultLocation(rt, requestCanvasEntry);
+  const { viewChatResult, locateCanvasItem, placeDocument } = useChatResultLocation(rt, requestCanvasEntry);
 
   const waitForCanvasFrame = () =>
     new Promise<void>((resolve) =>
@@ -898,7 +898,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   };
   const [desktopSearchRequest, setDesktopSearchRequest] = useState(0);
   useAppShortcuts({
-    enabled: ready && !switching && !help && !settingsOpen && !projectRenaming,
+    enabled: ready && !switching && !editHandoffPending && !help && !settingsOpen && !projectRenaming,
     handlers: {
       "new-project": createDesktopProject,
       "switch-project": () => {
@@ -944,7 +944,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
   const workspace = (
     <div
       inert={!ready || switching || editHandoffPending}
-      aria-busy={!ready || switching}
+      aria-busy={!ready || switching || editHandoffPending}
       className={`cw-workspace${panning ? " cw-workspace-panning" : ""}${spacePressed ? " cw-workspace-space-panning" : ""}`}
       ref={root}
       data-testid="canvas-workspace"
@@ -2301,6 +2301,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           onPreviewResult={setPreview}
           onViewResultOnCanvas={viewChatResult}
           onLocateCanvasItem={locateCanvasItem}
+          onPlaceDocument={placeDocument}
           onEditResult={rt.openProjectEditor}
           onFocusCanvasNode={(id): CanvasNodeState => {
             const current = historyRef.current.present;
@@ -2524,11 +2525,11 @@ export function WorkspaceView({ rt, editingState, editSession }: {
       </LeaveWorkspace.Provider>
       <WorkspaceOverlayDialogs
         rt={rt}
-        readOnly={readOnly}
+        readOnly={readOnly || editHandoffPending}
         framePicker={framePicker}
         onClearFramePicker={() => setFramePicker(undefined)}
       />
-      {pendingRebase && pendingRebase.projectId === doc.id && (
+      {!readOnly && pendingRebase && pendingRebase.projectId === doc.id && (
         <NodeConflictOverlay
           conflicts={pendingRebase.rebased.conflicts}
           onApply={handleApplyRebaseConflicts}

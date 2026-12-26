@@ -1,66 +1,109 @@
 import { clientPartitionId } from "./api.ts";
-import type { CanvasDocument } from "../features/providers/model.ts";
+import { rebaseCanvasDocument } from "./canvasRebase.ts";
+import { sameCanvasContent, sameCanvasEdge, sameCanvasNode } from "../features/canvas/history.ts";
+import type { CanvasDocument, CanvasEdge, CanvasNode } from "../features/providers/model.ts";
 
-const CANVAS_DRAFT_VERSION = 1;
+type Change<T> = { before?: T; after?: T };
+type CanvasDraft = {
+  projectId: string;
+  clientId: string;
+  nodes: Change<CanvasNode>[];
+  hidden: Change<CanvasNode>[];
+  edges: Change<CanvasEdge>[];
+};
 
-function draftStorage(): Storage | null {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
+const canvasDraftKey = (projectId: string) => `opendirector.canvasDraft.v2:${clientPartitionId}:${projectId}`;
+
+function incidentEdges(nodes: Change<CanvasNode>[]) {
+  const ids = new Set(nodes.map(change => (change.before ?? change.after)!.id));
+  return (edge: CanvasEdge) => ids.has(edge.source) || ids.has(edge.target);
+}
+
+function changes<T extends { id: string }>(
+  base: T[], edited: T[], equal: (a: T, b: T) => boolean, include?: (item: T) => boolean,
+) {
+  if (base === edited && !include) return [];
+  const previous = new Map(base.map(item => [item.id, item]));
+  const result: Change<T>[] = [];
+  for (const after of edited) {
+    const before = previous.get(after.id);
+    if (!before || include?.(before) || !equal(before, after)) result.push({ before, after });
+    previous.delete(after.id);
   }
+  for (const before of previous.values()) result.push({ before });
+  return result;
 }
 
-function canvasDraftKey(projectId: string) {
-  return `opendirector.canvasDraft.v${CANVAS_DRAFT_VERSION}:${clientPartitionId}:${projectId}`;
+function apply<T extends { id: string }>(current: T[], edits: Change<T>[], side: "before" | "after") {
+  if (!edits.length) return current;
+  const result = new Map(current.map(item => [item.id, item]));
+  for (const change of edits) {
+    const value = change[side];
+    if (value) result.set(value.id, value);
+    else result.delete((change.before ?? change.after)!.id);
+  }
+  return [...result.values()];
 }
 
-export function writeCanvasDraft(projectId: string, document: CanvasDocument): boolean {
-  const storage = draftStorage();
-  if (!storage || document.id !== projectId) return false;
+export function writeCanvasDraft(projectId: string, document: CanvasDocument, baseline?: CanvasDocument): boolean {
+  if (!baseline || document.id !== projectId || baseline.id !== projectId) return false;
   try {
-    storage.setItem(canvasDraftKey(projectId), JSON.stringify({
-      version: CANVAS_DRAFT_VERSION,
+    const nodes = changes(baseline.nodes, document.nodes, sameCanvasNode);
+    const draft: CanvasDraft = {
       projectId,
       clientId: clientPartitionId,
-      savedAt: Date.now(),
-      document,
-    }));
+      nodes,
+      hidden: changes(baseline.hiddenNodes ?? [], document.hiddenNodes ?? [], sameCanvasNode),
+      edges: changes(baseline.edges, document.edges, sameCanvasEdge, nodes.length ? incidentEdges(nodes) : undefined),
+    };
+    if (!draft.nodes.length && !draft.hidden.length && !draft.edges.length) {
+      sessionStorage.removeItem(canvasDraftKey(projectId));
+      return true;
+    }
+    sessionStorage.setItem(canvasDraftKey(projectId), JSON.stringify(draft));
     return true;
   } catch {
+    clearCanvasDraft(projectId);
     return false;
   }
 }
 
-export function readCanvasDraft(projectId: string): CanvasDocument | undefined {
-  const storage = draftStorage();
-  if (!storage) return undefined;
+export function readCanvasDraft(server: CanvasDocument) {
   try {
-    const raw = storage.getItem(canvasDraftKey(projectId));
-    if (!raw) return undefined;
-    const parsed = JSON.parse(raw) as {
-      version?: unknown;
-      projectId?: unknown;
-      clientId?: unknown;
-      document?: unknown;
-    };
-    if (parsed.version !== CANVAS_DRAFT_VERSION || parsed.projectId !== projectId ||
-        parsed.clientId !== clientPartitionId ||
-        typeof parsed.document !== "object" || parsed.document === null)
-      return undefined;
-    const document = parsed.document as Partial<CanvasDocument>;
-    if (document.id !== projectId || !Array.isArray(document.nodes) ||
-        !Array.isArray(document.edges))
-      return undefined;
-    return document as CanvasDocument;
+    const raw = sessionStorage.getItem(canvasDraftKey(server.id));
+    if (!raw) return;
+    const draft = JSON.parse(raw) as CanvasDraft;
+    if (draft.projectId !== server.id || draft.clientId !== clientPartitionId ||
+        !Array.isArray(draft.nodes) || !Array.isArray(draft.hidden) || !Array.isArray(draft.edges)) return;
+    const incident = incidentEdges(draft.nodes);
+    const unaffectedEdges = server.edges.filter(edge => !incident(edge));
+    const reconstruct = (side: "before" | "after") => ({
+      ...server,
+      nodes: apply(server.nodes, draft.nodes, side),
+      hiddenNodes: apply(server.hiddenNodes ?? [], draft.hidden, side),
+      edges: apply(unaffectedEdges, draft.edges, side),
+    });
+    const local = reconstruct("after");
+    const hidden = new Map(server.hiddenNodes?.map(node => [node.id, node]));
+    for (const { before, after } of draft.hidden) {
+      if (!before && after && !hidden.has(after.id)) hidden.set(after.id, after);
+    }
+    const remote = hidden.size ? { ...server, hiddenNodes: [...hidden.values()] } : server;
+    const result = rebaseCanvasDocument(reconstruct("before"), local, remote);
+    result.remote = server;
+    if (!result.conflicts.length && sameCanvasContent(result.merged, server)) {
+      clearCanvasDraft(server.id);
+      return;
+    }
+    return result;
   } catch {
-    return undefined;
+    return;
   }
 }
 
 export function clearCanvasDraft(projectId: string) {
   try {
-    draftStorage()?.removeItem(canvasDraftKey(projectId));
+    sessionStorage.removeItem(canvasDraftKey(projectId));
   } catch {
   }
 }

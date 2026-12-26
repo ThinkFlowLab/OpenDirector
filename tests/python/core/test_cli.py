@@ -446,6 +446,8 @@ def check_cli_can_collaborate_or_explicitly_take_over_a_project_another_window_e
     assert api.get(path + "/edit-session", headers=window).json() == {"mode": "preview"}
     again = runner.invoke(cli.app, ["--project", project, "asset", "write-text", "--name", "notes.txt", "--text", "Notes"])
     assert again.exit_code == 0, again.output
+    window.update({"X-OpenDirector-Handoff": "1", "X-OpenDirector-Page": "editor",
+                   "X-OpenDirector-Client-Partition": "profile"})
     assert api.post(path + "/edit-session", headers=window).json() == {"mode": "edit"}
 
     monkeypatch.setenv("OPENDIRECTOR_LANGUAGE", "zh-CN")
@@ -457,6 +459,8 @@ def check_cli_can_collaborate_or_explicitly_take_over_a_project_another_window_e
     kept = str(uuid4())
     held = runner.invoke(cli.app, ["--project", project, "--session", kept, "--take-over", *write])
     assert held.exit_code == 0, held.output
+    assert json.loads(held.output)["status"] == "applied"
+    assert api.get(path + "/edit-session", headers=window).json() == {"mode": "preview"}
     assert api.get(path + "/edit-session", headers={"X-OpenDirector-Session": kept}).json() == {"mode": "edit"}
 
 

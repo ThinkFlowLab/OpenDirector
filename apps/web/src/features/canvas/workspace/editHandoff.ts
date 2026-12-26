@@ -1,12 +1,11 @@
 import {
   chatDraftDirty,
   chatDraftPending,
-  currentChat,
+  chatDraftConflict,
   settleChatDraft,
   waitChatDraft,
-  writeChatDraftBackup,
 } from "../../../backend/chatDrafts.ts";
-import { getEditingState } from "../../../backend/editSession.ts";
+import { getEditingState, hasPendingInput } from "../../../backend/editSession.ts";
 import { writeCanvasDraft } from "../../../backend/workspaceDrafts.ts";
 import { workspaceProjection } from "../../../backend/workspace.ts";
 import { tNow, type MessageKey } from "../../../i18n/messages.ts";
@@ -14,11 +13,12 @@ import { sameCanvasContent } from "../history.ts";
 import { getPendingRebase } from "./canvasConflictStore.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 
-export type HandoffFailureReason = "busy" | "conflict" | "save_failed" | "lease_lost";
+export type HandoffFailureReason = "busy" | "conflict" | "save_failed" | "lease_lost" | "timeout";
 export type HandoffPreparation = { ok: true } | { ok: false; reason: HandoffFailureReason };
 
 const KEPT_KEYS: Record<HandoffFailureReason, MessageKey> = {
   busy: "canvas.workspace.handoff.kept.busy",
+  timeout: "canvas.workspace.handoff.kept.rejected",
   conflict: "canvas.workspace.handoff.kept.conflict",
   save_failed: "canvas.workspace.handoff.kept.saveFailed",
   lease_lost: "canvas.workspace.handoff.kept.leaseLost",
@@ -36,78 +36,67 @@ function failureReason(error: unknown, fallback: HandoffFailureReason): HandoffF
   return fallback;
 }
 
-function workspaceBusy(rt: WorkspaceRuntime) {
-  return !rt.ready || rt.switchPending.current || rt.switching || rt.projectRenaming ||
-    rt.interacting || Boolean(rt.historyRef.current.transaction) ||
+export function workspaceBusy(rt: WorkspaceRuntime) {
+  return !rt.ready || hasPendingInput(rt.historyRef.current.present.id) || rt.switchPending.current || rt.switching || rt.projectRenaming ||
+    rt.interacting || Boolean(rt.editing || rt.textWindowId || rt.textEditingId) || Boolean(rt.historyRef.current.transaction) ||
     Boolean(rt.pointerGesture.current?.active) || rt.editorSaving.current ||
     Boolean(rt.importAbort.current) || rt.subjectLibraryBusy || rt.historyReplaying;
 }
 
-export async function prepareWorkspaceHandoff(rt: WorkspaceRuntime): Promise<HandoffPreparation> {
+export async function prepareWorkspaceHandoff(rt: WorkspaceRuntime, timeoutMs = 25_000): Promise<HandoffPreparation> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<HandoffPreparation>(resolve => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve({ ok: false, reason: "timeout" });
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([flushWorkspace(rt, controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function flushWorkspace(rt: WorkspaceRuntime, signal: AbortSignal): Promise<HandoffPreparation> {
   const projectId = rt.historyRef.current.present.id;
   if (workspaceBusy(rt)) return { ok: false, reason: "busy" };
   if (getEditingState(projectId)?.mode !== "edit") return { ok: false, reason: "lease_lost" };
-  if (getPendingRebase()?.projectId === projectId) return { ok: false, reason: "conflict" };
+  const conflict = () => getPendingRebase()?.projectId === projectId || chatDraftConflict(projectId);
+  if (conflict()) return { ok: false, reason: "conflict" };
 
   const projection = workspaceProjection(projectId);
-  const canvasDirty = () => {
-    const current = rt.historyRef.current.present;
-    return !projection.baseline || !sameCanvasContent(current, projection.baseline) ||
-      Boolean(rt.saveQueue.current?.busy || rt.saveQueue.current?.inFlight);
-  };
+  const canvasDirty = () => !projection.baseline ||
+    !sameCanvasContent(rt.historyRef.current.present, projection.baseline) ||
+    Boolean(rt.saveQueue.current?.busy || rt.saveQueue.current?.inFlight);
   const notesDirty = () => chatDraftDirty(projectId) || chatDraftPending(projectId);
-  if (!canvasDirty() && !notesDirty()) return { ok: true };
 
-  writeCanvasDraft(projectId, rt.historyRef.current.present);
-  const chat = currentChat(projectId);
-  if (chat) writeChatDraftBackup(projectId, chat);
-
-  const settleNotes = async (): Promise<HandoffPreparation> => {
-    if (!notesDirty()) return { ok: true };
-    try {
+  try {
+    const snapshot = rt.historyRef.current.present;
+    if (canvasDirty() && !writeCanvasDraft(projectId, snapshot, projection.baseline))
+      rt.notify(tNow("canvas.workspace.draft.canvasStorageFailed"));
+    const saveNotes = async () => {
       await waitChatDraft(projectId);
-      if (getEditingState(projectId)?.mode !== "edit") return { ok: false, reason: "lease_lost" };
+      signal.throwIfAborted();
       if (chatDraftDirty(projectId)) await settleChatDraft(projectId);
-    } catch (error) {
-      return {
-        ok: false,
-        reason: getEditingState(projectId)?.mode !== "edit"
-          ? "lease_lost"
-          : failureReason(error, "save_failed"),
-      };
-    }
-    return getEditingState(projectId)?.mode === "edit"
-      ? { ok: true }
-      : { ok: false, reason: "lease_lost" };
-  };
-  const settleCanvas = async (): Promise<HandoffPreparation> => {
-    for (let attempt = 0; attempt < 4; attempt++) {
-      if (workspaceBusy(rt)) return { ok: false, reason: "busy" };
-      if (getPendingRebase()?.projectId === projectId) return { ok: false, reason: "conflict" };
-      if (getEditingState(projectId)?.mode !== "edit") return { ok: false, reason: "lease_lost" };
-      const snapshot = rt.historyRef.current.present;
-      writeCanvasDraft(projectId, snapshot);
-      const saved = await rt.persist(snapshot, false, false);
-      if (!saved) {
-        if (getEditingState(projectId)?.mode !== "edit") return { ok: false, reason: "lease_lost" };
-        if (getPendingRebase()?.projectId === projectId) return { ok: false, reason: "conflict" };
-        if (rt.saveError.current === tNow("errors.backend.saveConflict"))
-          return { ok: false, reason: "conflict" };
-        return { ok: false, reason: "save_failed" };
-      }
-      if (rt.historyRef.current.present === snapshot && !rt.saveQueue.current?.busy) return { ok: true };
-      if (attempt === 3) return { ok: false, reason: "busy" };
-    }
-    return { ok: false, reason: "busy" };
-  };
-
-  const firstNotes = await settleNotes();
-  if (!firstNotes.ok) return firstNotes;
-  const firstCanvas = await settleCanvas();
-  if (!firstCanvas.ok) return firstCanvas;
-  const lastNotes = await settleNotes();
-  if (!lastNotes.ok) return lastNotes;
-  if (workspaceBusy(rt)) return { ok: false, reason: "busy" };
-  if (canvasDirty()) return settleCanvas();
+    };
+    const [notes, canvas] = await Promise.allSettled([
+      notesDirty() ? saveNotes() : undefined,
+      canvasDirty() ? rt.persist(snapshot, false, false) : true,
+    ]);
+    if (getEditingState(projectId)?.mode !== "edit") return { ok: false, reason: "lease_lost" };
+    if (conflict()) return { ok: false, reason: "conflict" };
+    if (notes.status === "rejected") throw notes.reason;
+    if (canvas.status === "rejected") throw canvas.reason;
+    if (!canvas.value)
+      return { ok: false, reason: rt.saveError.current === tNow("errors.backend.saveConflict") ? "conflict" : "save_failed" };
+    if (rt.saveQueue.current?.busy) await rt.saveQueue.current.wait();
+  } catch (error) {
+    return { ok: false, reason: failureReason(error, "save_failed") };
+  }
+  if (getEditingState(projectId)?.mode !== "edit") return { ok: false, reason: "lease_lost" };
+  if (conflict()) return { ok: false, reason: "conflict" };
+  if (workspaceBusy(rt) || canvasDirty() || notesDirty()) return { ok: false, reason: "busy" };
   return { ok: true };
 }

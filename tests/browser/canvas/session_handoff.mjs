@@ -147,32 +147,41 @@ try {
       const preview1 = await openPreview(a);
       const draftText = locale === "zh-CN" ? "第二句正在保存，天亮了我们就出发。" : "Second sentence saved before handoff.";
       const editedTitle = locale === "zh-CN" ? "交接前修改的节点" : "Edited before handoff";
-      await renameNode(a, "Handoff node", editedTitle);
-      await editorA.fill(draftText);
       const releaseCanvas = Promise.withResolvers(), releaseDraft = Promise.withResolvers();
-      const canvasSeen = Promise.withResolvers(), draftSeen = Promise.withResolvers();
+      const canvasSeen = a.waitForRequest(r => r.url().endsWith("/commands") && r.postData()?.includes(editedTitle));
+      const draftSeen = a.waitForRequest(r => r.url().endsWith("/assistant/draft") && r.postData()?.includes(draftText));
+      const releaseConfirm = Promise.withResolvers();
+      const confirmPattern = "**/edit-session/handoffs/*/confirm";
+      let confirmDone;
+      const holdConfirm = (route) => {
+        confirmDone = releaseConfirm.promise.then(() => route.continue());
+        return confirmDone;
+      };
       const holdCanvas = async (route) => {
         if (route.request().method() === "POST" && (route.request().postData() ?? "").includes(editedTitle)) {
-          canvasSeen.resolve();
           await releaseCanvas.promise;
         }
-        await route.continue().catch(() => {});
+        await route.continue();
       };
       const holdDraft = async (route) => {
         if (route.request().method() === "PUT" && (route.request().postData() ?? "").includes(draftText)) {
-          draftSeen.resolve();
           await releaseDraft.promise;
         }
-        await route.continue().catch(() => {});
+        await route.continue();
       };
       const canvasPattern = `**/creation/projects/${first.id}/commands`;
       const draftPattern = `**/creation/projects/${first.id}/assistant/draft`;
       await context.route(canvasPattern, holdCanvas);
       await context.route(draftPattern, holdDraft);
+      await a.route(confirmPattern, holdConfirm);
       try {
+        await renameNode(a, "Handoff node", editedTitle);
+        await editorA.fill(draftText);
         const requestButton = preview1.root.getByRole("button", { name: copy.request });
+        const polling = (r) => r.method() === "GET" && r.url().includes("/edit-session/handoffs/");
+        const firstPoll = preview1.page.waitForRequest(polling);
         await requestButton.click();
-        await Promise.all([canvasSeen.promise, draftSeen.promise]);
+        await Promise.all([canvasSeen, draftSeen]);
         await preview1.root.getByText(copy.preparing, { exact: true }).waitFor();
         const preparing = preview1.root.locator(".cw-handoff-status");
         for (const viewport of [{ width: 1280, height: 840 }, { width: 1440, height: 900 }]) {
@@ -200,10 +209,35 @@ try {
         await preview1.page.setViewportSize({ width: 1280, height: 840 });
         assert.equal(await a.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "edit");
         assert.equal(await preview1.page.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "preview");
-        await preview1.page.waitForTimeout(150);
-        assert.equal(await preview1.page.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "preview",
-          `${locale}: transfer must wait for the old window's saves`);
+        const confirmation = a.waitForRequest(confirmPattern);
+        releaseCanvas.resolve();
+        releaseDraft.resolve();
+        const request = await confirmation;
+        assert.equal(request.postDataJSON().accepted, true, request.postData());
+        assert.equal(await preview1.page.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "preview");
+        const owner = a.getByTestId("canvas-workspace");
+        assert.equal(await owner.evaluate(element => element.inert), true);
+        const frozenEditor = a.locator('#canvas-assistant [role="textbox"][contenteditable="true"]').first();
+        const savedText = await frozenEditor.textContent();
+        assert.ok(savedText.includes(draftText));
+        await frozenEditor.focus();
+        await a.keyboard.insertText("late edit");
+        assert.equal(await frozenEditor.textContent(), savedText);
+        assert.equal((await read("/api/creation/projects/" + first.id + "/assistant", partition)).draft, draftText);
+        const status = await firstPoll;
+        const canceled = await context.request.delete(status.url(), { headers: status.headers() });
+        assert.ok(canceled.ok());
+        await preview1.root.getByRole("alert").waitFor();
+        const retryPoll = () => preview1.page.waitForRequest(r => polling(r) && r.url() !== status.url());
+        const retry = retryPoll();
+        await requestButton.click();
+        await retry;
+        await retryPoll();
+        assert.equal(await owner.evaluate(element => element.inert), true);
       } finally {
+        releaseConfirm.resolve();
+        await confirmDone;
+        await a.unroute(confirmPattern, holdConfirm);
         releaseCanvas.resolve();
         releaseDraft.resolve();
         await context.unroute(canvasPattern, holdCanvas);
@@ -225,6 +259,20 @@ try {
       await a.locator('[data-testid="canvas-workspace"][data-edit-mode="preview"]').getByRole("button", { name: copy.request }).click();
       await a.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
       await preview1.page.locator('[data-testid="canvas-workspace"][data-edit-mode="preview"]').waitFor();
+      const lostConfirmation = a.waitForRequest(confirmPattern);
+      await a.route(confirmPattern, route => route.abort("failed"), { times: 1 });
+      const cancellation = a.waitForResponse(response =>
+        response.url().endsWith("/confirm") && response.request().postDataJSON().accepted === false);
+      await preview1.root.getByRole("button", { name: copy.request }).click();
+      const lost = await lostConfirmation;
+      assert.equal(lost.postDataJSON().accepted, true);
+      assert.equal((await cancellation).status(), 200);
+      await preview1.root.getByRole("alert").waitFor();
+      await until(() => a.getByTestId("canvas-workspace").evaluate(root => root.inert),
+        inert => !inert, "the owner resumes input after the handoff is canceled");
+      const replay = await context.request.fetch(lost);
+      assert.equal((await replay.json()).mode, "edit", "late confirmation cannot revoke the resumed editor");
+      assert.equal(await preview1.page.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "preview");
       const canvasBox = await a.locator(".cw-canvas-region").boundingBox();
       await a.mouse.move(canvasBox.x + canvasBox.width * 0.5, canvasBox.y + canvasBox.height * 0.75);
       await a.mouse.down();
@@ -293,52 +341,57 @@ try {
 
       const late = await createProject(`Handoff late ${locale} ${crypto.randomUUID().slice(0, 8)}`);
       a = (await openEditor(`${base}/projects/${late.id}`)).page;
-      await addTextNode(a, late.id);
+      const lateItemId = await addTextNode(a, late.id);
       const lateEditor = (await assistantEditor(a)).editor;
       const lateDraft = locale === "zh-CN" ? "旧窗口还没保存的输入" : "Late draft from the old window";
       const lateTitle = locale === "zh-CN" ? "旧窗口本地画布" : "Late canvas title";
       const latePattern = `**/creation/projects/${late.id}/assistant/draft`;
       const lateCanvasPattern = `**/creation/projects/${late.id}/commands`;
-      const releaseLate = Promise.withResolvers(), lateSeen = Promise.withResolvers();
-      const releaseLateCanvas = Promise.withResolvers(), lateCanvasSeen = Promise.withResolvers();
-      let lateStatus = 0, lateCanvasStatus = 0;
+      const releaseLate = Promise.withResolvers();
+      const isDraft = (r) => r.url().endsWith("/assistant/draft") && r.postData()?.includes(lateDraft);
+      const isCanvas = (r) => r.url().endsWith("/commands") && r.postData()?.includes(lateTitle);
       const holdLate = async (route) => {
-        if (route.request().method() === "PUT" && (route.request().postData() ?? "").includes(lateDraft)) {
-          lateSeen.resolve();
-          await releaseLate.promise;
-        }
-        const response = await route.fetch();
-        if (route.request().method() === "PUT" && (route.request().postData() ?? "").includes(lateDraft))
-          lateStatus = response.status();
-        await route.fulfill({ response });
+        if (isDraft(route.request()) || isCanvas(route.request())) await releaseLate.promise;
+        await route.continue();
       };
-      const holdLateCanvas = async (route) => {
-        if (route.request().method() === "POST" && (route.request().postData() ?? "").includes(lateTitle)) {
-          lateCanvasSeen.resolve();
-          await releaseLateCanvas.promise;
-        }
-        const response = await route.fetch();
-        if (route.request().method() === "POST" && (route.request().postData() ?? "").includes(lateTitle))
-          lateCanvasStatus = response.status();
-        await route.fulfill({ response });
-      };
-      await context.route(latePattern, holdLate);
-      await context.route(lateCanvasPattern, holdLateCanvas);
+      await a.route(latePattern, holdLate);
+      await a.route(lateCanvasPattern, holdLate);
+      const draftSent = a.waitForRequest(isDraft);
+      const canvasSent = a.waitForRequest(isCanvas);
       await lateEditor.fill(lateDraft);
       await renameNode(a, "Handoff node", lateTitle);
-      await Promise.all([lateSeen.promise, lateCanvasSeen.promise]);
+      const [draftRequest, canvasRequest] = await Promise.all([draftSent, canvasSent]);
+      const ownerHeaders = draftRequest.headers();
+      const oldSession = ownerHeaders["x-opendirector-session"];
+      const released = await fetch(api + "/api/creation/sessions/" + oldSession, {
+        method: "DELETE",
+        headers: {
+          ...headers, "X-OpenDirector-Session": oldSession,
+          "X-OpenDirector-Page": ownerHeaders["x-opendirector-page"],
+          "X-OpenDirector-Client-Partition": partition,
+        },
+      });
+      assert.ok(released.ok);
+      const replacementHeaders = {
+        ...headers,
+        "X-OpenDirector-Client-Partition": partition,
+        "X-OpenDirector-Session": crypto.randomUUID(),
+      };
       const lateSessionResponse = await fetch(`${api}/api/creation/projects/${late.id}/edit-session`, {
         method: "POST",
-        headers: { "X-OpenDirector-Request": "1", "X-OpenDirector-Session": crypto.randomUUID() },
+        headers: replacementHeaders,
       });
       assert.ok(lateSessionResponse.ok);
       assert.equal((await lateSessionResponse.json()).mode, "edit");
       releaseLate.resolve();
-      releaseLateCanvas.resolve();
-      await until(() => lateStatus, (status) => status === 409, "old draft request must be rejected with 409");
-      await until(() => lateCanvasStatus, (status) => status === 409, "old canvas request must be rejected with 409");
-      await context.unroute(latePattern, holdLate);
-      await context.unroute(lateCanvasPattern, holdLateCanvas);
+      for (const stale of [draftRequest, canvasRequest]) {
+        const response = await stale.response();
+        if (!response) assert.match(stale.failure()?.errorText ?? "", /ABORTED|cancelled/i);
+        const result = response ?? await context.request.fetch(stale);
+        assert.equal(result.status(), 409, "old write must be rejected even if the browser canceled it");
+      }
+      await a.unroute(latePattern, holdLate);
+      await a.unroute(lateCanvasPattern, holdLate);
       const latePreview = a.locator('[data-testid="canvas-workspace"][data-edit-mode="preview"]');
       await latePreview.waitFor();
       await a.locator(".cw-node-title").filter({ hasText: lateTitle }).waitFor();
@@ -372,7 +425,46 @@ try {
       } finally {
         await otherPartition.close();
       }
-      console.log(`PASS ${locale}: save-before-handoff, busy, failure recovery, late 409 and partition isolation`);
+      const newerDraft = locale === "zh-CN" ? "新窗口已写入的台词" : "Newer line in the other window";
+      const newerTitle = locale === "zh-CN" ? "新窗口的标题" : "Newer title in the other window";
+      const path = "/api/creation/projects/" + late.id;
+      const remote = await read(path);
+      const item = remote.canvasItems.find((node) => node.id === lateItemId);
+      const savedTitle = await fetch(api + path + "/commands", {
+        method: "POST", headers: replacementHeaders,
+        body: JSON.stringify({
+          projectId: late.id, commandId: crypto.randomUUID(), type: "canvas.update",
+          expectedVersions: [{ objectType: "canvas_item", id: item.id, revision: item.revision }],
+          payload: { itemId: item.id, title: newerTitle },
+        }),
+      });
+      assert.equal((await savedTitle.json()).status, "applied");
+      const savedDraft = await fetch(api + path + "/assistant/draft", {
+        method: "PUT", headers: replacementHeaders,
+        body: JSON.stringify({ ...draftRequest.postDataJSON(), draft: newerDraft, draftContent: null }),
+      });
+      assert.ok(savedDraft.ok, await savedDraft.clone().text());
+      await a.reload();
+      await latePreview.waitFor();
+      const conflict = a.locator("[data-chat-draft-conflict] textarea");
+      await conflict.waitFor();
+      assert.equal(await conflict.inputValue(), lateDraft);
+      const serverEditor = (await assistantEditor(a, false)).editor;
+      assert.ok((await serverEditor.textContent()).includes(newerDraft));
+      await latePreview.getByRole("button", { name: copy.request }).click();
+      const choices = a.locator(".cw-conflicts");
+      await choices.getByText(lateTitle, { exact: true }).first().waitFor();
+      await choices.getByText(newerTitle, { exact: true }).first().waitFor();
+      await choices.locator("label").filter({ hasText: newerTitle }).click();
+      await choices.getByRole("button").click();
+      await choices.waitFor({ state: "hidden" });
+      await a.locator("[data-chat-draft-restore]").waitFor();
+      assert.equal((await read(path + "/assistant", partition)).draft, newerDraft);
+      assert.equal((await read(path)).canvasItems.find((node) => node.id === item.id).title, newerTitle);
+      await a.locator("[data-chat-draft-restore]").click();
+      await until(() => read(path + "/assistant", partition), value => value.draft === lateDraft,
+        "the old line may be saved only after choosing it");
+      console.log(`PASS ${locale}: save-before-handoff, busy, failure recovery, late 409, partition isolation and explicit conflict choices`);
     } finally {
       await context.close();
     }

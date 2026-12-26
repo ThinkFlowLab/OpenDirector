@@ -4,6 +4,7 @@ import { canReviewPlan } from "./assistantActivity.ts";
 import { assistantTurnId } from "./assistantResults.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { assistantModelSelection, mediaPreference, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection, separateApiModelSelection } from "./agentPreferences";
+import { isHandoffLocked, watchPendingInput } from "../../backend/editSession.ts";
 import { creationClient } from "../../backend/creationClient";
 import { fingerprint } from "../../backend/generation";
 import { ApiError, errorMessage } from "../../backend/api";
@@ -40,7 +41,10 @@ import {
   streamPlanConfirmation,
   adjustTaskPlan,
 } from "../../backend/chat";
-import { applyChatDraftBackup, flushChatDraft, markDraftSubmitted, primeChatDraft, rememberChat } from "../../backend/chatDrafts";
+import {
+  chatDraftMemoryOnly, conflictingChatDraft, draftOf, flushChatDraft, markDraftSubmitted, primeChatDraft,
+  rememberChat, resolveChatDraft,
+} from "../../backend/chatDrafts";
 import { getActiveLocale } from "../../i18n/messages.ts";
 import type { BackendModels } from "../../backend/models";
 import { loadNodeReferences } from "../../backend/referenceCatalog.ts";
@@ -180,6 +184,10 @@ function composer({ draft, draftContent, assets, skills }: Conversation) {
   return { draft, draftContent, assets, skills };
 }
 
+function sameComposer(a: Conversation, b: Conversation) {
+  return a.draft === b.draft && a.draftContent === b.draftContent && a.assets === b.assets && a.skills === b.skills;
+}
+
 export function useAssistantChat(
   projectId: string,
   catalog: BackendModels,
@@ -217,6 +225,9 @@ export function useAssistantChat(
   const [editing, setEditing] = useState<ChatEditing | null>(null);
   const switching = useRef(false);
   const [error, setError] = useState<string | ApiError>("");
+  const [draftError, setDraftError] = useState("");
+  const [memoryOnly, setMemoryOnly] = useState(false);
+  const draftConflict = loaded ? conflictingChatDraft(projectId) : undefined;
   const [requestedMode, setTaskMode] = useState<InteractionMode>("auto");
   const [submittingDecision, setSubmittingDecision] = useState(false);
   const [confirmingTaskId, setConfirmingTaskId] = useState<string | null>(null);
@@ -264,6 +275,12 @@ export function useAssistantChat(
       ...asset,
     }),
   );
+  const updateComposer = (patch: Pick<Conversation, "draft" | "draftContent" | "assets" | "skills">) => {
+    const next = { ...current.current, ...patch };
+    current.current = next;
+    rememberChat(projectId, next);
+    setValue(previous => ({ ...previous, ...patch }));
+  };
   const setContent = (
     content: ReferenceContent,
     added: ReferenceAsset[] = [],
@@ -275,23 +292,20 @@ export function useAssistantChat(
       if (!asset) throw new Error(t("assistant.error.referenceMissing"));
       return attachment(asset);
     });
-    const previous = current.current;
-    const next: Conversation = {
-      ...previous,
+    updateComposer({
       draft: contentText(content, false, t),
       draftContent: content,
       skills: content.flatMap(part => part.type === "skill" ? [part.name] : []),
       assets,
-    };
-    current.current = next;
-    rememberChat(projectId, next);
-    setValue(next);
+    });
   };
   const onEnd = useRef(onTurnEnd);
   onEnd.current = onTurnEnd;
 
+  useLayoutEffect(() => watchPendingInput(projectId,
+    () => uploading.current || switching.current), [projectId]);
   const canWrite = useRef(!readOnly);
-  canWrite.current = !readOnly;
+  canWrite.current = !readOnly && !draftConflict;
   const refreshConversations = useCallback(async (saveDraft = false) => {
     listController.current?.abort();
     const abort = new AbortController();
@@ -347,6 +361,7 @@ export function useAssistantChat(
     setRuntimesLoading(true);
     setBrowsingConversation(null);
     setError("");
+    setDraftError("");
     const discovery = new AbortController();
     void chatRuntimeInventory(projectId, discovery.signal)
       .then((available) => {
@@ -366,8 +381,7 @@ export function useAssistantChat(
       .then(({ conversation: saved, activeTurnId }) => {
         if (cancelled) return;
         const server = restoreConversation(projectId, saved);
-        primeChatDraft(projectId, server);
-        current.current = applyChatDraftBackup(projectId, server);
+        current.current = primeChatDraft(projectId, server);
         setValue(current.current);
         setTaskMode(restoredTaskMode(current.current));
         setLoadedMode(mode);
@@ -492,21 +506,30 @@ export function useAssistantChat(
   }, [loaded, runtimesLoading, runtimes, value.runtime]);
 
   useLayoutEffect(() => {
-    if (loaded && !readOnly) rememberChat(projectId, value);
-  }, [projectId, loaded, value, readOnly]);
+    if (loaded && !readOnly && !draftConflict) rememberChat(projectId, value);
+    setMemoryOnly(loaded && chatDraftMemoryOnly(projectId));
+  }, [projectId, loaded, value, readOnly, draftConflict]);
+  const saveDraft = useCallback(async () => {
+    const draft = current.current;
+    try {
+      await flushChatDraft(projectId);
+      if (alive.current && canWrite.current && draft.conversationId === current.current.conversationId) {
+        setDraftError("");
+        setMemoryOnly(chatDraftMemoryOnly(projectId));
+      }
+    } catch (reason) {
+      if (alive.current && canWrite.current && draft.conversationId === current.current.conversationId)
+        setDraftError(errorMessage(reason));
+    }
+  }, [projectId]);
   useEffect(() => {
     if (
-      readOnly || !loaded ||
+      readOnly || !loaded || draftConflict ||
       !runtimes.some((item) => item.id === (value.runtime ?? "default"))
     )
       return;
     const timer = window.setTimeout(() => {
-      void flushChatDraft(projectId).catch((reason) => {
-        if (alive.current)
-          setError(
-            t("assistant.error.draft", { detail: errorMessage(reason) }),
-          );
-      });
+      if (!isHandoffLocked(projectId)) void saveDraft();
     }, 180);
     return () => clearTimeout(timer);
   }, [
@@ -526,6 +549,8 @@ export function useAssistantChat(
     value.harnessModels,
     runtimes,
     readOnly,
+    draftConflict,
+    saveDraft,
   ]);
 
   useEffect(() => {
@@ -595,7 +620,7 @@ export function useAssistantChat(
   }, [open, currentRuntime?.modelSource, agent?.id, checkCapabilities]);
   const availabilityIssue = currentRuntime?.modelSource === "settings" ? availabilityBlocker(agent, "text_response") : null;
   const canSend =
-    !peerRunning &&
+    !draftConflict && !peerRunning &&
     !availabilityIssue &&
     currentRuntime?.status === "ready" &&
     !!currentRuntime.available &&
@@ -621,15 +646,11 @@ export function useAssistantChat(
       previous.draftContent,
       t,
     );
-    const next: Conversation = {
-      ...previous,
+    updateComposer({
       draft: contentText(content, false, t),
       draftContent: content,
       assets: referenceIds(content).map((id) => knownAssets.current.get(id)!),
-    };
-    current.current = next;
-    rememberChat(projectId, next);
-    setValue(next);
+    });
   };
   const add = async (
     read: (signal: AbortSignal) => Promise<ReferenceAsset[]>,
@@ -637,7 +658,7 @@ export function useAssistantChat(
     commit?: (assets: ReferenceAsset[]) => boolean | Promise<boolean>,
   ) => {
     if (
-      !canWrite.current ||
+      !canWrite.current || isHandoffLocked(projectId) ||
       !loaded ||
       switching.current ||
       uploading.current ||
@@ -749,7 +770,6 @@ export function useAssistantChat(
       const id = pending && previous === digest ? pending : turn;
       turnId.current = id;
       if (pending === id) {
-        if (!editing) markDraftSubmitted(projectId, input);
         const readPending = async () => {
           const saved = await conversation(projectId);
           signal.throwIfAborted();
@@ -769,7 +789,9 @@ export function useAssistantChat(
           }
         }
         if (saved.conversation.messages.some((message) => message.id === id)) {
-          setValue(restoreConversation(projectId, saved.conversation));
+          const confirmed = restoreConversation(projectId, saved.conversation);
+          markDraftSubmitted(projectId, input, confirmed);
+          setValue((previous) => sameComposer(previous, input) ? confirmed : mergeConversation(previous, confirmed));
           recovered = true;
           return;
         }
@@ -1054,10 +1076,11 @@ export function useAssistantChat(
             syncTurnMode(event.conversation, turnId.current);
             setConfirmingTaskId(null);
             setStarted(true);
-            const acceptedComposer = resetComposer ? composer(event.conversation) : {};
+            const submitted = resetComposer;
+            if (submitted) markDraftSubmitted(projectId, initial, event.conversation);
             setValue((previous) => ({
               ...previous,
-              ...acceptedComposer,
+              ...(submitted && sameComposer(previous, initial) ? composer(event.conversation) : {}),
               conversationId: event.conversation.conversationId,
               ...decisionSnapshot(previous, event.conversation),
               revision: event.conversation.revision,
@@ -1191,8 +1214,8 @@ export function useAssistantChat(
     if (!alive.current) return false;
     if (latest) Object.assign(conversation, decisionSnapshot(conversation, latest));
     const serverSaved = restoreConversation(projectId, conversation);
-    primeChatDraft(projectId, serverSaved);
-    const saved = applyChatDraftBackup(projectId, serverSaved);
+    setDraftError("");
+    const saved = primeChatDraft(projectId, serverSaved);
     controller.current?.abort();
     controller.current = null;
     submitting.current = false;
@@ -1399,6 +1422,19 @@ export function useAssistantChat(
     returnToRunningConversation,
     threadBusy,
     cleanupPending,
+    draftConflict,
+    resolveDraft: (local: boolean) => {
+      if (readOnly || !draftConflict) return;
+      const next = resolveChatDraft(projectId, local);
+      if (!next) return reload();
+      const fields = draftOf(next);
+      current.current = { ...current.current, ...fields };
+      setDraftError("");
+      setValue(previous => ({ ...previous, ...fields }));
+    },
+    draftError,
+    memoryOnly,
+    saveDraft,
     renameThread,
     deleteThread,
     error: typeof error === "string" ? error : assistantToolText(error.message, t, error.code),

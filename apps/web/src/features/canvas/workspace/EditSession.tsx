@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { errorMessage, sessionId } from "../../../backend/api.ts";
 import { creationClient } from "../../../backend/creationClient.ts";
 import {
-  confirmEditHandoff,
-  getEditingState,
-  readEditingState,
-  installEditingState,
-  takeEditingOwnership,
-  type EditHandoffNotice,
+  type EditingState, type EditHandoffNotice, claimIdleProject, confirmEditHandoff, getEditingState,
+  installEditingState, isHandoffLocked, lockHandoff, readEditingState, takeEditingOwnership,
 } from "../../../backend/editSession.ts";
 import { activeBackendProjectId, serializeSessionChange } from "../../../backend/projects.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
-import { handoffKeptMessage, prepareWorkspaceHandoff } from "./editHandoff.ts";
+import { handoffKeptMessage, prepareWorkspaceHandoff, workspaceBusy } from "./editHandoff.ts";
 import "./edit-session.css";
+
+const OWNER_RELOAD_GRACE_MS = 2000;
+const HANDOFF_LIFETIME_MS = 30_000;
 
 export function useEditSession(rt: WorkspaceRuntime) {
   const { doc, ready, switching } = rt;
@@ -20,8 +20,7 @@ export function useEditSession(rt: WorkspaceRuntime) {
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
-  const handlingHandoff = useRef(false);
-  const handledHandoffs = useRef(new Set<string>());
+  const lastHandoff = useRef<string | undefined>(undefined);
   const current = useRef(rt);
   current.current = rt;
 
@@ -31,67 +30,122 @@ export function useEditSession(rt: WorkspaceRuntime) {
     const controller = new AbortController();
     let pushVersion = 0;
     const client = creationClient(doc.id);
+    let hidden = false;
+    let waiting = getEditingState(doc.id)?.mode === "preview";
+    let claimTimer: number | undefined;
+    const cancelClaim = () => {
+      window.clearTimeout(claimTimer);
+      claimTimer = undefined;
+    };
+    const active = () => !stopped && !hidden && activeBackendProjectId() === doc.id;
+    const canClaim = () => active() && !isHandoffLocked(doc.id) && document.visibilityState === "visible" && document.hasFocus()
+      && getEditingState(doc.id)?.available;
+    const claim = () => {
+      claimTimer = undefined;
+      if (!waiting || !canClaim()) return;
+      void run(() => serializeSessionChange(async () => {
+        if (!waiting || !canClaim()) return;
+        waiting = false;
+        try {
+          const response = await claimIdleProject(doc.id);
+          if (active()) apply(response);
+          waiting = response.mode === "preview";
+        } finally {
+          client.restartSubscription();
+        }
+      }));
+    };
+    const scheduleClaim = () => {
+      if (waiting && canClaim() && claimTimer === undefined)
+        claimTimer = window.setTimeout(claim, OWNER_RELOAD_GRACE_MS);
+    };
+    const apply = (state: EditingState) => {
+      installEditingState(doc.id, state);
+      if (state.mode === "edit") waiting = false;
+      if (state.available) scheduleClaim();
+      else cancelClaim();
+    };
     const unlisten = client.listenEditSession((state) => {
       pushVersion++;
-      if (!stopped && !pending.current && activeBackendProjectId() === doc.id) {
-        installEditingState(doc.id, state);
-      }
+      if (active() && !pending.current) apply(state);
     });
+    const onFocus = () => {
+      waiting = getEditingState(doc.id)?.mode === "preview";
+      scheduleClaim();
+    };
+    const onPageHide = () => {
+      hidden = true;
+      cancelClaim();
+    };
     const handleHandoff = async (notice: EditHandoffNotice) => {
-      if (notice.status !== "pending" || notice.fromSession !== sessionId) return;
-      if (stopped || handlingHandoff.current || handledHandoffs.current.has(notice.id)) return;
-      const active = current.current;
-      if (activeBackendProjectId() !== doc.id || getEditingState(doc.id)?.mode !== "edit") return;
-      handledHandoffs.current.add(notice.id);
-      handlingHandoff.current = true;
-      setHandoffBusy(true);
-      let accepted = false;
-      let reason = "save_failed";
+      if (notice.status !== "pending" || notice.fromSession !== sessionId ||
+          !active() || lastHandoff.current === notice.id || isHandoffLocked(doc.id) ||
+          getEditingState(doc.id)?.mode !== "edit") return;
+      lastHandoff.current = notice.id;
+      const ownsSession = () => active() && notice.fromSession === sessionId;
+      const expires = performance.now() + HANDOFF_LIFETIME_MS;
+      const busy = workspaceBusy(current.current);
+      const release = busy ? undefined : lockHandoff(doc.id);
       try {
-        const result = await prepareWorkspaceHandoff(active);
-        if (result.ok) accepted = true;
-        else reason = result.reason;
+        if (release) flushSync(() => setHandoffBusy(true));
+        const result = busy
+          ? { ok: false, reason: "busy" } as const
+          : await prepareWorkspaceHandoff(current.current);
+        if (!ownsSession() || getEditingState(doc.id)?.mode !== "edit") return;
+        const version = pushVersion;
+        const state = await confirmEditHandoff(doc.id, notice.id, result.ok, result.ok ? "" : result.reason);
+        if (!ownsSession()) return;
+        if (state.mode === "preview" || version === pushVersion) apply(state);
+        if (!result.ok) current.current.notify(handoffKeptMessage(result.reason));
       } catch {
-        reason = getEditingState(doc.id)?.mode === "edit" ? "save_failed" : "lease_lost";
-      }
-      try {
-        const state = await confirmEditHandoff(doc.id, notice.id, accepted, accepted ? "" : reason);
-        if (stopped) return;
-        installEditingState(doc.id, state);
-        if (!accepted) active.notify(handoffKeptMessage(reason));
-      } catch {
-        if (!stopped && activeBackendProjectId() === doc.id) {
-          if (accepted) active.notify(handoffKeptMessage("lease_lost"));
-          else if (getEditingState(doc.id)?.mode === "edit")
-            active.notify(handoffKeptMessage(reason));
+        if (!ownsSession()) return;
+        const version = pushVersion;
+        let state = await confirmEditHandoff(doc.id, notice.id, false, "canceled").catch(() => undefined);
+        if (!state) {
+          if (release) await new Promise(resolve => setTimeout(resolve, Math.max(0, expires - performance.now())));
+          if (!ownsSession()) return;
+          state = await readEditingState(doc.id, { signal: AbortSignal.timeout(5000) }).catch(() => undefined);
         }
+        if (!ownsSession() || (version !== pushVersion && state?.mode === "edit")) return;
+        apply(state ?? { mode: "preview" });
+        if (!state) client.restartSubscription();
+        if (state?.mode === "edit") current.current.notify(handoffKeptMessage("rejected"));
       } finally {
-        handlingHandoff.current = false;
-        if (!stopped) setHandoffBusy(false);
+        if (release) {
+          release();
+          setHandoffBusy(false);
+        }
       }
     };
+    let handoffs = Promise.resolve();
     const unlistenHandoff = client.listenEditHandoff((notice) => {
-      void handleHandoff(notice);
+      handoffs = handoffs.then(() => handleHandoff(notice));
     });
     const onPageShow = (event: PageTransitionEvent) => {
-      if (!event.persisted || stopped || pending.current || activeBackendProjectId() !== doc.id) return;
+      hidden = false;
+      if (!event.persisted || !active() || pending.current) return;
       void serializeSessionChange(async () => {
-        if (stopped || pending.current || activeBackendProjectId() !== doc.id) return;
+        if (!active() || pending.current) return;
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
         const version = pushVersion;
         const previous = getEditingState(doc.id);
         const state = await readEditingState(doc.id, { signal });
-        if (!stopped && !pending.current && activeBackendProjectId() === doc.id &&
+        if (active() && !pending.current &&
             pushVersion === version && getEditingState(doc.id) === previous) {
-          installEditingState(doc.id, state);
+          apply(state);
         }
       }).catch(() => {});
     };
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("pagehide", onPageHide);
     window.addEventListener("pageshow", onPageShow);
     return () => {
       stopped = true;
+      cancelClaim();
       controller.abort();
       unlisten();
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("pagehide", onPageHide);
       unlistenHandoff();
       window.removeEventListener("pageshow", onPageShow);
     };
@@ -114,6 +168,7 @@ export function useEditSession(rt: WorkspaceRuntime) {
 
   return {
     working: working || handoffBusy,
+    handoffBusy,
     error,
     request: () => run(() => serializeSessionChange(async () => {
       if (activeBackendProjectId() !== doc.id) return;

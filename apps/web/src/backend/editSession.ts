@@ -1,5 +1,10 @@
 import { ApiError, request, rotateSession } from "./api.ts";
+import { stopDraftWrites } from "./chatDrafts.ts";
 import { tNow, type MessageKey } from "../i18n/messages.ts";
+
+export const idleClaimHeaders: Record<string, string> = globalThis.window?.opendirectorDesktop
+  ? {}
+  : { "X-OpenDirector-Idle-Claim": "1", "X-OpenDirector-Handoff": "1" };
 
 export type EditHandoffPhase = "pending" | "applied" | "rejected";
 export type EditHandoffNotice = {
@@ -10,20 +15,21 @@ export type EditHandoffNotice = {
   reason?: string;
 };
 export type EditHandoffPending = { id: string; status: "pending" };
-export type EditingState = { mode: "edit" | "preview"; handoff?: EditHandoffPending };
+export type EditingState = { mode: "edit" | "preview"; available?: true; handoff?: EditHandoffPending };
 
-const HANDOFF_POLL_MS = 80;
+const HANDOFF_POLL_MS = 250;
 const HANDOFF_TIMEOUT_MS = 35_000;
 
 export function parseEditingState(value: unknown): EditingState {
   if (typeof value === "object" && value !== null && "mode" in value &&
       (value.mode === "edit" || value.mode === "preview")) {
+    if (value.mode === "edit") return { mode: "edit" };
     const handoff = "handoff" in value ? value.handoff : undefined;
     if (typeof handoff === "object" && handoff !== null &&
         "id" in handoff && typeof handoff.id === "string" && handoff.id &&
         "status" in handoff && handoff.status === "pending")
       return { mode: value.mode, handoff: { id: handoff.id, status: "pending" } };
-    return { mode: value.mode };
+    return "available" in value && value.available === true ? { mode: "preview", available: true } : { mode: "preview" };
   }
   throw new TypeError("Invalid editing session response");
 }
@@ -66,6 +72,30 @@ export function editHandoffFailureMessage(reason: string | undefined) {
   return tNow(editHandoffReasonKey(reason));
 }
 
+const preparing = new Set<string>();
+const pendingInput = new Map<string, () => boolean>();
+
+export function watchPendingInput(projectId: string, check: () => boolean) {
+  pendingInput.set(projectId, check);
+  return () => {
+    if (pendingInput.get(projectId) === check) pendingInput.delete(projectId);
+  };
+}
+
+export function hasPendingInput(projectId: string) {
+  return pendingInput.get(projectId)?.() ?? false;
+}
+
+
+export function isHandoffLocked(projectId: string) {
+  return preparing.has(projectId);
+}
+
+export function lockHandoff(projectId: string) {
+  preparing.add(projectId);
+  return () => { preparing.delete(projectId); };
+}
+
 let current: { projectId: string; state: EditingState } | undefined;
 const listeners = new Set<() => void>();
 
@@ -80,13 +110,23 @@ export function getEditingState(projectId: string) {
 
 export function installEditingState(projectId: string, state: EditingState) {
   const previous = getEditingState(projectId);
-  if (previous?.mode === state.mode && previous?.handoff?.id === state.handoff?.id) return;
+  if (previous?.mode === state.mode && previous.available === state.available && previous.handoff?.id === state.handoff?.id) return;
+  if (previous && previous.mode !== state.mode) stopDraftWrites(projectId);
   current = { projectId, state };
   for (const listener of listeners) listener();
 }
 
 export async function readEditingState(projectId: string, init?: RequestInit) {
-  return parseEditingState(await request<unknown>(`/creation/projects/${projectId}/edit-session`, init));
+  return parseEditingState(await request<unknown>(`/creation/projects/${projectId}/edit-session`, {
+    headers: idleClaimHeaders, ...init,
+  }));
+}
+
+export async function claimIdleProject(projectId: string) {
+  await rotateSession();
+  return parseEditingState(await request<unknown>(`/creation/projects/${projectId}/edit-session/claim-if-free`, {
+    method: "POST", headers: idleClaimHeaders, signal: AbortSignal.timeout(10000),
+  }));
 }
 
 function waitForPoll(milliseconds: number, signal: AbortSignal): Promise<void> {
@@ -158,7 +198,7 @@ async function requestEditingOwnership(projectId: string): Promise<EditingState>
   await rotateSession();
   const state = parseEditingState(await request<unknown>(
     `/creation/projects/${projectId}/edit-session`,
-    { method: "POST", signal: AbortSignal.timeout(15_000) },
+    { method: "POST", headers: idleClaimHeaders, signal: AbortSignal.timeout(15_000) },
   ));
   if (state.mode === "edit" || !state.handoff) return state;
   const handoffId = state.handoff.id;

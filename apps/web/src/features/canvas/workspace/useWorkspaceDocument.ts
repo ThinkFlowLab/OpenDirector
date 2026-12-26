@@ -14,7 +14,7 @@ import { rebaseCanvasDocument } from "../../../backend/canvasRebase.ts";
 import { getPendingRebase, setPendingRebase } from "./canvasConflictStore.ts";
 import { fingerprint } from "../../../backend/generation.ts";
 
-import { getEditingState } from "../../../backend/editSession.ts";
+import { getEditingState, isHandoffLocked } from "../../../backend/editSession.ts";
 import { openBackendProject } from "../../../backend/projects.ts";
 import { clearCanvasDraft, readCanvasDraft, writeCanvasDraft } from "../../../backend/workspaceDrafts.ts";
 import { createWorkspaceProject, initializeWorkspace, listWorkspaceProjects, openWorkspaceProject, renameWorkspaceProject, saveWorkspaceDocument, trashWorkspaceProject, workspaceProjectPath, workspaceProjection, type WorkspaceProject } from "../../../backend/workspace";
@@ -210,42 +210,58 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
       if (ids.length) command({ type: "remove-edges", ids });
     },
   });
+  const editingBlocked = () => {
+    const projectId = historyRef.current.present.id;
+    return getEditingState(projectId)?.mode === "preview" || isHandoffLocked(projectId);
+  };
   const command = useCallback(
     (value: CanvasCommand) => {
-      if (value.type !== "viewport" && getEditingState(historyRef.current.present.id)?.mode === "preview") return;
+      if (value.type !== "viewport" && editingBlocked()) return;
       setHistory((h) => executeCommand(h, value, frameCapabilities.current));
     },
     [],
   );
   const change = useCallback(
     (fn: (document: CanvasDocument) => CanvasDocument) => {
-      if (getEditingState(historyRef.current.present.id)?.mode === "preview") return;
+      if (editingBlocked()) return;
       setHistory((h) => recordChange(h, fn(h.present)));
     },
     [],
   );
   const begin = useCallback(() => {
-    if (getEditingState(historyRef.current.present.id)?.mode === "preview") return;
+    if (editingBlocked()) return;
     invalidateScheduledAutosave();
     setHistory(beginTransaction);
   }, [invalidateScheduledAutosave]);
   const end = useCallback(() => setHistory(commitTransaction), []);
+
+  const storageFailed = useRef(false);
+  const backUp = (snapshot: CanvasDocument, baseline: CanvasDocument) => {
+    const failed = !writeCanvasDraft(snapshot.id, snapshot, baseline);
+    if (failed && !storageFailed.current) notify(t("canvas.workspace.draft.canvasStorageFailed"));
+    storageFailed.current = failed;
+  };
 
   if (!saveQueue.current) {
     saveQueue.current = new SaveQueue(async ({ snapshot, saveView }) => {
       try {
         if (getEditingState(snapshot.id)?.mode === "preview") return false;
         const pending = getPendingRebase();
-        if (pending?.projectId === snapshot.id && pending.rebased.merged !== snapshot) return false;
+        if (pending?.projectId === snapshot.id && (!pending.partial || pending.rebased.merged !== snapshot)) return false;
         const projection = workspaceProjection(snapshot.id);
+        const savingCurrent = historyRef.current.present === snapshot;
         // Business saves share a barrier with navigation. View saves carry
         // tab preferences and can finish independently of that barrier.
         if (!projection.baseline || !sameCanvasContent(snapshot, projection.baseline))
           await saveWorkspaceDocument(snapshot, { saveView: false });
         saveError.current = "";
-        if (historyRef.current.present === snapshot) {
-          clearCanvasDraft(snapshot.id);
+        const current = historyRef.current.present;
+        if (current === snapshot) {
+          if (getPendingRebase()?.projectId !== snapshot.id) clearCanvasDraft(snapshot.id);
           setSaveStatus({ state: "saved" });
+        } else if (savingCurrent && current.id === snapshot.id && !historyRef.current.transaction &&
+            getPendingRebase()?.projectId !== snapshot.id) {
+          backUp(current, projection.baseline);
         }
         if (saveView) {
           void projection.saveView(snapshot).then(() => {
@@ -284,7 +300,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
   );
   const commitCanvasCommand = async (value: CanvasCommand, failureMessage: string) => {
     const current = historyRef.current;
-    if (switchPending.current) throw new Error(failureMessage);
+    if (switchPending.current || editingBlocked()) throw new Error(failureMessage);
     const next = executeCommand(current, value, frameCapabilities.current).present;
     invalidateScheduledAutosave();
     if (!(await persist(next, false))) throw new Error(saveError.current || failureMessage);
@@ -295,7 +311,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
   };
 
   const replayHistory = (forward = false) => {
-    if (getEditingState(historyRef.current.present.id)?.mode === "preview") return;
+    if (editingBlocked()) return;
     if (historyReplayQueue.current) {
       historyReplayQueue.current.push(forward);
       return;
@@ -376,6 +392,13 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
     [flow, projectInstallVersion, setSaveStatus],
   );
 
+  const openDocument = useCallback((server: CanvasDocument, fit = false) => {
+    const recovered = readCanvasDraft(server);
+    setPendingRebase(recovered?.conflicts.length ? { projectId: server.id, rebased: recovered } : null);
+    installDocument(recovered?.merged ?? server, fit);
+    if (recovered && !recovered.conflicts.length) notify(t("canvas.workspace.draft.restoredCanvas"));
+  }, [installDocument, notify]);
+
   const switchDocument = useCallback(
     async (
       read: () => CanvasDocument | Promise<CanvasDocument>,
@@ -401,9 +424,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
           if (throwOnFailure) throw new Error(t("canvas.workspace.error.switchSaveFailed"));
           return false;
         }
-        const next = await read();
-        const local = readCanvasDraft(next.id);
-        installDocument(local && local.id === next.id ? local : next, fit);
+        openDocument(await read(), fit);
         installed = true;
         return true;
       } catch (error) {
@@ -427,7 +448,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
         setSwitching(false);
       }
     },
-    [installDocument, persist, notify],
+    [openDocument, persist, notify],
   );
 
   const renameCurrentProject = async (name: string) => {
@@ -490,7 +511,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
       next: WorkspaceProject | undefined,
       taken: Set<string>,
     ) => {
-      if (next) installDocument(await openWorkspaceProject(next), true);
+      if (next) openDocument(await openWorkspaceProject(next), true);
       else {
         let freshName = t("canvas.workspace.error.projectUntitled");
         for (let suffix = 2; ; suffix++) {
@@ -548,10 +569,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
       try {
         const document = await initializeWorkspace();
         if (!alive) return;
-        const local = readCanvasDraft(document.id);
-        const restored = local && local.id === document.id ? local : document;
-        installDocument(restored);
-        if (local) notify(t("canvas.workspace.draft.restoredCanvas"));
+        openDocument(document);
         setReady(true);
       } catch (error) {
         if (alive) setInitializationError(errorMessage(error));
@@ -562,7 +580,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
       alive = false;
       importAbort.current?.abort();
     };
-  }, [installDocument, notify]);
+  }, [openDocument]);
   useEffect(() => {
     if (readOnly || !ready || switching || projectRenaming || historyReplaying || editorSaving.current) return;
     // An open editing transaction (inline text, layer and other drag edits) must
@@ -583,7 +601,7 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
           epoch,
           doc,
           autosaveState,
-          switchPending.current || editorSaving.current,
+          switchPending.current || editorSaving.current || isHandoffLocked(doc.id),
         )
       )
         void persist(doc, true, true);
@@ -591,13 +609,13 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
     return () => clearTimeout(timeout);
   }, [doc, ready, switching, projectRenaming, historyReplaying, persist, textEditingId, rt.history.transaction, readOnly]);
   useEffect(() => {
-    if (!ready || switching) return;
-    const projection = workspaceProjection(doc.id);
-    if (!projection.baseline || !sameCanvasContent(doc, projection.baseline)) {
-      if (projection.baseline && !interacting && !historyRef.current.transaction)
-        writeCanvasDraft(doc.id, doc);
-    }
-  }, [doc, ready, switching, interacting, rt.history.transaction]);
+    if (!ready || switching || readOnly || interacting || historyRef.current.transaction ||
+        getPendingRebase()?.projectId === doc.id) return;
+    const baseline = workspaceProjection(doc.id).baseline;
+    if (!baseline) return;
+    if (!sameCanvasContent(doc, baseline)) backUp(doc, baseline);
+    else if (!saveQueue.current?.busy) clearCanvasDraft(doc.id);
+  }, [doc.id, doc.nodes, doc.hiddenNodes, doc.edges, ready, switching, interacting, rt.history.transaction, readOnly]);
   useEffect(() => {
     if (!ready || workshopOpen) return;
     const client = creationClient(doc.id),

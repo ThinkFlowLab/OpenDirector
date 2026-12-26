@@ -1,11 +1,26 @@
-import { clientPartitionId } from "./api.ts";
+import { ApiError, clientPartitionId } from "./api.ts";
+import { tNow } from "../i18n/messages.ts";
 import { saveChatDraft, type ChatDraft, type Conversation } from "./chat.ts";
 
-// Only unsaved UI drafts live here; the backend owns persisted conversation state.
-const latest = new Map<string, { value: Conversation; submitted: boolean }>();
+type Backup = {
+  generation: string;
+  projectId: string;
+  clientId: string;
+  draft: ChatDraft;
+  base?: ChatDraft;
+};
+
+type DraftState = {
+  value: Conversation;
+  submitted: boolean;
+  session: { saved?: ChatDraft; controller: AbortController };
+  backup?: Backup;
+  conflict?: boolean;
+};
+
+const latest = new Map<string, DraftState>();
 const pending = new Map<string, Promise<void>>();
-const savedSignatures = new Map<string, string>();
-const BACKUP_VERSION = 1;
+const memoryOnly = new Map<string, { record: Backup; prior?: string }>();
 
 /**
  * The draft endpoint validates strictly and rejects unknown members, so send
@@ -31,110 +46,141 @@ export function draftOf(value: Conversation): ChatDraft {
   };
 }
 
-function backupStorage(): Storage | null {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
 function backupKey(projectId: string, conversationId: string) {
-  return `opendirector.chatDraft.v${BACKUP_VERSION}:${clientPartitionId}:${projectId}:${conversationId}`;
+  return `opendirector.chatDraft.v1:${clientPartitionId}:${projectId}:${conversationId}`;
 }
 
-export function writeChatDraftBackup(projectId: string, value: Conversation | undefined): boolean {
-  const conversationId = value?.conversationId;
-  if (!value || !conversationId) return false;
-  const storage = backupStorage();
-  if (!storage) return false;
-  try {
-    storage.setItem(backupKey(projectId, conversationId), JSON.stringify({
-      version: BACKUP_VERSION,
-      projectId,
-      conversationId,
-      clientId: clientPartitionId,
-      savedAt: Date.now(),
-      draft: draftOf(value),
-    }));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function readChatDraftBackup(projectId: string, conversationId: string | undefined): ChatDraft | undefined {
-  if (!conversationId) return undefined;
-  const storage = backupStorage();
-  if (!storage) return undefined;
-  try {
-    const raw = storage.getItem(backupKey(projectId, conversationId));
-    if (!raw) return undefined;
-    const parsed = JSON.parse(raw) as {
-      version?: unknown;
-      projectId?: unknown;
-      conversationId?: unknown;
-      clientId?: unknown;
-      draft?: unknown;
-    };
-    if (parsed.version !== BACKUP_VERSION || parsed.projectId !== projectId ||
-        parsed.conversationId !== conversationId || parsed.clientId !== clientPartitionId ||
-        typeof parsed.draft !== "object" || parsed.draft === null)
-      return undefined;
-    return parsed.draft as ChatDraft;
-  } catch {
-    return undefined;
-  }
-}
-
-export function clearChatDraftBackup(projectId: string, conversationId: string | undefined) {
+function readBackup(projectId: string, conversationId?: string): Backup | undefined {
   if (!conversationId) return;
+  const key = backupKey(projectId, conversationId);
+  const fallback = memoryOnly.get(key);
+  if (fallback) return fallback.record;
   try {
-    backupStorage()?.removeItem(backupKey(projectId, conversationId));
+    const raw = globalThis.localStorage?.getItem(key);
+    if (!raw) return;
+    const record: Backup = JSON.parse(raw);
+    const valid = (item: ChatDraft) => item?.conversationId === conversationId &&
+      item.clientId === clientPartitionId && typeof item.draft === "string" &&
+      item.modelSelections && typeof item.modelSelections === "object" &&
+      Array.isArray(item.assets) && (item.draftContent == null || Array.isArray(item.draftContent));
+    if (record.projectId === projectId && record.clientId === clientPartitionId &&
+        typeof record.generation === "string" && valid(record.draft) && (!record.base || valid(record.base)))
+      return record;
   } catch {
   }
 }
 
-const BACKUP_FIELDS = [
-  "draft", "draftContent", "assets", "thinking", "builtinModelThinking",
-  "modelSelections", "automaticImageSelection", "runtime", "runtimeModel",
-  "harnessModels", "skills",
+export function readChatDraftBackup(projectId: string, conversationId?: string) {
+  return readBackup(projectId, conversationId)?.draft;
+}
+
+function store(record: Backup, previous?: Backup) {
+  const key = backupKey(record.projectId, record.draft.conversationId!);
+  try {
+    globalThis.localStorage.setItem(key, JSON.stringify(record));
+    memoryOnly.delete(key);
+  } catch {
+    const fallback = memoryOnly.get(key);
+    memoryOnly.set(key, { record, prior: fallback ? fallback.prior : previous?.generation });
+  }
+}
+
+function remove(record?: Backup) {
+  if (!record) return;
+  const id = record.draft.conversationId!;
+  const key = backupKey(record.projectId, id);
+  const fallback = memoryOnly.get(key);
+  if (fallback?.record.generation === record.generation) memoryOnly.delete(key);
+  const generation = fallback ? fallback.prior : record.generation;
+  if (!generation || readBackup(record.projectId, id)?.generation !== generation) return;
+  try {
+    globalThis.localStorage.removeItem(key);
+  } catch {
+  }
+}
+
+const fields = [
+  ["draft", "draftContent", "assets", "skills"],
+  ["thinking"], ["builtinModelThinking"], ["modelSelections"], ["automaticImageSelection"],
+  ["runtime", "runtimeModel", "harnessModels"],
 ] as const;
 
-export function applyChatDraftBackup(projectId: string, saved: Conversation): Conversation {
-  const draft = readChatDraftBackup(projectId, saved.conversationId);
-  if (!draft) return saved;
-  const restored = { ...saved };
-  for (const key of BACKUP_FIELDS) {
-    if (Object.hasOwn(draft, key)) {
-      const value = draft[key];
-      if (key === "automaticImageSelection") {
-        if (typeof value === "boolean") restored.automaticImageSelection = value;
-      } else if (value !== undefined) {
-        (restored as unknown as Record<string, unknown>)[key] = value;
-      }
-    }
+function reconcile(server: Conversation, { draft, base }: Backup, preferLocal = false) {
+  const merged = { ...server };
+  for (const group of fields) {
+    const signature = (value: ChatDraft) => JSON.stringify(group.map(key => value[key]));
+    const local = signature(draft);
+    if (local === signature(server) || (base && local === signature(base))) continue;
+    if (!preferLocal && (!base || signature(base) !== signature(server))) return;
+    for (const key of group) Object.assign(merged, { [key]: draft[key] });
   }
-  return restored;
+  return merged;
 }
 
-const draftSignature = (value: Conversation | undefined) =>
-  value ? JSON.stringify(draftOf(value)) : "";
-
-export function primeChatDraft(projectId: string, value: Conversation) {
-  savedSignatures.set(projectId, draftSignature(value));
-  latest.set(projectId, { value, submitted: false });
+export function stopDraftWrites(projectId: string) {
+  latest.get(projectId)?.session.controller.abort();
 }
+
+export function primeChatDraft(projectId: string, saved: Conversation): Conversation {
+  stopDraftWrites(projectId);
+  const backup = readBackup(projectId, saved.conversationId);
+  const restored = backup ? reconcile(saved, backup) : saved;
+  const value = restored ?? saved;
+  const session = { saved: draftOf(saved), controller: new AbortController() };
+  latest.set(projectId, { value, session, submitted: false, backup, conflict: !restored });
+  return value;
+}
+
+export function chatDraftConflict(projectId: string) {
+  return !!latest.get(projectId)?.conflict;
+}
+
+export function conflictingChatDraft(projectId: string) {
+  const current = latest.get(projectId);
+  return current?.conflict ? current.backup?.draft : undefined;
+}
+
+export function chatDraftMemoryOnly(projectId: string) {
+  const cid = latest.get(projectId)?.value.conversationId;
+  return !!cid && memoryOnly.has(backupKey(projectId, cid));
+}
+
+export function resolveChatDraft(projectId: string, preferLocal: boolean) {
+  const entry = latest.get(projectId);
+  if (!entry?.conflict || !entry.backup ||
+      entry.backup.generation !== readBackup(projectId, entry.value.conversationId)?.generation) return;
+  entry.conflict = false;
+  if (preferLocal) {
+    const value = reconcile(entry.value, entry.backup, true)!;
+    rememberChat(projectId, value);
+    return value;
+  }
+  remove(entry.backup);
+  entry.backup = undefined;
+  return entry.value;
+}
+
+const signature = (value: Conversation | undefined) => value ? JSON.stringify(draftOf(value)) : "";
 
 export function rememberChat(projectId: string, value: Conversation) {
-  if (latest.get(projectId)?.value === value) return;
-  latest.set(projectId, { value, submitted: false });
-  const signature = draftSignature(value);
-  const saved = savedSignatures.get(projectId);
-  if (saved !== undefined && signature === saved)
-    clearChatDraftBackup(projectId, value.conversationId);
-  else
-    writeChatDraftBackup(projectId, value);
+  const previous = latest.get(projectId);
+  if (previous?.value === value) return;
+  if (previous && signature(previous.value) === signature(value)) {
+    previous.value = value;
+    return;
+  }
+  const same = previous && previous.value.conversationId === value.conversationId;
+  if (same && previous.conflict) return;
+  const session: DraftState["session"] = same ? previous.session : { controller: new AbortController() };
+  const draft = draftOf(value);
+  const next: DraftState = { value, session, submitted: false };
+  if (draft.conversationId && (pending.has(projectId) || signature(value) !== JSON.stringify(session.saved))) {
+    next.backup = { projectId, generation: crypto.randomUUID(), clientId: clientPartitionId, draft, base: session.saved };
+    store(next.backup, same ? previous.backup : undefined);
+  } else if (same) {
+    remove(previous.backup);
+  }
+  latest.set(projectId, next);
 }
 
 export function currentChat(projectId: string) {
@@ -143,9 +189,7 @@ export function currentChat(projectId: string) {
 
 export function chatDraftDirty(projectId: string) {
   const draft = latest.get(projectId);
-  if (!draft || draft.submitted) return false;
-  const saved = savedSignatures.get(projectId);
-  return saved === undefined || draftSignature(draft.value) !== saved;
+  return !!draft && !draft.submitted && signature(draft.value) !== JSON.stringify(draft.session.saved);
 }
 
 export function chatDraftPending(projectId: string) {
@@ -156,37 +200,51 @@ export function waitChatDraft(projectId: string) {
   return pending.get(projectId) ?? Promise.resolve();
 }
 
-export function markDraftSubmitted(projectId: string, value: Conversation) {
-  const draft = latest.get(projectId);
-  if (draft?.value === value) draft.submitted = true;
-  const cleared = { ...value, draft: "", draftContent: null, assets: [], skills: [] };
-  savedSignatures.set(projectId, draftSignature(cleared));
-  clearChatDraftBackup(projectId, value.conversationId);
+export function markDraftSubmitted(projectId: string, value: Conversation, accepted?: Conversation) {
+  const entry = latest.get(projectId);
+  if (entry?.value !== value || entry.conflict) return;
+  entry.submitted = true;
+  if (accepted) entry.session.saved = draftOf(accepted);
+  remove(entry.backup);
+  entry.backup = undefined;
 }
 
 export async function settleChatDraft(projectId: string): Promise<void> {
   for (;;) {
-    const before = draftSignature(latest.get(projectId)?.value);
+    const draft = latest.get(projectId);
     await flushChatDraft(projectId);
-    if (draftSignature(latest.get(projectId)?.value) === before) return;
+    if (draft?.session.controller.signal.aborted || latest.get(projectId) === draft) return;
   }
 }
 
 export function flushChatDraft(projectId: string, { forSend = false } = {}): Promise<void> {
   const draft = latest.get(projectId);
-  if (!draft) return pending.get(projectId) ?? Promise.resolve();
-  const next = (pending.get(projectId) ?? Promise.resolve())
+  if (!draft) return waitChatDraft(projectId);
+  if (draft.conflict)
+    return Promise.reject(new ApiError(tNow("assistant.draft.conflict"), 409, "revision_conflict"));
+  const next = waitChatDraft(projectId)
     .catch(() => {})
     .then(async () => {
-      if (draft.submitted && !forSend) return;
+      const { signal } = draft.session.controller;
+      if (signal.aborted || (draft.submitted && !forSend)) return;
       const payload = draftOf(draft.value);
-      writeChatDraftBackup(projectId, draft.value);
-      await saveChatDraft(projectId, payload);
-      const signature = draftSignature(draft.value);
-      savedSignatures.set(projectId, signature);
+      try {
+        await saveChatDraft(projectId, payload, signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        throw error;
+      }
+      if (signal.aborted || draft.submitted) return;
+      draft.session.saved = payload;
       const current = latest.get(projectId);
-      if (current && draftSignature(current.value) === signature)
-        clearChatDraftBackup(projectId, current.value.conversationId);
+      if (current === draft) {
+        remove(draft.backup);
+        draft.backup = undefined;
+      } else if (current?.session === draft.session && current.backup &&
+                 readBackup(projectId, payload.conversationId)?.generation === current.backup.generation) {
+        current.backup.base = payload;
+        if (!chatDraftMemoryOnly(projectId)) store(current.backup, current.backup);
+      }
       if (forSend) draft.submitted = true;
     });
   pending.set(projectId, next);

@@ -69,6 +69,8 @@ export const assistant = {
   "assistant.panel.trace": "Trace",
   "assistant.panel.welcomeBody":
     "Describe a story, or type @ to add image, video, audio and text references.",
+  "assistant.panel.placementStorage": "Unable to save the placement record. Check browser storage permissions and free space, then try again.",
+  "assistant.panel.placeDocument": "Place original on canvas",
   "assistant.panel.composer": "Chat input",
   "assistant.panel.dropHint": "Release to add reference material",
   "assistant.panel.selectFiles": "Choose conversation reference files",
@@ -373,7 +375,12 @@ export const assistant = {
   "assistant.error.replyFailed":
     "The reply did not complete. Check the backend log.",
   "assistant.error.runtimeRemoved": "The previous agent engine was removed; choose a model to continue.",
-  "assistant.error.draft": "Could not save the draft; the current content is kept on this device and can be recovered after refresh: {detail}",
+  "assistant.error.draft": "Could not save the draft. {detail}",
+  "assistant.draft.conflict": "The saved draft changed. Compare it in the composer with the local draft below.",
+  "assistant.draft.local": "Local draft",
+  "assistant.draft.restore": "Use local changes",
+  "assistant.draft.discard": "Discard local changes",
+  "assistant.draft.memoryOnly": "This tab holds the only copy of your draft. Copy it before refreshing or closing this page.",
   "assistant.error.tooManyReferences": "This batch exceeds the message limit. No references were added.",
   "assistant.error.batchNotInserted": "{detail} Nothing was inserted.",
   "assistant.error.noUsableAssets": "The selected nodes have no usable assets; nothing was inserted.",

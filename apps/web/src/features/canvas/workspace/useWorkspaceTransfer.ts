@@ -10,7 +10,7 @@ import {
   type CanvasSource,
 } from "../../../backend/canvasSources";
 import { creationClient } from "../../../backend/creationClient.ts";
-import { getEditingState } from "../../../backend/editSession.ts";
+import { getEditingState, isHandoffLocked } from "../../../backend/editSession.ts";
 import { fingerprint } from "../../../backend/generation.ts";
 
 import {
@@ -586,7 +586,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
   type PasteDestination = ReturnType<typeof pasteDestination>;
   const canPasteInto = ({ id, installedAt }: PasteDestination) =>
     mounted.current && !switchPending.current && projectInstallVersion.current === installedAt &&
-    historyRef.current.present.id === id && getEditingState(id)?.mode !== "preview";
+    historyRef.current.present.id === id && getEditingState(id)?.mode !== "preview" && !isHandoffLocked(id);
   const requirePasteDestination = (visit: PasteDestination) => {
     if (!canPasteInto(visit)) throw new DOMException("Clipboard destination changed", "AbortError");
   };
@@ -680,6 +680,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
     ids: string[],
     mode: "paste" | "duplicate" = "paste",
   ) => {
+    if (isHandoffLocked(before.id)) return;
     if (mode === "paste") flushSync(() => change(() => after));
     else change(() => after);
     void persist(before, false);
@@ -1163,7 +1164,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
 
   useEffect(() => {
     const belongsToCanvas = (event: ClipboardEvent) => {
-      if (!rt.canvasVisible || event.defaultPrevented || !ready || switchPending.current ||
+      if (!rt.canvasVisible || event.defaultPrevented || !ready || switchPending.current || isHandoffLocked(doc.id) ||
           editing || preview || rt.activeAction || rt.rename || rt.settingsOpen || rt.help)
         return false;
       const active = document.activeElement;
