@@ -631,6 +631,45 @@ def check_text_only_turns_keep_snapshot_fast_path_above_media_cap(tmp_path, monk
     assert fallback.snapshot_source == 'full-render'
 
 
+def test_prepare_memory_context_falls_back_when_asset_basis_changes(tmp_path):
+    from opendirector.domain.creation.assets import AssetRef
+
+    asset_id = uuid4()
+    fingerprint = 'sha256:' + 'a' * 64
+    assets = {str(asset_id): _asset(asset_id, fingerprint)}
+    root = tmp_path / 'project'
+    root.mkdir()
+    store = MemoryStore(root)
+    store.append_record(record(1, kind='preference', text='keep framing'))
+    store.append_record(_asset_evidence(
+        2, text='observation with old asset',
+        asset_ref=AssetRef(assetId=asset_id, revision=1, fingerprint=fingerprint, kind='image'),
+    ).model_copy(update={'summary': 'observation with old asset'}))
+    versions, _ = store.read_versions()
+    index = fold(versions)
+    snapshot = agent_memory.build_context_snapshot(
+        index, config_fingerprint=FINGERPRINT, assets=assets,
+        require_config=True, require_assets=True)
+    assert store.write_context_index(snapshot) is True
+    cached = prepare_memory_context(
+        store, 'auto', assets=assets, config_fingerprint=FINGERPRINT)
+    assert cached.snapshot_source == 'context-index'
+    assert 'keep framing' in cached.prefix
+    assert 'observation with old asset' in cached.prefix
+
+    changed = {str(asset_id): _asset(asset_id, 'sha256:' + 'b' * 64, revision=2)}
+    expected = render_envelope(
+        versions, [], max_bytes=ENVELOPE_HARD_BYTES - len(MEMORY_SEPARATOR.encode('utf-8')),
+        assets=changed, config_fingerprint=FINGERPRINT,
+        require_config=True, require_assets=True)
+    fallback = prepare_memory_context(
+        store, 'auto', assets=changed, config_fingerprint=FINGERPRINT)
+    assert fallback.snapshot_source == 'full-render'
+    assert fallback.prefix == expected.text
+    assert 'keep framing' in fallback.prefix
+    assert 'observation with old asset' not in fallback.prefix
+
+
 def test_media_snapshot_serialized_byte_cap_marks_incomplete(tmp_path):
     from opendirector.domain.creation.assets import AssetRef
 

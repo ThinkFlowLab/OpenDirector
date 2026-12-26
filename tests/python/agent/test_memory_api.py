@@ -630,13 +630,29 @@ def test_confirm_guard_prevents_retired_directory_recreation(tmp_path_factory):
 def check_confirm_guard_prevents_retired_directory_recreation(api, monkeypatch, tmp_path):
     client, app, project, pid, project_dir, session = api
     original_lease = LocalProjects.lease_db_write
+    holder = {'thread': None}
+    holder_lock = threading.Lock()
+    retire_blocked = threading.Event()
+    retire_observed = threading.Event()
 
     @contextmanager
-    def extended_lease(self, *, timeout=20.0):
+    def observed_lease(self, *, timeout=20.0):
+        with holder_lock:
+            contended = holder['thread'] is not None and holder['thread'] != threading.get_ident()
+        if contended:
+            retire_blocked.set()
+            retire_observed.set()
         with original_lease(self, timeout=20.0) as db:
-            yield db
+            with holder_lock:
+                previous = holder['thread']
+                holder['thread'] = threading.get_ident()
+            try:
+                yield db
+            finally:
+                with holder_lock:
+                    holder['thread'] = previous
 
-    monkeypatch.setattr(LocalProjects, 'lease_db_write', extended_lease)
+    monkeypatch.setattr(LocalProjects, 'lease_db_write', observed_lease)
     command = {'type': 'asset.writeText', 'commandId': str(uuid4()), 'projectId': str(pid),
                'payload': {'name': 'shot.md', 'text': 'wide'}}
     assert client.post(project + '/commands', json=command).json()['status'] == 'applied'
@@ -645,8 +661,6 @@ def check_confirm_guard_prevents_retired_directory_recreation(api, monkeypatch, 
                    fingerprint=asset['fingerprint'], kind=asset['kind'])
     store = MemoryStore(project_dir)
     observation_id = _api_observation(store, pid, CONVERSATION_A, ref, summary='confirm race')
-    records_before = store.records_path.read_bytes() if store.records_path.exists() else None
-    state_before = store.state_path.read_bytes() if store.state_path.exists() else None
     archive = tmp_path / 'archived-confirm-project'
     monkeypatch.setattr(recycle, 'remove', lambda path, *, recoverable: path.rename(archive))
     paused = threading.Event()
@@ -703,9 +717,12 @@ def check_confirm_guard_prevents_retired_directory_recreation(api, monkeypatch, 
                 trash_result['error'] = error
             finally:
                 trash_done.set()
+                retire_observed.set()
 
         pool.submit(retire)
-        retired_first = trash_done.wait(1.0)
+        assert retire_observed.wait(5)
+        assert retire_blocked.is_set()
+        assert not trash_done.is_set()
         allow_write.set()
         result = pending.result(timeout=10)
         assert trash_done.wait(10)
@@ -714,19 +731,10 @@ def check_confirm_guard_prevents_retired_directory_recreation(api, monkeypatch, 
         trashed = trash_result['response']
         assert trashed.status_code == 200, trashed.text
         assert trashed.json()['status'] != 'rejected', trashed.text
-        if retired_first:
-            assert result.status_code in {404, 409}, result.text
-            assert not project_dir.exists()
-            archived = MemoryStore(archive)
-            current_records = archived.records_path.read_bytes() if archived.records_path.exists() else None
-            assert current_records == records_before
-            if state_before is not None:
-                assert archived.state_path.read_bytes() == state_before
-        else:
-            assert result.status_code == 200, result.text
-            assert not project_dir.exists()
-            assert archive.is_dir()
-            assert len(MemoryStore(archive).read_versions()[0]) == 1
+        assert result.status_code == 200, result.text
+        assert not project_dir.exists()
+        assert archive.is_dir()
+        assert len(MemoryStore(archive).read_versions()[0]) == 1
     finally:
         allow_write.set()
         pool.shutdown()
