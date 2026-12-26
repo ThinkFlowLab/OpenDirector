@@ -13,6 +13,11 @@ import { messages, localeFor } from './locale.mjs';
 import { commandPath } from './command.mjs';
 import { showCommandGuide } from './command-guide.mjs';
 import { permissionGranted } from './permissions.mjs';
+import {
+  chooseProjectsDirectory, defaultProjectsRoot, isProjectsDirectoryError,
+  projectsDirectorySnapshot, readProjectsDirectoryPreference, recoverProjectsDirectory,
+  resolveProjectsDirectoryDefaults, resolveProjectsDirectoryState, restoreDefaultProjectsDirectory,
+} from './projects-directory.mjs';
 
 app.setName('OpenDirector');
 const desktopChrome = ['darwin', 'win32'].includes(process.platform);
@@ -50,6 +55,16 @@ catch (error) { if (error.code !== 'ENOENT') log.write(`Locale read failed: ${er
 try { migrationDeferred = readFileSync(deferredMigration, 'utf8') === 'true'; }
 catch (error) { if (error.code !== 'ENOENT') log.write('Legacy migration preference could not be read\n'); }
 
+const envDefaultProjectsRootPath = defaultProjectsRoot({ env: process.env });
+let projectsDirectory = null;
+let projectsDirectoryError = null;
+let activeProjectsRoot = null;
+try { projectsDirectory = readProjectsDirectoryPreference(userData, log); }
+catch (error) { projectsDirectoryError = error; }
+let { defaultRoot: effectiveDefaultProjectsRoot, saved: initialProjectsDirectory } =
+  resolveProjectsDirectoryDefaults({ envDefaultRoot: envDefaultProjectsRootPath, saved: projectsDirectory, userData, log });
+projectsDirectory = initialProjectsDirectory;
+
 const updates = createUpdates({
   directory: userData, packaged: app.isPackaged, current: app.getVersion(),
   log: message => log.write(`Updates: ${message}\n`),
@@ -83,6 +98,66 @@ function showMainWindow() {
 function destroyMainWindow() {
   liveWindow()?.destroy();
 }
+
+function projectsDirectoryState() {
+  const active = activeProjectsRoot ?? projectsDirectory ?? effectiveDefaultProjectsRoot;
+  return projectsDirectorySnapshot({ active, saved: projectsDirectory, defaultRoot: effectiveDefaultProjectsRoot });
+}
+
+async function hostFolderSnapshot() {
+  if (!host?.url) return null;
+  try {
+    const response = await fetch(new URL('/api/settings/folders', host.url), {
+      headers: { 'X-OpenDirector-Request': '1' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+async function refreshProjectsDirectory() {
+  const folders = await hostFolderSnapshot();
+  if (!folders) return;
+  const resolved = resolveProjectsDirectoryState({
+    folders, envDefaultRoot: envDefaultProjectsRootPath, saved: projectsDirectory, userData, log,
+  });
+  if (!resolved) return;
+  effectiveDefaultProjectsRoot = resolved.defaultRoot;
+  projectsDirectory = resolved.saved;
+  activeProjectsRoot = resolved.active;
+}
+
+ipcMain.handle('desktop:projects-directory', async event => {
+  if (!trusted(event)) return null;
+  await refreshProjectsDirectory();
+  return projectsDirectoryState();
+});
+ipcMain.handle('desktop:projects-directory-choose', async event => {
+  if (!trusted(event)) return null;
+  await refreshProjectsDirectory();
+  const result = await chooseProjectsDirectory({
+    dialog, window: liveWindow(), userData, defaultRoot: effectiveDefaultProjectsRoot,
+    active: activeProjectsRoot ?? projectsDirectory ?? effectiveDefaultProjectsRoot,
+    saved: projectsDirectory, text: text(), log,
+  });
+  projectsDirectory = result.saved;
+  return { status: result.status, snapshot: result.snapshot };
+});
+ipcMain.handle('desktop:projects-directory-restore', async event => {
+  if (!trusted(event)) return null;
+  await refreshProjectsDirectory();
+  const result = restoreDefaultProjectsDirectory({
+    userData, defaultRoot: effectiveDefaultProjectsRoot,
+    active: activeProjectsRoot ?? projectsDirectory ?? effectiveDefaultProjectsRoot,
+    saved: projectsDirectory, log,
+  });
+  projectsDirectory = result.saved;
+  return { status: result.status, snapshot: result.snapshot };
+});
 
 function trusted(event) {
   const current = liveWindow();
@@ -209,6 +284,7 @@ async function manageCommand() {
 }
 
 async function start() {
+  if (projectsDirectoryError) throw projectsDirectoryError;
   void updates.start();
   powerMonitor.on('resume', updates.resume);
   app.once('will-quit', updates.stop);
@@ -218,11 +294,22 @@ async function start() {
   if (manifest.version !== 1 || manifest.platform !== process.platform || manifest.arch !== process.arch) throw new Error('Runtime platform does not match this application');
   const hostEnv = await resolveHostEnv({ runtimeBin: join(runtime, 'bin'), log });
   hostEnv.OPENDIRECTOR_DESKTOP_USER_DATA = userData;
+  activeProjectsRoot = projectsDirectory ?? effectiveDefaultProjectsRoot;
   host = new Host({ python: join(runtime, manifest.python), log,
     env: { ...hostEnv, OPENDIRECTOR_DESKTOP_EXECUTABLE: process.execPath }, updates,
+    projectsRoot: projectsDirectory ?? undefined,
     onExit: () => { if (!quitting) void fatal(new Error(text().interrupted)); },
   });
-  ({ workspace, migrationAvailable } = await host.ready);
+  const ready = await host.ready;
+  workspace = ready.workspace;
+  migrationAvailable = ready.migrationAvailable ?? false;
+  ({ defaultRoot: effectiveDefaultProjectsRoot, saved: projectsDirectory } = resolveProjectsDirectoryDefaults({
+    envDefaultRoot: envDefaultProjectsRootPath,
+    saved: projectsDirectory,
+    hostDefaultRoot: ready.defaultProjectsRoot,
+    userData, log,
+  }));
+  activeProjectsRoot = ready.projectsRoot ?? activeProjectsRoot;
   const ownedSession = session.fromPartition('persist:opendirector');
   ownedSession.setPermissionCheckHandler((_contents, permission, requestingOrigin) =>
     permissionGranted(permission, requestingOrigin));
@@ -365,11 +452,27 @@ function applyBackdrop() {
 
 async function fatal(error) {
   if (quitting) return;
-  log.write(`Host failure: ${error.message}\n`);
+  log.write(`Host failure: ${error.code ?? error.message}\n`);
   migration?.destroy();
   await host?.stop();
   if (process.argv.includes('--smoke')) { app.exit(1); return; }
-  await dialog.showMessageBox({ type: 'error', message: text().startup, detail: `${error.message}\n${logFile}`, buttons: [text().close] });
+  if (isProjectsDirectoryError(error)) {
+    const outcome = await recoverProjectsDirectory({
+      error, dialog, window: liveWindow(), userData, defaultRoot: effectiveDefaultProjectsRoot,
+      active: activeProjectsRoot ?? projectsDirectory ?? effectiveDefaultProjectsRoot,
+      saved: projectsDirectory, text: text(), log,
+    });
+    projectsDirectory = outcome.saved;
+    quitting = true;
+    destroyMainWindow();
+    if (outcome.action === 'relaunch') {
+      app.relaunch();
+      app.exit(0);
+    } else app.quit();
+    return;
+  }
+  await dialog.showMessageBox({ type: 'error', message: text().startup,
+    detail: `${error.message}\n${logFile}`, buttons: [text().close] });
   quitting = true;
   app.quit();
 }

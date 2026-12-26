@@ -25,6 +25,24 @@ interface WorkspaceLocation {
   custom: boolean;
   restartRequired: boolean;
   change: "folder" | "cache" | null;
+  projectsRoot?: string;
+  stateRoot?: string;
+}
+
+export function workspaceFolderControls({
+  key,
+  location,
+}: {
+  key: FolderKey;
+  location: WorkspaceLocation;
+}) {
+  const overridden = key === "OPENDIRECTOR_ROOT" && !!location.projectsRoot;
+  return {
+    overridden,
+    canChoose: !overridden,
+    canReset: !overridden && location.custom,
+    overrideNote: overridden ? { path: location.projectsRoot!, state: location.stateRoot ?? location.current } : null,
+  };
 }
 
 export interface Location {

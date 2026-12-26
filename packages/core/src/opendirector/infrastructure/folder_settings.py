@@ -71,8 +71,11 @@ def describe(current: Location, desired: Location, cache: Location | None = None
 
 
 class FolderSettings:
-    def __init__(self, startup: FolderSnapshot):
+    def __init__(self, startup: FolderSnapshot, projects_root: Path | None = None,
+                 state_root: Path | None = None):
         self.startup = startup
+        self.projects_root = projects_root
+        self.state_root = state_root
 
     def opened(self) -> None:
         project = self.startup.active.workspace
@@ -86,7 +89,11 @@ class FolderSettings:
 
     def snapshot(self) -> dict:
         active, pending = self.startup.active, self.startup.pending()
-        return {'OPENDIRECTOR_ROOT': describe(active.workspace, pending.workspace),
+        workspace = describe(active.workspace, pending.workspace)
+        if self.projects_root is not None:
+            workspace['projectsRoot'] = str(self.projects_root)
+            workspace['stateRoot'] = str(self.state_root or self.startup.repository)
+        return {'OPENDIRECTOR_ROOT': workspace,
                 'HF_HOME': describe(active.home, pending.home, active.hub, pending.hub)}
 
     def browse(self, query: FolderBrowse) -> dict:

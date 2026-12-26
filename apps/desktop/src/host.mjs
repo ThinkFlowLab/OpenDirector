@@ -10,14 +10,22 @@ export const eventSchema = z.discriminatedUnion('type', [
     return url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port !== '' &&
       url.pathname === '/' && !url.username && !url.password && !url.search && !url.hash;
   }), runtime: z.record(z.string(), z.string()), workspace: z.string().min(1).nullable(),
-    migrationAvailable: z.boolean().default(false) }),
-  z.object({ type: z.literal('fatal'), version: z.literal(1), message: z.string() }),
+    migrationAvailable: z.boolean().default(false), projectsRoot: z.string().min(1).optional(),
+    defaultProjectsRoot: z.string().min(1).optional() }),
+  z.object({ type: z.literal('fatal'), version: z.literal(1), message: z.string(),
+    code: z.string().min(1).max(64).optional() }),
   z.object({ type: z.literal('inspection'), requestId: z.number().int().positive(),
     agents: z.number().int().nonnegative(), generations: z.number().int().nonnegative(), tools: z.number().int().nonnegative() }),
   z.object({ type: z.literal('updates'), requestId: z.number().int().positive(),
     action: z.enum(['snapshot', 'check', 'automatic', 'skip']), value: z.union([z.boolean(), z.string().max(64), z.null()]) }),
   z.object({ type: z.literal('shutdown-complete') }),
 ]);
+
+export function hostFatalError(event) {
+  const error = new Error(event.message);
+  if (event.code) error.code = event.code;
+  return error;
+}
 
 export function startupDeadline(expire, platform = process.platform) {
   const started = Date.now();
@@ -51,7 +59,7 @@ export class Host {
   stopping = false;
   shutdownComplete = false;
 
-  constructor({ python, env, directory, log, onExit, port, updates }) {
+  constructor({ python, env, directory, log, onExit, port, updates, projectsRoot }) {
     this.child = spawn(python, ['-I', '-B', '-X', 'utf8', '-m', 'opendirector_api.desktop'], {
       cwd: directory, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
     });
@@ -72,7 +80,7 @@ export class Host {
             resolve(event);
           } else if (event.type === 'fatal') {
             deadline.close();
-            reject(new Error(event.message));
+            reject(hostFatalError(event));
           } else if (event.type === 'shutdown-complete') {
             this.shutdownComplete = true;
           } else if (event.type === 'updates') {
@@ -97,7 +105,8 @@ export class Host {
       });
     });
     this.child.stdin.on('error', () => {}); // Exit is reported by the child close event.
-    const init = { type: 'initialize', version: 1, port, migrationToken: this.#migrationToken };
+    const init = { type: 'initialize', version: 1, port, migrationToken: this.#migrationToken,
+      ...(projectsRoot ? { projectsRoot } : {}) };
     this.child.stdin.write(JSON.stringify(init) + '\n');
   }
 

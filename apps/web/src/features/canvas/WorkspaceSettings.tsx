@@ -1,3 +1,4 @@
+import { workspaceFolderControls } from "../../backend/folders";
 import { enterWorkspace, LeaveWorkspace } from "./folderSwitch";
 import type { DiskSpace, FolderKey, FolderLocations, FolderSource } from "../../backend/folders";
 import { useContext, useEffect, useState } from "react";
@@ -92,9 +93,11 @@ export function WorkspaceSettings({ setup, onChanged }: {
       {fields.map(([key, label, hint]) => {
         const location = locations?.[key];
         if (!location) return null;
+        const controls = workspaceFolderControls({ key, location });
         const pending = location.restartRequired;
-        const clear = location.custom && !editing && (
-          <button className="cw-settings-button cw-settings-button-quiet" disabled={busy} onClick={() => void save(key, null)}>
+        const clear = location.custom && !editing && (controls.overrideNote || controls.canReset) && (
+          <button className="cw-settings-button cw-settings-button-quiet"
+            disabled={busy || !!controls.overrideNote} onClick={() => void save(key, null)}>
             {t("settings.workspaceReset")}
           </button>
         );
@@ -127,12 +130,19 @@ export function WorkspaceSettings({ setup, onChanged }: {
                 <p>{t(hint)}</p>
                 {!pending && clear}
               </details>
+              {controls.overrideNote && (
+                <p className="cw-settings-notice" role="note">
+                  {t("settings.workspaceProjectsOverride", controls.overrideNote)}
+                </p>
+              )}
             </div>
             {pending && clear}
-            <button className="cw-settings-button" disabled={busy}
-              onClick={() => { setError(""); setEditing(key); }}>
-              {t("settings.workspaceChoose")}
-            </button>
+            {(controls.canChoose || controls.overrideNote) && (
+              <button className="cw-settings-button" disabled={busy || !!controls.overrideNote}
+                onClick={() => { setError(""); setEditing(key); }}>
+                {t("settings.workspaceChoose")}
+              </button>
+            )}
           </div>
         );
       })}

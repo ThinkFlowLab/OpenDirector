@@ -91,7 +91,11 @@ def create_app(store: LocalProjects | None = None, chat_provider=None, generatio
                lan_access: LanAccess | None = None) -> FastAPI:
     from .live_folders import LiveFolders
 
+    projects_override = getattr(store, 'projects_root_override', None)
+
     def build(initial=None, backend=None):
+        if initial is None and projects_override is not None:
+            initial = LocalProjects(startup_folders().repository, projects_root=projects_override)
         return _build_app(initial, chat_provider, generation_provider, capability_probe,
                           backend, desktop_updates, desktop_media, pick_media, lan_access)
 
@@ -431,7 +435,9 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
             auth_mode=value.authMode, proxy_mode=value.proxyMode, video_adapter=value.videoAdapter,
             capability_auto_check=value.capabilityAutoCheck)
 
-    folders = FolderSettings(startup)
+    projects_override = getattr(store, 'projects_root_override', None)
+    folders = FolderSettings(startup, projects_root=projects_override,
+                             state_root=store.repository if projects_override else None)
     app.state.folder_settings = folders
 
     def check_runtimes():
