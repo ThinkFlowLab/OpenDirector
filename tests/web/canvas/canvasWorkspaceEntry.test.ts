@@ -177,7 +177,29 @@ test("Canvas Workspace Entry — upload picker accept follows node kind and subj
           nodeType: "text",
         }) as { accept: string }
       ).accept,
-      ".txt,.md,.markdown",
+      ".txt,.md,.markdown,.srt",
+    );
+    assert.equal(
+      (
+        uploadPickerPlan({
+          hasTarget: true,
+          locked: false,
+          generating: false,
+          nodeType: "video",
+        }) as { accept: string }
+      ).accept,
+      "video/*,.mkv",
+    );
+    assert.equal(
+      (
+        uploadPickerPlan({
+          hasTarget: true,
+          locked: false,
+          generating: false,
+          nodeType: "file",
+        }) as { accept: string }
+      ).accept,
+      "",
     );
     assert.equal(
       (

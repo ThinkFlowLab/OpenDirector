@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { CreationClient, type CreationOperation } from "../../../apps/web/src/backend/creationClient.ts";
 import { assetSource } from "../../../apps/web/src/backend/assetSource.ts";
+import { RULE_FACTS } from "../../../apps/web/src/contracts/ruleFacts.generated.ts";
 import { CreationProjection } from "../../../apps/web/src/backend/creationProjection.ts";
 import type {
   EditorDocument,
@@ -775,8 +776,8 @@ const resource: CanvasResource = {
   mimeType: "video/webm",
 };
 
-test("Editor Media — imports fall back only for missing or generic MIME and preserve explicit types", async () => {
-  // imports fall back only for missing or generic MIME and preserve explicit types
+test("Editor Media — known extensions win while browser MIME fills unknown extensions", async () => {
+  // known extensions win while browser MIME fills unknown extensions
   {
     for (const type of ["", "application/octet-stream"]) {
       for (const [name, kind, mimeType] of [
@@ -793,11 +794,15 @@ test("Editor Media — imports fall back only for missing or generic MIME and pr
     }
     assert.deepEqual(
       classifyImportFile({ name: "photo.jpg", type: "application/pdf" }),
-      { kind: "file", mimeType: "application/pdf" },
+      { kind: "image", mimeType: "image/jpeg" },
     );
     assert.deepEqual(
       classifyImportFile({ name: "photo.bin", type: " IMAGE/PNG " }),
       { kind: "image", mimeType: "image/png" },
+    );
+    assert.deepEqual(
+      classifyImportFile({ name: "page.html", type: "text/html" }),
+      { kind: "file", mimeType: "text/html" },
     );
     assert.deepEqual(classifyImportFile({ name: "unknown.xyz", type: "" }), {
       kind: "file",
@@ -842,6 +847,47 @@ test("Editor Media — imports fall back only for missing or generic MIME and pr
     }
   }
 });
+test("Editor Media — shared format matrix classifies every extension consistently", () => {
+  for (const format of RULE_FACTS.uploadFormats) {
+    for (const type of ["", "application/octet-stream", "application/pdf"]) {
+      assert.deepEqual(
+        classifyImportFile({
+          name: `sample.${format.extension.toUpperCase()}`,
+          type,
+        }),
+        { kind: format.kind, mimeType: format.mimeType },
+        `${format.extension}:${type}`,
+      );
+    }
+  }
+  for (const [ext, kind, mimeType] of [
+    ["txt", "text", "text/plain"],
+    ["md", "text", "text/markdown"],
+    ["markdown", "text", "text/markdown"],
+    ["srt", "text", "application/x-subrip"],
+    ["png", "image", "image/png"],
+    ["jpg", "image", "image/jpeg"],
+    ["gif", "image", "image/gif"],
+    ["webp", "image", "image/webp"],
+    ["heic", "image", "image/heic"],
+    ["heif", "image", "image/heif"],
+    ["mp4", "video", "video/mp4"],
+    ["mov", "video", "video/quicktime"],
+    ["mkv", "video", "video/x-matroska"],
+    ["webm", "video", "video/webm"],
+    ["mp3", "audio", "audio/mpeg"],
+    ["wav", "audio", "audio/wav"],
+    ["m4a", "audio", "audio/mp4"],
+    ["ogg", "audio", "audio/ogg"],
+    ["flac", "audio", "audio/flac"],
+    ["xyz", "file", ""],
+  ] as const)
+    assert.deepEqual(classifyImportFile({ name: `sample.${ext}`, type: "" }), {
+      kind,
+      mimeType,
+    });
+});
+
 async function loaderFixture(
   initialDuration: number,
   run: (getElement: () => Video) => Promise<void>,
