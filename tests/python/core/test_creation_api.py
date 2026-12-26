@@ -1301,6 +1301,74 @@ def test_browser_edit_handoff_expires_and_releases_pending_request(api, monkeypa
     assert status == {'id': pending['id'], 'status': 'rejected', 'reason': 'owner_closed'}
 
 
+def test_browser_edit_handoff_presence_requires_polling(api, monkeypatch):
+    from opendirector.infrastructure import local_projects
+
+    client, local = api
+    path, command, _ = create(client)
+    owner, requester = _open_preview_pair(client, path)
+    now = [local_projects.time.time()]
+    monkeypatch.setattr(local_projects.time, 'time', lambda: now[0])
+    handoff = _start_handoff(client, path, requester)['handoff']
+    with local.lease_db_read() as db:
+        presence = db.execute('SELECT expires FROM sessions WHERE id=?',
+                              (requester['X-OpenDirector-Session'],)).fetchone()
+        assert presence['expires'] <= now[0] + local.HANDOFF_PRESENCE_SECONDS + 0.01
+        assert presence['expires'] < now[0] + local.HANDOFF_SECONDS
+    # Polling refreshes the short presence lease before it lapses.
+    now[0] += 1.0
+    status = client.get(path + f'/edit-session/handoffs/{handoff["id"]}', headers=requester)
+    assert status.json() == {'id': handoff['id'], 'status': 'pending', 'reason': ''}
+    with local.lease_db_read() as db:
+        refreshed = db.execute('SELECT expires FROM sessions WHERE id=?',
+                               (requester['X-OpenDirector-Session'],)).fetchone()
+        assert refreshed['expires'] > now[0] + 1.0
+    now[0] += 1.5
+    status = client.get(path + f'/edit-session/handoffs/{handoff["id"]}', headers=requester)
+    assert status.json() == {'id': handoff['id'], 'status': 'pending', 'reason': ''}
+    now[0] += 1.0
+    assert client.post(
+        path + f'/edit-session/handoffs/{handoff["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'preview'}
+    assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'edit'}
+    assert client.delete('/api/creation/sessions/' + requester['X-OpenDirector-Session'],
+                         headers=requester).is_success
+
+    # Stopping polling and leaving the session row in place lets its short
+    # presence lease lapse long before the handoff timeout; confirmation keeps
+    # the old editor's lease and never grants the departed requester a lease.
+    owner, requester = _open_preview_pair(client, path)
+    started = now[0]
+    stopped = _start_handoff(client, path, requester)['handoff']
+    with local.lease_db_read() as db:
+        presence = db.execute('SELECT expires FROM sessions WHERE id=?',
+                              (requester['X-OpenDirector-Session'],)).fetchone()
+        assert presence['expires'] < started + local.HANDOFF_SECONDS
+    now[0] = started + local.HANDOFF_PRESENCE_SECONDS + 0.5
+    assert now[0] < started + local.HANDOFF_SECONDS
+    assert client.post(
+        path + f'/edit-session/handoffs/{stopped["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'edit'}
+    status = client.get(path + f'/edit-session/handoffs/{stopped["id"]}', headers=requester).json()
+    assert status == {'id': stopped['id'], 'status': 'rejected', 'reason': 'canceled'}
+    with local.transaction() as db:
+        assert local.editor(db, command['projectId'])['id'] == owner['X-OpenDirector-Session']
+        requester_row = db.execute('SELECT editing, expires FROM sessions WHERE id=?',
+                                   (requester['X-OpenDirector-Session'],)).fetchone()
+        assert requester_row['editing'] == 0 and requester_row['expires'] <= now[0]
+    assert client.get(path + '/edit-session', headers=owner).json() == {'mode': 'edit'}
+    # A fresh request refreshes presence and succeeds.
+    retry = _start_handoff(client, path, requester)['handoff']
+    assert retry['id'] != stopped['id']
+    assert client.post(
+        path + f'/edit-session/handoffs/{retry["id"]}/confirm',
+        json={'accepted': True}, headers=owner,
+    ).json() == {'mode': 'preview'}
+    assert client.get(path + '/edit-session', headers=requester).json() == {'mode': 'edit'}
+
+
 def test_browser_edit_handoff_keeps_accepted_agent_session(api):
     client, local = api
     path, command, _ = create(client)

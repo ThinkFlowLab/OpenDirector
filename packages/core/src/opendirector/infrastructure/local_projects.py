@@ -437,7 +437,7 @@ class LocalProjects:
                 if not allow_preview:
                     raise ProjectError("该项目正在其他窗口中打开，请先关闭后再试。", 409, code="project_open_elsewhere")
                 self._upsert_preview_session(db, project, session, client_partition=client_partition,
-                                             page_id=page_id, now=now)
+                                             page_id=page_id, now=now, ttl=self.HANDOFF_PRESENCE_SECONDS)
                 return False
         if editor:
             if editor["path"] != project["path"]:
@@ -465,8 +465,10 @@ class LocalProjects:
         )
         return True
 
-    def _upsert_preview_session(self, db, project, session, *, client_partition='', page_id='', now=None):
+    def _upsert_preview_session(self, db, project, session, *, client_partition='', page_id='',
+                                now=None, ttl=None):
         now = time.time() if now is None else now
+        expires = now + (self.LEASE_SECONDS if ttl is None else ttl)
         count = db.execute(
             "SELECT count(*) FROM session_streams WHERE session_id=? AND project_id=?",
             (session, str(project["id"])),
@@ -478,7 +480,7 @@ class LocalProjects:
             "VALUES (?,?,?,?,?,?,?,'browser',0) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,"
             "expires=excluded.expires,path=excluded.path,client_partition=excluded.client_partition,"
             "conn_count=excluded.conn_count,detached_at=excluded.detached_at,kind='browser',editing=0",
-            (session, str(project["id"]), now + self.LEASE_SECONDS, project["path"], client_partition,
+            (session, str(project["id"]), expires, project["path"], client_partition,
              count, None if count else now),
         )
 
@@ -576,6 +578,8 @@ class LocalProjects:
         return self.editing_state(db, project['id'], session)
 
     HANDOFF_SECONDS = 30.0
+    # Refreshed by each status poll while the requesting window is alive.
+    HANDOFF_PRESENCE_SECONDS = 2.0
 
     @staticmethod
     def _finish_pending_handoffs(db, project_id, status, reason, now=None):
@@ -665,7 +669,7 @@ class LocalProjects:
                 }, False
             raise ProjectError('另一个窗口正在申请编辑权，请稍后重试。', 409, code='edit_handoff_in_progress')
         self._upsert_preview_session(db, project, session, client_partition=client_partition,
-                                     page_id=page_id, now=now)
+                                     page_id=page_id, now=now, ttl=self.HANDOFF_PRESENCE_SECONDS)
         handoff_id = str(uuid4())
         db.execute(
             "INSERT INTO edit_handoffs(id, project_id, from_session, to_session, to_partition, "
@@ -731,6 +735,11 @@ class LocalProjects:
             raise ProjectError('编辑交接请求不存在或已过期。', 404, code='edit_handoff_missing')
         if row['to_session'] != session:
             raise ProjectError('该交接请求不属于当前窗口。', 409, code='edit_handoff_forbidden')
+        if row['status'] == 'pending':
+            db.execute(
+                "UPDATE sessions SET expires=? WHERE id=? AND project_id=? AND editing=0",
+                (now + self.HANDOFF_PRESENCE_SECONDS, session, str(project_id)),
+            )
         return {'id': row['id'], 'status': row['status'], 'reason': row['reason']}
 
     def cancel_edit_handoff(self, db, project_id, handoff_id, session):
