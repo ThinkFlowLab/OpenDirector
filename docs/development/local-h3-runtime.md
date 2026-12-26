@@ -188,7 +188,7 @@ it. Redirects are not followed. The model picker shows these entries as a
 ComfyUI service instead of a local model, and a remote connection is not
 disabled when the local runtime is stopped.
 
-Connections saved by LocalH3Manager/MossManager use loopback URLs and remain
+Connections saved by H3LiteManager/MossManager use loopback URLs and remain
 managed connections: they still probe the local port, start the runtime before
 generation and send `X-OpenDirector-Token` on every runtime request.
 

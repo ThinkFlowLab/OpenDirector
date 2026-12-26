@@ -157,7 +157,7 @@ MOSS 支持用 `?accelerated=true` 将加速适配器计入计划。
 条目显示为 ComfyUI 服务而不是本地模型，
 本机运行时未启动时也不会禁用远程连接。
 
-由 LocalH3Manager/MossManager 保存的回环连接仍是托管连接：继续执行本机端口探活、
+由 H3LiteManager/MossManager 保存的回环连接仍是托管连接：继续执行本机端口探活、
 生成前启动运行时，并在每次运行时请求中携带 `X-OpenDirector-Token`。
 
 ## 生成契约
