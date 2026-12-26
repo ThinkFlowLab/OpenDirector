@@ -1882,6 +1882,7 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         image_capability = agent_capabilities.turn_capability(message['runtime'], plan.get('config'))
         config_fingerprint_value: str | None = None
         memory_injected_version: str | None = None
+        run = None
         references = tuple(message.get('turnReferences') or ())
         current_turn_references = tuple(message.get('turnReferences') or ())
 
@@ -2261,6 +2262,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         selected_skills=message.get('skills') or [],
                         skill_snapshot=message.get('skillSnapshot'),
                         skill_reads=skill_reads,
+                        skill_downgrades=run.skill_downgrades if run is not None else (),
+                        skill_read_telemetry=run.skill_read_telemetry if run is not None else None,
                     )
                     await asyncio.to_thread(agent_timing.write, plan['directory'], turn_id, timing,
                                             round(time.monotonic() - turn_started, 3),

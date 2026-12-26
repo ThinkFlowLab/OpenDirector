@@ -1,0 +1,49 @@
+{
+  "checksums": {
+    "SKILL.md": "5e5300abcef44b65e424c9c6e4803ed35b7dad03d8579341c28a24c9acbed47c",
+    "evals/evals.json": "95fb1da128627c6263d7035ea3a81a0b933425932c056c78e260a6bde5505b10",
+    "references/checklist.md": "9e2d242e39fc45e449ca86ddc36e70037feb33068c80b9a31d692b23cc67fa03"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [
+    "stage-script",
+    "stage-storyboard",
+    "stage-voice",
+    "stage-export"
+  ],
+  "description": {
+    "en-US": "Route a vertical short-drama episode through script, storyboard, voice and export stages with hook, continuity, subtitle safety and honest voice fallbacks.",
+    "zh-CN": "竖屏短剧全流程入口，围绕开场钩子、人物连续性、字幕安全区和配音降级组织脚本、分镜、配音与导出。"
+  },
+  "displayName": {
+    "en-US": "Vertical Short Drama",
+    "zh-CN": "竖屏短剧全流程"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "video-short-drama",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "95fb1da128627c6263d7035ea3a81a0b933425932c056c78e260a6bde5505b10",
+      "size": 4469
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/checklist.md",
+      "role": "reference",
+      "sha256": "9e2d242e39fc45e449ca86ddc36e70037feb33068c80b9a31d692b23cc67fa03",
+      "size": 251
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "selectable",
+  "version": "1.0.0"
+}

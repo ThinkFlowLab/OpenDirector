@@ -1,0 +1,44 @@
+{
+  "checksums": {
+    "SKILL.md": "885ad84a9648a9f0bdab3dbf2fbd68c3d72bff2ae520576a49f56143bc04d062",
+    "evals/evals.json": "0e489e540abbd89d29058d4d7621d94a0a3bc648122a44a962a8f58ce968b36b",
+    "references/checklist.md": "448faf5775c9ecef4cd1b8bc78841bdd6041c43e9bcd12ee132b086bcbe42993"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [],
+  "description": {
+    "en-US": "Turn a video brief into a timed narration and scene script with audience, objective, key points, on-screen text and handoff notes.",
+    "zh-CN": "把视频简报整理为带时长预算、受众目标、逐镜旁白与屏幕文字的脚本，并注明事实与交接项。"
+  },
+  "displayName": {
+    "en-US": "Video Script Stage",
+    "zh-CN": "视频 · 脚本阶段"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "stage-script",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "0e489e540abbd89d29058d4d7621d94a0a3bc648122a44a962a8f58ce968b36b",
+      "size": 2515
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/checklist.md",
+      "role": "reference",
+      "sha256": "448faf5775c9ecef4cd1b8bc78841bdd6041c43e9bcd12ee132b086bcbe42993",
+      "size": 324
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "dependency",
+  "version": "1.0.0"
+}

@@ -1,0 +1,102 @@
+{
+  "skill": "stage-script",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "stage-script-general",
+      "prompt": "Use stage-script to turn this general video brief into a timed script with narration and on-screen text. Write the final content in English and save the deliverable as a project asset named `script.md`.",
+      "fixtures": [],
+      "routing": {
+        "expect": [
+          "stage-script"
+        ],
+        "mustNot": [
+          "stage-export"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "script.md",
+          "timed scene"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "script.md"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stage-script-short-drama",
+      "prompt": "Use stage-script to draft a vertical short-drama episode with a three-second hook, character continuity and a cliffhanger. Write the final content in English and save the deliverable as a project asset named `script.md`.",
+      "fixtures": [],
+      "routing": {
+        "expect": [
+          "stage-script"
+        ],
+        "mustNot": [
+          "stage-voice"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "script.md",
+          "opening hook"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "script.md"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stage-script-ecommerce",
+      "prompt": "Use stage-script to write an ecommerce video script from verified product facts, price and offer without inventing claims. Write the final content in English and save the deliverable as a project asset named `script.md`.",
+      "fixtures": [],
+      "routing": {
+        "expect": [
+          "stage-script"
+        ],
+        "mustNot": [
+          "stage-storyboard"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "script.md",
+          "compliance checklist"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "script.md"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Generate the final MP4 export now.",
+      "routing": {
+        "mustNot": [
+          "stage-script"
+        ]
+      }
+    },
+    {
+      "prompt": "Choose a narrator voice and render all narration audio.",
+      "routing": {
+        "mustNot": [
+          "stage-script"
+        ]
+      }
+    }
+  ]
+}

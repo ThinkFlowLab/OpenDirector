@@ -1,0 +1,122 @@
+{
+  "skill": "stage-export",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "stage-export-general",
+      "prompt": "Use stage-export to assemble storyboard shots and narration into a verified MP4 with subtitles and an export manifest. Write the final content in English and save the deliverable as a project asset named `video.mp4` and `subtitles.srt`.",
+      "fixtures": [
+        "storyboard.md",
+        "voice-manifest.json"
+      ],
+      "routing": {
+        "expect": [
+          "stage-export"
+        ],
+        "mustNot": [
+          "stage-script"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "video.mp4",
+          "subtitles.srt",
+          "export-manifest.json"
+        ],
+        "commands": [
+          "ffprobe"
+        ],
+        "artifacts": [
+          {
+            "kind": "video",
+            "path": "video.mp4"
+          },
+          {
+            "kind": "document",
+            "path": "subtitles.srt"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stage-export-short-drama",
+      "prompt": "Use stage-export to compose the vertical short-drama episode with subtitles and check character audio sync. Write the final content in English and save the deliverable as a project asset named `video.mp4`.",
+      "fixtures": [
+        "storyboard.md",
+        "voice/line-01.mp3"
+      ],
+      "routing": {
+        "expect": [
+          "stage-export"
+        ],
+        "mustNot": [
+          "stage-script"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "video.mp4",
+          "subtitles.srt"
+        ],
+        "commands": [
+          "ffprobe"
+        ],
+        "artifacts": [
+          {
+            "kind": "video",
+            "path": "video.mp4"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stage-export-ecommerce",
+      "prompt": "Use stage-export to compile the product video with price overlays, voice-over and subtitles, then verify the file. Write the final content in English and save the deliverable as a project asset named `video.mp4`.",
+      "fixtures": [
+        "storyboard.md",
+        "product-shots/"
+      ],
+      "routing": {
+        "expect": [
+          "stage-export"
+        ],
+        "mustNot": [
+          "stage-storyboard"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "video.mp4",
+          "export-manifest.json"
+        ],
+        "commands": [
+          "ffprobe"
+        ],
+        "artifacts": [
+          {
+            "kind": "video",
+            "path": "video.mp4"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Rewrite the opening hook and timed scene table.",
+      "routing": {
+        "mustNot": [
+          "stage-export"
+        ]
+      }
+    },
+    {
+      "prompt": "Record per-line narration durations from the script.",
+      "routing": {
+        "mustNot": [
+          "stage-export"
+        ]
+      }
+    }
+  ]
+}

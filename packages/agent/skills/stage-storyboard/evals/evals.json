@@ -1,0 +1,109 @@
+{
+  "skill": "stage-storyboard",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "stage-storyboard-general",
+      "prompt": "Use stage-storyboard to turn script.md into a shot table with framing, camera motion, timing and on-screen text. Write the final content in English and save the deliverable as a project asset named `storyboard.md`.",
+      "fixtures": [
+        "script.md"
+      ],
+      "routing": {
+        "expect": [
+          "stage-storyboard"
+        ],
+        "mustNot": [
+          "stage-voice"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "storyboard.md",
+          "shot table"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "storyboard.md"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stage-storyboard-short-drama",
+      "prompt": "Use stage-storyboard to plan vertical short-drama shots while keeping character position, clothing and props continuous. Write the final content in English and save the deliverable as a project asset named `storyboard.md`.",
+      "fixtures": [
+        "script.md",
+        "characters.md"
+      ],
+      "routing": {
+        "expect": [
+          "stage-storyboard"
+        ],
+        "mustNot": [
+          "stage-export"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "storyboard.md",
+          "continuity notes"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "storyboard.md"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stage-storyboard-ecommerce",
+      "prompt": "Use stage-storyboard to plan product wide shots, detail close-ups, usage scenes and call-to-action frames from the script. Write the final content in English and save the deliverable as a project asset named `storyboard.md`.",
+      "fixtures": [
+        "script.md"
+      ],
+      "routing": {
+        "expect": [
+          "stage-storyboard"
+        ],
+        "mustNot": [
+          "stage-voice"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "storyboard.md",
+          "pending product assets"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "storyboard.md"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Synthesize the voice-over MP3 for each line.",
+      "routing": {
+        "mustNot": [
+          "stage-storyboard"
+        ]
+      }
+    },
+    {
+      "prompt": "Render and verify the final H.264 MP4 with ffprobe.",
+      "routing": {
+        "mustNot": [
+          "stage-storyboard"
+        ]
+      }
+    }
+  ]
+}

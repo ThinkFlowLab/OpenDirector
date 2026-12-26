@@ -1,0 +1,177 @@
+{
+  "skill": "video-short-drama",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "short-drama-full-flow",
+      "prompt": "Create a 90-second vertical short drama episode about a delivery driver who discovers a mysterious parcel, with a strong hook and cliffhanger. Write the final content in English and save the deliverable as a project asset named `video.mp4`.",
+      "fixtures": [
+        "characters.md"
+      ],
+      "routing": {
+        "expect": [
+          "video-short-drama",
+          "stage-script"
+        ],
+        "mustNot": [
+          "video-general",
+          "video-ecommerce",
+          "screenplay"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "script.md",
+          "storyboard.md",
+          "video.mp4"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "video",
+            "path": "video.mp4"
+          }
+        ]
+      }
+    },
+    {
+      "id": "short-drama-script-hook",
+      "prompt": "Write the opening hook and episode script, including a cliffhanger, for a vertical short drama about two rival chefs. Write the final content in English and save the deliverable as a project asset named `script.md`.",
+      "fixtures": [
+        "characters.md"
+      ],
+      "routing": {
+        "expect": [
+          "video-short-drama",
+          "stage-script"
+        ],
+        "mustNot": [
+          "stage-voice"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "script.md",
+          "opening hook",
+          "cliffhanger"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "script.md"
+          }
+        ]
+      }
+    },
+    {
+      "id": "short-drama-storyboard-continuity",
+      "prompt": "Plan the vertical storyboard shots and continuity for the short-drama script. Write the final content in English and save the deliverable as a project asset named `storyboard.md`.",
+      "fixtures": [
+        "script.md",
+        "characters.md"
+      ],
+      "routing": {
+        "expect": [
+          "video-short-drama",
+          "stage-storyboard"
+        ],
+        "mustNot": [
+          "stage-export"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "storyboard.md",
+          "continuity notes"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "document",
+            "path": "storyboard.md"
+          }
+        ]
+      }
+    },
+    {
+      "id": "short-drama-voice-narration",
+      "prompt": "Produce single-track narration audio and subtitle timings for the short-drama episode script. Write the final content in English and save the deliverable as a project asset named `voice/line-01.mp3`.",
+      "fixtures": [
+        "script.md"
+      ],
+      "routing": {
+        "expect": [
+          "video-short-drama",
+          "stage-voice"
+        ],
+        "mustNot": [
+          "stage-export"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "voice-manifest.json",
+          "subtitle cues"
+        ],
+        "commands": [],
+        "artifacts": [
+          {
+            "kind": "audio",
+            "path": "voice/line-01.mp3"
+          }
+        ]
+      }
+    },
+    {
+      "id": "short-drama-export-subtitles",
+      "prompt": "Export the vertical short-drama episode with readable subtitles and check sync in the rendered MP4. Write the final content in English and save the deliverable as a project asset named `video.mp4`.",
+      "fixtures": [
+        "storyboard.md",
+        "voice/line-01.mp3"
+      ],
+      "routing": {
+        "expect": [
+          "video-short-drama",
+          "stage-export"
+        ],
+        "mustNot": [
+          "stage-script"
+        ]
+      },
+      "expect": {
+        "objects": [
+          "video.mp4",
+          "subtitles.srt"
+        ],
+        "commands": [
+          "ffprobe"
+        ],
+        "artifacts": [
+          {
+            "kind": "video",
+            "path": "video.mp4"
+          }
+        ]
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "prompt": "Create a 30-second ecommerce ad highlighting product price, offer and buy-now CTA.",
+      "routing": {
+        "mustNot": [
+          "video-short-drama"
+        ]
+      }
+    },
+    {
+      "prompt": "Write a neutral narrated explainer about how bridges carry loads.",
+      "routing": {
+        "mustNot": [
+          "video-short-drama"
+        ]
+      }
+    }
+  ]
+}

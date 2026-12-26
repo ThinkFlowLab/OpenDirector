@@ -1,0 +1,49 @@
+{
+  "checksums": {
+    "SKILL.md": "aec256043d3beee5342b9acaeca24c4c3e29cce92d4d23965d711098aa3614ae",
+    "evals/evals.json": "11fe0ffdb88daf3abae323f078efdc68e1ca3927577836bc9bbb557cac76d017",
+    "references/checklist.md": "7aca0093c3aa6b4ab513c14f58e7e99f551414e3041e0467486139fac51d64c3"
+  },
+  "compatibleRuntime": [
+    "*"
+  ],
+  "dependencies": [
+    "stage-script",
+    "stage-storyboard",
+    "stage-voice",
+    "stage-export"
+  ],
+  "description": {
+    "en-US": "Route a product video through script, storyboard, voice and export stages with verifiable product facts, benefit proof, offer and call-to-action compliance.",
+    "zh-CN": "电商短视频全流程入口，基于可核验商品事实组织痛点、卖点、证明、优惠与行动号召，并标注商品素材缺口。"
+  },
+  "displayName": {
+    "en-US": "Ecommerce Video",
+    "zh-CN": "电商短视频全流程"
+  },
+  "entry": "SKILL.md",
+  "license": "Apache-2.0",
+  "name": "video-ecommerce",
+  "promptOptimization": null,
+  "resources": [
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "evals/evals.json",
+      "role": "example",
+      "sha256": "11fe0ffdb88daf3abae323f078efdc68e1ca3927577836bc9bbb557cac76d017",
+      "size": 4515
+    },
+    {
+      "executable": false,
+      "load": "turn",
+      "path": "references/checklist.md",
+      "role": "reference",
+      "sha256": "7aca0093c3aa6b4ab513c14f58e7e99f551414e3041e0467486139fac51d64c3",
+      "size": 275
+    }
+  ],
+  "schemaVersion": 1,
+  "surface": "selectable",
+  "version": "1.0.0"
+}

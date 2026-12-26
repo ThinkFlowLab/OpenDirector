@@ -262,6 +262,38 @@ def test_turn_uses_frozen_v1_snapshot_when_skill_is_updated_during_run(tmp_path,
     client.close()
 
 
+
+def test_turn_audit_exposes_skill_downgrade_and_read_telemetry(tmp_path, monkeypatch):
+    client, path, local, project_id = make_environment(tmp_path, monkeypatch)
+    import_zip(client, 'plain', 1)
+    reads = []
+
+    async def stream(self, run):
+        run.skill_reads.append({
+            'kind': 'manifest', 'name': 'plain', 'digest': 'sha256:' + 'e' * 64,
+            'documentFingerprint': run.skills[0]['documentFingerprint'],
+        })
+        run.skill_downgrades.append({
+            'skill': 'plain', 'stage': 'stage-a', 'reason': 'stage_not_materialized',
+        })
+        run.skill_read_telemetry = 'unavailable'
+        reads.append(list(run.skill_reads))
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    turn_id = str(uuid4())
+    response = client.post(path + '/turns', json={
+        'id': turn_id, 'runtime': 'default', 'text': 'Use the skill', 'skills': ['plain']})
+    assert response.status_code == 200, response.text
+    audit = client.get(path + f'/turns/{turn_id}/audit').json()
+    assert audit['skills']['readTelemetry'] == 'unavailable'
+    assert audit['skills']['downgrade'] == [{
+        'stage': 'stage-a', 'skill': 'plain', 'reason': 'stage_not_materialized',
+    }]
+    assert audit['skills']['reads'][0]['kind'] == 'manifest'
+    assert audit['skills']['reads'][0]['digest'] == 'sha256:' + 'e' * 64
+    client.close()
+
 def test_deleted_skill_does_not_affect_running_turn_and_rejects_next_selection(tmp_path, monkeypatch):
     client, path, local, project_id = make_environment(tmp_path, monkeypatch)
     created = import_zip(client, 'vanishing', 1)

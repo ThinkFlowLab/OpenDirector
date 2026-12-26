@@ -12,6 +12,7 @@ from uuid import uuid4
 from opendirector.agent.context import RunContext
 from opendirector.agent.gateway import ToolGateway
 from opendirector.agent.skill_snapshot import prepare_skills, copy_skill_tree
+from opendirector.agent.skill_telemetry import dependency_downgrades
 from opendirector.agent.directory_links import link_directory, unlink_directory
 from opendirector.agent.tools import CLI_DISCOVERY, SUGGESTED_REPLIES, SYSTEM
 from opendirector.agent.canvas_links import canvas_link_rule
@@ -153,6 +154,11 @@ class JiuwenSwarmRuntime:
         work.mkdir(parents=True, exist_ok=session_id is not None)
         gateway.execution_directory = work
         gateway.roots = prepare_skills(work, run.skills)
+        run.skill_read_telemetry = 'unavailable'
+        for downgrade in dependency_downgrades(
+                run.selected_skills, run.skills, {path.name for path in gateway.roots}):
+            if downgrade not in run.skill_downgrades:
+                run.skill_downgrades.append(downgrade)
         queue = asyncio.Queue(maxsize=128)
         cancel = asyncio.Event()
         stopping = False
