@@ -3,6 +3,94 @@ import re
 from pydantic_core import PydanticCustomError
 
 CONTRACT_MESSAGES = {
+    'preview_expired': (
+        '项目或方案已更改，请重新预览并确认后再提交。',
+        'The project or plan changed. Preview again and confirm the new version before submitting.',
+    ),
+    'storyboard_save': (
+        '请在完整预览时保存草稿，去掉单镜参数并指定新的可写文件路径。',
+        'Save the full preview without --shot and choose a new writable file path.',
+    ),
+    'storyboard_revision': (
+        '请提供原草稿中的 1 至 12 个不同镜头 ID 及完整非空文本。文件上限为 524,288 字节。',
+        'Supply 1 to 12 distinct shot IDs from the original draft and their full nonblank text. Maximum 512 KiB of JSON.',
+    ),
+    'storyboard_draft': (
+        '请使用分镜预览保存的草稿和用户确认的版本。草稿文件上限为 4,194,304 字节。',
+        'Use the saved storyboard draft and its confirmed version. Draft files are limited to 4 MiB.',
+    ),
+    'canvas_run_layout_extent': (
+        '坐标或尺寸超出可排列范围，请缩小相关节点。',
+        'Canvas positions or dimensions are too large to arrange. Resize the affected items.',
+    ),
+    'storyboard_input': (
+        '请检查分镜方案格式。每场至少一镜，须填写镜号、文字和出处，时长须为正整数毫秒。文件上限为 524,288 字节。',
+        'Check the storyboard JSON, nonempty scenes, shot labels, text, citations and positive integer milliseconds. Maximum 512 KiB.',
+    ),
+    'storyboard_source': (
+        '请使用当前项目中已登记的文本或文件素材 ID。',
+        'Cite a registered text or file asset ID from this project.',
+    ),
+    'storyboard_range': (
+        '镜头序号超出范围，请按全片顺序从 1 开始选择。',
+        'Shot index out of range. Count from 1 across all scenes.',
+    ),
+    'storyboard_limit': (
+        '分镜节点超过单次批量操作上限，请按场次拆分。',
+        'Too many nodes for one batch. Split the storyboard by scene.',
+    ),
+    'csv_encoding': (
+        '文件编码不受支持。请另存为 UTF-8 编码的逗号分隔文件后重试。',
+        'Cannot decode this CSV. Save it as UTF-8 and try again.',
+    ),
+    'csv_invalid': (
+        '表格格式有误。请检查引号是否成对，或重新导出为逗号分隔的文本。',
+        'Invalid CSV. Check for unclosed quotes or export the file again as comma-separated text.',
+    ),
+    'csv_empty': (
+        '表格中没有可读内容。请添加数据后重试。',
+        'This CSV has no readable content. Add data and try again.',
+    ),
+    'csv_limit': (
+        '表格原件或读取结果超过 65,536 字节。请分成较小的文件后重试。',
+        'The CSV file or its read result exceeds 64 KiB. Split it into smaller files and try again.',
+    ),
+    'xlsx_invalid': (
+        '无法读取此工作簿。请检查文件是否损坏，另存为未加密的工作簿副本后重试。',
+        'Cannot read this workbook. Check for damage, save an unencrypted copy and try again.',
+    ),
+    'xlsx_empty': (
+        '可见工作表中没有可读单元格。请检查内容或取消隐藏所需工作表。',
+        'No readable cells in visible sheets. Check the contents or unhide the required sheet.',
+    ),
+    'xlsx_limit': (
+        '工作簿超出读取限制。请拆分工作表或缩小数据范围后重试。',
+        'Workbook exceeds the read limit. Split the sheets or reduce the data range and try again.',
+    ),
+    'asset_not_readable': (
+        '无法读取该素材。请选择支持的文档、工作簿、逗号分隔文件或不超过 65,536 字节的文本素材。',
+        'Cannot read this asset. Choose DOCX, XLSX, CSV or a text asset up to 64 KB (65,536 bytes).',
+    ),
+    'docx_invalid': (
+        '无法解析此文件。请用文字处理软件打开文档，另存为未加密的副本后重试。',
+        'Cannot parse this file. Open it in Word and save it as an unencrypted DOCX.',
+    ),
+    'docx_empty': (
+        '未找到可读的正文段落或普通表格。请将图片或复杂表格中的文字转为正文。',
+        'No readable DOCX body paragraphs or simple tables. Convert images or complex tables to body paragraphs.',
+    ),
+    'docx_size_limit': (
+        '文档或其内部数据超出读取限制。请压缩图片或拆分文档。',
+        'The DOCX file or its internal XML exceeds the read limit. Compress images or split the document.',
+    ),
+    'docx_text_limit': (
+        '文档读取结果超过 65,536 字节。请按场次拆分后重试。',
+        'DOCX content exceeds 64 KiB. Split the script by scene and try again.',
+    ),
+    'session_expired': (
+        '工程已关闭或会话已过期，请重新打开工程后再试。',
+        'The project was closed or the session expired. Reopen the project and try again.',
+    ),
     'motion_source_limit': (
         '动效 {section} 超过 {limit} 字符上限（当前 {size} 字符）。请缩短内容。',
         'Motion {section} exceeds the {limit} character limit ({size} characters). Shorten the source.',
@@ -26,6 +114,18 @@ CONTRACT_MESSAGES = {
         '动效编辑未通过校验，请检查片段、样式或脚本参数后重试。',
         'Motion edit did not pass validation. Check the clip, stylesheet, or script parameters and retry.',
     ),
+    'motion_contract_violation': (
+        '动效内容未通过结构化契约校验（{codes}），请按诊断提示修复后重试。',
+        'Motion composition failed structural contract checks ({codes}). Fix the reported diagnostics and retry.',
+    ),
+    'motion_repair_no_progress': (
+        '动效自动修复未取得进展，已停止继续重试并保留最近正常版本。',
+        'Motion repair made no progress; stopped retrying and preserved the last clean checkpoint.',
+    ),
+    'motion_budget_exhausted': (
+        '本轮动效修复或检查预算已用尽，请基于当前已保存版本继续调整。',
+        'Motion repair or inspection budget exhausted for this turn; continue from the current checkpoint.',
+    ),
     'role_restricted': (
         '动效片段已锁定，无法修改、重排或删除：{clips}。如需修改请显式启用解锁。',
         'Locked motion clip(s) cannot be modified, reordered, or removed: {clips}. Pass unlock=true to edit locked clips.',
@@ -37,6 +137,10 @@ CONTRACT_MESSAGES = {
     'motion_script_invalid': (
         '动效脚本未通过语法或安全校验，请检查脚本后重试。',
         'Motion script failed syntax or safety validation. Check script and retry.',
+    ),
+    'motion_frame_format': (
+        '动效渲染帧格式或尺寸无效，请重试。',
+        'Motion PNG frame dimensions or color format mismatch.',
     ),
     'motion_patches_empty': (
         '补丁列表不能为空。',
@@ -133,6 +237,10 @@ CONTRACT_MESSAGES = {
     'result_not_adoptable': (
         '附加产物（音轨、字幕）不能替代主结果采用。',
         'A side artifact (audio track or subtitle) cannot replace the adopted result.',
+    ),
+    'result_not_rejectable': (
+        '附加产物（音轨、字幕）不能单独否决。',
+        'A side artifact (audio track or subtitle) cannot be rejected on its own.',
     ),
     'help_field_invalid': (
         '字段路径 {requested} 无效。最近的合法路径：{nearest}；{level} 层可用字段：{fields}；示例：{example}',

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { currentAsset } from "../../../backend/creationClient";
-import { creationClient } from "../../../backend/creationClient.ts";
+import { creationClient, CreationCommandError } from "../../../backend/creationClient.ts";
 import { getEditingState } from "../../../backend/editSession.ts";
 
 import { CreationProjection } from "../../../backend/creationProjection";
@@ -25,6 +25,7 @@ import { resourceFromNode } from "../operations";
 
 import { persistCurrentDocument } from "../projectManagement";
 import { createCanvasToolTask, type CanvasToolId, type CanvasToolTask, type ToolParameters } from "../../media-tools/toolCatalog";
+import { createEditorGuardController, type EditorGuardHandle } from "./editorGuard.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import type { EditorMode } from "./workspaceChrome.tsx";
 
@@ -115,7 +116,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
     [doc.nodes],
   );
   const showEditor = (document: CanvasDocument, node: CanvasNode, mode: EditorMode, basis?: ProjectSnapshot, unplaced?: CanvasItem) => {
-    editorSession.current = ["image", "timeline", "stack", "tool", "external"].includes(node.type)
+    editorSession.current = ["image", "timeline", "stack", "tool", "external", "motion"].includes(node.type)
       ? new CreationEditorSession(creationClient(document.id), document, node.id, basis, unplaced) : null;
     const source = captureEditorSource(document.id, node);
     editorOrigin.current = source;
@@ -151,8 +152,11 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       return;
     }
     const projectId = historyRef.current.present.id;
+    if (node.type === "motion") {
+      await motionWriteQueueRef.current.catch(() => undefined);
+    }
     if (
-      ["image", "timeline", "stack", "tool", "external", "motion"].includes(node.type)
+      ["image", "timeline", "stack", "tool", "external", "motion", "character_workshop"].includes(node.type)
     ) {
       if (
         !(await persistCurrentDocument(
@@ -168,7 +172,7 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
       node = current.nodes.find((item) => item.id === node.id)!;
       if (!node || lockedNodeIds(current.nodes).has(node.id)) return;
     }
-    showEditor(historyRef.current.present, node, mode);
+    showEditor(historyRef.current.present, node, mode, node.type === "motion" ? workspaceProjection(projectId).basis : undefined);
   };
 
   // Cards and the project menu can target items outside the visible projection.
@@ -211,12 +215,27 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
     }
   };
 
-  const closeEditor = () => {
-    if (editorSaving.current && !backgroundMotionCommitRef.current) return;
+  const closeEditorRef = useRef<() => boolean>(() => true);
+  const editorGuardController = useRef(
+    createEditorGuardController(() => closeEditorRef.current()),
+  );
+  const registerEditorGuard = useCallback((guard: EditorGuardHandle | null) => {
+    editorGuardController.current.register(guard);
+  }, []);
+
+  const closeEditor = (): boolean => {
+    if (editorSaving.current && !backgroundMotionCommitRef.current) return false;
+    editorGuardController.current.clear();
     setEditing(null);
     editorSession.current = null;
     editorOrigin.current = null;
+    return true;
   };
+  closeEditorRef.current = closeEditor;
+  const requestCloseEditor = (): boolean | Promise<boolean> =>
+    editorGuardController.current.requestClose();
+  const prepareActiveEditorForAssistant = (): Promise<boolean> =>
+    editorGuardController.current.prepareForAssistant();
   const commitEditorData = async (data: Partial<CanvasNodeData>) => {
     if (editorSaving.current && backgroundMotionCommitRef.current) {
       await motionWriteQueueRef.current.catch(() => undefined);
@@ -349,7 +368,14 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
     opts?: { silent?: boolean },
   ): Promise<boolean> =>
     enqueueMotionWrite(async () => {
+      if (readOnly || getEditingState(projectId)?.mode === "preview") return false;
       if (historyRef.current.present.id !== projectId) return false;
+      const existingSession =
+        editorSession.current &&
+        editorSession.current.itemId === nodeId &&
+        editorSession.current.projection.client.id === projectId
+          ? editorSession.current
+          : null;
       invalidateScheduledAutosave();
       const isBg = Boolean(opts?.silent);
       editorSaving.current = true;
@@ -359,16 +385,36 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
         await saveQueue.current!.wait();
         const current = historyRef.current.present;
         if (current.id !== projectId) return false;
-        if (!current.nodes.some((item) => item.id === nodeId)) return false;
+        const currentNode = current.nodes.find((item) => item.id === nodeId);
+        if (currentNode?.type !== "motion") return false;
+        if (!existingSession && lockedNodeIds(current.nodes).has(nodeId)) return false;
         if (!(await persist(current))) {
           throw new Error(t("canvas.workspace.error.editorDraftSaveFailed"));
         }
         const latestDoc = historyRef.current.present;
         if (latestDoc.id !== projectId) return false;
-        if (!latestDoc.nodes.some((item) => item.id === nodeId)) return false;
-        const nodeSession = new CreationEditorSession(client, latestDoc, nodeId);
-        await nodeSession.apply({ motion });
+        const latestNode = latestDoc.nodes.find((item) => item.id === nodeId);
+        if (latestNode?.type !== "motion") return false;
+        if (!existingSession && lockedNodeIds(latestDoc.nodes).has(nodeId)) return false;
         const projection = workspaceProjection(projectId);
+        const nodeSession =
+          existingSession ??
+          new CreationEditorSession(client, latestDoc, nodeId, projection.basis);
+        try {
+          await nodeSession.apply({ motion });
+        } catch (error) {
+          if (isBg || !existingSession || !(error instanceof CreationCommandError) ||
+            !error.receipt.issues.some((issue) => issue.code === "revision_conflict")) throw error;
+          await client.refresh();
+          const latest = client.snapshot;
+          const fresh = await projection.read(latest);
+          const target = fresh.nodes.find((item) => item.id === nodeId);
+          if (target?.type !== "motion" || lockedNodeIds(fresh.nodes).has(nodeId) ||
+            editorSession.current !== nodeSession ||
+            !window.confirm(t("canvas.workspace.conflict.motion"))) throw error;
+          nodeSession.rebaseBasis(fresh, latest);
+          await nodeSession.apply({ motion });
+        }
         const snapshot = client.snapshot;
         let next: CanvasDocument;
         try {
@@ -386,9 +432,8 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
           projection.baseline = merged;
           projection.basis = snapshot;
           setHistory((history) => ({ ...history, present: merged }));
-          if (editorSession.current) {
-            editorSession.current.projection.baseline = merged;
-            editorSession.current.projection.basis = snapshot;
+          if (existingSession && editorSession.current === existingSession) {
+            existingSession.rebaseBasis(merged, snapshot);
           }
           const updatedNode = merged.nodes.find((item) => item.id === nodeId);
           if (updatedNode && editorOrigin.current?.nodeId === nodeId) {
@@ -567,6 +612,9 @@ export function useWorkspaceEditor(rt: WorkspaceRuntime, readOnly: boolean) {
   rt.openEditor = openEditor;
   rt.openProjectEditor = openProjectEditor;
   rt.closeEditor = closeEditor;
+  rt.registerEditorGuard = registerEditorGuard;
+  rt.requestCloseEditor = requestCloseEditor;
+  rt.prepareActiveEditorForAssistant = prepareActiveEditorForAssistant;
   rt.commitEditorData = commitEditorData;
   rt.commitNodeMotion = commitNodeMotion;
   rt.publishNodeMotionResult = publishNodeMotionResult;

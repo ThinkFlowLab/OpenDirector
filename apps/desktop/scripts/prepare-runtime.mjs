@@ -3,7 +3,6 @@ import { chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, 
 import { dirname, join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stageMacMediaLibraries } from './mac-media.mjs';
-import { trimMacPython, trimWindowsPython } from './trim-python.mjs';
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(desktop, '../..');
@@ -20,8 +19,13 @@ function run(command, args, env = process.env) {
 const pythonDirectory = join(runtime, 'python');
 rmSync(pythonDirectory, { recursive: true, force: true });
 mkdirSync(join(runtime, 'bin'), { recursive: true });
-run('uv', ['python', 'install', '3.12', '--install-dir', pythonDirectory, '--no-bin']);
 const architecture = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
+const pythonRequest = process.platform === 'win32'
+  ? `cpython-3.12-windows-${architecture}-none`
+  : process.platform === 'darwin'
+    ? `cpython-3.12-macos-${architecture}-none`
+    : '3.12';
+run('uv', ['python', 'install', pythonRequest, '--install-dir', pythonDirectory, '--no-bin']);
 const installations = readdirSync(pythonDirectory, { withFileTypes: true });
 // uv leaves a version-less alias beside the concrete distribution (a symlink on POSIX, a junction on
 // Windows). A Windows-target package dereferences that link while archiving, so keeping it would copy
@@ -35,7 +39,7 @@ const python = join(pythonDirectory, distribution, process.platform === 'win32' 
 const wheels = join(root, 'build/desktop-wheel');
 rmSync(wheels, { recursive: true, force: true });
 mkdirSync(wheels, { recursive: true });
-run('uv', ['build', '--wheel', '--out-dir', wheels], { ...process.env, OPENDIRECTOR_DESKTOP_WHEEL: '1' });
+run('uv', ['build', '--wheel', '--python', python, '--out-dir', wheels], { ...process.env, OPENDIRECTOR_DESKTOP_WHEEL: '1' });
 const wheel = readdirSync(wheels).find(name => name.startsWith('opendirector-') && name.endsWith('.whl'));
 if (!wheel) throw new Error('OpenDirector wheel was not produced');
 const constraints = join(wheels, 'runtime-constraints.txt');
@@ -46,10 +50,8 @@ run('uv', [
   '--python', python, '--constraint', constraints, join(wheels, wheel),
 ]);
 if (process.platform === 'darwin') {
-  trimMacPython(join(pythonDirectory, distribution));
   stageMacMediaLibraries(media, join(runtime, 'bin'));
 } else if (process.platform === 'win32') {
-  trimWindowsPython(join(pythonDirectory, distribution));
   const bin = join(runtime, 'bin');
   for (const name of readdirSync(bin)) {
     if (/^(av(codec|device|filter|format|util)|postproc|swresample|swscale)-\d+\.dll$/i.test(name)) {
@@ -74,11 +76,13 @@ copyFileSync(join(root, 'node_modules/three/LICENSE'), join(runtime, 'bin/LICENS
 run(python, ['-I', '-B', '-X', 'utf8', '-c',
   [
     'from opendirector.installation import BUNDLED, web_root',
+    'assert all((web_root() / name).stat().st_size for name in ("NOTICE", "LICENSE", "THIRD_PARTY_LICENSES.txt"))',
     'w = web_root() / "assets/motion-templates"',
     'assert (w / "three.min.js").is_file() and "three.js authors" in (w / "LICENSE").read_text(encoding="utf-8")',
     'assert not (BUNDLED / "bin").exists()',
     'assert (BUNDLED / "pi/dist/bundle/cli.js").is_file()',
     'assert (BUNDLED / "pi/node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm").is_file()',
+    'assert (BUNDLED / "pi/node_modules/jiti/package.json").is_file()',
   ].join('\n')]);
 const pythonRelative = relative(runtime, python);
 const desktopExecutable = process.platform === 'darwin' ? '../../MacOS/OpenDirector' : process.platform === 'win32' ? '../../OpenDirector.exe' : '../../opendirector-desktop';

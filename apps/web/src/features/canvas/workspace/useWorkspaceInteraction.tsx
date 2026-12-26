@@ -1,5 +1,6 @@
 import { type Connection, type Edge, type NodeChange, type OnConnectEnd } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { creationClient } from "../../../backend/creationClient.ts";
 import { errorMessage } from "../../../backend/api.ts";
 
 import { CanvasContextMenu } from "../CanvasContextMenu";
@@ -17,7 +18,8 @@ import {
   planReferenceBatch,
   sourceReferencePreviews,
 } from "../selectionReferences";
-import { toolProvenanceEdges } from "../generationHistory";
+import { toolProvenanceEdges, type GenerationJob } from "../generationHistory";
+import { videoIssuesByNode } from "../generationActivity";
 import { absolutePosition, boundsOfNodes } from "../geometry";
 import { executeCommand } from "../history";
 import { createNode, nextNodeTitle, type CanvasCommand, type CanvasNode, type CanvasNodeData, type CanvasNodeKind, type Point } from "../../providers/model";
@@ -36,6 +38,7 @@ import { portPoint, useCanvasReferences } from "../useCanvasReferences";
 
 import { useCanvasWheelBoundary } from "../useCanvasWheelBoundary";
 import { useSelectionPresentation } from "../useSelectionPresentation";
+import { supportsGenerationComposer } from "./composerKinds.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 import { nodeKindKeys } from "./workspaceChrome.tsx";
 import type { FlowNode } from "./workspaceChrome.tsx";
@@ -49,7 +52,9 @@ export function useWorkspaceInteraction(
     activeAction,
     arrivingNodes,
     assistantLayout,
+    assistantModels,
     assistantOpen,
+    backendCatalog,
     canvasRegion,
     canvasVisible,
     workspaceMode,
@@ -106,6 +111,8 @@ export function useWorkspaceInteraction(
     selectedRef,
     selectionAtPointerDown,
     setAssistantSelectionRequest,
+    setAssistantSelectionSuppressed,
+    setComposerPromptFocusRequest,
     setDismissedComposer,
     setEditing,
     setHand,
@@ -204,6 +211,12 @@ export function useWorkspaceInteraction(
     position?: Point,
     extra: Partial<CanvasNodeData> = {},
   ) => {
+    if (kind === "image" && assistantModels.image && backendCatalog.harnessChecking &&
+        !backendCatalog.generationModels.some(model => model.id === assistantModels.image)) {
+      setMenu(null);
+      notify(t("models.harness.checking"));
+      return;
+    }
     const connected = position ? menu?.connected : undefined;
     const sourceIds =
       connected?.direction === "source"
@@ -440,8 +453,11 @@ export function useWorkspaceInteraction(
           ? [{ id: change.id, selected: change.selected }]
           : [],
       );
-      if (selections.length)
+      if (selections.length) {
+        setAssistantSelectionSuppressed(null);
+        setComposerPromptFocusRequest(null);
         setSelected((ids) => mergeFlowSelection(ids, selections));
+      }
       // XYFlow may still deliver a final move/resize after cancellation.
       // Capture the grab offset immediately, but do not author a move inside
       // click tolerance (or let that jitter snap a node to a nearby guide).
@@ -532,14 +548,14 @@ export function useWorkspaceInteraction(
       });
     },
   });
-  const clearToolInteraction = useCallback(() => {
+  const clearToolInteraction = useCallback((remount = true) => {
     cancelDrag();
     references.cancel();
     setMenu(null);
     setZoomMenu(false);
     end();
     setTextEditingId(null);
-    setToolRevision((value) => value + 1);
+    if (remount) setToolRevision((value) => value + 1);
   }, [cancelDrag, references.cancel, end]);
   const previousTool = useRef({ hand, spacePressed });
   const changeTool = (nextHand: boolean) => {
@@ -549,13 +565,11 @@ export function useWorkspaceInteraction(
     root.current?.focus({ preventScroll: true });
   };
   useEffect(() => {
-    if (
-      previousTool.current.hand === hand &&
-      previousTool.current.spacePressed === spacePressed
-    )
+    const previous = previousTool.current;
+    if (previous.hand === hand && previous.spacePressed === spacePressed)
       return;
     previousTool.current = { hand, spacePressed };
-    clearToolInteraction();
+    clearToolInteraction(previous.hand !== hand);
   }, [hand, spacePressed, clearToolInteraction]);
   const selectionControls = Boolean(single && !editing && !preview);
   const hasComposer = Boolean(
@@ -563,7 +577,7 @@ export function useWorkspaceInteraction(
     !activeAction &&
     composerNode &&
     single?.id === composerNode.id &&
-    ["text", "image", "video", "audio"].includes(composerNode.type) &&
+    supportsGenerationComposer(composerNode.type) &&
     (composerNode.type === "text" || composerNode.data.mediaRole !== "asset") &&
     !(
       composerNode.type === "text" &&
@@ -645,6 +659,9 @@ export function useWorkspaceInteraction(
       pointerGesture.current.moved ||
       !selectionControls,
     controlsKey: `${assistantOpen}:${assistantLayout.width}:${hasComposer}:${hasToolbar}:${composerExpanded}:${activeAction?.token ?? ""}:${activeAction?.tool === "outpaint" ? JSON.stringify(presentationBounds) : ""}`,
+    previewSize: single?.type === "video" && !single.data.src
+      ? `${single.width}x${single.height}`
+      : undefined,
     preserveViewportKey: `${workspaceMode}:${canvasVisible}:${assistantOpen}:${assistantLayout.floating}:${assistantLayout.preferredWidth}:${assistantLayout.side}`,
     workspaceSize: assistantLayout.surface,
   });
@@ -734,6 +751,11 @@ export function useWorkspaceInteraction(
       activeAction?.nodeId,
     ],
   );
+  const client = creationClient(doc.id);
+  const referenceStates = useSyncExternalStore(
+    useCallback((update: () => void) => client.listen(update), [client]),
+    () => client.referenceStates,
+  );
   const flowEdges: Edge[] = useMemo(() => {
     const draft = actionNode?.data.taskDraft;
     const maskId =
@@ -777,7 +799,7 @@ export function useWorkspaceInteraction(
                 state: "pending",
                 description: t("tools.videoEditor.composite.mask"),
               }
-            : referencePresentation(doc, e)),
+            : referencePresentation(doc, e, referenceStates.get(e.id))),
           sourceBounds: (() => {
             const n = doc.nodes.find((n) => n.id === e.source)!;
             return {
@@ -808,6 +830,7 @@ export function useWorkspaceInteraction(
     doc.edges,
     doc.nodes,
     jobs,
+    referenceStates,
     selectedEdges,
     showEdges,
     t,
@@ -925,7 +948,7 @@ export function useWorkspaceInteraction(
       setSelectedEdges([]);
       setMenu(null);
       setPreview(null);
-      setEditing(null);
+      if (editing) void rt.requestCloseEditor();
       cancelResultImport();
       setRename(null);
       setHelp(false);
@@ -1039,6 +1062,7 @@ export function useWorkspaceInteraction(
     [],
   );
 
+  const videoIssues = useMemo(() => videoIssuesByNode(jobs), [jobs]);
   const actions = {
     readOnly,
     resizeSubjectDescription: readOnly ? undefined : resizeSubjectDescription,
@@ -1112,6 +1136,8 @@ export function useWorkspaceInteraction(
     },
     select: (id: string, event: React.MouseEvent) => {
       if (pointerGesture.current.blocksClick(event.detail)) return;
+      setAssistantSelectionSuppressed(null);
+      setComposerPromptFocusRequest(null);
       if (assistantOpen) setAssistantSelectionRequest((n) => n + 1);
       setMenu(null);
       setDismissedComposer(null);
@@ -1245,6 +1271,15 @@ export function useWorkspaceInteraction(
     isLocked: (id: string) => lockedIds.has(id),
     getNode: (id: string) => doc.nodes.find((node) => node.id === id),
     generationActivity: (id: string) => generationByNode.get(id),
+    videoIssue: (id: string) => videoIssues.get(id),
+    recoverVideo: readOnly || !rt.backendCatalog.connected ? undefined : async (job: GenerationJob) => {
+      if (lockedIds.has(job.nodeId) || historyRef.current.present.id !== doc.id) return;
+      try {
+        await rt.recoverServiceTask(job);
+      } catch (error) {
+        notify(errorMessage(error));
+      }
+    },
     pipelineStep: (id: string) => rt.pipelineStepByNode?.get(id),
     isArriving: (id: string) => arrivingNodes.has(id),
     cycleStack: (id: string, delta: number) => {

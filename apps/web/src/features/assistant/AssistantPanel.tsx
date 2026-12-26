@@ -1,35 +1,55 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { chatDocumentFormat, XLSX_MIME } from "../library/chatDocuments.ts";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import openDirectorLogo from "../../assets/open_director_logo.png";
 import {
   runtimeModels,
   type AgentRuntime,
   type AssistantModelSelection,
   type ChatAsset,
+  type ChatCanvasLink,
   type ChatMessage,
+  type DecisionRecord,
+  type LogicalTaskRecord,
   type ModelSelections,
+  type RuntimeInfo,
 } from "../../backend/chat";
 import { assistantModelSelection } from "./agentPreferences";
-import { assistantFailureText } from "./assistantFailure";
+import type { CanvasNodeState } from "./assistantCanvasLink";
+import { assistantFailureText, codexFailure, codexSetupHint } from "./assistantFailure";
 import { creationClient } from "../../backend/creationClient.ts";
 import { fingerprint } from "../../backend/generation.ts";
 import type { BackendModels } from "../../backend/models";
 import type { Asset } from "../../contracts/generated.ts";
 import { loadReferenceCatalog } from "../../backend/referenceCatalog.ts";
+import { shouldShowPlanConfirmation } from "./assistantActivity.ts";
 import "./assistant-panel.css";
 import "./assistant-experience.css";
 import "./assistant-workspace.css";
 import { AttachmentStrip, AttachmentHover } from "./AssistantMedia";
 import { AssistantReply } from "./AssistantReply";
+import { canvasMarker } from "./canvasLinks.ts";
 import { headingCatalogRuntimes, replyModelLine, type RuntimeCatalogs } from "../canvas/replyHeading.ts";
 
 import type { ProjectEditorTarget } from "./assistantResultEditors.ts";
 import { AssistantResultCard, AssistantTimelineResultCard } from "./AssistantResultCard";
 import { useAssistantResults } from "./useAssistantResults.ts";
+import { assistantTurnId } from "./assistantResults.ts";
 import { CreationAssetList } from "../library/CreationAssetList.tsx";
 import { AssistantConversations } from "./AssistantConversations";
-import { AgentPicker } from "./AgentPicker";
-import { ModelPicker } from "./AssistantPickers";
-import { SkillPicker } from "./SkillPicker";
+import { AgentPicker, type AgentPickerHandle } from "./AgentPicker";
+import { ModePicker, ModelPicker } from "./AssistantPickers";
+import { QuestionAnswerPanel } from "./QuestionAnswerPanel.tsx";
+import {
+  applyComposerAnswerInput,
+  isQuestionAnswered,
+  readQuestionDraft,
+  resolveNextAnswerAction,
+  writeQuestionDraft,
+  type QuestionAnswerDraftItem,
+  type QuestionGroupDraft,
+} from "./questionAnswerDrafts.ts";
+import { editingText } from "./chatReferenceDOM.ts";
+import { SkillPicker, useSkillCatalog } from "./SkillPicker";
 import { CanvasIcon } from "../canvas/CanvasIcon";
 import { maskSecrets } from "../canvas/secretText.ts";
 import {
@@ -64,6 +84,8 @@ import { useT } from "../../i18n/I18nProvider.tsx";
 import type { MessageKey } from "../../i18n/types.ts";
 import { AssetMedia } from "../library/useAssetMedia.tsx";
 
+type ScriptTask = "adapt" | "review";
+
 const UNUSABLE_RUNTIME = new Set(["not_installed", "needs_login", "needs_configuration", "unsupported_version"]);
 
 function kindOf(asset: ChatAsset) {
@@ -73,7 +95,9 @@ function kindOf(asset: ChatAsset) {
       ? "video"
       : asset.type.startsWith("audio/")
         ? "audio"
-        : "text";
+        : chatDocumentFormat(asset.name)
+          ? "file"
+          : "text";
 }
 
 function submittedJobs(message: ChatMessage) {
@@ -90,9 +114,13 @@ export function AssistantPanel({
   visibleNodes,
   selectedNodes,
   open,
+  openRequest = 0,
   collapsible = true,
   layout,
   selectionRequest,
+  selectionSuppressed = null,
+  promptFocusPending = false,
+  lockedIds,
   onClose,
   onTurnEnd,
   onModelSelections,
@@ -103,7 +131,14 @@ export function AssistantPanel({
   onOpenProjectTimeline,
   onPreviewResult,
   onViewResultOnCanvas,
+  onLocateCanvasItem,
   onEditResult,
+  onFocusCanvasNode,
+  onRevealCanvasNode,
+  onMaterializeCanvasAsset,
+  onOpenProject,
+  onResolveCanvasLink,
+  onFocusLiveCanvasNode,
 }: {
   documentId: string;
   readOnly?: boolean;
@@ -113,9 +148,16 @@ export function AssistantPanel({
   visibleNodes: CanvasNode[];
   selectedNodes: CanvasNode[];
   open: boolean;
+  openRequest?: number;
   collapsible?: boolean;
   layout: AssistantLayout;
   selectionRequest: number;
+  selectionSuppressed?: {
+    projectId: string;
+    nodeIds: readonly string[];
+  } | null;
+  promptFocusPending?: boolean;
+  lockedIds: ReadonlySet<string>;
   onClose: () => void;
   onTurnEnd: () => void;
   /** Lets the canvas default new nodes to the model this dialog is using. */
@@ -127,12 +169,22 @@ export function AssistantPanel({
   onOpenProjectTimeline: (itemId: string) => Promise<void>;
   onPreviewResult: (asset: Asset) => void;
   onEditResult: (target: ProjectEditorTarget, signal?: AbortSignal) => Promise<void>;
+  onLocateCanvasItem: (itemId: string) => void;
   onViewResultOnCanvas: (asset: Asset, itemId?: string | null) => Promise<void>;
+  onFocusCanvasNode?: (nodeId: string) => CanvasNodeState | void;
+  onRevealCanvasNode?: (nodeId: string) => void;
+  onMaterializeCanvasAsset?: (assetId: string) => void;
+  onOpenProject?: (projectId: string, nodeId?: string) => void;
+  onResolveCanvasLink?: (link: ChatCanvasLink) => Promise<ChatCanvasLink>;
+  onFocusLiveCanvasNode?: (nodeId: string, isCurrent: () => boolean) => Promise<CanvasNodeState>;
 }) {
   const t = useT();
+  const navigationSequence = useRef(0);
   const chat = useAssistantChat(documentId, catalog, onTurnEnd, t, open, readOnly);
   const { value } = chat;
-  const { results, timelines, snapshot } = useAssistantResults(documentId, open && !collapsible, value.messages);
+  const browsing = chat.browsingWhileRunning;
+  const displayed = chat.browsingConversation ?? value;
+  const { results, timelines, snapshot } = useAssistantResults(documentId, open && !collapsible, displayed.messages);
   const [headingCatalogs, setHeadingCatalogs] = useState<RuntimeCatalogs>({});
   const unusable = chat.runtimes.filter((item) => UNUSABLE_RUNTIME.has(item.status)).map((item) => item.id);
   const catalogRuntimes = headingCatalogRuntimes(value.messages)
@@ -152,13 +204,21 @@ export function AssistantPanel({
     return () => { active = false; abort.abort(); };
   }, [documentId, catalogRuntimes, open]);
 
-  const uploads = useReferenceUploads(documentId);
+  const uploads = useReferenceUploads(documentId, { allowChatDocuments: true });
   const projectReferences = useProjectMentionAssets(documentId);
   const editor = useRef<ChatReferenceEditorHandle>(null);
+  const agentPicker = useRef<AgentPickerHandle>(null);
   const assetListAnchor = useRef<HTMLSpanElement>(null);
   const [projectAssetsOpen, setProjectAssetsOpen] = useState(false);
+  const skillCatalog = useSkillCatalog(documentId);
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
+  const [dismissedDecisionIds, setDismissedDecisionIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [questionDraftState, setQuestionDraft] = useState<{
+    scope: string;
+    answers: QuestionGroupDraft;
+  } | null>(null);
+  const [activeQuestionIndex, setActiveQuestionIndex] = useState(0);
   const [dragOver, setDragOver] = useState(false);
   const [mediaPreview, setMediaPreview] = useState<{assetId: string; anchor: DOMRect} | null>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -172,6 +232,7 @@ export function AssistantPanel({
     open,
     selectedNodes,
     selectionRequest,
+    selectionSuppressed,
   );
   const pending = pendingReferences.pending;
   const referencedNodeIds = referencedCanvasNodeIds(
@@ -185,6 +246,17 @@ export function AssistantPanel({
       }
     : null;
   const stagedCount = staged?.items.length ?? 0;
+  const selected = pending?.items.length === 1 ? pending.items[0] : null;
+  const scriptSource = selected?.kind === "text" && !selected.error &&
+    selectedNodes.length === 1 && selectedNodes[0]?.id === selected.nodeId ? selected : null;
+  const [updateRequest, setUpdateRequest] = useState<{
+    batchId: string;
+    task: ScriptTask;
+    assetId: string;
+    fingerprint: string;
+  } | null>(null);
+  const update = updateRequest && updateRequest.batchId === pending?.id && scriptSource &&
+    !(updateRequest.task === "adapt" && lockedIds.has(scriptSource.nodeId)) ? updateRequest : null;
   const [checkingReferences, setCheckingReferences] = useState(false);
   const confirming = useRef<AbortController | null>(null);
   // Keep the canvas defaulting new nodes to the model this dialog is using.
@@ -197,21 +269,38 @@ export function AssistantPanel({
     onAgentModel?.(documentId, chat.loaded && !chat.changing ? assistantModelSelection(value, chat.agent?.id) : null);
   }, [documentId, chat.loaded, chat.changing, chat.agent?.id, value.runtime, value.runtimeModel,
     value.thinking, value.builtinModelThinking, onAgentModel]);
+  const waitingDecisions = (value.decisions ?? []).filter((item) => item.status === "waiting_input").reverse();
+  const activeExpandedDecision = readOnly || browsing || chat.adding || checkingReferences ? null
+    : waitingDecisions.find((item) => !dismissedDecisionIds.has(item.requestId));
+  const selectDecision = (requestId?: string) => {
+    setDismissedDecisionIds((ids) => {
+      const next = new Set(ids);
+      for (const item of waitingDecisions) {
+        if (item.requestId === requestId) next.delete(item.requestId);
+        else next.add(item.requestId);
+      }
+      return next;
+    });
+  };
+  const answerScope = activeExpandedDecision
+    ? `${documentId}:${activeExpandedDecision.taskId}:${activeExpandedDecision.requestId}`
+    : null;
   const locked =
     readOnly ||
+    browsing ||
     !chat.loaded ||
     chat.adding ||
     checkingReferences ||
+    (Boolean(answerScope) && chat.submittingDecision) ||
     (chat.sending && !chat.started);
-  const latestReply = value.messages.at(-1);
-  const showSuggestions = open && !locked && !chat.changing && !chat.sending &&
+  const latestReply = displayed.messages.at(-1);
+  const showSuggestions = open && !answerScope && !locked && !chat.changing && !chat.sending &&
     chat.canSend && !pending && latestReply?.status === "complete";
-  const latest = useRef({ value, selectedNodes, open, showSuggestions });
-  latest.current = { value, selectedNodes, open, showSuggestions };
+  const latest = useRef({ value, selectedNodes, open, showSuggestions, lockedIds, answerScope });
+  latest.current = { value, selectedNodes, open, showSuggestions, lockedIds, answerScope };
   const currentRuntime = chat.runtimes.find((item) => item.id === (value.runtime ?? "default"));
   const missingAgentModel = needsAgentModel(chat.loaded, currentRuntime, !!chat.agent);
-  const referenceDisabled =
-    readOnly || !chat.loaded || chat.adding || checkingReferences || chat.sending;
+  const referenceDisabled = locked || chat.changing || chat.sending || Boolean(answerScope);
   const sessionDisabledReason = readOnly ? t("canvas.workspace.preview.mode") : chat.changing
     ? t("assistant.sessions.disabled.switching")
     : !chat.loaded
@@ -231,7 +320,8 @@ export function AssistantPanel({
           ? t("assistant.sessions.disabled.adding")
           : "";
   const changeConversation = async (id?: string, create = false) => {
-    if (sessionDisabledReason) return false;
+    if (create ? sessionDisabledReason : sessionActionDisabledReason)
+      return false;
     confirming.current?.abort();
     pendingReferences.cancel();
     const changed = await chat.changeConversation(id, create);
@@ -253,10 +343,13 @@ export function AssistantPanel({
 
   const previouslyOpen = useRef(open);
   const openFocusTarget = useRef<Element | null>(null);
+  const lastOpenRequest = useRef(openRequest);
   useEffect(() => {
+    const explicitOpen = open && !previouslyOpen.current && openRequest !== lastOpenRequest.current;
+    lastOpenRequest.current = openRequest;
     if (open && !previouslyOpen.current) {
       // A mode change can reveal chat while the user is still editing elsewhere.
-      openFocusTarget.current = collapsible ? document.activeElement : null;
+      openFocusTarget.current = collapsible && explicitOpen ? document.activeElement : null;
     }
     previouslyOpen.current = open;
     if (!open) {
@@ -265,14 +358,24 @@ export function AssistantPanel({
     }
     if (!chat.loaded) return;
     const active = document.activeElement;
+    if (promptFocusPending && active?.closest(".cw-composer-dock")) {
+      openFocusTarget.current = null;
+      return;
+    }
+    if (active === document.body && promptFocusPending) {
+      const timer = window.setTimeout(() => {
+        if (document.activeElement === document.body) editor.current?.focus();
+      }, 400);
+      return () => window.clearTimeout(timer);
+    }
     // Loading a default-open chat must not dismiss a project menu or rename.
     // An explicit open retains focus intent until the user chooses another control.
-    if (!active?.closest('[aria-modal="true"]') &&
+    if (!active?.closest('[aria-modal="true"], .cw-assistant-resizer') &&
         (active === document.body || active?.closest("#canvas-assistant") ||
          active === openFocusTarget.current))
       editor.current?.focus();
     openFocusTarget.current = null;
-  }, [open, chat.loaded, value.conversationId]);
+  }, [open, openRequest, chat.loaded, value.conversationId, promptFocusPending]);
   const displayedAssets = [
     ...new Map(
       [
@@ -318,10 +421,12 @@ export function AssistantPanel({
   }, [value.messages, open, results]);
   useEffect(() => () => confirming.current?.abort(), [pending?.id]);
   useEffect(() => {
-    if (pending && !stagedCount) pendingReferences.cancel();
-  }, [pending, stagedCount, pendingReferences.cancel]);
-  const confirmPending = async (end: number) => {
+    if (pending && !stagedCount && !scriptSource) pendingReferences.cancel();
+  }, [pending, stagedCount, scriptSource, pendingReferences.cancel]);
+  const confirmPending = async (end: number, task?: ScriptTask) => {
     if (!staged || referenceDisabled || confirming.current) return;
+    const instruction = task && t(`script.${task}Prompt`);
+    const items = task && scriptSource ? [scriptSource] : staged.items;
     const batch = staged,
       before = latest.current.value;
     const abort = new AbortController();
@@ -329,30 +434,45 @@ export function AssistantPanel({
     const unchanged = () =>
       !abort.signal.aborted &&
       latest.current.open &&
+      !latest.current.answerScope &&
       pendingReferences.isCurrent(batch.id) &&
       latest.current.value.draft === before.draft &&
       latest.current.value.draftContent === before.draftContent &&
+      !(task === "adapt" && scriptSource && latest.current.lockedIds.has(scriptSource.nodeId)) &&
       sameStagedPendingReferences(
         latest.current.selectedNodes,
-        referencedNodeIds,
-        batch.items,
+        task ? new Set() : referencedNodeIds,
+        items,
       );
     try {
-      pendingReferenceInsertion("", 0, batch.items);
+      pendingReferenceInsertion("", 0, items);
       setCheckingReferences(true);
       chat.setError("");
       if (!(await onPrepareReferences()) || !unchanged()) return;
-      await chat.addNodes(
-        batch.items.map((item) => item.node),
-        abort.signal,
-        (assets) => {
-          if (!unchanged()) return false;
-          if (!editor.current?.insert(assets, { start: end, end }, true))
-            return false;
-          pendingReferences.consume(batch.id);
-          return true;
-        },
-      );
+      const insert = (assets: ReferenceAsset[]) => {
+        if (!unchanged()) return false;
+        const source = assets[0];
+        const refresh = task && source && before.draftContent?.some(part =>
+          part.type === "reference" && part.binding !== "asset" && part.nodeId === source.nodeId &&
+          (part.assetId !== source.id || !part.fingerprint || !fingerprintMatches(source, part.fingerprint)),
+        );
+        if (refresh && (update?.task !== task || update.assetId !== source.id ||
+          update.fingerprint !== source.fingerprint)) {
+          setUpdateRequest({ batchId: batch.id, task, assetId: source.id, fingerprint: source.fingerprint });
+          return false;
+        }
+        const skill = instruction && currentRuntime?.supportsSkills !== false &&
+          !before.skills?.length && skillCatalog.skills.some(
+            item => item.source === "builtin" && item.name === "screenplay",
+          ) ? "screenplay" : undefined;
+        const added = batch.items.length || refresh ? assets : [];
+        if (!editor.current?.insert(added, { start: end, end }, !instruction || !!refresh,
+          instruction ? { text: instruction, skill, refresh } : undefined))
+          return false;
+        pendingReferences.consume(batch.id);
+        return true;
+      };
+      await chat.addNodes(items.map(item => item.node), abort.signal, insert);
     } catch (error) {
       if (!abort.signal.aborted && pendingReferences.isCurrent(batch.id))
         chat.setError(
@@ -368,6 +488,10 @@ export function AssistantPanel({
     }
   };
 
+  const draft = referenceContent(value.draft, value.assets.map(asset => asset.id), value.assets, value.draftContent, t);
+  const content = value.skills?.length && !draft.some(part => part.type === "skill")
+    ? [...draft, ...value.skills.map(name => ({ type: "skill" as const, name }))]
+    : draft;
   const mentionOptions = open
     ? referenceCandidates(visibleNodes, [])
     : [];
@@ -393,12 +517,12 @@ export function AssistantPanel({
     chat.upload(
       files,
       uploads.prepare,
-      (assets) => editor.current?.insert(assets) ?? false,
+      (assets) => !latest.current.answerScope && (editor.current?.insert(assets) ?? false),
     );
 
   function referenceResult(asset: Asset) {
     const input = editor.current;
-    if (!input || referenceDisabled || chat.changing) return;
+    if (!input || referenceDisabled) return;
     if (value.draftContent?.some((part) =>
       part.type === "reference" && part.binding === "asset" &&
       part.assetId === asset.id && part.fingerprint === asset.fingerprint
@@ -439,16 +563,107 @@ export function AssistantPanel({
     </span>
   );
 
-  const latestUser = value.messages.at(-2);
-  const latestTrace = latestReply?.role === "assistant" && latestUser?.role === "user" &&
+  const latestTurnId = assistantTurnId(latestReply, displayed.messages.at(-2));
+  const latestTrace = latestReply?.role === "assistant" && latestTurnId &&
     new URLSearchParams({
       traceProject: documentId,
-      ...(value.conversationId ? { conversation: value.conversationId } : {}),
-      turn: latestUser.id,
+      ...(displayed.conversationId ? { conversation: displayed.conversationId } : {}),
+      turn: latestTurnId,
       runtime: latestReply.runtime ?? "default",
       ...(latestReply.traceEngine ? { traceEngine: latestReply.traceEngine } : {}),
       ...(latestReply.status === "streaming" ? { live: "1" } : {}),
     });
+  const segmentTurns = new Set(displayed.messages.map((message) => message.turnId));
+  const { decisionsById, decisionsByMessage, tasksByTurn } = useMemo(() => {
+    const decisionsById = new Map<string, DecisionRecord>();
+    const decisionsByMessage = new Map<string, DecisionRecord>();
+    for (const decision of displayed.decisions ?? []) {
+      decisionsById.set(decision.requestId, decision);
+      if (!decisionsByMessage.has(decision.messageId)) decisionsByMessage.set(decision.messageId, decision);
+    }
+    const tasksByTurn = new Map<string, LogicalTaskRecord>();
+    for (const task of displayed.tasks ?? []) {
+      tasksByTurn.set(task.taskId, task);
+      for (const id of task.segmentTurnIds) tasksByTurn.set(id, task);
+    }
+    return { decisionsById, decisionsByMessage, tasksByTurn };
+  }, [displayed.decisions, displayed.tasks]);
+  const questionDraft = questionDraftState?.scope === answerScope
+    ? questionDraftState.answers
+    : {};
+
+  useLayoutEffect(() => {
+    if (!activeExpandedDecision || !answerScope) {
+      setQuestionDraft(null);
+      setActiveQuestionIndex(0);
+      return;
+    }
+    setSlashQuery(null);
+    const saved = readQuestionDraft(
+      documentId,
+      activeExpandedDecision.taskId,
+      activeExpandedDecision.requestId,
+    );
+    setQuestionDraft({ scope: answerScope, answers: saved });
+    const firstUnanswered = activeExpandedDecision.questions.findIndex(
+      (q) => !isQuestionAnswered(q, saved[q.id]),
+    );
+    setActiveQuestionIndex(firstUnanswered >= 0 ? firstUnanswered : 0);
+  }, [answerScope]);
+
+  const updateQuestionDraft = (
+    questionId: string,
+    updater: (
+      current: QuestionAnswerDraftItem | undefined,
+    ) => QuestionAnswerDraftItem,
+  ): QuestionGroupDraft => {
+    if (!activeExpandedDecision || !answerScope) return questionDraft;
+    const next: QuestionGroupDraft = {
+      ...questionDraft,
+      [questionId]: updater(questionDraft[questionId]),
+    };
+    writeQuestionDraft(
+      documentId,
+      activeExpandedDecision.taskId,
+      activeExpandedDecision.requestId,
+      next,
+    );
+    setQuestionDraft({ scope: answerScope, answers: next });
+    return next;
+  };
+
+  const safeQuestionIndex = activeExpandedDecision
+    ? Math.min(
+        activeQuestionIndex,
+        Math.max(0, activeExpandedDecision.questions.length - 1),
+      )
+    : 0;
+  const activeQuestion =
+    activeExpandedDecision?.questions[safeQuestionIndex] ?? null;
+  const answerText = activeQuestion ? questionDraft[activeQuestion.id]?.composerText ?? "" : "";
+  const typedAnswerText = answerText.trim();
+  const composerPlaceholder = activeQuestion
+    ? activeExpandedDecision!.questions.length > 1
+      ? t("assistant.question.composerPlaceholderStep", {
+          current: safeQuestionIndex + 1,
+          total: activeExpandedDecision!.questions.length,
+        })
+      : t("assistant.question.composerPlaceholder")
+    : undefined;
+
+  const submitComposer = () => {
+    nearBottom.current = true;
+    if (activeExpandedDecision && activeQuestion) {
+      if (locked || chat.changing || !typedAnswerText) return;
+      const action = resolveNextAnswerAction(activeExpandedDecision.questions, questionDraft, safeQuestionIndex);
+      if (!action) return;
+      if ("nextIndex" in action) setActiveQuestionIndex(action.nextIndex);
+      else void chat.answerDecision(activeExpandedDecision.requestId, action.answers);
+      return;
+    }
+    pendingReferences.cancel();
+    void chat.send();
+  };
 
   return (
     <aside
@@ -469,6 +684,7 @@ export function AssistantPanel({
           event.preventDefault();
           event.stopPropagation();
           if (mediaPreview) setMediaPreview(null);
+          else if (activeExpandedDecision) selectDecision();
           else if (collapsible) onClose();
         }
       }}
@@ -476,7 +692,7 @@ export function AssistantPanel({
         if (event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
           event.stopPropagation();
-          if (!readOnly) setDragOver(true);
+          if (!readOnly && !browsing && !answerScope) setDragOver(true);
         }
       }}
       onDragLeave={(event) => {
@@ -488,18 +704,19 @@ export function AssistantPanel({
           event.preventDefault();
           event.stopPropagation();
           setDragOver(false);
-          void upload([...event.dataTransfer.files]);
+          if (!browsing && !answerScope) void upload([...event.dataTransfer.files]);
         }
       }}
     >
       {open && mediaPreview && hoveredAsset && <AttachmentHover key={hoveredAsset.id} projectId={documentId} asset={resolveAsset(hoveredAsset)} anchor={mediaPreview.anchor} />}
       <AssistantConversations
         key={`${documentId}:${open}`}
-        activeId={value.conversationId}
-        messageCount={value.messages.length}
-        hasDraft={Boolean(value.draft.trim() || value.assets.length || value.skills?.length)}
+        activeId={displayed.conversationId}
+        messageCount={displayed.messages.length}
+        hasDraft={Boolean(displayed.draft.trim() || displayed.assets.length || displayed.skills?.length)}
         projectTitle={documentTitle}
         items={chat.threads}
+        runningIds={chat.runningIds}
         loading={chat.threadsLoading}
         error={chat.threadsError}
         disabledReason={sessionDisabledReason}
@@ -529,7 +746,18 @@ export function AssistantPanel({
             el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         }}
       >
-        {!value.messages.length && (
+        {browsing && (
+          <div role="status" className="cw-assistant-preview">
+            <span>{t("assistant.sessions.browsingWhileRunning")}</span>
+            <button type="button" onClick={chat.returnToRunningConversation}>
+              {t("assistant.sessions.backToRunning")}
+            </button>
+            <button type="button" disabled={chat.changing || readOnly} onClick={() => void chat.editPreview()}>
+              {t("assistant.sessions.editPreview")}
+            </button>
+          </div>
+        )}
+        {!displayed.messages.length && (
           <div className="cw-assistant-welcome">
             <div className="cw-assistant-avatar">
               <img src={openDirectorLogo} alt="" />
@@ -542,24 +770,40 @@ export function AssistantPanel({
             </p>
           </div>
         )}
-        {value.messages.map((message, index) => {
-          const previous = value.messages[index - 1];
-          const next = value.messages[index + 1];
-          const editable = message.role === "user" &&
+        {displayed.messages.map((message, index) => {
+          const previous = displayed.messages[index - 1];
+          const messageTurnId = assistantTurnId(message, previous);
+          const next = displayed.messages[index + 1];
+          const editable = !answerScope && !readOnly && chat.loaded && !chat.changing && message.role === "user" &&
             next?.role === "assistant" &&
             (next.status === "stopped" || next.status === "interrupted") &&
-            index === value.messages.length - 2 &&
-            !chat.sending;
-          const trace = message.role === "assistant" && message !== latestReply && message.status !== "streaming" &&
-            previous?.role === "user" && new URLSearchParams({
+            index === displayed.messages.length - 2 &&
+            !chat.sending && !chat.submittingDecision &&
+            !browsing;
+          const recovery = message.role === "assistant" && codexFailure(message);
+          const trace = message.role === "assistant" && (message !== latestReply || recovery) && message.status !== "streaming" &&
+            messageTurnId && new URLSearchParams({
               traceProject: documentId,
-              ...(value.conversationId ? { conversation: value.conversationId } : {}),
-              turn: previous.id,
+              ...(displayed.conversationId ? { conversation: displayed.conversationId } : {}),
+              turn: messageTurnId,
               runtime: message.runtime ?? "default",
               ...(message.traceEngine ? { traceEngine: message.traceEngine } : {}),
             });
           const hidesSecret = message.role === "user" && !!message.text && maskSecrets(message.text) !== message.text;
           const masked = hidesSecret && !revealed.has(message.id);
+          const messageDecision = message.role === "assistant"
+            ? decisionsById.get(message.decisionRequestId ?? "") ?? decisionsByMessage.get(message.id)
+            : null;
+          const messageTask = message.role === "assistant"
+            ? tasksByTurn.get(message.taskId ?? "") ?? tasksByTurn.get(messageTurnId ?? "")
+            : null;
+          const showPlanConfirmation = shouldShowPlanConfirmation(
+            messageTask,
+            messageDecision?.continuationId && !segmentTurns.has(messageDecision.continuationId) &&
+              messageTask?.plan?.updatedAtTurnId === messageDecision.continuationId
+              ? messageDecision.continuationId : messageTurnId,
+            messageDecision?.status,
+          );
           return (
           <article
             key={message.id}
@@ -579,8 +823,58 @@ export function AssistantPanel({
               {message.role === "assistant" ? (
                 <AssistantReply
                   message={message}
-                  thinking={chat.thinkingNow}
+                  thinking={!browsing && chat.thinkingNow}
+                  canvas={message.text.includes(canvasMarker) ? {
+                    projectId: documentId, visibleNodes, locate: onLocateCanvasItem,
+                  } : undefined}
+                  compacting={!browsing && chat.compactingNow}
                   t={t}
+                  decision={messageDecision}
+                  task={messageTask}
+                  showPlanConfirmation={showPlanConfirmation}
+                  planInputMissing={showPlanConfirmation && !!messageTask && chat.stalePlan(messageTask)}
+                  planDrafts={readOnly || browsing ? undefined : chat.planDrafts}
+                  decisionExpanded={
+                    Boolean(messageDecision) &&
+                    activeExpandedDecision?.requestId ===
+                      messageDecision?.requestId
+                  }
+                  busy={locked || !!chat.editing || chat.changing || chat.sending || chat.peerRunning || chat.submittingDecision}
+                  confirming={
+                    Boolean(messageTask) &&
+                    chat.confirmingTaskId === messageTask?.taskId
+                  }
+                  conflictNotice={
+                    Boolean(messageDecision) &&
+                    chat.conflictDecisionIds.includes(
+                      messageDecision!.requestId,
+                    )
+                  }
+                  onToggleDecision={readOnly || browsing ? undefined : selectDecision}
+                  onContinueDecision={
+                    readOnly || browsing
+                      ? undefined
+                      : (continuationId) => {
+                          nearBottom.current = true;
+                          void chat.continueDecision(continuationId);
+                        }
+                  }
+                  onConfirmPlan={
+                    readOnly || browsing
+                      ? undefined
+                      : (taskId, planRevision) => {
+                          nearBottom.current = true;
+                          void chat.confirmPlan(taskId, planRevision);
+                        }
+                  }
+                  onAdjustPlan={readOnly || browsing || chat.peerRunning ? undefined : chat.adjustPlan}
+                  onFocusCanvasNode={onFocusCanvasNode}
+                  onRevealCanvasNode={onRevealCanvasNode}
+                  onMaterializeCanvasAsset={onMaterializeCanvasAsset}
+                  onOpenProject={onOpenProject}
+                  onResolveCanvasLink={onResolveCanvasLink}
+                  onFocusLiveCanvasNode={onFocusLiveCanvasNode}
+                  navigationSequence={navigationSequence}
                   onSuggestion={showSuggestions && message === latestReply ? (text) => {
                     if (!latest.current.showSuggestions || latest.current.value !== value) return;
                     editor.current?.replaceText(text);
@@ -624,9 +918,11 @@ export function AssistantPanel({
               ) : (
                 (masked ? maskSecrets(message.text) : message.text) ||
                 (message.status === "streaming"
-                  ? chat.thinkingNow
-                    ? t("assistant.activity.thinking")
-                    : t("assistant.activity.replying")
+                  ? !browsing && chat.compactingNow
+                    ? t("assistant.activity.compacting")
+                    : !browsing && chat.thinkingNow
+                      ? t("assistant.activity.thinking")
+                      : t("assistant.activity.replying")
                   : assistantFailureText(message, t) || t("assistant.reply.empty"))
               )}
             </div>
@@ -645,15 +941,15 @@ export function AssistantPanel({
                 <CanvasIcon name={masked ? "preview" : "previewOff"} size={15} />
               </button>
             )}
-            {!collapsible && message.role === "assistant" && previous?.role === "user" &&
-              results.get(previous.id)?.map((result) => (
+            {!collapsible && messageTurnId &&
+              results.get(messageTurnId)?.map((result) => (
                 <AssistantResultCard
                   key={result.resultId ?? result.assetId}
                   projectId={documentId}
                   result={result}
                   readOnly={readOnly}
                   locateDisabled={readOnly && !visibleNodes.some(node => node.id === result.itemId)}
-                  referenceDisabled={referenceDisabled || chat.changing}
+                  referenceDisabled={referenceDisabled}
                   onPreview={onPreviewResult}
                   onReference={referenceResult}
                   onViewOnCanvas={onViewResultOnCanvas}
@@ -666,7 +962,15 @@ export function AssistantPanel({
                 <AssistantTimelineResultCard key={result.editorId} result={result} projectId={documentId}
                   readOnly={readOnly} eventCursor={message.publishedTimelines?.eventCursor} snapshot={snapshot} onEdit={onEditResult} />
               ))}
-            {trace && (
+            {recovery && trace ? (
+              <CodexRecovery
+                trace={trace}
+                runtime={chat.runtimes.find((item) => item.id === "codex")}
+                canChoose={!readOnly && !browsing && chat.loaded}
+                onChoose={() => agentPicker.current?.openModels("codex")}
+                onCheck={() => chat.refreshRuntimes("codex", undefined, true)}
+              />
+            ) : trace && (
               <a className="cw-assistant-message-status cw-assistant-trace-link"
                 href={`/?${trace}`} target="_blank" rel="noopener noreferrer">
                 {t("assistant.panel.trace")} ↗
@@ -712,7 +1016,7 @@ export function AssistantPanel({
         );
         })}
       </div>
-      <div className={`cw-assistant-composer-area${chat.editing ? " is-editing" : ""}`}>
+      {!browsing && <div className={`cw-assistant-composer-area${chat.editing ? " is-editing" : ""}`}>
         {chat.editing && (
           <div className="cw-assistant-editing" role="status">
             <span>{t("assistant.panel.editingNotice")}</span>
@@ -747,79 +1051,136 @@ export function AssistantPanel({
             </button>
           </div>
         )}
+        {activeExpandedDecision &&
+          questionDraftState?.scope === answerScope && (
+            <QuestionAnswerPanel
+              decision={activeExpandedDecision}
+              draft={questionDraft}
+              activeIndex={safeQuestionIndex}
+              submitting={chat.submittingDecision}
+              disabled={readOnly || !chat.loaded || chat.changing}
+              onChangeIndex={setActiveQuestionIndex}
+              onUpdateDraft={updateQuestionDraft}
+              onDefer={() => selectDecision()}
+              onEditCustomInComposer={(_questionId, text) => {
+                editor.current?.replaceText(text);
+                editor.current?.focus();
+              }}
+              onSubmit={async (requestId, answers) => {
+                nearBottom.current = true;
+                await chat.answerDecision(requestId, answers);
+              }}
+              t={t}
+            />
+          )}
         <form
-          className="cw-assistant-composer"
+          className={`cw-assistant-composer${activeExpandedDecision ? " is-answering-question" : ""}`}
           aria-label={t("assistant.panel.composer")}
           inert={readOnly}
           onSubmit={(event) => {
             event.preventDefault();
-            pendingReferences.cancel();
-            nearBottom.current = true;
-            void chat.send();
+            submitComposer();
           }}
         >
-          {stagedCount > 0 && staged && (
+          {staged && !answerScope && (stagedCount > 0 || scriptSource) && (
             <div
               className="cw-pending-references"
               data-pending-references
-              aria-label={t("assistant.panel.pendingAria")}
+              aria-label={t(stagedCount ? "assistant.panel.pendingAria" : "script.assistant")}
               aria-busy={checkingReferences || chat.adding}
             >
-              <div className="cw-pending-reference-heading">
-                <span role="status">
-                  {t("assistant.panel.pendingCount", { count: staged.items.length })} ·{" "}
-                  {referenceDisabled
-                    ? t("assistant.panel.pendingDisabled")
-                    : t("assistant.panel.pendingHint")}
-                </span>
-                <button
-                  type="button"
-                  aria-label={t("assistant.panel.pendingCancel")}
-                  onClick={pendingReferences.cancel}
-                >
-                  <CanvasIcon name="close" size={16} />
-                </button>
-              </div>
-              <div className="cw-pending-reference-list">
-                {staged.items.map((item) => (
-                  <div
-                    key={item.nodeId}
-                    className={`cw-pending-reference${item.error ? " is-invalid" : ""}`}
-                    title={item.error ?? item.title}
-                  >
-                    {item.thumbnail && !item.error ? (
-                      <AssetMedia as="img" src={item.thumbnail} alt="" />
-                    ) : (
-                      <CanvasIcon name={item.kind} size={20} />
-                    )}
-                    <span>{item.title}</span>
-                    {item.error && (
-                      <small className="cw-pending-reference-error">
-                        {item.error}
-                      </small>
+              <span role="status" className="cw-pending-hint">
+                {stagedCount ? (
+                  <>
+                    {t("assistant.panel.pendingCount", { count: stagedCount })} ·{" "}
+                    {t(referenceDisabled ? "assistant.panel.pendingDisabled" : "assistant.panel.pendingHint")}
+                  </>
+                ) : scriptSource?.title}
+              </span>
+              {scriptSource ? (
+                <details key={staged.id}>
+                  <summary title={scriptSource.title + " · " + t("script.assistant")}>
+                    <CanvasIcon name="text" size={15} />
+                    <span className={stagedCount ? "cw-pending-reference" : undefined}>
+                      {stagedCount ? scriptSource.title : t("script.assistant")}
+                    </span>
+                    <CanvasIcon name="chevron" size={12} />
+                  </summary>
+                  <div className="cw-script-requests" role="group" aria-label={t("script.assistant")}>
+                    {update ? (
+                      <>
+                        <span role="status">{t("script.versionChanged")}</span>
+                        <button
+                          type="button"
+                          className="cw-script-update"
+                          disabled={referenceDisabled}
+                          onClick={() => void confirmPending(editingText(content).length, update.task)}
+                        >
+                          {t("script.updateReference")}
+                        </button>
+                        <button type="button" disabled={checkingReferences} onClick={() => setUpdateRequest(null)}>
+                          {t("common.cancel")}
+                        </button>
+                      </>
+                    ) : (["adapt", "review"] as const).map(task =>
+                      task === "adapt" && lockedIds.has(scriptSource.nodeId) ? null : (
+                        <button
+                          type="button"
+                          key={task}
+                          disabled={referenceDisabled}
+                          title={t(`script.${task}Prompt`)}
+                          onClick={() => void confirmPending(editingText(content).length, task)}
+                        >
+                          {t(`script.${task}`)}
+                        </button>
+                      )
                     )}
                   </div>
-                ))}
-              </div>
+                </details>
+              ) : (
+                <div className="cw-pending-reference-list">
+                  {staged.items.map(item => (
+                    <span
+                      key={item.nodeId}
+                      className={`cw-pending-reference${item.error ? " is-invalid" : ""}`}
+                      title={[item.title, item.error].filter(Boolean).join(" · ")}
+                    >
+                      {item.thumbnail && !item.error ? (
+                        <AssetMedia as="img" src={item.thumbnail} alt="" />
+                      ) : (
+                        <CanvasIcon name={item.kind} size={15} />
+                      )}
+                      <span>{item.title}</span>
+                      {item.error && <small>{item.error}</small>}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {stagedCount > 1 && <span>{stagedCount}</span>}
+              <button
+                type="button"
+                aria-label={t(stagedCount ? "assistant.panel.pendingCancel" : "common.close")}
+                onClick={pendingReferences.cancel}
+              >
+                <CanvasIcon name="close" size={14} />
+              </button>
             </div>
           )}
           <ChatReferenceEditor
-            key={`${documentId}:${value.conversationId}`}
+            key={activeQuestion ? `${answerScope}:${activeQuestion.id}` : `${documentId}:${value.conversationId}`}
             ref={editor}
-            onSlashChange={setSlashQuery}
-            skillsEnabled={chat.runtimes.find((item) => item.id === value.runtime)?.supportsSkills !== false}
-            scope={documentId}
-            value={(() => {
-              const content = referenceContent(value.draft, value.assets.map(asset => asset.id), value.assets, value.draftContent, t);
-              return value.skills?.length && !content.some(part => part.type === "skill") ? [...content, ...value.skills.map(name => ({type: "skill" as const, name}))] : content;
-            })()}
+            placeholder={composerPlaceholder}
+            onSlashChange={answerScope ? undefined : setSlashQuery}
+            skillsEnabled={!answerScope && currentRuntime?.supportsSkills !== false}
+            scope={answerScope ?? documentId}
+            value={answerScope ? (answerText ? [{ type: "text", text: answerText }] : []) : content}
             assets={chat.referenceAssets}
             previews={assetPreviews}
             options={mentionOptions}
             referencesDisabled={!open || referenceDisabled}
             disabled={locked}
             onChoose={chooseMention}
-            onPasteReference={async (part, signal) => {
+            onPasteReference={answerScope ? undefined : async (part, signal) => {
               if (part.binding === "asset") {
                 const asset =
                   projectReferences.assets.find(
@@ -889,15 +1250,16 @@ export function AssistantPanel({
             loading={false}
             loadError=""
             onConfirmPending={
-              stagedCount > 0 ? (at) => void confirmPending(at.end) : undefined
+              stagedCount > 0 && !answerScope ? (at) => void confirmPending(at.end) : undefined
             }
-            onChange={chat.setContent}
-            onPasteFiles={(files) => void upload(files)}
-            onSubmit={() => {
-              nearBottom.current = true;
-              pendingReferences.cancel();
-              void chat.send();
-            }}
+            onChange={activeQuestion ? (content) => {
+              const text = content.map((part) => part.type === "text" ? part.text : "").join("");
+              updateQuestionDraft(activeQuestion.id, (item) =>
+                applyComposerAnswerInput(item, text),
+              );
+            } : chat.setContent}
+            onPasteFiles={(files) => { if (!answerScope) void upload(files); }}
+            onSubmit={submitComposer}
           />
           <div className="cw-assistant-toolbar">
             {!readOnly && projectAssetsButton}
@@ -930,6 +1292,7 @@ export function AssistantPanel({
               <span className="cw-assistant-symbol cw-assistant-symbol-at" aria-hidden="true">@</span>
             </button>
             <AgentPicker
+              ref={agentPicker}
               projectId={documentId}
               value={value}
               models={catalog.models}
@@ -943,20 +1306,29 @@ export function AssistantPanel({
             />
             <SkillPicker
               projectId={documentId}
+              catalog={skillCatalog}
               selected={value.skills ?? []}
               slashQuery={slashQuery}
-              disabled={locked || chat.runtimes.find((item) => item.id === value.runtime)?.supportsSkills === false}
+              disabled={locked || Boolean(answerScope) || currentRuntime?.supportsSkills === false}
               onChange={(skills, fromSlash) => editor.current?.setSkill(skills[0] ?? null, fromSlash)}
             />
             <ModelPicker
               includeAgent={false}
-              models={catalog.models}
+              harnessChecking={catalog.harnessChecking}
+              models={catalog.generationModels}
               selections={value.modelSelections}
+              onStartLocal={catalog.localModels.start}
               disabled={readOnly || !chat.loaded || !catalog.connected}
               onChange={chat.selectMediaModel}
               onConfigure={onOpenSettings}
             />
             <div className="cw-assistant-toolbar-spacer" />
+            <ModePicker
+              value={chat.taskMode}
+              askSupported={chat.askModeSupported}
+              disabled={readOnly || !chat.loaded || chat.sending}
+              onChange={chat.setTaskMode}
+            />
             {chat.sending ? (
               <button
                 type="button"
@@ -974,7 +1346,11 @@ export function AssistantPanel({
                 className="cw-assistant-send"
                 aria-label={t("assistant.panel.send")}
                 title={t("assistant.panel.send")}
-                disabled={!chat.canSend || locked || !value.draft.trim()}
+                disabled={
+                  activeExpandedDecision
+                    ? locked || chat.changing || !typedAnswerText
+                    : !chat.canSend || locked || !value.draft.trim()
+                }
               >
                 <CanvasIcon name="arrow" size={19} />
               </button>
@@ -1002,14 +1378,14 @@ export function AssistantPanel({
           ) : (
             `${chat.runtimes.find((item) => item.id === (value.runtime ?? "default"))?.label ?? t("assistant.panel.chooseAgent")}`
           )}
-        {latestTrace && (
+        {latestTrace && !codexFailure(latestReply) && (
             <a className="cw-assistant-trace-link cw-assistant-live-trace"
               href={`/?${latestTrace}`} target="_blank" rel="noopener noreferrer">
               {t("assistant.panel.trace")} ↗
             </a>
           )}
         </div>
-      </div>
+      </div>}
       {collapsible && !layout.mobile && !layout.floating && (
         <div
           className="cw-assistant-resizer"
@@ -1031,12 +1407,12 @@ export function AssistantPanel({
         ref={fileInput}
         className="sr-only"
         type="file"
-        disabled={readOnly}
+        disabled={referenceDisabled}
         multiple
-        accept="image/*,.heic,.heif,video/*,.mkv,audio/*,text/*,.md,.markdown,.txt"
+        accept={`image/*,.heic,.heif,video/*,.mkv,audio/*,text/*,.md,.markdown,.txt,.docx,.xlsx,.csv,${XLSX_MIME},application/vnd.openxmlformats-officedocument.wordprocessingml.document`}
         aria-label={t("assistant.panel.selectFiles")}
         onChange={(event) => {
-          if (event.target.files?.length) void upload([...event.target.files]);
+          if (!answerScope && event.target.files?.length) void upload([...event.target.files]);
           event.target.value = "";
         }}
       />
@@ -1053,7 +1429,7 @@ export function AssistantPanel({
         onClose={() => setProjectAssetsOpen(false)}
         actions={readOnly ? { kind: "preview", onPreview: onPreviewResult } : {
           kind: "chat",
-          referenceDisabled: referenceDisabled || chat.changing,
+          referenceDisabled,
           onReference: referenceResult,
           onCreateTimeline: onCreateProjectTimeline,
           onOpenTimeline: onOpenProjectTimeline,
@@ -1061,5 +1437,46 @@ export function AssistantPanel({
       />}
       {uploads.dialog}
     </aside>
+  );
+}
+
+function CodexRecovery({ trace, runtime, canChoose, onChoose, onCheck }: {
+  trace: URLSearchParams;
+  runtime?: RuntimeInfo;
+  canChoose: boolean;
+  onChoose: () => void;
+  onCheck: () => Promise<void>;
+}) {
+  const t = useT();
+  const [check, setCheck] = useState<"idle" | "checking" | "done" | "failed">("idle");
+  const hint = runtime && codexSetupHint(runtime.status);
+  return (
+    <div className="cw-codex-recovery">
+      {runtime && (
+        <button type="button" disabled={check === "checking"} onClick={async () => {
+          setCheck("checking");
+          try {
+            await onCheck();
+            setCheck("done");
+          } catch {
+            setCheck("failed");
+          }
+        }}>
+          {t(check === "checking" ? "assistant.agent.status.checking" : "assistant.codex.check")}
+        </button>
+      )}
+      {canChoose && runtime?.status === "ready" && runtime.modelOverride && (
+        <button type="button" onClick={onChoose}>{t("assistant.codex.choose")}</button>
+      )}
+      <a className="cw-assistant-trace-link" href={`/?${trace}`} target="_blank" rel="noopener noreferrer">
+        {t("assistant.codex.trace")} ↗
+      </a>
+      {check === "failed" && <small role="alert">{t("assistant.agent.checkFailed")}</small>}
+      {check === "done" && runtime && (
+        <small role="status">
+          {t(runtime.status === "ready" ? "assistant.codex.checked" : hint ?? "assistant.agent.status.checking")}
+        </small>
+      )}
+    </div>
   );
 }

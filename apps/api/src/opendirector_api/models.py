@@ -12,6 +12,9 @@ class Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+Protocol = Literal['openai', 'volcengine', 'openrouter', 'higgsfield_open', 'opendev_magi', 'sandai_magi', 'bigmodel_video', 'happywan_video', 'bailian_image', 'bailian_audio', 'kling_video', 'runninghub', 'minimax_video_v2', 'vllm_omni', 'vllm_omni_segmentation', 'vllm_omni_music', 'vllm_omni_depth', 'vllm_omni_score', 'vllm_omni_bodies', 'vllm_omni_asr', 'comfyui']
+
+
 class Session(Model):
     projectId: UUID
 
@@ -29,7 +32,7 @@ class UrlSource(Model):
 
 class ModelConnection(Model):
     connectionType: Literal['api', 'self_hosted'] = 'api'
-    protocol: Literal['openai', 'volcengine', 'higgsfield_open', 'opendev_magi', 'bigmodel_video', 'happywan_video', 'kling_video', 'minimax_video_v2', 'vllm_omni', 'vllm_omni_segmentation', 'vllm_omni_music', 'vllm_omni_depth', 'vllm_omni_score', 'vllm_omni_bodies', 'comfyui'] | None = None
+    protocol: Protocol | None = None
     authMode: Literal['none', 'bearer'] | None = None
     proxyMode: Literal['system', 'direct'] | None = None
     capabilityAutoCheck: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
@@ -88,6 +91,43 @@ class ModelDiscoveryRequest(ModelConfigInput):
     configId: UUID | None = None
 
 
+MODEL_KIND = Literal["agent", "image", "video", "audio", "vision"]
+
+
+class ConnectionDiscoveryKind(Model):
+    kind: MODEL_KIND
+    protocol: Protocol | None = None
+
+
+class ConnectionDiscoveryRequest(Model):
+    url: str = Field(max_length=2048)
+    apiKey: SecretStr = SecretStr("")
+    connectionType: Literal['api', 'self_hosted'] = 'api'
+    authMode: Literal['none', 'bearer'] | None = None
+    proxyMode: Literal['system', 'direct'] | None = None
+    kinds: list[ConnectionDiscoveryKind] = Field(min_length=1, max_length=5)
+
+
+class ConnectionEntry(Model):
+    kind: MODEL_KIND
+    protocol: Protocol | None = None
+    modelIds: list[str] = Field(min_length=1, max_length=200)
+    modelOptions: dict[str, ModelOptions] = Field(default_factory=dict, max_length=200)
+
+
+class ConnectionSaveRequest(Model):
+    url: str = Field(max_length=2048)
+    apiKey: SecretStr = SecretStr("")
+    connectionType: Literal['api', 'self_hosted'] = 'api'
+    authMode: Literal['none', 'bearer'] | None = None
+    proxyMode: Literal['system', 'direct'] | None = None
+    capabilityAutoCheck: bool | None = Field(default=None, strict=True)
+    providerId: UUID | None = None
+    requestId: UUID | None = None
+    previousRequestId: UUID | None = None
+    entries: list[ConnectionEntry] = Field(min_length=1, max_length=5)
+
+
 class AgentModelTest(ModelConfigInput):
     kind: Literal["agent"] = "agent"
     configId: UUID | None = None
@@ -99,6 +139,7 @@ class ModelCapabilityRequest(ModelConfigInput):
 
 
 class ModelConfigPublic(ModelConnection):
+    localDeployment: dict | None = Field(default=None, exclude_if=lambda value: value is None)
     availability: ModelAvailability | None = Field(default=None, exclude_if=lambda value: value is None)
     providerId: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     videoAdapter: VideoAdapter = 'auto'
@@ -112,6 +153,22 @@ class ModelConfigPublic(ModelConnection):
     kind: Literal["agent", "image", "video", "audio", "vision"]
     url: str
     modelId: str
+
+
+HarnessRuntime = Literal['codex', 'claude', 'opencode', 'deepseek', 'jiuwenswarm', 'pi', 'antigravity', 'workbuddy']
+HarnessCapability = Literal['agent', 'image', 'video', 'audio']
+
+
+class HarnessCapabilitiesSave(Model):
+    runtime: HarnessRuntime
+    capabilities: list[HarnessCapability] = Field(max_length=4)
+
+
+class HarnessCapabilityCheck(Model):
+    runtime: HarnessRuntime
+    kind: HarnessCapability
+    force: bool = False
+    modelId: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class ToolBox(Model):
@@ -136,6 +193,8 @@ class ToolTaskCreate(Model):
 
     @model_validator(mode='after')
     def bounded_parameters(self):
+        if self.canvas and self.canvas.targetKind and (self.canvas.targetKind == 'text') != (self.tool == 'audio-transcribe'):
+            raise ValueError('pending result kind')
         if any(len(key) > 64 or (isinstance(value, str) and len(value) > 100_000) for key, value in self.parameters.items()):
             raise ValueError('parameters')
         return self
@@ -152,7 +211,7 @@ class ToolCanvasOrigin(Model):
     nodeId: UUID
     sourceNodeIds: list[UUID] = Field(min_length=1, max_length=20)
     targetNodeId: UUID | None = None
-    targetKind: Literal['image', 'video', 'audio'] | None = None
+    targetKind: Literal['image', 'video', 'audio', 'text'] | None = None
     targetTitle: str | None = Field(default=None, min_length=1, max_length=255)
 
     @model_validator(mode='after')

@@ -4,7 +4,7 @@ import re
 from pydantic import ValidationError
 import pytest
 
-from opendirector.domain.creation.generation import AudioParameters, PromptText, TextParameters
+from opendirector.domain.creation.generation import AudioParameters, PromptText, TextParameters, VideoPromptText
 from opendirector.domain.rule_facts import (
     AGENT_IMAGE_BYTES, DEFAULT_VIDEO_BYTES, LYRICS_MAX_LENGTH, MUSIC_SECONDS_MAX,
     MUSIC_SECONDS_MIN, PROMPT_MAX_LENGTH, SERVICE_VOICE_PATTERN, STORED_VOICE_PATTERN,
@@ -44,6 +44,10 @@ def test_contract_fields_use_the_shared_limits():
     PromptText(type='text', text='x' * PROMPT_MAX_LENGTH)
     with pytest.raises(ValidationError):
         PromptText(type='text', text='x' * (PROMPT_MAX_LENGTH + 1))
+    limit = facts_payload()['videoPromptMaxLength']
+    VideoPromptText(type='text', text='x' * limit)
+    with pytest.raises(ValidationError):
+        VideoPromptText(type='text', text='x' * (limit + 1))
     assert TextParameters().maxTokens == TEXT_DEFAULT_MAX_TOKENS
     TextParameters(maxTokens=TEXT_MAX_TOKENS)
     with pytest.raises(ValidationError):
@@ -60,11 +64,16 @@ def test_menu_derivations_follow_published_rules_then_the_catalog():
     rows = {row['name']: row['expected'] for row in derivation_vectors()}
     catalog = ['auto', *VIDEO_ASPECT_RATIOS]
     assert rows == {
+        'openrouter-video-ratios': ['auto', '16:9', '9:16', '1:1'],
         'magi2-image-ratios': ['auto', '16:9', '9:16'],
         'magi2-audio-bytes': 15 * 1024 * 1024,
         'magi2-media-prompt-optional': True,
+        'sand-frames-no-text': True,
+        'sand-reference-no-text': True,
         'magi2-text-prompt-required': False,
         'other-model-prompt-required': False,
+        'runninghub-frame-prompt-optional': True,
+        'runninghub-text-ratios': ['auto', '4:3'],
         'happywan-frame-prompt-optional': True,
         'happywan-edit-prompt-required': False,
         'image-ratios-drop-auto-and-duplicates': ['auto', '16:9', '1:1'],
@@ -79,6 +88,7 @@ def test_menu_derivations_follow_published_rules_then_the_catalog():
         'audio-ratios-are-auto': ['auto'],
         'image-sizes-follow-aspect-and-dedupe': ['auto', '1024x1024'],
         'image-sizes-keep-every-size-for-auto': ['auto', '1024x1024', '1536x1024'],
+        'image-auto-size-only-dedupes-auto': ['auto'],
         'continuation-resolution-is-auto': ['auto'],
         'audio-resolution-is-auto': ['auto'],
         'reference-image-uses-reference-resolutions': ['auto', '480P'],
@@ -105,6 +115,26 @@ def test_menu_derivations_follow_published_rules_then_the_catalog():
         'explicit-image-bytes': 10,
         'video-byte-fallback': DEFAULT_VIDEO_BYTES,
         'other-kinds-use-video-fallback': DEFAULT_VIDEO_BYTES,
+        'bailian-canonical-url': {
+            'kind': 'canonical', 'host': 'dashscope.aliyuncs.com', 'region': 'cn-beijing',
+        },
+        'bailian-intl-trailing-slashes': {
+            'kind': 'canonical', 'host': 'dashscope-intl.aliyuncs.com', 'region': 'ap-southeast-1',
+        },
+        'bailian-workspace-url': {
+            'kind': 'workspace', 'id': 'ws-demo',
+            'host': 'ws-demo.ap-southeast-1.maas.aliyuncs.com', 'region': 'ap-southeast-1',
+        },
+        'bailian-llm-workspace-url': {
+            'kind': 'workspace', 'id': 'llm-demo',
+            'host': 'llm-demo.cn-beijing.maas.aliyuncs.com', 'region': 'cn-beijing',
+        },
+        'bailian-rejects-canonical-anthropic': None,
+        'bailian-rejects-unsupported-region': None,
+        'bailian-rejects-credentials': None,
+        'bailian-rejects-query': None,
+        'bailian-rejects-lookalike': None,
+        'bailian-rejects-http': None,
     }
 
 

@@ -1,4 +1,5 @@
 """Authoritative project endpoints for the canvas creation workflow."""
+from typing import Annotated, Literal
 from uuid import UUID
 from pathlib import Path
 from base64 import b64encode
@@ -12,11 +13,12 @@ import json
 import re
 from urllib.parse import quote, unquote
 
+from anyio import CancelScope
 from fastapi import APIRouter, Header, Query, Request
 from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from filelock import Timeout
-from starlette.background import BackgroundTask, BackgroundTasks
+from starlette.background import BackgroundTasks
 from starlette.concurrency import run_in_threadpool
 
 from opendirector.application.library.creation_assets import CreationAssets
@@ -26,6 +28,7 @@ from opendirector.application.timeline.creation_timeline_packages import Creatio
 from opendirector.application.media_tools.creation_video_compatibility import CreationVideoCompatibility, VideoConversionTask
 from opendirector.domain.creation.timeline_packages import TimelinePackageImportRequest, TimelinePackageImportReceipt
 from opendirector.domain.creation.assets import ASSET_REVISION_HEADER, Asset, UploadInfo
+from opendirector.domain.creation.character_workshop import WorkshopRequest
 from opendirector.domain.creation.base import MediaKind
 from opendirector.domain.creation.commands import Command, CommandReceipt, Query as CreationQuery
 from opendirector.domain.creation.project import ProjectSnapshot, ViewState
@@ -33,12 +36,20 @@ from opendirector.domain.projects import ProjectError
 from opendirector.application.prompt_optimization import PromptOptimizationInput
 from opendirector.domain.timeline_errors import timeline_error, timeline_error_message
 from opendirector.infrastructure.creation_projects import CreationProjects
+from opendirector.ports.execution import live_snapshot
 from opendirector.media.fonts import MAX_FONT_BYTES, inspect_font
 from opendirector.media.system_fonts import list_local_system_fonts
-from opendirector_api.models import AssetSource, Session, UrlSource
+from opendirector_api.event_hub import ProjectEventHub, _UNSET, probe_db_data_version, probe_manifest_stat
+from opendirector_api.models import AssetSource, HarnessRuntime, Session, UrlSource
 from opendirector_api.localization import localized_receipt
+from opendirector_api.media_responses import media_response
 
-from opendirector_api.localization import localized_error_for_language
+from opendirector_api.localization import localized_error_for_language, localized_pipeline_issue
+
+
+CanvasHarness = Annotated[HarnessRuntime | Literal['default'] | None, Header(alias='X-OpenDirector-Harness')]
+CommandHarness = Annotated[HarnessRuntime | Literal['default', 'pending'], Header(alias='X-OpenDirector-Harness')]
+CanvasHarnessModel = Annotated[str | None, Header(alias='X-OpenDirector-Harness-Model', max_length=200)]
 
 
 class FontCoverageResponse(BaseModel):
@@ -84,8 +95,10 @@ async def preview_until_disconnect(request: Request, operation):
         await asyncio.gather(work, disconnect, return_exceptions=True)
 
 
-def creation_routes(projects: CreationProjects, generation=None, prompt_optimization=None):
+def creation_routes(projects: CreationProjects, generation=None, prompt_optimization=None,
+                    event_hub: ProjectEventHub | None = None, workshop=None, linked_imports=None):
     router = APIRouter(prefix='/api/creation', tags=['Unified creation projects'])
+    hub = event_hub or ProjectEventHub()
     reference_checks = asyncio.Semaphore(2)
     assets = CreationAssets(projects)
     canvas = CreationCanvas(projects)
@@ -132,6 +145,37 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                 project_id, item_id, value.prompt, value.inlineReferences,
                 value.preferredModelId, value.assistantModel))
 
+    @router.get('/workshops/activity')
+    async def workshop_activity():
+        return {'active': bool(workshop and workshop.has_active_work())}
+
+    @router.get('/projects/{project_id}/workshops/{editor_id}')
+    async def get_workshop(project_id: UUID, editor_id: UUID):
+        def read():
+            return Response(workshop.get(project_id, editor_id).model_dump_json(), media_type='application/json')
+        return await run_in_threadpool(read)
+
+    @router.get('/projects/{project_id}/workshops/{editor_id}/keyframe-reuse')
+    def workshop_keyframe_reuse(project_id: UUID, editor_id: UUID, segment_id: list[UUID] = Query()):
+        return workshop.keyframe_reuse_options(project_id, editor_id, set(segment_id))
+
+    @router.get('/projects/{project_id}/workshops/{editor_id}/segments/{segment_id}/ark-reference')
+    async def workshop_ark_reference(project_id: UUID, editor_id: UUID, segment_id: UUID):
+        content = await run_in_threadpool(workshop.ark_source_clip, project_id, editor_id, segment_id)
+        return Response(content, media_type='video/mp4', headers={
+            'Content-Disposition': 'attachment; filename="seedance-reference.mp4"',
+            'Cache-Control': 'no-store',
+        })
+
+    @router.post('/projects/{project_id}/workshops/{editor_id}')
+    async def workshop_action(project_id: UUID, editor_id: UUID, value: WorkshopRequest, x_opendirector_session: UUID = Header()):
+        try:
+            return await workshop.action(project_id, editor_id, value.model_dump(mode='json', exclude_unset=True),
+                                         str(x_opendirector_session) if x_opendirector_session else None,
+                                         include_download=True)
+        except (ValueError, KeyError, StopIteration, TypeError):
+            raise ProjectError('工坊参数无效，请刷新后重试。', 422, code='invalid_input') from None
+
     @router.get('/projects')
     def list_projects(navigation: bool = False):
         return projects.list_projects(navigation=navigation)
@@ -148,11 +192,19 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
 
     @router.get('/projects/{project_id}', response_model=ProjectSnapshot)
     def snapshot(project_id: UUID):
-        return projects.snapshot(project_id)
+        return live_snapshot(projects, projects.snapshot(project_id))
 
     @router.post('/projects/{project_id}/open', response_model=ProjectSnapshot)
     def open_project(project_id: UUID, x_opendirector_session: UUID = Header(),
-                     x_opendirector_persistent: bool = Header(default=False)):
+                     x_opendirector_persistent: bool = Header(default=False),
+                     x_opendirector_client_partition: str = Header(default='', max_length=64),
+                     x_opendirector_page: str = Header(default='', max_length=64),
+                     x_opendirector_client_kind: Literal['browser', 'cli'] = Header(default='browser')):
+        if x_opendirector_client_kind == 'cli':
+            return projects.open(project_id, str(x_opendirector_session), kind='cli')
+        if x_opendirector_client_partition:
+            return projects.open(project_id, str(x_opendirector_session), persistent=x_opendirector_persistent,
+                                 client_partition=x_opendirector_client_partition, page_id=x_opendirector_page)
         if x_opendirector_persistent:
             return projects.open(project_id, str(x_opendirector_session), persistent=True)
         return projects.open(project_id, str(x_opendirector_session))
@@ -162,7 +214,9 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                             x_opendirector_allow_preview: bool = Header(default=False),
                             x_opendirector_defer_reference_checks: bool = Header(default=False),
                             x_opendirector_defer_texts: bool = Header(default=False),
-                            x_opendirector_view_client: UUID | None = Header(default=None)):
+                            x_opendirector_view_client: UUID | None = Header(default=None),
+                            x_opendirector_client_partition: str = Header(default='', max_length=64),
+                            x_opendirector_page: str = Header(default='', max_length=64)):
         def open_canvas():
             session = str(x_opendirector_session)
             background = BackgroundTasks()
@@ -171,10 +225,16 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
             if x_opendirector_allow_preview:
                 snapshot, state = projects.open_canvas(
                     project_id, session, allow_preview=True, after_response=background.add_task,
-                    on_resolved=resolved.append, copy_snapshot=False)
+                    on_resolved=resolved.append, copy_snapshot=False,
+                    client_partition=x_opendirector_client_partition, page_id=x_opendirector_page)
                 editing['editing'] = state
             else:
-                snapshot = projects.open(project_id, session)
+                snapshot = (
+                    projects.open(project_id, session, client_partition=x_opendirector_client_partition, page_id=x_opendirector_page)
+                    if x_opendirector_client_partition
+                    else projects.open(project_id, session)
+                )
+            snapshot = live_snapshot(projects, snapshot)
             defer_checks = x_opendirector_defer_reference_checks and any(ref.active for ref in snapshot.references)
             edges = ([{'referenceId': ref.id, 'state': 'unknown'} for ref in snapshot.references if ref.active]
                      if defer_checks else canvas.reference_edges(project_id, snapshot))
@@ -217,8 +277,15 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
 
     @router.post('/projects/{project_id}/edit-session')
     def take_edit_ownership(project_id: UUID, x_opendirector_session: UUID = Header(),
-                            x_opendirector_persistent: bool = Header(default=True)):
-        return projects.take_edit_ownership(project_id, str(x_opendirector_session), persistent=x_opendirector_persistent)
+                            x_opendirector_persistent: bool = Header(default=True),
+                            x_opendirector_client_partition: str = Header(default='', max_length=64),
+                            x_opendirector_page: str = Header(default='', max_length=64)):
+        state = projects.take_edit_ownership(
+            project_id, str(x_opendirector_session), persistent=x_opendirector_persistent,
+            client_partition=x_opendirector_client_partition, page_id=x_opendirector_page,
+        )
+        hub.publish_edit_session(project_id)
+        return state
 
     @router.put('/sessions/{session_id}')
     def heartbeat(session_id: UUID, value: Session):
@@ -226,13 +293,29 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         return {'ok': True}
 
     @router.delete('/sessions/{session_id}')
-    def release(session_id: UUID):
-        projects.local.release(str(session_id))
+    def release(session_id: UUID, x_opendirector_page: str = Header(default='', max_length=64)):
+        project_id = projects.local.release(str(session_id), page_id=x_opendirector_page)
+        if project_id:
+            if linked_imports:
+                linked_imports.release(str(session_id))
+            hub.publish_edit_session(project_id)
         return {'ok': True}
+
+    @router.post('/projects/{project_id}/jobs/{job_id}/confirm-finalization', response_model=CommandReceipt)
+    async def confirm_finalization(project_id: UUID, job_id: UUID, value: Command, request: Request,
+                                   x_opendirector_session: UUID = Header()):
+        if value.projectId != project_id or value.type != 'generation.submit' or value.payload.confirmedUnknownJobId != job_id:
+            raise ProjectError('确认的转正任务与请求不匹配。', 409, code='submission_unknown')
+        if generation is None:
+            raise ProjectError('任务服务不可用。', 503)
+        receipt = await generation.execute(value, session=str(x_opendirector_session), consent_job_id=job_id)
+        if receipt.status == 'accepted':
+            hub.publish_commit(project_id)
+        return localized_receipt(request, receipt)
 
     @router.post('/projects/{project_id}/commands', response_model=CommandReceipt)
     async def execute(project_id: UUID, value: Command, request: Request, x_opendirector_session: UUID | None = Header(default=None),
-                      x_canvas_import: str | None = Header(default=None)):
+                      x_canvas_import: str | None = Header(default=None), active_harness: CommandHarness = 'default'):
         # Source is selected by the trusted entrypoint, never by a payload flag.
         if value.projectId != project_id:
             raise ProjectError('命令不属于当前工程。')
@@ -251,11 +334,15 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
                           'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             if generation is None:
                 raise ProjectError('任务服务不可用。', 503)
-            receipt = await generation.execute(value, session=session)
+            receipt = await generation.execute(value, session=session, active_harness=active_harness)
         elif value.type in {'canvas.applyVersion', 'canvas.exportVersion'} and x_canvas_import is None:
             receipt = await run_in_threadpool(history.execute, value, session=session)
         else:
             receipt = await run_in_threadpool(projects.execute, value, session=session, imported_from=imported_from)
+        if value.type == 'project.trash' and receipt.status != 'rejected':
+            hub.publish_project_deleted(project_id)
+        elif receipt.status in {'applied', 'accepted'}:
+            hub.publish_commit(project_id)
         return localized_receipt(request, receipt)
 
     def package_display_receipt(request, result):
@@ -287,11 +374,13 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         return await canvas.wait_item_status(project_id, item_id, wait_seconds)
 
     @router.get('/projects/{project_id}/canvas')
-    def projection(project_id: UUID):
-        return canvas.projection(project_id)
+    def projection(project_id: UUID, active_harness: CanvasHarness = None,
+                   harness_model: CanvasHarnessModel = None):
+        return canvas.projection(project_id, active_harness=active_harness, harness_model=harness_model)
 
     @router.post('/projects/{project_id}/queries')
-    async def query(project_id: UUID, value: CreationQuery, request: Request):
+    async def query(project_id: UUID, value: CreationQuery, request: Request, active_harness: CanvasHarness = 'default',
+                    harness_model: CanvasHarnessModel = None):
         if value.projectId != project_id:
             raise ProjectError('查询不属于当前工程。')
         if value.type in {'pipeline.plan', 'pipeline.execution.get', 'pipeline.executions.list'}:
@@ -301,11 +390,17 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
             if value.type == 'pipeline.plan':
                 return await executor.plan(
                     project_id, value.scope, cache_policy=value.cachePolicy, force_from_item_id=value.forceFromItemId,
+                    active_harness=active_harness, harness_model_id=harness_model,
                 )
-            if value.type == 'pipeline.executions.list':
-                return {'executions': await executor.history(project_id, value.groupId)}
-            return await executor.status(project_id, value.objectId)
-        result = await canvas.query(value, generation=generation)
+            listing = value.type == 'pipeline.executions.list'
+            executions = (await executor.history(project_id, value.groupId) if listing
+                          else [await executor.status(project_id, value.objectId)])
+            language = request.headers.get('accept-language')
+            for execution in executions:
+                for entry in (execution, *execution['steps']):
+                    entry['issue'] = localized_pipeline_issue(language, entry.get('issue'))
+            return {'executions': executions} if listing else executions[0]
+        result = await canvas.query(value, generation=generation, active_harness=active_harness, harness_model=harness_model)
         if value.type == 'receipt.get':
             return localized_receipt(request, CommandReceipt.model_validate(result))
         if value.type == 'asset.preview' and 'preview' in result:
@@ -388,29 +483,148 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         return projects.changes(project_id, after=after, limit=limit)
 
     @router.get('/projects/{project_id}/subscribe')
-    async def subscribe(project_id: UUID, request: Request, after: int = Query(default=0, ge=0)):
+    async def subscribe(
+        project_id: UUID,
+        request: Request,
+        after: int = Query(default=0, ge=0),
+        protocol: int = Query(default=1, ge=1, le=2),
+        x_opendirector_page: str = Header(default='', max_length=64),
+        x_opendirector_session: UUID | None = Header(default=None),
+    ):
+        def locate_manifest():
+            directory_version = projects._directory_version()
+            path, _ = projects._published_manifest(project_id)
+            manifest = path / 'project.json'
+            stamp = probe_manifest_stat(manifest)
+            return manifest, stamp if directory_version == projects._directory_version() else None
+
+        if protocol == 2:
+            initial_manifest = await run_in_threadpool(locate_manifest)
         initial = await run_in_threadpool(projects.changes, project_id, after=after)
-        # The persisted cursor is authoritative; reconnects never depend on a
-        # process-local listener. Fetch clients carry the local request headers.
-        async def events():
-            cursor, changes = after, initial
-            while not await request.is_disconnected():
-                if changes is None:
-                    try:
-                        changes = await run_in_threadpool(projects.changes, project_id, after=cursor)
-                    except Timeout:
-                        # Resume this stream at the same cursor after contention.
+        if protocol == 1:
+            async def events_v1():
+                cursor, changes = after, initial
+                while not await request.is_disconnected():
+                    if changes is None:
+                        try:
+                            changes = await run_in_threadpool(projects.changes, project_id, after=cursor)
+                        except Timeout:
+                            await asyncio.sleep(1)
+                            continue
+                    if changes['events']:
+                        for event in changes['events']:
+                            yield json.dumps(event.model_dump(mode='json'), ensure_ascii=False) + '\n'
+                            cursor = event.cursor
+                    else:
+                        yield '\n'
                         await asyncio.sleep(1)
-                        continue
-                if changes['events']:
-                    for event in changes['events']:
-                        yield json.dumps(event.model_dump(mode='json'), ensure_ascii=False) + '\n'
-                        cursor = event.cursor
-                else:
-                    yield '\n'  # Keep-alive; no fabricated business event.
-                    await asyncio.sleep(1)
-                changes = None
-        return StreamingResponse(events(), media_type='application/x-ndjson', headers={'Cache-Control': 'no-store'})
+                    changes = None
+            return StreamingResponse(events_v1(), media_type='application/x-ndjson', headers={'Cache-Control': 'no-store'})
+
+        session_str = str(x_opendirector_session) if x_opendirector_session else None
+        pid_str = str(project_id)
+
+        def frame(kind: str, data) -> str:
+            return json.dumps({'type': kind, 'projectId': pid_str, 'data': data}, ensure_ascii=False) + '\n'
+
+        async def events_v2():
+            sub = hub.subscribe(project_id, session_id=session_str)
+            conn_id = None
+            try:
+                if session_str is not None:
+                    with CancelScope(shield=True):
+                        conn_id = await run_in_threadpool(projects.local.attach_stream, session_str, project_id, x_opendirector_page)
+                cursor = after
+                manifest_path, last_stat = initial_manifest
+                last_db_ver = probe_db_data_version(projects.local.database)
+                edit_state = (
+                    await run_in_threadpool(projects.editing_state, project_id, session_str)
+                    if session_str is not None else None
+                )
+                yield frame('bootstrap', {
+                    'eventCursor': initial['currentCursor'],
+                    'editSession': edit_state,
+                    'assistantRuns': hub.snapshot_assistant_runs(project_id),
+                    'jobPhases': hub.snapshot_job_phases(project_id),
+                    'jobActivity': hub.snapshot_job_activity(project_id),
+                })
+                for event in initial['events']:
+                    yield frame('project_event', event.model_dump(mode='json'))
+                    cursor = event.cursor
+                last_edit_state = edit_state
+                loop = asyncio.get_running_loop()
+                probe_at = loop.time() + 2.5
+                more = initial['hasMore']
+                retry_commit = retry_edit = False
+                while not await request.is_disconnected():
+                    if not more:
+                        try:
+                            await asyncio.wait_for(sub.wake.wait(), timeout=max(0, probe_at - loop.time()))
+                        except asyncio.TimeoutError:
+                            pass
+                    commit_dirty, edit_dirty, assistant_runs, job_phases, job_activity, deleted = hub.drain(sub)
+                    if deleted:
+                        yield frame('project_deleted', {})
+                        return
+                    relocate = False
+                    if loop.time() >= probe_at:
+                        probe_at = loop.time() + 2.5
+                        stat = probe_manifest_stat(manifest_path)
+                        db_ver = probe_db_data_version(projects.local.database)
+                        relocate = stat is None or stat != last_stat
+                        commit_dirty |= relocate or retry_commit
+                        edit_dirty |= db_ver != last_db_ver or retry_edit
+                        last_db_ver = db_ver
+                    emitted = False
+                    if commit_dirty or more:
+                        more = False
+                        try:
+                            if relocate:
+                                manifest_path, last_stat = await run_in_threadpool(locate_manifest)
+                            changes = await run_in_threadpool(projects.changes, project_id, after=cursor)
+                        except (ProjectError, Timeout) as error:
+                            if isinstance(error, ProjectError) and error.status == 404:
+                                yield frame('project_deleted', {})
+                                return
+                            retry_commit = True
+                        else:
+                            retry_commit = False
+                            more = changes['hasMore']
+                            for event in changes['events']:
+                                yield frame('project_event', event.model_dump(mode='json'))
+                                cursor = event.cursor
+                                emitted = True
+                    if edit_dirty and session_str is not None:
+                        try:
+                            next_edit = await run_in_threadpool(projects.editing_state, project_id, session_str)
+                        except (ProjectError, Timeout):
+                            retry_edit = True
+                        else:
+                            retry_edit = False
+                            if next_edit != last_edit_state:
+                                last_edit_state = next_edit
+                                yield frame('edit_session', next_edit)
+                                emitted = True
+                    if assistant_runs is not _UNSET:
+                        yield frame('assistant_runs', assistant_runs)
+                        emitted = True
+                    if job_phases:
+                        for jid, phase in job_phases.items():
+                            yield frame('job_phase', {'jobId': jid, 'phase': phase})
+                        emitted = True
+                    if job_activity:
+                        for jid, activity in job_activity.items():
+                            yield frame('job_activity', {'jobId': jid, 'activity': activity})
+                        emitted = True
+                    if not emitted:
+                        yield '\n'
+            finally:
+                hub.unsubscribe(sub)
+                if conn_id is not None:
+                    with CancelScope(shield=True):
+                        await run_in_threadpool(projects.local.detach_stream, conn_id)
+
+        return StreamingResponse(events_v2(), media_type='application/x-ndjson', headers={'Cache-Control': 'no-store'})
 
     @router.get('/projects/{project_id}/views/{client_id}', response_model=ViewState)
     def read_view(project_id: UUID, client_id: UUID):
@@ -424,13 +638,13 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
     @router.put('/projects/{project_id}/uploads/{handle_id}', response_model=UploadInfo)
     async def upload(project_id: UUID, handle_id: UUID, request: Request,
                      x_opendirector_session: UUID = Header(), x_asset_name: str = Header(max_length=4096),
-                     x_asset_kind: MediaKind | None = Header(default=None)):
+                     x_asset_kind: MediaKind | None = Header(default=None), x_chat_document: bool = Header(default=False)):
         writer = await run_in_threadpool(assets.uploads.begin, project_id, handle_id, str(x_opendirector_session),
                                         unquote(x_asset_name), expected_kind=x_asset_kind)
         try:
             async for chunk in request.stream():
                 await run_in_threadpool(writer.write, chunk)
-            return await run_in_threadpool(writer.finish)
+            return await run_in_threadpool(writer.finish, chat_document=x_chat_document)
         finally:
             # Also runs on ClientDisconnect and cancelled request bodies.
             writer.abort()
@@ -466,9 +680,19 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
     def describe_asset(project_id: UUID, asset_id: UUID):
         return assets.get(project_id, asset_id)
 
+    @router.get('/projects/{project_id}/assets/{asset_id}/text')
+    def read_asset_text(project_id: UUID, asset_id: UUID):
+        return assets.read_text(project_id, asset_id)
+
     @router.get('/projects/{project_id}/assets/{asset_id}/thumbnail')
     def thumbnail(project_id: UUID, asset_id: UUID):
-        value, asset = assets.thumbnail(project_id, asset_id)
+        return thumbnail_response(*assets.thumbnail(project_id, asset_id))
+
+    @router.get('/projects/{project_id}/assets/{asset_id}/canvas-thumbnail')
+    def canvas_thumbnail(project_id: UUID, asset_id: UUID):
+        return thumbnail_response(*assets.canvas_thumbnail(project_id, asset_id))
+
+    def thumbnail_response(value, asset):
         return Response(value, media_type='image/webp', headers={
             'Cache-Control': 'private, no-cache', 'ETag': '"thumbnail-' + asset.fingerprint + '"',
             'X-Content-Type-Options': 'nosniff'})
@@ -485,9 +709,11 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
     @router.get('/projects/{project_id}/assets/{asset_id}/content')
     def content(project_id: UUID, asset_id: UUID, revision: int | None = Query(default=None, ge=1),
                 range_header: str | None = Header(default=None, alias='Range'),
-                if_none_match: str | None = Header(default=None, alias='If-None-Match')):
-        stream, asset = assets.open_media(project_id, asset_id, revision=revision)
-        size, etag = asset.metadata.size, '"' + asset.fingerprint + '"'
+                if_none_match: str | None = Header(default=None, alias='If-None-Match'),
+                retry_verification: bool = Query(default=False, alias='retryVerification')):
+        stream, asset = assets.open_media(project_id, asset_id, revision=revision,
+                                         purpose='retry' if retry_verification else 'display')
+        etag = '"' + asset.fingerprint + '"'
         headers = {'Accept-Ranges': 'bytes', 'ETag': etag, 'Cache-Control': 'private, no-cache',
                    'X-Content-Type-Options': 'nosniff', ASSET_REVISION_HEADER: str(asset.revision),
                    'Content-Disposition': ('attachment' if asset.kind == 'file' else 'inline')
@@ -495,40 +721,6 @@ def creation_routes(projects: CreationProjects, generation=None, prompt_optimiza
         if range_header is None and if_none_match == etag:
             stream.close()
             return Response(status_code=304, headers=headers)
-        start, end = 0, size - 1
-        if range_header is not None:
-            try:
-                match = re.fullmatch(r'bytes=(\d*)-(\d*)', range_header) if len(range_header) <= 128 else None
-                if match is None or not any(match.groups()) or not size:
-                    raise ValueError()
-                first, last = match.groups()
-                if first:
-                    start, end = int(first), min(int(last), size - 1) if last else size - 1
-                else:
-                    suffix = int(last)
-                    if suffix <= 0:
-                        raise ValueError()
-                    start = max(0, size - suffix)
-                if start > end or start >= size:
-                    raise ValueError()
-            except ValueError:
-                stream.close()
-                return Response(status_code=416, headers={**headers, 'Content-Range': f'bytes */{size}'})
-            headers['Content-Range'] = f'bytes {start}-{end}/{size}'
-        headers['Content-Length'] = str(end - start + 1)
-        async def chunks():
-            try:
-                stream.seek(start)
-                remaining = end - start + 1
-                while remaining > 0:
-                    data = await run_in_threadpool(stream.read, min(1024 * 1024, remaining))
-                    if not data:
-                        break
-                    remaining -= len(data)
-                    yield data
-            finally:
-                stream.close()
-        return StreamingResponse(chunks(), status_code=206 if range_header else 200,
-            media_type=asset.metadata.mimeType, headers=headers, background=BackgroundTask(stream.close))
+        return media_response(stream, asset.metadata, headers, range_header, close=stream.close)
 
     return router

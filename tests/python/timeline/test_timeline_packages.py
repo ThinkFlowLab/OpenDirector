@@ -1,4 +1,5 @@
 """Editable bundles preserve real resources and recover logical imports."""
+from test_creation_canvas_service import make_project_case
 from uuid import uuid4
 import json
 import zipfile
@@ -8,6 +9,7 @@ import pytest
 from test_creation_canvas_service import project, send, ver
 from test_timeline_fonts import timeline_document
 from opendirector.domain.projects import ProjectError
+from project_paths import project_dir
 from test_creation_assets import import_asset
 
 
@@ -30,8 +32,14 @@ def stage(store, pid, session, path):
     return dict(operationId=uuid4(), uploadHandle=handle, archiveFingerprint=info.fingerprint)
 
 
-@pytest.mark.parametrize('suffix', ['heic', 'heif'])
-def test_package_keeps_heif_extensions_and_original_bytes(project, suffix):
+def test_package_keeps_heif_extensions_and_original_bytes(tmp_path_factory):
+    for suffix in ['heic', 'heif']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        project = make_project_case(tmp_path)
+        check_package_keeps_heif_extensions_and_original_bytes(project, suffix)
+
+
+def check_package_keeps_heif_extensions_and_original_bytes(project, suffix):
     from opendirector.application.library.creation_assets import CreationAssets
     from opendirector.application.creation.creation_canvas import asset_ref
     store, pid, session = project
@@ -73,7 +81,7 @@ async def test_agent_package_tools_reject_replaced_execution_root_and_ancestors(
     document, _, _ = timeline_document(project, tmp_path)
     assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
     before = store.snapshot(pid)
-    folder, turn = store.root / 'Unified', uuid4()
+    folder, turn = project_dir(store, pid), uuid4()
     work = folder / 'agent-runs' / str(turn) / 'work'
     work.mkdir(parents=True)
     anchor = {'work': work, 'turn': work.parent, 'agent-runs': work.parent.parent}[component]
@@ -152,8 +160,14 @@ def test_package_exports_exact_revision_readonly_and_imports_real_resources(proj
     assert exported_again.is_file()
 
 
-@pytest.mark.parametrize('damage', ['traversal', 'duplicate', 'capability', 'hash', 'missing', 'unmapped'])
-def test_package_rejects_entire_invalid_archive_before_registration(project, tmp_path, damage):
+def test_package_rejects_entire_invalid_archive_before_registration(tmp_path_factory):
+    for damage in ['traversal', 'duplicate', 'capability', 'hash', 'missing', 'unmapped']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        project = make_project_case(tmp_path)
+        check_package_rejects_entire_invalid_archive_before_registration(project, tmp_path, damage)
+
+
+def check_package_rejects_entire_invalid_archive_before_registration(project, tmp_path, damage):
     store, pid, session = project
     document, _, _ = timeline_document(project, tmp_path)
     assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
@@ -181,7 +195,21 @@ def test_package_rejects_entire_invalid_archive_before_registration(project, tmp
     assert store.snapshot(pid) == before
 
 
-def test_package_logical_identity_dedup_and_recovery_after_registration(project, tmp_path, monkeypatch):
+def test_package_logical_identity_dedup_and_recovery_after_registration(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        tmp_path = tmp_path_factory.mktemp('case')
+        project = make_project_case(tmp_path)
+        check_package_logical_identity_dedup_and_recovery_after_registration(project, tmp_path, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    project = make_project_case(tmp_path)
+    check_package_replacement_rejects_stale_revision_without_overwriting(project, tmp_path)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        tmp_path = tmp_path_factory.mktemp('case')
+        project = make_project_case(tmp_path)
+        check_api_cli_package_roundtrip(project, tmp_path, monkeypatch)
+
+
+def check_package_logical_identity_dedup_and_recovery_after_registration(project, tmp_path, monkeypatch):
     from opendirector.application.library.creation_assets import CreationAssets
     from opendirector.application.creation.creation_canvas import asset_ref
     store, pid, session = project
@@ -219,7 +247,7 @@ def test_package_logical_identity_dedup_and_recovery_after_registration(project,
         service(store).import_package(pid, {**request, 'archiveFingerprint': 'sha256:' + '0' * 64}, session=session)
 
 
-def test_package_replacement_rejects_stale_revision_without_overwriting(project, tmp_path):
+def check_package_replacement_rejects_stale_revision_without_overwriting(project, tmp_path):
     store, pid, session = project
     document, _, _ = timeline_document(project, tmp_path)
     assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
@@ -234,7 +262,7 @@ def test_package_replacement_rejects_stale_revision_without_overwriting(project,
     assert service(store).import_package(pid, request, session=session) == result
 
 
-def test_api_cli_package_roundtrip(project, tmp_path, monkeypatch):
+def check_api_cli_package_roundtrip(project, tmp_path, monkeypatch):
     monkeypatch.setenv("OPENDIRECTOR_API_URL", "http://testserver")
     from fastapi.testclient import TestClient
     import httpx
@@ -293,7 +321,7 @@ async def test_live_agent_gateway_package_roundtrip_scopes_files_without_large_j
     document, _, _ = timeline_document(project, tmp_path, font_bytes=big_font.read_bytes())
     assert send(store, pid, 'editor.create', session=session, document=document).status == 'applied'
     turn = uuid4()
-    directory = store.root / 'Unified'
+    directory = project_dir(store, pid)
     work = directory / 'agent-runs' / str(turn) / 'work'; work.mkdir(parents=True)
     run = RunContext(runtime='codex', project_id=pid, turn_id=turn, session=session,
         directory=directory, config=None, messages=[], selected_skills=[])
@@ -304,10 +332,27 @@ async def test_live_agent_gateway_package_roundtrip_scopes_files_without_large_j
     fingerprint, size = file_identity(archive)
     assert size > 4 * 1024 * 1024  # Exceeds gateway JSON envelope; bytes must stay on disk.
     arguments = dict(path='saved.timeline.zip', operationId=str(uuid4()), archiveFingerprint=fingerprint)
+    from uuid import UUID, uuid5
+    from opendirector.infrastructure.creation_files import upload_directory
+    handle = uuid5(UUID(arguments['operationId']), 'archive-upload')
+    (work / 'empty.timeline.zip').touch()
+    before = store.snapshot(pid)
+    for path in ('missing.timeline.zip', 'empty.timeline.zip'):
+        invalid = await gateway.call('import', 'timeline_package_import', {**arguments, 'path': path})
+        assert invalid.error and invalid.release_id
+        assert not upload_directory(store.state_dir, pid, handle).exists()
+        assert store.snapshot(pid) == before
     imported = await gateway.call('import', 'timeline_package_import', arguments)
     assert imported.error is None and imported.value['status'] == 'applied', imported
+    assert (await gateway.call('import', 'timeline_package_import', arguments)).value == imported.value
+    assert (await gateway.call('import', 'timeline_package_import', {**arguments, 'path': 'other.timeline.zip'})).value['code'] == 'command_conflict'
     replay = await gateway.call('replay', 'timeline_package_import', arguments)
     assert replay.error is None and replay.value == imported.value
+    wrong_fingerprint = {**arguments, 'operationId': str(uuid4()), 'archiveFingerprint': 'sha256:' + '0' * 64}
+    failed = await gateway.call('fingerprint', 'timeline_package_import', wrong_fingerprint)
+    assert failed.error and not failed.release_id
+    assert (await gateway.call('fingerprint', 'timeline_package_import', wrong_fingerprint)).value == failed.value
+    assert (await gateway.call('fingerprint', 'timeline_package_import', {**wrong_fingerprint, 'archiveFingerprint': fingerprint})).value['code'] == 'command_conflict'
     assert (await gateway.call('overwrite', 'timeline_package_export',
         dict(editorId=str(document['id']), revision=1, path='saved.timeline.zip'))).error
     assert file_identity(archive) == (fingerprint, size)
@@ -370,21 +415,29 @@ def test_package_retry_after_process_restart_and_new_session_recovers_staged_res
     assert len(reloaded.snapshot(pid).assets) == 4
 
 
-@pytest.mark.parametrize('language,expected', [('zh-CN', '可编辑时间线包无效或格式不受支持。'), ('en-US', 'Invalid or unsupported editable timeline package.')])
-def test_package_errors_are_localized(project, tmp_path, language, expected):
-    from fastapi.testclient import TestClient
-    from opendirector_api.main import create_app
-    store, pid, session = project
-    invalid_zip = tmp_path / 'invalid.zip'; invalid_zip.write_bytes(b'not a zip')
-    request = stage(store, pid, session, invalid_zip)
-    api = TestClient(create_app(store.local), headers={'X-OpenDirector-Request':'1', 'X-OpenDirector-Session':session, 'Accept-Language':language})
-    response = api.post(f'/api/creation/projects/{pid}/timeline-package-imports', json={k:str(v) for k,v in request.items()})
-    assert response.status_code == 400
-    assert response.json()['detail'] == expected
+def test_package_errors_are_localized(tmp_path_factory):
+    for language, expected in [('zh-CN', '可编辑时间线包无效或格式不受支持。'), ('en-US', 'Invalid or unsupported editable timeline package.')]:
+        tmp_path = tmp_path_factory.mktemp('case')
+        project = make_project_case(tmp_path)
+        from fastapi.testclient import TestClient
+        from opendirector_api.main import create_app
+        store, pid, session = project
+        invalid_zip = tmp_path / 'invalid.zip'; invalid_zip.write_bytes(b'not a zip')
+        request = stage(store, pid, session, invalid_zip)
+        api = TestClient(create_app(store.local), headers={'X-OpenDirector-Request':'1', 'X-OpenDirector-Session':session, 'Accept-Language':language})
+        response = api.post(f'/api/creation/projects/{pid}/timeline-package-imports', json={k:str(v) for k,v in request.items()})
+        assert response.status_code == 400
+        assert response.json()['detail'] == expected
 
 
-@pytest.mark.parametrize('damage', ['blank_source', 'duplicate_json', 'symlink', 'crc'])
-def test_package_malformed_content_is_rejected_before_asset_writes(project, tmp_path, damage):
+def test_package_malformed_content_is_rejected_before_asset_writes(tmp_path_factory):
+    for damage in ['blank_source', 'duplicate_json', 'symlink', 'crc']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        project = make_project_case(tmp_path)
+        check_package_malformed_content_is_rejected_before_asset_writes(project, tmp_path, damage)
+
+
+def check_package_malformed_content_is_rejected_before_asset_writes(project, tmp_path, damage):
     from hashlib import sha256
     import struct
     store, pid, session = project
@@ -439,7 +492,16 @@ async def test_export_response_removes_temporary_package_when_client_disconnects
     assert not path.exists()
 
 
-def test_package_rejects_excessive_declared_entry_count_before_directory_parsing(project, tmp_path):
+def test_package_rejects_excessive_declared_entry_count_before_directory_parsing(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    project = make_project_case(tmp_path)
+    check_package_rejects_excessive_declared_entry_count_before_directory_parsing(project, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    project = make_project_case(tmp_path)
+    check_package_keeps_unused_library_media_and_validates_real_audio_before_registering(project, tmp_path)
+
+
+def check_package_rejects_excessive_declared_entry_count_before_directory_parsing(project, tmp_path):
     import struct
     store, pid, session = project
     document, _, _ = timeline_document(project, tmp_path)
@@ -455,7 +517,7 @@ def test_package_rejects_excessive_declared_entry_count_before_directory_parsing
     assert store.snapshot(pid) == before
 
 
-def test_package_keeps_unused_library_media_and_validates_real_audio_before_registering(project, tmp_path):
+def check_package_keeps_unused_library_media_and_validates_real_audio_before_registering(project, tmp_path):
     from io import BytesIO
     import wave
     from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
@@ -493,8 +555,15 @@ def test_package_keeps_unused_library_media_and_validates_real_audio_before_regi
     assert store.snapshot(pid) == before
 
 
-@pytest.mark.parametrize('override', ['zip64', 'adjusted_offset'])
-def test_package_rejects_effective_directory_override_before_constructing_zipfile(project, tmp_path, monkeypatch, override):
+def test_package_rejects_effective_directory_override_before_constructing_zipfile(tmp_path_factory):
+    for override in ['zip64', 'adjusted_offset']:
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            tmp_path = tmp_path_factory.mktemp('case')
+            project = make_project_case(tmp_path)
+            check_package_rejects_effective_directory_override_before_constructing_zipfile(project, tmp_path, monkeypatch, override)
+
+
+def check_package_rejects_effective_directory_override_before_constructing_zipfile(project, tmp_path, monkeypatch, override):
     """The directory zipfile would allocate must be the directory we bounded."""
     from io import BytesIO
     import struct
@@ -579,3 +648,77 @@ def test_package_recovers_final_batch_commit_before_terminal_journal_write(proje
     assert tuple(item.id for item in after.canvasItems) == canvas_ids
     assert after == committed
     assert service(reloaded).receipt(pid, request['operationId']) == recovered
+
+
+@pytest.fixture
+def document(project, tmp_path):
+    store, pid, session = project
+    timeline, _, _ = timeline_document(project, tmp_path)
+    assert send(store, pid, 'editor.create', session=session, document=timeline).status == 'applied'
+    return timeline
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('fault', ['assistant_receipt', 'terminal_journal', 'unreadable_journal'])
+async def test_agent_plan_recovers_timeline_import_receipt_after_restart(project, agent_plan, document, monkeypatch, fault):
+    from unittest.mock import Mock
+    from uuid import UUID, uuid5
+    from opendirector.agent.decisions import DecisionStore, PlanConfirmInput, step_operation_id
+    from opendirector.agent.tools import AgentTools
+    from opendirector.domain.creation.timeline_packages import TimelinePackageExportFile
+    from opendirector.infrastructure.creation_files import file_identity
+    from opendirector.infrastructure.creation_projects import CreationProjects
+    from opendirector.infrastructure.local_projects import LocalProjects
+    from opendirector.infrastructure.model_configs import ModelConfigs
+    from opendirector.infrastructure.timeline_package_imports import TimelinePackageImports
+
+    store, pid, session = project
+    tools = AgentTools(store, None, ModelConfigs(store.local.repository))
+    decisions = tools.decisions
+    plan = agent_plan(decisions, 'Import the timeline')
+    task_id = UUID(plan['taskId'])
+    turn = UUID(decisions.claim_plan_execution(pid, session, task_id, PlanConfirmInput(planRevision=1))['continuationId'])
+    decisions.mark_model_dispatched(pid, task_id, turn)
+    operation_id = step_operation_id(plan, plan['plan']['steps'][0])
+    work = store.root / 'Unified' / 'agent-runs' / str(turn) / 'work'
+    work.mkdir(parents=True)
+    service(store).export_execution_file(pid, TimelinePackageExportFile(
+        editorId=document['id'], revision=1, path='saved.timeline.zip',
+    ), execution_directory=work)
+    fingerprint, _ = file_identity(work / 'saved.timeline.zip')
+
+    with monkeypatch.context() as fault_injection:
+        if fault == 'assistant_receipt':
+            fault_injection.setattr(decisions, 'record_accepted_receipt', Mock(side_effect=RuntimeError('After import commit')))
+        else:
+            write_journal = TimelinePackageImports.write
+
+            def interrupt_terminal(self, project_id, request, receipt):
+                if receipt.status != 'applied':
+                    return write_journal(self, project_id, request, receipt)
+                if fault == 'unreadable_journal':
+                    fault_injection.setattr(TimelinePackageImports, 'read', Mock(side_effect=ProjectError('Journal unavailable', 409)))
+                    raise OSError('Terminal journal unavailable')
+                raise RuntimeError('Stopped after import committed')
+
+            fault_injection.setattr(TimelinePackageImports, 'write', interrupt_terminal)
+        with pytest.raises((RuntimeError, ProjectError)):
+            await tools.execute(pid, turn, session, f'cli:{operation_id}', 'timeline_package_import', {
+                'path': 'saved.timeline.zip', 'operationId': str(operation_id), 'archiveFingerprint': fingerprint,
+            }, [], None, 'codex', work)
+        assert len(decisions.get_task(pid, task_id)['pendingWrites']) == 1
+        if fault == 'unreadable_journal':
+            state = decisions.public_state(pid, plan['conversationId'])['tasks'][0]
+            assert state['stage'] == 'status_unknown' and not state['acceptedReceipts']
+            assert state['pendingWrites'][0]['dispatchState'] == 'dispatched'
+
+    imported = service(store).receipt(pid, operation_id)
+    assert imported.status == ('applied' if fault == 'assistant_receipt' else 'registered')
+    final = store.receipt(pid, uuid5(operation_id, 'apply'))
+    before = store.snapshot(pid)
+    restored = CreationProjects(LocalProjects(store.local.repository))
+    state = DecisionStore(restored).public_state(pid, plan['conversationId'])['tasks'][0]
+    assert state['stage'] == 'completed' and not state['pendingWrites']
+    assert state['acceptedReceipts'][0]['receipt']['result']['editorId'] == str(imported.editorId)
+    assert state['acceptedReceipts'][0]['receipt']['result']['receipt'] == final.model_dump(mode='json')
+    assert restored.snapshot(pid) == before and len(before.editorDocuments) == 2

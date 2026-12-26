@@ -14,14 +14,14 @@ import json
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
 
 import httpx
 
-from opendirector.local_h3.catalog import MODELSCOPE_ENDPOINT
+from opendirector.local_download_sources import ORIGINS
 from opendirector.local_h3.errors import LocalH3Error
 
 CHUNK_BYTES = 32 * 1024 ** 2
@@ -37,7 +37,7 @@ class RemoteFile:
 
 
 def list_files(client: httpx.Client, repo: str, revision: str, root: str = '',
-               endpoint: str = MODELSCOPE_ENDPOINT) -> list[RemoteFile]:
+               endpoint: str = ORIGINS['modelscope']) -> list[RemoteFile]:
     response = client.get(f'{endpoint}/api/v1/models/{repo}/repo/files',
                           params={'Revision': revision, 'Root': root})
     response.raise_for_status()
@@ -51,7 +51,7 @@ def list_files(client: httpx.Client, repo: str, revision: str, root: str = '',
     return files
 
 
-def resolve_url(repo: str, revision: str, path: str, endpoint: str = MODELSCOPE_ENDPOINT) -> str:
+def resolve_url(repo: str, revision: str, path: str, endpoint: str = ORIGINS['modelscope']) -> str:
     return f'{endpoint}/models/{repo}/resolve/{revision}/{path}'
 
 
@@ -80,9 +80,26 @@ def _load_meta(part: Path, size: int, sha256: str) -> list[list[int]]:
         value = json.loads(meta.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return []
-    if value.get('size') != size or value.get('sha256') != sha256:
+    if not isinstance(value, dict) or value.get('size') != size or value.get('sha256') != sha256:
         return []
-    return [list(item) for item in value.get('done') or []]
+    done = value.get('done')
+    if not isinstance(done, list) or not all(
+        isinstance(item, list) and len(item) == 3 and all(type(n) is int for n in item) for item in done
+    ):
+        return []
+    return done
+
+
+def remaining_bytes(destination: Path, size: int, sha256: str) -> int:
+    part = destination.with_name(destination.name + '.part')
+    if not part.is_file() or part.stat().st_size != size:
+        return size
+    done = _load_meta(part, size, sha256)
+    expected = {index: (start, end) for index, start, end in _chunks(size, CHUNK_BYTES)}
+    for index, start, end in done:
+        if expected.get(index) == (start, end):
+            del expected[index]
+    return sum(end - start + 1 for start, end in expected.values())
 
 
 def _write_meta(part: Path, size: int, sha256: str, done: list[list[int]]) -> None:
@@ -98,13 +115,15 @@ def _range_target(client: httpx.Client, url: str, size: int) -> str:
         if response.status_code != 206:
             raise LocalH3Error('local_h3_download', path=Path(url).name)
         content_range = response.headers.get('content-range', '')
-        total = int(content_range.rsplit('/', 1)[-1]) if '/' in content_range else size
-        if total != size:
+        _, separator, total = content_range.rpartition('/')
+        total = total.strip()
+        if not separator or not total.isascii() or not total.isdigit() or int(total) != size:
             raise LocalH3Error('local_h3_download', path=Path(url).name)
         return str(response.url)
 
 
-def _fetch_range(client: httpx.Client, url: str, start: int, end: int, part: Path) -> int:
+def _fetch_range(client: httpx.Client, url: str, start: int, end: int, part: Path,
+                 received: Callable[[int], None] | None = None) -> int:
     last_error: Exception | None = None
     expected = end - start + 1
     for attempt in range(RETRIES):
@@ -116,9 +135,11 @@ def _fetch_range(client: httpx.Client, url: str, start: int, end: int, part: Pat
                 written = 0
                 with part.open('r+b') as handle:
                     handle.seek(start)
-                    for block in response.iter_bytes(1024 * 1024):
+                    for block in response.iter_bytes(256 * 1024):
                         handle.write(block)
                         written += len(block)
+                        if received and written < expected:
+                            received(written)
                 if written != expected:
                     raise OSError(f'short range body: {written} != {expected}')
                 return written
@@ -139,7 +160,7 @@ def download(client: httpx.Client, url: str, destination: Path, *, size: int, sh
         return 'reused'
     destination.parent.mkdir(parents=True, exist_ok=True)
     part = destination.with_name(destination.name + '.part')
-    final_url = _range_target(client, url, size)
+    final_url = url if url.startswith(ORIGINS['huggingface'] + '/') else _range_target(client, url, size)
     done = _load_meta(part, size, sha256)
     if not part.is_file() or part.stat().st_size != size:
         done = []
@@ -154,26 +175,60 @@ def download(client: httpx.Client, url: str, destination: Path, *, size: int, sh
     if progress:
         progress(transferred, size)
 
+    inflight: dict[int, int] = {}
+    last_sample = 0.0
+
     def work(chunk: tuple[int, int, int]) -> None:
         nonlocal transferred
         index, start, end = chunk
-        written = _fetch_range(client, final_url, start, end, part)
+
+        def received(count: int) -> None:
+            nonlocal last_sample
+            with lock:
+                inflight[index] = max(count, inflight.get(index, 0))
+                now = time.monotonic()
+                if progress and now - last_sample >= 0.5:
+                    progress(transferred + sum(inflight.values()), size)
+                    last_sample = now
+
+        written = _fetch_range(client, final_url, start, end, part, received if progress else None)
         with lock:
             done.append([index, start, end])
             done.sort()
             _write_meta(part, size, sha256, done)
+            inflight.pop(index, None)
             transferred += written
             if progress:
-                progress(min(transferred, size), size)
+                progress(min(transferred + sum(inflight.values()), size), size)
 
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = []
-        for chunk in pending:
-            if cancel is not None and cancel.is_set():
-                raise LocalH3Error('local_h3_download', path=destination.name)
-            futures.append(pool.submit(work, chunk))
-        for future in futures:
-            future.result()
+    limit = max(1, workers)
+    with ThreadPoolExecutor(max_workers=limit) as pool:
+        queue = iter(pending)
+        active: set[Future] = set()
+        failure: BaseException | None = None
+
+        def fill() -> None:
+            while len(active) < limit:
+                if cancel is not None and cancel.is_set():
+                    return
+                chunk = next(queue, None)
+                if chunk is None:
+                    return
+                active.add(pool.submit(work, chunk))
+
+        fill()
+        while active:
+            finished, active = wait(active, return_when=FIRST_COMPLETED)
+            for future in finished:
+                error = future.exception()
+                if error is not None and failure is None:
+                    failure = error
+            if failure is None and not (cancel is not None and cancel.is_set()):
+                fill()
+        if cancel is not None and cancel.is_set():
+            raise LocalH3Error('local_h3_download', path=destination.name)
+        if failure is not None:
+            raise failure
     if progress:
         progress(size, size)
     if sha256_file(part) != sha256:

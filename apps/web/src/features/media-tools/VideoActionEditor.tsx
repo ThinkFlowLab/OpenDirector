@@ -1568,6 +1568,7 @@ function VideoActionSession({
       {moreAnchor && (
         <SelectionToolbarMenu
           anchor={moreAnchor}
+          nodeKind="video"
           id={moreId}
           label={t("tools.videoEditor.more", {
             title: definition.title,

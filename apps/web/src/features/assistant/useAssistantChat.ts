@@ -1,7 +1,12 @@
 import { availabilityBlocker } from "../../backend/availability.ts";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { assistantModelSelection, preferredMediaModel, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection } from "./agentPreferences";
-import { errorMessage } from "../../backend/api";
+import { codexFailure } from "./assistantFailure";
+import { canReviewPlan } from "./assistantActivity.ts";
+import { assistantTurnId } from "./assistantResults.ts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { assistantModelSelection, mediaPreference, rememberAgentSelection, rememberMediaSelection, restoreAgentSelection, separateApiModelSelection } from "./agentPreferences";
+import { creationClient } from "../../backend/creationClient";
+import { fingerprint } from "../../backend/generation";
+import { ApiError, errorMessage } from "../../backend/api";
 import {
   attachChat,
   ChatTurnEnded,
@@ -9,6 +14,7 @@ import {
   streamedText,
   conversation,
   conversations,
+  readConversationById,
   activateConversation,
   deleteConversation,
   renameConversation,
@@ -24,13 +30,23 @@ import {
   type ChatMessage,
   type ModelSelections,
   conversationIsEmpty,
+  type InteractionMode,
+  type PlanAdjustment,
+  type LogicalTaskRecord,
+  type DecisionRecord,
+  type DecisionAnswerSubmissionItem,
+  submitDecisionAnswer,
+  streamDecisionContinuation,
+  streamPlanConfirmation,
+  adjustTaskPlan,
 } from "../../backend/chat";
-import { flushChatDraft, rememberChat } from "../../backend/chatDrafts";
+import { flushChatDraft, markDraftSubmitted, rememberChat } from "../../backend/chatDrafts";
 import { getActiveLocale } from "../../i18n/messages.ts";
 import type { BackendModels } from "../../backend/models";
 import { loadNodeReferences } from "../../backend/referenceCatalog.ts";
 import { isGenerationModel } from "../../backend/rules";
 import { resolveGenerationModel } from "../providers/modelResolution.ts";
+import { clearQuestionDraft, readQuestionDraft } from "./questionAnswerDrafts.ts";
 import {
   contentText,
   referenceContent,
@@ -42,6 +58,9 @@ import type { CanvasNode } from "../providers/model";
 import { pendingCanvasReferences } from "../canvas/pendingCanvasReferences.ts";
 import type { Translate } from "../../i18n/I18nProvider.tsx";
 import { turnRequest, type ChatEditing } from "./chatTurnRequest.ts";
+import { nextCompactingNow } from "./compactionState";
+import { assistantToolText } from "./assistantToolText.ts";
+import { createPlanDrafts, type PlanDraft } from "./planDrafts.ts";
 
 export interface ProjectChatAsset extends ReferenceAsset {
   kind: string;
@@ -53,26 +72,40 @@ export const attachment = ({
   size,
   fingerprint,
 }: ChatAsset): ChatAsset => ({ id, name, type, size, fingerprint });
-const pendingKey = (conversationId: string) =>
+const revisionKey = (conversationId: string) =>
   `opendirector.chat.revision.${conversationId}`;
-const pendingTurnId = (conversationId: string) => {
+const sendKey = (projectId: string, conversationId: string) =>
+  `opendirector.chat.send.${projectId}.${conversationId}`;
+const continuationKey = (projectId: string, conversationId: string) =>
+  `opendirector.chat.continue.${projectId}.${conversationId}`;
+const pendingInMemory = new Map<string, string>();
+const pendingTurn = (key: string) => {
+  const pending = pendingInMemory.get(key);
+  if (pending) return pending;
   try {
-    const store = globalThis.sessionStorage;
-    if (!store) return undefined;
-    return store.getItem(pendingKey(conversationId)) ?? undefined;
+    return globalThis.sessionStorage?.getItem(key) ?? undefined;
   } catch {
     return undefined;
   }
 };
-const rememberPendingTurnId = (conversationId: string, id?: string) => {
+const rememberPendingTurn = (key: string, value?: string) => {
+  if (value) pendingInMemory.set(key, value);
+  else pendingInMemory.delete(key);
   try {
-    const store = globalThis.sessionStorage;
-    if (!store) return;
-    if (id) store.setItem(pendingKey(conversationId), id);
-    else store.removeItem(pendingKey(conversationId));
+    if (value) globalThis.sessionStorage?.setItem(key, value);
+    else globalThis.sessionStorage?.removeItem(key);
   } catch {
   }
 };
+function clearConfirmedTurns(projectId: string, saved: Conversation) {
+  const cid = saved.conversationId;
+  if (!cid) return;
+  for (const key of [revisionKey(cid), sendKey(projectId, cid)]) {
+    const pending = pendingTurn(key)?.split("|")[0];
+    if (pending && saved.messages.some((message) => message.id === pending))
+      rememberPendingTurn(key);
+  }
+}
 
 const empty = (): Conversation => ({
   messages: [],
@@ -82,17 +115,69 @@ const empty = (): Conversation => ({
   modelSelections: {},
 });
 
-/** A streaming reply is interrupted unless its turn is still running on the server. */
-function restoreConversation(
-  projectId: string,
-  saved: Conversation,
-  running = false,
-): Conversation {
-  return {
-    ...restoreAgentSelection(projectId, saved),
-    messages: saved.messages.map(message => message.status === "streaming" && !running
-      ? { ...message, status: "interrupted" } : message),
-  };
+function restoreConversation(projectId: string, saved: Conversation): Conversation {
+  clearConfirmedTurns(projectId, saved);
+  return restoreAgentSelection(projectId, saved);
+}
+
+function latestPlanTask(current: LogicalTaskRecord | undefined, incoming: LogicalTaskRecord) {
+  return current && current.planRevision > incoming.planRevision ? current : incoming;
+}
+
+function needsJobRefresh(task: LogicalTaskRecord) {
+  return task.stage === "waiting_jobs" ||
+    (["waiting_confirmation", "answer_saved", "status_unknown"].includes(task.stage) &&
+      task.plan?.steps.some(step => step.status === "in_progress"));
+}
+
+function decisionSnapshot(previous: Conversation, saved: Conversation) {
+  const protectedTasks = new Set<string>();
+  const decisions = saved.decisions?.map((item) => {
+    if (item.status !== "waiting_input") return item;
+    const current = previous.decisions?.find((d) => d.requestId === item.requestId);
+    if (!current || current.status === "waiting_input") return item;
+    protectedTasks.add(current.taskId);
+    return current;
+  });
+  const previousTasks = new Map(previous.tasks?.map((task) => [task.taskId, task]));
+  const tasks = saved.tasks?.map((task) => {
+    const current = previousTasks.get(task.taskId);
+    if (protectedTasks.has(task.taskId) && task.stage === "waiting_input") return current ?? task;
+    return latestPlanTask(current, task);
+  });
+  return { decisions, tasks };
+}
+
+function mergeConversation(previous: Conversation, saved: Conversation) {
+  return { ...previous, messages: saved.messages, revision: saved.revision, ...decisionSnapshot(previous, saved) };
+}
+
+function hasStreamingReply({ messages }: Conversation, turn: string) {
+  return messages.some((message, i) =>
+    message.status === "streaming" && assistantTurnId(message, messages[i - 1]) === turn);
+}
+
+function isAskPlanning(task: LogicalTaskRecord): boolean {
+  return task.mode === "ask" &&
+    (["planning", "waiting_input", "answer_saved", "resuming", "waiting_confirmation"].includes(task.stage) ||
+      (task.stage === "interrupted" && !task.pendingWrites?.length && !task.confirmedPlanRevision));
+}
+
+function restoredTaskMode(conversation: Conversation): InteractionMode {
+  return conversation.tasks?.some((task, index, tasks) =>
+    (task.stage !== "interrupted" || index === tasks.length - 1) && isAskPlanning(task)) ? "ask" : "auto";
+}
+
+function mergeRecord<T>(records: T[] | undefined, key: keyof T, record: T, merge?: (current: T, incoming: T) => T): T[] {
+  const next = [...(records ?? [])];
+  const index = next.findIndex((item) => item[key] === record[key]);
+  if (index < 0) next.push(record);
+  else next[index] = merge ? merge(next[index], record) : record;
+  return next;
+}
+
+function composer({ draft, draftContent, assets, skills }: Conversation) {
+  return { draft, draftContent, assets, skills };
 }
 
 export function useAssistantChat(
@@ -103,41 +188,74 @@ export function useAssistantChat(
   open: boolean,
   readOnly = false,
 ) {
-  const [value, setValue] = useState<Conversation>(empty);
+  const [savedValue, setValue] = useState<Conversation>(empty);
+  const value = useMemo(() => separateApiModelSelection(savedValue, catalog.models), [savedValue, catalog.models]);
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([]);
   const mode = readOnly ? "preview" : "edit";
   const [loadedMode, setLoadedMode] = useState<typeof mode | null>(null);
-  const loaded = loadedMode === mode;
+  const loaded = loadedMode === mode && (!catalog.loading || catalog.connected);
   const [runtimesLoading, setRuntimesLoading] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const reload = () => setLoadAttempt((n) => n + 1);
   const [sending, setSending] = useState(false);
   const [started, setStarted] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [adding, setAdding] = useState(false);
   const [thinkingNow, setThinkingNow] = useState(false);
+  const [compactingNow, setCompactingNow] = useState(false);
   const [threads, setThreads] = useState<ConversationSummary[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(false);
   const [threadsError, setThreadsError] = useState("");
   const [changing, setChanging] = useState(false);
+  const [browsingConversation, setBrowsingConversation] =
+    useState<Conversation | null>(null);
+  const [runningIds, setRunningIds] = useState<string[]>([]);
+  const [previewChange, setPreviewChange] = useState(0);
+  const [reattach, setReattach] = useState<string | null>(null);
   const [threadBusy, setThreadBusy] = useState<string | null>(null);
   const [cleanupPending, setCleanupPending] = useState(0);
   const [editing, setEditing] = useState<ChatEditing | null>(null);
   const switching = useRef(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | ApiError>("");
+  const [requestedMode, setTaskMode] = useState<InteractionMode>("auto");
+  const [submittingDecision, setSubmittingDecision] = useState(false);
+  const [confirmingTaskId, setConfirmingTaskId] = useState<string | null>(null);
+  const pendingAnswers = useRef(new Map<string, { requestId: string; autoContinue: boolean }>());
+  const [conflictDecisionIds, setConflictDecisionIds] = useState<string[]>([]);
+  const currentRuntime = runtimes.find((item) => item.id === (value.runtime ?? "default"));
+  const askModeSupported = currentRuntime?.supportsAsk === true;
+  const taskMode = askModeSupported ? requestedMode : "auto";
+  useEffect(() => {
+    if (!runtimesLoading && !askModeSupported && requestedMode === "ask") setTaskMode("auto");
+  }, [runtimesLoading, askModeSupported, requestedMode]);
   const displayError = (text: string) =>
     getActiveLocale() === "en-US" && /[\u3400-\u9fff]/.test(text)
       ? t("assistant.error.replyFailed")
       : text;
+  const requestError = (reason: unknown) =>
+    reason instanceof ApiError ? reason : displayError(errorMessage(reason));
   const alive = useRef(false);
   const controller = useRef<AbortController | null>(null);
   const uploadController = useRef<AbortController | null>(null);
   const listController = useRef<AbortController | null>(null);
   const submitting = useRef(false);
+  const [planDrafts] = useState(createPlanDrafts);
+  useEffect(() => () => planDrafts.clear(), [projectId, planDrafts]);
   const uploading = useRef(false);
   const turnId = useRef<string | null>(null);
   const resume = useRef<(turn: string) => Promise<void>>(async () => {});
   const current = useRef(value);
   current.current = value;
+  const syncTaskMode = (task?: LogicalTaskRecord | null) => {
+    if (task?.mode !== "ask") return;
+    const existing = current.current.tasks?.find((item) => item.taskId === task.taskId);
+    if (latestPlanTask(existing, task) !== task) return;
+    if (isAskPlanning(task)) setTaskMode("ask");
+    else if (task.stage === "executing") setTaskMode("auto");
+  };
+  const syncTurnMode = (saved: Conversation, id: string | null) => {
+    if (id) syncTaskMode(saved.tasks?.find((task) => task.segmentTurnIds.includes(id)));
+  };
   // Retain metadata for editor undo after a reference is removed from the draft.
   const knownAssets = useRef(new Map<string, ReferenceAsset>());
   value.assets.forEach((asset) =>
@@ -150,6 +268,7 @@ export function useAssistantChat(
     content: ReferenceContent,
     added: ReferenceAsset[] = [],
   ) => {
+    if (!canWrite.current) return;
     added.forEach((asset) => knownAssets.current.set(asset.id, asset));
     const assets = referenceIds(content).map((id) => {
       const asset = knownAssets.current.get(id);
@@ -197,11 +316,32 @@ export function useAssistantChat(
   }, [projectId]);
 
   useEffect(() => {
+    setRunningIds([]);
+    return creationClient(projectId).listenAssistantRuns((event) => {
+      const runs = event as { active: { conversationId: string }[]; changedConversationIds?: string[] };
+      if (!Array.isArray(runs?.active)) return;
+      setRunningIds(runs.active.map((run) => run.conversationId));
+      const id = current.current.conversationId;
+      if (!canWrite.current && id && (!runs.changedConversationIds || runs.changedConversationIds.includes(id)))
+        setPreviewChange(n => n + 1);
+    });
+  }, [projectId]);
+  useEffect(() => {
+    if (!loaded || changing || !reattach) return;
+    setReattach(null);
+    void resume.current(reattach);
+  }, [loaded, changing, reattach]);
+  useEffect(() => {
     alive.current = true;
+    setReattach(null);
     let cancelled = false;
     setLoadedMode(null);
+    pendingAnswers.current.clear();
+    setSubmittingDecision(false);
+    setConfirmingTaskId(null);
     setRuntimes([]);
     setRuntimesLoading(true);
+    setBrowsingConversation(null);
     setError("");
     const discovery = new AbortController();
     void chatRuntimeInventory(projectId, discovery.signal)
@@ -221,10 +361,11 @@ export function useAssistantChat(
     void conversation(projectId)
       .then(({ conversation: saved, activeTurnId }) => {
         if (cancelled) return;
-        setValue(restoreConversation(projectId, saved, Boolean(activeTurnId)));
+        current.current = restoreConversation(projectId, saved);
+        setValue(current.current);
+        setTaskMode(restoredTaskMode(current.current));
         setLoadedMode(mode);
-        // Navigation only detached the previous view; pick the run back up.
-        if (activeTurnId) void resume.current(activeTurnId);
+        setReattach(activeTurnId);
       })
       .catch((reason) => {
         if (!cancelled)
@@ -246,10 +387,96 @@ export function useAssistantChat(
       setStarted(false);
       setStopping(false);
       setThinkingNow(false);
+      setCompactingNow(false);
       uploadController.current?.abort();
       listController.current?.abort();
     };
   }, [projectId, loadAttempt, refreshConversations, mode]);
+
+  const peerRunning = !sending && value.messages.some((message) => message.status === "streaming");
+  const poll = peerRunning || value.tasks?.some(needsJobRefresh);
+  const client = creationClient(projectId);
+  const trackInputs = value.tasks?.some(task => task.referencedAssetIds?.length &&
+    (task.stage === "waiting_input" || task.stage === "answer_saved" ||
+      (task.plan && !task.planOnly && !["completed", "interrupted"].includes(task.stage) && canReviewPlan(task))));
+  const assets = useSyncExternalStore(
+    useCallback((notify: () => void) => client.listen(notify), [client]),
+    () => trackInputs ? client.snapshot?.assets : undefined,
+  );
+  const inputAssets = useMemo(() => assets && new Map(assets.map(asset => [asset.id, asset])), [assets]);
+  const staleInputs = (versions: DecisionRecord["relatedVersions"]) =>
+    inputAssets && versions?.some(ref => {
+      if (ref.objectType !== "asset") return false;
+      const asset = inputAssets.get(ref.id);
+      return !asset || asset.revision !== ref.revision || (ref.fingerprint && asset.fingerprint !== ref.fingerprint);
+    });
+  const staleDecision = value.decisions?.find(decision =>
+    ["waiting_input", "answer_saved", "resume_failed"].includes(decision.status) && staleInputs(decision.relatedVersions))?.requestId;
+  const stalePlan = (task: LogicalTaskRecord) => {
+    const replacing = task.previousPlanInputs !== undefined;
+    if (replacing && task.stage === "planning")
+      return task.referencedAssetIds?.some(id => inputAssets?.has(id) === false);
+    const versions = replacing && task.pendingContinuationId
+      ? (browsingConversation ?? value).decisions?.find(d =>
+          d.requestId === task.activeDecisionId && d.continuationId === task.pendingContinuationId)?.relatedVersions
+      : task.plan?.relatedVersions;
+    return !!task.referencedAssetIds?.length && (!versions?.length || staleInputs(versions));
+  };
+  const refreshNow = !sending && (readOnly || (!!staleDecision && !changing && !submittingDecision));
+  useEffect(() => {
+    if (readOnly && staleDecision) setPreviewChange(n => n + 1);
+  }, [readOnly, staleDecision]);
+  useEffect(() => {
+    if (!open || !loaded || (!poll && !refreshNow) || !value.conversationId) return;
+    const conversationId = value.conversationId;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let retries = 0;
+    const refresh = async () => {
+      try {
+        const tasks = current.current.tasks;
+        const saved = await readConversationById(projectId, conversationId, abort.signal);
+        if (!abort.signal.aborted && !switching.current && saved.conversationId === conversationId) {
+          if (submitting.current || pendingAnswers.current.has(conversationId) || planDrafts.pending(conversationId).length) return;
+          if (peerRunning && !readOnly && saved.activeTurnId && hasStreamingReply(current.current, saved.activeTurnId)) {
+            void resume.current(saved.activeTurnId);
+            return;
+          }
+          const updated = new Map(saved.tasks?.map((task) => [task.taskId, task]));
+          const revised = tasks?.find((task) =>
+            (peerRunning || needsJobRefresh(task)) && (updated.get(task.taskId)?.planRevision ?? 0) > task.planRevision);
+          if (!peerRunning && current.current.tasks !== tasks) return;
+          if ((saved.revision ?? 0) >= (current.current.revision ?? 0)) {
+            if (readOnly) setTaskMode(restoredTaskMode(saved));
+            else if (revised) syncTaskMode(updated.get(revised.taskId));
+          }
+          setValue((previous) => {
+            if (previous.conversationId !== conversationId || (previous.revision ?? 0) > (saved.revision ?? 0) ||
+                (!peerRunning && previous.tasks !== tasks)) return previous;
+            if (refreshNow || peerRunning || revised) return mergeConversation(previous, saved);
+            return {
+              ...previous,
+              tasks: tasks?.map((task) => {
+                const latest = updated.get(task.taskId);
+                return needsJobRefresh(task) && latest?.planRevision === task.planRevision ? latest : task;
+              }),
+            };
+          });
+        }
+      } catch {
+        if (!poll && !abort.signal.aborted && retries < 2)
+          timer = setTimeout(refresh, 500 * 2 ** retries++);
+      } finally {
+        if (poll && !abort.signal.aborted) timer = setTimeout(refresh, 2000);
+      }
+    };
+    if (refreshNow) void refresh();
+    else timer = setTimeout(refresh, 2000);
+    return () => {
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [open, loaded, poll, peerRunning, refreshNow, readOnly, previewChange, projectId, value.conversationId, planDrafts]);
 
   useEffect(() => {
     if (loaded && !runtimesLoading && runtimes.length && value.runtime &&
@@ -286,6 +513,7 @@ export function useAssistantChat(
     value.thinking,
     value.builtinModelThinking,
     value.modelSelections,
+    value.automaticImageSelection,
     value.skills,
     value.runtime,
     value.runtimeModel,
@@ -296,40 +524,44 @@ export function useAssistantChat(
 
   useEffect(() => {
     if (!loaded || !catalog.connected || sending) return;
-    setValue((previous) => {
+    setValue((saved) => {
+      const previous = separateApiModelSelection(saved, catalog.models);
       const selections = { ...previous.modelSelections };
+      let automaticImageSelection = previous.automaticImageSelection;
       let changed = false;
       for (const kind of ["agent", "image", "video", "audio"] as const) {
-        const options = catalog.models.filter(
+        const models = kind === "agent" ? catalog.models : catalog.generationModels;
+        const options = models.filter(
           (model) => model.kind === kind && isGenerationModel(model),
         );
-        const preferred = kind === "agent" ? undefined
-          : preferredMediaModel(projectId, previous.conversationId, kind, options);
-        let next = preferred ?? selections[kind];
-        if (!options.some((model) => model.id === next)) {
-          // Canvas creation uses the same deterministic generation fallback
-          // before the assistant conversation has loaded. Loading the picker
-          // must not silently change that choice to the API's first row.
-          const resolution = kind === "agent" ? null
-            : resolveGenerationModel({}, kind, catalog.models);
-          next = kind === "agent" ? options[0]?.id ?? null
-            : resolution?.status === "default" ? resolution.modelConfigId : null;
+        let next = selections[kind];
+        if (kind === "agent") {
+          if (!options.some(model => model.id === next)) next = options[0]?.id ?? null;
+        } else {
+          const preference = mediaPreference(projectId, previous.conversationId, kind, options, undefined, next,
+            kind === "image" && automaticImageSelection);
+          next = preference.id;
+          if (kind === "image" && (next || options.length) && automaticImageSelection !== preference.automatic) {
+            automaticImageSelection = preference.automatic;
+            changed = true;
+          }
+          if (!next) {
+            const resolution = resolveGenerationModel({}, kind, models);
+            next = resolution.status === "default" ? resolution.modelConfigId : null;
+          }
         }
         if (selections[kind] !== next) {
           selections[kind] = next;
           changed = true;
         }
       }
-      return changed ? { ...previous, modelSelections: selections } : previous;
+      return changed ? { ...previous, modelSelections: selections, automaticImageSelection } : previous;
     });
-  }, [projectId, loaded, catalog.connected, catalog.models, sending]);
+  }, [projectId, loaded, catalog.connected, catalog.models, catalog.generationModels, sending]);
 
   const agent = catalog.models.find(
     (model) =>
       model.kind === "agent" && model.id === value.modelSelections.agent,
-  );
-  const currentRuntime = runtimes.find(
-    (item) => item.id === (value.runtime ?? "default"),
   );
   const refreshRuntimes = useCallback(async (runtime: AgentRuntime, signal?: AbortSignal, force = false) => {
     try {
@@ -357,11 +589,13 @@ export function useAssistantChat(
   }, [open, currentRuntime?.modelSource, agent?.id, checkCapabilities]);
   const availabilityIssue = currentRuntime?.modelSource === "settings" ? availabilityBlocker(agent, "text_response") : null;
   const canSend =
+    !peerRunning &&
     !availabilityIssue &&
     currentRuntime?.status === "ready" &&
     !!currentRuntime.available &&
     (currentRuntime.modelSource === "cli" || !!agent);
   const addAssets = (assets: ChatAsset[]) => {
+    if (!canWrite.current) return;
     assets.forEach((asset) =>
       knownAssets.current.set(asset.id, attachment(asset)),
     );
@@ -490,93 +724,64 @@ export function useAssistantChat(
     )
       return;
     const input = current.current;
-    const revising = editing;
-    const pending =
-      revising && input.conversationId
-        ? pendingTurnId(input.conversationId)
-        : undefined;
-    const id = pending || crypto.randomUUID();
-    if (revising && input.conversationId)
-      rememberPendingTurnId(input.conversationId, id);
-    // The previous POST can have been committed while its start frame never
-    // reached this client. Before sending it again, look for that turn in the
-    // saved conversation and attach to it instead of duplicating the request.
-    if (revising && input.conversationId && pending === id) {
-      let saved: { conversation: Conversation; activeTurnId: string | null };
-      try {
-        saved = await conversation(projectId);
-      } catch (reason) {
-        if (alive.current) setError(displayError(errorMessage(reason)));
-        return;
-      }
-      const committed = saved.conversation.messages.some((message) => message.id === id);
-      if (saved.activeTurnId === id || committed) {
-        if (alive.current) setError("");
-        let recovered = false;
+    const cid = input.conversationId;
+    if (!cid) return;
+    const key = editing ? revisionKey(cid) : sendKey(projectId, cid);
+    const request = { ...turnRequest(input, {
+      id: "",
+      modelId: agent?.id,
+      editing,
+      revision: input.revision,
+    }), mode: taskMode };
+    let recovered = false;
+    const accepted = await follow(crypto.randomUUID(), async (turn, signal, onEvent) => {
+      const digest = editing ? undefined : await fingerprint(new Blob([JSON.stringify(request)]));
+      if (signal.aborted) return;
+      const [pending, previous] = pendingTurn(key)?.split("|") ?? [];
+      const id = pending && previous === digest ? pending : turn;
+      turnId.current = id;
+      if (pending === id) {
+        if (!editing) markDraftSubmitted(projectId, input);
+        const readPending = async () => {
+          const saved = await conversation(projectId);
+          signal.throwIfAborted();
+          if (saved.conversation.conversationId !== cid)
+            throw new Error(t("assistant.stream.interrupted"));
+          return saved;
+        };
+        let saved = await readPending();
         if (saved.activeTurnId === id) {
-          const accepted = await follow(id, async (turn, signal, onEvent) => {
-            try {
-              await attachChat(projectId, turn, signal, onEvent, t);
-            } catch (reason) {
-              if (!(reason instanceof ChatTurnEnded)) throw reason;
-              if (!alive.current || signal.aborted) return;
-              try {
-                // The preflight saw this turn active, but it finished before
-                // attach. Re-read the conversation instead of restoring the
-                // preflight snapshot, which may miss the final reply.
-                const { conversation: latest } = await conversation(projectId);
-                if (alive.current)
-                  setValue(restoreConversation(projectId, latest));
-                recovered = true;
-              } catch (readReason) {
-                // The turn may still be committed, so keep the pending id and
-                // edit state: a retry must be able to attach again instead of
-                // posting a second turn.
-                if (alive.current)
-                  setError(displayError(errorMessage(readReason)));
-              }
-            }
-          });
-          // Only a stream that confirmed the turn, or a successful read-back,
-          // may clear the retry state. An attach that failed before its start
-          // frame leaves the committed turn reachable from the next send.
-          recovered = recovered || accepted;
-        } else if (alive.current) {
+          try {
+            await attachChat(projectId, id, signal, onEvent, t, cid);
+            return;
+          } catch (reason) {
+            if (!(reason instanceof ChatTurnEnded)) throw reason;
+            if (signal.aborted) return;
+            saved = await readPending();
+          }
+        }
+        if (saved.conversation.messages.some((message) => message.id === id)) {
           setValue(restoreConversation(projectId, saved.conversation));
           recovered = true;
+          return;
         }
-        if (!recovered) return;
-        rememberPendingTurnId(input.conversationId);
-        setEditing(null);
-        return;
       }
-    }
-    const accepted = await follow(id, async (turn, signal, onEvent) => {
-      await flushChatDraft(projectId);
-      await streamChat(
-        projectId,
-        turnRequest(input, {
-          id: turn,
-          modelId: agent?.id,
-          editing: revising,
-          revision: input.revision,
-        }),
-        signal,
-        onEvent,
-        t,
-      );
+      if (editing || pending !== id) {
+        await flushChatDraft(projectId, { forSend: true });
+        if (signal.aborted) return;
+        rememberPendingTurn(key, digest ? `${id}|${digest}` : id);
+      }
+      await streamChat(projectId, { ...request, id }, signal, onEvent, t);
     });
-    if (revising && accepted) {
-      if (input.conversationId) rememberPendingTurnId(input.conversationId);
-      setEditing(null);
-    }
+    if (editing && (recovered || accepted)) setEditing(null);
   };
   const beginEdit = (turn: ChatMessage) => {
-    if (submitting.current || !loaded) return;
     const input = current.current;
+    if (!canWrite.current || submitting.current || switching.current || !loaded ||
+        !input.conversationId || pendingAnswers.current.has(input.conversationId)) return;
     setEditing({
       turnId: turn.id,
-      conversationId: input.conversationId ?? "",
+      conversationId: input.conversationId,
       saved: {
         draft: input.draft,
         draftContent: input.draftContent,
@@ -608,29 +813,195 @@ export function useAssistantChat(
     setError("");
   };
   const cancelEdit = () => {
-    if (!editing) return;
+    if (!canWrite.current || !editing) return;
     const next: Conversation = { ...current.current, ...editing.saved };
     current.current = next;
     rememberChat(projectId, next);
     setValue(next);
-    if (next.conversationId) rememberPendingTurnId(next.conversationId);
+    if (next.conversationId) rememberPendingTurn(revisionKey(next.conversationId));
     setEditing(null);
     setError("");
+  };
+  const saveSegmentDraft = async (signal: AbortSignal) => {
+    const cid = current.current.conversationId;
+    let selections: ModelSelections;
+    do {
+      selections = current.current.modelSelections;
+      try {
+        await flushChatDraft(projectId);
+      } catch (reason) {
+        throw new Error(t("assistant.error.draft", { detail: errorMessage(reason) }));
+      }
+      if (signal.aborted || !canWrite.current || switching.current || current.current.conversationId !== cid)
+        return false;
+    } while (current.current.modelSelections !== selections);
+    return true;
+  };
+  const continueDecision = async (continuationId: string): Promise<void> => {
+    if (!canWrite.current || !loaded || editing || switching.current || submitting.current || uploading.current)
+      return;
+    await follow(
+      continuationId,
+      async (id, signal, onEvent) => {
+        if (!(await saveSegmentDraft(signal))) return;
+        await streamDecisionContinuation(projectId, id, signal, onEvent, t);
+      },
+      { preserveComposer: true },
+    );
+  };
+  useEffect(() => {
+    const cid = value.conversationId;
+    if (!cid || !loaded || readOnly || changing || reattach || sending || peerRunning || adding || submitting.current) return;
+    const key = continuationKey(projectId, cid);
+    const id = pendingTurn(key);
+    if (!id) return;
+    rememberPendingTurn(key);
+    const decision = value.decisions?.find(d => d.continuationId === id);
+    if (decision?.status === "answer_saved" && value.messages.some((message, i) =>
+      message.status === "complete" && assistantTurnId(message, value.messages[i - 1]) === decision.turnId))
+      void continueDecision(id);
+  }, [projectId, value.conversationId, value.messages, value.decisions, loaded, readOnly, changing, reattach, sending, peerRunning, adding]);
+  const refreshSegment = async (id: string | undefined, taskId?: string) => {
+    if (!id || switching.current || current.current.conversationId !== id) return;
+    const live = turnId.current;
+    try {
+      const saved = await readConversationById(projectId, id);
+      if (!alive.current || switching.current || current.current.conversationId !== id || turnId.current !== live ||
+          saved.conversationId !== id || (current.current.revision ?? 0) > (saved.revision ?? 0)) return;
+      if (taskId) syncTaskMode(saved.tasks?.find((task) => task.taskId === taskId));
+      else syncTurnMode(saved, live);
+      setValue((previous) => {
+        if (previous.conversationId !== id || (previous.revision ?? 0) > (saved.revision ?? 0))
+          return previous;
+        if (live && hasStreamingReply(saved, live))
+          return { ...previous, ...decisionSnapshot(previous, saved) };
+        return mergeConversation(previous, saved);
+      });
+    } catch {}
+  };
+  const answerDecision = async (
+    requestId: string,
+    answers: DecisionAnswerSubmissionItem[],
+  ) => {
+    const conversationId = current.current.conversationId;
+    const decision = current.current.decisions?.find((item) => item.requestId === requestId);
+    if (!canWrite.current || !loaded || editing || switching.current || !conversationId ||
+        decision?.status !== "waiting_input" || pendingAnswers.current.has(conversationId)) return false;
+    const draft = readQuestionDraft(projectId, decision.taskId, requestId);
+    const answeringParent = turnId.current === decision.turnId;
+    const pending = { requestId, autoContinue: !stopping };
+    pendingAnswers.current.set(conversationId, pending);
+    const stillViewing = () => alive.current &&
+      pendingAnswers.current.get(conversationId) === pending && current.current.conversationId === conversationId;
+    const finish = () => {
+      if (pendingAnswers.current.get(conversationId) !== pending) return;
+      pendingAnswers.current.delete(conversationId);
+      if (alive.current && current.current.conversationId === conversationId) setSubmittingDecision(false);
+    };
+    setSubmittingDecision(true);
+    setError("");
+    try {
+      const receipt = await submitDecisionAnswer(projectId, requestId, answers);
+      if (receipt.task.conversationId !== conversationId || receipt.requestId !== requestId) return false;
+      if (readQuestionDraft(projectId, decision.taskId, requestId) === draft)
+        clearQuestionDraft(projectId, decision.taskId, requestId);
+      if (!stillViewing()) return true;
+      setConflictDecisionIds((ids) => ids.filter((id) => id !== requestId));
+      syncTaskMode(receipt.task);
+      setValue((previous) => previous.conversationId !== conversationId ? previous : ({
+        ...previous,
+        decisions: mergeRecord(previous.decisions, "requestId", receipt.decision),
+        tasks: mergeRecord(previous.tasks, "taskId", receipt.task, latestPlanTask),
+      }));
+      if (pending.autoContinue && !switching.current && receipt.continuationId && receipt.status === "answer_saved") {
+        if (answeringParent) {
+          rememberPendingTurn(continuationKey(projectId, conversationId), receipt.continuationId);
+        } else if (!receipt.busy && !submitting.current) {
+          finish();
+          await continueDecision(receipt.continuationId);
+        }
+      }
+      return true;
+    } catch (reason) {
+      if (stillViewing()) {
+        if (reason instanceof ApiError && reason.code === "decision_answer_conflict")
+          setConflictDecisionIds((ids) => ids.includes(requestId) ? ids : [...ids, requestId]);
+        await refreshSegment(conversationId, decision.taskId);
+        if (stillViewing()) setError(requestError(reason));
+      }
+      return false;
+    } finally {
+      finish();
+    }
+  };
+  const confirmPlan = async (taskId: string, planRevision: number) => {
+    if (!canWrite.current || !loaded || switching.current || submitting.current || uploading.current)
+      return;
+    setConfirmingTaskId(taskId);
+    try {
+      await follow(
+        crypto.randomUUID(),
+        async (_id, signal, onEvent) => {
+          if (!(await saveSegmentDraft(signal))) return;
+          await streamPlanConfirmation(projectId, taskId, planRevision, signal, onEvent, t);
+        },
+        { preserveComposer: true, taskId },
+      );
+    } finally {
+      setConfirmingTaskId((currentId) => (currentId === taskId ? null : currentId));
+    }
+  };
+  const adjustPlan = async (draft: PlanDraft, adjustment: PlanAdjustment) => {
+    const { taskId, conversationId, revision } = draft;
+    if (!canWrite.current || !loaded || switching.current || current.current.conversationId !== conversationId) return;
+    const saving = { ...draft, saving: true };
+    if (!planDrafts.replace(draft, saving)) return;
+    const samePlan = (view: Conversation) => view.conversationId === conversationId &&
+      view.tasks?.some(item => item.taskId === taskId && item.planRevision === revision);
+    let unsaved: PlanDraft | undefined;
+    const stillViewing = () => alive.current && canWrite.current &&
+      current.current.conversationId === conversationId && planDrafts.has(saving);
+    setError("");
+    try {
+      const { task } = await adjustTaskPlan(projectId, taskId, revision, adjustment);
+      if (!stillViewing() || task.conversationId !== conversationId || !samePlan(current.current)) return;
+      syncTaskMode(task);
+      setValue((previous) => {
+        if (!samePlan(previous)) return previous;
+        const decisions = adjustment.expectedTurnId && !task.pendingContinuationId && !task.activeDecisionId
+          ? previous.decisions?.map((decision) =>
+              decision.taskId === taskId && decision.continuationId === adjustment.expectedTurnId
+                ? { ...decision, status: "completed" as const, error: null, errorCode: null }
+                : decision)
+          : previous.decisions;
+        return { ...previous, decisions, tasks: mergeRecord(previous.tasks, "taskId", task) };
+      });
+    } catch (reason) {
+      if (stillViewing()) await refreshSegment(conversationId, taskId);
+      if (stillViewing()) setError(requestError(reason));
+      unsaved = draft;
+    } finally {
+      planDrafts.replace(saving, unsaved);
+    }
   };
   /** Re-attach to a turn that kept running while this project was not shown. */
   resume.current = async (id: string) => {
     if (switching.current || submitting.current) return;
     await follow(id, async (turn, signal, onEvent) => {
       try {
-        await attachChat(projectId, turn, signal, onEvent, t);
+        await attachChat(projectId, turn, signal, onEvent, t, current.current.conversationId);
       } catch (reason) {
         if (!(reason instanceof ChatTurnEnded)) throw reason;
         // It finished in between: the saved conversation has the final reply.
-        const { conversation: saved } = await conversation(projectId);
-        if (alive.current && !signal.aborted)
-          setValue(restoreConversation(projectId, saved));
+        const cid = current.current.conversationId;
+        if (!cid || signal.aborted) return;
+        const saved = await readConversationById(projectId, cid);
+        if (alive.current && !signal.aborted) {
+          syncTurnMode(saved, id);
+          setValue((previous) => mergeConversation(previous, restoreConversation(projectId, saved)));
+        }
       }
-    });
+    }, { preserveComposer: true });
   };
   const follow = async (
     id: string,
@@ -639,12 +1010,17 @@ export function useAssistantChat(
       signal: AbortSignal,
       onEvent: (event: ChatEvent) => void,
     ) => Promise<void>,
+    options?: { preserveComposer: true; taskId?: string },
   ) => {
+    let resetComposer = !options?.preserveComposer;
+    const initial = current.current;
+    const cid = initial.conversationId;
     submitting.current = true;
     setSending(true);
     setStarted(false);
     setError("");
     setThinkingNow(false);
+    setCompactingNow(false);
     const abort = new AbortController();
     controller.current = abort;
     turnId.current = id;
@@ -655,26 +1031,27 @@ export function useAssistantChat(
         id,
         abort.signal,
         (event) => {
+          if (abort.signal.aborted || current.current.conversationId !== cid) return;
+          if ((event.type === "start" || event.type === "end") && event.conversation && cid &&
+              event.conversation.conversationId !== cid) return;
           if (event.type === "start") {
             accepted = true;
-            const conversationId = event.conversation.conversationId;
-            if (conversationId) {
-              const pending = pendingTurnId(conversationId);
-              if (pending && event.conversation.messages.some((message) => message.id === pending))
-                rememberPendingTurnId(conversationId);
-            }
+            setCompactingNow(false);
+            clearConfirmedTurns(projectId, event.conversation);
           }
-          if (!alive.current) return;
+          if (!alive.current || abort.signal.aborted || controller.current !== abort) return;
+          setCompactingNow((active) => nextCompactingNow(active, event));
           if (event.type === "start") {
+            if (event.turnId) turnId.current = event.turnId;
+            syncTurnMode(event.conversation, turnId.current);
+            setConfirmingTaskId(null);
             setStarted(true);
-            // Accept the server's draft reset while keeping current picker selections.
+            const acceptedComposer = resetComposer ? composer(event.conversation) : {};
             setValue((previous) => ({
               ...previous,
+              ...acceptedComposer,
               conversationId: event.conversation.conversationId,
-              draft: event.conversation.draft,
-              draftContent: event.conversation.draftContent,
-              assets: event.conversation.assets,
-              skills: event.conversation.skills,
+              ...decisionSnapshot(previous, event.conversation),
               revision: event.conversation.revision,
               messages: event.conversation.messages.map((message) =>
                 message.status === "streaming"
@@ -685,6 +1062,7 @@ export function useAssistantChat(
                   : message,
               ),
             }));
+            resetComposer = false;
           } else if (event.type === "delta" || event.type === "replace") {
             setThinkingNow(false);
             setValue((previous) => ({
@@ -705,8 +1083,9 @@ export function useAssistantChat(
                   ]).values()) }
                 : message),
             }));
-          } else if (event.type === "thinking") setThinkingNow(true);
-          else if (event.type === "plan") {
+          } else if (event.type === "thinking") {
+            setThinkingNow(true);
+          } else if (event.type === "plan") {
             setValue((previous) => ({
               ...previous,
               messages: previous.messages.map((message) => message.id === assistantId
@@ -727,17 +1106,51 @@ export function useAssistantChat(
               }),
             }));
             if (event.status !== "running") onEnd.current();
+          } else if (event.type === "decision") {
+            setThinkingNow(false);
+            const answered = initial.decisions?.find(d =>
+              d.requestId === event.decision.requestId && d.status !== "waiting_input");
+            const task = answered ? initial.tasks?.find(t => t.taskId === answered.taskId) : event.task;
+            syncTaskMode(task);
+            setValue((previous) => ({
+              ...previous,
+              decisions: mergeRecord(previous.decisions, "requestId", answered ?? event.decision),
+              tasks: task ? mergeRecord(previous.tasks, "taskId", task, latestPlanTask) : previous.tasks,
+              messages: previous.messages.map((message) =>
+                message.id === assistantId
+                  ? {
+                      ...message,
+                      decisionRequestId: event.decision.requestId,
+                      taskId: event.decision.taskId,
+                    }
+                  : message,
+              ),
+            }));
+          } else if (event.type === "task") {
+            syncTaskMode(event.task);
+            setValue((previous) => ({
+              ...previous,
+              tasks: mergeRecord(previous.tasks, "taskId", event.task, latestPlanTask),
+            }));
           } else if (event.type === "end") {
-            const messages = event.conversation?.messages;
-            // The reply can finish before the next draft reaches autosave.
-            if (messages) setValue((previous) => ({ ...previous, messages }));
-            if (event.error) setError(displayError(event.error));
+            const saved = event.conversation;
+            if (saved) {
+              syncTurnMode(saved, turnId.current);
+              setValue((previous) => mergeConversation(previous, saved));
+            }
+            if (event.nextTurnId) turnId.current = event.nextTurnId;
+            const reply = saved?.messages.at(-1);
+            if (event.error && !reply?.errorWorkspace && reply?.errorCode !== "agent_cli_cleanup_failed" && !codexFailure(reply)) {
+              setError(displayError(event.error));
+            }
           }
         },
       );
     } catch (reason) {
-      if (alive.current && !abort.signal.aborted)
-        setError(displayError(errorMessage(reason)));
+      if ((accepted || options?.preserveComposer) && alive.current && !abort.signal.aborted)
+        await refreshSegment(cid, options?.taskId);
+      if (alive.current && !abort.signal.aborted && !(reason instanceof ChatTurnEnded))
+        setError(requestError(reason));
     } finally {
       // A newer view may already own these refs after a project switch.
       if (controller.current === abort) {
@@ -752,6 +1165,7 @@ export function useAssistantChat(
         setStarted(false);
         setStopping(false);
         setThinkingNow(false);
+        setCompactingNow(false);
         onEnd.current();
         void refreshConversations();
       }
@@ -759,47 +1173,96 @@ export function useAssistantChat(
     return accepted;
   };
   const openConversation = async (id: string, create = false): Promise<boolean> => {
-    const saved = restoreConversation(
-      projectId,
-      await activateConversation(projectId, id, create),
-    );
+    const pending = pendingAnswers.current.get(id);
+    const pendingPlans = planDrafts.pending(id);
+    const { activeTurnId, ...conversation } = await activateConversation(projectId, id, create);
+    const answered = pending && !pendingAnswers.current.has(id) &&
+      conversation.decisions?.some((item) => item.requestId === pending.requestId && item.status === "waiting_input");
+    const refresh = answered || pendingPlans.some(item => !planDrafts.has(item));
+    const latest = refresh ? await readConversationById(projectId, id).catch(() => null) : null;
     if (!alive.current) return false;
+    if (latest) Object.assign(conversation, decisionSnapshot(conversation, latest));
+    const saved = restoreConversation(projectId, conversation);
+    controller.current?.abort();
+    controller.current = null;
+    submitting.current = false;
+    turnId.current = null;
+    setSending(false);
+    setStarted(false);
+    setStopping(false);
+    setEditing(null);
+    setBrowsingConversation(null);
+    setReattach(activeTurnId ?? null);
     knownAssets.current.clear();
+    setSubmittingDecision(pendingAnswers.current.has(id));
+    setConfirmingTaskId(null);
+    setTaskMode(restoredTaskMode(saved));
     current.current = saved;
     rememberChat(projectId, saved);
     setValue(saved);
     setThinkingNow(false);
-    void refreshConversations();
+    setCompactingNow(false);
+    if (refresh && !latest) reload();
+    else {
+      setLoadedMode(mode);
+      void refreshConversations();
+    }
     return true;
   };
+  const returnToRunningConversation = () => setBrowsingConversation(null);
   const changeConversation = async (
     id?: string,
     create = false,
+    edit = false,
   ): Promise<boolean> => {
-    if (!canWrite.current || !loaded || submitting.current || uploading.current || switching.current)
+    if (!canWrite.current || !loaded || uploading.current || switching.current)
       return false;
+    if (submitting.current && !edit) {
+      if (create || !id) return false;
+      if (current.current.conversationId === id) {
+        setBrowsingConversation(null);
+        return true;
+      }
+      switching.current = true;
+      setChanging(true);
+      setError("");
+      try {
+        const snapshot = await readConversationById(projectId, id);
+        if (!alive.current) return false;
+        setBrowsingConversation(snapshot);
+        return true;
+      } catch (reason) {
+        if (alive.current) setError(errorMessage(reason));
+        return false;
+      } finally {
+        switching.current = false;
+        if (alive.current) setChanging(false);
+      }
+    }
     if (create && conversationIsEmpty(current.current)) return true;
-    if (!create && current.current.conversationId === id) return true;
+    if (!create && current.current.conversationId === id) {
+      setBrowsingConversation(null);
+      return true;
+    }
     id ??= crypto.randomUUID();
     switching.current = true;
     setChanging(true);
+    setBrowsingConversation(null);
     setLoadedMode(null);
     setError("");
-    let opened = false;
     try {
       rememberChat(projectId, current.current);
       await flushChatDraft(projectId);
-      opened = await openConversation(id, create);
-      return opened;
+      return await openConversation(id, create);
     } catch (reason) {
-      if (alive.current) setError(errorMessage(reason));
+      if (alive.current) {
+        setLoadedMode(mode);
+        setError(errorMessage(reason));
+      }
       return false;
     } finally {
       switching.current = false;
-      if (alive.current) {
-        setChanging(false);
-        setLoadedMode(mode);
-      }
+      if (alive.current) setChanging(false);
     }
   };
   const renameThread = async (id: string, title: string): Promise<boolean> => {
@@ -832,6 +1295,7 @@ export function useAssistantChat(
       if (!alive.current) return false;
       setThreads(next.items);
       setCleanupPending(next.cleanupPending?.length ?? 0);
+      if (browsingConversation?.conversationId === id) setBrowsingConversation(null);
       if (!removingActive) return true;
       controller.current?.abort();
       controller.current = null;
@@ -842,10 +1306,8 @@ export function useAssistantChat(
       switching.current = true;
       setChanging(true);
       setLoadedMode(null);
-      let opened = false;
       try {
-        opened = await openConversation(next.activeId);
-        return opened;
+        return await openConversation(next.activeId);
       } catch (reason) {
         if (alive.current)
           setError(
@@ -854,10 +1316,7 @@ export function useAssistantChat(
         return false;
       } finally {
         switching.current = false;
-        if (alive.current) {
-          setChanging(false);
-          if (opened) setLoadedMode(mode);
-        }
+        if (alive.current) setChanging(false);
       }
     } catch (reason) {
       if (alive.current) setThreadsError(errorMessage(reason));
@@ -868,9 +1327,13 @@ export function useAssistantChat(
   };
   const stop = async () => {
     if (!canWrite.current || !turnId.current || stopping) return;
+    const { conversationId } = current.current;
+    const pending = conversationId && pendingAnswers.current.get(conversationId);
+    if (pending) pending.autoContinue = false;
+    if (conversationId) rememberPendingTurn(continuationKey(projectId, conversationId));
     setStopping(true);
     try {
-      await stopChat(projectId, turnId.current);
+      await stopChat(projectId, turnId.current, conversationId);
     } catch (reason) {
       if (alive.current) {
         setError(
@@ -892,34 +1355,43 @@ export function useAssistantChat(
     runtimesLoading,
     refreshRuntimes,
     selectAgent: (patch: Partial<Conversation>) => {
+      if (!canWrite.current) return;
       const next = {...current.current, ...patch};
       rememberAgentSelection(projectId, next);
       updateSelection(next);
     },
     selectMediaModel: (kind: keyof ModelSelections, id: string) => {
-      if (kind === "agent") return;
+      if (!canWrite.current || kind === "agent") return;
       const previous = current.current;
       rememberMediaSelection(projectId, previous.conversationId, kind, id);
-      updateSelection({ ...previous, modelSelections: { ...previous.modelSelections, [kind]: id } });
+      updateSelection({ ...previous, ...(kind === "image" ? { automaticImageSelection: false } : {}),
+        modelSelections: { ...previous.modelSelections, [kind]: id } });
     },
     setContent,
+    stalePlan,
     referenceAssets: [...knownAssets.current.values()],
     loaded,
     sending,
     started,
     stopping,
     thinkingNow,
+    compactingNow,
     threads,
     threadsLoading,
     threadsError,
     refreshConversations,
     changing,
     changeConversation,
+    browsingConversation,
+    browsingWhileRunning: browsingConversation !== null,
+    runningIds,
+    editPreview: () => changeConversation(browsingConversation?.conversationId, false, true),
+    returnToRunningConversation,
     threadBusy,
     cleanupPending,
     renameThread,
     deleteThread,
-    error,
+    error: typeof error === "string" ? error : assistantToolText(error.message, t, error.code),
     setError,
     agent,
     canSend,
@@ -933,6 +1405,18 @@ export function useAssistantChat(
     beginEdit,
     cancelEdit,
     stop,
-    reload: () => setLoadAttempt((n) => n + 1),
+    taskMode,
+    setTaskMode,
+    askModeSupported,
+    submittingDecision,
+    peerRunning,
+    confirmingTaskId,
+    planDrafts,
+    conflictDecisionIds,
+    answerDecision,
+    continueDecision,
+    confirmPlan,
+    adjustPlan,
+    reload,
   };
 }

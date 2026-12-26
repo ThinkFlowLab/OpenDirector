@@ -2,7 +2,18 @@ import { assistant as chineseAssistant } from "../i18n/messages/zh-CN/assistant.
 import type { ReferenceContent } from "../features/assistant/chatReferenceContent.ts";
 import { defaultTranslate } from "../features/assistant/assistantTranslate.ts";
 import type { Translate } from "../i18n/I18nProvider.tsx";
-import { headers, json, request, responseError, storageRequest } from "./api.ts";
+import type { ChatCanvasLink, ChatCanvasLinkCandidate } from "../contracts/generated.ts";
+import { json, request, responseError, sessionFetch, storageRequest } from "./api.ts";
+
+import type {
+  DecisionRecord,
+  PlanAdjustment,
+  DecisionStatus,
+  DecisionTask as LogicalTaskRecord,
+  DecisionAnswerSubmissionItem,
+  InteractionMode,
+} from "../features/assistant/decisionTypes.ts";
+export type { DecisionRecord, PlanAdjustment, LogicalTaskRecord, DecisionAnswerSubmissionItem, InteractionMode };
 
 export type AgentRuntime =
   | "default"
@@ -12,7 +23,8 @@ export type AgentRuntime =
   | "jiuwenswarm"
   | "deepseek"
   | "pi"
-  | "antigravity";
+  | "antigravity"
+  | "workbuddy";
 export interface RuntimeInfo {
   id: AgentRuntime;
   label: string;
@@ -29,6 +41,7 @@ export interface RuntimeInfo {
     | "unsupported_version"
     | "unknown";
   supportsSkills?: boolean;
+  supportsAsk?: boolean;
 }
 export interface ChatSkill {
   source?: "builtin" | "workspace" | "project";
@@ -80,8 +93,10 @@ export interface InheritedJob {
   name: string;
   jobId: string | null;
 }
+export type { ChatCanvasLink, ChatCanvasLinkCandidate };
 export interface ChatMessage {
   traceEngine?: "pi";
+  canvasLinks?: ChatCanvasLink[];
   revisionOf?: string;
   inheritedJobs?: InheritedJob[];
   publishedTimelines?: {
@@ -105,6 +120,7 @@ export interface ChatMessage {
   status: "complete" | "streaming" | "stopped" | "interrupted";
   error?: string;
   errorCode?: string;
+  errorWorkspace?: string;
   assets?: ChatAsset[];
   skills?: string[];
   model?: string | null;
@@ -113,6 +129,11 @@ export interface ChatMessage {
   runtimeModel?: string | null;
   thinking?: Thinking;
   source?: "preview" | "model";
+  mode?: InteractionMode;
+  turnId?: string;
+  taskId?: string;
+  segmentKind?: "continuation" | "execution";
+  decisionRequestId?: string;
   startedAt?: string | null;
   finishedAt?: string | null;
   durationMs?: number | null;
@@ -137,12 +158,14 @@ export interface ChatAsset {
 }
 export interface ChatDraft {
   conversationId?: string;
+  clientId?: string;
   draft: string;
   draftContent?: ReferenceContent | null;
   assets: ChatAsset[];
   thinking: Thinking;
   builtinModelThinking?: Record<string, Thinking>;
   modelSelections: ModelSelections;
+  automaticImageSelection?: boolean;
   runtime?: AgentRuntime;
   runtimeModel?: string | null;
   harnessModels?: Partial<
@@ -152,6 +175,8 @@ export interface ChatDraft {
 }
 export interface Conversation extends ChatDraft {
   messages: ChatMessage[];
+  decisions?: DecisionRecord[];
+  tasks?: LogicalTaskRecord[];
   revision?: number;
 }
 
@@ -178,14 +203,18 @@ export function conversationIsEmpty(value: Conversation) {
 }
 
 export type ChatEvent =
-  | { type: "start"; conversation: Conversation }
+  | { type: "start"; turnId?: string; chainId?: string; conversation: Conversation }
+  | { type: "queued"; message: ChatMessage }
   | { type: "thinking" }
   | { type: "plan"; entries: ChatPlanEntry[] }
   | ({ type: "tool" } & ChatTool)
   | { type: "delta"; text: string }
   | { type: "replace"; text: string }
   | { type: "sources"; sources: ChatSource[] }
-  | { type: "end"; conversation: Conversation | null; error: string | null };
+  | { type: "compaction"; active: boolean; reason?: string }
+  | { type: "decision"; decision: DecisionRecord; task?: LogicalTaskRecord | null }
+  | { type: "task"; task: LogicalTaskRecord }
+  | { type: "end"; turnId?: string; nextTurnId?: string | null; conversation: Conversation | null; error: string | null };
 
 export const streamedText = (
   text: string,
@@ -203,12 +232,15 @@ export interface ChatRequest {
   assets: string[];
   thinking: Thinking;
   modelSelections: ModelSelections;
+  automaticImageSelection?: boolean;
   runtime?: AgentRuntime;
   runtimeModel?: string | null;
   skills?: string[];
+  mode?: InteractionMode;
+  planOnly?: boolean;
 }
 
-function normalizeConversation(value: Conversation): Conversation {
+function normalizeConversation<T extends Conversation>(value: T): T {
   const messages = value.messages.map((message, index) => {
     const previous = value.messages[index - 1];
     // Older replies stored the fallback label before the API exposed its source.
@@ -224,17 +256,39 @@ function normalizeConversation(value: Conversation): Conversation {
 }
 
 const path = (id: string) => `/creation/projects/${id}/assistant`;
+export const resolveCanvasLink = (
+  projectId: string,
+  link: Pick<ChatCanvasLink, "target" | "turnId" | "nodeId" | "assetId">,
+) =>
+  request<ChatCanvasLink>(
+    path(projectId) + "/canvas-links/resolve",
+    json("POST", {
+      target: link.target,
+      turnId: link.turnId,
+      nodeId: link.nodeId,
+      assetId: link.assetId,
+    }),
+  );
 export const conversations = (id: string, signal?: AbortSignal) =>
   request<{ activeId: string; items: ConversationSummary[] }>(
     path(id) + "/conversations",
     { signal },
   );
+export const readConversationById = (
+  projectId: string,
+  id: string,
+  signal?: AbortSignal,
+) =>
+  request<Conversation & { activeTurnId?: string }>(
+    path(projectId) + `/conversations/${id}`,
+    { signal },
+  ).then(normalizeConversation);
 export const activateConversation = (
   projectId: string,
   id: string,
   create = false,
 ) =>
-  request<Conversation>(
+  request<Conversation & { activeTurnId?: string }>(
     path(projectId) +
       (create ? "/conversations" : `/conversations/${id}/activate`),
     create ? json("POST", { id }) : json("POST", {}),
@@ -281,21 +335,23 @@ export const saveChatDraft = (id: string, draft: ChatDraft) =>
   storageRequest(path(id) + "/draft", json("PUT", draft));
 export const chatSkills = (id: string, signal?: AbortSignal) =>
   request<ChatSkill[]>(path(id) + "/skills", { signal });
-export const stopChat = (id: string, turn: string) =>
-  request(path(id) + `/turns/${turn}/stop`, json("POST", {}));
-export async function streamChat(
+function threadQuery(conversationId?: string, after = 0, chainId?: string) {
+  const params = new URLSearchParams();
+  if (conversationId) params.set("conversationId", conversationId);
+  if (after) params.set("after", String(after));
+  if (chainId) params.set("chainId", chainId);
+  return params.size ? `?${params}` : "";
+}
+export const stopChat = (id: string, turn: string, conversationId?: string) =>
+  request(path(id) + `/turns/${turn}/stop` + threadQuery(conversationId), json("POST", {}));
+export function streamChat(
   id: string,
   value: ChatRequest,
   signal: AbortSignal,
   onEvent: (event: ChatEvent) => void,
   t: Translate = defaultTranslate,
 ) {
-  const response = await fetch("/api" + path(id) + "/turns", {
-    ...json("POST", value),
-    headers: { ...headers, "Content-Type": "application/json" },
-    signal,
-  });
-  await readChatEvents(response, onEvent, t);
+  return streamSegmentPost(id, "/turns", value, signal, onEvent, t);
 }
 
 /** Thrown when the turn already ended; read the conversation instead. */
@@ -312,29 +368,39 @@ export async function attachChat(
   signal: AbortSignal,
   onEvent: (event: ChatEvent) => void,
   t: Translate = defaultTranslate,
+  conversationId?: string,
+  after = 0,
+  chainId?: string,
 ) {
-  const response = await fetch("/api" + path(id) + `/turns/${turn}/events`, {
-    headers,
-    signal,
-  });
+  const query = threadQuery(conversationId, after, chainId);
+  const response = await sessionFetch(path(id) + `/turns/${turn}/events` + query, { signal });
   if (response.status === 404) throw new ChatTurnEnded();
-  await readChatEvents(response, onEvent, t);
+  await readChatEvents(response, onEvent, t, signal, after ? undefined : id);
 }
 
 async function readChatEvents(
   response: Response,
   onEvent: (event: ChatEvent) => void,
   t: Translate,
+  signal: AbortSignal,
+  reconnectProjectId?: string,
 ) {
   if (!response.ok) throw await responseError(response);
   if (!response.body) throw new Error(t("assistant.stream.unavailable"));
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
+  let turnId: string | undefined;
+  let conversationId: string | undefined;
+  let chainId: string | undefined;
+  let after = 0;
   let buffer = "",
     ended = false;
   try {
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await reader.read().catch(error => {
+        if (signal.aborted || !reconnectProjectId || !after) throw error;
+        return { done: true, value: undefined };
+      });
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       let boundary: number;
@@ -342,19 +408,30 @@ async function readChatEvents(
         const frame = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
         if (frame.startsWith("data: ")) {
-          const event = JSON.parse(frame.slice(6)) as ChatEvent;
-          ended ||= event.type === "end";
+          const event = JSON.parse(frame.slice(6)) as ChatEvent & { seq?: number };
+          if (event.type === "start") {
+            turnId = event.turnId;
+            conversationId = event.conversation.conversationId;
+            chainId = event.chainId;
+            ended = false;
+          }
+          if (event.type === "end" && !event.nextTurnId) ended = true;
           if ((event.type === "start" || event.type === "end") && event.conversation) {
             event.conversation = normalizeConversation(event.conversation);
           }
           onEvent(event);
+          after = event.seq === undefined ? 0 : event.seq + 1;
         }
       }
     }
-    if (!ended) throw new Error(t("assistant.stream.interrupted"));
   } finally {
     reader.releaseLock();
   }
+  if (ended) return;
+  signal.throwIfAborted();
+  if (!reconnectProjectId || !turnId || !conversationId || !after)
+    throw new Error(t("assistant.stream.interrupted"));
+  await attachChat(reconnectProjectId, turnId, signal, onEvent, t, conversationId, after, chainId);
 }
 
 export interface RuntimeModel {
@@ -372,4 +449,83 @@ export async function runtimeModels(projectId: string, runtime: AgentRuntime, se
     (selected ? `?selected=${encodeURIComponent(selected)}` : ""), { signal });
   if (!selected) runtimeModelCatalogs.set(runtime, { value, expires: Date.now() + discoveryTtlMs });
   return value;
+}
+
+export interface DecisionAnswerReceipt {
+  replayed: boolean;
+  requestId: string;
+  status: DecisionStatus;
+  continuationId: string;
+  busy: boolean;
+  decision: DecisionRecord;
+  task: LogicalTaskRecord;
+}
+
+async function streamSegmentPost(
+  projectId: string,
+  endpoint: string,
+  body: ChatRequest | Record<string, unknown>,
+  signal: AbortSignal,
+  onEvent: (event: ChatEvent) => void,
+  t: Translate,
+) {
+  const response = await sessionFetch(path(projectId) + endpoint, {
+    ...json("POST", body),
+    signal,
+  });
+  await readChatEvents(response, onEvent, t, signal, projectId);
+}
+
+export function submitDecisionAnswer(
+  projectId: string,
+  requestId: string,
+  answers: DecisionAnswerSubmissionItem[],
+): Promise<DecisionAnswerReceipt> {
+  return request<DecisionAnswerReceipt>(
+    path(projectId) + `/decisions/${requestId}/answers`,
+    json("POST", { answers }),
+  );
+}
+
+export const streamDecisionContinuation = (
+  projectId: string,
+  continuationId: string,
+  signal: AbortSignal,
+  onEvent: (event: ChatEvent) => void,
+  t: Translate = defaultTranslate,
+) =>
+  streamSegmentPost(
+    projectId, `/continuations/${continuationId}`,
+    {},
+    signal,
+    onEvent,
+    t,
+  );
+
+export const streamPlanConfirmation = (
+  projectId: string,
+  taskId: string,
+  planRevision: number,
+  signal: AbortSignal,
+  onEvent: (event: ChatEvent) => void,
+  t: Translate = defaultTranslate,
+) =>
+  streamSegmentPost(
+    projectId, `/tasks/${taskId}/confirm-plan`,
+    { planRevision },
+    signal,
+    onEvent,
+    t,
+  );
+
+export function adjustTaskPlan(
+  projectId: string,
+  taskId: string,
+  planRevision: number,
+  adjustment: PlanAdjustment,
+) {
+  return request<{ task: LogicalTaskRecord }>(
+    path(projectId) + `/tasks/${taskId}/adjust-plan`,
+    json("POST", { ...adjustment, planRevision }),
+  );
 }

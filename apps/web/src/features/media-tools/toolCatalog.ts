@@ -40,10 +40,26 @@ export type CanvasToolId =
   | "video-blockout"
   | "extract-audio"
   | "audio-separation"
+  | "audio-transcribe"
   | "video-trim"
   | "audio-trim"
   | "video-frame-capture"
   | "director-stage";
+
+const IMAGE_ACTIONS: readonly CanvasToolId[] = [
+  "smart-edit",
+  "annotation",
+  "outpaint",
+  "image-hd",
+  "cutout",
+  "inpainting-remove",
+  "view-control",
+  "lighting",
+];
+
+export function isImageActionTool(tool: CanvasToolId): boolean {
+  return IMAGE_ACTIONS.includes(tool);
+}
 export type ToolValue = string | number | boolean;
 export type ToolParameters = Record<string, ToolValue>;
 export interface ToolField {
@@ -107,6 +123,11 @@ export interface CanvasToolTask {
   parameters: ToolParameters;
   selection?: ToolSelection;
 }
+export interface ToolModelChoice {
+  id: string;
+  label: string;
+  ready?: boolean;
+}
 export interface ToolCapability {
   available: boolean;
   reason?: string;
@@ -114,7 +135,7 @@ export interface ToolCapability {
   /** Adapter-supplied fields own dynamic model/option constraints. */
   fields?: readonly ToolField[];
   parametersConfirmed?: boolean;
-  models?: Readonly<Record<string, readonly { id: string; label: string }[]>>;
+  models?: Readonly<Record<string, readonly ToolModelChoice[]>>;
 }
 export type ToolCapabilities = Partial<Record<CanvasToolId, ToolCapability>>;
 const prompt: ToolField = {
@@ -123,6 +144,32 @@ const prompt: ToolField = {
   type: "textarea",
   default: "",
 };
+const modelCapabilities = new Map([
+  ["imageModelConfigId", "image.edit"],
+  ["transcriptionModelConfigId", "audio.transcribe"],
+]);
+
+export function transcriptionSelection(capability: ToolCapability, preferredId?: ToolValue) {
+  const models = capability.models?.["audio.transcribe"];
+  if (!capability.available || !models?.length)
+    return { mode: "unavailable" } as const;
+  if (models.length === 1 && models[0]!.ready)
+    return { mode: "direct", modelId: models[0]!.id } as const;
+  const ready = models.filter((model) => model.ready);
+  const choices = ready.length ? ready : models;
+  const model = choices.find((item) => item.id === preferredId) ?? choices[0]!;
+  return { mode: "choose", modelId: model.id } as const;
+}
+
+export function toolModelConfigIds(task: CanvasToolTask) {
+  const key = task.tool === "audio-transcribe"
+    ? "transcriptionModelConfigId"
+    : "imageModelConfigId";
+  const id = task.parameters[key];
+  return typeof id === "string" && id ? { [modelCapabilities.get(key)!]: id } : undefined;
+}
+
+const modelLabel = "模型";
 const dynamic = (key: string, label: string): ToolField => ({
   key,
   label,
@@ -212,7 +259,7 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
     "智能改图",
     "通过提示词与标记修改图像；绘图工具受模型能力限制。",
     [
-      dynamic("imageModelConfigId", "模型"),
+      dynamic("imageModelConfigId", modelLabel),
       prompt,
       choice("resolution", "清晰度", ["2K"]),
     ],
@@ -309,7 +356,7 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
     "720 全景",
     "从单张图片生成 2:1 全景；模型和清晰度由服务提供。",
     [
-      dynamic("imageModelConfigId", "模型"),
+      dynamic("imageModelConfigId", modelLabel),
       dynamic("resolution", "清晰度"),
       prompt,
     ],
@@ -576,6 +623,9 @@ export const CANVAS_TOOLS: readonly CanvasToolDefinition[] = [
       },
     ),
   ),
+  tool("audio-transcribe", translate("zh-CN", "localModels.transcribeTitle"), translate("zh-CN", "localModels.transcribeDescription"), [dynamic("transcriptionModelConfigId", modelLabel)], {
+    category: "audio", sources: ["audio", "video"], maxSources: 1, parameterCoverage: "verified",
+  }),
   tool("extract-audio", "提取音频", "将视频音轨另存为音频素材。", [], {
     category: "audio",
     sources: ["video"],
@@ -650,8 +700,9 @@ export function toolFields(
     ...fields,
   ].map((field) => {
     const shown = display(field);
-    const models = capability?.models?.["image.edit"];
-    if (shown.key !== "imageModelConfigId" || !models) return shown;
+    const operation = modelCapabilities.get(shown.key);
+    const models = operation && capability?.models?.[operation];
+    if (!models) return shown;
     return {
       ...shown,
       options: models.map((model) => ({ value: model.id, label: model.label })),

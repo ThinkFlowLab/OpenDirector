@@ -487,7 +487,14 @@ def test_openai_gpt5_gpt6_tools_use_responses_api_and_stream_progress():
     assert assistant_ev["message"]["tool_calls"][0]["function"]["name"] == "replace_composition"
 
 
-def test_chat_completions_tool_call_delta_and_generation_error_sse_no_crash(tmp_path: Path):
+def test_chat_completions_tool_call_delta_and_generation_error_sse_no_crash(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    check_chat_completions_tool_call_delta_and_generation_error_sse_no_crash(tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    check_deepseek_motion_max_tokens_and_truncated_tool_call_cleanup(tmp_path)
+
+
+def check_chat_completions_tool_call_delta_and_generation_error_sse_no_crash(tmp_path: Path):
     from opendirector.domain.generation import GenerationError, GenerationFailure
 
     def ds_tool_handler(request: httpx.Request):
@@ -553,7 +560,7 @@ def test_chat_completions_tool_call_delta_and_generation_error_sse_no_crash(tmp_
     assert "生成服务拒绝了输入内容或参数" in events[0]["message"]
 
 
-def test_deepseek_motion_max_tokens_and_truncated_tool_call_cleanup(tmp_path: Path):
+def check_deepseek_motion_max_tokens_and_truncated_tool_call_cleanup(tmp_path: Path):
     from opendirector.application.motion.motion_generation import _motion_max_tokens
 
     ds_flash = {"modelId": "deepseek-flash", "url": "https://api.deepseek.com/v1"}
@@ -1798,7 +1805,7 @@ def test_css_unitless_time_calc_lint_and_patch_css_warnings():
     assert any("IACVT" in w and "--clip-t" in w and "--d" in w for w in warns), warns
     assert any("0.34s" in w or "0.46s" in w for w in warns), warns
 
-    patch_res, _, _, mutated, _ = _execute_director_tool(
+    patch_res, next_web, _, mutated, _ = _execute_director_tool(
         "patch_css",
         {"css": broken_css},
         working_web={"baseWidth": 1920, "baseHeight": 1080, "html": base_html, "css": "", "script": "", "overrides": {}},
@@ -1809,8 +1816,13 @@ def test_css_unitless_time_calc_lint_and_patch_css_warnings():
         connected_videos=[],
         audio_titles=[],
     )
-    assert patch_res["ok"] is True and mutated is True
-    assert any("IACVT" in w for w in patch_res.get("lintWarnings", [])), patch_res
+    assert patch_res["ok"] is False and mutated is False
+    assert patch_res.get("errorCode") == "motion_contract_violation"
+    assert next_web["css"] == ""
+    assert any(
+        d.get("code") == "MOTION_CSS_TIME_UNIT_MISMATCH" and "IACVT" in d.get("message", "")
+        for d in patch_res.get("diagnostics", [])
+    ), patch_res
 
     valid_css = """
     .yr-l {
@@ -1994,15 +2006,14 @@ def test_motion_api_redacts_exception_text_and_localizes_provider_errors(tmp_pat
 
     orig_open = Path.open
 
-    def _boom_open(self: Path, *args, **kwargs):
-        if self.name == "SKILL.md":
+    def _boom_open(self: Path, mode="r", *args, **kwargs):
+        if self.name == "SKILL.md" and mode == "rb":
             raise OSError(secret_skill)
-        return orig_open(self, *args, **kwargs)
+        return orig_open(self, mode, *args, **kwargs)
 
     catalog = motion_skills.discover_motion_skills()
     assert catalog
     first_skill = catalog[0]["name"]
-    monkeypatch.setattr(motion_skills, "discover_motion_skills", lambda: catalog)
     monkeypatch.setattr(Path, "open", _boom_open)
     skill_res = motion_skills.read_motion_skill(first_skill, "SKILL.md")
     assert skill_res["ok"] is False

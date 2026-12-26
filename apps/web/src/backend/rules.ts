@@ -15,7 +15,13 @@ import {
 } from "../contracts/ruleFacts.generated.ts";
 import { subjectReferenceNodes } from "../features/library/subjectReferences.ts";
 export { subjectReferenceNodes } from "../features/library/subjectReferences.ts";
-import { frameImageLimitIssue } from "../features/canvas/frameReferences.ts";
+import {
+  effectiveResolution,
+  frameImageLimitIssue,
+  frameRatios,
+  normalizeFrameRatio,
+  normalizeVideoFrameMode,
+} from "../features/canvas/frameReferences.ts";
 import { nodeDownstreamKinds } from "../features/canvas/connectionPolicy.ts";
 import {
   chosenAudioTask,
@@ -65,6 +71,8 @@ export interface InputRules {
   maxAudios: number;
   videoModes: BackendVideoMode[];
   aspectRatios?: string[] | null;
+  aspectRatiosByResolution?: CreationInputRules["aspectRatiosByResolution"];
+  frameAspectRatiosByResolution?: CreationInputRules["frameAspectRatiosByResolution"];
   frameRoles?: ("first_frame" | "last_frame")[] | null;
   audioReferenceStandalone?: boolean | null;
   audioTasks?: CreationInputRules["audioTasks"];
@@ -79,6 +87,7 @@ export interface InputRules {
 }
 
 export interface ModelConfig {
+  localDeployment?: { id: string; state: import("./localModels.ts").DeploymentState; operation: "image" | "tts" | "asr" | "music" } | null;
   capabilityAutoCheck?: boolean | null;
   availability?: ModelAvailability | null;
   storageReady?: boolean;
@@ -87,33 +96,45 @@ export interface ModelConfig {
   kind: ModelKind;
   url: string;
   modelId: string;
-  connectionType: "api" | "self_hosted";
+  connectionType: "api" | "self_hosted" | "harness";
   protocol:
     | "openai"
     | "volcengine"
+    | "openrouter"
     | "higgsfield_open"
+    | "sandai_magi"
     | "opendev_magi"
     | "minimax_video_v2"
     | "happywan_video"
+    | "bailian_image"
+    | "bailian_audio"
     | "kling_video"
+    | "runninghub"
     | "bigmodel_video"
     | "vllm_omni"
     | "vllm_omni_segmentation"
     | "vllm_omni_music"
     | "vllm_omni_depth"
     | "vllm_omni_score"
+    | "vllm_omni_asr"
     | "vllm_omni_bodies"
     | "comfyui"
+    | "harness_cli"
     | null;
   authMode: "none" | "bearer" | null;
   proxyMode?: "system" | "direct";
   inputRules: InputRules;
-  localCapabilities?: ("t2v" | "i2v" | "flf2v" | "r2v")[] | null;
+  localCapabilities?: ("t2i" | "accelerated" | "int8" | "int8-lowvram" | "t2v" | "i2v" | "flf2v" | "r2v")[] | null;
   localRuntimeRunning?: boolean | null;
   inputModalities?: ("text" | "image" | "video" | "audio")[] | null;
   videoAdapter?: VideoAdapter;
   videoCapabilities?: VideoCapabilities | null;
 }
+
+export type ServiceModelConfig = ModelConfig & {
+  connectionType: "api" | "self_hosted";
+  protocol: Exclude<ModelConfig["protocol"], "harness_cli">;
+};
 
 export interface BackendReference {
   node: CanvasNode;
@@ -241,8 +262,9 @@ export function isGenerationModel(
     !isSegmentationModel(model) &&
     !isDepthModel(model) &&
     !isScoreModel(model) &&
-    !isBodyModel(model) &&
-    !isRegenerateICModel(model)
+    !isBodyModel(model)
+    && !isRegenerateICModel(model)
+    && model.protocol !== "vllm_omni_asr"
   );
 }
 
@@ -269,7 +291,12 @@ const LOCAL_MODEL_NAMES: Record<string, "models.localH3.liteModelName"> = {
   "minimax-h3-lite": "models.localH3.liteModelName",
 };
 
-export function modelLabel(config: Pick<ModelConfig, "modelId">) {
+export function modelLabel(config: Pick<ModelConfig, "modelId"> & Partial<Pick<ModelConfig, "connectionType">>) {
+  if (config.connectionType === "harness") {
+    if (config.modelId === "codex-agent") return tNow("models.harness.codexText");
+    if (config.modelId === "codex-image") return tNow("models.harness.codexImage");
+    if (config.modelId === "claude-agent") return tNow("models.harness.claudeText");
+  }
   const local = LOCAL_MODEL_NAMES[config.modelId];
   if (local) return tNow(local);
   return config.modelId.split("/").at(-1) || config.modelId;
@@ -282,6 +309,16 @@ export function backendModel(
   return settings.modelConfigId
     ? models.find((model) => model.id === settings.modelConfigId)
     : undefined;
+}
+
+export function isMuseVideo(config?: ModelConfig) {
+  return config?.inputRules.profile === "higgsfield-muse-video-2.0";
+}
+
+function videoReferenceLimit(config: ModelConfig, mode?: GenerationSettings["videoMode"]) {
+  if (!isMuseVideo(config)) return config.inputRules.maxVideos;
+  if (mode === "edit") return 1;
+  return mode === "extend" ? config.inputRules.maxVideos : 5;
 }
 
 export function backendReferenceIssue(
@@ -301,8 +338,11 @@ export function backendReferenceIssue(
     ["video", "audio"].includes(kind)
   )
     return tNow("errors.rules.firstLastReference");
-  if (settings.mode === "video" && (settings.videoMode === "edit" || settings.videoMode === "extend") &&
-      kind !== "video" && kind !== "text")
+  if (isMuseVideo(config) && settings.videoMode === "edit" && kind === "audio")
+    return tNow("errors.rules.museEditAudio");
+  if (!isMuseVideo(config) && settings.mode === "video" && (settings.videoMode === "edit" || settings.videoMode === "extend") &&
+      kind !== "video" && kind !== "text" &&
+      !(settings.videoMode === "edit" && (kind === "image" || kind === "audio")))
     return tNow("errors.rules.happywanSource");
   if (kind === "subject") {
     if (!nodeDownstreamKinds(node).includes(settings.mode))
@@ -488,7 +528,7 @@ export function backendVideoMode(
   return effectiveVideoMode({
     mode: settings.videoMode,
     allowedModes: config?.inputRules.videoModes ?? [],
-    hasNonTextMedia: (config?.protocol === "opendev_magi" && Boolean(settings.referenceMediaUrls?.length)) ||
+    hasNonTextMedia: !!settings.seedance?.arkMedia.length || ((config?.protocol === "opendev_magi" || config?.protocol === "sandai_magi") && Boolean(settings.referenceMediaUrls?.length)) ||
       references.some((item) => item.node.data.kind !== "text"),
     configured: config != null,
   });
@@ -522,6 +562,20 @@ export function backendResolutions(
   });
 }
 
+export function klingResolution(
+  resolution: string,
+  protocol: ModelConfig["protocol"],
+  caps: VideoCapabilities | null | undefined,
+  choices: readonly string[],
+): string {
+  if (resolution !== "auto") return resolution;
+  if (!caps || protocol === "runninghub") return "1080P";
+  const eligible = choices;
+  if (caps.defaultResolution !== "auto" && eligible.includes(caps.defaultResolution))
+    return caps.defaultResolution;
+  return eligible.includes("1080P") ? "1080P" : eligible.find((item) => item !== "auto") ?? "1080P";
+}
+
 export function backendDurations(config: ModelConfig | undefined): number[] {
   return [
     ...new Set(
@@ -532,14 +586,24 @@ export function backendDurations(config: ModelConfig | undefined): number[] {
   ].sort((a, b) => a - b);
 }
 
+export function happywan4K(settings: { resolution?: string }, config?: ModelConfig) {
+  return config?.protocol === "happywan_video" && config.modelId === "happywan-prime" &&
+    effectiveResolution(settings, config.inputRules) === "4K";
+}
+
 export function backendAspectRatios(
-  settings: Pick<GenerationSettings, "mode" | "videoMode">,
+  settings: Pick<GenerationSettings, "mode" | "videoMode"> & Partial<Pick<GenerationSettings, "resolution" | "firstFrameNodeId" | "lastFrameNodeId">>,
   config?: ModelConfig,
+  hasFrame = false,
 ): string[] {
+  const rules = config?.inputRules;
+  const resolution = effectiveResolution(settings, rules);
   return aspectRatioChoices({
     kind: settings.mode,
     videoMode: settings.videoMode,
-    publishedRatios: config?.inputRules.aspectRatios ?? null,
+    modelId: config?.modelId,
+    publishedRatios: frameRatios(settings, rules, hasFrame) ??
+      (resolution ? rules?.aspectRatiosByResolution?.[resolution] : undefined) ?? rules?.aspectRatios ?? null,
     protocol: config?.protocol ?? null,
     dimensioned: Boolean(
       config?.inputRules.videoCapabilities?.outputs.some(
@@ -629,9 +693,9 @@ export function serviceVideoSettings(
   incoming: readonly CanvasNode[] = [],
   modelChanged = false,
 ): GenerationSettings {
-  const next = { ...settings };
+  let next = normalizeVideoFrameMode({ ...settings }, config.inputRules);
   if (config.protocol === "opendev_magi") next.videoMode = "reference";
-  else if (modelChanged) next.referenceMediaUrls = undefined;
+  else if (modelChanged && config.protocol !== "sandai_magi") next.referenceMediaUrls = undefined;
   const caps = config.inputRules.videoCapabilities;
   const durations = backendDurations(config);
   if (durations.length && !durationMatches(next.durationSeconds, durations, config.inputRules.fractionalDuration))
@@ -647,12 +711,18 @@ export function serviceVideoSettings(
     config.inputRules.videoModes.includes("first_frame")
   )
     next.videoMode = "first-last";
-  if (config.protocol !== "happywan_video") {
+  const seedance26 = config.inputRules.profile === "seedance-2.6";
+  if (!seedance26) delete next.seedance;
+  else if (next.seedance && next.videoMode !== "reference")
+    next.seedance = { ...next.seedance, taskType: "auto" };
+  if (!seedance26 && config.protocol !== "happywan_video") {
     next.videoAutoDuration = undefined;
     next.returnLastFrame = undefined;
     next.videoOutputFormat = undefined;
-  } else if (next.videoMode === "edit" || next.videoMode === "extend") {
+  } else if (next.videoMode === "edit" || next.videoMode === "extend" ||
+      next.seedance?.taskType === "edit" || next.seedance?.taskType === "extend") {
     next.aspectRatio = "auto";
+    if (next.videoMode === "edit") next.videoAutoDuration = true;
   }
   const resolutions = backendResolutions(next, config, incoming);
   if (modelChanged || !resolutions.includes(next.resolution)) {
@@ -665,7 +735,10 @@ export function serviceVideoSettings(
           ? preferred
           : "auto";
   }
-  return next;
+  const fourK = happywan4K(next, config);
+  if (!fourK) next.dynamicRange = undefined;
+  if (fourK) next.videoOutputFormat = undefined;
+  return normalizeFrameRatio(next, config.inputRules, incoming.some((node) => node.data.kind === "image"));
 }
 
 /**
@@ -718,7 +791,15 @@ export function backendBlocker(
   const dubbing = audioTask === "dubbing";
   if (dubbing && !settings.targetLanguage)
     return tNow("generation.issue.audioTaskTarget");
+  if (isMuseVideo(config) && settings.videoMode === "edit" &&
+      [...incoming, ...pinned].some((node) => node.data.kind === "audio"))
+    return tNow("errors.rules.museEditAudio");
   const references = backendReferences(settings, [...incoming, ...pinned], config);
+  if (
+    config.protocol === "runninghub" &&
+    !settings.firstFrameNodeId && !settings.lastFrameNodeId &&
+    incoming.some((node) => node.data.kind === "image")
+  ) return tNow("generation.runninghub.chooseFrame");
   const connectedVideo = references.some(
     (ref) => ref.node.data.kind === "video",
   );
@@ -738,6 +819,17 @@ export function backendBlocker(
     !connectedVideo
   )
     return tNow("errors.rules.outputVideoSource");
+  if (config.protocol === "sandai_magi") {
+    if (settings.videoMode === "first-last" && (settings.referenceMediaUrls?.length ||
+        (settings.lastFrameNodeId && !settings.firstFrameNodeId))) return tNow("generation.magiLinks.frames");
+    const { maxImages, maxVideos, maxAudios } = config.inputRules;
+    for (const [kind, limit] of [["image", maxImages], ["video", maxVideos], ["audio", maxAudios]] as const) {
+      const local = new Set(references.filter((ref) => ref.node.data.kind === kind)
+        .map((ref) => ref.node.data.assetId ?? ref.node.id));
+      const linked = settings.referenceMediaUrls?.filter((link) => link.kind === kind).length ?? 0;
+      if (local.size + linked > limit) return tNow("generation.magiLinks.combinedLimit");
+    }
+  }
   if (config.protocol === "opendev_magi" && [...incoming, ...pinned].some(
     (node) => ["video", "audio"].includes(node.data.kind) || node.data.kind === "image" && !config.inputRules.maxImages,
   )) return tNow("generation.magiLinks.localReference");
@@ -759,7 +851,8 @@ export function backendBlocker(
     !promptOptionalWithMedia({
       profile: config.inputRules.profile,
       mode: settings.videoMode,
-      hasMedia: references.some((ref) => ["image", "video", "audio"].includes(ref.node.data.kind)),
+      hasMedia: (config.protocol === "sandai_magi" && Boolean(settings.referenceMediaUrls?.length)) ||
+        references.some((ref) => ["image", "video", "audio"].includes(ref.node.data.kind)),
     })
   )
     return settings.mode !== "audio"
@@ -856,6 +949,20 @@ export function backendBlocker(
   )
     return tNow("errors.rules.audioDisable");
   if (settings.mode === "video") {
+    if (rules.aspectRatiosByResolution &&
+        !backendAspectRatios(settings, config, references.some(({ node }) => node.data.kind === "image")).includes(settings.aspectRatio))
+      return tNow("errors.rules.videoAspectRatio");
+    if (rules.profile === "seedance-2.6" && settings.seedance) {
+      const { taskType, arkMedia } = settings.seedance;
+      const media = references.filter((r) => ["image", "video", "audio"].includes(r.node.data.kind));
+      if ((taskType === "edit" || taskType === "extend") &&
+          !arkMedia.some((m) => m.role === "reference_video") &&
+          !media.some((r) => r.node.data.kind === "video" &&
+            (r.node.data.media?.durationSeconds ?? 0) >= (taskType === "edit" ? 4 : 2)))
+        return tNow("generation.seedance.videoRequired");
+      if (taskType === "reference" && !media.length && !arkMedia.length)
+        return tNow("generation.seedance.referenceRequired");
+    }
     const durations = backendDurations(config);
     if (
       settings.videoMode !== "control" && !settings.videoAutoDuration &&
@@ -893,9 +1000,11 @@ export function backendBlocker(
       references.filter((item) => item.role === "continuation").length !== 1
     )
       return tNow("errors.rules.continuationSource");
-    if ((settings.videoMode === "edit" || settings.videoMode === "extend") &&
-        references.filter((item) => item.node.data.kind === "video").length !== 1)
-      return tNow("errors.rules.happywanSource");
+    if (settings.videoMode === "edit" || settings.videoMode === "extend") {
+      const videos = references.filter((item) => item.node.data.kind === "video").length;
+      if (!videos || (videos > 1 && !(isMuseVideo(config) && settings.videoMode === "extend")))
+        return tNow("errors.rules.happywanSource");
+    }
     if (settings.videoMode === "control") {
       const control = references.filter((item) => item.role === "control");
       if (control.length !== 1) return tNow("errors.rules.controlSource");
@@ -932,7 +1041,7 @@ export function backendBlocker(
   }
   for (const [kind, limit] of [
     ["image", rules.maxImages],
-    ["video", rules.maxVideos],
+    ["video", videoReferenceLimit(config, settings.videoMode)],
     ["audio", rules.maxAudios],
   ] as const)
     if (count(kind) > limit)
@@ -991,7 +1100,7 @@ export function referenceBudgetIssue(
   }
   for (const [kind, maximum] of [
     ["image", config.inputRules.maxImages],
-    ["video", config.inputRules.maxVideos],
+    ["video", videoReferenceLimit(config, settings?.videoMode)],
     ["audio", config.inputRules.maxAudios],
   ] as const)
     if (

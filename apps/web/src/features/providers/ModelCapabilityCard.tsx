@@ -49,12 +49,17 @@ export function ModelCapabilityCard({
     saved?.videoAdapter ??
     connection.videoAdapter ??
     "auto";
+  const officialPreview = connection.protocol === "kling_video" && modelId === "kling-4.5-preview";
+  const muse = connection.protocol === "higgsfield_open" && modelId === "meta/muse-video-2.0";
+  const klingPreview = connection.protocol === "higgsfield_open" && modelId === "kling-video/v4.5-preview";
   const official = [
     "minimax_video_v2",
     "happywan_video",
+    "runninghub",
     "kling_video",
     "bigmodel_video",
     "higgsfield_open",
+    "sandai_magi",
     "opendev_magi",
   ].includes(connection.protocol);
   const nativeKey = `${connection.protocol}:${modelId}`;
@@ -98,6 +103,7 @@ export function ModelCapabilityCard({
             Number(next.defaultDuration),
             next.dimensionStep,
             nextAdapter,
+            connection.protocol,
           )
         : null;
       onChange({ videoCapabilities: capabilities, videoAdapter: nextAdapter });
@@ -171,12 +177,22 @@ export function ModelCapabilityCard({
         {t(
           connection.protocol === "bigmodel_video"
             ? "models.service.bigmodelVideoSummary"
+            : connection.protocol === "sandai_magi"
+              ? "models.service.sandMagiSummary"
             : connection.protocol === "opendev_magi"
               ? "models.service.opendevMagiSummary"
+              : officialPreview
+              ? "models.service.klingOfficialPreviewSummary"
+              : klingPreview
+              ? "models.service.klingPreviewSummary"
+              : muse
+              ? "models.service.museSummary"
               : connection.protocol === "higgsfield_open"
               ? "models.service.higgsfieldSummary"
               : connection.protocol === "happywan_video"
                 ? "models.service.happywanSummary"
+                : connection.protocol === "runninghub"
+                ? "models.service.runninghubSummary"
                 : connection.protocol === "kling_video"
                 ? modelId === "kling-4.0-flash"
                   ? "models.service.klingFlashSummary"
@@ -205,12 +221,22 @@ export function ModelCapabilityCard({
         {t(
           connection.protocol === "bigmodel_video"
             ? "models.service.bigmodelVideoReferences"
+            : connection.protocol === "sandai_magi"
+              ? "models.service.sandMagiReferences"
             : connection.protocol === "opendev_magi"
               ? "models.service.opendevMagiReferences"
+              : officialPreview
+              ? "models.service.klingOfficialPreviewReferences"
+              : klingPreview
+              ? "models.service.klingPreviewReferences"
+              : muse
+              ? "models.service.museReferences"
               : connection.protocol === "higgsfield_open"
               ? "models.service.higgsfieldReferences"
               : connection.protocol === "happywan_video"
                 ? "models.service.happywanReferences"
+                : connection.protocol === "runninghub"
+                ? "models.service.runninghubReferences"
                 : connection.protocol === "kling_video"
                 ? "models.service.klingReferences"
                 : "models.service.officialReferences",
@@ -300,6 +326,7 @@ export function ModelCapabilityCard({
             <VideoCapabilitiesEditor
               value={draft}
               adapter={adapter}
+              protocol={connection.protocol}
               onChange={(next) => updateDraft(next)}
             />
           </>

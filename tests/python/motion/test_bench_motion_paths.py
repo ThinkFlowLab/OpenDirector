@@ -241,6 +241,11 @@ def test_analyze_main_chat_traces_attributes_model_cli_inspect_and_render():
 
 
 def test_analyze_motion_director_traces_keeps_streaming_tool_deltas_in_model_stage():
+    check_analyze_motion_director_traces_keeps_streaming_tool_deltas_in_model_stage()
+    check_analyze_motion_director_traces_counts_one_model_step_per_multi_tool_batch()
+
+
+def check_analyze_motion_director_traces_keeps_streaming_tool_deltas_in_model_stage():
     sse_records = [
         {"epoch": 2001.0, "event": {"type": "tool_start", "id": "call-1", "name": "replace_composition", "arguments": {}}},
         {"epoch": 2008.0, "event": {"type": "tool_progress", "id": "call-1", "name": "replace_composition", "summary": "9.8 KB"}},
@@ -286,7 +291,7 @@ def test_analyze_motion_director_traces_keeps_streaming_tool_deltas_in_model_sta
     assert report["counts"]["inspectCalls"] == 1
 
 
-def test_analyze_motion_director_traces_counts_one_model_step_per_multi_tool_batch():
+def check_analyze_motion_director_traces_counts_one_model_step_per_multi_tool_batch():
     sse_records = [
         {"epoch": 3001.0, "event": {"type": "thinking"}},
         {"epoch": 3001.5, "event": {"type": "tool_start", "id": "s1", "name": "read_motion_skill", "arguments": {}}},
@@ -1020,7 +1025,7 @@ def test_project_setup_and_motion_save_against_fastapi_app(tmp_path):
         assert prep.json()["duration"] == 30.0
         resolved_dir = bench.resolve_project_dir(store.root, project_id)
         assert (resolved_dir / "project.json").is_file()
-        assert resolved_dir.name == "bench-test"
+        assert resolved_dir.name == project_id
         reopened = bench.load_reopened_disk_snapshot(resolved_dir, project_id)
         assert reopened is not None
         assert reopened["editorDocuments"][0]["data"]["duration"] == 30.0

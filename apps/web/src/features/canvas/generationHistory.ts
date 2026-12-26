@@ -34,15 +34,24 @@ export interface GenerationJob {
   finishedAt?: number;
   durationKey?: string;
   outputKind?: "text" | "image" | "video" | "audio";
+  generationSource?: { label: string; executionModel?: string; selectedModel?: string };
   videoDuration?: { requestedSeconds?: number; resultSeconds?: number };
   activityPhase?: import("./generationActivity.ts").GenerationPhase;
+  liveStage?: "queued" | "running";
+  liveConfirmedAt?: number;
   message?: string;
   /** Service-reported reason for a failed or interrupted execution. */
   failure?: string;
+  videoLimitExceeded?: boolean;
+  videoIssue?: import("./generationFailureText.ts").VideoGenerationIssue;
   taskId?: string;
   serviceTask?: {
     protocol?: string | null;
     externalTaskId?: string | null;
+    draftExpiresAt?: number;
+    unknownFinalJobId?: string;
+    draftState?: "available" | "unknown" | "pending" | "completed" | "recover" | "expired";
+    sourceDraftJobId?: string;
     recovery?: string | null;
     resumeAllowed?: boolean;
     cancelRequested?: boolean;
@@ -73,7 +82,7 @@ export interface GenerationJob {
   tool?: CanvasToolTask;
   /** The pending result node a tool task fills, linked from its source. */
   targetNodeId?: string;
-  targetKind?: "image" | "video" | "audio";
+  targetKind?: ServiceResult["kind"];
   targetTitle?: string;
   /** Execution and placement facts read from the independent tool ledger. */
   toolTask?: {
@@ -277,7 +286,7 @@ export function reconcileGenerationJobs(
 }
 
 /** These actions continue or stop existing jobs; they never repeat submission. */
-export function generationTaskActions(job: GenerationJob) {
+export function generationTaskActions(job: GenerationJob, authoritative = false) {
   if (job.tool)
     return {
       recover: false,
@@ -286,6 +295,24 @@ export function generationTaskActions(job: GenerationJob) {
         (job.toolTask?.canCancel ?? job.status === "running") &&
         !job.toolTask?.cancelRequested,
     };
+  if (authoritative) {
+    const task = job.serviceTask;
+    return {
+      recover:
+        !!job.taskId &&
+        ["interrupted", "failed", "cancelled"].includes(job.status) &&
+        task?.resumeAllowed === true &&
+        (["remote", "download", "local"].includes(task.recovery ?? "") ||
+          (task.recovery === "submit" && !task.cancelRequested)) &&
+        task.remoteCancellation !== "confirmed",
+      cancel:
+        !!job.taskId &&
+        (job.status === "running" ||
+          (!!task?.externalTaskId &&
+            task.recovery === "remote" &&
+            task.remoteCancellation !== "confirmed")),
+    };
+  }
   const remote =
     !!job.taskId &&
     ["interrupted", "failed"].includes(job.status) &&

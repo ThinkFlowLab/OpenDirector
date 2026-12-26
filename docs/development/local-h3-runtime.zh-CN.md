@@ -1,34 +1,57 @@
 # 本地 H3 运行时
 
-OpenDirector 可以在用户自己的 Windows 机器上运行 MiniMax H3。运行时是一套
-受管的 ComfyUI，权重从 ModelScope 下载。所用资源全部来自开源社区：ComfyUI
-0.47.0（GPL-3.0）、ModelScope 上的 Comfy-Org MiniMax H3 权重、PyTorch 官方
-索引的 `torch 2.13.0+cu130`，以及 PyPI 上的 ComfyUI 依赖。
+Windows 新部署的 MiniMax H3 Lite、MOSS-Image-SFT 与 MiniMax-H3-Image 共享官方 ComfyUI 0.49.0 NVIDIA 便携包。包内含 Python 3.13 和 PyTorch 2.14.1+cu130，无需系统 Git、Python 或 pip。
+
+引擎目录按版本和便携包摘要区分。跨进程文件锁保护安装和校验，下载模型权重时释放锁。各模型保留独立的进程、端口、输入输出、用户配置和日志。已有独立运行时继续使用原目录。
+
+[#856](https://github.com/ThinkFlowLab/OpenDirector/issues/856) · [#933](https://github.com/ThinkFlowLab/OpenDirector/issues/933) · [#714](https://github.com/ThinkFlowLab/OpenDirector/issues/714)
 
 ## 安装内容
 
 | 组件 | 来源 | 大小 |
 | --- | --- | --- |
-| ComfyUI 源码（固定 commit） | gitcode / gitee / github 镜像 | 约 150 MB |
-| Python 环境（torch 2.13.0+cu130 与 ComfyUI 依赖） | PyTorch 索引 + PyPI | 约 3 GB |
+| ComfyUI NVIDIA 便携包 | GitHub Releases 或 gh-proxy.com | 下载约 2.06 GB，解压后约 4.6 GB |
+| 本地 C++ 运行库 | PyPI 上固定的 `msvc-runtime 14.51.36231`，校验大小和 SHA-256，仅提取三个 DLL 到内嵌 Python 目录 | 下载约 2 MB |
 | 扩散模型 `minimax_h3_fl2va_pruned_w6a8` | ModelScope `Comfy-Org/minimax-H3` | 15.98 GB |
 | 文本编码器 `qwen3vl_32b_minimax_h3_nvfp4_awq` | ModelScope | 15.69 GB |
 | 视频 VAE `minimax_h3_video_vae_int8_convrot` | ModelScope | 2.81 GB |
 | 音频 VAE `minimax_h3_audio_vae_fp32` | ModelScope | 0.61 GB |
 | Turbo LoRA `minimax_h3_fl2v_turbo_8step_v1.0` | ModelScope | 1.96 GB |
 
-默认根目录为 `%LOCALAPPDATA%\OpenDirector\local-h3`，可用
-`OPENDIRECTOR_LOCAL_H3_ROOT` 改到其他磁盘。下载支持断点续传，完成后按固定
+新安装的 H3 权重默认保存在推理账户的 `~/.cache/huggingface/hub`。设置里手动选择的目录下的 `hub` 优先。未手动选择时，缓存根目录依次采用 `HF_HUB_CACHE`、`$HF_HOME/hub`、`$XDG_CACHE_HOME/huggingface/hub` 或上述默认值。权重仍从 ModelScope 下载，直接使用缓存根目录下的 `diffusion_models/`、`text_encoders/`、`vae/` 和 `loras/`。安装目录下的 `models/` 只用于读取缓存中缺少的既有权重。新下载统一写到当前缓存。
+
+H3 依次使用 `OPENDIRECTOR_LOCAL_H3_ROOT`、安装弹窗保存的路径、
+`OPENDIRECTOR_LOCAL_MODELS_ROOT` 下的 `local-h3`，最后回退到
+工程数据目录下的 `.opendirector/local-inference/local-h3`。下载支持断点续传，完成后按固定
 SHA-256 校验，再去除 `.part` 后缀。
+
+MOSS-Image 的每个权重文件在下载前会比较 Hugging Face（及其已配置镜像）和
+ModelScope 的真实 Range 下载速度，选择更快的可用来源。传输失败会写入来源健康缓存，
+下一个来源继续使用同一个 `.part` 文件。ModelScope 提供校验值相同的
+`Comfy-Org/MOSS-Image` 权重和归档的 lvladikov LoRA 文件。
+
+## 推理框架
+
+**本地模型 → 推理引擎**页把每个推理框架独立于模型权重管理。本机支持的
+框架可以不部署模型就直接下载或删除。删除只移除运行时目录，模型权重、模型
+记录和私有数据都会保留。模型正在使用该框架、正在部署或有任务运行时禁止删除
+框架，运行时下载期间也不能并发删除。
+
+部署模型时会先检查对应的推理框架：已就绪就直接复用，不会重新下载；
+缺少或已删除的框架会在下载模型权重前自动下载。`GET /api/local-models` 返回
+`frameworks`，下载和删除动作分别是
+`POST /api/local-models/frameworks/{id}/install` 和
+`POST /api/local-models/frameworks/{id}/remove`。
 
 ## 环境要求
 
 - Windows x64 + NVIDIA 显卡。8 GB 显存可通过 ComfyUI 动态加载运行轻量档，
   16 GB 以上更宽裕。
-- 约 50 GB 可用磁盘（37 GB 权重 + 环境与输出）。
+- 仅安装文生视频/图生视频/首尾帧需约 46.5 GiB 可用磁盘（去重后 34.5 GiB
+  权重 + 12 GiB 环境预留）；四项能力全选约需 63.2 GiB（去重后 51.2 GiB 权重）。
 - 支持 CUDA 13 的 NVIDIA 驱动。CUDA 运行库随 PyTorch wheel 提供，不需要安装
   CUDA Toolkit。
-- 首次安装需要访问 ModelScope、PyPI 和 PyTorch wheel 源；之后生成完全本地。
+- 首次安装需要访问 ModelScope、PyPI 以及 GitHub Releases 或其代理；之后生成完全本地。
 
 ## 安装与运行
 
@@ -48,6 +71,12 @@ python -m opendirector.local_h3.cli generate --prompt "雪地里的狐狸" --sec
 界面使用的接口：
 
 - `GET /api/local-h3/status`
+- `GET /api/local-h3/hardware?capabilities=t2v,r2v` 返回硬件检查与按字节计的分盘
+  `space` 计划；显式传入空 `capabilities=` 时计划各项为 0，省略参数时保留默认帧能力语义
+- `GET /api/local-models/recipes/moss-image-sft-comfyui/space?accelerated=true` 为 MOSS
+  返回同样结构的 `space` 计划（运行包 `ready`/`partial`/`missing`、逐盘新增下载、长期占用、
+  安装峰值、已缓存字节与缺口、汇总、`ok` 和已验证产物），由安装准入共用的权重、运行包缓存
+  与分盘检查计算
 - `POST /api/local-h3/install` `{acceptLicense, reference}`
 - `POST /api/local-h3/start`、`POST /api/local-h3/stop`
 - `POST /api/local-h3/connection`
@@ -67,7 +96,23 @@ ComfyUI API 只绑定回环地址，并要求每次启动生成的令牌头（`X
 - **全能参考**（`r2v`）额外下载 `ref2va` 扩散模型与 4 步 LoRA，解锁视频节点的参考模式。
 
 弹窗内是推荐配置表（系统、显卡、显存、内存、磁盘、驱动），按本机实测结果打 ✓/✕，
-并按能力显示下载进度（数据来自 `/api/local-h3/status`）。弹窗只负责安装能力；
+并按能力显示下载进度（数据来自 `/api/local-h3/status`）。公共权重单独列出一次，
+各能力只显示其额外增加的权重。空间计划以 GiB 分别显示所选能力的实际新增下载量、
+长期占用、安装峰值、可用缓存和分盘缺口；权重体积不等于首次总流量，新增下载只计
+所选权重中尚未通过校验的缓存部分与剩余运行包归档字节，环境预留只计入长期占用和安装
+峰值而不计入流量；Windows MOSS 部署页使用同一结构、口径和文案，覆盖冷安装、运行包
+完整或部分缓存、环境已就绪、权重缓存与分盘缺口；计算会按能力去重共享权重，扣除通过校验的完整
+权重缓存与 `.part` 已完成分块，标明运行包已就绪、部分缓存或未缓存，并在安装目录与权重缓存位于
+不同磁盘时分别计算各盘峰值与缺口。只有通过 SHA-256 校验的当前离线固定运行包完整文件和 `.part` 已完成
+分块会扣减运行包预留；旧或不完整的解压目录不算可复用缓存，修复或重装时旧目录仍在
+磁盘上，安装准入仍需为新解压预留空间。完整权重文件在抵扣前会做 SHA-256 校验，通过与失败的
+校验结果以解析后的路径、大小、修改时间和预期哈希记录在应用数据目录
+（`%LOCALAPPDATA%/OpenDirector/verified-weights.json` 或
+`~/.local/share/OpenDirector/verified-weights.json`），文件变化后自动失效。UI 硬件探测复用
+有效凭证，开始安装前则会重新对所选缓存权重做强 SHA-256 校验并刷新凭证结果。长期占用在
+替换后按新运行包估算，就绪后按实际
+环境占用统计。安装峰值只计入仍需新增的空间，不重复计算已有缓存，因此可能低于长期占用。弹窗会说明长期占用与安装峰值中包含的推理环境
+预留，在仍有缺口时禁用下载按钮，并提供「重新检查空间」入口。弹窗只负责安装能力；
 服务的启动与停止在模型卡片上完成（**一键拉起环境 / 停止模型**）。能力安装完成后
 连接会自动创建，即使服务尚未启动也会出现在列表里；此时条目置灰并提示本地服务未
 启动，在本地模型卡片点启动后即可选中。只提供首尾帧能力的模型会把单张参考图当作
@@ -99,7 +144,7 @@ DynamicVRAM 流式加载会在 H3 采样阶段崩溃，估算路径可以完成�
 ## 安装位置
 
 安装弹窗里可以修改托管目录。「浏览」按钮会在 API 所在机器上打开 Windows 原生文件夹
-选择窗口。更改路径时会先停止运行时，然后把整个目录（框架、虚拟环境、权重与输出）
+选择窗口。更改路径时会先停止运行时，然后把安装目录（独立缓存中的权重不随目录移动）
 迁移到所选的绝对路径，并记录到
 `%LOCALAPPDATA%\OpenDirector\local-h3-root.json`，之后启动会继续使用该位置。
 目标目录必须为空。
@@ -110,9 +155,7 @@ DynamicVRAM 流式加载会在 H3 采样阶段崩溃，估算路径可以完成�
 删除（文生视频/图生视频/首尾帧共用 fl2va 扩散模型），最后一个使用它的能力被卸载时
 才删除；文本编码器与 VAE 等公共权重会保留，供以后重新安装使用。
 
-模型卡片的「移除」提供两个独立选项：卸载推理框架（ComfyUI 源码与虚拟环境，保留
-权重）或卸载全部模型权重（四个能力，保留框架）；全选即全部删除。当不再有任何可用
-能力时，已保存的本地视频连接也会被删除，视频节点不再显示该模型。
+移除部署会停止该服务并清除其能力绑定，保留共享引擎。旧版独立运行时会随部署移除。删除模型权重是独立选项。
 
 ## 端口冲突
 

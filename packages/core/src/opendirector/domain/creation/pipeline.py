@@ -11,6 +11,7 @@ from pydantic import Field, model_validator
 from .base import Contract, Digest, ObjectVersion, unique
 from .canvas import CanvasItem, GenerationBinding, GroupCanvasItem
 from .generation import FollowingReference, GenerationSpec, Job, PinnedReference
+from .plan_guides import GUIDE_MISMATCH, invalid_guides
 from .project import ProjectSnapshot
 
 
@@ -103,6 +104,17 @@ class CompiledPipelineGraph(Contract):
 def _sha256_json(payload) -> str:
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def assembly_input_fingerprint(group: GroupCanvasItem, upstream_fingerprints: list[str]) -> str:
+    payload = {
+        'groupId': str(group.id),
+        'assembly': group.assembly.model_dump(mode='json'),
+        'upstream': upstream_fingerprints,
+    }
+    if group.runPlan and any(entry.kind == 'source' for entry in group.runPlan.entries):
+        payload['plan'] = group.runPlan.model_dump(mode='json')
+    return _sha256_json(payload)
 
 
 def _group_descendants(items: dict[UUID, CanvasItem], group_id: UUID) -> list[CanvasItem]:
@@ -296,6 +308,7 @@ def _matching_cached_job(
     spec: GenerationSpec,
     items: dict[UUID, CanvasItem],
     model_fingerprint: str | None,
+    harness_model_id: str | None,
 ) -> tuple[Job, UUID] | None:
     """Return (job, asset_id) when the node's adopted result matches current inputs."""
     if not isinstance(item.binding, GenerationBinding) or item.binding.materialOverride is not None:
@@ -315,8 +328,13 @@ def _matching_cached_job(
         return None
     if _step_spec_signature(job.inputSnapshot.spec) != _step_spec_signature(spec):
         return None
-    if job.inputSnapshot.model.modelConfigId != spec.modelConfigId:
+    model = job.inputSnapshot.model
+    if model.modelConfigId != spec.modelConfigId:
         return None
+    if harness_model_id is not None:
+        cached_selection = model.harnessModelId if model.harnessModelExplicit else 'default'
+        if cached_selection != harness_model_id:
+            return None
     if model_fingerprint is not None and _sha256_json(job.inputSnapshot.model.model_dump(mode='json')) == '':
         return None
 
@@ -355,6 +373,7 @@ def compile_pipeline(
     cache_policy: PipelineCachePolicy = 'reuse',
     force_from_item_id: UUID | None = None,
     model_fingerprints: dict[UUID, str] | None = None,
+    harness_models: dict[UUID, str] | None = None,
 ) -> CompiledPipelineGraph:
     """Compile a deterministic, validated DAG from a ProjectSnapshot."""
     items = {item.id: item for item in snapshot.canvasItems}
@@ -428,6 +447,9 @@ def compile_pipeline(
 
     step_id_list = [item.id for item in step_items]
     step_id_set = set(step_id_list)
+    for key in invalid_guides(snapshot):
+        if key in step_id_set or (scope.kind == 'group' and group.runPlan and key in group.runPlan.by_item()):
+            issues.append(PipelineStepIssue(code='reference_invalid', message=GUIDE_MISMATCH, itemId=key))
     upstream = _nearest_upstream_steps(step_id_set, sources_by_item)
 
     topo_order, cycle = _topological_sort(step_id_list, upstream)
@@ -460,11 +482,13 @@ def compile_pipeline(
         spec = specs[item.binding.objectRef.id]
         deps = upstream[item_id]
         model_fp = model_fingerprints.get(spec.modelConfigId) if (model_fingerprints and spec.modelConfigId) else None
+        harness_model_id = (harness_models or {}).get(spec.modelConfigId)
         ref_sig = _active_references_signature(snapshot, spec.id, items, step_fingerprints)
         fp = _sha256_json({
             'itemId': str(item_id),
             'spec': _step_spec_signature(spec),
             'modelFingerprint': model_fp,
+            **({'harnessModelId': harness_model_id} if harness_model_id else {}),
             'references': ref_sig,
         })
         step_fingerprints[item_id] = fp
@@ -472,7 +496,7 @@ def compile_pipeline(
         all_upstreams_cached = all(step_cached.get(dep, False) for dep in deps)
         cached_match = None
         if cache_policy != 'force_all' and item_id not in forced_ids and all_upstreams_cached:
-            cached_match = _matching_cached_job(snapshot, item, spec, items, model_fp)
+            cached_match = _matching_cached_job(snapshot, item, spec, items, model_fp, harness_model_id)
 
         is_cached = cached_match is not None
         step_cached[item_id] = is_cached
@@ -498,7 +522,28 @@ def compile_pipeline(
             ),
         ))
 
-    planned_new = sum(1 for step in compiled_steps if not step.cached)
+    if scope.kind == 'group':
+        group = items.get(scope.groupId)
+        if isinstance(group, GroupCanvasItem) and group.assembly is not None:
+            clip_ids = tuple(clip.itemId for clip in group.assembly.clips)
+            timeline = items.get(group.assembly.timelineItemId)
+            unpublished = group.draftRunPlan and any(entry.kind == 'source' for entry in group.draftRunPlan.entries)
+            if unpublished or not set(clip_ids).issubset(step_id_set) or timeline is None or timeline.kind != 'timeline':
+                issues.append(PipelineStepIssue(code='pipeline_assembly_invalid',
+                    message='流水线组装缺少目标时间线或生成片段。', itemId=group.id))
+            else:
+                compiled_steps.append(CompiledPipelineStep(
+                    itemId=group.assembly.timelineItemId,
+                    kind='assembly',
+                    upstreamItemIds=clip_ids,
+                    inputFingerprint=assembly_input_fingerprint(
+                        group, [step_fingerprints[cid] for cid in clip_ids],
+                    ),
+                    cached=False,
+                ))
+                topo_order.append(group.assembly.timelineItemId)
+
+    planned_new = sum(1 for step in compiled_steps if step.kind == 'generation' and not step.cached)
     return CompiledPipelineGraph(
         projectId=snapshot.project.id,
         scope=scope,

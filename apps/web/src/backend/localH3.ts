@@ -25,6 +25,8 @@ export interface LocalH3Model {
   capabilities: LocalH3Capability[];
   totalBytes: number;
   commonArtifacts: string[];
+  commonBytes: number;
+  artifactBytes: Record<string, number>;
 }
 
 export interface LocalH3Catalog {
@@ -38,7 +40,43 @@ export interface LocalH3Check {
   required: string;
 }
 
+export interface LocalH3SpaceVolume {
+  volume: string;
+  freeBytes: number;
+  newDownloadBytes: number;
+  longTermBytes: number;
+  installPeakBytes: number;
+  cachedBytes: number;
+  deficitBytes: number;
+}
+
+export interface LocalH3SpaceRuntime {
+  ready: boolean;
+  state: "ready" | "partial" | "missing";
+  cachedBytes: number;
+  remainingDownloadBytes: number;
+  reserveBytes: number;
+  longTermBytes: number;
+}
+
+export interface LocalH3SpacePlan {
+  capabilities: string[];
+  installedCapabilities: string[];
+  verifiedArtifacts: string[];
+  runtime: LocalH3SpaceRuntime;
+  volumes: LocalH3SpaceVolume[];
+  totals: {
+    newDownloadBytes: number;
+    longTermBytes: number;
+    installPeakBytes: number;
+    cachedBytes: number;
+    deficitBytes: number;
+  };
+  ok: boolean;
+}
+
 export interface LocalH3Hardware {
+  gpuProbe: "available" | "unknown" | "empty";
   ok: boolean;
   detected: {
     gpu: string | null;
@@ -56,6 +94,7 @@ export interface LocalH3Hardware {
     diskBytes: number;
   };
   checks: LocalH3Check[];
+  space: LocalH3SpacePlan;
 }
 
 export interface LocalH3Artifact {
@@ -95,8 +134,9 @@ export function localH3Catalog() {
 }
 
 export function localH3Hardware(capabilities: string[]) {
-  const query = capabilities.length ? `?capabilities=${capabilities.join(",")}` : "";
-  return request<LocalH3Hardware>(`/local-h3/hardware${query}`);
+  return request<LocalH3Hardware>(
+    `/local-h3/hardware?capabilities=${encodeURIComponent(capabilities.join(","))}`,
+  );
 }
 
 export function localH3Status(capabilities: string[] = []) {
@@ -108,24 +148,6 @@ export function installLocalH3(acceptLicense: boolean, capabilities: string[]) {
   return request<{ started: boolean }>(
     "/local-h3/install",
     json("POST", { acceptLicense, capabilities }),
-  );
-}
-
-export function startLocalH3() {
-  return request<{ pid: number; port: number }>(
-    "/local-h3/start",
-    json("POST", {}),
-  );
-}
-
-export function stopLocalH3() {
-  return request<{ stopped: boolean }>("/local-h3/stop", json("POST", {}));
-}
-
-export function connectLocalH3(capabilities: string[], allowStopped = false) {
-  return request<{ id: string }>(
-    "/local-h3/connection",
-    json("POST", { capabilities, allowStopped }),
   );
 }
 

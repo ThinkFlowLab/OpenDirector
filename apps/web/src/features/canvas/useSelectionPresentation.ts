@@ -57,6 +57,7 @@ export function useSelectionPresentation({
   focusRequest,
   blocked,
   controlsKey,
+  previewSize,
   preferredZoom,
   scaleComposer = false,
   preserveViewportKey = "",
@@ -72,6 +73,7 @@ export function useSelectionPresentation({
   focusRequest: number;
   blocked: boolean;
   controlsKey: string;
+  previewSize?: string;
   /** Dedicated media editing may enlarge its source; ordinary selection preserves zoom. */
   preferredZoom?: number;
   scaleComposer?: boolean;
@@ -87,6 +89,7 @@ export function useSelectionPresentation({
     panel,
     focusRequest,
     controlsKey,
+    previewSize,
     scaleComposer,
   ]);
   const [measurement, setMeasurement] = useState<{
@@ -112,7 +115,7 @@ export function useSelectionPresentation({
     const startingViewport = flow.getViewport();
     const measure = () => {
       const rect = host.getBoundingClientRect();
-      const panels = [...host.querySelectorAll(".cw-side-panel,.cw-assistant-panel:not([hidden])")];
+      const panels = [...host.querySelectorAll(".cw-rail,.cw-side-panel,.cw-assistant-panel:not([hidden])")];
       const canvasRect = canvas?.getBoundingClientRect() ?? rect;
       const canvasOrigin = { x: canvasRect.left - rect.left, y: canvasRect.top - rect.top };
       const canvasLeft = canvasOrigin.x + (rect.width < 700 ? 64 : 80);
@@ -174,12 +177,13 @@ export function useSelectionPresentation({
     if (canvas) observer.observe(canvas);
     if (toolbar.current) observer.observe(toolbar.current);
     if (composer.current) observer.observe(composer.current);
-    for (const panel of host.querySelectorAll(".cw-side-panel,.cw-assistant-panel:not([hidden])")) observer.observe(panel);
+    for (const panel of host.querySelectorAll(".cw-rail,.cw-side-panel,.cw-assistant-panel:not([hidden])")) observer.observe(panel);
     measure();
     return () => observer.disconnect();
   }, [root, canvas, toolbar, composer, measurementKey, scaleComposer]);
 
   const lastLayout = useRef("");
+  const lastPreview = useRef({ nodeId, previewSize });
   const lastAssistantLayout = useRef(preserveViewportKey);
   const preservedIntent = useRef<string | null>(null);
   const origin = useRef<{ key: string; viewport: Viewport } | null>(null);
@@ -190,12 +194,12 @@ export function useSelectionPresentation({
     // Interrupt only a transition started here, never a user's zoom command.
     void flow.setViewport(flow.getViewport(), { duration: 0 });
   }, [flow]);
-  const present = (next: Viewport) => {
+  const present = (next: Viewport, immediate = false) => {
     const token = Symbol();
     animation.current = token;
     void flow
       .setViewport(next, {
-        duration: matchMedia("(prefers-reduced-motion: reduce)").matches
+        duration: immediate || matchMedia("(prefers-reduced-motion: reduce)").matches
           ? 0
           : 180,
       })
@@ -206,7 +210,7 @@ export function useSelectionPresentation({
   useLayoutEffect(() => stopPresentation, [stopPresentation]);
   useLayoutEffect(() => {
     const intent = JSON.stringify([nodeId, focusRequest, panel]);
-    const layoutIntent = JSON.stringify([intent, workspaceSize.width, workspaceSize.height]);
+    const layoutIntent = JSON.stringify([intent, workspaceSize.width, workspaceSize.height, previewSize]);
     if (lastAssistantLayout.current !== preserveViewportKey) {
       preservedIntent.current = layoutIntent;
       lastAssistantLayout.current = preserveViewportKey;
@@ -219,12 +223,16 @@ export function useSelectionPresentation({
       nodeId,
       focusRequest,
       controlsKey,
+      previewSize,
       chrome,
       obscured,
     ]);
     if (key === lastLayout.current) return;
     if (!bounds || blocked || obscured || chrome.safe.width === 0) return;
     lastLayout.current = key;
+    const resized = lastPreview.current.nodeId === nodeId &&
+      !!previewSize && lastPreview.current.previewSize !== previewSize;
+    lastPreview.current = { nodeId, previewSize };
     const current = flow.getViewport();
     if (preservedIntent.current === layoutIntent) {
       stopPresentation();
@@ -253,7 +261,7 @@ export function useSelectionPresentation({
       Math.abs(next.y - current.y) > 0.5 ||
       Math.abs(next.zoom - current.zoom) > 0.0001
     )
-      present(next);
+      present(next, resized);
     else stopPresentation();
     // bounds/viewport positions are deliberately not triggers: dragging and manual
     // navigation must never be undone by the presentation's automatic fitting.
@@ -318,6 +326,13 @@ export function useSelectionPresentation({
       present(visible === full ? proposed : centeredViewport(bounds, view, visible));
     },
     placement,
+    previewSpace: media && placement ? {
+      left: chrome.safe.x - placement.composer.left,
+      right: chrome.safe.x + chrome.safe.width - placement.composer.left,
+      mediaLeft: media.x - placement.composer.left,
+      mediaRight: media.x + media.width - placement.composer.left,
+      top: Math.max(chrome.safe.y, placement.toolbar.top + chrome.toolbar.height) - placement.composer.top,
+    } : undefined,
     mediaRect: media
       ? {
           left: media.x + viewport.zoom,

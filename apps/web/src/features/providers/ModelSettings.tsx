@@ -1,15 +1,17 @@
+import { returnToSetup } from "../canvas/folderSwitch";
 import { ModelAvailabilityCard } from "./ModelAvailabilityCard";
 import { ModelSetup } from "./ModelSetup";
+import { LocalModelsPanel } from "./LocalModelsPanel";
 import { ModelLogo } from "./ModelLogo";
 import { providerLabel } from "./providerPresets";
 import { useEffect, useState } from "react";
 import { errorMessage } from "../../backend/api.ts";
 import { MODEL_KINDS, type BackendModels } from "../../backend/models.ts";
-import type { ModelConfig } from "../../backend/rules.ts";
+import type { ServiceModelConfig } from "../../backend/rules.ts";
 import { useT } from "../../i18n/I18nProvider";
 import { ModelServiceForm, type SettingsModelKind } from "./ModelServiceForm";
-import { LocalModelSettings } from "../canvas/LocalModelSettings";
 import { CanvasIcon } from "../canvas/CanvasIcon";
+import { HarnessGenerationSettings } from "../canvas/HarnessGenerationSettings";
 import "./model-settings.css";
 
 export function ModelSettings({
@@ -23,10 +25,10 @@ export function ModelSettings({
 }) {
   const t = useT();
   const [category, setCategory] = useState<SettingsModelKind | null>(initialKind);
-  const [tab, setTab] = useState<"services" | "local">("services");
+  const [tab, setTab] = useState<"services" | "local" | "harness">(returnToSetup ? "local" : "services");
   const [editing, setEditing] = useState<{
     kind: SettingsModelKind;
-    model?: ModelConfig;
+    model?: ServiceModelConfig;
   } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,9 +47,10 @@ export function ModelSettings({
   };
   const models = catalog.models.filter(
     (model) =>
-      model.kind === category ||
-      ((category === "image" || category === "video") &&
-        model.kind === "vision"),
+      !model.localDeployment &&
+      (model.kind === category ||
+        ((category === "image" || category === "video") &&
+          model.kind === "vision")),
   );
   const services = models.filter(
     (model, index) =>
@@ -58,7 +61,8 @@ export function ModelSettings({
   const visibleIds = models.map((model) => model.id).join(",");
   const checkAvailability = catalog.refreshAvailability;
   useEffect(() => {
-    if (visibleIds && catalog.connected) void checkAvailability(visibleIds.split(","));
+    if (visibleIds && catalog.connected)
+      void checkAvailability(visibleIds.split(","));
   }, [visibleIds, catalog.connected, checkAvailability]);
   return (
     <div className="cw-model-settings">
@@ -81,6 +85,7 @@ export function ModelSettings({
             kind={editing.kind}
             existing={editing.model}
             catalog={catalog}
+            multiModal
             onClose={() => setEditing(null)}
           />
         ) : (
@@ -94,9 +99,19 @@ export function ModelSettings({
                       onClick={() => { setTab("local"); setEditing(null); }}>
                 {t("models.localH3.tabLocal")}
               </button>
+              <button type="button" role="tab" aria-selected={tab === "harness"}
+                      onClick={() => {
+                        if (tab !== "harness" && catalog.harnessCatalog && !catalog.harnessVerification)
+                          void catalog.refreshHarness();
+                        setTab("harness");
+                      }}>
+                {t("models.harness.tab")}
+              </button>
             </div>
             {tab === "local" ? (
-              <LocalModelSettings catalog={catalog} />
+              <LocalModelsPanel client={catalog.localModels} initialKind={category} />
+            ) : tab === "harness" ? (
+              <HarnessGenerationSettings catalog={catalog} />
             ) : category === null ? (
               <ModelSetup catalog={catalog} onClose={onClose} onConfigure={setCategory} />
             ) : (
@@ -105,7 +120,9 @@ export function ModelSettings({
               className="cw-model-categories"
               aria-label={t("models.categories")}
             >
-              <button type="button" onClick={() => setCategory(null)}>{t("modelSetup.overview")}</button>
+              <button type="button" onClick={() => setCategory(null)}>
+                {t("modelSetup.overview")}
+              </button>
               {MODEL_KINDS.map((item) => (
                 <button
                   key={item.id}
@@ -200,15 +217,26 @@ export function ModelSettings({
                     </div>
                     <details className="cw-model-availability-details">
                       <summary>{t("availability.title")}</summary>
-                      {members.map((member) => <ModelAvailabilityCard key={member.id} title={member.modelId}
-                        value={member.availability} checking={catalog.checkingIds.has(member.id)}
-                        error={member.availability?.reasonCode === "query_failed" ? catalog.availabilityError || undefined : undefined}
-                        onRefresh={() => void catalog.refreshAvailability([member.id], true)} />)}
+                      {members.map((member) => (
+                        <ModelAvailabilityCard
+                          key={member.id}
+                          title={member.modelId}
+                          value={member.availability}
+                          checking={catalog.checkingIds.has(member.id)}
+                          error={
+                            member.availability?.reasonCode === "query_failed"
+                              ? catalog.availabilityErrors[member.id] || undefined
+                              : undefined
+                          }
+                          onRefresh={() =>
+                            void catalog.refreshAvailability([member.id], true)
+                          }
+                        />
+                      ))}
                     </details>
                     <div className="cw-model-service-bottom">
                       <span>
-                        {providerLabel(model)}{" "}
-                        ·{" "}
+                        {providerLabel(model)} ·{" "}
                         {model.authMode === "none"
                           ? t("models.service.noKey")
                           : t("models.service.keyConfigured")}

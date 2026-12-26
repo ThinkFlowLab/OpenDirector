@@ -123,14 +123,23 @@ export type WorkspaceState = {
   rename: { id: string; value: string } | null;
   help: boolean;
   settingsOpen: boolean;
-  businessHistory: { undo: boolean; redo: boolean };
-  settingsCategory: "general" | "models";
+  businessHistory: { undo: boolean; redo: boolean; undoSource?: string; redoSource?: string };
   settingsModelKind: SettingsModelKind | null;
   welcomeOpen: boolean;
   activeGenerations: ActiveGeneration[];
   arrivingNodes: ReadonlySet<string>;
   assistantOpen: boolean;
+  assistantOpenRequest: number;
   assistantSelectionRequest: number;
+  assistantSelectionSuppressed: {
+    projectId: string;
+    nodeIds: string[];
+  } | null;
+  composerPromptFocusRequest: {
+    projectId: string;
+    nodeId: string;
+    token: string;
+  } | null;
   presentationFocus: number;
   zoom: number;
 };
@@ -194,13 +203,15 @@ const workspaceKeys = [
   "help",
   "settingsOpen",
   "businessHistory",
-  "settingsCategory",
   "settingsModelKind",
   "welcomeOpen",
   "activeGenerations",
   "arrivingNodes",
   "assistantOpen",
+  "assistantOpenRequest",
   "assistantSelectionRequest",
+  "assistantSelectionSuppressed",
+  "composerPromptFocusRequest",
   "presentationFocus",
   "zoom",
 ] as const satisfies readonly (keyof WorkspaceState)[];
@@ -255,13 +266,15 @@ export function createWorkspaceState(): WorkspaceState {
     help: false,
     settingsOpen: false,
     businessHistory: { undo: false, redo: false },
-    settingsCategory: "general",
     settingsModelKind: null,
     welcomeOpen: false,
     activeGenerations: [],
     arrivingNodes: new Set(),
     assistantOpen: readAssistantLayoutPreference().open,
+    assistantOpenRequest: 0,
     assistantSelectionRequest: 0,
+    assistantSelectionSuppressed: null,
+    composerPromptFocusRequest: null,
     presentationFocus: 0,
     zoom: 1,
   };

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { errorMessage } from "../../../backend/api.ts";
+import { errorMessage, request, sessionId } from "../../../backend/api.ts";
+import { desktopExportStarted } from "../../../desktop.ts";
 
 import {
   canvasSources,
@@ -34,7 +35,7 @@ import { applyCommand, createNode, nextNodeTitle, type CanvasCommand, type Canva
 import { copySelection, cutSelection, deleteSelection, groupDescendants, groupSelection, pasteFragment, ungroupSelection, type CanvasFragment } from "../operations";
 import { createZip } from "../../library/zipArchive";
 
-import { buildCanvasArchive, readCanvasArchive } from "../../library/canvasArchive.ts";
+import { buildCanvasArchive, planCanvasArchive, readCanvasArchive } from "../../library/canvasArchive.ts";
 import {
   canvasClipboardFormats,
   canvasClipboardId,
@@ -132,7 +133,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
   }, [ready, panel, doc.id]);
 
   /** Copies a picked resource onto the current canvas as independent nodes. */
-  const importCanvasResource = async (resource: CanvasResource) => {
+  const importCanvasResource = async (resource: CanvasResource, pickFrame?: (source: CanvasNode) => void) => {
     const current = historyRef.current.present;
     const where = center();
     const node = createNode(
@@ -140,6 +141,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
       { x: where.x - 160, y: where.y - 140 },
       resourceNodeData(resource),
     );
+    if (pickFrame) return pickFrame(node);
     const next = applyCommand(current, { type: "add-nodes", nodes: [node] });
     if (!(await persist(next)))
       throw new Error(saveError.current || t("canvas.workspace.error.importUnsaved"));
@@ -174,7 +176,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
     else notify(t("canvas.linkImport.done", { title }));
   };
 
-  const insertLibraryItems = async (items: LibraryItem[]) => {
+  const insertLibraryItems = async (items: LibraryItem[], pickFrame?: (source: CanvasNode) => void) => {
     const client = creationClient(doc.id);
     let placed = 0;
     const issues: string[] = [];
@@ -194,7 +196,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
         resource.assetId = ref.assetId;
         resource.src = await client.mediaUrl(ref.assetId);
 
-        await importCanvasResource(resource);
+        await importCanvasResource(resource, pickFrame);
         placed += 1;
       } catch (reason) {
         issues.push(
@@ -363,8 +365,14 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
   const importCanvasSource = async (
     originProjectId: string,
     source: CanvasSource,
+    pickFrame?: (source: CanvasNode) => void,
   ) => {
     const projectId = historyRef.current.present.id;
+    if (pickFrame && originProjectId === projectId) {
+      const node = historyRef.current.present.nodes.find((item) => item.id === source.nodeId);
+      if (!node) throw new Error(t("generation.error.sourceMissing"));
+      return pickFrame(node);
+    }
     if (
       !(await persistCurrentDocument(() => historyRef.current.present, persist))
     )
@@ -406,7 +414,7 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
       if (!(await persist(next)))
         throw new Error(saveError.current || t("canvas.workspace.error.importFailed"));
       change((latest) => mergeLibrarySubjectImport(latest, current, next));
-    } else await importCanvasResource(copied.resource);
+    } else await importCanvasResource(copied.resource, pickFrame);
   };
 
   const backupLibrarySubject = async () => {
@@ -771,29 +779,55 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
     }
   };
   const exportDocument = async () => {
+    const finish = desktopExportStarted();
     try {
       const document = historyRef.current.present;
-      const archive = await buildCanvasArchive(document, {
-        read: (src, mimeType) => creationClient(document.id).originalMedia(src, mimeType),
-      });
+      const client = creationClient(document.id);
+      const read = (src: string, mimeType?: string) => client.originalMedia(src, mimeType);
+      const save = window.opendirectorDesktop?.saveCanvas;
+      if (save) {
+        const plan = await planCanvasArchive(document, { read }, (src) => {
+          const api = /^\/api\/creation\/projects\/([^/]+)\/assets\/([^/]+)\/(content|browser-image)$/.exec(src);
+          const asset = client.assetForSource(api ? assetSource(api[1]!, api[2]!) : src);
+          if (!asset) {
+            if (api || parseAssetSource(src)) throw new Error(t("errors.archive.readMedia"));
+            return;
+          }
+          return { assetId: asset.id, sha256: asset.fingerprint.slice(7),
+            byteSize: asset.metadata.size, mimeType: asset.metadata.mimeType };
+        });
+        const result = await save({ project: document.id, session: sessionId }, plan);
+        if (!result || result.errorCode) throw new Error(result?.message || t("errors.archive.readMedia"));
+        return;
+      }
+      const archive = await buildCanvasArchive(document, { read });
       downloadFile(archive.blob, archive.filename);
     } catch (error) {
       notify(errorMessage(error));
+    } finally {
+      finish();
     }
   };
   /** Reads an archive and lands it as a new project. Throws so callers can classify. */
   const importCanvasArchive = async (archive: Blob) => {
-    const contents = await readCanvasArchive(archive);
-    const switched = await switchDocument(
-      () => importWorkspaceDocument(contents.document),
-      true,
-      true,
-    );
-    return {
-      title: contents.document.title,
-      assets: contents.assets,
-      switched,
-    };
+    const project = historyRef.current.present.id;
+    const staged = archive instanceof File && /\.canvas$/i.test(archive.name)
+      ? await window.opendirectorDesktop?.openCanvas?.({ project, session: sessionId }, archive)
+      : undefined;
+    if (staged && "errorCode" in staged)
+      throw new Error(staged.message || t("errors.archive.integrity"));
+    try {
+      const contents = await readCanvasArchive(staged ?? archive);
+      const switched = await switchDocument(
+        () => importWorkspaceDocument(contents.document),
+        true,
+        true,
+      );
+      return { title: contents.document.title, assets: contents.assets, switched };
+    } finally {
+      if (staged) await request(`/creation/projects/${project}/canvas-archives/${staged.operationId}`,
+        { method: "DELETE" }).catch(() => {});
+    }
   };
   const importDocument = async (file: File) => {
     try {
@@ -889,8 +923,10 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
               expected?.node.type,
             );
           validate(classifyImportFile(file).kind);
-          let resource = await workspaceProjection(importDocumentId).importFile(file, signal);
+          const projection = workspaceProjection(importDocumentId);
+          let resource = await projection.importFile(file, signal);
           validate(resource.kind);
+          if (!target) await projection.stageCanvasFile(file, resource, signal);
           if (expected?.node.type === "subject") {
             // Validate the slot before registering, then retain the canonical
             // project resource so a later projection cannot change its identity.
@@ -1033,9 +1069,10 @@ export function useWorkspaceTransfer(rt: WorkspaceRuntime, readOnly: boolean) {
               )
               .join(t("canvas.workspace.list.separator")),
           })}`
-        : t("canvas.workspace.toast.importedAssetsSaved", {
-            count: successes.length,
-          });
+        : t(
+            waitForSave ? "canvas.workspace.toast.importedAssetsSaved" : "canvas.workspace.toast.importedAssets",
+            { count: successes.length },
+          );
       if (waitForSave && !commands.length) throw new Error(importSummary);
       notify(`${importSummary}${linked.issue}`);
       return commands.length > 0;

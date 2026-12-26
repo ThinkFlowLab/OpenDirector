@@ -1,4 +1,4 @@
-"""MAGI-2 uploads and asynchronous jobs through Higgsfield Open."""
+"""Media uploads and asynchronous jobs through Higgsfield Open."""
 import asyncio
 import hashlib
 from io import BytesIO
@@ -9,8 +9,9 @@ from urllib.parse import urlsplit
 import httpx
 from PIL import Image, UnidentifiedImageError
 
+from opendirector.integrations.downloads import PendingDownload, download_client
 from opendirector.domain.providers.higgsfield import (
-    BASE, MODEL, IMAGE_TYPES, operation, parameters, validate_model,
+    BASE, KLING, MUSE, IMAGE_TYPES, muse_duration_error, muse_error, operation, parameters, validate_model, validate_muse_media,
 )
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.projects import ProjectError
@@ -20,6 +21,7 @@ from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, public_tar
 from opendirector.integrations.reference_inputs import image_type, references, reference_text
 from opendirector.integrations.volcengine import VolcengineGeneration
 from opendirector.media.probe import require_ffprobe
+from opendirector.ports.execution import report_generation_activity
 
 
 def _credentials(config):
@@ -54,6 +56,21 @@ def _task_urls(value, secrets, stage):
     return result
 
 
+def muse_prompt(content, media, mode):
+    labels, counts = {}, {'video': 0, 'image': 0, 'audio': 0}
+    source_pending = mode in ('edit', 'extend')
+    for item in media:
+        kind = item['kind']
+        if source_pending and kind == 'video':
+            labels[item['assetId']] = 'the source video'
+            source_pending = False
+        else:
+            counts[kind] += 1
+            labels[item['assetId']] = f'@{kind.title()}{counts[kind]}'
+    return ''.join(part['text'] if part['type'] == 'text' else labels.get(part['assetId'], part['name'])
+                   for part in content if part.get('transmission') != 'context_only')
+
+
 class HiggsfieldOpenGeneration(VolcengineGeneration):
     def validate(self, kind, config):
         validate_model({**config, 'kind': kind})
@@ -73,6 +90,8 @@ class HiggsfieldOpenGeneration(VolcengineGeneration):
             if frozen and frozen != meta['fingerprint']:
                 raise ProjectError('参考素材已变化，请重新核对后提交。', 409, code='higgsfield_reference_changed')
             roles = [value['role'] for value in bindings if str(value['assetId']) == asset_id] or ['reference']
+            if config['modelId'] == KLING and kind not in rules['allowedKinds']:
+                raise ProjectError('Kling 4.5 Preview 仅支持文生视频和首尾帧。', 422, code='higgsfield_kling_mode')
             if kind == 'text':
                 texts.append(reference_text(blob))
             elif kind == 'image':
@@ -92,7 +111,9 @@ class HiggsfieldOpenGeneration(VolcengineGeneration):
                 if len(blob) > rules['videoBytes' if kind == 'video' else 'audioBytes']:
                     raise ProjectError('参考视频单个不能超过 200 MB，音频单个不能超过 15 MB。', 422, code='higgsfield_media_size')
                 duration = meta.get('durationMs')
-                if duration is None or not 2000 <= duration <= 30000:
+                if duration is None or not rules['referenceMediaMinSeconds'] * 1000 <= duration <= 30000:
+                    if config['modelId'] == MUSE:
+                        raise muse_duration_error()
                     raise ProjectError('参考视频和音频每段须为 2–30 秒，同类素材总时长不能超过 30 秒。', 422, code='higgsfield_duration')
                 totals[kind] += duration
                 media.append(dict(assetId=asset_id, fingerprint=meta['fingerprint'], kind=kind, mimeType=mime, roles=roles))
@@ -100,11 +121,17 @@ class HiggsfieldOpenGeneration(VolcengineGeneration):
                 raise ProjectError('MAGI-2 支持文本、图片、MP4 视频和 WAV 音频参考。', 422, code='higgsfield_format')
             manifest.append(dict(assetId=asset_id, fingerprint=meta['fingerprint'], kind=kind, transmission='content'))
         if any(total > 30000 for total in totals.values()):
+            if config['modelId'] == MUSE:
+                raise muse_duration_error()
             raise ProjectError('参考视频和音频每段须为 2–30 秒，同类素材总时长不能超过 30 秒。', 422, code='higgsfield_duration')
-        for kind, limit in (('image', 10), ('video', 5), ('audio', 5)):
+        if config['modelId'] == MUSE:
+            validate_muse_media(mode, [item['kind'] for item in media])
+        for kind, limit in (('image', rules['maxImages']), ('video', rules['maxVideos']), ('audio', rules['maxAudios'])):
             if sum(item['kind'] == kind for item in media) > limit:
+                if config['modelId'] == KLING:
+                    raise ProjectError('每个首尾帧槽位只能使用一张图片，尾帧需要搭配首帧。', 422, code='higgsfield_frames')
                 raise ProjectError('MAGI-2 最多支持 10 张图片、5 段视频和 5 段音频参考。', 422, code='higgsfield_reference_count')
-        route = operation(mode, any(item['kind'] == 'image' for item in media))
+        route = operation(mode, any(item['kind'] == 'image' for item in media), config['modelId'])
         if mode == 'first_frame':
             for item in media:
                 roles = item['roles']
@@ -118,9 +145,16 @@ class HiggsfieldOpenGeneration(VolcengineGeneration):
                 raise ProjectError('每个首尾帧槽位只能使用一张图片，尾帧需要搭配首帧。', 422, code='higgsfield_frames')
         elif not media or any(role != 'reference' for item in media for role in item['roles']):
             raise ProjectError('参考模式需要至少一张图片、一段视频或一段音频，请检查素材角色。', 422, code='higgsfield_references')
-        prompt = project_content(task['promptContent'])[0] if task.get('promptContent') is not None else task['prompt']
+        prompt = task['prompt']
+        if task.get('promptContent') is not None:
+            prompt = (muse_prompt(task['promptContent'], media, mode) if config['modelId'] == MUSE
+                      else project_content(task['promptContent'])[0])
         prompt = prompt + ''.join('\n' + text for text in texts) if prompt.strip() else '\n'.join(texts)
-        if complete and (len(prompt) > 15000 or not prompt.strip() and route == 'text-to-video'):
+        if complete and (len(prompt) > rules['maxPromptCharacters'] or not prompt.strip() and (route == 'text-to-video' or config['modelId'] == MUSE)):
+            if config['modelId'] == MUSE:
+                raise muse_error()
+            if config['modelId'] == KLING:
+                raise ProjectError('Kling 4.5 Preview 提示词最多 52,000 字；纯文本生成需要填写提示词。', 422, code='higgsfield_kling_prompt')
             raise ProjectError('MAGI-2 提示词最多 15,000 字；纯文本生成需要填写提示词。', 422, code='higgsfield_prompt')
         return dict(operation=route, prompt=prompt, media=media, references=manifest)
 
@@ -132,18 +166,25 @@ class HiggsfieldOpenGeneration(VolcengineGeneration):
                                 any(item['kind'] == 'image' for item in prepared['media']))
         if normalized['operation'] != prepared['operation'] or any(key in frozen and frozen[key] != value for key, value in normalized.items()):
             raise protocol_failure('prepare')
-        body = dict(duration=normalized['duration'], resolution='1080p', aspect_ratio=normalized['ratio'],
-                    generate_audio=normalized['generate_audio'])
+        body = dict(duration=normalized['duration'], resolution=normalized['resolution'].lower())
+        if 'ratio' in normalized:
+            body['aspect_ratio'] = normalized['ratio']
+        if config['modelId'] == KLING:
+            body['draft'] = normalized['draft']
+        elif 'generate_audio' in normalized:
+            body['generate_audio'] = normalized['generate_audio']
         if prepared['prompt'].strip():
             body['prompt'] = prepared['prompt']
         for item in prepared['media']:
             url = urls[item['assetId']]
-            if normalized['operation'] == 'image-to-video':
+            if normalized['operation'] in ('edit', 'extend') and item['kind'] == 'video' and 'video_url' not in body:
+                body['video_url'] = url
+            elif normalized['operation'] == 'image-to-video':
                 for role in item['roles']:
                     body['image_url' if role == 'first_frame' else 'end_image_url'] = url
             else:
                 body.setdefault(item['kind'] + '_urls', []).append(url)
-        return f"/{MODEL}/{normalized['operation']}", body
+        return f"/{config['modelId']}/{normalized['operation']}", body
 
     async def _json(self, client, config, method, url, stage, *, idempotency_key=None, **kwargs):
         secrets = _credentials(config)
@@ -192,7 +233,7 @@ class HiggsfieldOpenGeneration(VolcengineGeneration):
         stage = 'prepare'
         try:
             record = await asyncio.to_thread(recovery_cache.submission)
-            expected_path = f"/{MODEL}/{task['parameters']['operation']}"
+            expected_path = f"/{config['modelId']}/{task['parameters']['operation']}"
             if record is None:
                 if task.get('externalTaskId'):
                     raise protocol_failure('poll')
@@ -207,17 +248,25 @@ class HiggsfieldOpenGeneration(VolcengineGeneration):
                 if remote is None:
                     if task.get('externalTaskId'):
                         raise protocol_failure('poll')
-                    if record['payload'] is None:
-                        prepared = await asyncio.to_thread(self.prepare_inputs, task['projectId'], task, config)
-                        urls = {}
-                        for item in prepared['media']:
-                            data, meta, _ = await asyncio.to_thread(next, references(self.store, task['projectId'], [item['assetId']]))
-                            if meta['fingerprint'] != item['fingerprint']:
-                                raise ProjectError('参考素材已变化，请重新核对后提交。', 409, code='higgsfield_reference_changed')
-                            urls[item['assetId']] = await self._upload(client, config, item, data)
-                        path, body = self.payload(config, task, prepared, urls)
-                        if path != record['path']:
+                    finalizing = task['parameters']['operation'] == 'finalize-draft'
+                    if finalizing:
+                        source = task['parameters'].get('sourceTaskId')
+                        if config['modelId'] != KLING or not source or record['payload'] not in (None, {'draft_id': source}):
                             raise protocol_failure(stage)
+                    if record['payload'] is None:
+                        if finalizing:
+                            body = {'draft_id': source}
+                        else:
+                            prepared = await asyncio.to_thread(self.prepare_inputs, task['projectId'], task, config)
+                            urls = {}
+                            for item in prepared['media']:
+                                data, meta, _ = await asyncio.to_thread(next, references(self.store, task['projectId'], [item['assetId']]))
+                                if meta['fingerprint'] != item['fingerprint']:
+                                    raise ProjectError('参考素材已变化，请重新核对后提交。', 409, code='higgsfield_reference_changed')
+                                urls[item['assetId']] = await self._upload(client, config, item, data)
+                            path, body = self.payload(config, task, prepared, urls)
+                            if path != record['path']:
+                                raise protocol_failure(stage)
                         record['payload'] = body
                         record['credential'] = hashlib.sha256(_credentials(config)[1].encode()).hexdigest()
                         # Freeze exact URLs, order and omitted fields before the billable POST.
@@ -245,7 +294,9 @@ class HiggsfieldOpenGeneration(VolcengineGeneration):
                     if status == 'completed':
                         url = _https_url(value['video']['url'], 'download')
                         if result_ready:
-                            await result_ready('mp4', url)
+                            pending = await result_ready('mp4', url)
+                            if isinstance(pending, PendingDownload):
+                                return 'mp4', pending
                         stage = 'download'
                         return await self.resume_result(config, 'mp4', url)
                     if status in {'failed', 'nsfw', 'canceled', 'cancelled'}:
@@ -255,6 +306,7 @@ class HiggsfieldOpenGeneration(VolcengineGeneration):
                         raise provider_failure(failure, stage=stage, http_status=200, secrets=_credentials(config))
                     if status not in {'queued', 'in_progress'}:
                         raise protocol_failure(stage)
+                    report_generation_activity(stage='queued' if status == 'queued' else 'running')
                     await asyncio.sleep(self.poll_interval)
         except httpx.TimeoutException:
             raise transport_failure(stage, timeout=True) from None
@@ -266,7 +318,7 @@ class HiggsfieldOpenGeneration(VolcengineGeneration):
     async def resume_result(self, config, suffix, url):
         try:
             _https_url(url, 'download')
-            async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
+            async with download_client(pinned=True, event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
                     trust_env=trust_environment(url, config=config), timeout=httpx.Timeout(240, connect=15)) as client:
                 return suffix, await self._download(client, url, secrets=_credentials(config), public_only=True)
         except httpx.TimeoutException:

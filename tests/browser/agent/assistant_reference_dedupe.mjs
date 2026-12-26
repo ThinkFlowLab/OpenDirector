@@ -12,7 +12,8 @@ assert.equal((await call("/api/creation-test-health")).isolated, true);
 const browser = await launchBrowser();
 const page = await browser.newPage({ locale: "en-US", viewport: { width: 1600, height: 1000 } });
 await page.addInitScript(() => {
-  try { localStorage.setItem("opendirector.modelSetup.v1", "dismissed"); } catch {}
+  localStorage.setItem("opendirector.modelSetup.v1", "dismissed");
+  localStorage.setItem("opendirector.theme.v1", "light");
 });
 page.setDefaultTimeout(15000);
 const projectId = crypto.randomUUID();
@@ -56,7 +57,7 @@ try {
   const chips = panel.locator(".cw-chat-reference-editor [data-reference]");
 
   await page.getByLabel("Choose local asset files", { exact: true }).setInputFiles({
-    name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("Body text"),
+    name: "The last ferry - revised screenplay - scene 12 - production notes.txt", mimeType: "text/plain", buffer: Buffer.from("Body text"),
   });
   let textItem;
   for (let attempt = 0; attempt < 150; attempt++) {
@@ -71,9 +72,32 @@ try {
   await page.waitForTimeout(1000);
   await page.mouse.click(400, 800);
   await page.waitForTimeout(500);
+  const composer = panel.locator(".cw-assistant-composer");
+  const height = () => composer.evaluate(el => el.getBoundingClientRect().height);
+  await panel.evaluate(el => el.style.setProperty("--assistant-width", "320px"));
+  const initialHeight = await height();
+  const toolbar = panel.locator(".cw-assistant-toolbar");
+  const toolbarBox = await toolbar.boundingBox();
   await textNode.click();
   await tray.waitFor();
   assert.equal(await trayItems.count(), 1, "a text node is staged once");
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+  const foreground = await editor.evaluate(el => getComputedStyle(el).color);
+  assert.equal(await trayItems.evaluate(el => getComputedStyle(el).color), foreground);
+  assert.ok(await trayItems.evaluate(el => el.scrollWidth > el.clientWidth), "a long title truncates");
+  assert.deepEqual(await toolbar.boundingBox(), toolbarBox);
+  await tray.locator(":scope > button").click();
+  await tray.waitFor({ state: "detached" });
+  assert.equal(await chips.count(), 0);
+  await textNode.click();
+  await tray.waitFor();
+  assert.equal(await editor.evaluate(el => el === document.activeElement), false);
+  assert.equal(await tray.getByRole("button", { name: "Adapt to script" }).count(), 0);
+  await tray.locator("summary").press("Enter");
+  await tray.getByRole("button", { name: "Adapt to script" }).waitFor();
+  await tray.locator("summary").press("Enter");
+  assert.equal(await height(), initialHeight, "previewing text preserves the composer height");
+  assert.equal(await chips.count(), 0);
   await editor.click();
   await chips.first().waitFor();
   await tray.waitFor({ state: "detached" });
@@ -85,6 +109,7 @@ try {
   await page.waitForTimeout(800);
   assert.equal(await trayItems.count(), 0, "re-selecting a referenced text node must not restage it");
   assert.equal(await chips.count(), 1, "the composer keeps the single text reference");
+  await panel.evaluate(el => el.style.removeProperty("--assistant-width"));
   await page.screenshot({ path: "/tmp/assistant-reference-dedupe-text.png" });
 
   await page.getByLabel("Choose local asset files", { exact: true }).setInputFiles({
@@ -106,11 +131,20 @@ try {
   await page.mouse.click(400, 800);
   await page.waitForTimeout(500);
 
+  const draftHeight = await height();
   await node.click();
   await tray.waitFor();
   assert.equal(await trayItems.count(), 1, "an unreferenced node is staged once");
+  assert.equal(await height(), draftHeight, "previewing an image preserves the composer height");
+  assert.equal(await chips.count(), 1);
+  assert.equal(await tray.locator(".cw-script-requests").count(), 0);
+  await page.keyboard.press("Escape");
+  await tray.waitFor({ state: "hidden" });
+  assert.equal(await chips.count(), 1);
+  await node.click();
+  await tray.waitFor();
 
-  await editor.click();
+  await editor.click({ position: { x: 190, y: 12 } });
   await chips.nth(1).waitFor();
   await tray.waitFor({ state: "detached" });
   assert.equal(await chips.count(), 2, "the staged node is inserted as a single chip");

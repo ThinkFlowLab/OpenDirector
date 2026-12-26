@@ -18,6 +18,7 @@ from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.creation_uploads import CreationUploads
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector_api.main import create_app
+from project_paths import project_dir
 
 
 pytestmark = pytest.mark.cpu
@@ -33,20 +34,32 @@ def command(project_id, kind='project.create', **payload):
     return parse_command(dict(projectId=project_id, commandId=uuid4(), type=kind, payload=payload))
 
 
-@pytest.fixture
-def store(tmp_path):
+def make_store_case(tmp_path):
     return LocalProjects(tmp_path)
 
 
 @pytest.fixture
-def app(tmp_path, store):
+def store(tmp_path):
+    return make_store_case(tmp_path)
+
+
+def make_app_case(tmp_path, store):
     return tmp_path, create_app(store)
 
 
 @pytest.fixture
-def client(app):
+def app(tmp_path, store):
+    return make_app_case(tmp_path, store)
+
+
+def make_client_case(app):
     _, application = app
     return TestClient(application, headers={'X-OpenDirector-Request': '1'})
+
+
+@pytest.fixture
+def client(app):
+    return make_client_case(app)
 
 
 def upload(client, data=None, name='frame.png', mime='image/png'):
@@ -105,7 +118,30 @@ def test_media_kind_filters_and_search(client):
     assert [row['name'] for row in client.get('/api/library/items?query=blue').json()] == ['blue.png']
 
 
-def test_identical_bytes_are_stored_once(client, tmp_path):
+def test_identical_bytes_are_stored_once(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    store = make_store_case(tmp_path)
+    app = make_app_case(tmp_path, store)
+    client = make_client_case(app)
+    check_identical_bytes_are_stored_once(client, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    store = make_store_case(tmp_path)
+    app = make_app_case(tmp_path, store)
+    client = make_client_case(app)
+    check_trash_hides_item_but_keeps_bytes(client, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    store = make_store_case(tmp_path)
+    app = make_app_case(tmp_path, store)
+    client = make_client_case(app)
+    check_purge_keeps_blobs_still_referenced(client, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    store = make_store_case(tmp_path)
+    app = make_app_case(tmp_path, store)
+    client = make_client_case(app)
+    check_purge_rejects_active_items(client)
+
+
+def check_identical_bytes_are_stored_once(client, tmp_path):
     """L6: content addressing keeps one blob for equal payloads."""
     payload = png('green')
     first = upload(client, payload, 'a.png').json()
@@ -116,7 +152,7 @@ def test_identical_bytes_are_stored_once(client, tmp_path):
     assert len(blobs) == 1
 
 
-def test_trash_hides_item_but_keeps_bytes(client, tmp_path):
+def check_trash_hides_item_but_keeps_bytes(client, tmp_path):
     """L4/L5: deleting only flips state; bytes stay until purged."""
     item = upload(client).json()
     trashed = client.post('/api/library/items/trash', json={'itemIds': [item['id']]})
@@ -133,7 +169,7 @@ def test_trash_hides_item_but_keeps_bytes(client, tmp_path):
     assert len(client.get('/api/library/items').json()) == 1
 
 
-def test_purge_keeps_blobs_still_referenced(client, tmp_path):
+def check_purge_keeps_blobs_still_referenced(client, tmp_path):
     """L5: identical payloads survive until the last item is purged."""
     payload = png('orange')
     first = upload(client, payload, 'keep.png').json()
@@ -150,7 +186,7 @@ def test_purge_keeps_blobs_still_referenced(client, tmp_path):
     assert list((tmp_path / '.opendirector' / 'library' / 'blobs').iterdir()) == []
 
 
-def test_purge_rejects_active_items(client):
+def check_purge_rejects_active_items(client):
     item = upload(client).json()
     assert client.delete(f"/api/library/trash/{item['id']}").status_code == 422
     assert client.get('/api/library/items').json()[0]['id'] == item['id']
@@ -203,7 +239,7 @@ def test_canvas_import_is_a_backup_not_a_reference(app, client, store):
     assert item['origin']['projectId'] == str(project_id)
 
     # Remove the canvas-side file entirely, then prove the library still serves it.
-    canvas_file = tmp_path / 'projects' / 'Library source' / 'assets' / str(asset_id)
+    canvas_file = project_dir(tmp_path, project_id) / 'assets' / str(asset_id)
     assert canvas_file.exists()
     canvas_blob = item['blob']
     canvas_file.unlink()
@@ -227,12 +263,102 @@ def test_subject_and_asset_payloads_stay_separate(client):
 def test_trash_writes_nothing_inside_projects(client, tmp_path, store):
     """L4: the library never mutates canvas directories."""
     project_id, _ = seed_canvas_asset(store)
-    project_dir = tmp_path / 'projects' / 'Library source'
-    before = {p.name: p.stat().st_mtime_ns for p in project_dir.rglob('*') if p.is_file()}
+    directory = project_dir(tmp_path, project_id)
+    before = {p.name: p.stat().st_mtime_ns for p in directory.rglob('*') if p.is_file()}
 
     item = upload(client).json()
     client.post('/api/library/items/trash', json={'itemIds': [item['id']]})
     client.delete('/api/library/trash')
 
-    after = {p.name: p.stat().st_mtime_ns for p in project_dir.rglob('*') if p.is_file()}
+    after = {p.name: p.stat().st_mtime_ns for p in directory.rglob('*') if p.is_file()}
     assert before == after
+
+
+def test_item_content_supports_byte_ranges(client):
+    payload = png('navy')
+    item = upload(client, payload, 'range.png').json()
+    url = f"/api/library/items/{item['id']}/content"
+
+    full = client.get(url)
+    assert full.status_code == 200 and full.content == payload
+    assert full.headers['accept-ranges'] == 'bytes'
+
+    partial = client.get(url, headers={'Range': 'bytes=2-9'})
+    assert partial.status_code == 206 and partial.content == payload[2:10]
+    assert partial.headers['content-range'] == f'bytes 2-9/{len(payload)}'
+    assert partial.headers['content-length'] == '8'
+    assert partial.headers['accept-ranges'] == 'bytes'
+    assert client.get(url, headers={'Range': 'bytes=-8'}).content == payload[-8:]
+    assert client.get(url, headers={'Range': 'bytes=8-'}).content == payload[8:]
+    for invalid in ['bytes=900000-', 'bytes=9-1', 'bytes=-0', 'bytes=0-1,3-4', 'not-a-range']:
+        rejected = client.get(url, headers={'Range': invalid})
+        assert rejected.status_code == 416
+        assert rejected.headers['content-range'] == f'bytes */{len(payload)}'
+
+
+def test_upload_streams_and_stops_at_size_limit(app, client, monkeypatch):
+    """Over-limit bodies are rejected while streaming, without consuming the rest."""
+    import asyncio
+    import httpx
+    from opendirector.application.library import library as library_module
+
+    tmp_path, application = app
+    monkeypatch.setattr(library_module, 'MAX_LIBRARY_BYTES', 8)
+
+    for path in ['/api/library/items/upload?name=big.bin',
+                 '/api/library/items/from-canvas-inline?name=big.bin']:
+        consumed = []
+
+        async def chunks():
+            for index in range(20):
+                consumed.append(index)
+                yield b'x' * 4
+
+        async def run():
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=application),
+                base_url='http://testserver',
+                headers={'X-OpenDirector-Request': '1'},
+            ) as streaming:
+                return await streaming.post(
+                    path, content=chunks(),
+                    headers={'content-type': 'application/octet-stream'})
+
+        response = asyncio.run(run())
+        assert response.status_code == 413, response.text
+        assert len(consumed) == 3
+        assert client.get('/api/library/items').json() == []
+        assert list((tmp_path / '.opendirector' / 'library' / 'blobs').iterdir()) == []
+
+
+def test_upload_at_exact_limit_succeeds(client, monkeypatch):
+    from opendirector.application.library import library as library_module
+
+    monkeypatch.setattr(library_module, 'MAX_LIBRARY_BYTES', 8)
+    response = upload(client, b'12345678', name='exact.bin', mime='application/octet-stream')
+    assert response.status_code == 200, response.text
+    item = response.json()
+    assert item['metadata']['size'] == 8
+    assert client.get(f"/api/library/items/{item['id']}/content").content == b'12345678'
+
+
+def test_canvas_import_reuses_library_size_limit(app, client, store, monkeypatch):
+    from opendirector.application.library import library as library_module
+
+    tmp_path, _ = app
+    payload = png('olive')
+    project_id, asset_id = seed_canvas_asset(store, data=payload)
+    body = {'projectId': str(project_id), 'assetId': str(asset_id), 'name': 'canvas.png'}
+
+    monkeypatch.setattr(library_module, 'MAX_LIBRARY_BYTES', len(payload) - 1)
+    rejected = client.post('/api/library/items/from-canvas', json=body)
+    assert rejected.status_code == 413, rejected.text
+    assert client.get('/api/library/items').json() == []
+    assert list((tmp_path / '.opendirector' / 'library' / 'blobs').iterdir()) == []
+
+    monkeypatch.setattr(library_module, 'MAX_LIBRARY_BYTES', len(payload))
+    accepted = client.post('/api/library/items/from-canvas', json=body)
+    assert accepted.status_code == 200, accepted.text
+    item = accepted.json()
+    assert item['metadata']['size'] == len(payload)
+    assert client.get(f"/api/library/items/{item['id']}/content").content == payload

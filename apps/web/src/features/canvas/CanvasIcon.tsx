@@ -51,6 +51,37 @@ const icons: Record<string, ReactNode> = {
       <path d="M7 18v-1a5 5 0 0 1 10 0v1Z" />
     </>
   ),
+  character_workshop: (
+    <>
+      <circle cx="12" cy="8" r="3" />
+      <path d="M7 19v-1a5 5 0 0 1 10 0v1M3 9V5h4M3 5l3 3M21 15v4h-4m4 0-3-3" />
+    </>
+  ),
+  selectPerson: (
+    <>
+      <rect
+        x="3.2"
+        y="3.2"
+        width="17.6"
+        height="17.6"
+        rx="2"
+        strokeDasharray="3.2 2.6"
+      />
+      <circle cx="12" cy="10.4" r="2.1" />
+      <path d="M8.8 17.9a3.2 3.2 0 0 1 6.4 0" />
+    </>
+  ),
+  split: (
+    <>
+      <path d="M12 3v18M3 8h5v8H3M21 8h-5v8h5" />
+      <path d="m8 10 3 2-3 2m8-4-3 2 3 2" />
+    </>
+  ),
+  mergeClips: (
+    <>
+      <path d="M3 6h6v12H3M21 6h-6v12h6M9 12h6m-3-3 3 3-3 3" />
+    </>
+  ),
   /** A round smiling face: the identification-driven face preset. */
   face: (
     <>
@@ -236,6 +267,7 @@ const icons: Record<string, ReactNode> = {
   referenceArrowsHorizontal: <path d="M3 9h18l-5-4M21 15H3l5 4" />,
   referenceArrowsVertical: <path d="M9 21V3L5 8M15 3v18l4-5" />,
   chevronDown: <path d="m6 9 6 6 6-6" />,
+  chevronLeft: <path d="m15 18-6-6 6-6" />,
   chevronRight: <path d="m9 6 6 6-6 6" />,
   camera: (
     <>
@@ -395,6 +427,8 @@ const icons: Record<string, ReactNode> = {
       <path d="m16 16 5 5M7 10h6" />
     </>
   ),
+  list: <path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11" />,
+  refresh: <path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6" />,
   grid: (
     <>
       <rect x="3" y="3" width="7" height="7" rx="1.5" />
@@ -404,6 +438,12 @@ const icons: Record<string, ReactNode> = {
     </>
   ),
   folder: <path d="M3 7V4h7l3 3h8v13H3Z" />,
+  drive: (
+    <>
+      <rect x="2.5" y="6" width="19" height="12" rx="2.5" />
+      <path d="M6 10h6M6 14h.01M10 14h.01M17 10v4" />
+    </>
+  ),
   history: (
     <>
       <path d="M3 5v6h6M3 11a9 9 0 1 1 2 7M12 7v5l3 2" />
@@ -415,6 +455,8 @@ const icons: Record<string, ReactNode> = {
     </>
   ),
   fullscreen: <path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6" />,
+  maximizeWindow: <rect x="5" y="5" width="14" height="14" rx="1" />,
+  restoreWindow: <path d="M9 6V4h11v11h-2M4 9h11v11H4z" />,
   exitFullscreen: <path d="M9 3v6H3m12-6v6h6M9 21v-6H3m12 6v-6h6" />,
   volume: (
     <>
@@ -465,6 +507,12 @@ const icons: Record<string, ReactNode> = {
       <rect x="3" y="14" width="7" height="7" rx="2" />
       <rect x="14" y="14" width="7" height="7" rx="2" />
     </>
+  ),
+  chatBubble: (
+    <path d="M12 4c4.97 0 9 3.47 9 7.75S16.97 19.5 12 19.5c-1.48 0-2.88-.31-4.11-.86L3.8 20l1.18-3.47A7.2 7.2 0 0 1 3 11.75C3 7.47 7.03 4 12 4Z" />
+  ),
+  infinity: (
+    <path d="M18.178 8c5.096 0 5.096 8 0 8-5.095 0-7.133-8-12.739-8-4.585 0-4.585 8 0 8 5.606 0 7.644-8 12.74-8Z" />
   ),
 };
 const aliases: Record<string, string> = {

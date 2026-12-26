@@ -1,18 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, json, request } from "./api.ts";
+import { creationClient } from "./creationClient.ts";
+import { useLocalModels } from "./localModels.ts";
+import { chatRuntimeStatus, type AgentRuntime, type RuntimeInfo } from "./chat.ts";
 import type {
   ModelConfig,
+  ServiceModelConfig,
   ModelKind,
   VideoAdapter,
   VideoCapabilities,
 } from "./rules.ts";
 import {
+  availabilityBatches,
+  availabilityErrorSummary,
   availabilityModelKey,
   availabilityMatchesModel,
-  currentAvailability,
+  currentAvailabilityForCatalog,
   failedAvailability,
   nextAvailabilityDelay,
   receiveAvailability,
+  updateAvailabilityErrors,
   type ModelAvailability,
 } from "./availability.ts";
 import type { AvailabilityCatalog } from "../contracts/generated.ts";
@@ -58,7 +65,7 @@ export interface ModelConfigInput {
   modelId: string;
   apiKey: string;
   connectionType: "api" | "self_hosted";
-  protocol: NonNullable<ModelConfig["protocol"]>;
+  protocol: Exclude<ModelConfig["protocol"], null | "harness_cli">;
   authMode: "none" | "bearer";
   proxyMode?: "system" | "direct";
   inputModalities?: ModelConfig["inputModalities"];
@@ -123,6 +130,56 @@ export function discoverModels(value: ModelConfigInput, configId?: string) {
   );
 }
 
+export type ConnectionKind = Exclude<ModelKind, "vision">;
+
+export interface ConnectionDiscoveryRequest {
+  url: string;
+  apiKey: string;
+  connectionType: "api" | "self_hosted";
+  authMode: "none" | "bearer";
+  proxyMode: "system" | "direct";
+  kinds: { kind: ConnectionKind; protocol: NonNullable<ModelConfig["protocol"]> }[];
+}
+
+export interface ConnectionDiscoveryResult {
+  kind: ConnectionKind;
+  protocol: NonNullable<ModelConfig["protocol"]> | null;
+  models: string[];
+  error: { code: string; message: string } | null;
+}
+
+export function discoverConnectionModels(value: ConnectionDiscoveryRequest) {
+  return request<{ results: ConnectionDiscoveryResult[] }>(
+    "/model-configs/discover-many",
+    json("POST", value),
+  );
+}
+
+export interface ConnectionSaveRequest {
+  url: string;
+  apiKey: string;
+  connectionType: "api" | "self_hosted";
+  authMode: "none" | "bearer";
+  proxyMode: "system" | "direct";
+  capabilityAutoCheck?: boolean | null;
+  providerId?: string;
+  requestId?: string;
+  previousRequestId?: string;
+  entries: {
+    kind: ConnectionKind;
+    protocol: NonNullable<ModelConfig["protocol"]>;
+    modelIds: string[];
+    modelOptions?: Record<string, ModelOptions>;
+  }[];
+}
+
+export interface ConnectionSaveReceipt {
+  providerId: string;
+  saved: ServiceModelConfig[];
+  rejected: { kind: ConnectionKind; code: string; message?: string }[];
+  kinds: ConnectionKind[];
+}
+
 export function testAgentModel(value: ModelConfigInput, configId?: string) {
   return request<{ elapsedMs: number }>(
     "/model-configs/test-agent",
@@ -143,6 +200,23 @@ export function readModelCapabilities(
 
 export interface GeneralSettings {
   removeWatermark: boolean;
+  generatedVideoMaxMiB: number;
+}
+
+export type HarnessRuntime = Exclude<AgentRuntime, "default">;
+export type HarnessCapability = "agent" | "image" | "video" | "audio";
+export interface HarnessCapabilitiesInput {
+  runtime: HarnessRuntime;
+  capabilities: HarnessCapability[];
+}
+export interface HarnessConnection extends HarnessCapabilitiesInput {
+  verified: HarnessCapability[];
+}
+interface HarnessGenerationCatalog {
+  adapters: Record<HarnessRuntime, HarnessCapability[]>;
+  connections: HarnessConnection[];
+  models: (ModelConfig & { connectionType: "harness" })[];
+  modelUnavailable?: boolean;
 }
 
 export function checkDraftAvailability(
@@ -156,16 +230,19 @@ export function checkDraftAvailability(
 }
 
 /** Saved configurations remain distinct from disposable capability observations. */
-export function useBackendModels() {
-  const [models, setModels] = useState<ModelConfig[]>([]);
-  const modelsRef = useRef<ModelConfig[]>([]);
+export function useBackendModels(projectId: string) {
+  const [models, setModels] = useState<ServiceModelConfig[]>([]);
+  const modelsRef = useRef<ServiceModelConfig[]>([]);
   const epoch = useRef(0);
   const latestRefresh = useRef(0);
   const querySequence = useRef(0);
   const latestQuery = useRef(new Map<string, number>());
   const alive = useRef(true);
   const [availabilityRevision, setAvailabilityRevision] = useState(0);
-  const [availabilityError, setAvailabilityError] = useState("");
+  const [availabilityErrors, setAvailabilityErrors] = useState<
+    Readonly<Record<string, string>>
+  >({});
+  const availabilityError = availabilityErrorSummary(availabilityErrors);
   const [checkingIds, setCheckingIds] = useState<ReadonlySet<string>>(
     new Set(),
   );
@@ -173,7 +250,110 @@ export function useBackendModels() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [connected, setConnected] = useState(false);
-  const storeModels = useCallback((next: ModelConfig[]) => {
+  const harnessSequence = useRef(0);
+  const [harnessVerification, setHarnessVerification] = useState<{
+    runtime: HarnessRuntime; kind: HarnessCapability;
+  } | null>(null);
+  const [assistantRuntime, setAssistantRuntime] = useState<{ projectId: string; runtime: AgentRuntime; model: string | null } | null>(null);
+  const reportAssistantRuntime = useCallback((id: string, runtime: AgentRuntime | null, model?: string | null) => {
+    const client = creationClient(id);
+    client.activeHarness = runtime;
+    const selected = model && model !== "default" ? model : null;
+    client.activeHarnessModel = selected;
+    setAssistantRuntime(current => {
+      if (!runtime) return current?.projectId === id ? null : current;
+      return current?.projectId === id && current.runtime === runtime && current.model === selected
+        ? current : { projectId: id, runtime, model: selected };
+    });
+  }, []);
+  const selection = assistantRuntime?.projectId === projectId ? assistantRuntime : null;
+  const runtime = selection?.runtime ?? null;
+  const selectedModel = selection?.model ?? null;
+  const activeHarness = runtime && runtime !== "default" ? runtime : null;
+  const [harnessCheck, setHarnessCheck] = useState<{
+    projectId: string; runtime: HarnessRuntime; attempt: number; status: RuntimeInfo["status"];
+  } | null>(null);
+  const [harnessAttempt, setHarnessAttempt] = useState(0);
+  const refreshActiveHarness = () => setHarnessAttempt(attempt => attempt + 1);
+  useEffect(() => {
+    if (!activeHarness) return;
+    const abort = new AbortController();
+    const record = (status: RuntimeInfo["status"]) => {
+      if (!abort.signal.aborted) setHarnessCheck({ projectId, runtime: activeHarness, attempt: harnessAttempt, status });
+    };
+    void chatRuntimeStatus(projectId, activeHarness, abort.signal, true)
+      .then(status => record(status.available ? status.status : "not_installed"))
+      .catch(() => record("unknown"));
+    return () => abort.abort();
+  }, [activeHarness, projectId, harnessAttempt]);
+  const activeHarnessStatus = !activeHarness ? null :
+    harnessCheck?.projectId === projectId && harnessCheck.runtime === activeHarness && harnessCheck.attempt === harnessAttempt
+      ? harnessCheck.status : "checking";
+  const harnessScope = useMemo(() => activeHarness && activeHarnessStatus === "ready"
+    ? { projectId, runtime: activeHarness, attempt: harnessAttempt, model: selectedModel } : null,
+  [projectId, activeHarness, activeHarnessStatus, harnessAttempt, selectedModel]);
+  const currentHarnessScope = useRef(harnessScope);
+  const [harnessState, setHarnessState] = useState<{
+    scope: NonNullable<typeof harnessScope>; catalog?: HarnessGenerationCatalog; error?: string;
+  } | null>(null);
+  const matchingHarness = harnessState?.scope === harnessScope ? harnessState : null;
+  const harnessCatalog = matchingHarness?.catalog ?? null;
+  const harnessError = matchingHarness?.error ?? "";
+  const verifyingKind = harnessVerification?.runtime === activeHarness ? harnessVerification.kind : null;
+  const harnessChecking = activeHarnessStatus === "checking" || Boolean(harnessScope && !matchingHarness) ||
+    verifyingKind === "image";
+  const generationModels = useMemo(() => {
+    const sources = harnessCatalog?.models.filter(model =>
+      model.url === `harness://${activeHarness}` && model.kind !== verifyingKind) ?? [];
+    return [...models, ...sources];
+  }, [models, harnessCatalog, activeHarness, verifyingKind]);
+  const refreshHarness = useCallback(async () => {
+    if (!harnessScope || currentHarnessScope.current !== harnessScope) return;
+    const sequence = ++harnessSequence.current;
+    setHarnessState(null);
+    try {
+      const params = new URLSearchParams({ runtime: harnessScope.runtime });
+      if (harnessScope.model) params.set("model_id", harnessScope.model);
+      const catalog = await request<HarnessGenerationCatalog>(`/harness-generation?${params}`);
+      if (alive.current && sequence === harnessSequence.current) {
+        setHarnessState({ scope: harnessScope, catalog });
+      }
+    } catch (failure) {
+      if (alive.current && sequence === harnessSequence.current) {
+        setHarnessState({ scope: harnessScope, error: errorMessage(failure) });
+      }
+    }
+  }, [harnessScope]);
+  const updateHarness = useCallback(async (runtime: HarnessRuntime, path: string, init: RequestInit) => {
+    if (!harnessScope || harnessScope.runtime !== runtime || currentHarnessScope.current !== harnessScope) return;
+    const sequence = ++harnessSequence.current;
+    const catalog = await request<HarnessGenerationCatalog>(`/harness-generation${path}`, init);
+    if (alive.current && sequence === harnessSequence.current) {
+      if (harnessScope.model) await refreshHarness();
+      else setHarnessState({ scope: harnessScope, catalog });
+    }
+  }, [harnessScope, refreshHarness]);
+  const saveHarnessCapabilities = (value: HarnessCapabilitiesInput) => updateHarness(value.runtime, "", json("PUT", value));
+  const verifyHarnessCapability = async (runtime: HarnessRuntime, kind: HarnessCapability, force: boolean) => {
+    const verification = { runtime, kind };
+    setHarnessVerification(verification);
+    try {
+      await updateHarness(runtime, "/verify", json("POST", {
+        runtime, kind, force, modelId: harnessScope?.model ?? undefined,
+      }));
+    } catch (failure) {
+      await refreshHarness();
+      throw failure;
+    } finally {
+      setHarnessVerification(current => current === verification ? null : current);
+    }
+  };
+  useEffect(() => {
+    currentHarnessScope.current = harnessScope;
+    harnessSequence.current += 1;
+    if (connected) void refreshHarness();
+  }, [connected, harnessScope, refreshHarness]);
+  const storeModels = useCallback((next: ServiceModelConfig[]) => {
     if (!alive.current) return;
     modelsRef.current = next;
     setModels(next);
@@ -192,7 +372,7 @@ export function useBackendModels() {
     setLoading(true);
     try {
       const [list, general] = await Promise.all([
-        request<ModelConfig[]>("/model-configs").then((list) => {
+        request<ServiceModelConfig[]>("/model-configs").then((list) => {
           list.forEach((model) => {
             if (model.availability) receiveAvailability(model.availability);
           });
@@ -242,7 +422,12 @@ export function useBackendModels() {
         const received = new Map(
           result.models.map((item) => [item.configId, item]),
         );
-        setAvailabilityError("");
+        const clearedIds = [...initial.keys()].filter(
+          (id) => latestQuery.current.get(id) === serial,
+        );
+        setAvailabilityErrors((current) =>
+          updateAvailabilityErrors(current, clearedIds, null),
+        );
         const identityChanged = modelsRef.current.some((model) => {
           const expected = initial.get(model.id);
           const observation = received.get(model.id);
@@ -294,7 +479,12 @@ export function useBackendModels() {
               : model,
           ),
         );
-        setAvailabilityError(errorMessage(failure));
+        const failedIds = [...initial.keys()].filter(
+          (id) => latestQuery.current.get(id) === serial,
+        );
+        setAvailabilityErrors((current) =>
+          updateAvailabilityErrors(current, failedIds, errorMessage(failure)),
+        );
       } finally {
         if (alive.current)
           setCheckingIds(
@@ -323,7 +513,7 @@ export function useBackendModels() {
             model.availability
               ? {
                   ...model,
-                  availability: currentAvailability(model.availability),
+                  availability: currentAvailabilityForCatalog(model.availability),
                 }
               : model,
           ),
@@ -339,12 +529,24 @@ export function useBackendModels() {
   };
   const save = async (value: ModelConfigInput, id?: string) => {
     epoch.current += 1;
-    const saved = await request<ModelConfig>(
+    const saved = await request<ServiceModelConfig>(
       `/model-configs${id ? `/${id}` : ""}`,
       json(id ? "PATCH" : "POST", value),
     );
     await afterSave([saved]);
   };
+  const saveConnection = async (value: ConnectionSaveRequest) => {
+    epoch.current += 1;
+    const receipt = await request<ConnectionSaveReceipt>(
+      "/model-configs/connections",
+      json("POST", value),
+    );
+    await refresh();
+    for (const batch of availabilityBatches(receipt.saved.map((model) => model.id)))
+      void refreshAvailability(batch);
+    return receipt;
+  };
+
   const saveMany = async (
     value: ModelConfigInput,
     modelIds: string[],
@@ -354,7 +556,7 @@ export function useBackendModels() {
     appendOnly = false,
   ) => {
     epoch.current += 1;
-    const saved = await request<ModelConfig[]>(
+    const saved = await request<ServiceModelConfig[]>(
       "/model-configs/batch",
       json("POST", { ...value, modelIds, modelOptions, configId: id, storage, appendOnly }),
     );
@@ -385,7 +587,7 @@ export function useBackendModels() {
     await request(`/model-configs/${id}`, { method: "DELETE" });
     storeModels(modelsRef.current.filter((item) => item.id !== id));
   };
-  const updateSettings = async (patch: GeneralSettings) => {
+  const updateSettings = async (patch: Partial<GeneralSettings>) => {
     try {
       setSettings(
         await request<GeneralSettings>("/settings", json("PATCH", patch)),
@@ -400,8 +602,22 @@ export function useBackendModels() {
       throw failure;
     }
   };
+  const localModels = useLocalModels(refresh);
   return {
+    localModels,
     models,
+    generationModels,
+    harnessCatalog,
+    harnessChecking,
+    harnessError,
+    refreshHarness,
+    activeHarness,
+    activeHarnessStatus,
+    reportAssistantRuntime,
+    refreshActiveHarness,
+    saveHarnessCapabilities,
+    verifyHarnessCapability,
+    harnessVerification,
     settings,
     error,
     connected,
@@ -410,11 +626,14 @@ export function useBackendModels() {
     save,
     saveMany,
     connect,
+    saveConnection,
+    discoverConnectionModels,
     remove,
     removeService,
     updateSettings,
     availabilityRevision,
     availabilityError,
+    availabilityErrors,
     checkingIds,
     refreshAvailability,
   };

@@ -1,8 +1,11 @@
 """Resolve local references once per request and encode only defined inputs."""
 import base64
 import hashlib
+from io import BytesIO
 import json
 import re
+
+from PIL import Image, ImageOps
 
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import (
@@ -10,6 +13,7 @@ from opendirector.domain.rule_facts import (
     SEED_AUDIO_REFERENCE_TOTAL_MS, TEXT_REFERENCE_BYTES, keyframe_frame,
 )
 from opendirector.domain.projects import ProjectError
+from opendirector.domain.providers.video_capabilities import supports_h3_segments, unsupported_h3_segment
 from opendirector.domain.providers.minimax_image import validate_minimax_image_reference
 from opendirector.domain.references import project_content
 from opendirector.media import heif_type
@@ -30,6 +34,24 @@ def image_type(data):
             'image/jpeg' if data.startswith(b'\xff\xd8\xff') else
             'image/gif' if data.startswith((b'GIF87a', b'GIF89a')) else
             'image/webp' if data[:4] == b'RIFF' and data[8:12] == b'WEBP' else None)
+
+
+def letterbox_fasth3_reference(data, width, height):
+    """Keep each panel of a reference sheet inside the H3 encoder's aspect limits."""
+    if not width or not height or 2 * max(width, height) <= 5 * min(width, height):
+        return None
+    with Image.open(BytesIO(data)) as original:
+        image = ImageOps.exif_transpose(original)
+        image = image.convert('RGBA' if 'A' in image.getbands() or 'transparency' in image.info else 'RGB')
+        width, height = image.size
+        extra_width = max(0, (2 * height + 4) // 5 - width)
+        extra_height = max(0, (2 * width + 4) // 5 - height)
+        left, top = extra_width // 2, extra_height // 2
+        border = (left, top, extra_width - left, extra_height - top)
+        padded = ImageOps.expand(image, border=border, fill=image.getpixel((0, 0)))
+        with BytesIO() as result:
+            padded.save(result, format='PNG')
+            return result.getvalue()
 
 
 def references(store, owner, ids, overrides=None):
@@ -53,13 +75,13 @@ def request_size(payload, maximum):
         raise ProjectError('正文和参考编码后的请求过大，请减少参考或缩小文件；当前输入已保留。', 413)
 
 
-def reference_content(store, owner, message, *, manifest=None, overrides=None):
+def reference_content(store, owner, message, *, manifest=None, overrides=None, enforce_http_budget=True):
     agent_rules = input_rules({'kind': 'agent', 'url': '', 'modelId': ''})
     structured = message.get('content') is not None
     text = project_content(message['content'])[0] if structured else message['text']
     blocks = [{'type': 'text', 'text': text}] if text else []
     limit = agent_rules['requestBytes']
-    encoded_size = len(json.dumps(blocks, ensure_ascii=False).encode())
+    encoded_size = len(json.dumps(blocks, ensure_ascii=False).encode()) if enforce_http_budget else 0
     for index, (data, meta, kind) in enumerate(references(store, owner, [asset['id'] for asset in message['assets']], overrides), 1):
         previous = len(blocks)
         entry = {'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': kind,
@@ -80,15 +102,17 @@ def reference_content(store, owner, message, *, manifest=None, overrides=None):
                 raise ProjectError('当前对话支持图片及文本内容，视频和音频仅传素材信息；此文件格式不支持引用。')
             if len(data) > agent_rules['imageBytes']:
                 raise ProjectError('单张对话参考图片应不超过 32 MB。', 413)
-            if encoded_size + 4 * ((len(data) + 2) // 3) > limit:
+            if enforce_http_budget and encoded_size + 4 * ((len(data) + 2) // 3) > limit:
                 raise ProjectError('正文和参考编码后的请求过大，请减少参考或缩小文件；当前输入已保留。', 413)
             blocks.append({'type': 'image_url', 'image_url': {'url': data_uri(data, mime)}})
-        encoded_size += sum(len(json.dumps(block, ensure_ascii=False).encode()) + (2 if index else 0)
-                            for index, block in enumerate(blocks[previous:], previous))
-        if encoded_size > limit:
-            raise ProjectError('正文和参考编码后的请求过大，请减少参考或缩小文件；当前输入已保留。', 413)
+        if enforce_http_budget:
+            encoded_size += sum(len(json.dumps(block, ensure_ascii=False).encode()) + (2 if index else 0)
+                                for index, block in enumerate(blocks[previous:], previous))
+            if encoded_size > limit:
+                raise ProjectError('正文和参考编码后的请求过大，请减少参考或缩小文件；当前输入已保留。', 413)
     content = blocks if message['assets'] else text
-    request_size(content, limit)
+    if enforce_http_budget:
+        request_size(content, limit)
     return content
 
 
@@ -235,8 +259,13 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     kind = task['kind']
     rules = input_rules({**config, 'kind': 'agent' if kind == 'text' else kind})
     mode = task.get('videoMode', 'first_frame')
-    prompt = project_content(task['promptContent'], speech=kind == 'audio')[0] if task.get('promptContent') is not None else task['prompt']
+    h3_image = rules['profile'] in {'vllm-omni-minimax-h3-image', 'comfyui-h3-image'}
+    content = task.get('promptContent')
+    prompt = project_content(content, speech=kind == 'audio')[0] if content is not None and not h3_image else task['prompt']
     result = {'prompt': prompt, 'images': [], 'imageRoles': [], 'audios': [], 'videos': [], 'videoUrls': [], 'manifest': [], 'subtitle': None, 'rules': rules, 'adjustments': [], 'uploads': [], 'continueFrom': None, 'continueSize': None, 'control': None, 'guides': [], 'videoDurationMs': None}
+    media_seconds = rules.get('referenceMediaSeconds') or REFERENCE_MEDIA_SECONDS
+    ark_video = kind == 'video' and rules['profile'] in {'seedance-2.0', 'seedance-2.5', 'seedance-2.6'}
+    ark_assets = task.get('arkReferenceAssetIds', {}) if ark_video else {}
     if kind == 'text':
         result['content'] = reference_content(store, task['projectId'], {'text': task['prompt'], 'content': task.get('promptContent'), 'assets': [{'id': asset_id} for asset_id in task['referenceIds']]}, manifest=result['manifest'], overrides=overrides)
         request_size(result['content'], rules['requestBytes'])
@@ -247,6 +276,9 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
                 raise ProjectError('MiniMax 语音合成不支持参考素材，请直接填写朗读文本并选择音色。', 422, code='minimax_speech_reference')
             if rules['profile'] == 'zhipu-speech':
                 raise ProjectError('GLM-TTS 不支持参考素材，请直接填写朗读文本并选择音色。', 422, code='zhipu_speech_reference')
+            if rules['profile'] == 'bailian-speech':
+                raise ProjectError('阿里云百炼语音合成不支持参考素材，请直接填写朗读文本并选择音色。', 422,
+                                   code='bailian_speech_reference')
             raise ProjectError('MOSS 语音生成不支持参考素材，请直接填写朗读文本和音色 ID。', 422, code='moss_speech_reference')
         if rules.get('referencesAllowed'):
             return seed_audio_references(store, task, rules, result, overrides)
@@ -257,16 +289,24 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     if kind == 'video' and mode not in rules['videoModes']:
         raise ProjectError('当前模型不支持接续生成，请选择支持接续的 MiniMax-H3 模型。' if mode == 'continuation'
                            else '当前模型接口尚未接通素材参考模式，请选择该模型支持的生成方式。')
+    segment = task.get('h3Segment') or task.get('h3Guide')
+    if segment and (kind != 'video' or mode != 'reference' or not supports_h3_segments(
+            rules['profile'], (rules.get('videoCapabilities') or {}).get('timelineGuides'))):
+        raise unsupported_h3_segment()
+    segment_video_limit = 1 if segment else rules.get('maxVideos', 0)
     dual_frames = kind == 'video' and mode == 'first_frame' and config.get('videoAdapter') == 'fasth3_dual'
     total_audio_ms, total_video_ms, media_bytes = 0, 0, 0
     source_metadata, text_context = [], []
-    mentioned = {str(part['assetId']) for part in task.get('promptContent') or () if part['type'] == 'reference'}
+    image_labels = {}
+    mentioned = {str(part['assetId']) for part in content or () if part['type'] == 'reference'}
     roles_by_asset: dict[str, list[str]] = {}
     for value in task.get('referenceRoles') or []:
         roles_by_asset.setdefault(str(value['assetId']), []).append(value['role'])
+    padded_reference = None
     slot_roles = set()
     for index, (data, meta, source_kind) in enumerate(references(store, task['projectId'], task['referenceIds'], overrides), 1):
         entry = {'assetId': meta['id'], 'fingerprint': meta['fingerprint'], 'kind': source_kind, 'transmission': 'content'}
+        ark_id = ark_assets.get(str(meta['id']))
         if source_kind == 'video' and kind == 'video' and mode == 'continuation':
             if result['continueFrom']:
                 raise ProjectError('接续生成只能引用一段上一段视频。')
@@ -294,7 +334,7 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
                                       'mime': meta['type'], 'data': data})
             continue
         source_metadata.append((meta, source_kind))
-        if source_kind == 'video' and not (kind == 'video' and mode == 'reference' and rules.get('maxVideos')):
+        if source_kind == 'video' and not (kind == 'video' and mode == 'reference' and segment_video_limit):
             raise ProjectError(f'“{meta["name"]}”：当前模型不支持视频参考，请尝试使用其他模型的素材参考模式。')
         if source_kind == 'text':
             if rules['profile'] == 'moss-image':
@@ -357,7 +397,20 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
                 data, mime, width, height = normalised.data, normalised.mime, normalised.width, normalised.height
             if len(data) > rules['imageBytes']:
                 raise ProjectError(f'“{meta["name"]}”超过当前接口参考图片大小限制。', 413)
-            if rules['profile'] == 'seedance-2.0' and (width is None or height is None or not 300 <= width <= 6000 or not 300 <= height <= 6000 or not .4 <= width / height <= 2.5):
+            output_name = meta['name']
+            if rules['profile'] == 'fasth3-omni' and mode == 'reference':
+                try:
+                    padded = letterbox_fasth3_reference(data, width, height)
+                except (OSError, ValueError, Image.DecompressionBombError):
+                    raise ProjectError(f'“{meta["name"]}”无法转换为接口支持的参考图。', 422, code='reference_invalid') from None
+                if padded is not None:
+                    padded_reference = meta['name']
+                    media_bytes += len(padded) - len(data)
+                    if len(padded) > rules['imageBytes']:
+                        raise ProjectError(f'“{meta["name"]}”调整为接口支持的画幅后超过参考图片大小限制。', 413)
+                    data, mime = padded, 'image/png'
+                    output_name = meta['name'].rsplit('.', 1)[0] + '.png'
+            if rules['profile'] in {'seedance-2.0', 'seedance-2.6'} and (width is None or height is None or not 300 <= width <= 6000 or not 300 <= height <= 6000 or not .4 <= width / height <= 2.5):
                 raise ProjectError(f'“{meta["name"]}”不符合视频参考图片尺寸要求：边长 300—6000 像素，宽高比 0.4—2.5。')
             if rules['profile'] == 'seedream-5.0-pro' and (width is None or height is None or min(width, height) <= 14 or not 196 <= width * height <= 36000000 or not 1 / 16 <= width / height <= 16):
                 raise ProjectError(f'“{meta["name"]}”不符合当前图片模型的参考尺寸要求。')
@@ -374,9 +427,9 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
                 requested = [role for role in roles_by_asset.get(str(meta['id']), ())
                              if role in {'first_frame', 'last_frame'}]
                 roles = requested or ['first_frame']
-            result['uploads'].append({'assetId': str(meta['id']), 'name': meta['name'], 'kind': 'image',
+            result['uploads'].append({'assetId': str(meta['id']), 'name': output_name, 'kind': 'image',
                                       'mime': mime, 'data': data})
-            uri = data_uri(data, mime)
+            uri = f'asset://{ark_id}' if ark_id else data_uri(data, mime)
             for role in roles:
                 if kind == 'video' and mode == 'first_frame':
                     if role in slot_roles:
@@ -385,8 +438,10 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
                 result['images'].append(uri)
                 result['imageRoles'].append(role)
                 number = len(result['images'])
-                # Dual-frame anchors travel as uploads, so the prompt stays plain.
-                if not dual_frames:
+                if h3_image:
+                    image_labels[str(meta['id'])] = (f'<Picture {number}>' if rules['profile'] == 'comfyui-h3-image'
+                                                     else f'第{number}张参考图')
+                elif not dual_frames:
                     result['prompt'] += f'\n参考{index}：{meta["name"]}，对应第{number}张参考图片（图片{number}，<Picture {number}>）。'
                 result['manifest'].append({**entry, 'role': role, 'number': number})
             continue
@@ -394,10 +449,20 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
             duration = meta.get('durationMs')
             if meta['type'] not in {'video/mp4', 'video/quicktime'} or len(data) > rules['videoBytes']:
                 raise ProjectError(f'参考视频需为不超过 {rules["videoBytes"] // (1024 * 1024)} MB 的 MP4 或 MOV。')
-            if duration is None or not 0 < duration <= REFERENCE_MEDIA_SECONDS * 1000:
-                raise ProjectError(f'参考视频需为不超过 {REFERENCE_MEDIA_SECONDS} 秒的有效视频。')
+            if duration is None or not 0 < duration <= media_seconds * 1000:
+                raise ProjectError(f'参考视频需为不超过 {media_seconds} 秒的有效视频。')
+            if rules['profile'] == 'seedance-2.6':
+                w, h = meta.get('width'), meta.get('height')
+                fps = meta.get('frameRate')
+                if (duration < 2000 or not w or not h or not 300 <= min(w, h) <= max(w, h) <= 6000
+                        or not .4 <= w / h <= 2.5 or not 407696 <= w * h <= 8847360
+                        or fps is not None and not 24 <= fps <= 60):
+                    raise ProjectError('请核对 Seedance 2.6 参考视频尺寸、像素数和帧率。', 422, code='seedance_dimensions')
             total_video_ms += duration
-            result['videos'].append(data_uri(data, meta['type']))
+            if ark_assets and not ark_id:
+                raise ProjectError('Seedance 的参考视频需要方舟已入库的 Asset ID。请先设置此片段的方舟素材。', 422,
+                                   code='ark_video_reference_asset_required')
+            result['videos'].append(f'asset://{ark_id}' if ark_id else data_uri(data, meta['type']))
             result['uploads'].append({'assetId': str(meta['id']), 'name': meta['name'], 'kind': 'video',
                                       'mime': meta['type'], 'data': data})
             number = len(result['videos'])
@@ -407,8 +472,8 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
             if meta['type'] not in {'audio/wav', 'audio/x-wav', 'audio/mpeg'} or len(data) > 15 * 1024 * 1024:
                 raise ProjectError('参考音频需为不超过 15 MB 的 WAV 或 MP3。')
             duration = meta.get('durationMs')
-            if duration is None or not 2000 <= duration <= REFERENCE_MEDIA_SECONDS * 1000:
-                raise ProjectError(f'参考音频需为 2—{REFERENCE_MEDIA_SECONDS} 秒，请先检查文件时长。')
+            if duration is None or not 2000 <= duration <= media_seconds * 1000:
+                raise ProjectError(f'参考音频需为 2—{media_seconds} 秒，请先检查文件时长。')
             total_audio_ms += duration
             result['audios'].append(data_uri(data, 'audio/wav' if meta['type'] == 'audio/x-wav' else meta['type']))
             result['uploads'].append({'assetId': str(meta['id']), 'name': meta['name'], 'kind': 'audio',
@@ -435,8 +500,11 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
         raise ProjectError('当前模型只按文字生成，不支持参考图片；请移除图片参考，或把外观要求写进提示词。当前输入已保留。')
     if len(result['images']) > maximum:
         raise ProjectError(f'当前生成模式最多使用 {maximum} 张参考图片；多图视频请使用素材参考模式。')
-    if len(result['audios']) > rules['maxAudios'] or total_audio_ms > REFERENCE_MEDIA_SECONDS * 1000:
-        raise ProjectError(f'参考音频最多 3 段，总时长不超过 {REFERENCE_MEDIA_SECONDS} 秒。')
+    if len(result['audios']) > rules['maxAudios'] or total_audio_ms > media_seconds * 1000:
+        raise ProjectError(f'参考音频最多 {rules["maxAudios"]} 段，总时长不超过 {media_seconds} 秒。')
+    if padded_reference is not None and not result['videos']:
+        raise ProjectError(f'FastH3 参考图“{padded_reference}”的两边须为 256–5760 像素，宽高比须为 0.4–2.5。',
+                           code='reference_invalid')
     if complete and kind == 'video' and mode == 'control' and not result['control']:
         raise ProjectError('结构控制需要连接一个控制视频（例如人物深度视频）。')
     if complete and mode == 'continuation' and not result['continueFrom']:
@@ -444,21 +512,26 @@ def generation_references(store, task, config, *, complete=True, overrides=None)
     result['guides'].sort(key=lambda guide: guide['frame'])
     if len(result['guides']) > rules.get('maxKeyframes', 0):
         raise ProjectError(f'最多指定 {rules.get("maxKeyframes", 0)} 个关键帧。', 422, code='keyframe_count')
-    if len(result['videos']) > rules.get('maxVideos', 0) or total_video_ms > REFERENCE_MEDIA_SECONDS * 1000:
-        raise ProjectError(f'视频参考最多 3 段，总时长不超过 {REFERENCE_MEDIA_SECONDS} 秒。')
+    if segment and (len(result['videos']) > segment_video_limit or complete and not result['videos']):
+        raise ProjectError('H3 分段生成必须且只能引用一段源视频。', 422, code='h3_timeline_guides_source_limit')
+    if len(result['videos']) > segment_video_limit or total_video_ms > media_seconds * 1000:
+        raise ProjectError(f'视频参考最多 {segment_video_limit} 段，总时长不超过 {media_seconds} 秒。')
     if rules['profile'] == 'fasth3-omni' and len(result['images']) + len(result['videos']) + len(result['audios']) > FASTH3_MEDIA_REFERENCE_LIMIT:
         raise ProjectError(f'FastH3-Omni 的图片、视频和音频参考合计最多 {FASTH3_MEDIA_REFERENCE_LIMIT} 项。')
     if media_bytes > 100 * 1024 * 1024:
         raise ProjectError('参考素材合计超过 100 MB，请缩小文件。', 413)
-    if complete and result['audios'] and not (result['images'] or result['videos']) and mode != 'continuation':
+    if complete and not rules.get('audioReferenceStandalone') and result['audios'] and not (result['images'] or result['videos']) and mode != 'continuation':
         raise ProjectError('音频参考须搭配至少一张参考图片或一段参考视频。')
     if rules['profile'] == 'fasth3-omni' and not dual_frames:
         from opendirector.integrations.fasth3 import native_prompt
         result['prompt'] = native_prompt(task, source_metadata) + ''.join(text_context)
+    if h3_image and content is not None:
+        prompt = project_content(content, reference_labels=image_labels)[0]
+        result['prompt'] = prompt + ''.join(text_context)
     if not prompt.strip():
         # A blank prompt is implicitly the connected text reference itself.
         result['prompt'] = result['prompt'].lstrip()
-    if rules['profile'] == 'moss-image':
+    if rules['profile'] in {'moss-image', 'comfyui-moss-image'}:
         from opendirector.domain.providers.moss_image import validate_moss_image_prompt
         validate_moss_image_prompt(result['prompt'])
     if len(result['prompt']) > 20000:

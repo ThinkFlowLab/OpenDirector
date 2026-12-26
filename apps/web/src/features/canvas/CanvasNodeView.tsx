@@ -1,8 +1,8 @@
-import { memo, useContext, type MouseEvent } from "react";
+import { memo, useContext, useState, type MouseEvent } from "react";
 import { NodeResizeControl, type Node, type NodeProps } from "@xyflow/react";
 import { TEXT_NODE_MIN_SIZE } from "../providers/model";
 import { TextNodeEditor } from "./TextNodeEditor";
-import { TextMarkdown } from "./TextMarkdown";
+import { TextCardBody } from "./ScreenplayView";
 import { NodeFrame } from "./NodeFrame";
 import type { CanvasNodeData, CanvasNodeKind, CanvasResource } from "../providers/model";
 import { ResourcePreview } from "../media-tools/EditorModal";
@@ -13,6 +13,7 @@ import { CanvasIcon } from "./CanvasIcon";
 import { AssetMediaActive, useAssetMedia, useInViewport } from "../library/useAssetMedia.tsx";
 import { TooltipButton } from "./TooltipButton";
 import { GeneratingOverlay } from "./GeneratingOverlay";
+import { generationTaskActions, type GenerationJob } from "./generationHistory";
 import { TimelinePendingVideo } from "../timeline/TimelineOutput";
 import { CanvasVideoPreview } from "./CanvasMediaPreview";
 import { parseAssetSource } from "../../backend/assetSource.ts";
@@ -42,6 +43,7 @@ const kindNameKeys: Record<CanvasNodeKind, MessageKey> = {
   tool: "canvasNodes.kind.tool",
   external: "canvasNodes.kind.external",
   motion: "canvasNodes.kind.motion",
+  character_workshop: "workshop.title",
 };
 
 const toolRoleKeys: Record<string, MessageKey> = {
@@ -68,6 +70,7 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
   const activity = ["text", "image", "video", "audio", "motion"].includes(kind)
     ? actions?.generationActivity(id)
     : undefined;
+  const issueJob = kind === "video" && !activity ? actions?.videoIssue(id) : undefined;
   const selectMedia = (event: MouseEvent) => {
     event.stopPropagation();
     // Media controls keep their native playback behavior. Their nodrag surface
@@ -88,7 +91,9 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
       empty={
         kind === "subject"
           ? !data.subject?.main?.src
-          : !hasAsset && !mediaPending && !data.text
+          : kind === "character_workshop"
+            ? !data.workshopSource?.src
+            : !hasAsset && !mediaPending && !data.text
       }
       busy={Boolean(activity)}
     >
@@ -97,11 +102,18 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
         className="cw-node-viewport-probe"
         aria-hidden="true"
       />
+      {issueJob && (
+        <VideoGenerationNotice
+          key={issueJob.id}
+          job={issueJob}
+          recover={locked ? undefined : actions?.recoverVideo}
+        />
+      )}
       {kind === "group" ? (
         <div className="cw-group-interior" />
       ) : kind === "subject" ? (
         <SubjectNodeCard id={id} data={data} actions={actions} />
-      ) : ["timeline", "stack", "tool", "external", "motion"].includes(kind) ? (
+      ) : ["timeline", "stack", "tool", "external", "motion", "character_workshop"].includes(kind) ? (
         <DomainCard id={id} data={data} actions={actions} />
       ) : kind === "text" ? (
         data.assetState === "loading" ? (
@@ -135,7 +147,7 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
             aria-label={t("canvasNodes.text.content", { title: data.title })}
           >
             {data.text ? (
-              <TextMarkdown text={data.text} />
+              <TextCardBody text={data.text} />
             ) : (
               <span className="cw-text-placeholder">
                 {t("canvasNodes.text.editHint")}
@@ -360,6 +372,51 @@ function CanvasNodeContents({ id, data, selected }: NodeProps<CanvasFlowNode>) {
   );
 }
 
+function VideoGenerationNotice({
+  job,
+  recover,
+}: {
+  job: GenerationJob;
+  recover: CanvasActions["recoverVideo"];
+}) {
+  const { t } = useI18n();
+  const [pending, setPending] = useState(false);
+  const issue = job.videoIssue;
+  if (!issue) return null;
+  return (
+    <div className="cw-generation-issue nowheel" data-issue-kind={issue.kind}>
+      <span className="cw-generation-issue-icon" aria-hidden="true">!</span>
+      <div role="status">
+        <strong>{issue.title}</strong>
+        <div>{issue.detail}</div>
+      </div>
+      {recover && generationTaskActions(job, true).recover && (
+        <button
+          type="button"
+          className="nodrag nopan"
+          disabled={pending}
+          onPointerDown={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onClick={async (event) => {
+            event.stopPropagation();
+            setPending(true);
+            try {
+              await recover(job);
+            } finally {
+              setPending(false);
+            }
+          }}
+        >
+          {t(pending ? "generation.videoIssue.resuming"
+            : issue.kind === "download" ? "generation.videoIssue.resumeDownload"
+            : issue.kind === "waiting" ? "generation.videoIssue.resumeQuery"
+            : "generation.videoIssue.resume")}
+        </button>
+      )}
+    </div>
+  );
+}
+
 // React Flow moves the wrapper; position-only props do not change card contents.
 export const CanvasNodeView = memo(
   CanvasNodeContents,
@@ -371,7 +428,7 @@ export const CanvasNodeView = memo(
 
 function CanvasVideoCover({ source, title }: { source: string; title: string }) {
   const t = useI18n().t;
-  const poster = useAssetMedia(source, undefined, "thumbnail");
+  const poster = useAssetMedia(source, undefined, "canvas-thumbnail");
   return poster.src ? (
     <img src={poster.src} alt={title} draggable={false} />
   ) : (
@@ -420,15 +477,31 @@ function DomainCard({
       ? stackResource
       : kind === "timeline"
         ? firstClip?.resource
-        : data.src
-          ? { id, kind: "image", title: data.title, src: data.src }
-          : undefined;
+        : kind === "character_workshop"
+          ? data.workshopSource
+          : data.src
+            ? { id, kind: "image", title: data.title, src: data.src }
+            : undefined;
   return (
     <div
       className={`cw-domain-card cw-domain-card-${kind}${motionBg ? " is-motion-bg-running" : ""}`}
+      onDoubleClick={
+        kind === "character_workshop"
+          ? (event) => {
+              if (
+                (event.target as Element).closest(
+                  "button,input,textarea,select,a",
+                )
+              )
+                return;
+              event.stopPropagation();
+              actions?.edit(id);
+            }
+          : undefined
+      }
       data-motion-bg-running={motionBg ? "true" : undefined}
     >
-      {(kind === "stack" || kind === "timeline" || kind === "external" || kind === "motion") && (
+      {(kind === "stack" || kind === "timeline" || kind === "external" || kind === "motion" || kind === "character_workshop") && (
         <div className="cw-domain-card-preview">
           {kind === "motion" && data.motion && hasWebMotionContent(data.motion.web) ? (
             <MotionCardPreview motion={data.motion} />
@@ -452,6 +525,8 @@ function DomainCard({
                     ? t("canvasNodes.stack.hint.resource")
                     : kind === "motion"
                       ? t("canvasNodes.motion.empty")
+                      : kind === "character_workshop"
+                      ? t("workshop.importHint")
                       : t("canvasNodes.stack.hint.stage")}
               </span>
             </div>
@@ -484,6 +559,9 @@ function DomainCard({
         <div className="cw-card-motion-meta">
           <span>
             {data.motion.width} × {data.motion.height}
+            {data.motion.web?.transparentBackground
+              ? ` · ${t("motion.card.transparentBadge")}`
+              : ""}
             {data.motion.inputs?.length
               ? ` · ${t("motion.editor.refsBadge", { count: data.motion.inputs.length })}`
               : ""}
@@ -491,6 +569,20 @@ function DomainCard({
           <span>
             {data.motion.duration.toFixed(1)}s · {data.motion.fps}fps
           </span>
+        </div>
+      )}
+      {kind === "character_workshop" && (
+        <div className="cw-card-workshop-summary">
+          {t("workshop.overview", {
+            segments: data.workshop?.segments.length ?? 0,
+            bound:
+              data.workshop?.segments.filter((s) => s.bindings.length).length ??
+              0,
+            done:
+              data.workshop?.runs.filter(
+                (r) => r.status === "succeeded" && r.kind !== "prompt" && !r.candidateHidden,
+              ).length ?? 0,
+          })}
         </div>
       )}
       {kind === "timeline" && (
@@ -550,9 +642,7 @@ function DomainCard({
           <span>
             {stack?.nodeIds.length ? stack.activeIndex + 1 : 0} /{" "}
             {stack?.nodeIds.length ?? 0}
-            <small>
-              {member?.data.title ?? t("canvasNodes.stack.none")}
-            </small>
+            <small>{member?.data.title ?? t("canvasNodes.stack.none")}</small>
           </span>
           <TooltipButton
             label={t("canvasNodes.stack.next")}
@@ -616,6 +706,8 @@ function DomainCard({
                 ? t("canvasNodes.action.editParams")
                 : kind === "motion"
                   ? t("canvasNodes.action.openMotion")
+                  : kind === "character_workshop"
+                  ? t("workshop.open")
                   : t("canvasNodes.action.openDirector")}
           <CanvasIcon name="chevronRight" size={13} />
         </button>

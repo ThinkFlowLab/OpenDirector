@@ -9,11 +9,22 @@ from filelock import FileLock, Timeout
 from opendirector.domain.generation import GenerationError
 from opendirector.domain.projects import ProjectError
 from opendirector.ports.gateway import gateway
+from opendirector.ports.execution import provider_slot
 from opendirector.integrations.model_adapters import adapter_for
 from opendirector.media.async_work import blocking
 
 logger = logging.getLogger(__name__)
 TERMINAL = {'succeeded', 'failed', 'cancelled', 'interrupted'}
+
+
+class ToolTaskWriteRejected(ProjectError):
+    pass
+
+
+def cancel_has_no_effect(task: dict) -> bool:
+    return task['status'] in TERMINAL and not any(
+        call['state'] not in {'succeeded', 'failed', 'cancelled'} for call in task.get('modelCalls', [])
+    )
 
 
 def cancellation_state(task):
@@ -65,20 +76,20 @@ class ToolTaskLifecycle:
         lock.release()
         return False
 
-    def _change(self, project_id, task_id, changes):
+    def _change(self, project_id, task_id, changes, session=None):
         """All writers merge with the durable control intent under one lock."""
-        with self.store.transaction():
+        with self.projects._tool_lock(project_id):
             directory = self._directory(project_id)
             current = gateway().read_json(gateway().child(self._folder(directory), task_id + '.json'))
             if all(key in current and current[key] == value for key, value in changes.items()):
                 return current
             current.update(deepcopy(changes))
             current['revision'] = current.get('revision', 0) + 1
-            self._write(directory, current)
+            self._write_with_lease(directory, current, session=session)
             return current
 
     def _change_call(self, project_id, task_id, call_id, changes):
-        with self.store.transaction():
+        with self.projects._tool_lock(project_id):
             task = self.get(project_id, task_id)
             calls = task.get('modelCalls', [])
             call = next(value for value in calls if value['id'] == call_id)
@@ -91,7 +102,7 @@ class ToolTaskLifecycle:
             return self._change(project_id, task_id, updates)
 
     def _claim_cancel(self, project_id, task_id, call_id):
-        with self.store.transaction():
+        with self.projects._tool_lock(project_id):
             task = self.get(project_id, task_id)
             call = next(value for value in task['modelCalls'] if value['id'] == call_id)
             claimed = bool(task.get('cancelRequested') and call.get('cancellation') == 'not_requested'
@@ -102,9 +113,14 @@ class ToolTaskLifecycle:
             return task, call, claimed
 
     async def _model_call(self, task, capability, invoke):
+        frozen = task.get('modelSnapshots', {}).get(capability, {})
+        async with provider_slot(self.projects.execution, frozen):
+            return await self._call_with_slot(task, capability, invoke)
+
+    async def _call_with_slot(self, task, capability, invoke):
         project_id, task_id = task['projectId'], task['id']
         def begin():
-            with self.store.transaction():
+            with self.projects._tool_lock(project_id):
                 current = self.get(project_id, task_id)
                 if self.closing or current.get('cancelRequested'):
                     return None
@@ -207,15 +223,14 @@ class ToolTaskLifecycle:
 
     def _request_cancel(self, project_id, task_id, session):
         from .tool_tasks import _now
-        with self.store.transaction():
+        with self.projects._tool_lock(project_id):
             self._directory(project_id, session)
             task = self.get(project_id, task_id)
-            outstanding = any(call['state'] not in {'succeeded', 'failed', 'cancelled'} for call in task.get('modelCalls', []))
-            if task.get('cancelRequested') or task['status'] in TERMINAL and not outstanding:
+            if task.get('cancelRequested') or cancel_has_no_effect(task):
                 return task
             return self._change(project_id, task_id, dict(cancelRequested=True,
                 cancelOperationId=str(uuid5(UUID(task_id), 'cancel')), cancelRequestedAt=_now(),
-                localState='stopping', phase='停止处理中'))
+                localState='stopping', phase='停止处理中'), session=session)
 
     async def cancel(self, project_id, task_id, session, *, wait=True):
         # Accepted intent survives HTTP disconnection; one controller per task.
@@ -283,7 +298,7 @@ class ToolTaskLifecycle:
         for project in self.projects.list_projects()['projects']:
             pid = str(project['id'])
             try:
-                with self.store.transaction():
+                with self.projects._tool_lock(pid):
                     folder = gateway().child(self._directory(pid), 'tool-tasks')
                     if not folder.exists():
                         continue

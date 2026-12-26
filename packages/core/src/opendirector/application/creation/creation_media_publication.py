@@ -5,6 +5,7 @@ from uuid import UUID, uuid5
 from filelock import FileLock, Timeout
 from pydantic import TypeAdapter
 
+from opendirector.domain.creation.contract_messages import contract_text
 from opendirector.domain.creation.canvas import CanvasItem, canvas_origin
 from opendirector.domain.creation.commands import CanvasPublishMedia, MediaPublicationOutput, parse_command
 from opendirector.domain.creation.editors import MotionDocument
@@ -79,7 +80,7 @@ def publish_media(service, data, payload, *, staged=frozenset()):
         if asset.kind not in allowed or asset.provenance.source != 'upload' or asset.id in used:
             raise ContractError('role_restricted', '输出必须是尚未发布且类型匹配的真实素材。', asset.id)
         if asset.id not in staged:
-            service._available(asset)
+            service.assets.require_managed_output(snapshot, asset)
         if doc.kind == 'director' and (asset.metadata.durationSeconds is None or abs(asset.metadata.durationSeconds - doc.data.duration) > .15):
             raise ContractError('invalid_input', '预演视频实际时长与执行快照不一致。', asset.id)
         if doc.kind == 'motion' and (asset.metadata.durationSeconds is None or abs(asset.metadata.durationSeconds - doc.data.duration) > max(.25, 2 / doc.data.fps)):
@@ -182,9 +183,7 @@ def prepare_motion_publication(
     if replayed is not None:
         return True, replayed
     if source in {'ui', 'agent'}:
-        with projects.local.transaction() as db:
-            path, _ = projects._find(db, project_id)
-            projects._lease(db, project_id, path, session)
+        projects.verify_session(project_id, session)
     snapshot = projects.snapshot(project_id)
     owner, original = resolve_motion_publication_target(snapshot, item_id, editor_id)
     try:
@@ -203,11 +202,19 @@ def publish_rendered_motion_mp4(
     item_id: UUID,
     editor_id: UUID | None = None,
     mp4_path: Path,
+    expected_editor_revision: int | None = None,
     command_id: UUID,
     title: str | None = None,
     session: str | None = None,
     source: str = 'ui',
 ):
+    def current_target(snapshot):
+        owner, original = resolve_motion_publication_target(snapshot, item_id, editor_id)
+        if expected_editor_revision is not None and original.revision != expected_editor_revision:
+            raise ProjectError(contract_text('revision_conflict', current=original.revision,
+                                             expected=expected_editor_revision), 409, code='revision_conflict')
+        return owner, original
+
     lock = gateway().child(projects.state_dir, f'motion-publish-{project_id}-{command_id}.lock')
     try:
         with FileLock(lock, timeout=0):
@@ -222,11 +229,9 @@ def publish_rendered_motion_mp4(
             if replayed is not None:
                 return replayed
             if source in {'ui', 'agent'}:
-                with projects.local.transaction() as db:
-                    path, _ = projects._find(db, project_id)
-                    projects._lease(db, project_id, path, session)
+                projects.verify_session(project_id, session)
             snapshot = projects.snapshot(project_id)
-            owner, original = resolve_motion_publication_target(snapshot, item_id, editor_id)
+            owner, original = current_target(snapshot)
             canvas = CreationCanvas(projects)
             base_title = (owner.title or 'Motion').strip() or 'Motion'
             resolved_title = gateway().asset_name(title if title and title.strip() else f'{base_title}.mp4')
@@ -272,7 +277,7 @@ def publish_rendered_motion_mp4(
                         'duration': float(original.data.duration),
                     }
                 snapshot = projects.snapshot(project_id)
-                owner, original = resolve_motion_publication_target(snapshot, item_id, editor_id)
+                owner, original = current_target(snapshot)
                 registered_asset = next(a for a in snapshot.assets if a.id == asset_id)
             exec_doc = MotionDocument(
                 id=uuid5(command_id, 'motion-editor'),

@@ -5,6 +5,7 @@ to be refused outright. These cases pin the delivery guarantee: the message is
 stored at once, it runs in order after the active turn, and stopping or
 rejecting cannot leave a message that runs later by surprise.
 """
+from contextlib import contextmanager
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -45,14 +46,16 @@ async def empty_skills(*args):
     return []
 
 
-@pytest.fixture
-def assistant(tmp_path, monkeypatch):
+@contextmanager
+def make_assistant_case(tmp_path, monkeypatch, *, saved_models=False):
     """A project whose first turn blocks until the test lets it finish."""
     contexts = []
-    gate = {'started': threading.Event(), 'release': threading.Event()}
+    gate = {'started': threading.Event(), 'release': threading.Event(), 'earlier': []}
 
     async def stream(self, run):
         contexts.append(run.messages)
+        gate['earlier'].append(run.earlier_references)
+        gate.setdefault('runs', []).append(run)
         gate['started'].set()
         yield {'type': 'delta', 'text': '收到：' + run.messages[-1]['content']}
         await asyncio.to_thread(gate['release'].wait, 10)
@@ -61,10 +64,11 @@ def assistant(tmp_path, monkeypatch):
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
     monkeypatch.setattr(agent, 'runtime_available', lambda _: True)
     monkeypatch.setattr(agent, 'skills', empty_skills)
-    from opendirector.infrastructure.model_configs import ModelConfigs
-    config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
-              'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
-    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, **kwargs: dict(config))
+    if not saved_models:
+        from opendirector.infrastructure.model_configs import ModelConfigs
+        config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
+                  'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
+        monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, **kwargs: dict(config))
     with TestClient(create_app(LocalProjects(tmp_path)), headers={
         'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
         pid = str(uuid4())
@@ -80,6 +84,18 @@ def assistant(tmp_path, monkeypatch):
             gate['release'].set()
 
 
+@pytest.fixture
+def assistant(tmp_path, monkeypatch):
+    with make_assistant_case(tmp_path, monkeypatch) as value:
+        yield value
+
+
+
+@pytest.fixture
+def assistant_with_saved_models(tmp_path, monkeypatch):
+    with make_assistant_case(tmp_path, monkeypatch, saved_models=True) as value:
+        yield value
+
 
 @pytest.fixture
 def gated(tmp_path, monkeypatch):
@@ -92,7 +108,7 @@ def gated(tmp_path, monkeypatch):
         contexts.append(text)
         gates.setdefault(text, threading.Event())
         yield {'type': 'delta', 'text': '收到：' + text}
-        await asyncio.to_thread(gates[text].wait, 10)
+        assert await asyncio.to_thread(gates[text].wait, 10), text
         yield {'type': 'delta', 'text': '｜完'}
 
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
@@ -115,7 +131,109 @@ def gated(tmp_path, monkeypatch):
             for waiting in gates.values():
                 waiting.set()
 
-def test_supplementary_message_waits_for_the_running_turn_and_then_runs(assistant):
+
+@pytest.mark.parametrize('endpoint', ['turns', 'messages'])
+def test_builtin_chat_rejects_harness_text_source_before_accepting(assistant_with_saved_models, tmp_path, endpoint):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    client, path, contexts, gate = assistant_with_saved_models
+    configs = ModelConfigs(tmp_path)
+    configs.save_harness_capabilities('codex', ['agent'])
+    _, revision = configs.harness_for_verification('codex', 'agent')
+    configs.mark_harness_verified('codex', 'agent', revision, 'a' * 64)
+    source = configs.harness_sources()[0]['id']
+    before = client.get(path).json()
+    gate['release'].set()
+    response = client.post(f'{path}/{endpoint}', json={
+        'id': str(uuid4()), 'conversationId': before['conversationId'], 'runtime': 'default',
+        'text': 'First', 'modelId': source, 'modelSelections': {'agent': source},
+    })
+    assert response.status_code == 409, response.text
+    assert not contexts and client.get(path).json()['messages'] == before['messages']
+
+
+@pytest.mark.parametrize('damage_before', ['send', 'queued_reply'])
+def test_regular_model_turns_survive_unreadable_harness_settings(assistant_with_saved_models, tmp_path, damage_before):
+    from opendirector.domain.creation.harness_sources import harness_config
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    client, path, contexts, gate = assistant_with_saved_models
+    configs = ModelConfigs(tmp_path)
+    standard = configs.save('agent', 'http://models.test/v1', 'ordinary-text', '', auth_mode='none')
+    harness_id = harness_config('codex', 'image')['id']
+    cid = client.get(path).json()['conversationId']
+    first = {'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid, 'text': 'First',
+             'modelId': standard['id'], 'modelSelections': {'agent': standard['id']}}
+    second = {**first, 'id': str(uuid4()), 'text': 'Second',
+              'modelSelections': {'agent': standard['id'], 'image': harness_id}}
+
+    if damage_before == 'send':
+        configs.harness_path.write_text('{', encoding='utf-8')
+
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json=first)
+        try:
+            assert gate['started'].wait(3), running.result(timeout=3).text
+            queued = client.post(path + '/messages', json=second)
+            assert queued.status_code == 202, queued.text
+            configs.harness_path.write_text('{', encoding='utf-8')
+            response = client.get('/api/harness-generation')
+            assert response.status_code == 409 and response.json()['code'] == 'harness_settings'
+        finally:
+            gate['release'].set()
+        events = frames(running.result(timeout=10))
+
+    assert [(event['turnId'], event['error']) for event in events if event['type'] == 'end'] == [
+        (first['id'], None), (second['id'], None),
+    ]
+    assert len(contexts) == 2
+    for context in contexts:
+        _, _, preferences = context[-1]['content'].partition('User model preferences for this turn: ')
+        assert json.loads(preferences.splitlines()[0])['agent'] == {
+            'modelConfigId': standard['id'], 'modelName': 'ordinary-text',
+        }
+    assert configs.harness_path.read_text(encoding='utf-8') == '{'
+
+
+@pytest.mark.parametrize('automatic', [True, False])
+def test_image_selection_intent_is_pinned_to_each_accepted_turn(assistant, automatic):
+    client, path, _, gate = assistant
+    cid = client.get(path).json()['conversationId']
+    image = str(uuid4())
+    first = {'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid, 'text': 'First',
+             'modelSelections': {'image': image}, 'automaticImageSelection': automatic}
+    second = {**first, 'id': str(uuid4()), 'text': 'Second', 'automaticImageSelection': not automatic}
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', json=first)
+        try:
+            assert gate['started'].wait(2), running.result(timeout=3).text
+            queued = client.post(path + '/messages', json=second)
+            assert queued.status_code == 202, queued.text
+        finally:
+            gate['release'].set()
+        assert running.result(timeout=10).status_code == 200
+    assert [(r.model_selections['image'], r.automatic_image_selection) for r in gate['runs']] == [
+        (image, automatic), (image, not automatic)]
+    saved = [m for m in client.get(path).json()['messages'] if m['role'] == 'user']
+    assert [m['automaticImageSelection'] for m in saved] == [automatic, not automatic]
+
+
+def test_supplementary_message_waits_for_the_running_turn_and_then_runs(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_supplementary_message_waits_for_the_running_turn_and_then_runs(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_supplementary_message_that_cannot_run_is_rejected_before_it_is_queued(assistant, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_idle_message_endpoint_starts_a_turn_and_keeps_message_ids_unique(assistant)
+
+
+def check_supplementary_message_waits_for_the_running_turn_and_then_runs(assistant):
     client, path, contexts, gate = assistant
     cid = client.get(path).json()['conversationId']
     first, second = str(uuid4()), str(uuid4())
@@ -123,6 +241,7 @@ def test_supplementary_message_waits_for_the_running_turn_and_then_runs(assistan
         running = pool.submit(client.post, path + '/turns', json={
             'id': first, 'runtime': 'default', 'conversationId': cid, 'text': '先做这个'})
         assert gate['started'].wait(5)
+        assert client.put(path + '/draft', json={'conversationId': cid, 'draft': '再补一句'}).status_code == 200
         sent = client.post(path + '/messages', json={
             'id': second, 'runtime': 'default', 'conversationId': cid, 'text': '再补一句'})
         assert sent.status_code == 202, sent.text
@@ -132,6 +251,7 @@ def test_supplementary_message_waits_for_the_running_turn_and_then_runs(assistan
         waiting = client.get(path).json()
         assert [item['status'] for item in waiting['messages']] == ['complete', 'streaming', 'queued']
         assert waiting['activeTurnId'] == first
+        assert waiting['draft'] == ''
         # The ordering counter stays server-side: a view echoes the read model
         # back as a draft, and Draft forbids members it does not declare.
         assert 'queueSeq' not in waiting
@@ -139,6 +259,7 @@ def test_supplementary_message_waits_for_the_running_turn_and_then_runs(assistan
         gate['release'].set()
         events = frames(running.result(timeout=10))
 
+    assert [event['chainId'] for event in events if event['type'] == 'start'] == [sent.json()['chainId']] * 2
     ending = [event for event in events if event['type'] == 'end']
     # The message is queued, not merged: it becomes its own turn on the same stream.
     assert [event['turnId'] for event in ending] == [first, second]
@@ -173,9 +294,9 @@ def test_events_endpoint_resumes_from_the_cursor_the_viewer_sent(assistant, monk
     seen = []
     original = agent.RunEvents.follow
 
-    async def recorded(self, after=0):
+    async def recorded(self, after=0, **kwargs):
         seen.append(after)
-        async for item in original(self, after):
+        async for item in original(self, after, **kwargs):
             yield item
 
     monkeypatch.setattr(agent.RunEvents, 'follow', recorded)
@@ -196,7 +317,44 @@ def test_events_endpoint_resumes_from_the_cursor_the_viewer_sent(assistant, monk
     assert resumed == whole[1:]
 
 
-def test_stop_cancels_the_chain_and_leaves_queued_messages_cancelled(assistant):
+def test_ended_chain_cursor_cannot_skip_the_next_reply_start(gated):
+    client, path, _, gates = gated
+    cid = client.get(path).json()['conversationId']
+    first, second = str(uuid4()), str(uuid4())
+
+    def start(turn, text):
+        return client.post(path + '/turns', json={
+            'id': turn, 'runtime': 'default', 'conversationId': cid, 'text': text})
+
+    gates['A'] = threading.Event()
+    gates['A'].set()
+    previous = frames(start(first, 'A'))
+    assert previous[-1]['type'] == 'end' and not previous[-1]['nextTurnId']
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(start, second, 'B')
+        assert wait_until(lambda: 'B' in gates)
+        try:
+            cursor = f'events?conversationId={cid}&after=2'
+            assert client.get(path + f'/turns/{first}/{cursor}').status_code == 404
+            assert client.get(path + f"/turns/{second}/{cursor}&chainId={previous[0]['chainId']}").status_code == 404
+        finally:
+            gates['B'].set()
+        current = frames(running.result(timeout=10))
+    assert current[0]['turnId'] == second and current[0]['chainId'] != previous[0]['chainId']
+
+
+def test_stop_cancels_the_chain_and_leaves_queued_messages_cancelled(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_stop_cancels_the_chain_and_leaves_queued_messages_cancelled(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_cancelled_requests_and_references_stay_in_history_only(assistant)
+
+
+def check_stop_cancels_the_chain_and_leaves_queued_messages_cancelled(assistant):
     client, path, contexts, gate = assistant
     cid = client.get(path).json()['conversationId']
     first, second = str(uuid4()), str(uuid4())
@@ -217,7 +375,37 @@ def test_stop_cancels_the_chain_and_leaves_queued_messages_cancelled(assistant):
     assert len(contexts) == 1
 
 
-def test_supplementary_message_that_cannot_run_is_rejected_before_it_is_queued(assistant, monkeypatch):
+def check_cancelled_requests_and_references_stay_in_history_only(assistant):
+    client, path, contexts, gate = assistant
+    base = path.removesuffix('/assistant')
+    asset = client.post(base + '/commands', json={
+        'projectId': base.rsplit('/', 1)[1], 'commandId': str(uuid4()), 'type': 'asset.writeText',
+        'payload': {'name': 'unused.md', 'text': 'draft'}}).json()['changed'][0]['id']
+    first = str(uuid4())
+    with ThreadPoolExecutor() as pool:
+        pending = pool.submit(client.post, path + '/turns', json={'id': first, 'text': 'opening'})
+        assert gate['started'].wait(5)
+        for text in ('discard one', 'discard two'):
+            queued = client.post(path + '/messages', json={'id': str(uuid4()), 'text': text, 'assets': [asset]})
+            assert queued.status_code == 202
+        assert client.post(path + f'/turns/{first}/stop').is_success
+        gate['release'].set()
+        pending.result(timeout=5)
+
+    for text, assets in (('continue', []), ('discard one', [asset]), ('next', [])):
+        result = client.post(path + '/turns', json={'id': str(uuid4()), 'text': text, 'assets': assets})
+        assert frames(result)[-1]['error'] is None
+    saved = client.get(path).json()['messages']
+    assert [row['text'] for row in saved if row['status'] == 'cancelled'] == ['discard one', 'discard two']
+    assert saved[2]['turnReferences'][0]['asset']['assetId'] == asset
+    assert [row['content'] for row in contexts[1] if row['role'] == 'user'] == ['opening', 'continue']
+    assert [row['content'].splitlines()[0] for row in contexts[2] if row['role'] == 'user'] == [
+        'opening', 'continue', 'discard one']
+    assert gate['earlier'][:3] == [(), (), ()]
+    assert [str(ref.id) for ref in gate['earlier'][3]] == [saved[-4]['turnReferences'][0]['id']]
+
+
+def check_supplementary_message_that_cannot_run_is_rejected_before_it_is_queued(assistant, monkeypatch):
     client, path, contexts, gate = assistant
     cid = client.get(path).json()['conversationId']
     first = str(uuid4())
@@ -242,7 +430,7 @@ def test_supplementary_message_that_cannot_run_is_rejected_before_it_is_queued(a
     assert len(contexts) == 1
 
 
-def test_idle_message_endpoint_starts_a_turn_and_keeps_message_ids_unique(assistant):
+def check_idle_message_endpoint_starts_a_turn_and_keeps_message_ids_unique(assistant):
     client, path, _, gate = assistant
     cid = client.get(path).json()['conversationId']
     turn = str(uuid4())
@@ -264,7 +452,8 @@ def test_idle_message_endpoint_starts_a_turn_and_keeps_message_ids_unique(assist
     assert duplicate.status_code == 409
 
 
-def test_a_viewer_that_lost_the_stream_resumes_through_the_turn_it_remembers(gated):
+@pytest.mark.parametrize('cursor', [0, 2])
+def test_a_viewer_that_lost_the_stream_resumes_through_the_turn_it_remembers(gated, monkeypatch, cursor):
     """Reconnecting between two turns still finds the chain.
 
     The viewer knows the turn it was watching, not the one that started while it
@@ -285,14 +474,26 @@ def test_a_viewer_that_lost_the_stream_resumes_through_the_turn_it_remembers(gat
         # A turn from somewhere else is still refused: only this chain's own
         # finished turn is enough to find this chain.
         assert client.get(path + f'/turns/{uuid4()}/events').status_code == 404
-        with client.stream('GET', path + f'/turns/{first}/events') as response:
-            assert response.status_code == 200
+        attached = threading.Event()
+        follow = agent.RunEvents.follow
+
+        async def observe(events, after=0, **kwargs):
+            async for chunk in follow(events, after, **kwargs):
+                yield chunk
+                attached.set()
+
+        monkeypatch.setattr(agent.RunEvents, 'follow', observe)
+        reconnect = pool.submit(client.get, path + f'/turns/{first}/events?after={cursor}')
+        try:
+            assert attached.wait(3), 'No replay while the second turn was active'
+        finally:
             gates['再补一句'].set()
-            lines = [line for line in response.iter_lines() if line.startswith('data: ')]
-        resumed = [json.loads(line[6:]) for line in lines]
+        response = reconnect.result(timeout=10)
+        assert response.status_code == 200
+        resumed = frames(response)
         whole = frames(running.result(timeout=10))
 
-    assert resumed == whole
+    assert resumed == whole[cursor:]
     assert [context for context in contexts] == ['先做这个', '再补一句']
 
 
@@ -401,8 +602,10 @@ def test_stop_and_interruption_of_a_dispatched_turn_keep_its_duration(gated, man
         assert wait_until(lambda: 'b' in contexts)
         manual.advance(250)
         assert client.post(path + f'/turns/{stopped}/stop').status_code == 200
-        frames(running.result(timeout=10))
+        ends = [event for event in frames(running.result(timeout=10)) if event['type'] == 'end']
+    assert [(event['turnId'], event['nextTurnId']) for event in ends] == [(plain, stopped), (stopped, None)]
     done = replies(client, path)
+    assert ends[-1]['conversation']['messages'][-1] == done[1]
     assert [item['status'] for item in done] == ['complete', 'stopped']
     assert done[1]['durationMs'] == 250 and done[1]['startedAt'] and done[1]['finishedAt']
     assert trace_of(client, path)[stopped]['durationMs'] == 250
@@ -417,3 +620,92 @@ def test_stop_and_interruption_of_a_dispatched_turn_keep_its_duration(gated, man
     last = replies(client, path)[-1]
     assert last['status'] == 'interrupted' and last['durationMs'] == 250
     assert trace_of(client, path)[failed]['durationMs'] == 250
+
+
+def test_background_dispatch_preserves_draft_saved_after_queueing(gated):
+    client, path, contexts, gates = gated
+    cid = client.get(path).json()['conversationId']
+    other, first, second = (str(uuid4()) for _ in range(3))
+    draft = dict(conversationId=cid, draft='Keep this draft', draftContent=[{'type': 'text', 'text': 'Keep this draft'}],
+                 skills=['screenplay'], assets=[{'id': str(uuid4()), 'name': 'notes.txt'}])
+    with ThreadPoolExecutor() as pool:
+        pending = start_chain(pool, client, path, cid, first, second, gates, contexts)
+        try:
+            assert client.put(path + '/draft', json=draft).status_code == 200
+            assert client.post(path + '/conversations', json={'id': other}).status_code == 200
+            gates['a'].set()
+            assert wait_until(lambda: 'b' in gates)
+            saved = client.get(path + '/conversations/' + cid).json()
+            assert saved['activeTurnId'] == second
+            assert {key: saved[key] for key in draft} == draft
+        finally:
+            for gate in gates.values():
+                gate.set()
+        assert frames(pending.result(timeout=5))[-1]['error'] is None
+    assert client.get(path).json()['conversationId'] == other
+    reopened = client.post(path + '/conversations/' + cid + '/activate').json()
+    assert {key: reopened[key] for key in draft} == draft
+
+
+def test_turn_event_conversations_use_the_initiating_client_draft_partition(gated):
+    client, path, contexts, gates = gated
+    cid = client.get(path).json()['conversationId']
+    header_a = {'X-OpenDirector-Client-Partition': 'client-a'}
+    assert client.put(path + '/draft', json={'conversationId': cid, 'draft': 'default secret'}).status_code == 200
+    turn = str(uuid4())
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', headers=header_a, json={
+            'id': turn, 'runtime': 'default', 'conversationId': cid, 'text': 'a'})
+        assert wait_until(lambda: 'a' in contexts)
+        gates['a'].set()
+        response = running.result(timeout=10)
+    assert response.status_code == 200, response.text
+    events = frames(response)
+    start = next(event for event in events if event['type'] == 'start')
+    end = next(event for event in events if event['type'] == 'end')
+    assert start['conversation']['draft'] == ''
+    assert end['conversation']['draft'] == ''
+
+
+def test_background_dispatch_uses_the_queued_client_draft_partition(gated, monkeypatch):
+    attached = threading.Event()
+    follow = agent.RunEvents.follow
+
+    async def observe(self, *args, **kwargs):
+        if kwargs.get('client_id') == 'client-b':
+            attached.set()
+        async for frame in follow(self, *args, **kwargs):
+            yield frame
+
+    monkeypatch.setattr(agent.RunEvents, 'follow', observe)
+    client, path, contexts, gates = gated
+    cid = client.get(path).json()['conversationId']
+    header_a = {'X-OpenDirector-Client-Partition': 'client-a'}
+    header_b = {'X-OpenDirector-Client-Partition': 'client-b'}
+    assert client.put(path + '/draft', json={'conversationId': cid, 'draft': 'default secret'}).status_code == 200
+    assert client.put(path + '/draft', headers=header_b,
+                      json={'conversationId': cid, 'draft': 'b draft'}).status_code == 200
+    first, second = str(uuid4()), str(uuid4())
+    with ThreadPoolExecutor() as pool:
+        running = pool.submit(client.post, path + '/turns', headers=header_a, json={
+            'id': first, 'runtime': 'default', 'conversationId': cid, 'text': 'a'})
+        assert wait_until(lambda: 'a' in contexts)
+        queued = client.post(path + '/messages', headers=header_b, json={
+            'id': second, 'runtime': 'default', 'conversationId': cid, 'text': 'b'})
+        assert queued.status_code == 202, queued.text
+        gates['a'].set()
+        assert wait_until(lambda: 'b' in contexts)
+        viewer = pool.submit(client.get, path + f'/turns/{second}/events', headers=header_b)
+        try:
+            assert attached.wait(5)
+        finally:
+            gates['b'].set()
+        response = running.result(timeout=10)
+    assert response.status_code == 200, response.text
+    assert 'b draft' not in response.text
+    events = frames(viewer.result(timeout=10))
+    assert events[0]['conversation']['draft'] == ''
+    next_end = next(event for event in events if event['type'] == 'end' and event.get('nextTurnId') == second)
+    final_end = next(event for event in events if event['type'] == 'end' and event['turnId'] == second)
+    assert next_end['conversation']['draft'] == 'b draft'
+    assert final_end['conversation']['draft'] == 'b draft'

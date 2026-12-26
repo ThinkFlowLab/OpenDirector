@@ -5,8 +5,11 @@ GenerationRuntime; every business write publishes a creation commit.
 """
 import asyncio
 from contextvars import ContextVar
-from datetime import datetime, timezone
-import hashlib
+from datetime import datetime, timedelta, timezone
+from functools import cache, partial
+from hashlib import sha256
+import hmac
+import logging
 import re
 import secrets
 from uuid import uuid4, uuid5
@@ -14,25 +17,38 @@ from uuid import uuid4, uuid5
 from filelock import FileLock, Timeout
 
 from opendirector.application.library.creation_assets import CreationAssets
-from opendirector.application.creation.creation_canvas import CreationCanvas, asset_ref, current_generation_inputs, visible_item_ids
+from opendirector.application.creation.creation_canvas import CreationCanvas, asset_ref, current_generation_inputs, resolved_inputs, visible_item_ids
 from opendirector.application.library.voice_library import VoiceLibrary
 from opendirector.application.providers.model_availability import ModelAvailability, generation_request
-from opendirector.application.creation.generation_runtime import GenerationRuntime, _self_hosted_video
+from opendirector.application.creation.generation_runtime import GenerationRuntime, SubmissionCancelled, retry_storage_lock
+from opendirector.application.providers.harness_login import guard_harness_login
+from opendirector.application.creation.linked_generation import GenerationInputs
 from opendirector.domain.creation.assets import AssetProvenance
 from opendirector.domain.creation.canvas import TextCanvasItem, ImageCanvasItem, VideoCanvasItem, AudioCanvasItem
 from opendirector.domain.creation.base import ObjectVersion
 from opendirector.domain.creation.commands import CommandReceipt, command_fingerprint
 from opendirector.domain.creation.commands import parse_command
-from opendirector.domain.creation.generation import (DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
-                                                     reference_music_seconds, validate_generation)
+from opendirector.domain.creation.generation import (
+    resolve_h3_timeline_guide, DEFAULT_MUSIC_SECONDS, InputSnapshot, Job, ResultVersion, execution_spec,
+    is_kling_draft, reference_music_seconds, validate_generation)
 from opendirector.domain.creation.models import ModelConfigPublic, ModelSnapshot
+from opendirector.domain.creation.harness_sources import (
+    HARNESS_CAPABILITIES, HARNESS_CONFIG_KINDS, HARNESS_PROTOCOL, capability_fingerprint, harness_config_id, harness_runtime,
+    pipeline_harness_source_changed,
+)
 from opendirector.domain.creation.project import ProjectSnapshot
+from opendirector.domain.creation.plan_guides import GUIDE_MISMATCH, submission_matches
 from opendirector.domain.creation.validation import ContractError
+from opendirector.domain.generation import GenerationError, GenerationFailure
 from opendirector.domain.media.image_presets import preset_prompt
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.providers.minimax_speech import is_minimax_speech
+from opendirector.domain.providers import bailian, higgsfield, kling_models
+from opendirector.domain.providers.runninghub_models import runninghub_parameters
+from opendirector.domain.generation import GenerationFailure
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.rule_facts import duration_matches
+from opendirector.domain.providers.video_capabilities import H3_STANDARD_VIDEO_SECONDS
 from opendirector.domain.media.video_output import apply_video_resolution
 from opendirector.domain.voices import voice_library_capabilities
 from opendirector.ports.gateway import gateway
@@ -41,11 +57,28 @@ from opendirector.integrations.fasth3 import control_parameters, video_parameter
 from opendirector.integrations.vllm_omni import FPS, video_frame_parameters
 from opendirector.integrations.model_adapters import capabilities_of
 from opendirector.integrations.providers import GenerationProviders, artifact_kind
+from opendirector.integrations.reference_inputs import reference_content
 from opendirector.media.filenames import with_extension
 
+logger = logging.getLogger(__name__)
 _INPUTS = ContextVar('creation_generation_inputs', default=None)
+_HARNESS_REVERIFY = 'Harness 环境已变化，请在设置中重新验证。'
+_HARNESS_EXPIRED = GenerationFailure(category='input', stage='submit',
+    providerCode='harness_settings_changed', providerStatus='failed', message=_HARNESS_REVERIFY,
+    suggestion='请在设置中重新验证 Harness，然后发起新的生成。')
 # Connection facts a job freezes for a helper model; credentials stay in the model settings.
 SNAPSHOT_KEYS = ('kind', 'modelId', 'url', 'protocol', 'connectionType')
+
+
+def draft_connection(config):
+    scope = f"{config['protocol']}:{config['id']}".encode()
+    key = config['apiKey'].partition(':')[0] if config['protocol'] == 'higgsfield_open' else config['apiKey']
+    return hmac.digest(key.encode(), scope, 'sha256').hex()
+
+
+def draft_connection_matches(config, job):
+    saved = job.adapterParameters.get('connectionId')
+    return isinstance(saved, str) and saved.isascii() and hmac.compare_digest(saved, draft_connection(config))
 
 
 def version(kind, obj):
@@ -66,22 +99,27 @@ class ProviderMedia:
         self.runtime = runtime
 
     def asset(self, project_id, asset_id):
-        stream, asset = self.runtime.assets.open_media(project_id, asset_id)
-        with stream:
-            metadata = media_record(asset)
-            job = _INPUTS.get()
-            if job and str(job.projectId) == str(project_id):
-                frozen = next((r for r in job.inputSnapshot.references if str(r.asset.assetId) == str(asset_id)), None)
-                if frozen and frozen.name:
-                    metadata['name'] = frozen.name
-            return stream.read(), metadata
+        prepared = self.runtime.media_inputs.asset(project_id, asset_id)
+        if prepared is not None:
+            data, asset = prepared
+        else:
+            stream, asset = self.runtime.assets.open_media(project_id, asset_id)
+            with stream:
+                data = stream.read()
+        metadata = media_record(asset)
+        job = _INPUTS.get()
+        if job and str(job.projectId) == str(project_id):
+            frozen = next((r for r in job.inputSnapshot.references if str(r.asset.assetId) == str(asset_id)), None)
+            if frozen and frozen.name:
+                metadata['name'] = frozen.name
+        return data, metadata
 
     def generation_task(self, project_id, job_id):
         return self.runtime.task(self.runtime.get_job(project_id, job_id))
 
     def frozen_model(self, frozen):
         """Credentials for a helper model an accepted job froze, while its connection is unchanged."""
-        config = self.runtime.configs.resolve(frozen['id'], frozen['kind'])
+        config = self.runtime.configs.resolve(frozen['id'], frozen['kind'], require_running=True)
         if any(config.get(key) != frozen.get(key) for key in SNAPSHOT_KEYS):
             raise ProjectError('已接受任务的扒谱模型配置已变化，请新建尝试。', 409)
         return config
@@ -122,19 +160,111 @@ class CreationGeneration(GenerationRuntime):
     def __init__(self, projects, configs, provider=None, *, availability=None):
         super().__init__()
         self.projects, self.configs = projects, configs
+        self.live_phases = projects.execution.phases
+        self.live_activity = projects.execution.activity
+        self.local_engines = None
         self.assets = CreationAssets(projects)
+        self.media_inputs = GenerationInputs(projects)
+        self.confirm_media = None
         self.store = ProviderMedia(self)
         self.settings = gateway().settings(projects.local.repository)
         self.provider = provider or GenerationProviders(self.store)
         self.voices = VoiceLibrary(configs)
         self.availability = availability or ModelAvailability(configs)
+        self.dispatch_cleanup: set[asyncio.Task] = set()
 
     def directory(self, project_id):
         return self.projects._published_manifest(project_id)[0]
 
+    @staticmethod
+    def _job_fingerprint(config):
+        return sha256(f"{config['verificationFingerprint']}:{config['capabilityRevision']}".encode()).hexdigest()
+
+    def pipeline_harness_proofs(self, active_harness, specs):
+        sources = {harness_config_id(active_harness, kind) for kind in HARNESS_CAPABILITIES.get(active_harness, ())}
+        if not sources or not any(str(spec.modelConfigId) in sources for spec in specs):
+            return {}
+        return {config['id']: self._job_fingerprint(config)
+                for config in self.configs.verified_harness_configs(active_harness)}
+
+    def _pipeline_cancelled(self, project_id, batch_id):
+        pipelines = getattr(self, 'pipelines', None)
+        return bool(batch_id and pipelines and pipelines.cancellation_requested(project_id, batch_id))
+
+    def _check_job_before_dispatch(self, task):
+        job = self.get_job(task['projectId'], task['id'])
+        if (job is None or job.cancelRequested or job.status == 'cancelled'
+                or self._pipeline_cancelled(job.projectId, job.batchId)):
+            raise SubmissionCancelled('queued')
+
+    async def _check_harness_dispatch(self, task, model):
+        def dispatch_config():
+            with self.projects._publication_lock(task['projectId']):
+                self._check_job_before_dispatch(task)
+                return self.configs.resolve(str(model.modelConfigId), model.kind)
+
+        expected = model.harnessVerificationFingerprint
+        try:
+            if expected is None:
+                raise ProjectError(_HARNESS_REVERIFY, 409)
+            selected = {'model_id': model.harnessModelId} if model.harnessModelExplicit else {}
+            environment = await asyncio.to_thread(
+                gateway().harness_generation_environment, self.configs, harness_runtime(model.url), **selected)
+            current = await retry_storage_lock(dispatch_config)
+            observed = self._checked_harness_model(current, environment)
+            if model.harnessModelExplicit:
+                if model.harnessModelId != observed['harnessModelId']:
+                    raise ProjectError('所选 Harness 模型不可用，请在助手中重新选择模型。', 409, code='harness_model_unavailable')
+                observed['harnessModelExplicit'] = True
+            if self._job_fingerprint(current) != expected:
+                raise ProjectError(_HARNESS_REVERIFY, 409)
+        except ProjectError as error:
+            await retry_storage_lock(self._check_job_before_dispatch, task)
+            if error.code == 'harness_catalog_timeout':
+                raise GenerationError(GenerationFailure(category='temporary', stage='submit',
+                    providerCode=error.code, providerStatus='failed', message=str(error),
+                    suggestion='可以保留当前能力验证。')) from error
+            if error.code == 'harness_model_unavailable':
+                raise GenerationError(GenerationFailure(category='provider', stage='submit',
+                    providerCode=error.code, providerStatus='failed', message=str(error),
+                    suggestion='请选择可用的 Harness 模型后重试。'), 409) from error
+            raise GenerationError(_HARNESS_EXPIRED, 409) from error
+        return observed
+
+    async def _produce(self, config, task, submitted, result_ready, cache):
+        if task['protocol'] != HARNESS_PROTOCOL:
+            return await super()._produce(config, task, submitted, result_ready, cache)
+        assets = [{'id': ident} for ident in task['referenceIds']]
+        prompt = await asyncio.to_thread(reference_content, self.store, task['projectId'],
+            {'text': task['prompt'], 'content': task['promptContent'], 'assets': assets}, enforce_http_budget=False)
+        parameters = task['parameters']
+        model = _INPUTS.get().inputSnapshot.model
+        observed = await self._check_harness_dispatch(task, model)
+
+        def record_model(value):
+            if value and len(value) <= 200 and value.strip() and value.isprintable():
+                task['harnessExecutionModelId'] = value
+
+        async def before_dispatch(*, reported_model=None):
+            current = await self._check_harness_dispatch(task, model)
+            record_model(reported_model)
+            task['harnessDispatchAdmitted'] = True
+            return current
+
+        async with guard_harness_login(self.configs, harness_runtime(model.url)):
+            result = await gateway().generate_with_harness(
+                {**config, **observed}, prompt, thinking=parameters.get('thinking', 'auto'),
+                max_tokens=parameters.get('max_tokens', 8192), before_dispatch=before_dispatch, on_model=record_model)
+        return (result,)
+
     def get_job(self, project_id, job_id):
-        return next(
-            (j for j in self.projects.snapshot(project_id).jobs if str(j.id) == str(job_id)), None)
+        return self.projects.generation_job(project_id, job_id)
+
+    async def wait_for_job(self, project_id, job_id):
+        worker = self.jobs.get(str(job_id))
+        if worker is not None and worker.project_id == str(project_id):
+            await asyncio.wait((worker.future,))
+        return await retry_storage_lock(self.get_job, project_id, job_id)
 
     def task(self, job):
         spec, model = job.inputSnapshot.spec, job.inputSnapshot.model
@@ -142,7 +272,14 @@ class CreationGeneration(GenerationRuntime):
         # Project accepted jobs without revalidating the current speech catalog.
         profile = 'minimax-speech' if is_minimax_speech(config) else input_rules(config)['profile']
         assets = {a.id: a for a in self.projects.snapshot(job.projectId).assets}
-        reference_ids = [str(asset_id) for asset_id in transmitted_assets(job.inputSnapshot.references)]
+        segment = spec.parameters.h3Segment if spec.kind == 'video' else None
+        guide = resolve_h3_timeline_guide(spec, job.inputSnapshot.references)
+        guide_inputs = {'h3Segment': True} if segment is not None else {}
+        if guide is not None:
+            guide_inputs['h3Guide'] = dict(assetId=str(guide.asset.assetId), frames=segment.sourceFrames)
+        references = tuple(item for item in job.inputSnapshot.references
+                           if guide is None or item.referenceId != guide.referenceId)
+        reference_ids = [str(asset_id) for asset_id in transmitted_assets(references)]
         content = None
         binding_content = None
         if spec.promptContent is not None:
@@ -169,6 +306,12 @@ class CreationGeneration(GenerationRuntime):
             if content is not None:
                 content.insert(0, dict(type='text', text=prefix + ('\n\n' if content else '')))
         adapter_content = {}
+        if spec.kind == 'video' and spec.parameters.seedance:
+            adapter_content['arkMedia'] = [item.model_dump() for item in spec.parameters.seedance.arkMedia]
+        if job.runningHubSucceededAt:
+            adapter_content['runningHubSucceededAt'] = job.runningHubSucceededAt.isoformat()
+        if spec.kind == 'video' and spec.arkReferenceAssetIds:
+            adapter_content['arkReferenceAssetIds'] = {str(key): value for key, value in spec.arkReferenceAssetIds.items()}
         if model.protocol in {'kling_video', 'happywan_video'}:
             prefix = 'kling' if model.protocol == 'kling_video' else 'happywan'
             adapter_content = {
@@ -188,35 +331,69 @@ class CreationGeneration(GenerationRuntime):
             externalTaskId=job.externalTaskId, providerRequestId=job.providerRequestId, assetId=str(job.asset.assetId) if job.asset else None,
             adopted=job.adopted, error=None, errorDetails=job.errorDetails.model_dump(mode='json') if job.errorDetails else None,
             inputSnapshot={'references': {str(r.asset.assetId): r.asset.fingerprint for r in job.inputSnapshot.references}},
-            technicalCheck=job.technicalCheck.model_dump(mode='json') if job.technicalCheck else None, **adapter_content)
+            technicalCheck=job.technicalCheck.model_dump(mode='json') if job.technicalCheck else None, **adapter_content, **guide_inputs)
 
     def _parameters(self, spec, config, node, records):
+        if spec.kind == 'image' and config['protocol'] == HARNESS_PROTOCOL:
+            return {}
         params = {'text': {'thinking': 'auto', 'max_tokens': 8192},
             'image': {'size': '2K', 'response_format': 'url', 'output_format': 'png'},
             'video': {'duration': 5, 'ratio': 'adaptive', 'generate_audio': True},
             'audio': {'speaker': 'zh_female_vv_uranus_bigtts', 'audio_params': {'format': 'mp3', 'sample_rate': 24000}}}[spec.kind]
         intent = spec.parameters.model_dump(exclude_none=True)
-        if spec.kind == 'video' and config['protocol'] == 'opendev_magi':
-            from opendirector.domain.providers.opendev_magi import parameters as opendev_magi_parameters
-            return opendev_magi_parameters(config, intent)
+        if config['protocol'] == 'openrouter':
+            from opendirector.domain.providers import openrouter
+            if spec.kind == 'image':
+                return openrouter.image_parameters(config, intent)
+            if spec.kind == 'video':
+                return openrouter.video_parameters(config, intent)
+        if spec.kind == 'video' and config['protocol'] in {'opendev_magi', 'sandai_magi'}:
+            from opendirector.domain.providers import opendev_magi
+            params = opendev_magi.parameters(config, intent)
+            if config['protocol'] == opendev_magi.SAND_PROTOCOL:
+                frames = opendev_magi.sand_frames(node['videoMode'], [
+                    (r['assetId'], records[r['assetId']]['kind'], r['role']) for r in node['referenceRoles']
+                ], params['referenceMediaUrls'])
+                params['sandApi'] = 'ark'
+                if frames:
+                    params['arkFrames'] = frames
+            return params
         if spec.kind == 'video' and config['protocol'] == 'higgsfield_open':
-            from opendirector.domain.providers.higgsfield import parameters as magi2_parameters
-            return magi2_parameters(config, intent, node['videoMode'],
-                                    any(records[key]['kind'] == 'image' for key in node['referenceIds']))
+            has_images = any(records[key]['kind'] == 'image' for key in node['referenceIds'])
+            params = higgsfield.parameters(config, intent, node['videoMode'], has_images)
+            if params.get('draft'):
+                params['connectionId'] = draft_connection(config)
+            return params
         if spec.kind == 'video' and config['protocol'] == 'bigmodel_video':
             from opendirector.domain.providers.bigmodel_video import cogvideo_parameters
             return {**cogvideo_parameters(config, intent), 'watermark': not self.settings.get()['removeWatermark']}
         if spec.kind == 'video' and config['protocol'] == 'happywan_video':
             from opendirector.domain.providers.happywan import parameters
             return parameters(config, intent, watermark=not self.settings.get()['removeWatermark'])
+        if spec.kind == 'video' and config['protocol'] == 'runninghub':
+            has_images = any(records[key]['kind'] == 'image' for key in node['referenceIds'])
+            return {**runninghub_parameters(config, intent, has_images),
+                    'watermark': not self.settings.get()['removeWatermark'], 'connectionId': draft_connection(config)}
         if spec.kind == 'video' and config['protocol'] == 'kling_video':
-            from opendirector.domain.providers.kling_models import kling_parameters
-            return kling_parameters(config, intent, any(records[key]['kind'] == 'image' for key in node['referenceIds']))
+            params = kling_models.kling_parameters(config, intent, any(records[key]['kind'] == 'image' for key in node['referenceIds']))
+            if params['resolution'] == '480P':
+                params['connectionId'] = draft_connection(config)
+            return params
         if spec.kind == 'text':
             params.update(thinking=intent['thinking'], max_tokens=intent['maxTokens'])
         if spec.kind == 'image':
             from opendirector.domain.media.image_output import resolve_image_output
             params['size'] = resolve_image_output(config, input_rules(config), intent)
+            if config['protocol'] == 'comfyui':
+                from opendirector.integrations.comfyui import comfy_image_sampling
+                params = dict(size=params['size'], seed=new_seed(), **comfy_image_sampling(config))
+            if input_rules(config)['profile'] == 'vllm-omni-moss-image':
+                if adapter := config.get('imageAdapter'):
+                    params.update(adapter['sampling'], imageAdapterId=adapter['id'])
+                elif config['modelId'] == 'moss-image-sft-8step':
+                    params.update(num_inference_steps=8, guidance_scale=1.0, flow_shift=5.0)
+                else:
+                    params.update(num_inference_steps=50, guidance_scale=3.0, flow_shift=5.0)
             if input_rules(config)['profile'] == 'openai-gpt-image' and spec.parameters.quality != 'auto':
                 params['quality'] = spec.parameters.quality
             if (input_rules(config)['profile'] == 'vllm-omni-image'
@@ -261,6 +438,8 @@ class CreationGeneration(GenerationRuntime):
                 params['voice'] = intent['voice']
             if intent.get('outputVideo'):
                 params['output_video'] = True
+        elif spec.kind == 'audio' and input_rules(config)['profile'] == 'bailian-speech':
+            params = dict(voice=intent.get('voice') or bailian.DEFAULT_VOICE)
         elif spec.kind == 'audio' and intent.get('voice'):
             params['voice' if config['protocol'] == 'openai' else 'speaker'] = intent['voice']
         if spec.kind == 'video':
@@ -273,13 +452,19 @@ class CreationGeneration(GenerationRuntime):
             control = rules['profile'] == 'fasth3-omni' and node.get('videoMode') == 'control'
             if control:
                 params = control_parameters(node, records, resolution=str(intent.get('resolution', 'auto')).upper())
-                params['seed'] = new_seed()
+                params['seed'] = spec.parameters.seed if spec.parameters.seed is not None else new_seed()
                 seconds = None  # The control video sets the length.
             elif rules['profile'] == 'fasth3-omni':
-                params = video_parameters(node, records, duration_seconds=seconds)
+                maximum = H3_STANDARD_VIDEO_SECONDS[1]
+                if config.get('videoAdapter') == 'fasth3':
+                    outputs = rules['videoCapabilities']['outputs']
+                    maximum = max(maximum, max(max(output['durations']) for output in outputs))
+                params = video_parameters(node, records, duration_seconds=seconds, max_duration=maximum)
                 if config.get('videoAdapter') == 'fasth3_dual' and node.get('videoMode') == 'first_frame':
                     params['num_inference_steps'] = 20
-                params['seed'] = new_seed()
+                params['seed'] = spec.parameters.seed if spec.parameters.seed is not None else new_seed()
+                if spec.parameters.h3Segment is None:
+                    params.pop('num_frames', None)
             elif rules['profile'] == 'standard-video':
                 params = {}
             if seconds is None and config.get('videoCapabilities') and not control:
@@ -292,6 +477,28 @@ class CreationGeneration(GenerationRuntime):
                 # 2.5 rejects an explicit ratio on first/last frames: the keyframe
                 # image decides the output ratio, so the request must say adaptive.
                 params['ratio'] = 'adaptive'
+            if rules['profile'] == 'seedance-2.6':
+                options = spec.parameters.seedance
+                params.update(output_format=spec.parameters.outputFormat or 'mp4',
+                              return_last_frame=spec.parameters.returnLastFrame)
+                if spec.parameters.autoDuration:
+                    params['duration'] = -1
+                if node['videoMode'] == 'first_frame' and any(records[key]['kind'] == 'image' for key in node['referenceIds']):
+                    params['ratio'] = 'adaptive'
+                if options:
+                    if options.arkMedia and node['videoMode'] == 'first_frame':
+                        params['ratio'] = 'adaptive'
+                    if options.priority:
+                        params['priority'] = options.priority
+                    if options.taskType != 'auto':
+                        params['omni_reference_task_type'] = options.taskType
+                    if options.taskType in {'edit', 'extend'}:
+                        params['ratio'] = 'adaptive'
+                    if options.taskType == 'edit':
+                        params['duration'] = -1
+                    if options.webSearch:
+                        params['tools'] = [{'type': 'web_search'}]
+                    params['execution_expires_after'] = options.expiresAfter
             output = dict(intent)
             if output.get('resolution') == 'auto' and output.get('aspectRatio') and rules['profile'] in {'standard-video', 'fasth3-omni', 'vllm-omni-h3'}:
                 if node.get('videoMode') == 'continuation':
@@ -314,7 +521,8 @@ class CreationGeneration(GenerationRuntime):
             else:
                 apply_video_resolution(params, node, records, config, output)
             if rules['profile'] in {'vllm-omni-h3', 'fasth3-omni'} and 'duration' in params:
-                params.update(video_frame_parameters(params['duration'], params.get('fps', FPS)))
+                segment_frames = params.get('num_frames') if rules['profile'] == 'fasth3-omni' and spec.parameters.h3Segment is not None else None
+                params.update(video_frame_parameters(params['duration'], params.get('fps', FPS), segment_frames))
         if spec.kind in {'image', 'video'} and config['protocol'] == 'volcengine':
             params['watermark'] = not self.settings.get()['removeWatermark']
         if spec.kind == 'image' and input_rules(config)['profile'] == 'moss-image':
@@ -333,12 +541,15 @@ class CreationGeneration(GenerationRuntime):
     @staticmethod
     def _execution(kind, parameters, config, resolved=()):
         if kind == 'text':
-            return dict(kind=kind, thinking=parameters['thinking'], maxTokens=parameters['max_tokens'])
+            return dict(kind=kind, thinking=parameters['thinking'], maxTokens=parameters['max_tokens'],
+                        **({'lengthMode': 'prompt_target'} if config['protocol'] == HARNESS_PROTOCOL else {}))
         if kind == 'image':
+            if config['protocol'] == HARNESS_PROTOCOL:
+                return dict(kind=kind, size='auto', outputFormat='auto')
             profile = input_rules(config)['profile']
             return dict(kind=kind, size=parameters['size'],
                 quality=parameters.get('quality', 'auto'),
-                responseFormat='b64_json' if profile in {'vllm-omni-image', 'vllm-omni-qwen-image'} else 'url' if config['protocol'] == 'volcengine' or profile in {'moss-image', 'minimax-h3-image', 'bigmodel-glm-image'} else None,
+                responseFormat='b64_json' if profile in {'vllm-omni-image', 'vllm-omni-qwen-image'} else 'url' if config['protocol'] == 'volcengine' or profile in {'moss-image', 'minimax-h3-image', 'bigmodel-glm-image', 'openrouter-image', 'bailian-image'} else None,
                 outputFormat='png', watermark=parameters.get('watermark_enabled', parameters.get('watermark')),
                 numInferenceSteps=parameters.get('num_inference_steps'), guidanceScale=parameters.get('guidance_scale'))
         if kind == 'audio' and parameters.get('creation_type') == 'music':
@@ -360,6 +571,8 @@ class CreationGeneration(GenerationRuntime):
                         subtitleAssetId=parameters.get('subtitleAssetId'),
                         generateSubtitles=parameters.get('generate_subtitles', True))
         if kind == 'audio':
+            if input_rules(config)['profile'] == 'bailian-speech':
+                return dict(kind=kind, voice=parameters['voice'], format='wav', sampleRate=24000)
             if input_rules(config)['profile'] in {'moss-speech', 'minimax-speech'}:
                 return dict(kind=kind, voice=parameters['voice'], format='mp3')
             if input_rules(config)['profile'] == 'zhipu-speech':
@@ -371,6 +584,8 @@ class CreationGeneration(GenerationRuntime):
             return dict(kind=kind, durationSeconds=None if parameters['duration'] == -1 else parameters['duration'],
                         resolution=parameters['resolution'], watermark=parameters['watermark'],
                         generateAudio=parameters['audio'])
+        if parameters.get('duration') == -1:
+            parameters = {k: v for k, v in parameters.items() if k != 'duration'}
         mapping = {'durationSeconds': 'duration', 'size': 'size', 'resolution': 'resolution', 'fps': 'fps',
             'numFrames': 'num_frames', 'numInferenceSteps': 'num_inference_steps', 'guidanceScale': 'guidance_scale',
             'seed': 'seed', 'watermark': 'watermark', 'generateAudio': 'generate_audio'}
@@ -383,45 +598,136 @@ class CreationGeneration(GenerationRuntime):
             raise ProjectError('参照音乐需要先把参照扒成乐谱，请在“模型接入”中添加扒谱模型（vLLM-Omni 扒谱接口）。', 409)
         return config
 
-    async def _run(self, task, pinned, config, mode='submit'):
+    @classmethod
+    def prepare_harness_model(cls, config, read_environment, model_id=None):
+        if config['protocol'] != HARNESS_PROTOCOL:
+            return None
+        explicit = bool(model_id and model_id != 'default')
+        selection = {'model_id': model_id} if explicit else {}
+        model = cls._checked_harness_model(config, read_environment(harness_runtime(config['url']), **selection))
+        model['harnessModelExplicit'] = explicit
+        return model
+
+    @classmethod
+    def with_harness_inputs(cls, config, read_environment):
+        model = cls.prepare_harness_model(config, read_environment)
+        return {**config, **model} if model is not None else config
+
+    @staticmethod
+    def _checked_harness_model(config, environment):
+        fingerprint = capability_fingerprint(environment, config['kind'])
+        if not config.get('capabilityRevision') or config.get('verificationFingerprint') != fingerprint:
+            raise ProjectError(_HARNESS_REVERIFY, 409, code='harness_settings_changed')
+        return {'id': config['id'], 'harnessModelId': environment['harnessModelId'],
+                'inputModalities': environment['inputModalities'], 'verificationFingerprint': fingerprint,
+                'capabilityRevision': config['capabilityRevision']}
+
+    def _dispatch_path(self, project_id, job_id, suffix):
+        folder = gateway().directory(gateway().child(self.projects.state_dir, 'creation-job-locks'))
+        folder.mkdir(exist_ok=True)
+        return gateway().child(folder, f'{project_id}-{job_id}.{suffix}')
+
+    def _dispatch_claim(self, project_id, job_id):
         # A durable job can be discovered by more than one API process. OS locks
         # prevent both workers from treating the same queued checkpoint as a
         # fresh paid submission; process death releases the claim automatically.
-        folder = gateway().directory(gateway().child(self.projects.state_dir, 'creation-job-locks'))
-        folder.mkdir(exist_ok=True)
-        claim = FileLock(gateway().child(folder, f"{task['projectId']}-{task['id']}.lock"), timeout=0, thread_local=False)
-        remote = None
+        return FileLock(self._dispatch_path(project_id, job_id, 'lock'), timeout=0, thread_local=False)
+
+    def _reserve_first_dispatch(self, project_id, job_id):
+        lock = FileLock(self._dispatch_path(project_id, job_id, 'dispatch-reserve.lock'),
+                        timeout=0, thread_local=False)
+        try:
+            lock.acquire()
+        except Timeout:
+            return None
+        try:
+            marker = self._dispatch_path(project_id, job_id, 'dispatch-pending')
+            if not self._undispatched(self.get_job(project_id, job_id)):
+                lock.release()
+                return None
+            fresh = not marker.exists()
+            if fresh:
+                gateway().write_json(marker, {'version': 1})
+            return lock, marker, fresh
+        except BaseException:
+            lock.release()
+            raise
+
+    async def _settle_first_dispatch(self, project_id, job_id, worker, lock, marker):
+        try:
+            await asyncio.wait((worker.future,))
+            latest = await retry_storage_lock(self.get_job, project_id, job_id)
+            if not self._undispatched(latest):
+                await retry_storage_lock(marker.unlink, missing_ok=True)
+        except Exception as error:
+            logger.warning('generation.dispatch_marker_cleanup_failed project_id=%s job_id=%s error_type=%s',
+                           project_id, job_id, type(error).__name__)
+        finally:
+            lock.release()
+
+    def _dispatch_requires_explicit_recovery(self, job):
+        failure = job.errorDetails
+        if job.status == 'interrupted' and job.phase == 'queued' and failure is not None:
+            if failure.category == 'local' and failure.stage == 'prepare':
+                return True
+        return self._dispatch_path(job.projectId, job.id, 'dispatch-pending').exists()
+
+    async def _run(self, task, pinned, config, mode='submit'):
+        claim = self._dispatch_claim(task['projectId'], task['id'])
         try:
             claim.acquire()
         except Timeout:
             return
         token = None
         try:
-            if _self_hosted_video(task):
-                endpoint = hashlib.sha256(task['baseURL'].rstrip('/').encode()).hexdigest()
-                remote = FileLock(gateway().child(folder, f'service-{endpoint}.lock'), timeout=0, thread_local=False)
-                while True:
-                    try:
-                        remote.acquire()
-                        break
-                    except Timeout:
-                        await asyncio.sleep(.1)  # Outside worker capacity and execution timeout.
-            latest = self.get_job(task['projectId'], task['id'])
+            latest = await retry_storage_lock(self.get_job, task['projectId'], task['id'])
             if latest is None or latest.status == 'succeeded':
                 return
-            task = self.task(latest)
-            mode = self.recovery(task, pinned)
+            requested_mode = mode
+            task = await retry_storage_lock(self.task, latest)
+            mode = await retry_storage_lock(self.recovery, task, pinned)
+            if mode == 'submit':
+                if requested_mode == 'submit-queued':
+                    if not self._undispatched(latest):
+                        return
+                elif requested_mode != 'submit-explicit':
+                    if requested_mode != 'submit' or await retry_storage_lock(self._dispatch_requires_explicit_recovery, latest):
+                        return
+            if requested_mode == 'download' and mode == 'remote':
+                fallback = await self._openrouter_signed_download(task, latest, pinned, mode)
+                if fallback is None:
+                    return
+                mode = 'download'
+                config = {**fallback, 'proxyMode': latest.inputSnapshot.model.proxyMode}
             if mode not in {'submit', 'remote', 'download', 'local'} or latest.cancelRequested and (latest.remoteCancellation == 'confirmed' or mode == 'submit'):
                 return
             if mode in {'submit', 'remote'} and config is None:
-                config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'])
+                config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
+            if config is None:
+                config = {**latest.inputSnapshot.model.model_dump(mode='json'), 'apiKey': '', 'authMode': 'none'}
             token = _INPUTS.set(latest)
-            await super()._run(task, pinned, config, mode)
+            if mode == 'submit':
+                try:
+                    helper = self._helper_for_job(latest, task)
+                    context = self.media_inputs.execution(latest, config, helper=helper)
+                    context.__enter__()
+                except ProjectError as error:
+                    await asyncio.to_thread(self._record_media_input_failure, task['projectId'], latest, task, pinned, error)
+                    return
+                try:
+                    await super()._run(task, pinned, config, mode)
+                finally:
+                    context.__exit__(None, None, None)
+            else:
+                await super()._run(task, pinned, config, mode)
+            finished = await retry_storage_lock(self.get_job, task['projectId'], task['id'])
+            if finished and (finished.status == 'succeeded' or
+                             finished.status in {'failed', 'cancelled'} and finished.recovery == 'retry'
+                             and not finished.resumeAllowed):
+                await asyncio.to_thread(self.media_inputs.complete, finished)
         finally:
             if token is not None:
                 _INPUTS.reset(token)
-            if remote is not None:
-                remote.release()
             claim.release()
 
     def _validate_spec_submission(
@@ -442,17 +748,31 @@ class CreationGeneration(GenerationRuntime):
         prechecked_voice=None,
         capability_identity=None,
         capability_failure=None,
+        harness_model=None,
         check_availability: bool = True,
         wrap_provider_validate: bool = False,
         resolved_inputs=None,
+        run_prepare_inputs: bool = True,
     ):
         if resolved_inputs is None:
-            config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind)
+            config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind, require_running=True)
+            if harness_model is not None and (config['id'] != harness_model['id']
+                    or config.get('capabilityRevision') != harness_model['capabilityRevision']
+                    or config.get('verificationFingerprint') != harness_model['verificationFingerprint']):
+                raise ContractError('revision_conflict', '生成来源已变化，请重新提交。', spec.id)
+            if config['protocol'] == HARNESS_PROTOCOL and capability_failure is not None:
+                raise ContractError.from_error(capability_failure, spec.id) from capability_failure
+            if harness_model is not None:
+                config = {**config, **harness_model}
+            elif config['protocol'] == HARNESS_PROTOCOL:
+                raise ContractError('revision_conflict', '生成来源已变化，请重新提交。', spec.id)
             public = ModelConfigPublic.from_service(config, self.availability.effective_input_rules(config))
             effective_spec, resolved = current_generation_inputs(snapshot, spec, public.inputRules)
             effective_spec = execution_spec(effective_spec, resolved, public.inputRules)
         else:
             config, public, effective_spec, resolved = resolved_inputs
+        if not submission_matches(snapshot, effective_spec, resolved, origin_item_id):
+            raise ContractError('reference_invalid', GUIDE_MISMATCH, origin_item_id or spec.id)
         try:
             validate_generation(effective_spec, public, resolved, submitting=True)
             if effective_spec.kind == 'audio':
@@ -471,10 +791,11 @@ class CreationGeneration(GenerationRuntime):
             if check_availability:
                 self.availability.require(config, generation_request(config, effective_spec, resolved), capability_identity)
         except (ValueError, ProjectError) as error:
-            raise ContractError.from_error(error, effective_spec.id) from error
-        for reference in resolved:
-            if reference.transmission != 'context_only':
-                self.assets.reference_available(snapshot.project.id, reference.asset.assetId)
+            raise ContractError.from_error(error, effective_spec.id, model_protocol=public.protocol) from error
+        prepared = self.media_inputs.current.get()
+        for asset_id in transmitted_assets(resolved):
+            if not prepared or str(asset_id) not in prepared[1]:
+                self.assets.reference_available(snapshot.project.id, asset_id)
         try:
             self.provider.validate(effective_spec.kind, config)
         except ProjectError as error:
@@ -490,7 +811,12 @@ class CreationGeneration(GenerationRuntime):
             spec=effective_spec.model_copy(update={'purpose': 'generation', 'currentResultId': None}),
             model=ModelSnapshot(
                 modelConfigId=public.id,
+                **(self.local_engines.job_metadata(config) if self.local_engines else {}),
                 inputRules=public.inputRules,
+                **({'harnessModelId': config['harnessModelId'], 'inputModalities': config['inputModalities'],
+                    'harnessModelExplicit': config.get('harnessModelExplicit', False),
+                    'harnessVerificationFingerprint': self._job_fingerprint(config)}
+                   if config['protocol'] == HARNESS_PROTOCOL else {}),
                 **{k: getattr(public, k) for k in ('kind', 'modelId', 'url', 'protocol', 'connectionType', 'proxyMode', 'videoAdapter')},
             ),
             references=resolved,
@@ -514,7 +840,10 @@ class CreationGeneration(GenerationRuntime):
         )
         task = self.task(stub)
         try:
-            if hasattr(self.provider, 'prepare_inputs'):
+            if run_prepare_inputs and config['protocol'] != HARNESS_PROTOCOL and hasattr(self.provider, 'prepare_inputs'):
+                if config['protocol'] == 'sandai_magi':
+                    task['parameters'] = {'referenceMediaUrls': [
+                        link.model_dump() for link in effective_spec.parameters.referenceMediaUrls]}
                 self.provider.prepare_inputs(str(snapshot.project.id), task, config)
             parameters = self._parameters(effective_spec, config, task, records)
             request_with_params = generation_request(config, effective_spec, resolved, parameters=parameters)
@@ -524,7 +853,74 @@ class CreationGeneration(GenerationRuntime):
             raise ContractError.from_error(error, effective_spec.id) from error
         return config, public, effective_spec, resolved, stub, parameters, request_with_params
 
-    def precheck(self, snapshot: ProjectSnapshot, spec_ids: tuple) -> dict:
+    def _helper_for_spec(self, spec, resolved):
+        if (spec is not None and spec.kind == 'audio'
+                and getattr(spec.parameters, 'creationType', None) == 'music'
+                and any(r.asset.kind == 'audio' and r.transmission != 'context_only' for r in resolved)):
+            return self._score_model()
+        return None
+
+    def _helper_for_job(self, job, task=None):
+        if self.media_inputs.recovery_scope(job.projectId, job.id) is None:
+            return None
+        score = ((task if task is not None else self.task(job)).get('parameters') or {}).get('score_model')
+        if not score:
+            return None
+        live = next((item for item in self.configs.list() if item.get('id') == score.get('id')), None)
+        keys = ('id', 'modelId', 'url', 'protocol', 'connectionType')
+        if live is None or {k: live.get(k) for k in keys} != {k: score.get(k) for k in keys}:
+            raise ProjectError('生成输入已变化，请重新检查。', 409, code='storage_unavailable')
+        return live
+
+    def _record_media_input_failure(self, project_id, job, task, pinned, error):
+        renewable = error.code == 'media_consent_required'
+        task.update(status='interrupted', recovery='submit' if renewable else 'review',
+                    resumeAllowed=renewable)
+        if job.phase == 'queued':
+            from opendirector.domain.generation import GenerationFailure
+            task['errorDetails'] = GenerationFailure(
+                category='permission' if renewable else 'local', stage='submit',
+                providerCode='media_consent_required' if renewable else 'media_input_unavailable',
+                message=str(error),
+                suggestion='恢复原任务并确认发送范围。' if renewable else '请核对原任务的固定输入。',
+            ).model_dump(mode='json')
+        self.checkpoint(project_id, task, pinned)
+
+    def _media_scope(self, snapshot, config, resolved, *, spec=None, retained=()):
+        if not resolved:
+            return None
+        helper = self._helper_for_spec(spec, resolved)
+        main_local = bool(self.local_engines and self.local_engines.job_metadata(config))
+        helper_local = True if helper is None else bool(self.local_engines and self.local_engines.job_metadata(helper))
+        return self.media_inputs.scope(snapshot, transmitted_assets(resolved), config,
+                                       local=main_local and helper_local, helper=helper, retained=retained)
+
+    def disclosure(self, command):
+        if command.type == 'generation.submit':
+            return self.media_scope(command)
+        if command.type == 'job.recover':
+            return self.media_inputs.recovery_scope(command.projectId, command.payload.jobId)
+        if command.type in {'pipeline.start', 'pipeline.resume', 'pipeline.retry'}:
+            return self.pipelines.media_scope(command)
+        raise ProjectError('无效的任务命令。', 400, code='invalid_input')
+
+    def media_scope(self, command, *, snapshot=None, retained=()):
+        snapshot = snapshot or self.projects.snapshot(command.projectId)
+        if command.payload.sourceDraftJobId:
+            return None
+        return self.spec_media_scope(snapshot, command.payload.specId, retained=retained)
+
+    def spec_media_scope(self, snapshot, spec_id, *, retained=(), excluded_ids=frozenset()):
+        spec = next((s for s in snapshot.generationSpecs if s.id == spec_id), None)
+        if not spec or not spec.modelConfigId:
+            return None
+        config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind,
+                                      require_running=True)
+        public = ModelConfigPublic.from_service(config, self.availability.effective_input_rules(config))
+        resolved = resolved_inputs(snapshot, spec.id, public.inputRules, excluded_ids=excluded_ids)
+        return self._media_scope(snapshot, config, resolved, spec=spec, retained=retained)
+
+    def precheck(self, snapshot: ProjectSnapshot, spec_ids: tuple, *, active_harness=None, harness_model=None) -> dict:
         specs_by_id = {spec.id: spec for spec in snapshot.generationSpecs}
         for spec_id in spec_ids:
             if spec_id not in specs_by_id:
@@ -532,6 +928,8 @@ class CreationGeneration(GenerationRuntime):
         assets_by_id = {asset.id: asset for asset in snapshot.assets}
         records = {str(asset.id): media_record(asset) for asset in snapshot.assets}
         presentation = snapshot.model_dump(mode='json')
+        selection = {'model_id': harness_model} if harness_model and harness_model != 'default' else {}
+        read_environment = cache(partial(gateway().harness_generation_environment, self.configs, **selection))
 
         items = []
         by_kind: dict[str, int] = {}
@@ -585,7 +983,10 @@ class CreationGeneration(GenerationRuntime):
                 issues.append({'code': 'invalid_input', 'message': '请选择生成模型。', 'objectId': str(spec.id)})
             else:
                 try:
-                    config = self.configs.resolve(str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind)
+                    config = self.configs.resolve(
+                        str(spec.modelConfigId), 'agent' if spec.kind == 'text' else spec.kind,
+                        require_running=True, active_harness=active_harness)
+                    config = self.with_harness_inputs(config, read_environment)
                     rules_dict = self.availability.effective_input_rules(config)
                     public = ModelConfigPublic.from_service(config, rules_dict)
                     by_connection[public.connectionType] = by_connection.get(public.connectionType, 0) + 1
@@ -601,7 +1002,7 @@ class CreationGeneration(GenerationRuntime):
 
             if inputs_ready:
                 try:
-                    _, _, effective_spec, resolved, _, parameters, request_with_params = self._validate_spec_submission(
+                    _, _, effective_spec, resolved, _, parameters, request_with_params = self._precheck_inputs(
                         snapshot,
                         effective_spec,
                         records=records,
@@ -616,6 +1017,11 @@ class CreationGeneration(GenerationRuntime):
                     )
                 except (ContractError, ProjectError, ValueError) as error:
                     converted = ContractError.from_error(error, spec.id).issue.model_dump(mode='json')
+                    if isinstance(error, ProjectError) and error.code in {
+                            'source_offline', 'source_unauthorized', 'source_unbound', 'content_changed', 'media_verifying'}:
+                        converted['code'] = error.code
+                        if error.details:
+                            converted.update(error.details)
                     converted['objectId'] = converted.get('objectId') or str(spec.id)
                     issues.append(converted)
 
@@ -707,7 +1113,74 @@ class CreationGeneration(GenerationRuntime):
             'items': items,
         }
 
-    def prepare(self, command, *, session=None, source='ui', agent_origin=None):
+    def _precheck_inputs(self, snapshot, spec, **kwargs):
+        config, _, _, resolved = kwargs['resolved_inputs']
+        scope = self._media_scope(snapshot, config, resolved)
+        if not scope:
+            return self._validate_spec_submission(snapshot, spec, **kwargs)
+        self.media_inputs.require_ready(snapshot, scope)
+        with self.media_inputs.use(snapshot, scope):
+            return self._validate_spec_submission(snapshot, spec, **kwargs)
+
+    def _finalize_draft(self, snapshot, command, agent_origin, consent_job_id):
+        payload = command.payload
+        draft = next((job for job in snapshot.jobs if job.id == payload.sourceDraftJobId), None)
+        if not draft or not is_kling_draft(draft) or draft.inputSnapshot.spec.id != payload.specId:
+            raise ContractError('runninghub_draft', '请选择该节点已成功生成的 Kling 4.5 Preview 480P 样片。', payload.sourceDraftJobId)
+        now = datetime.now(timezone.utc)
+        unknown = None
+        for existing in snapshot.jobs:
+            if existing.inputSnapshot.sourceDraftJobId != draft.id:
+                continue
+            if (existing.errorDetails and existing.errorDetails.stage == 'submit'
+                    and (existing.errorDetails.providerCode or '').lower() == 'draft_expired'):
+                raise ContractError('draft_expired', '供应商已确认样片过期，已保存的视频仍可使用。', draft.id)
+            if (existing.recovery == 'review' and not existing.resumeAllowed and not existing.externalTaskId
+                    and existing.errorDetails and existing.errorDetails.category == 'submission_unknown'):
+                unknown = existing.id
+                continue
+            if existing.status in {'queued', 'running', 'succeeded'} or existing.recovery != 'retry':
+                raise ContractError('draft_final_exists', '此样片已有转正任务，请查看生成历史或恢复原任务。', existing.id)
+            unknown = None
+        if unknown != payload.confirmedUnknownJobId or unknown != consent_job_id:
+            raise ContractError('submission_unknown', '转正提交结果未知。请先向供应商核实，并明确确认是否再次付费提交。', unknown or draft.id)
+        runninghub = draft.inputSnapshot.model.protocol == 'runninghub'
+        official = draft.inputSnapshot.model.protocol == 'kling_video'
+        if official and now.timestamp() * 1000 >= draft.klingDraftOutput.expiresAt:
+            raise ContractError('draft_expired', '样片已过期，已保存的视频仍可使用。', draft.id)
+        if runninghub and not timedelta() <= now - draft.runningHubSucceededAt < timedelta(days=14):
+            raise ContractError('runninghub_expired', '样片转正仅在生成成功后的 14 天内有效。', draft.id)
+        model = draft.inputSnapshot.model
+        try:
+            config = self.configs.resolve(str(model.modelConfigId), 'video', require_running=True)
+        except ProjectError:
+            config = None
+        if (not config or config['protocol'] != model.protocol or config['modelId'] != model.modelId
+                or config['url'] != model.url or not draft_connection_matches(config, draft)):
+            if official:
+                raise ContractError('kling_draft_account', '请恢复生成样片时的可灵开放平台连接和 API Key。', draft.id)
+            if not runninghub:
+                raise ContractError('higgsfield_draft_account', '请恢复生成样片时的 Higgsfield Open 连接和 API Key ID。', draft.id)
+            raise ContractError('runninghub_account', '请恢复生成样片时的 RunningHub 服务和 API Key。', draft.id)
+        self.provider.validate('video', config)
+        spec = draft.inputSnapshot.spec
+        final_spec = spec.model_copy(update={'parameters': spec.parameters.model_copy(update={'resolution': '1080P'})})
+        inputs = draft.inputSnapshot.model_copy(update={'spec': final_spec, 'sourceDraftJobId': draft.id})
+        parameters = {**draft.adapterParameters, 'sourceTaskId': draft.externalTaskId, 'resolution': '1080P'}
+        if official:
+            parameters.update(operation='draft-to-video', route=kling_models.DRAFT_ROUTE, draftId=draft.klingDraftOutput.id)
+        elif runninghub:
+            parameters.update(operation='draft', watermark=not self.settings.get()['removeWatermark'])
+        else:
+            parameters.update(operation='finalize-draft', draft=False)
+        return Job(id=uuid5(command.commandId, 'job'), projectId=snapshot.project.id, createdAt=now,
+                   inputSnapshot=inputs, inputFingerprint=inputs.fingerprint(), adapterParameters=parameters,
+                   execution=self._execution('video', parameters, config), adoptionPolicy='candidate_only',
+                   originItemId=payload.originItemId, previousJobId=unknown or payload.previousJobId,
+                   **({'agentRunId': agent_origin[0], 'agentCallId': agent_origin[1]} if agent_origin else {}))
+
+    def prepare(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None,
+                active_harness=None, pipeline_source=None, retained_media=None):
         replay = self.projects.replay(command)
         if replay is not None:
             return replay
@@ -716,34 +1189,63 @@ class CreationGeneration(GenerationRuntime):
         # again under commit so a slow/offline provider cannot freeze editing.
         initial = self.projects.snapshot(command.projectId)
         voice_spec = next((spec for spec in initial.generationSpecs if spec.id == command.payload.specId), None)
+        if voice_spec is not None and pipeline_harness_source_changed(pipeline_source, voice_spec.id, voice_spec.modelConfigId):
+            raise ProjectError('生成来源已变化，请重新提交。', 409, code='revision_conflict')
         capability_identity = None
         capability_failure = None
-        if voice_spec is not None and voice_spec.modelConfigId:
+        harness_model = None
+        if not command.payload.sourceDraftJobId and voice_spec is not None and voice_spec.modelConfigId:
             try:
-                capability_config = self.configs.resolve(str(voice_spec.modelConfigId), 'agent' if voice_spec.kind == 'text' else voice_spec.kind)
-                capability_identity = self.availability.prepare(capability_config)
+                capability_config = self.configs.resolve(
+                    str(voice_spec.modelConfigId), 'agent' if voice_spec.kind == 'text' else voice_spec.kind,
+                    require_running=True, active_harness=active_harness)
+                if (pipeline_source is not None and capability_config['protocol'] == HARNESS_PROTOCOL
+                        and self._job_fingerprint(capability_config) != pipeline_source.get('harnessVerificationFingerprint')):
+                    raise ProjectError(_HARNESS_REVERIFY, 409, code='harness_settings_changed')
+                harness_model = self.prepare_harness_model(
+                    capability_config, partial(gateway().harness_generation_environment, self.configs),
+                    command.payload.harnessModelId)
+                if capability_config['protocol'] != HARNESS_PROTOCOL:
+                    capability_identity = self.availability.prepare(capability_config)
             except ProjectError as error:
                 capability_failure = error
         voice_config, voice_failure = None, None
         if voice_spec is not None and voice_spec.kind == 'audio' and voice_spec.parameters.creationType == 'audio':
             try:
-                voice_config = self.configs.resolve(str(voice_spec.modelConfigId), 'audio')
+                voice_config = self.configs.resolve(str(voice_spec.modelConfigId), 'audio', require_running=True)
                 public = ModelConfigPublic.from_service(voice_config, input_rules(voice_config))
                 prepared_spec, references = current_generation_inputs(initial, voice_spec, public.inputRules)
                 validate_generation(prepared_spec, public, references)
                 self.voices.validate_selection(voice_config, prepared_spec.parameters.voice, prepared_spec.parameters.voiceSelection)
             except (ValueError, ProjectError) as error:
                 voice_failure = error
-        def accept(before):
+        def accept(before, *, run_prepare_inputs=True):
+            if (pipeline_source and pipeline_source['modelConfigId'] in HARNESS_CONFIG_KINDS
+                    and self._pipeline_cancelled(command.projectId, command.payload.batchId)):
+                raise ContractError('role_restricted', '流水线已取消。', command.payload.specId)
             data = before.model_dump(mode='json')
             spec_data = CreationCanvas._get(data, 'generation_spec', command.payload.specId)
-            if sum(j.inputSnapshot.spec.id == command.payload.specId and j.status in {'queued', 'running'} for j in before.jobs) >= 8:
+            count = command.payload.batchCount or 1
+            active = sum(j.inputSnapshot.spec.id == command.payload.specId and j.status in {'queued', 'running'} for j in before.jobs)
+            if active + count > 8:
                 raise ContractError('revision_conflict', '该配置的排队任务已达上限，请等待或取消原任务。', command.payload.specId)
             if command.payload.previousJobId:
                 previous = next((j for j in before.jobs if j.id == command.payload.previousJobId), None)
                 if previous is None or previous.inputSnapshot.spec.id != command.payload.specId:
                     raise ContractError('invalid_input', '新尝试必须关联同一生成配置的原任务。', command.payload.previousJobId)
+                if previous.harness_submission_unconfirmed:
+                    raise ContractError('generation_submission_unknown', '原任务是否已提交尚不明确，请先核对该任务。', previous.id)
             origin = command.payload.originItemId
+            if command.payload.sourceDraftJobId:
+                owners = {item.id for item in before.canvasItems if item.binding.role == 'generation'
+                          and item.binding.objectRef.id == command.payload.specId}
+                if origin and origin not in owners:
+                    raise ContractError('runninghub_draft', '请选择该节点已成功生成的 Kling 4.5 Preview 480P 样片。', origin)
+                for owner_id in owners:
+                    CreationCanvas._editable(data, owner_id)
+                consent = consent_job_id if source == 'ui' and session and not agent_origin else None
+                job = self._finalize_draft(before, command, agent_origin, consent)
+                return ProjectSnapshot.model_validate({**data, 'jobs': [*data['jobs'], job]})
             material = None
             if origin:
                 item = CreationCanvas._editable(data, origin)
@@ -766,31 +1268,93 @@ class CreationGeneration(GenerationRuntime):
             intermediate = ProjectSnapshot.model_validate(data)
             spec = next(s for s in intermediate.generationSpecs if s.id == old.id)
             records = {str(a.id): media_record(a) for a in before.assets}
-            config, _, effective_spec, resolved, stub, parameters, _ = self._validate_spec_submission(
-                intermediate,
-                spec,
-                records=records,
-                job_id=uuid5(command.commandId, 'job'),
-                origin_item_id=origin,
-                previous_job_id=command.payload.previousJobId,
-                agent_origin=agent_origin,
-                adoption_policy=command.payload.adoptionPolicy,
-                adoption_result_id=old.currentResultId,
-                adoption_material=material,
-                batch_id=command.payload.batchId,
-                show_additional_result=command.payload.showAdditionalResult,
-                prechecked_voice=(old, voice_spec, voice_config, voice_failure),
-                capability_identity=capability_identity,
-                capability_failure=capability_failure,
-                check_availability=capability_identity is not None,
-                wrap_provider_validate=False,
-            )
-            job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config, resolved)})
-            data['jobs'].append(job.model_dump(mode='json'))
+            for slot in range(count):
+                config, _, effective_spec, resolved, stub, parameters, _ = self._validate_spec_submission(
+                    intermediate,
+                    spec,
+                    records=records,
+                    job_id=uuid5(command.commandId, 'job' if slot == 0 else f'job:{slot}'),
+                    origin_item_id=origin,
+                    previous_job_id=command.payload.previousJobId,
+                    agent_origin=agent_origin,
+                    adoption_policy='candidate_only' if slot else command.payload.adoptionPolicy,
+                    adoption_result_id=old.currentResultId,
+                    adoption_material=material,
+                    batch_id=command.payload.batchId,
+                    show_additional_result=command.payload.showAdditionalResult or (
+                        slot > 0 and command.payload.adoptionPolicy == 'if_current'
+                        and spec.kind != 'video' and origin is not None
+                    ),
+                    prechecked_voice=(old, voice_spec, voice_config, voice_failure),
+                    capability_identity=capability_identity,
+                    capability_failure=capability_failure,
+                    harness_model=harness_model,
+                    check_availability=capability_identity is not None,
+                    wrap_provider_validate=False,
+                    run_prepare_inputs=run_prepare_inputs,
+                )
+                job = Job.model_validate({**stub.model_dump(), 'adapterParameters': parameters, 'execution': self._execution(effective_spec.kind, parameters, config, resolved)})
+                if job.inputSnapshot.model.protocol == HARNESS_PROTOCOL:
+                    unresolved = next((past for past in reversed(before.jobs)
+                        if past.harness_submission_unconfirmed
+                        and past.inputSnapshot.spec.id == spec.id
+                        and past.inputSnapshot.model.modelConfigId == job.inputSnapshot.model.modelConfigId
+                        and past.inputSnapshot.model_copy(update={'model': job.inputSnapshot.model}).fingerprint()
+                        == job.inputFingerprint), None)
+                    if unresolved:
+                        raise ContractError('generation_submission_unknown', '原任务是否已提交尚不明确，请先核对该任务。', unresolved.id)
+                data['jobs'].append(job.model_dump(mode='json'))
             return ProjectSnapshot.model_validate(data)
+        if (initial.references or retained_media) and not command.payload.sourceDraftJobId:
+            retained = retained_media['inputs'] if retained_media else ()
+            try:
+                scope = self.media_scope(command, snapshot=initial, retained=retained)
+            except (ContractError, ValueError):
+                scope = None
+            except ProjectError as error:
+                if error.code in {'storage_unavailable', 'media_consent_required'}:
+                    raise
+                scope = None
+            if retained_media and scope != retained_media:
+                from .linked_generation import consent_required
+                raise consent_required()
+            if scope:
+                if source in {'agent', 'ui'}:
+                    self.projects.verify_session(command.projectId, session)
+                def same_config():
+                    return scope == self.media_scope(command, snapshot=initial, retained=retained)
+                return self.media_inputs.freeze(
+                    initial, scope, command, session, accept, same_config, source,
+                    preflight=lambda state: accept(state, run_prepare_inputs=False),
+                )
         return self.projects.commit(command, accept, session=session, source=source)
 
-    async def execute(self, command, *, session=None, source='ui', agent_origin=None):
+    async def execute(self, command, *, session=None, source='ui', agent_origin=None, consent_job_id=None,
+                      active_harness=None, pipeline_source=None, retained_media=None):
+        options = dict(session=session, source=source, agent_origin=agent_origin,
+                       consent_job_id=consent_job_id, active_harness=active_harness,
+                       pipeline_source=pipeline_source, retained_media=retained_media)
+        try:
+            return await self._execute(command, **options)
+        except ProjectError as error:
+            if (error.code != 'media_consent_required' or source not in {'agent', 'ui'}
+                    or not session or not self.confirm_media):
+                raise
+            path, _ = self.projects._published_manifest(command.projectId)
+            with self.projects.local.lease_db_read() as db:
+                kind = self.projects._lease(db, command.projectId, path, session)
+            if source == 'ui' and kind != 'cli':
+                raise
+            scope = await asyncio.to_thread(self.disclosure, command)
+            if not scope or await self.confirm_media(scope) is not True:
+                raise
+            if scope != await asyncio.to_thread(self.disclosure, command):
+                raise ProjectError('生成依据已变化，请重新检查。', 409, code='revision_conflict')
+            self.media_inputs.confirm(session, command, scope)
+        return await self._execute(command, **options)
+
+    async def _execute(self, command, *, session, source, agent_origin, consent_job_id,
+                       active_harness, pipeline_source, retained_media):
         if command.type in {'pipeline.start', 'pipeline.pause', 'pipeline.resume',
                             'pipeline.cancel', 'pipeline.retry', 'pipeline.adopt'}:
             executor = getattr(self, 'pipelines', None)
@@ -800,6 +1364,7 @@ class CreationGeneration(GenerationRuntime):
             if command.type == 'pipeline.start':
                 execution = await executor.submit(
                     command.projectId, command.payload, command.commandId, session, input_fingerprint=fingerprint,
+                    active_harness=active_harness,
                 )
             else:
                 method = {
@@ -812,24 +1377,49 @@ class CreationGeneration(GenerationRuntime):
                 execution = await getattr(executor, method)(
                     command.projectId, command.payload, session,
                     operation_id=command.commandId, input_fingerprint=fingerprint,
+                    **({'active_harness': active_harness} if command.type == 'pipeline.retry' else {}),
                 )
             return CommandReceipt(commandId=command.commandId, projectId=command.projectId,
                                   inputFingerprint=fingerprint, status='applied',
                                   pipelineExecutionId=execution['executionId'])
         if command.type == 'generation.submit':
-            pending = asyncio.create_task(asyncio.to_thread(self.prepare, command, session=session, source=source, agent_origin=agent_origin))
+            key = (str(command.projectId), str(command.commandId))
+            fingerprint = command_fingerprint(command)
+            active = self.accepting.get(key)
+            if active is not None and not active[1].done():
+                if active[0] != fingerprint:
+                    raise ProjectError('该 commandId 已用于不同输入，请使用新的命令标识。', 409, code='command_conflict')
+                return await asyncio.shield(active[1])
+            while previous := self.accepting.get(key):
+                await asyncio.gather(asyncio.shield(previous[1]), return_exceptions=True)
+            pending = asyncio.create_task(retry_storage_lock(
+                self.prepare, command, session=session, source=source, agent_origin=agent_origin,
+                consent_job_id=consent_job_id, active_harness=active_harness,
+                pipeline_source=pipeline_source,
+                **({'retained_media': retained_media} if retained_media else {})))
+
             async def finish():
                 try:
                     receipt = await pending
-                    for job_id in receipt.jobIds:
-                        await self.recover(str(command.projectId), str(job_id))
+                    if receipt.status == 'accepted':
+                        for job_id in receipt.jobIds:
+                            try:
+                                await self._resume_accepted_job(key[0], str(job_id))
+                            except Exception as error:
+                                logger.warning('generation.dispatch_failed project_id=%s job_id=%s error_type=%s',
+                                               key[0], job_id, type(error).__name__)
+                                try:
+                                    await retry_storage_lock(self._record_dispatch_failure, key[0], str(job_id))
+                                except Exception as checkpoint_error:
+                                    logger.warning('generation.dispatch_checkpoint_failed project_id=%s job_id=%s error_type=%s',
+                                                   key[0], job_id, type(checkpoint_error).__name__)
                     return receipt
                 finally:
-                    self.accepting.pop((str(command.projectId), str(command.commandId)), None)
+                    self.accepting.pop(key, None)
             # The continuation outlives a disconnected HTTP request.
             continuation = asyncio.create_task(finish())
             continuation.add_done_callback(lambda future: future.exception() if not future.cancelled() else None)
-            self.accepting[(str(command.projectId), str(command.commandId))] = continuation
+            self.accepting[key] = (fingerprint, continuation)
             return await asyncio.shield(continuation)
         if command.type not in {'job.cancel', 'job.recover'}:
             raise ProjectError('无效的任务命令。')
@@ -847,6 +1437,15 @@ class CreationGeneration(GenerationRuntime):
         replay = self.projects.replay(command)
         if replay:
             return replay
+        if command.type == 'job.recover':
+            original = self.get_job(command.projectId, command.payload.jobId)
+            if original is not None and original.status != 'succeeded':
+                location = str(self.directory(command.projectId))
+                if self.recovery(self.task(original), location) == 'submit' and (
+                        self.disclosure(command) or self.media_inputs.requires_freeze(original)):
+                    task = self.task(original)
+                    config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
+                    self.media_inputs.validate_execution(original, config, helper=self._helper_for_job(original, task))
         receipt = await asyncio.to_thread(self.projects.commit, command, control, session=session, source=source)
         if receipt.status != 'rejected':
             if command.type == 'job.cancel':
@@ -855,18 +1454,88 @@ class CreationGeneration(GenerationRuntime):
                 await self.recover(str(command.projectId), str(command.payload.jobId), explicit=True)
         return receipt
 
+    def _undispatched(self, job):
+        if (job is None or job.status != 'queued' or job.phase != 'queued' or job.cancelRequested
+                or job.externalTaskId is not None or job.providerRequestId is not None or job.errorDetails is not None):
+            return False
+        return job.recovery == 'submit' or (
+            job.revision == 1 and bool(job.inputSnapshot.references) and self.media_inputs.requires_freeze(job))
+
+    async def _resume_accepted_job(self, project_id, job_id):
+        worker = self.jobs.get(job_id)
+        if worker is not None and not worker.future.done():
+            return
+        job = await retry_storage_lock(self.get_job, project_id, job_id)
+        if self._undispatched(job):
+            reservation = await retry_storage_lock(self._reserve_first_dispatch, project_id, job_id)
+            if reservation is None:
+                return
+            lock, marker, fresh = reservation
+            try:
+                if not fresh:
+                    try:
+                        await retry_storage_lock(self._record_dispatch_failure, project_id, job_id)
+                    except Exception as error:
+                        logger.warning('generation.dispatch_reconciliation_deferred project_id=%s job_id=%s error_type=%s',
+                                       project_id, job_id, type(error).__name__)
+                    return
+                await self.recover(project_id, job_id, queued_only=True)
+                worker = self.jobs.get(job_id)
+                if worker is not None:
+                    cleanup = asyncio.create_task(self._settle_first_dispatch(project_id, job_id, worker, lock, marker))
+                    self.dispatch_cleanup.add(cleanup)
+                    cleanup.add_done_callback(self.dispatch_cleanup.discard)
+                    lock = None
+                else:
+                    await retry_storage_lock(marker.unlink, missing_ok=True)
+            finally:
+                if lock is not None:
+                    lock.release()
+        elif (job and not job.cancelRequested and job.resumeAllowed
+              and job.recovery in {'remote', 'download', 'local'}):
+            await self.recover(project_id, job_id, allow_submit=False)
+
+    def _record_dispatch_failure(self, project_id, job_id):
+        claim = self._dispatch_claim(project_id, job_id)
+        try:
+            claim.acquire()
+        except Timeout:
+            return
+        try:
+            job = self.get_job(project_id, job_id)
+            if not self._undispatched(job):
+                return
+            failure = GenerationFailure(category='local', stage='prepare',
+                message='本地生成准备失败。', suggestion='请检查本地工程和磁盘，再恢复原任务。')
+            updated = job.model_copy(update={'status': 'interrupted', 'recovery': 'submit', 'resumeAllowed': True,
+                                             'errorDetails': failure, 'revision': job.revision + 1})
+            command = parse_command(dict(commandId=uuid4(), projectId=project_id, type='job.checkpoint',
+                expectedVersions=[version('job', job)], payload=dict(job=updated)))
+            self.projects.commit(command, lambda before: before.model_copy(
+                update={'jobs': tuple(updated if current.id == job.id else current for current in before.jobs)}),
+                source='background')
+        finally:
+            claim.release()
+
+
     def checkpoint(self, project_id, task, pinned):
         before = self.projects.snapshot(project_id)
         job = next(j for j in before.jobs if str(j.id) == task['id'])
         if job.status == 'succeeded':
             return
-        changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'providerRequestId', 'errorDetails', 'technicalCheck') if key in task}
+        submitting = task['status'] == 'running' and task['phase'] in {'queued', 'submit'} and not task.get('externalTaskId')
+        initial = _INPUTS.get()
+        if submitting and job.cancelRequested and not (initial and initial.cancelRequested):
+            raise SubmissionCancelled(job.phase)
+        changes = {key: task[key] for key in ('status', 'phase', 'recovery', 'resumeAllowed', 'externalTaskId', 'klingDraftOutput', 'runningHubSucceededAt', 'providerRequestId', 'harnessExecutionModelId', 'errorDetails', 'technicalCheck') if key in task}
         changes['adopted'] = task.get('adopted', job.adopted)
-        if changes['status'] == 'cancelled' and job.cancelRequested:
+        changes['cancelRequested'] = job.cancelRequested or bool(task.get('cancelRequested'))
+        if changes['status'] == 'cancelled' and changes['cancelRequested']:
             changes['remoteCancellation'] = ('unknown' if task.get('errorDetails') else 'requested') if task.get('externalTaskId') else 'not_requested'
             if changes['recovery'] == 'submit':
                 changes['resumeAllowed'] = False
-        if job.cancelRequested and (task.get('errorDetails') or {}).get('providerStatus') == 'cancelled':
+        if changes['cancelRequested'] and (task.get('remoteCancellation') == 'confirmed'
+                or (task.get('errorDetails') or {}).get('providerStatus') == 'cancelled'):
             changes.update(status='cancelled', remoteCancellation='confirmed', resumeAllowed=False, recovery='retry')
         updated = Job.model_validate({**job.model_dump(), **changes, 'revision': job.revision + 1})
         if updated.model_copy(update={'revision': job.revision}) == job:
@@ -879,6 +1548,10 @@ class CreationGeneration(GenerationRuntime):
         if receipt.status == 'rejected':
             code = 'revision_conflict' if receipt.issues and all(
                 issue.code == 'revision_conflict' for issue in receipt.issues) else None
+            if submitting and code == 'revision_conflict':
+                current = self.get_job(project_id, job.id)
+                if current and current.cancelRequested:
+                    raise SubmissionCancelled(current.phase)
             raise ProjectError('任务状态发生并发修改，请重新读取原任务。', 409, code=code)
 
     def _result_asset(self, task, directory):
@@ -888,6 +1561,21 @@ class CreationGeneration(GenerationRuntime):
             stream.close()
             return media_record(asset)
         return None
+
+    def _harness_output_verification(self, model):
+        if model.protocol != HARNESS_PROTOCOL:
+            return None
+        try:
+            config = self.configs.resolve(str(model.modelConfigId), model.kind)
+            proof = self._job_fingerprint(config)
+            if proof != model.harnessVerificationFingerprint:
+                return None
+            selected = {'model_id': model.harnessModelId} if model.harnessModelExplicit else {}
+            environment = gateway().harness_generation_environment(self.configs, harness_runtime(model.url), **selected)
+            self._checked_harness_model(config, environment)
+            return proof
+        except (ProjectError, OSError, TimeoutError):
+            return None
 
     def _commit_output(self, task, pinned, suffix, data):
         cache = gateway().results(pinned, task['id'])
@@ -908,13 +1596,16 @@ class CreationGeneration(GenerationRuntime):
         for extra_handle, extra_name, extra_kind, record in staged:
             self.assets.stage_output(job.projectId, extra_handle, extra_name,
                 cache.artifact_file(record), expected_kind=extra_kind)
+        adoption_proof = self._harness_output_verification(job.inputSnapshot.model)
         # Sibling results or user edits may advance the same spec between our
         # read and commit. Retry only registration of these already saved bytes;
         # eligibility is recalculated from each new snapshot, never by resending
         # the provider request or reusing an obsolete adoption decision.
         for attempt in range(16):
             try:
-                return self._register_output(task, pinned, suffix, handle, name, staged, primary_kind)
+                with self.projects.execution.registration((str(job.projectId), str(job.inputSnapshot.spec.id))):
+                    return self._register_output(task, pinned, suffix, handle, name, staged, primary_kind,
+                                                 adoption_proof=adoption_proof)
             except ProjectError as error:
                 if error.code != 'revision_conflict' or attempt == 15:
                     raise
@@ -925,7 +1616,7 @@ class CreationGeneration(GenerationRuntime):
                  if part and part != 'primary']
         return f"{name}-{'-'.join(parts)}" if parts else name
 
-    def _register_output(self, task, pinned, suffix, handle, name, staged=(), kind=None):
+    def _register_output(self, task, pinned, suffix, handle, name, staged=(), kind=None, *, adoption_proof=None):
         before = self.projects.snapshot(task['projectId'])
         job = next(j for j in before.jobs if str(j.id) == task['id'])
         if job.status == 'succeeded':
@@ -943,7 +1634,9 @@ class CreationGeneration(GenerationRuntime):
         def apply(current, asset):
             current_job = next(j for j in current.jobs if j.id == job.id)
             current_spec = next(s for s in current.generationSpecs if s.id == spec.id)
-            eligible = not current_job.cancelRequested
+            eligible = not current_job.cancelRequested and (
+                current_job.inputSnapshot.model.protocol != HARNESS_PROTOCOL
+                or not self._pipeline_cancelled(current_job.projectId, current_job.batchId))
             same_selection = current_spec.currentResultId == current_job.adoptionResultId
             try:
                 projected_spec, references = current_generation_inputs(current, current_spec, current_job.inputSnapshot.model.inputRules)
@@ -960,9 +1653,11 @@ class CreationGeneration(GenerationRuntime):
                 except ContractError:
                     eligible = False
             try:
-                selected = self.configs.resolve(str(current_spec.modelConfigId), current_job.inputSnapshot.model.kind)
+                selected = self.configs.resolve(str(current_spec.modelConfigId), current_job.inputSnapshot.model.kind, require_running=True)
                 model = current_job.inputSnapshot.model
                 eligible = eligible and (selected['url'], selected['modelId'], selected['protocol'], selected.get('videoAdapter', 'auto')) == (model.url, model.modelId, model.protocol, model.videoAdapter)
+                if eligible and model.protocol == HARNESS_PROTOCOL:
+                    eligible = adoption_proof is not None and adoption_proof == self._job_fingerprint(selected)
             except ProjectError:
                 eligible = False
             item = next((i for i in current.canvasItems if i.id == current_job.originItemId), None)
@@ -985,6 +1680,7 @@ class CreationGeneration(GenerationRuntime):
             check = self._technical_check(media_record(asset))
             completed = Job.model_validate({**current_job.model_dump(), 'status': 'succeeded', 'phase': 'complete',
                 'recovery': 'done', 'resumeAllowed': False, 'asset': asset_ref(asset), 'adopted': adopt,
+                'harnessExecutionModelId': task.get('harnessExecutionModelId', current_job.harnessExecutionModelId),
                 'technicalCheck': check, 'errorDetails': None, 'revision': current_job.revision + 1})
             adopted_spec = current_spec.model_copy(update={'currentResultId': result.id, 'revision': current_spec.revision + 1}) if adopt else current_spec
             adopted_item = item
@@ -1037,33 +1733,78 @@ class CreationGeneration(GenerationRuntime):
             position={'x': x, 'y': y}, width=width, height=height, parentId=origin.parentId,
             binding={'role': 'material', 'objectRef': asset_ref(asset)})
 
-    async def recover(self, project_id, job_id, session=None, *, explicit=False):
-        job = self.get_job(project_id, job_id)
+    @staticmethod
+    async def _openrouter_signed_download(task, job, pinned, mode):
+        if task.get('protocol') != 'openrouter' or mode != 'remote':
+            return None
+        from opendirector.integrations.openrouter import is_credential_free_result_url
+        snapshot_config = {**job.inputSnapshot.model.model_dump(mode='json'), 'apiKey': '', 'authMode': 'none'}
+        try:
+            metadata = await asyncio.to_thread(gateway().results(pinned, task['id']).metadata)
+        except ProjectError:
+            return None
+        if metadata and is_credential_free_result_url(metadata.get('url'), snapshot_config):
+            return snapshot_config
+        return None
+
+    async def recover(self, project_id, job_id, session=None, *, explicit=False, wait=False, allow_submit=True, queued_only=False):
+        job = await retry_storage_lock(self.get_job, project_id, job_id)
         if job is None or job.status == 'succeeded':
             return job
         worker = self.jobs.get(str(job_id))
         if worker and not worker.future.done():
+            if not wait:
+                return job
+            await asyncio.wait((worker.future,))
+            job = await retry_storage_lock(self.get_job, project_id, job_id)
+            if job is None or job.status == 'succeeded':
+                return job
+        if not explicit and job.errorDetails and job.errorDetails.category == 'submission_unknown' and job.resumeAllowed:
             return job
         if job.cancelRequested and not explicit:
             return job
-        task = self.task(job)
-        pinned = str(self.directory(project_id))
-        mode = self.recovery(task, pinned)
+        task = await retry_storage_lock(self.task, job)
+        pinned = str(await retry_storage_lock(self.directory, project_id))
+        mode = await retry_storage_lock(self.recovery, task, pinned)
+        if mode == 'submit':
+            if not allow_submit or queued_only and not self._undispatched(job):
+                return job
+            if not explicit and not queued_only and await retry_storage_lock(self._dispatch_requires_explicit_recovery, job):
+                return job
         if job.cancelRequested and (job.remoteCancellation == 'confirmed' or mode not in {'remote', 'download', 'local'}):
             return job  # Stop intent can be reconciled, never turned into a fresh submission.
         if mode not in {'submit', 'remote', 'download', 'local'}:
             task.update(status='interrupted', recovery=mode, resumeAllowed=False)
             await asyncio.to_thread(self.checkpoint, project_id, task, pinned)
             return job
+        if mode == 'submit' and job.inputSnapshot.spec.kind == 'video':
+            snapshot = await retry_storage_lock(self.projects.snapshot, project_id)
+            if not submission_matches(snapshot, job.inputSnapshot.spec, job.inputSnapshot.references, job.originItemId):
+                task.update(status='interrupted', recovery='review', resumeAllowed=False)
+                await asyncio.to_thread(self.checkpoint, project_id, task, pinned)
+                return job
         config = None
         if mode != 'local':
             try:
-                config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'])
+                config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
                 valid = (config['url'], config['modelId'], config['protocol'], config.get('videoAdapter', 'auto')) == (task['baseURL'], task['model'], task['protocol'], job.inputSnapshot.model.videoAdapter)
+                if valid and (config['protocol'] == 'runninghub' or
+                              (config['protocol'] == 'kling_video' and job.inputSnapshot.model.modelId == kling_models.PREVIEW
+                               and (job.inputSnapshot.sourceDraftJobId or job.execution.resolution == '480P')) or
+                              (config['protocol'] == 'higgsfield_open' and
+                               (job.inputSnapshot.sourceDraftJobId or job.adapterParameters.get('draft')))):
+                    valid = draft_connection_matches(config, job)
+                if valid and job.inputSnapshot.spec.kind == 'image':
+                    if config['protocol'] == 'comfyui':
+                        from opendirector.integrations.comfyui import comfy_image_sampling_matches
+                        valid = comfy_image_sampling_matches(config, job.adapterParameters)
+                    else:
+                        valid = config.get('imageAdapter', {}).get('id') == job.adapterParameters.get('imageAdapterId')
                 if valid and job.inputSnapshot.spec.kind == 'audio' and job.inputSnapshot.spec.parameters.voiceSelection is not None:
-                    from opendirector.domain.voices import voice_library_capabilities
+                    from opendirector.domain.voices import connection_matches, voice_library_capabilities
                     capabilities = voice_library_capabilities(config)
-                    valid = capabilities is not None and capabilities['connectionId'] == job.inputSnapshot.spec.parameters.voiceSelection.connectionId
+                    valid = capabilities is not None and connection_matches(
+                        capabilities, job.inputSnapshot.spec.parameters.voiceSelection.connectionId, config)
             except ProjectError:
                 valid = False
             if not valid:
@@ -1071,13 +1812,40 @@ class CreationGeneration(GenerationRuntime):
                     # Keep the accepted adapter and download policy without current credentials.
                     config = {**job.inputSnapshot.model.model_dump(mode='json'), 'apiKey': '', 'authMode': 'none'}
                 else:
-                    task.update(status='interrupted', recovery='review', resumeAllowed=False)
-                    await asyncio.to_thread(self.checkpoint, project_id, task, pinned)
-                    return job
+                    fallback = await self._openrouter_signed_download(task, job, pinned, mode)
+                    if fallback is not None:
+                        mode, config = 'download', fallback
+                    else:
+                        if mode == 'submit' and task['protocol'] == HARNESS_PROTOCOL:
+                            task.update(status='failed', phase='submit', recovery='retry', resumeAllowed=False,
+                                        errorDetails=_HARNESS_EXPIRED.model_dump(mode='json'))
+                        else:
+                            task.update(status='interrupted', recovery='review', resumeAllowed=False)
+                        await asyncio.to_thread(self.checkpoint, project_id, task, pinned)
+                        return job
         if config is not None:
             config = {**config, 'proxyMode': job.inputSnapshot.model.proxyMode}
-        self._launch(task, pinned, config, mode)
+        launch_mode = mode
+        if mode == 'submit':
+            launch_mode = 'submit-explicit' if explicit else 'submit-queued' if queued_only else mode
+            try:
+                await asyncio.to_thread(
+                    lambda: self.media_inputs.validate_execution(job, config, helper=self._helper_for_job(job, task)))
+            except ProjectError as error:
+                if explicit:
+                    raise
+                await asyncio.to_thread(self._record_media_input_failure, project_id, job, task, pinned, error)
+                return job
+        self._launch(task, pinned, config, launch_mode)
+        if wait:
+            await asyncio.wait((self.jobs[str(job_id)].future,))
         return job
+
+    async def settle_submission(self, project_id, command_id):
+        """Wait for an already accepted submission continuation before control."""
+        pending = self.accepting.get((str(project_id),str(command_id)))
+        if pending:
+            await asyncio.shield(pending[1])
 
     async def cancel(self, project_id, job_id, session):
         self.cancelled.add(job_id)
@@ -1089,12 +1857,14 @@ class CreationGeneration(GenerationRuntime):
         if job and job.externalTaskId and (worker is None or worker.future.cancelled()) and job.status not in {'succeeded', 'cancelled'}:
             task = self.task(job)
             try:
-                config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'])
+                config = self.configs.resolve(task['modelConfigId'], 'agent' if task['kind'] == 'text' else task['kind'], require_running=True)
                 if (config['url'], config['modelId'], config['protocol']) != (task['baseURL'], task['model'], task['protocol']):
                     raise ProjectError('原模型配置已变化，供应商取消未确认。', 409)
                 trace_token = MODEL_JOB_CONTEXT.set((str(project_id), str(job_id)))
                 try:
-                    await self.provider.cancel(config, job.externalTaskId)
+                    result = await self.provider.cancel(config, job.externalTaskId)
+                    if result == 'confirmed':
+                        task['remoteCancellation'] = 'confirmed'
                 finally:
                     MODEL_JOB_CONTEXT.reset(trace_token)
                 task.update(status='cancelled', recovery='remote', resumeAllowed=True, errorDetails=None)
@@ -1104,25 +1874,40 @@ class CreationGeneration(GenerationRuntime):
                     category='temporary', stage='cancel', message='供应商取消未确认。', suggestion='请在服务控制台核对原任务和费用。').model_dump(mode='json'))
             self.checkpoint(project_id, task, str(self.directory(project_id)))
             job = self.get_job(project_id, job_id)
-        if job and job.status in {'queued', 'running'} and job_id not in self.committing:
+        stopped_before_dispatch = job and job.status == 'interrupted' and job.phase == 'queued' and not job.externalTaskId
+        if job and (job.status in {'queued', 'running'} or stopped_before_dispatch) and job_id not in self.committing:
             task = self.task(job)
-            task.update(status='cancelled', recovery=self.recovery(task, str(self.directory(project_id))), resumeAllowed=False)
+            if stopped_before_dispatch:
+                task['errorDetails'] = None
+            task.update(status='cancelled', recovery=self._persisted_recovery(task, str(self.directory(project_id))), resumeAllowed=False)
             self.checkpoint(project_id, task, str(self.directory(project_id)))
+        job = self.get_job(project_id, job_id)
+        if (job and job.status == 'cancelled' and job.cancelRequested and not job.resumeAllowed
+                and not job.externalTaskId and job.phase == 'queued' and not job.errorDetails):
+            await asyncio.to_thread(self.media_inputs.complete, job)
         self.cancelled.discard(job_id)
 
-    async def start(self):
+    async def start(self, *, workshop=None):
+        await asyncio.to_thread(self.media_inputs.reconcile, self._dispatch_claim)
         for project in self.projects.list_projects()['projects']:
-            for job in self.projects.snapshot(project['id']).jobs:
+            snapshot = self.projects.snapshot(project['id'])
+            if workshop and snapshot.editorDocuments:
+                await asyncio.to_thread(workshop.recover_interrupted_runs, snapshot.editorDocuments)
+            for job in snapshot.jobs:
                 if job.status in {'queued', 'running', 'interrupted'} or job.status == 'failed' and job.resumeAllowed:
                     if job.cancelRequested:
                         await self.cancel(project['id'], str(job.id), None)
+                    elif self._undispatched(job):
+                        await self._resume_accepted_job(project['id'], str(job.id))
                     else:
                         await self.recover(project['id'], str(job.id))
 
     async def close(self):
-        await asyncio.gather(*list(self.accepting.values()), return_exceptions=True)
+        await asyncio.gather(*(task for _, task in self.accepting.values()), return_exceptions=True)
         workers = list(self.jobs.values())
         for worker in workers:
             if not any(key in self.committing and value is worker for key, value in self.jobs.items()):
                 worker.future.cancel()
         await asyncio.gather(*(w.future for w in workers), return_exceptions=True)
+        await asyncio.gather(*list(self.dispatch_cleanup), return_exceptions=True)
+        await self.downloads.close()

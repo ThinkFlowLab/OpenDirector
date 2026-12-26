@@ -928,6 +928,7 @@
       seek(t, false);
     }
 
+    if (opts.waitForPaint === false) return true;
     const singleRaf = Boolean(opts.singleRaf) && !videoSought && imgs.length === 0;
     if (singleRaf) {
       await new Promise((r) => requestAnimationFrame(r));
@@ -1531,7 +1532,7 @@
     const cs = getComputedStyle(el);
     let effOpacity = Number(cs.opacity);
     if (!Number.isFinite(effOpacity)) effOpacity = 1;
-    let hiddenByAncestor = cs.display === "none" || cs.visibility === "hidden";
+    let hiddenByAncestor = cs.display === "none" || cs.visibility !== "visible";
 
     let visL = r.left,
       visT = r.top,
@@ -1543,7 +1544,7 @@
       const pcs = getComputedStyle(cur);
       const pop = Number(pcs.opacity);
       if (Number.isFinite(pop)) effOpacity *= pop;
-      if (pcs.display === "none" || pcs.visibility === "hidden") hiddenByAncestor = true;
+      if (pcs.display === "none") hiddenByAncestor = true;
       const ov = (pcs.overflow || "") + " " + (pcs.overflowX || "") + " " + (pcs.overflowY || "");
       const clips = cur === stage || /(?:hidden|clip|scroll|auto)/.test(ov);
       if (clips) {
@@ -1816,7 +1817,7 @@
   }
 
   async function inspectFrame(t, opts = {}) {
-    await seekAndReady(t, { singleRaf: Boolean(opts.singleRaf) });
+    await seekAndReady(t, { singleRaf: Boolean(opts.singleRaf), waitForPaint: opts.waitForPaint });
     const sampleT = clamp(t, 0, curDuration);
     const stageRect = stage.getBoundingClientRect();
     const sx = stageRect.width > 0 ? (BOOT.baseWidth || 1920) / stageRect.width : 1;

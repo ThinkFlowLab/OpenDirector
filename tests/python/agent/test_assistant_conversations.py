@@ -1,6 +1,11 @@
+from contextlib import contextmanager
 import asyncio
+from opendirector.agent import conversations as disk_store
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
+from pathlib import Path
+import shutil
 import threading
 import time
 from uuid import UUID, uuid4, uuid5
@@ -8,7 +13,10 @@ from uuid import UUID, uuid4, uuid5
 from fastapi.testclient import TestClient
 import pytest
 
+from opendirector.agent.budget import estimate_context
+from opendirector.agent.decisions import AskUserInput, UpdatePlanInput
 from opendirector.agent.native import NativeRuntime
+from opendirector.infrastructure import local_projects, recycle
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector_api.main import create_app
@@ -19,6 +27,36 @@ pytestmark = pytest.mark.cpu
 runtime_stream = agent.AgentRuntimes.stream
 
 
+def conversation_dir(tmp_path):
+    return next(tmp_path.rglob('agent-runs/conversations'))
+
+
+def conversation_stream_path(tmp_path, cid=None):
+    root = conversation_dir(tmp_path)
+    if cid is None:
+        cid = json.loads((root / 'state.json').read_text(encoding='utf-8'))['activeId']
+    return root / 'streams' / f'{cid}.jsonl'
+
+
+def conversation_file(tmp_path, cid=None):
+    return conversation_stream_path(tmp_path, cid)
+
+
+def stream_messages(path):
+    blocks = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line]
+    messages, _ = disk_store._fold_blocks(blocks)
+    return messages
+
+
+def conversation_messages(tmp_path, cid=None):
+    return stream_messages(conversation_file(tmp_path, cid))
+
+
+def append_stream_block(path, block):
+    with path.open('a', encoding='utf-8') as stream:
+        stream.write(json.dumps(block, ensure_ascii=False) + '\n')
+
+
 def frames(response):
     return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
 
@@ -27,8 +65,8 @@ async def empty_skills(*args):
     return []
 
 
-@pytest.fixture
-def assistant(tmp_path, monkeypatch):
+@contextmanager
+def make_assistant_case(tmp_path, monkeypatch):
     contexts = []
     async def stream(self, run):
         contexts.append(run.messages)
@@ -44,7 +82,11 @@ def assistant(tmp_path, monkeypatch):
     from opendirector.infrastructure.model_configs import ModelConfigs
     config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
               'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
-    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args: dict(config))
+
+    def resolve(self, config_id, kind, *, include_harness=True):
+        return dict(config, id=str(config_id) if config_id not in (None, 'None', '') else config['id'])
+
+    monkeypatch.setattr(ModelConfigs, 'resolve', resolve)
     with TestClient(create_app(LocalProjects(tmp_path)), headers={
         'X-OpenDirector-Request': '1', 'X-OpenDirector-Session': str(uuid4())}) as client:
         pid = str(uuid4())
@@ -55,14 +97,92 @@ def assistant(tmp_path, monkeypatch):
         yield client, root + '/assistant', contexts
 
 
-def send(client, path, conversation_id, text):
-    response = client.post(path + '/turns', json={'id': str(uuid4()), 'runtime': 'default',
-        'conversationId': conversation_id, 'text': text})
+@pytest.fixture
+def assistant(tmp_path, monkeypatch):
+    with make_assistant_case(tmp_path, monkeypatch) as value:
+        yield value
+
+
+def send(client, path, conversation_id, text, headers=None, turn_id=None):
+    response = client.post(path + '/turns', headers=headers, json={'id': turn_id or str(uuid4()),
+        'runtime': 'default', 'conversationId': conversation_id, 'text': text})
     assert response.status_code == 200, response.text
     return response
 
 
-def test_a_replaced_reply_streams_and_persists_the_final_text(assistant, monkeypatch, tmp_path):
+def test_agent_turns_use_the_runtime_work_root(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_agent_turns_use_the_runtime_work_root(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_agent_turns_prune_old_runtime_work(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_a_replaced_reply_streams_and_persists_the_final_text(assistant, monkeypatch, tmp_path)
+
+
+def check_agent_turns_use_the_runtime_work_root(assistant, monkeypatch, tmp_path):
+    client, path, _ = assistant
+    seen = {}
+
+    async def stream(self, run):
+        seen.update(root=run.runtime_root, turn=run.turn_id, work=run.work_directory())
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    events = frames(send(client, path, cid, 'hello'))
+    assert events[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    root = tmp_path / '.opendirector' / 'agent-work'
+    project_id = path.rsplit('/', 2)[-2]
+    assert seen['root'] == root
+    assert seen['work'] == root / project_id / str(seen['turn']) / 'work'
+    assert not list(tmp_path.glob('projects/*/agent-runs/*/work'))
+    conversations = next(tmp_path.glob('projects/*/agent-runs/conversations'))
+    assert (conversations / 'state.json').is_file()
+    assert (conversations / 'summaries.json').is_file()
+    assert (conversations / 'streams' / f'{cid}.jsonl').is_file()
+    assert (conversations / 'drafts').is_dir()
+    assert (conversations / 'archive').is_dir()
+
+
+def check_agent_turns_prune_old_runtime_work(assistant, monkeypatch, tmp_path):
+    client, path, _ = assistant
+    project = next(tmp_path.glob('projects/*'))
+    runtime_root = tmp_path / '.opendirector' / 'agent-work'
+    scope = runtime_root / path.rsplit('/', 2)[-2]
+    stamps = []
+    for index in range(22):
+        turn = uuid4()
+        work = scope / str(turn) / 'work'
+        work.mkdir(parents=True)
+        trace = project / 'agent-runs' / f'{turn}.pi.jsonl'
+        trace.parent.mkdir(exist_ok=True)
+        trace.write_text('{}', encoding='utf-8')
+        stamp = time.time() - 1000 + index
+        stamps.append((stamp, str(turn)))
+        for item in (work, work.parent, trace):
+            os.utime(item, (stamp, stamp))
+
+    async def stream(self, run):
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    cid = client.get(path).json()['conversationId']
+    frames(send(client, path, cid, 'hello'))
+    removed = [turn for _, turn in sorted(stamps)[:2]]
+    assert not any((scope / turn).exists() for turn in removed)
+    timing_only = len(list((project / 'agent-runs' / 'timing').glob('*.json')))
+    assert len([item for item in scope.iterdir() if item.is_dir()]) == 20 - timing_only
+    state = json.loads((scope / 'prune-state.json').read_text(encoding='utf-8'))
+    assert state['removedTurns'] == 2 + timing_only
+
+
+def check_a_replaced_reply_streams_and_persists_the_final_text(assistant, monkeypatch, tmp_path):
     client, path, _ = assistant
     async def stream(self, run):
         yield {'type': 'delta', 'text': 'Draft that the harness revised'}
@@ -74,11 +194,21 @@ def test_a_replaced_reply_streams_and_persists_the_final_text(assistant, monkeyp
     saved = events[-1]['conversation']['messages'][-1]
     assert (saved['text'], saved['status']) == ('Final reply', 'complete')
     assert client.get(path).json()['messages'][-1]['text'] == 'Final reply'
-    disk = next(tmp_path.glob('**/agent-runs/conversation.json'))
-    assert json.loads(disk.read_text(encoding='utf-8'))['messages'][-1]['text'] == 'Final reply'
+    assert conversation_messages(tmp_path)[-1]['text'] == 'Final reply'
 
 
-def test_conversation_reads_remain_available_during_canvas_publication(assistant, monkeypatch):
+def test_conversation_reads_remain_available_during_canvas_publication(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_conversation_reads_remain_available_during_canvas_publication(assistant, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_http_session_close_serializes_with_draft_save(assistant, monkeypatch)
+
+
+def check_conversation_reads_remain_available_during_canvas_publication(assistant, monkeypatch):
     client, path, _ = assistant
     project = path.removesuffix('/assistant')
     pid = project.rsplit('/', 1)[1]
@@ -101,17 +231,77 @@ def test_conversation_reads_remain_available_during_canvas_publication(assistant
             assert response.status_code == 200, response.text
             assert response.json() == saved
             assert client.get(path + '/conversations').json()['activeId'] == saved['conversationId']
-            refused = client.put(path + '/draft', json={'draft': 'Concurrent edit'})
-            assert refused.status_code == 409 and refused.json()['code'] == 'storage_busy'
+            draft_saved = client.put(path + '/draft', json={'draft': 'Concurrent edit'})
+            assert draft_saved.status_code == 200 and draft_saved.json()['draft'] == 'Concurrent edit'
         finally:
             resume.set()
         assert publication.result(timeout=5).json()['status'] == 'applied'
+    assert client.get(path).json() == draft_saved.json()
+
+
+def check_http_session_close_serializes_with_draft_save(assistant, monkeypatch):
+    client, path, _ = assistant
+    session = client.headers['X-OpenDirector-Session']
+    saved = client.put(path + '/draft', json={'draft': 'Before close'}).json()
+
+    orig_read_json = disk_store.read_json
+    released = False
+
+    def close_on_read(file):
+        nonlocal released
+        data = orig_read_json(file)
+        if not released and file.parent.name == 'conversations':
+            released = True
+            assert client.delete('/api/creation/sessions/' + session).status_code == 200
+        return data
+
+    monkeypatch.setattr(disk_store, 'read_json', close_on_read)
+    rejected = client.put(path + '/draft', json={'draft': 'Stale after close'})
+    assert released is True
+    assert rejected.status_code == 409
     assert client.get(path).json() == saved
 
+    monkeypatch.setattr(disk_store, 'read_json', orig_read_json)
+    project = path.removesuffix('/assistant')
+    assert client.post(project + '/open').status_code == 200
+
+    writing, finish_write = threading.Event(), threading.Event()
+    replace = local_projects._replace_json
+
+    def pause_replace(temporary, path):
+        if path.parent.parent.name == 'drafts':
+            writing.set()
+            assert finish_write.wait(10)
+        replace(temporary, path)
+
+    monkeypatch.setattr(local_projects, '_replace_json', pause_replace)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        draft_future = pool.submit(client.put, path + '/draft', json={'draft': 'Committed before close'})
+        try:
+            assert writing.wait(5)
+            close_future = pool.submit(client.delete, '/api/creation/sessions/' + session)
+            with pytest.raises(TimeoutError):
+                close_future.result(timeout=0.15)
+        finally:
+            finish_write.set()
+        draft_response = draft_future.result(timeout=5)
+        close_response = close_future.result(timeout=5)
+
+    assert draft_response.status_code == 200
+    assert close_response.status_code == 200
+    assert client.get(path).json()['draft'] == 'Committed before close'
 
 
-@pytest.mark.parametrize('lease_state', ['current', 'expired', 'swept'])
-def test_timeline_edit_finishes_in_its_original_conversation_after_switching_projects(assistant, monkeypatch, tmp_path, lease_state):
+
+def test_timeline_edit_finishes_in_its_original_conversation_after_switching_projects(tmp_path_factory):
+    for lease_state in ['current', 'expired', 'swept']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            with make_assistant_case(tmp_path, monkeypatch) as assistant:
+                check_timeline_edit_finishes_in_its_original_conversation_after_switching_projects(assistant, monkeypatch, tmp_path, lease_state)
+
+
+def check_timeline_edit_finishes_in_its_original_conversation_after_switching_projects(assistant, monkeypatch, tmp_path, lease_state):
     client, path, _ = assistant
     project = path.removesuffix('/assistant')
     pid = project.rsplit('/', 1)[1]
@@ -279,8 +469,15 @@ def test_timeline_reply_uses_committed_tool_versions_and_survives_reopening(assi
     assert reopened['messages'][1]['publishedTimelines'] == reply['publishedTimelines']
 
 
-@pytest.mark.parametrize('interrupted', [False, True])
-def test_direct_publication_identity_survives_deletion_and_reopening(assistant, monkeypatch, interrupted):
+def test_direct_publication_identity_survives_deletion_and_reopening(tmp_path_factory):
+    for interrupted in [False, True]:
+        tmp_path = tmp_path_factory.mktemp('case')
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            with make_assistant_case(tmp_path, monkeypatch) as assistant:
+                check_direct_publication_identity_survives_deletion_and_reopening(assistant, monkeypatch, interrupted)
+
+
+def check_direct_publication_identity_survives_deletion_and_reopening(assistant, monkeypatch, interrupted):
     client, path, _ = assistant
     project = path.removesuffix('/assistant')
     cid = client.get(path).json()['conversationId']
@@ -341,8 +538,7 @@ def test_citation_metadata_streams_and_persists_without_changing_raw_text_or_off
     assert saved['text'] == prefix + suffix + '\nDone'
     assert saved['tools'][0]['textOffset'] == len(prefix + suffix)
     assert client.get(path).json()['messages'][-1] == saved
-    disk = next(tmp_path.glob('**/agent-runs/conversation.json'))
-    assert json.loads(disk.read_text(encoding='utf-8'))['messages'][-1] == saved
+    assert conversation_messages(tmp_path)[-1] == saved
     # Archiving and restoring the conversation retains metadata too.
     assert client.post(path + '/conversations', json={'id': str(uuid4())}).status_code == 200
     restored = client.post(path + f'/conversations/{cid}/activate').json()
@@ -357,7 +553,36 @@ def test_citation_metadata_streams_and_persists_without_changing_raw_text_or_off
     assert again[-1]['conversation']['messages'][-1]['sources'] == [source]
 
 
-def test_threads_keep_drafts_history_and_independent_context(assistant):
+def test_old_draft_without_image_selection_origin_stays_automatic_until_explicit_pick(assistant):
+    client, path, _ = assistant
+    value = dict(conversationId=client.get(path).json()['conversationId'], modelSelections={'image': str(uuid4())})
+    for fields, expected in [({}, True), ({'automaticImageSelection': False}, False)]:
+        client.put(path + '/draft', json={**value, **fields}).raise_for_status()
+        saved = client.get(path).json()
+        assert saved['automaticImageSelection'] is expected
+        assert saved['modelSelections'] == value['modelSelections']
+
+
+def test_threads_keep_drafts_history_and_independent_context(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_threads_keep_drafts_history_and_independent_context(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_stale_draft_and_stale_turn_cannot_modify_active_thread(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_concurrent_and_archived_replays_cannot_share_a_turn_between_conversations(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_history_identifies_unsent_drafts_and_replays_creation_without_duplicates(assistant)
+
+
+def check_threads_keep_drafts_history_and_independent_context(assistant):
     client, path, contexts = assistant
     first = client.get(path).json()
     assert first['conversationId']
@@ -378,7 +603,18 @@ def test_threads_keep_drafts_history_and_independent_context(assistant):
     assert [(item['id'], item['status'], item['textOffset']) for item in tools] == [('a', 'complete', 4), ('b', 'failed', 4)]
 
 
-def test_create_reuses_an_empty_active_session_instead_of_accumulating(assistant):
+def test_create_reuses_an_empty_active_session_instead_of_accumulating(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_create_reuses_an_empty_active_session_instead_of_accumulating(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_empty_current_session_can_be_reused_when_history_is_full(assistant)
+
+
+def check_create_reuses_an_empty_active_session_instead_of_accumulating(assistant):
     """#246: New conversation is idempotent while the current session is empty."""
     client, path, _ = assistant
     first = client.get(path).json()
@@ -423,13 +659,27 @@ def test_create_reuses_an_empty_active_session_instead_of_accumulating(assistant
 
 
 
-def test_reused_create_id_stays_bound_after_draft_and_restart(tmp_path, monkeypatch):
+def test_reused_create_id_stays_bound_after_draft_and_restart(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        tmp_path = tmp_path_factory.mktemp('case')
+        check_reused_create_id_stays_bound_after_draft_and_restart(tmp_path, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_whitespace_only_structured_draft_is_reused(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_non_string_draft_content_text_does_not_500_on_new(assistant)
+
+
+def check_reused_create_id_stays_bound_after_draft_and_restart(tmp_path, monkeypatch):
     """A create id that resolved to an empty session must replay to that session."""
     from opendirector.infrastructure.model_configs import ModelConfigs
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', lambda self, run: iter(()))
     monkeypatch.setattr(agent, 'runtime_available', lambda _: True)
     monkeypatch.setattr(agent, 'skills', empty_skills)
-    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args: {'id': str(uuid4()), 'modelId': 'test-model'})
+    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, include_harness=True: {'id': str(uuid4()), 'modelId': 'test-model'})
     pid = str(uuid4())
     path = f'/api/creation/projects/{pid}/assistant'
     reuse_id = str(uuid4())
@@ -475,7 +725,7 @@ def test_reused_create_id_stays_bound_after_draft_and_restart(tmp_path, monkeypa
             first_id, other['conversationId']]
 
 
-def test_whitespace_only_structured_draft_is_reused(assistant):
+def check_whitespace_only_structured_draft_is_reused(assistant):
     """HTTP clients that persist blank text-only draftContent must not accumulate sessions."""
     client, path, _ = assistant
     first_id = client.get(path).json()['conversationId']
@@ -496,7 +746,7 @@ def test_whitespace_only_structured_draft_is_reused(assistant):
     assert [item['id'] for item in items] == [started['conversationId'], first_id]
 
 
-def test_non_string_draft_content_text_does_not_500_on_new(assistant):
+def check_non_string_draft_content_text_does_not_500_on_new(assistant):
     """Accepted non-string text parts must not crash New or be treated as blank."""
     client, path, _ = assistant
     for value in (123, True, {'x': 1}):
@@ -515,7 +765,7 @@ def test_non_string_draft_content_text_does_not_500_on_new(assistant):
         assert current_id in {item['id'] for item in listing['items']}
 
 
-def test_empty_current_session_can_be_reused_when_history_is_full(assistant):
+def check_empty_current_session_can_be_reused_when_history_is_full(assistant):
 
     client, path, _ = assistant
     current_id = client.get(path).json()['conversationId']
@@ -563,18 +813,19 @@ def test_saved_citations_load_trace_sources_on_read_without_rewriting_conversati
     client, path, _ = assistant
     cid = client.get(path).json()['conversationId']
     frames(send(client, path, cid, 'Search'))
-    disk = next(tmp_path.glob('**/agent-runs/conversation.json'))
-    value = json.loads(disk.read_text(encoding='utf-8'))
-    turn = value['messages'][0]['id']
-    reply = value['messages'][-1]
+    disk = conversation_file(tmp_path)
+    messages = stream_messages(disk)
+    turn = messages[0]['id']
+    reply = messages[-1]
     reply.pop('sources')
     reply.update(runtime='codex', text='Result\ue200cite\ue202turn1search0\ue201')
-    disk.write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
+    append_stream_block(disk, {'v': 1, 'type': 'patch',
+                               'updates': [{'id': reply['id'], 'message': reply}]})
     source = {'id': 'turn1search0', 'url': 'https://example.test/source', 'title': 'Source'}
     trace = {'native': {'type': 'item.completed', 'item': {'type': 'mcp_tool_call',
         'tool': 'search_service.web_run', 'status': 'completed', 'result': {
             '_meta': {'raw_messages': [{'content': {'ref_id': source['id'], 'url': source['url'], 'title': source['title']}}]}}}}}
-    (disk.parent / f'{turn}.codex.jsonl').write_text(json.dumps(trace), encoding='utf-8')
+    (conversation_dir(tmp_path).parent / f'{turn}.codex.jsonl').write_text(json.dumps(trace), encoding='utf-8')
     original = disk.read_bytes()
     loaded = client.get(path).json()['messages'][-1]
     assert loaded['sources'] == [source] and loaded['text'] == reply['text']
@@ -584,7 +835,7 @@ def test_saved_citations_load_trace_sources_on_read_without_rewriting_conversati
     assert disk.read_bytes() == original
 
 
-def test_stale_draft_and_stale_turn_cannot_modify_active_thread(assistant):
+def check_stale_draft_and_stale_turn_cannot_modify_active_thread(assistant):
     client, path, contexts = assistant
     old_id = client.get(path).json()['conversationId']
     # The first session must have content; an empty current session is reused, not archived.
@@ -605,7 +856,7 @@ def test_stale_draft_and_stale_turn_cannot_modify_active_thread(assistant):
         headers={'X-OpenDirector-Session': str(uuid4())}).status_code == 409
 
 
-def test_concurrent_and_archived_replays_cannot_share_a_turn_between_conversations(assistant):
+def check_concurrent_and_archived_replays_cannot_share_a_turn_between_conversations(assistant):
     client, path, contexts = assistant
     first = client.get(path).json()['conversationId']
     turn = {'id': str(uuid4()), 'conversationId': first, 'runtime': 'default', 'text': 'One output'}
@@ -629,7 +880,7 @@ def test_concurrent_and_archived_replays_cannot_share_a_turn_between_conversatio
     assert client.post(path + f'/conversations/{first}/activate').json()['messages'] == original
 
 
-def test_history_identifies_unsent_drafts_and_replays_creation_without_duplicates(assistant):
+def check_history_identifies_unsent_drafts_and_replays_creation_without_duplicates(assistant):
     client, path, _ = assistant
     first = client.get(path).json()['conversationId']
     assert client.put(path + '/draft', json={'conversationId': first,
@@ -649,27 +900,74 @@ def test_history_identifies_unsent_drafts_and_replays_creation_without_duplicate
     assert restored['draft'] == '海边短片草稿\n第二行'
 
 
-def test_running_turn_blocks_switch_and_new_thread(assistant, monkeypatch):
+def test_concurrent_turns_are_scoped_to_their_conversation(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_concurrent_turns_are_scoped_to_their_conversation(assistant, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_inline_skill_position_survives_conversation_switch(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_image_reference_reaches_runtime_with_media_metadata(assistant)
+
+
+def check_concurrent_turns_are_scoped_to_their_conversation(assistant, monkeypatch):
     client, path, _ = assistant
-    started, release = threading.Event(), threading.Event()
-    async def stream(self, run):
-        started.set()
-        await asyncio.to_thread(release.wait, 10)
-        yield {'type': 'delta', 'text': '完成'}
-    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    started, second, release = threading.Event(), threading.Event(), threading.Event()
     old_id = client.get(path).json()['conversationId']
+    new_id = str(uuid4())
+
+    async def stream(self, run):
+        original = str(run.conversation_id) == old_id
+        if original:
+            store = self.business.decisions
+            store.begin_task(run.project_id, run.conversation_id, run.turn_id,
+                             mode='ask', runtime='codex', referenced_asset_ids=[])
+        (started if original else second).set()
+        await asyncio.to_thread(release.wait, 10)
+        if original:
+            plan = store.save_plan(run.project_id, run.turn_id, UpdatePlanInput(summary='Background'))
+            assert plan['task']['conversationId'] == old_id
+            answer = store.record_question(run.project_id, run.turn_id, 'duration', AskUserInput(questions=[{
+                'id': 'duration', 'question': 'Duration?', 'options': [
+                    {'id': '8s', 'label': '8s (recommended)', 'impact': 'standard'},
+                    {'id': '5s', 'label': '5s', 'impact': 'fast'},
+                ],
+            }]))
+            assert answer['decision']['conversationId'] == old_id
+        yield {'type': 'delta', 'text': str(run.conversation_id)}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
     with ThreadPoolExecutor() as pool:
-        pending = pool.submit(send, client, path, old_id, '等待')
+        pending = pool.submit(send, client, path, old_id, 'first')
         try:
             assert started.wait(5)
-            assert client.post(path + '/conversations', json={'id': str(uuid4())}).status_code == 409
-            assert client.post(path + f'/conversations/{old_id}/activate').status_code == 409
+            assert client.post(path + '/conversations', json={'id': new_id}).status_code == 200
+            other = pool.submit(send, client, path, new_id, 'second')
+            assert second.wait(5)
+            active = client.app.state.event_hub.snapshot_assistant_runs(path.split('/')[-2])['active']
+            assert {item['conversationId'] for item in active} == {old_id, new_id}
+            first = client.get(path + f'/conversations/{old_id}').json()
+            turn = first['activeTurnId']
+            assert client.get(path).json()['activeTurnId'] != turn
+            assert client.post(path + f'/turns/{turn}/stop?conversationId={new_id}').status_code == 404
+            assert client.get(path + f'/turns/{turn}/events?conversationId={new_id}').status_code == 404
+            assert client.put(path + '/draft', json={'conversationId': new_id, 'draft': 'keep'}).status_code == 200
         finally:
             release.set()
-        assert frames(pending.result())[-1]['error'] is None
+        for future, cid in [(pending, old_id), (other, new_id)]:
+            result = frames(future.result())[-1]
+            assert result['error'] is None
+            assert result['conversation']['messages'][-1]['text'] == cid
+    assert client.get(path).json()['draft'] == 'keep'
+    assert client.get(path + f'/conversations/{old_id}').json()['draft'] == ''
 
 
-def test_inline_skill_position_survives_conversation_switch(assistant):
+def check_inline_skill_position_survives_conversation_switch(assistant):
     client, path, _ = assistant
     original = client.get(path).json()
     content = [{'type': 'text', 'text': '先保留这段 '}, {'type': 'skill', 'name': 'character-replacement'}, {'type': 'text', 'text': ' 再补充说明'}]
@@ -683,7 +981,7 @@ def test_inline_skill_position_survives_conversation_switch(assistant):
     assert restored['skills'] == ['character-replacement']
 
 
-def test_image_reference_reaches_runtime_with_media_metadata(assistant):
+def check_image_reference_reaches_runtime_with_media_metadata(assistant):
     from io import BytesIO
     from PIL import Image
 
@@ -711,12 +1009,88 @@ def test_image_reference_reaches_runtime_with_media_metadata(assistant):
     assert '"width": 13' in prompt and '"height": 7' in prompt
     assert 'not visual observations' in prompt
     references = json.loads(prompt.split('Referenced project assets: ', 1)[1].split('\n', 1)[0])
-    from pathlib import Path
     assert Path(references[0]['path']).is_absolute()
     assert Path(references[0]['path']).read_bytes() == image.getvalue()
     conversation_id = client.get(path).json()['conversationId']
     assert frames(send(client, path, conversation_id, '继续使用刚才的参考'))[-1]['error'] is None
     assert contexts[-1][0]['content'].split('\nReferenced project assets: ', 1)[1].split('\n', 1)[0] == json.dumps(references, ensure_ascii=False)
+
+
+@pytest.mark.parametrize('failure', ['timeout', 'nonzero', 'still_running', 'bridge_open'])
+def test_windows_stop_bounds_failed_taskkill(assistant, monkeypatch, tmp_path, failure):
+    import os
+    import subprocess
+    import sys
+    from opendirector.agent import native, process
+
+    client, path, _ = assistant
+    started = threading.Event()
+    put = agent.RunEvents.put
+    def observe(self, event):
+        put(self, event)
+        if event.get('type') == 'delta':
+            started.set()
+
+    script = tmp_path / 'stalled.py'
+    script.write_text("""import os, socket, sys, time
+if len(sys.argv) > 1:
+    if 'OPENDIRECTOR_AGENT_PORT' in os.environ:
+        bridge = socket.create_connection(('127.0.0.1', int(os.environ['OPENDIRECTOR_AGENT_PORT'])))
+    else:
+        bridge = socket.socket(socket.AF_UNIX)
+        bridge.connect(sys.argv[1])
+    bridge.sendall(b'{')
+sys.stdin.read()
+print('{"type":"assistant","message":{"content":[{"type":"text","text":"partial"}]}}', flush=True)
+time.sleep(6)
+""", encoding='utf-8')
+    signals = []
+    original_run = subprocess.run
+    def taskkill(args, **kwargs):
+        if args[0] != 'taskkill':
+            return original_run(args, **kwargs)
+        signals.append(args)
+        if failure == 'timeout':
+            raise subprocess.TimeoutExpired(args, kwargs['timeout'])
+        if failure == 'still_running':
+            time.sleep(0.2)
+        result = subprocess.CompletedProcess(args, 1 if failure == 'nonzero' else 0)
+        if kwargs.get('check'):
+            result.check_returncode()
+        return result
+
+    def command(runtime, work, endpoint, *args, bridge_env, **kwargs):
+        argv = [sys.executable, str(script)]
+        if failure == 'bridge_open':
+            argv.append(endpoint)
+        return argv, {**os.environ, **(bridge_env or {})}
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor() as pool:
+        patch.setattr(agent.AgentRuntimes, 'stream', runtime_stream)
+        patch.setattr(agent.RunEvents, 'put', observe)
+        patch.setattr(native, 'command', command)
+        patch.setattr(process, 'WINDOWS', True)
+        patch.setattr(subprocess, 'run', taskkill)
+        cid = client.get(path).json()['conversationId']
+        turn_id = str(uuid4())
+        pending = pool.submit(client.post, path + '/turns', headers={'Accept-Language': 'en-US'},
+            json={'id': turn_id, 'runtime': 'claude', 'text': 'wait', 'conversationId': cid})
+        assert started.wait(5)
+        before = time.monotonic()
+        stop = client.post(path + f'/turns/{turn_id}/stop?conversationId={cid}')
+        assert stop.status_code == 200 and stop.json()['ok']
+        assert time.monotonic() - before < 1.5
+        if failure == 'still_running':
+            assert stop.json()['pending']
+        end = frames(pending.result(timeout=3))[-1]
+        assert end['type'] == 'end' and 'may still be running' in end['error']
+        assert [('/T' in cmd, '/F' in cmd) for cmd in signals] == [(True, False), (True, True)]
+    saved = client.get(path, headers={'Accept-Language': 'en-US'}).json()
+    assert not saved.get('activeTurnId')
+    reply = saved['messages'][-1]
+    assert reply['status'] == 'interrupted' and reply['text'] == 'partial'
+    assert reply['errorCode'] == 'agent_cli_cleanup_failed' and reply['error'] == end['error']
+    assert frames(send(client, path, cid, 'continue'))[-1]['conversation']['messages'][-1]['status'] == 'complete'
 
 
 def test_stop_releases_project_after_saving_partial_reply(assistant, monkeypatch, tmp_path):
@@ -734,8 +1108,11 @@ def test_stop_releases_project_after_saving_partial_reply(assistant, monkeypatch
         pending = pool.submit(client.post, path + '/turns', json={
             'id': turn_id, 'runtime': 'default', 'text': '等待'})
         assert started.wait(5)
-        assert client.post(path + f'/turns/{turn_id}/stop').status_code == 200
+        before = time.monotonic()
+        stopped = client.post(path + f'/turns/{turn_id}/stop')
+        assert stopped.status_code == 200 and not stopped.json()['pending']
         assert pending.result(timeout=5).status_code == 200
+        assert time.monotonic() - before < 1
     saved = client.get(path).json()['messages'][-1]
     assert saved['status'] == 'stopped'
     assert saved['text'] == '保留部分回复'
@@ -751,7 +1128,18 @@ def test_stop_releases_project_after_saving_partial_reply(assistant, monkeypatch
     assert frames(reply)[-1]['conversation']['messages'][-1]['text'] == '新回复'
 
 
-def test_sse_disconnect_keeps_the_run_and_a_new_stream_resumes_it(assistant, monkeypatch):
+def test_sse_disconnect_keeps_the_run_and_a_new_stream_resumes_it(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_sse_disconnect_keeps_the_run_and_a_new_stream_resumes_it(assistant, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_explicit_stop_after_disconnect_still_stops_the_run(assistant, monkeypatch)
+
+
+def check_sse_disconnect_keeps_the_run_and_a_new_stream_resumes_it(assistant, monkeypatch):
     """#81: leaving the project closes the stream but must not stop the Agent."""
     client, path, _ = assistant
     release, attached = threading.Event(), threading.Event()
@@ -763,11 +1151,11 @@ def test_sse_disconnect_keeps_the_run_and_a_new_stream_resumes_it(assistant, mon
         yield {'type': 'delta', 'text': '，返回后完成'}
     monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
     follow, calls = agent.RunEvents.follow, []
-    async def counted(self, after=0):
+    async def counted(self, after=0, **kwargs):
         calls.append(self)
         if len(calls) > 1:
             attached.set()
-        async for item in follow(self, after):
+        async for item in follow(self, after, **kwargs):
             yield item
     monkeypatch.setattr(agent.RunEvents, 'follow', counted)
     turn_id = str(uuid4())
@@ -776,7 +1164,9 @@ def test_sse_disconnect_keeps_the_run_and_a_new_stream_resumes_it(assistant, mon
     current = client.get(path).json()
     assert current['activeTurnId'] == turn_id
     assert current['messages'][-1]['status'] == 'streaming'
-    assert client.post(path + '/conversations', json={'id': str(uuid4())}).status_code == 409
+    assert client.post(path + '/conversations', json={'id': str(uuid4())}).status_code == 200
+    assert 'activeTurnId' not in client.get(path).json()
+    assert client.post(path + f"/conversations/{current['conversationId']}/activate").json()['activeTurnId'] == turn_id
     with ThreadPoolExecutor() as pool:
         pending = pool.submit(client.get, path + f'/turns/{turn_id}/events')
         try:
@@ -796,7 +1186,7 @@ def test_sse_disconnect_keeps_the_run_and_a_new_stream_resumes_it(assistant, mon
     assert client.post(path + '/conversations', json={'id': str(uuid4())}).status_code == 200
 
 
-def test_explicit_stop_after_disconnect_still_stops_the_run(assistant, monkeypatch):
+def check_explicit_stop_after_disconnect_still_stops_the_run(assistant, monkeypatch):
     client, path, _ = assistant
     async def stream(self, run):
         yield {'type': 'delta', 'text': '断线前的回复'}
@@ -842,21 +1232,24 @@ def disconnect_turn(client, path, turn_id, *, conversation_id=None):
     client.portal.call(disconnect)
 
 
-@pytest.mark.parametrize('runtime', ['default', 'opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek'])
-@pytest.mark.parametrize('language, text', [('zh-CN', '你好'), ('en-US', 'hello')])
-def test_plain_request_reaches_each_runtime_without_delivery_instructions(assistant, runtime, language, text):
-    client, path, contexts = assistant
-    conversation_id = client.get(path).json()['conversationId']
-    response = client.post(path + '/turns', headers={'Accept-Language': language}, json={
-        'id': str(uuid4()), 'runtime': runtime, 'conversationId': conversation_id, 'text': text,
-    })
-    assert frames(response)[-1]['error'] is None
-    # Shared behavioral guidance belongs in the system instructions, not in the
-    # user's request. A greeting must not acquire an invented delivery task.
-    assert contexts[-1] == [{'role': 'user', 'content': text}]
-    saved = client.get(path).json()['messages']
-    assert saved[0]['text'] == text
-    assert saved[-1]['status'] == 'complete'
+def test_plain_request_reaches_each_runtime_without_delivery_instructions(tmp_path_factory):
+    for language, text in [('zh-CN', '你好'), ('en-US', 'hello')]:
+        for runtime in ['default', 'opencode', 'codex', 'claude', 'jiuwenswarm', 'deepseek']:
+            tmp_path = tmp_path_factory.mktemp('case')
+            with pytest.MonkeyPatch.context() as monkeypatch:
+                with make_assistant_case(tmp_path, monkeypatch) as assistant:
+                    client, path, contexts = assistant
+                    conversation_id = client.get(path).json()['conversationId']
+                    response = client.post(path + '/turns', headers={'Accept-Language': language}, json={
+                        'id': str(uuid4()), 'runtime': runtime, 'conversationId': conversation_id, 'text': text,
+                    })
+                    assert frames(response)[-1]['error'] is None
+                    # Shared behavioral guidance belongs in the system instructions, not in the
+                    # user's request. A greeting must not acquire an invented delivery task.
+                    assert contexts[-1] == [{'role': 'user', 'content': text}]
+                    saved = client.get(path).json()['messages']
+                    assert saved[0]['text'] == text
+                    assert saved[-1]['status'] == 'complete'
 
 
 def test_a_turn_writes_its_timing_beside_its_runtime_state(assistant, monkeypatch, tmp_path):
@@ -884,11 +1277,18 @@ def test_a_turn_writes_its_timing_beside_its_runtime_state(assistant, monkeypatc
     # Measurement stays out of the turn the user and the next run read back.
     saved = client.get(path).json()['messages'][-1]
     assert 'timing' not in json.dumps(saved['tools'])
-    assert json.loads(next(tmp_path.glob('**/agent-runs/conversation.json')).read_text(encoding='utf-8'))['messages'][-1] == saved
+    assert conversation_messages(tmp_path)[-1] == saved
 
 
-@pytest.mark.parametrize('browser_state', ['closed', 'expired', 'edited'])
-def test_background_turn_keeps_write_session_and_checks_revisions(assistant, monkeypatch, browser_state):
+def test_background_turn_keeps_write_session_and_checks_revisions(tmp_path_factory):
+    for browser_state in ['closed', 'expired', 'edited']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            with make_assistant_case(tmp_path, monkeypatch) as assistant:
+                check_background_turn_keeps_write_session_and_checks_revisions(assistant, monkeypatch, browser_state)
+
+
+def check_background_turn_keeps_write_session_and_checks_revisions(assistant, monkeypatch, browser_state):
     client, path, _ = assistant
     root = path.removesuffix('/assistant')
     project_id = root.rsplit('/', 1)[1]
@@ -990,8 +1390,15 @@ def previous_fold(events):
     return activities
 
 
-@pytest.mark.parametrize('calls', [3, 2500])
-def test_tool_records_keep_order_status_and_first_offset_across_many_events(assistant, monkeypatch, calls):
+def test_tool_records_keep_order_status_and_first_offset_across_many_events(tmp_path_factory):
+    for calls in [3, 2500]:
+        tmp_path = tmp_path_factory.mktemp('case')
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            with make_assistant_case(tmp_path, monkeypatch) as assistant:
+                check_tool_records_keep_order_status_and_first_offset_across_many_events(assistant, monkeypatch, calls)
+
+
+def check_tool_records_keep_order_status_and_first_offset_across_many_events(assistant, monkeypatch, calls):
     client, path, _ = assistant
     events = [{'type': 'delta', 'text': 'Start. '}]
     for index in range(calls):
@@ -1017,7 +1424,17 @@ def test_tool_records_keep_order_status_and_first_offset_across_many_events(assi
     assert all('timing' not in item for item in saved['tools'])
 
 
-def test_wait_outcome_streams_over_sse_and_persists_across_conversation_reload(assistant, monkeypatch):
+def test_wait_outcome_streams_over_sse_and_persists_across_conversation_reload(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_wait_outcome_streams_over_sse_and_persists_across_conversation_reload(assistant, monkeypatch)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        tmp_path = tmp_path_factory.mktemp('case')
+        check_cli_transport_wait_outcome_persists_identically_for_numeric_string_and_number_across_reopen(tmp_path, monkeypatch)
+
+
+def check_wait_outcome_streams_over_sse_and_persists_across_conversation_reload(assistant, monkeypatch):
     client, path, _ = assistant
     all_expired = {
         'kind': 'job.status', 'settled': False, 'satisfied': False,
@@ -1065,11 +1482,10 @@ def test_wait_outcome_streams_over_sse_and_persists_across_conversation_reload(a
     assert [tool.get('waitOutcome') for tool in reloaded['tools']] == expected
 
 
-def test_cli_transport_wait_outcome_persists_identically_for_numeric_string_and_number_across_reopen(tmp_path, monkeypatch):
+def check_cli_transport_wait_outcome_persists_identically_for_numeric_string_and_number_across_reopen(tmp_path, monkeypatch):
     import asyncio
     import shutil
     import tempfile
-    from pathlib import Path
     from uuid import UUID
     from opendirector.agent.cli_transport import start_server
     from opendirector.agent.gateway import ToolGateway
@@ -1104,7 +1520,7 @@ def test_cli_transport_wait_outcome_persists_identically_for_numeric_string_and_
     monkeypatch.setattr(agent, 'skills', empty_skills)
     config = {'id': str(uuid4()), 'modelId': 'test-model', 'kind': 'agent', 'url': 'http://models.test/v1',
               'connectionType': 'api', 'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
-    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args: dict(config))
+    monkeypatch.setattr(ModelConfigs, 'resolve', lambda *args, include_harness=True, require_running=False: dict(config))
 
     async def stream(self, run):
         business = AgentTools(CreationProjects(LocalProjects(tmp_path)), None, ModelConfigs(tmp_path))
@@ -1185,7 +1601,18 @@ def test_cli_transport_wait_outcome_persists_identically_for_numeric_string_and_
         assert outcomes[0] == outcomes[1]
 
 
-def test_blocked_lease_renewal_cannot_resurrect_session_after_turn_finishes(assistant, monkeypatch, tmp_path):
+def test_blocked_lease_renewal_cannot_resurrect_session_after_turn_finishes(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_blocked_lease_renewal_cannot_resurrect_session_after_turn_finishes(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_stop_during_blocked_dispatch_renewal_cannot_resurrect_session(assistant, monkeypatch, tmp_path)
+
+
+def check_blocked_lease_renewal_cannot_resurrect_session_after_turn_finishes(assistant, monkeypatch, tmp_path):
     client, path, _ = assistant
     project = path.removesuffix('/assistant')
     pid = project.rsplit('/', 1)[1]
@@ -1251,7 +1678,7 @@ def test_blocked_lease_renewal_cannot_resurrect_session_after_turn_finishes(assi
     assert renamed.status_code == 200 and renamed.json()['status'] == 'applied', renamed.text
 
 
-def test_stop_during_blocked_dispatch_renewal_cannot_resurrect_session(assistant, monkeypatch, tmp_path):
+def check_stop_during_blocked_dispatch_renewal_cannot_resurrect_session(assistant, monkeypatch, tmp_path):
     client, path, _ = assistant
     project = path.removesuffix('/assistant')
     pid = project.rsplit('/', 1)[1]
@@ -1325,6 +1752,72 @@ def test_stop_during_blocked_dispatch_renewal_cannot_resurrect_session(assistant
     assert renamed.status_code == 200 and renamed.json()['status'] == 'applied', renamed.text
 
 
+def test_stop_during_committed_dispatch_settles_queued_turn(tmp_path_factory):
+    for slow in [False, True]:
+        tmp_path = tmp_path_factory.mktemp('case')
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            with make_assistant_case(tmp_path, monkeypatch) as assistant:
+                check_stop_during_committed_dispatch_settles_queued_turn(assistant, monkeypatch, tmp_path, slow)
+
+
+def check_stop_during_committed_dispatch_settles_queued_turn(assistant, monkeypatch, tmp_path, slow):
+    client, path, _ = assistant
+    cid = client.get(path).json()['conversationId']
+    first, second = str(uuid4()), str(uuid4())
+    finish, committed, release, stopped = (threading.Event() for _ in range(4))
+    dispatch = agent.Conversations.dispatch
+    assign = agent.Chain.__setattr__
+    started = []
+
+    def mark_stop(chain, key, value):
+        assign(chain, key, value)
+        if key == 'stopped' and value:
+            stopped.set()
+
+    def hold_dispatch(*args, **kwargs):
+        result = dispatch(*args, **kwargs)
+        if result and result['message']['id'] == second:
+            committed.set()
+            assert release.wait(5)
+        return result
+
+    async def stream(self, run):
+        started.append(run.session)
+        yield {'type': 'delta', 'text': 'First reply'}
+        assert await asyncio.to_thread(finish.wait, 5)
+
+    monkeypatch.setattr(agent.Chain, '__setattr__', mark_stop)
+    monkeypatch.setattr(agent.Conversations, 'dispatch', hold_dispatch)
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    disconnect_turn(client, path, first, conversation_id=cid)
+    replies = []
+    try:
+        assert client.post(path + '/messages', json={
+            'id': second, 'runtime': 'default', 'conversationId': cid,
+            'text': 'Queued prompt', 'modelId': str(uuid4()),
+        }).status_code == 202
+        finish.set()
+        assert committed.wait(5)
+        stop = threading.Thread(target=lambda: replies.append(
+            client.post(path + f'/turns/{first}/stop?conversationId={cid}')))
+        stop.start()
+        assert stopped.wait(5)
+        if slow:
+            stop.join(1.3)
+            assert not stop.is_alive()
+    finally:
+        finish.set()
+        release.set()
+    stop.join(5)
+    assert replies[0].json()['pending'] is slow
+    if slow:
+        assert client.get(path + f'/turns/{second}/events').status_code in (200, 404)
+    assert len(started) == 1
+    assert client.get(path).json()['messages'][-1]['status'] == 'stopped'
+    with LocalProjects(tmp_path).transaction() as db:
+        assert not db.execute("SELECT id FROM sessions WHERE id LIKE 'agent:%'").fetchall()
+
+
 def test_queued_followup_dispatches_after_swept_lease_without_write_tool(assistant, monkeypatch, tmp_path):
     client, path, _ = assistant
     project = path.removesuffix('/assistant')
@@ -1388,7 +1881,22 @@ def listing_items(client, path):
     return client.get(path + '/conversations').json()['items']
 
 
-def test_rename_stores_a_custom_title_and_clearing_it_restores_the_derived_one(assistant):
+def test_rename_stores_a_custom_title_and_clearing_it_restores_the_derived_one(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_rename_stores_a_custom_title_and_clearing_it_restores_the_derived_one(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_rename_rejects_an_unknown_conversation(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_rename_rejects_a_title_over_the_limit(assistant)
+
+
+def check_rename_stores_a_custom_title_and_clearing_it_restores_the_derived_one(assistant):
     client, path, _ = assistant
     cid = client.get(path).json()['conversationId']
     assert client.put(path + '/draft', json={'conversationId': cid,
@@ -1415,18 +1923,37 @@ def test_rename_stores_a_custom_title_and_clearing_it_restores_the_derived_one(a
     assert (item['title'], item['titleCustom']) == ('换一个草稿', False)
 
 
-def test_rename_rejects_an_unknown_conversation(assistant):
+def check_rename_rejects_an_unknown_conversation(assistant):
     client, path, _ = assistant
     assert rename(client, path, str(uuid4()), '不存在').status_code == 404
 
 
-def test_rename_rejects_a_title_over_the_limit(assistant):
+def check_rename_rejects_a_title_over_the_limit(assistant):
     client, path, _ = assistant
     cid = client.get(path).json()['conversationId']
     assert rename(client, path, cid, 'x' * 201).status_code == 422
 
 
-def test_delete_an_archived_conversation_keeps_the_active_one(assistant):
+def test_delete_an_archived_conversation_keeps_the_active_one(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_delete_an_archived_conversation_keeps_the_active_one(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_delete_the_active_conversation_promotes_an_archived_one(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_delete_the_last_conversation_starts_a_fresh_one(assistant)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_delete_an_unknown_conversation_is_not_found(assistant)
+
+
+def check_delete_an_archived_conversation_keeps_the_active_one(assistant):
     client, path, _ = assistant
     first = client.get(path).json()['conversationId']
     assert client.put(path + '/draft', json={'conversationId': first,
@@ -1445,7 +1972,7 @@ def test_delete_an_archived_conversation_keeps_the_active_one(assistant):
     assert client.get(path).json()['draft'] == '第二条'
 
 
-def test_delete_the_active_conversation_promotes_an_archived_one(assistant):
+def check_delete_the_active_conversation_promotes_an_archived_one(assistant):
     client, path, _ = assistant
     first = client.get(path).json()['conversationId']
     assert client.put(path + '/draft', json={'conversationId': first,
@@ -1464,7 +1991,7 @@ def test_delete_the_active_conversation_promotes_an_archived_one(assistant):
     assert current['draft'] == '新会话'
 
 
-def test_delete_the_last_conversation_starts_a_fresh_one(assistant):
+def check_delete_the_last_conversation_starts_a_fresh_one(assistant):
     client, path, _ = assistant
     only = client.get(path).json()['conversationId']
     assert client.put(path + '/draft', json={'conversationId': only,
@@ -1483,7 +2010,7 @@ def test_delete_the_last_conversation_starts_a_fresh_one(assistant):
     assert fresh.get('draft') == ''
 
 
-def test_delete_an_unknown_conversation_is_not_found(assistant):
+def check_delete_an_unknown_conversation_is_not_found(assistant):
     client, path, _ = assistant
     assert client.delete(path + f'/conversations/{uuid4()}').status_code == 404
 
@@ -1508,11 +2035,11 @@ def test_deleting_a_conversation_keeps_its_traces_and_project_assets(assistant, 
     asset_id = imported.json()['changed'][0]['id']
     cid = client.get(path).json()['conversationId']
     frames(send(client, path, cid, '留证据'))
-    disk = next(tmp_path.glob('**/agent-runs/conversation.json'))
-    turn = json.loads(disk.read_text(encoding='utf-8'))['messages'][0]['id']
-    trace = disk.parent / f'{turn}.codex.jsonl'
+    turn = conversation_messages(tmp_path)[0]['id']
+    runs = conversation_dir(tmp_path).parent
+    trace = runs / f'{turn}.codex.jsonl'
     trace.write_text(json.dumps({'native': {'type': 'item.completed'}}), encoding='utf-8')
-    harness = disk.parent / 'codex-sessions' / cid
+    harness = runs / 'codex-sessions' / cid
     harness.mkdir(parents=True)
     (harness / 'session.json').write_text('{}', encoding='utf-8')
 
@@ -1528,14 +2055,13 @@ def test_deleting_a_conversation_keeps_its_traces_and_project_assets(assistant, 
 
 def test_a_busy_harness_directory_is_reported_and_retried(assistant, tmp_path, monkeypatch):
     import shutil
-    from pathlib import Path
 
     client, path, _ = assistant
     cid = client.get(path).json()['conversationId']
     assert client.put(path + '/draft', json={'conversationId': cid,
         'draft': '留下清理失败'}).status_code == 200
-    disk = next(tmp_path.glob('**/agent-runs/conversation.json'))
-    harness = disk.parent / 'codex-sessions' / cid
+    runs = conversation_dir(tmp_path).parent
+    harness = runs / 'codex-sessions' / cid
     harness.mkdir(parents=True)
     (harness / 'session.json').write_text('{}', encoding='utf-8')
     real = shutil.rmtree
@@ -1558,7 +2084,18 @@ def test_a_busy_harness_directory_is_reported_and_retried(assistant, tmp_path, m
     assert not harness.exists()
 
 
-def test_delete_a_generating_conversation_stops_the_run_first(assistant, monkeypatch):
+def test_delete_a_generating_conversation_stops_the_run_first(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_delete_a_generating_conversation_stops_the_run_first(assistant, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_messages_for_a_conversation_being_deleted_are_refused(assistant, monkeypatch)
+
+
+def check_delete_a_generating_conversation_stops_the_run_first(assistant, monkeypatch):
     client, path, _ = assistant
     started = threading.Event()
     async def stream(self, run):
@@ -1583,7 +2120,7 @@ def test_delete_a_generating_conversation_stops_the_run_first(assistant, monkeyp
     assert current['messages'] == []
 
 
-def test_messages_for_a_conversation_being_deleted_are_refused(assistant, monkeypatch):
+def check_messages_for_a_conversation_being_deleted_are_refused(assistant, monkeypatch):
     client, path, _ = assistant
     started, stopping = threading.Event(), threading.Event()
     release = threading.Event()
@@ -1621,8 +2158,15 @@ def test_messages_for_a_conversation_being_deleted_are_refused(assistant, monkey
     assert client.get(path).json()['messages'] == []
 
 
-@pytest.mark.parametrize('endpoint', ['/messages', '/turns'])
-def test_a_message_sent_while_the_delete_waits_after_the_chain_retired_is_refused(
+def test_a_message_sent_while_the_delete_waits_after_the_chain_retired_is_refused(tmp_path_factory):
+    for endpoint in ['/messages', '/turns']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            with make_assistant_case(tmp_path, monkeypatch) as assistant:
+                check_a_message_sent_while_the_delete_waits_after_the_chain_retired_is_refused(assistant, monkeypatch, endpoint)
+
+
+def check_a_message_sent_while_the_delete_waits_after_the_chain_retired_is_refused(
         assistant, monkeypatch, endpoint):
     client, path, _ = assistant
     started, waiting = threading.Event(), threading.Event()
@@ -1633,7 +2177,7 @@ def test_a_message_sent_while_the_delete_waits_after_the_chain_retired_is_refuse
         started.set()
         await asyncio.Event().wait()
 
-    def held_cancel_queued(self, project_id, session=None):
+    def held_cancel_queued(self, project_id, session=None, conversation_id=None):
         waiting.set()
         assert release.wait(5)
         return []
@@ -1659,3 +2203,1439 @@ def test_a_message_sent_while_the_delete_waits_after_the_chain_retired_is_refuse
     assert deleted.status_code == 200, deleted.text
     assert cid not in {item['id'] for item in deleted.json()['items']}
     assert client.get(path).json()['messages'] == []
+
+
+def test_split_index_retains_v1_and_recovers_interrupted_write_and_deletion(tmp_path, monkeypatch):
+    runs = tmp_path / 'agent-runs'
+    runs.mkdir()
+    root, other, alias = (str(uuid4()) for _ in range(3))
+    pid = uuid4()
+    old = runs / 'conversation.json'
+    old.write_text(json.dumps({'conversationId': root, 'messages': [], 'reusedCreateIds': [alias],
+                               'archivedConversations': [{'conversationId': other, 'messages': []}]}))
+    original = old.read_bytes()
+    index = disk_store.ConversationIndex(tmp_path, pid)
+    assert index.get(alias)['conversationId'] == root
+    assert old.read_bytes() == original
+    assert index.state_file.is_file() and index.summaries_file.is_file()
+    assert index._stream_path(root).is_file() and index._stream_path(other).is_file()
+    index.save(index.get(other), activate=True)
+    assert old.read_bytes() == original
+    index = disk_store.ConversationIndex(tmp_path, pid)
+    replace = local_projects._replace_json
+    turn = str(uuid4())
+    stream = index._stream_path(root)
+    before_stream = stream.read_bytes()
+
+    def fail_state(temporary, path):
+        if path == index.state_file:
+            raise OSError('crash before publishing state')
+        replace(temporary, path)
+
+    monkeypatch.setattr(local_projects, '_replace_json', fail_state)
+    with pytest.raises(OSError):
+        index.save({**index.get(root), 'messages': [{'id': turn, 'role': 'user', 'text': 'started'}]},
+                   activate=True)
+    assert stream.read_bytes() == before_stream
+    monkeypatch.setattr(local_projects, '_replace_json', replace)
+    recovered = disk_store.ConversationIndex(tmp_path, pid)
+    assert recovered.get(root)['messages'] == [] and recovered.active == other
+    updated = recovered.get(root)
+    updated['messages'] = [{'id': turn, 'role': 'user', 'text': 'started'}]
+    recovered.save(updated)
+    other_stream = recovered._stream_path(other)
+    other_bytes = other_stream.read_bytes()
+    recovered.save(remove=root)
+    assert not recovered._stream_path(root).exists()
+    assert (recovered.archive_dir / root / 'stream.jsonl').is_file()
+    assert other_stream.read_bytes() == other_bytes
+    reopened = disk_store.ConversationIndex(tmp_path, pid)
+    for cid in (root, alias):
+        with pytest.raises(agent.ProjectError):
+            reopened.get(cid)
+        assert cid in reopened.data['deletingIds']
+    assert reopened.get(other)['messages'] == []
+    assert not reopened.cleanup()
+    assert old.read_bytes() == original
+
+
+def test_context_budget_returns_a_diagnosable_error(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_context_budget_returns_a_diagnosable_error(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_context_budget_error_is_localized_in_english(assistant, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_context_budget_drops_old_turns_before_streaming(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_context_budget_omits_the_note_when_only_the_last_message_fits(assistant, monkeypatch, tmp_path)
+
+
+def check_context_budget_returns_a_diagnosable_error(assistant, monkeypatch, tmp_path):
+    client, path, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '4096')
+    cid = client.get(path).json()['conversationId']
+    turn_id = str(uuid4())
+    events = frames(send(client, path, cid, 'x' * 6000, turn_id=turn_id))
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'interrupted'
+    assert reply['errorCode'] == 'context_budget_exceeded'
+    assert '上下文' in reply['error']
+    assert '精简当前消息' in reply['error']
+    assert '新建对话' in reply['error']
+    assert '清理已归档对话' in reply['error']
+    assert contexts == []
+    timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
+    budget = timing['summary']['contextBudget']
+    assert (budget['limit'], budget['bytes'] > 4096, budget['omittedTurns']) == (4096, True, 0)
+    assert timing['calls'] == []
+
+
+def check_context_budget_error_is_localized_in_english(assistant, monkeypatch):
+    client, path, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '4096')
+    cid = client.get(path).json()['conversationId']
+    events = frames(send(client, path, cid, 'x' * 6000, headers={'Accept-Language': 'en-US'}))
+    reply = events[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'interrupted'
+    assert reply['errorCode'] == 'context_budget_exceeded'
+    assert 'request budget' in reply['error']
+    assert 'Shorten the current message' in reply['error']
+    assert 'start a new conversation' in reply['error']
+    assert 'clear archived conversations' in reply['error']
+    assert contexts == []
+
+
+def check_context_budget_drops_old_turns_before_streaming(assistant, monkeypatch, tmp_path):
+    client, path, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '4000')
+    cid = client.get(path).json()['conversationId']
+    send(client, path, cid, 'a' * 2500)
+    turn_id = str(uuid4())
+    send(client, path, cid, 'b' * 2500, turn_id=turn_id)
+    assert len(contexts[-1]) == 1
+    assert contexts[-1][0]['content'].startswith('Earlier 1 turn omitted to fit the context budget.')
+    assert contexts[-1][0]['content'].endswith('b' * 2500)
+    saved = client.get(path).json()['messages']
+    assert [message['text'] for message in saved if message['role'] == 'user'] == ['a' * 2500, 'b' * 2500]
+    timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
+    budget = timing['summary']['contextBudget']
+    assert (budget['limit'], budget['omittedTurns'], budget['bytes'] <= 4000) == (4000, 1, True)
+    assert timing['summary']['calls'] > 0
+
+
+def check_context_budget_omits_the_note_when_only_the_last_message_fits(assistant, monkeypatch, tmp_path):
+    client, path, contexts = assistant
+    last = 'b' * 2500
+    bare = estimate_context([{'role': 'user', 'content': last}]).bytes
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', str(bare))
+    cid = client.get(path).json()['conversationId']
+    send(client, path, cid, 'a' * 2500)
+    turn_id = str(uuid4())
+    events = frames(send(client, path, cid, last, turn_id=turn_id))
+    assert events[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert contexts[-1] == [{'role': 'user', 'content': last}]
+    timing = json.loads(next(tmp_path.glob(f'**/agent-runs/timing/{turn_id}.json')).read_text())
+    budget = timing['summary']['contextBudget']
+    assert (budget['limit'], budget['omittedTurns'], budget['bytes']) == (bare, 1, bare)
+
+
+def test_context_budget_does_not_resume_native_session_after_trimming(assistant, monkeypatch):
+    client, path, _ = assistant
+    resumed = []
+
+    async def stream(self, run):
+        saved = run.native_session({})
+        resumed.append(saved['sessionId'] if saved else None)
+        run.save_native_session('native-session', {})
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', stream)
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '5500')
+    cid = client.get(path).json()['conversationId']
+    send(client, path, cid, 'a' * 4000)
+    send(client, path, cid, 'b' * 2500)
+    send(client, path, cid, 'c' * 2500)
+
+    assert resumed == [None, None, None]
+
+
+@pytest.mark.parametrize('sender,reader', [('zh-CN', 'en-US'), ('en-US', 'zh-CN')])
+@pytest.mark.parametrize('mode', ['auto', 'ask'])
+def test_turn_failure_follows_reader_language(assistant, monkeypatch, sender, reader, mode):
+    client, path, _ = assistant
+    turn_id = str(uuid4())
+    started = threading.Event()
+    attached = threading.Event()
+    follow = agent.RunEvents.follow
+
+    async def observe(self, after=0, **kwargs):
+        if kwargs.get('language') == reader:
+            attached.set()
+        async for frame in follow(self, after, **kwargs):
+            yield frame
+
+    async def fail(self, run):
+        yield {'type': 'delta', 'text': 'partial'}
+        started.set()
+        assert await asyncio.to_thread(attached.wait, 5)
+        raise agent.ProjectError('请登录 CLI。', 401, code='agent_cli_login')
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', fail)
+    monkeypatch.setattr(agent.RunEvents, 'follow', observe)
+    with ThreadPoolExecutor() as pool:
+        request = pool.submit(client.post, path + '/turns', headers={'Accept-Language': sender},
+                              json={'id': turn_id, 'runtime': 'codex', 'mode': mode, 'text': 'write'})
+        assert started.wait(5)
+        watcher = client.get(path + f'/turns/{turn_id}/events', headers={'Accept-Language': reader})
+        original = request.result()
+    for language, response in ((reader, watcher), (sender, original)):
+        end = frames(response)[-1]
+        assert end['type'] == 'end'
+        conversation = client.get(path, headers={'Accept-Language': language}).json()
+        saved = conversation['messages'][-1]
+        if mode == 'ask':
+            assert conversation['tasks'][0]['error'] == end['conversation']['tasks'][0]['error'] == saved['error']
+        assert saved == end['conversation']['messages'][-1]
+        assert saved['errorCode'] == 'agent_cli_login' and saved['text'] == 'partial'
+        assert saved['error'] == end['error']
+        assert ('请登录 CLI。' if language == 'zh-CN' else 'not signed in') in saved['error']
+        assert '_errorStatus' not in saved and '_failure' not in end
+
+
+def _memory_wait(predicate, timeout=8.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return predicate()
+
+
+def _memory_project(client, name):
+    pid = str(uuid4())
+    root = f'/api/creation/projects/{pid}'
+    response = client.post(root + '/commands', json={'type': 'project.create', 'projectId': pid,
+        'commandId': str(uuid4()), 'payload': {'name': name}})
+    assert response.status_code == 200 and response.json()['status'] == 'applied', response.text
+    assert client.post(root + '/open').status_code == 200
+    return root
+
+
+def _memory_directory(tmp_path, root):
+    project_id = UUID(root.rsplit('/', 1)[1])
+    for folder in (tmp_path / 'projects').iterdir():
+        if folder.is_dir() and (folder / 'project.json').is_file():
+            manifest = json.loads((folder / 'project.json').read_text(encoding='utf-8'))
+            if str(manifest.get('id')) == str(project_id):
+                return folder, project_id
+    raise AssertionError('project directory missing')
+
+
+def _memory_store(directory):
+    from opendirector.infrastructure.memory_store import MemoryStore
+    return MemoryStore(directory)
+
+
+def _memory_events(store):
+    if not store.events_path.is_file():
+        return []
+    events = []
+    for line in store.events_path.read_text(encoding='utf-8').split('\n'):
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            events.append(value)
+    return events
+
+
+def _memory_records(directory):
+    from opendirector.agent.memory import fold
+    return fold(_memory_store(directory).read_versions()[0])
+
+
+def _seed_preference(directory, project_id, text='image → Model X'):
+    from opendirector.domain.memory import MemoryEvidence, MemoryRecord, MemoryScope
+    record = MemoryRecord(
+        seq=1,
+        id=uuid4(),
+        projectId=project_id,
+        kind='preference',
+        status='active',
+        scope=MemoryScope(),
+        subject='model.image',
+        text=text,
+        summary=text,
+        evidence=(MemoryEvidence(
+            turnId=uuid4(),
+            conversationId=uuid5(project_id, 'assistant'),
+            configFingerprint='sha256:' + 'a' * 64,
+            source='preference-change',
+        ),),
+        confidence=0.9,
+        source='test',
+        createdAt='2026-01-01T00:00:00Z',
+        updatedAt='2026-01-01T00:00:00Z',
+    )
+    _memory_store(directory).append_record(record)
+    return record
+
+
+def _memory_turn(client, path, conversation_id, text, **extra):
+    response = client.post(path + '/turns', json={
+        'id': extra.pop('turn_id', str(uuid4())),
+        'runtime': 'default',
+        'conversationId': conversation_id,
+        'text': text,
+        **extra,
+    })
+    assert response.status_code == 200, response.text
+    return response
+
+
+def test_memory_off_creates_no_sidecar_and_shadow_matches_off_context(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_off_creates_no_sidecar_and_shadow_matches_off_context(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_shadow_extracts_signals_without_modifying_context_or_conversation(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_shadow_reply_does_not_wait_for_the_memory_lock(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_conversation_delete_waits_for_memory_lock_without_holding_catalog_lock(assistant, monkeypatch, tmp_path)
+
+
+def check_memory_off_creates_no_sidecar_and_shadow_matches_off_context(assistant, monkeypatch, tmp_path):
+    client, _, contexts = assistant
+    root_a = _memory_project(client, f'Memory Off {uuid4().hex[:8]}')
+    root_b = _memory_project(client, f'Memory Shadow {uuid4().hex[:8]}')
+    root_c = _memory_project(client, f'Memory Unused {uuid4().hex[:8]}')
+    dir_a, pid_a = _memory_directory(tmp_path, root_a)
+    dir_b, pid_b = _memory_directory(tmp_path, root_b)
+    _seed_preference(dir_a, pid_a)
+    _seed_preference(dir_b, pid_b)
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    assert client.post(root_a + '/open').status_code == 200
+    cid_a = client.get(root_a + '/assistant').json()['conversationId']
+    _memory_turn(client, root_a + '/assistant', cid_a, 'hello off')
+    off_context = contexts[-1]
+    records_a = _memory_store(dir_a).records_path.read_bytes()
+    assert list((dir_a / 'memory' / 'journal').iterdir()) == []
+    assert not (dir_a / 'memory' / 'state.json').exists()
+    assert not (dir_a / 'memory' / 'events.jsonl').exists()
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    assert client.post(root_b + '/open').status_code == 200
+    cid_b = client.get(root_b + '/assistant').json()['conversationId']
+    _memory_turn(client, root_b + '/assistant', cid_b, 'hello off')
+    shadow_context = contexts[-1]
+    assert json.dumps(shadow_context, ensure_ascii=False, sort_keys=True) == json.dumps(
+        off_context, ensure_ascii=False, sort_keys=True)
+    assert '<memory' not in json.dumps(shadow_context, ensure_ascii=False)
+    assert _memory_store(dir_a).records_path.read_bytes() == records_a
+    store_b = _memory_store(dir_b)
+    assert _memory_wait(lambda: len(store_b.read_journal(cid_b)[0]) == 1)
+    envelope_events = [event for event in _memory_events(store_b) if event.get('type') == 'shadow_envelope']
+    assert len(envelope_events) == 1
+    assert envelope_events[0]['injected'] is False
+    assert envelope_events[0]['bytes'] > 0
+    assert envelope_events[0]['records'] == 1
+
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    dir_c, _ = _memory_directory(tmp_path, root_c)
+    assert client.post(root_c + '/open').status_code == 200
+    cid_c = client.get(root_c + '/assistant').json()['conversationId']
+    _memory_turn(client, root_c + '/assistant', cid_c, 'plain off')
+    assert not (dir_c / 'memory').exists()
+
+
+def check_memory_shadow_extracts_signals_without_modifying_context_or_conversation(assistant, monkeypatch, tmp_path):
+    client, _, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Shadow Signals {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    turn_id = str(uuid4())
+    response = _memory_turn(client, path, cid, '记住：wide shots', turn_id=turn_id,
+                            modelSelections={'image': 'cfg-a'})
+    reply = frames(response)[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'complete'
+    assert '<memory' not in json.dumps(contexts[-1], ensure_ascii=False)
+    store = _memory_store(directory)
+    assert _memory_wait(lambda: store.read_state() is not None and
+                        store.read_state().counts.active >= 1 and
+                        store.read_state().counts.candidate >= 1)
+    index = _memory_records(directory)
+    preferences = [item for item in index.records.values() if item.kind == 'preference']
+    remembers = [item for item in index.records.values() if item.kind == 'fact']
+    assert len(preferences) == 1 and preferences[0].status == 'active'
+    assert preferences[0].subject == 'model.image' and 'cfg-a' in preferences[0].text
+    assert len(remembers) == 1 and remembers[0].status == 'candidate'
+    assert remembers[0].text == 'wide shots'
+    journal, corrupt = store.read_journal(cid)
+    assert not corrupt and len(journal) == 1
+    assert (journal[0].turnId, journal[0].status) == (UUID(turn_id), 'complete')
+    assert journal[0].preferences == {'image': {'modelConfigId': 'cfg-a', 'modelName': None}}
+    state = store.read_state()
+    assert state.conversations[cid].lastTurnId == UUID(turn_id)
+    assert state.conversations[cid].journalEvents == 1
+    saved_user = next(item for item in client.get(path).json()['messages'] if item['role'] == 'user')
+    assert saved_user['text'] == '记住：wide shots'
+    disk = stream_messages(directory / 'agent-runs' / 'conversations' / 'streams' / f'{cid}.jsonl')
+    assert all('<memory' not in str(item.get('text', '')) for item in disk)
+    follow_up = _memory_turn(client, path, cid, 'plain follow up')
+    assert frames(follow_up)[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert '<memory' not in json.dumps(contexts[-1], ensure_ascii=False)
+    assert _memory_wait(lambda: any(event.get('type') == 'shadow_envelope'
+                                    for event in _memory_events(store)))
+    shadow_events = [event for event in _memory_events(store) if event.get('type') == 'shadow_envelope']
+    assert shadow_events and shadow_events[-1]['injected'] is False
+    assert shadow_events[-1]['records'] == 1 and shadow_events[-1]['bytes'] > 0
+
+
+def test_memory_auto_injects_envelope_before_user_text_and_does_not_persist_it(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_auto_injects_envelope_before_user_text_and_does_not_persist_it(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_auto_does_not_schedule_injected_event_when_context_budget_fails(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_auto_does_not_schedule_envelope_event_when_prefix_is_empty(assistant, monkeypatch, tmp_path)
+
+
+def check_memory_auto_injects_envelope_before_user_text_and_does_not_persist_it(assistant, monkeypatch, tmp_path):
+    client, _, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Auto {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    _memory_turn(client, path, cid, '记住：candidate only', modelSelections={'image': 'cfg-a'})
+    store = _memory_store(directory)
+    assert _memory_wait(lambda: store.read_state() is not None and
+                        store.read_state().counts.active == 1 and
+                        store.read_state().counts.candidate == 1)
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    turn_id = str(uuid4())
+    response = _memory_turn(client, path, cid, 'next cut', turn_id=turn_id,
+                            modelSelections={'video': 'cfg-v'})
+    reply = frames(response)[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'complete'
+    content = contexts[-1][-1]['content']
+    assert content.startswith('<memory version="sha256:')
+    assert 'image → cfg-a' in content
+    assert 'candidate only' not in content
+    assert '</memory>\n\nnext cut\nUser model preferences for this turn: ' in content
+    assert content.index('</memory>') < content.index('next cut') < content.index('User model preferences')
+    messages = client.get(path).json()['messages']
+    user_turns = [item for item in messages if item['role'] == 'user']
+    assert user_turns[-1]['text'] == 'next cut'
+    disk = stream_messages(directory / 'agent-runs' / 'conversations' / 'streams' / f'{cid}.jsonl')
+    assert '<memory' not in json.dumps(disk, ensure_ascii=False)
+    timing = json.loads((directory / 'agent-runs' / 'timing' / f'{turn_id}.json').read_text(encoding='utf-8'))
+    assert timing['summary']['contextBudget']['reserve'] > 0
+    assert timing['summary']['contextBudget']['reserve'] <= 2048
+    assert _memory_wait(lambda: store.read_state() is not None and
+                        store.read_state().conversations.get(cid) is not None and
+                        store.read_state().conversations[cid].lastInjectedVersion is not None)
+    auto_events = [event for event in _memory_events(store) if event.get('type') == 'auto_envelope']
+    assert auto_events and auto_events[-1]['injected'] is True
+
+
+def test_memory_media_cards_render_from_live_references_with_snapshot_parity(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_media_cards_render_from_live_references_with_snapshot_parity(
+                assistant, monkeypatch, tmp_path)
+
+
+def check_memory_media_cards_render_from_live_references_with_snapshot_parity(
+        assistant, monkeypatch, tmp_path):
+    from io import BytesIO
+    from PIL import Image
+
+    client, _, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = _memory_project(client, f'Memory Cards {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    store = _memory_store(directory)
+    _seed_preference(directory, pid)
+    base = root.removesuffix('/assistant')
+    handle = str(uuid4())
+    image = BytesIO()
+    Image.new('RGB', (13, 7), 'purple').save(image, format='PNG')
+    uploaded = client.put(base + '/uploads/' + handle, content=image.getvalue(),
+        headers={'X-Asset-Name': 'portrait.png'})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = client.post(base + '/commands', json={'type': 'asset.import',
+        'commandId': str(uuid4()), 'projectId': base.rsplit('/', 1)[-1],
+        'payload': {'uploadHandle': handle, 'name': 'portrait.png', 'expectedKind': 'image'}})
+    assert imported.status_code == 200, imported.text
+    asset_id = imported.json()['changed'][0]['id']
+    conversation_id = client.get(path).json()['conversationId']
+
+    def memory_block(prompt):
+        start = prompt.index('<memory')
+        end = prompt.index('</memory>') + len('</memory>')
+        return prompt[start:end]
+
+    first = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'conversationId': conversation_id,
+        'text': 'use this portrait', 'assets': [asset_id],
+    })
+    assert first.status_code == 200, first.text
+    assert frames(first)[-1]['error'] is None
+    first_prompt = contexts[-1][-1]['content']
+    first_block = memory_block(first_prompt)
+    assert '- [card]' in first_block
+    assert f'"assetId":"{asset_id}"' in first_block
+    assert '"media":"image/png 13x7' in first_block
+    assert '"status":"current"' in first_block
+    assert 'portrait.png' in first_block
+    assert 'assets/' not in first_block
+    assert first_prompt.index('</memory>') < first_prompt.index('use this portrait')
+    assert _memory_wait(lambda: store.context_index_path.is_file() and
+                        store.read_context_index() is not None)
+
+    second = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'conversationId': conversation_id,
+        'text': 'again', 'assets': [asset_id],
+    })
+    assert second.status_code == 200, second.text
+    assert frames(second)[-1]['error'] is None
+    second_block = memory_block(contexts[-1][-1]['content'])
+    first_cards = [line for line in first_block.splitlines() if line.startswith('- [card] ')]
+    second_cards = [line for line in second_block.splitlines() if line.startswith('- [card] ')]
+    assert first_cards and first_cards == second_cards
+    assert store.read_context_index() is not None
+
+
+def check_memory_auto_does_not_schedule_injected_event_when_context_budget_fails(
+        assistant, monkeypatch, tmp_path):
+    client, _, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = _memory_project(client, f'Memory Auto Budget {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    _seed_preference(directory, pid)
+    cid = client.get(path).json()['conversationId']
+    recorded = []
+    arrived = threading.Event()
+
+    def record(self, project_id, event):
+        recorded.append(event)
+        arrived.set()
+
+    monkeypatch.setattr(agent.Conversations, 'record_memory_event', record)
+    last = 'budget failure turn'
+    bare = estimate_context([{'role': 'user', 'content': last}]).bytes
+    monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', str(bare))
+    turn_id = str(uuid4())
+    response = _memory_turn(client, path, cid, last, turn_id=turn_id)
+    reply = frames(response)[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'interrupted'
+    assert reply['errorCode'] == 'context_budget_exceeded'
+    assert contexts == []
+    arrived.wait(0.5)
+    assert not [event for event in recorded
+                if event.get('type') == 'auto_envelope' and event.get('turnId') == turn_id]
+
+
+def check_memory_auto_does_not_schedule_envelope_event_when_prefix_is_empty(
+        assistant, monkeypatch, tmp_path):
+    client, _, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    root = _memory_project(client, f'Memory Auto Empty {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, _ = _memory_directory(tmp_path, root)
+    _memory_store(directory).ensure()
+    cid = client.get(path).json()['conversationId']
+    recorded = []
+    arrived = threading.Event()
+
+    def record(self, project_id, event):
+        recorded.append(event)
+        arrived.set()
+
+    monkeypatch.setattr(agent.Conversations, 'record_memory_event', record)
+    turn_id = str(uuid4())
+    response = _memory_turn(client, path, cid, 'empty memory turn', turn_id=turn_id)
+    reply = frames(response)[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'complete'
+    assert '<memory' not in contexts[-1][-1]['content']
+    arrived.wait(0.5)
+    assert not [event for event in recorded
+                if event.get('type') == 'auto_envelope' and event.get('turnId') == turn_id]
+
+
+def test_memory_conversation_delete_does_not_recreate_a_trashed_project(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_conversation_delete_does_not_recreate_a_trashed_project(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_conversation_delete_removes_journal_and_state_cursor(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_off_conversation_delete_leaves_existing_journal_untouched(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_event_task_does_not_recreate_a_trashed_project(assistant, monkeypatch, tmp_path)
+
+
+def check_memory_conversation_delete_does_not_recreate_a_trashed_project(
+        assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Delete Trash {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    _seed_preference(directory, pid)
+    store = _memory_store(directory)
+    monkeypatch.setattr(recycle, 'recyclable', lambda path: False)
+    monkeypatch.setattr(recycle, 'remove', lambda path, *, recoverable: shutil.rmtree(path))
+    store.lock.acquire(timeout=0)
+    pool = ThreadPoolExecutor()
+    try:
+        pending = pool.submit(client.delete, path + f'/conversations/{cid}')
+        time.sleep(0.2)
+        assert not pending.done()
+        session = client.headers['X-OpenDirector-Session']
+        assert client.delete('/api/creation/sessions/' + session).status_code == 200
+        revision = client.get(root).json()['project']['revision']
+        trashed = client.post(root + '/commands', json={
+            'type': 'project.trash',
+            'commandId': str(uuid4()),
+            'projectId': str(pid),
+            'payload': {},
+            'expectedVersions': [{'objectType': 'project', 'id': str(pid), 'revision': revision}],
+        })
+        assert trashed.status_code == 200, trashed.text
+        assert trashed.json()['status'] != 'rejected', trashed.text
+        assert not directory.exists()
+    finally:
+        store.lock.release()
+    result = pending.result(timeout=10)
+    pool.shutdown()
+    assert result.status_code in {404, 409}
+    time.sleep(0.2)
+    assert not directory.exists()
+
+
+def test_image_capability_renegotiates_per_turn_and_get_stays_read_only(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_image_capability_renegotiates_per_turn_and_get_stays_read_only(
+                assistant, monkeypatch, tmp_path)
+
+
+def check_image_capability_renegotiates_per_turn_and_get_stays_read_only(assistant, monkeypatch, tmp_path):
+    from opendirector.infrastructure.model_configs import ModelConfigs
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    monkeypatch.setenv('OPENDIRECTOR_IMAGE_ATTACHMENTS', 'on')
+    root = _memory_project(client, f'Capability Switch {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    vision_id, text_id = str(uuid4()), str(uuid4())
+    base = {'kind': 'agent', 'url': 'http://models.test/v1', 'connectionType': 'api',
+            'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
+    vision = {**base, 'id': vision_id, 'modelId': 'vision-model',
+              'inputModalities': ['text', 'image']}
+    text = {**base, 'id': text_id, 'modelId': 'text-model', 'inputModalities': ['text']}
+    monkeypatch.setattr(ModelConfigs, 'resolve', lambda self, config_id, kind, *, include_harness=True:
+                        dict(vision if str(config_id) == vision_id else text))
+    runs = []
+
+    async def capture_stream(self, run):
+        runs.append((run.image_capability, run.config_fingerprint))
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', capture_stream)
+    store = _memory_store(directory)
+
+    def settled(turn_id, predicate, *, envelope=True):
+        def check():
+            if not predicate() or not store.context_index_path.is_file():
+                return False
+            events = {(event.get('type'), event.get('turnId'))
+                      for event in _memory_events(store)}
+            return ('extract', turn_id) in events and (
+                not envelope or ('shadow_envelope', turn_id) in events)
+        return _memory_wait(check)
+
+    first_turn = str(uuid4())
+    _memory_turn(client, path, cid, 'first preference', turn_id=first_turn,
+                 modelId=vision_id, modelSelections={'image': vision_id})
+    assert settled(first_turn, lambda: store.read_state() is not None and
+                   store.read_state().configFingerprint == runs[0][1] and
+                   any(item.kind == 'preference' and item.status == 'active'
+                       for item in _memory_records(directory).records.values()),
+                   envelope=False)
+    vision_capability, vision_fingerprint = runs[0]
+    assert vision_capability is not None and vision_capability.supported is True
+    assert vision_capability.reason == 'image_input_ready'
+    assert vision_capability.transport == 'model-gateway'
+    assert vision_capability.transport_version == 'inline-chat-v1'
+
+    def memory_snapshot():
+        memory_dir = directory / 'memory'
+        return {str(item.relative_to(memory_dir)): (item.stat().st_mtime_ns, item.read_bytes())
+                for item in sorted(memory_dir.rglob('*')) if item.is_file()}
+
+    before_get = memory_snapshot()
+    first_read = client.get(root + '/memory')
+    assert first_read.status_code == 200
+    assert first_read.json()['stats']['configFingerprint'] == vision_fingerprint
+    assert memory_snapshot() == before_get
+
+    second_turn = str(uuid4())
+    _memory_turn(client, path, cid, 'second plain turn', turn_id=second_turn, modelId=text_id)
+    assert settled(second_turn, lambda: len(runs) == 2 and store.read_state() is not None and
+                   store.read_state().configFingerprint == runs[1][1] and
+                   all(item.status == 'candidate'
+                       for item in _memory_records(directory).records.values()))
+    text_capability, text_fingerprint = runs[1]
+    assert text_capability is not None and text_capability.supported is False
+    assert text_capability.reason == 'image_input_model_unsupported'
+    assert text_capability.model_supports_image is False
+    assert text_fingerprint != vision_fingerprint
+    before_get = memory_snapshot()
+    mismatch_read = client.get(root + '/memory')
+    assert mismatch_read.status_code == 200
+    body = mismatch_read.json()
+    assert body['stats']['configFingerprint'] == text_fingerprint
+    preference = next(row for row in body['records'] if row['kind'] == 'preference')
+    assert preference['status'] == 'candidate' and preference['configMismatch'] is True
+    assert memory_snapshot() == before_get
+
+    third_turn = str(uuid4())
+    _memory_turn(client, path, cid, 'runtime switch', turn_id=third_turn,
+                 runtime='opencode', modelId=vision_id)
+    assert settled(third_turn, lambda: len(runs) == 3 and store.read_state() is not None and
+                   store.read_state().configFingerprint == runs[2][1])
+    runtime_capability, runtime_fingerprint = runs[2]
+    assert runtime_capability is not None and runtime_capability.supported is False
+    assert runtime_capability.reason == 'image_input_transport_unsupported'
+    assert runtime_capability.transport == 'none' and runtime_capability.transport_version == 'none'
+    assert runtime_fingerprint not in {vision_fingerprint, text_fingerprint}
+
+    from opendirector.domain.projects import ProjectError
+    missing_id = str(uuid4())
+
+    def reject_missing(self, config_id, kind, *, include_harness=True):
+        if str(config_id) == missing_id:
+            raise ProjectError('所选模型不存在或类别不符。', 409)
+        return dict(vision if str(config_id) == vision_id else text)
+
+    monkeypatch.setattr(ModelConfigs, 'resolve', reject_missing)
+    response = client.post(path + '/turns', json={
+        'id': str(uuid4()), 'runtime': 'default', 'conversationId': cid,
+        'text': 'missing model', 'modelId': missing_id,
+    })
+    assert response.status_code == 409
+    assert len(runs) == 3
+
+
+def test_memory_config_change_downgrades_active_record_on_next_extraction(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_config_change_downgrades_active_record_on_next_extraction(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_asset_delete_reconciles_tombstone_and_read_reports_missing(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_off_does_not_compute_config_fingerprint(assistant, monkeypatch, tmp_path)
+
+
+def check_memory_config_change_downgrades_active_record_on_next_extraction(assistant, monkeypatch, tmp_path):
+    client, _, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Config {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    _memory_turn(client, path, cid, 'first preference', modelId=str(uuid4()),
+                 modelSelections={'image': 'cfg-a'})
+    store = _memory_store(directory)
+    assert _memory_wait(lambda: store.read_state() is not None and store.read_state().counts.active >= 1)
+    first_fingerprint = store.read_state().configFingerprint
+    assert first_fingerprint and first_fingerprint.startswith('sha256:')
+    _memory_turn(client, path, cid, 'second plain turn', modelId=str(uuid4()))
+    assert _memory_wait(lambda: store.read_state() is not None and
+                        store.read_state().configFingerprint not in {None, first_fingerprint} and
+                        all(item.status == 'candidate'
+                            for item in _memory_records(directory).records.values()))
+    response = client.get(root + '/memory')
+    assert response.status_code == 200
+    body = response.json()
+    assert body['stats']['configFingerprint'] == store.read_state().configFingerprint
+    preference = next(row for row in body['records'] if row['kind'] == 'preference')
+    assert preference['status'] == 'candidate'
+    assert preference['configMismatch'] is True
+
+
+def check_memory_asset_delete_reconciles_tombstone_and_read_reports_missing(assistant, monkeypatch, tmp_path):
+    client, _, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Asset {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+
+    async def publish(self, run):
+        receipt = await self.business.execute(run.project_id, run.turn_id, run.session,
+            'write', 'execute_command',
+            {'type': 'asset.writeText', 'payload': {'name': 'shot.md', 'text': 'wide shot'}},
+            [], run.config)
+        assert receipt['status'] == 'applied'
+        yield {'type': 'delta', 'text': 'Written'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', publish)
+    response = _memory_turn(client, path, cid, 'write an asset')
+    assert frames(response)[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert _memory_wait(lambda: any(item.kind == 'fact' and item.status == 'active'
+                                    for item in _memory_records(directory).records.values()))
+    snapshot = client.get(root).json()
+    asset = snapshot['assets'][0]
+    active = next(item for item in _memory_records(directory).records.values()
+                  if item.kind == 'fact' and item.status == 'active')
+    assert active.evidence[0].assetRef.assetId == UUID(asset['id'])
+    assert active.evidence[0].assetRef.fingerprint == asset['fingerprint']
+    preview = client.post(root + '/asset-delete-preview', json={
+        'assetIds': [asset['id']], 'clearHistory': True,
+    }).json()
+    assert preview['canDelete']
+    deleted = client.post(root + '/commands', json={
+        'type': 'asset.delete', 'commandId': str(uuid4()), 'projectId': str(pid),
+        'payload': {'assetIds': [asset['id']], 'clearHistory': preview['clearsAllUndoRedo']},
+        'expectedVersions': [{'objectType': 'asset', 'id': asset['id'], 'revision': asset['revision']}],
+        'expectedPreview': preview['fingerprint'],
+    }).json()
+    assert deleted['status'] == 'applied', deleted
+    before_next = client.get(root + '/memory').json()
+    row = next(item for item in before_next['records'] if item['id'] == str(active.id))
+    assert row['status'] == 'active' and row['validity'] == 'missing'
+    assert _memory_records(directory).records[str(active.id)].status == 'active'
+
+    async def simple(self, run):
+        yield {'type': 'delta', 'text': 'ok'}
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', simple)
+    _memory_turn(client, path, cid, 'continue after delete')
+    assert _memory_wait(lambda: _memory_records(directory).records[str(active.id)].status == 'tombstone')
+    after = client.get(root + '/memory').json()
+    row = next(item for item in after['records'] if item['id'] == str(active.id))
+    assert row['status'] == 'tombstone' and row['validity'] == 'missing'
+
+
+def check_memory_conversation_delete_removes_journal_and_state_cursor(assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Delete {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    _memory_turn(client, path, cid, '记住：keep this project record')
+    store = _memory_store(directory)
+    assert _memory_wait(lambda: store.read_state() is not None and
+                        cid in store.read_state().conversations and
+                        store.journal_path(cid).is_file())
+    records_before = _memory_records(directory).records
+    assert records_before
+    deleted = client.delete(path + f'/conversations/{cid}')
+    assert deleted.status_code == 200, deleted.text
+    assert not store.journal_path(cid).exists()
+    state = store.read_state()
+    assert cid not in state.conversations
+    assert set(_memory_records(directory).records) == set(records_before)
+    response = client.get(root + '/memory')
+    assert response.status_code == 200
+    assert {row['id'] for row in response.json()['records']} == {str(key) for key in records_before}
+
+
+def check_memory_off_conversation_delete_leaves_existing_journal_untouched(assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Off Delete {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    _memory_turn(client, path, cid, '记住：keep this journal')
+    store = _memory_store(directory)
+    assert _memory_wait(lambda: store.read_state() is not None and
+                        cid in store.read_state().conversations and
+                        store.journal_path(cid).is_file() and
+                        any(event.get('type') == 'extract' and event.get('conversationId') == str(cid)
+                            for event in _memory_events(store)))
+    before = {item.relative_to(store.directory).as_posix(): item.read_bytes()
+              for item in store.directory.rglob('*') if item.is_file()}
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    deleted = client.delete(path + f'/conversations/{cid}')
+    assert deleted.status_code == 200, deleted.text
+    after = {item.relative_to(store.directory).as_posix(): item.read_bytes()
+             for item in store.directory.rglob('*') if item.is_file()}
+    assert after == before
+    assert store.journal_path(cid).is_file()
+    state = store.read_state()
+    assert cid in state.conversations
+
+
+def check_memory_shadow_reply_does_not_wait_for_the_memory_lock(assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Lock Reply {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    _seed_preference(directory, pid)
+    store = _memory_store(directory)
+    store.lock.acquire(timeout=0)
+    try:
+        started = time.monotonic()
+        response = _memory_turn(client, path, cid, 'reply with held memory lock')
+        elapsed = time.monotonic() - started
+        reply = frames(response)[-1]['conversation']['messages'][-1]
+        assert reply['status'] == 'complete'
+        assert elapsed < 5
+        assert not any(event.get('type') == 'shadow_envelope' for event in _memory_events(store))
+    finally:
+        store.lock.release()
+    assert _memory_wait(lambda: any(
+        event.get('type') == 'shadow_envelope' and event.get('records') == 1
+        for event in _memory_events(store)
+    ))
+
+
+def check_memory_event_task_does_not_recreate_a_trashed_project(assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Trash Event {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    _seed_preference(directory, pid)
+    store = _memory_store(directory)
+    store.lock.acquire(timeout=0)
+    try:
+        response = _memory_turn(client, path, cid, 'reply with held memory lock')
+        reply = frames(response)[-1]['conversation']['messages'][-1]
+        assert reply['status'] == 'complete'
+        time.sleep(0.2)
+        assert not any(event.get('type') == 'shadow_envelope' for event in _memory_events(store))
+        monkeypatch.setattr(recycle, 'recyclable', lambda path: False)
+        monkeypatch.setattr(recycle, 'remove', lambda path, *, recoverable: shutil.rmtree(path))
+        session = client.headers['X-OpenDirector-Session']
+        assert client.delete('/api/creation/sessions/' + session).status_code == 200
+        revision = client.get(root).json()['project']['revision']
+        trashed = client.post(root + '/commands', json={
+            'type': 'project.trash',
+            'commandId': str(uuid4()),
+            'projectId': str(pid),
+            'payload': {},
+            'expectedVersions': [{'objectType': 'project', 'id': str(pid), 'revision': revision}],
+        })
+        assert trashed.status_code == 200, trashed.text
+        assert trashed.json()['status'] != 'rejected', trashed.text
+        assert not directory.exists()
+    finally:
+        store.lock.release()
+    time.sleep(0.3)
+    assert not directory.exists()
+
+
+def check_memory_conversation_delete_waits_for_memory_lock_without_holding_catalog_lock(
+        assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Delete Lock {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    _seed_preference(directory, pid)
+    store = _memory_store(directory)
+    store.lock.acquire(timeout=0)
+    pool = ThreadPoolExecutor()
+    try:
+        pending = pool.submit(client.delete, path + f'/conversations/{cid}')
+        time.sleep(0.2)
+        started = time.monotonic()
+        draft = client.put(path + '/draft', json={'draft': 'Concurrent edit'})
+        elapsed = time.monotonic() - started
+        assert draft.status_code == 200, draft.text
+        assert elapsed < 5
+        assert not pending.done()
+    finally:
+        store.lock.release()
+    deleted = pending.result(timeout=10)
+    pool.shutdown()
+    assert deleted.status_code == 200, deleted.text
+    assert not store.journal_path(cid).exists()
+
+
+def check_memory_off_does_not_compute_config_fingerprint(assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+    from opendirector.agent import memory as agent_memory
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('fingerprint must not run when memory is off')
+
+    monkeypatch.setattr(agent_memory, 'turn_config_fingerprint', forbidden)
+    root = _memory_project(client, f'Memory Off Fingerprint {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, _ = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    response = _memory_turn(client, path, cid, 'off turn skips fingerprint')
+    reply = frames(response)[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'complete'
+    assert not (directory / 'memory').exists()
+
+
+@pytest.mark.parametrize('mode', ['shadow', 'auto'])
+@pytest.mark.parametrize('entry', ['memory', 'journal'])
+def test_memory_invalid_sidecar_path_does_not_block_conversation_delete(
+        assistant, monkeypatch, tmp_path, mode, entry):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', mode)
+    root = _memory_project(client, f'Memory Delete Link {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, _ = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    target = tmp_path / f'outside-delete-{mode}-{entry}'
+    target.mkdir()
+    try:
+        if entry == 'memory':
+            (directory / 'memory').symlink_to(target, target_is_directory=True)
+        else:
+            (directory / 'memory').mkdir()
+            (directory / 'memory' / 'journal').symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip('the platform does not create symbolic links for this user')
+    deleted = client.delete(path + f'/conversations/{cid}')
+    assert deleted.status_code == 200, deleted.text
+    assert cid not in {item['id'] for item in deleted.json()['items']}
+    assert list(target.iterdir()) == []
+
+
+def test_memory_symlink_does_not_abort_turn(tmp_path_factory):
+    for mode in ['shadow', 'auto']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            with make_assistant_case(tmp_path, monkeypatch) as assistant:
+                client, _, _ = assistant
+                monkeypatch.setenv('OPENDIRECTOR_MEMORY', mode)
+                root = _memory_project(client, f'Memory Symlink {uuid4().hex[:8]}')
+                path = root + '/assistant'
+                directory, _ = _memory_directory(tmp_path, root)
+                cid = client.get(path).json()['conversationId']
+                target = tmp_path / f'outside-{mode}'
+                target.mkdir()
+                (directory / 'memory').symlink_to(target, target_is_directory=True)
+                response = _memory_turn(client, path, cid, f'continue with symlink {mode}')
+                reply = frames(response)[-1]['conversation']['messages'][-1]
+                assert reply['status'] == 'complete'
+                assert list(target.iterdir()) == []
+
+
+def test_memory_extraction_timeout_preempts_worker_without_late_writes(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_extraction_timeout_preempts_worker_without_late_writes(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_extraction_timeout_does_not_affect_reply(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_extraction_error_does_not_affect_reply(assistant, monkeypatch, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_memory_extraction_skips_incomplete_turn_records(assistant, monkeypatch, tmp_path)
+
+
+def check_memory_extraction_timeout_preempts_worker_without_late_writes(assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Preempt {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    _seed_preference(directory, pid)
+    store = _memory_store(directory)
+    from opendirector.agent import memory as agent_memory
+    monkeypatch.setattr(agent_memory, 'EXTRACTION_TIMEOUT_SECONDS', 0.2)
+    before = store.records_path.read_bytes()
+    store.lock.acquire(timeout=0)
+    try:
+        started = time.monotonic()
+        response = _memory_turn(client, path, cid, 'timeout while memory lock is held')
+        elapsed = time.monotonic() - started
+        reply = frames(response)[-1]['conversation']['messages'][-1]
+        assert reply['status'] == 'complete'
+        assert elapsed < 5
+        time.sleep(0.5)
+        assert store.records_path.read_bytes() == before
+        assert not store.state_path.exists()
+        assert store.read_journal(cid) == ([], False)
+    finally:
+        store.lock.release()
+    assert _memory_wait(lambda: any(
+        event.get('type') == 'extract_error' and event.get('error') == 'TimeoutError'
+        for event in _memory_events(store)
+    ))
+    time.sleep(0.2)
+    assert store.records_path.read_bytes() == before
+    assert not store.state_path.exists()
+    assert store.read_journal(cid) == ([], False)
+
+
+def check_memory_extraction_timeout_does_not_affect_reply(assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Timeout {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    from opendirector.agent import memory as agent_memory
+    monkeypatch.setattr(agent_memory, 'EXTRACTION_TIMEOUT_SECONDS', 0.005)
+
+    def slow_memory(self, *args, **kwargs):
+        time.sleep(0.05)
+        return None
+
+    monkeypatch.setattr(agent.Conversations, 'record_memory', slow_memory)
+    response = _memory_turn(client, path, cid, 'plain timeout turn')
+    reply = frames(response)[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'complete'
+    store = _memory_store(directory)
+    assert _memory_wait(lambda: any(
+        event.get('type') == 'extract_error' and event.get('error') == 'TimeoutError'
+        for event in _memory_events(store)
+    ))
+
+
+def check_memory_extraction_error_does_not_affect_reply(assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Error {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+    from opendirector.agent import memory as agent_memory
+
+    def explode(*args, **kwargs):
+        raise RuntimeError('boom')
+
+    monkeypatch.setattr(agent_memory, 'record_turn', explode)
+    response = _memory_turn(client, path, cid, 'plain error turn')
+    reply = frames(response)[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'complete'
+    store = _memory_store(directory)
+    assert _memory_wait(lambda: any(
+        event.get('type') == 'extract_error'
+        and 'RuntimeError: boom' in event.get('error', '')
+        for event in _memory_events(store)
+    ))
+
+
+def check_memory_extraction_skips_incomplete_turn_records(assistant, monkeypatch, tmp_path):
+    client, _, _ = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'shadow')
+    root = _memory_project(client, f'Memory Incomplete {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    cid = client.get(path).json()['conversationId']
+
+    async def interrupted(self, run):
+        yield {'type': 'delta', 'text': 'partial'}
+        raise RuntimeError('stream failed')
+
+    monkeypatch.setattr(agent.AgentRuntimes, 'stream', interrupted)
+    response = _memory_turn(client, path, cid, '记住：must not extract')
+    reply = frames(response)[-1]['conversation']['messages'][-1]
+    assert reply['status'] == 'interrupted'
+    store = _memory_store(directory)
+    assert _memory_wait(lambda: store.read_state() is not None and
+                        cid in store.read_state().conversations)
+    journal, corrupt = store.read_journal(cid)
+    assert not corrupt and len(journal) == 1 and journal[0].status == 'interrupted'
+    assert store.read_versions() == ([], False)
+    assert store.read_state().counts.active == 0
+    assert store.read_state().counts.candidate == 0
+
+
+def _upload_image_asset(client, base, name, size=(64, 48), color='red'):
+    from io import BytesIO
+    from PIL import Image
+    buffer = BytesIO()
+    Image.new('RGB', size, color).save(buffer, format='PNG')
+    raw = buffer.getvalue()
+    handle = str(uuid4())
+    uploaded = client.put(base + '/uploads/' + handle, content=raw,
+                          headers={'X-Asset-Name': name})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = client.post(base + '/commands', json={'type': 'asset.import',
+        'commandId': str(uuid4()), 'projectId': base.rsplit('/', 1)[-1],
+        'payload': {'uploadHandle': handle, 'name': name, 'expectedKind': 'image'}})
+    assert imported.status_code == 200, imported.text
+    return imported.json()['changed'][0]['id'], raw
+
+
+def test_attachment_turn_audits_metadata_without_persisting_image_bytes(tmp_path, monkeypatch):
+    from base64 import b64encode
+    from opendirector.agent import timing as agent_timing
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    with make_assistant_case(tmp_path, monkeypatch) as assistant:
+        client, _, _ = assistant
+        monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+        monkeypatch.setenv('OPENDIRECTOR_IMAGE_ATTACHMENTS', 'on')
+        root = _memory_project(client, f'Attachment Audit {uuid4().hex[:8]}')
+        path = root + '/assistant'
+        directory, pid = _memory_directory(tmp_path, root)
+        store = _memory_store(directory)
+        _seed_preference(directory, pid)
+        cid = client.get(path).json()['conversationId']
+        vision_id, text_id = str(uuid4()), str(uuid4())
+        base_config = {'kind': 'agent', 'url': 'http://models.test/v1', 'connectionType': 'api',
+                       'protocol': 'openai', 'authMode': 'none', 'apiKey': ''}
+        vision = {**base_config, 'id': vision_id, 'modelId': 'vision-model',
+                  'inputModalities': ['text', 'image']}
+        plain = {**base_config, 'id': text_id, 'modelId': 'text-model',
+                 'inputModalities': ['text']}
+        monkeypatch.setattr(ModelConfigs, 'resolve',
+                            lambda self, config_id, kind, *, include_harness=True: dict(
+                                vision if str(config_id) == vision_id else plain))
+        captured = []
+
+        async def capture_stream(self, run):
+            captured.append({
+                'attachments': run.image_attachments,
+                'capability': run.image_capability,
+                'fingerprint': run.config_fingerprint,
+                'messages': [dict(item) for item in run.messages],
+                'encoded': [item.base64() for item in run.image_attachments],
+            })
+            yield {'type': 'delta', 'text': 'ok'}
+
+        monkeypatch.setattr(agent.AgentRuntimes, 'stream', capture_stream)
+        assets = []
+        raw_images = []
+        for index, color in enumerate(('red', 'green', 'blue')):
+            asset_id, raw = _upload_image_asset(client, root, f'image-{index}.png', color=color)
+            assets.append(asset_id)
+            raw_images.append(raw)
+
+        turn_id = str(uuid4())
+        _memory_turn(client, path, cid, 'three references', modelId=vision_id,
+                     assets=assets, turn_id=turn_id)
+        run = captured[-1]
+        assert [item.asset_id for item in run['attachments']] == assets[:2]
+        assert len(run['encoded']) == 2
+        timing = agent_timing.read(directory, turn_id)
+        assert timing is not None
+        memory_audit = timing['memory']
+        assert memory_audit['mode'] == 'auto'
+        assert memory_audit['capability']['reason'] == 'image_input_ready'
+        assert memory_audit['runtime'] == 'default' and memory_audit['model'] == 'vision-model'
+        assert memory_audit['configFingerprint'] == run['fingerprint']
+        assert memory_audit['cardCount'] == 3
+        assert [item['assetId'] for item in memory_audit['cards']] == sorted(assets)
+        assert all(item['status'] == 'current' for item in memory_audit['cards'])
+        assert memory_audit['envelope']['version'] and memory_audit['envelope']['bytes'] > 0
+        assert memory_audit['fallbackReason'] == 'image_attachment_limit'
+        attachment_audit = timing['attachment']
+        assert attachment_audit['enabled'] is True
+        assert attachment_audit['reason'] == 'image_input_ready'
+        assert attachment_audit['selectedCount'] == 2 and attachment_audit['candidateCount'] == 3
+        assert [item['assetId'] for item in attachment_audit['omitted']] == [assets[2]]
+        assert attachment_audit['omitted'][0]['reason'] == 'image_attachment_limit'
+        assert attachment_audit['totalBytes'] == sum(item.bytes for item in run['attachments'])
+        assert timing['summary']['contextBudget']['reserve'] >= attachment_audit['reserveBytes']
+        assert memory_audit['budget']['attachmentReserve'] == attachment_audit['reserveBytes']
+
+        leak_needles = [b64encode(raw).decode('ascii') for raw in raw_images] + list(run['encoded'])
+        persisted = [
+            (directory / 'agent-runs' / 'timing' / f'{turn_id}.json').read_text(encoding='utf-8'),
+            (directory / 'agent-runs' / 'conversations' / 'streams' / f'{cid}.jsonl').read_text(encoding='utf-8'),
+            json.dumps([event for event in _memory_events(store)], ensure_ascii=False),
+        ]
+        memory_dir = store.directory
+        if memory_dir.is_dir():
+            persisted.extend(item.read_text(encoding='utf-8', errors='replace')
+                             for item in memory_dir.rglob('*') if item.is_file())
+        for text in persisted:
+            assert 'data:image' not in text
+            assert not any(needle and needle in text for needle in leak_needles)
+
+        rejected_turn = str(uuid4())
+        _memory_turn(client, path, cid, 'plain model with image', modelId=text_id,
+                     assets=[assets[0]], turn_id=rejected_turn)
+        rejected = captured[-1]
+        assert rejected['attachments'] == ()
+        rejected_timing = agent_timing.read(directory, rejected_turn)
+        assert rejected_timing['attachment']['enabled'] is True
+        assert rejected_timing['attachment']['reason'] == 'image_input_model_unsupported'
+        assert rejected_timing['attachment']['selectedCount'] == 0
+        assert rejected_timing['attachment']['omitted'][0]['reason'] == 'image_input_model_unsupported'
+        assert rejected_timing['memory']['fallbackReason'] == 'image_input_model_unsupported'
+        assert 'Referenced project assets:' in rejected['messages'][-1]['content']
+
+
+
+def test_attachment_content_verification_failure_emits_no_image_part(tmp_path, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from opendirector.agent import timing as agent_timing
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    with make_assistant_case(tmp_path, monkeypatch) as assistant:
+        client, _, _ = assistant
+        monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+        monkeypatch.setenv('OPENDIRECTOR_IMAGE_ATTACHMENTS', 'on')
+        root = _memory_project(client, f'Attachment Verify {uuid4().hex[:8]}')
+        path = root + '/assistant'
+        directory, pid = _memory_directory(tmp_path, root)
+        _seed_preference(directory, pid)
+        cid = client.get(path).json()['conversationId']
+        vision_id = str(uuid4())
+        vision = {'id': vision_id, 'kind': 'agent', 'modelId': 'vision-model',
+                  'url': 'http://models.test/v1', 'connectionType': 'api', 'protocol': 'openai',
+                  'authMode': 'none', 'apiKey': '', 'inputModalities': ['text', 'image']}
+        monkeypatch.setattr(ModelConfigs, 'resolve',
+                            lambda self, config_id, kind, *, include_harness=True: dict(vision))
+        captured = []
+
+        async def capture_stream(self, run):
+            captured.append({
+                'attachments': run.image_attachments,
+                'messages': [dict(item) for item in run.messages],
+            })
+            yield {'type': 'delta', 'text': 'ok'}
+
+        monkeypatch.setattr(agent.AgentRuntimes, 'stream', capture_stream)
+        asset_id, original = _upload_image_asset(client, root, 'verified.png', color='red')
+        buffer = BytesIO()
+        Image.new('RGB', (64, 48), 'blue').save(buffer, format='PNG')
+        tampered = buffer.getvalue()
+        assert tampered != original
+        (directory / 'assets' / asset_id).write_bytes(tampered)
+
+        turn_id = str(uuid4())
+        _memory_turn(client, path, cid, 'use tampered reference', modelId=vision_id,
+                     assets=[asset_id], turn_id=turn_id)
+        run = captured[-1]
+        assert run['attachments'] == ()
+        assert 'image_url' not in json.dumps(run['messages'], ensure_ascii=False)
+        timing = agent_timing.read(directory, turn_id)
+        assert timing['attachment']['reason'] == 'image_input_ready'
+        assert timing['attachment']['selectedCount'] == 0
+        assert len(timing['attachment']['omitted']) == 1
+        omitted = timing['attachment']['omitted'][0]
+        assert omitted['assetId'] == asset_id
+        assert omitted['status'] == 'omitted'
+        assert omitted['reason'] == 'image_attachment_verify_failed'
+        assert timing['memory']['fallbackReason'] == 'image_attachment_verify_failed'
+        assert timing['attachment']['totalBytes'] == 0
+
+
+def test_attachment_budget_omits_deterministically_and_off_keeps_baseline(tmp_path, monkeypatch):
+    from opendirector.agent import timing as agent_timing
+    from opendirector.infrastructure.model_configs import ModelConfigs
+
+    with make_assistant_case(tmp_path, monkeypatch) as assistant:
+        client, _, _ = assistant
+        monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'off')
+        monkeypatch.setenv('OPENDIRECTOR_IMAGE_ATTACHMENTS', 'off')
+        root = _memory_project(client, f'Attachment Off {uuid4().hex[:8]}')
+        path = root + '/assistant'
+        directory, _ = _memory_directory(tmp_path, root)
+        cid = client.get(path).json()['conversationId']
+        vision_id = str(uuid4())
+        vision = {'id': vision_id, 'kind': 'agent', 'modelId': 'vision-model',
+                  'url': 'http://models.test/v1', 'connectionType': 'api', 'protocol': 'openai',
+                  'authMode': 'none', 'apiKey': '', 'inputModalities': ['text', 'image']}
+        monkeypatch.setattr(ModelConfigs, 'resolve',
+                            lambda self, config_id, kind, *, include_harness=True: dict(vision))
+        captured = []
+
+        async def capture_stream(self, run):
+            captured.append((run.image_attachments, [dict(item) for item in run.messages]))
+            yield {'type': 'delta', 'text': 'ok'}
+
+        monkeypatch.setattr(agent.AgentRuntimes, 'stream', capture_stream)
+        asset_id, _raw = _upload_image_asset(client, root, 'off.png', size=(512, 512))
+        off_turn = str(uuid4())
+        _memory_turn(client, path, cid, 'off baseline', modelId=vision_id,
+                     assets=[asset_id], turn_id=off_turn)
+        assert captured[-1][0] == ()
+        off_timing = agent_timing.read(directory, off_turn)
+        assert set(off_timing) == {'summary', 'calls'}
+        assert 'memory' not in off_timing and 'attachment' not in off_timing
+
+        from io import BytesIO
+        from PIL import Image
+        import os
+        buffer = BytesIO()
+        Image.frombytes('RGB', (512, 512), os.urandom(512 * 512 * 3)).save(buffer, format='PNG')
+        handle = str(uuid4())
+        assert client.put(root + '/uploads/' + handle, content=buffer.getvalue(),
+                          headers={'X-Asset-Name': 'noise.png'}).status_code == 200
+        imported = client.post(root + '/commands', json={'type': 'asset.import',
+            'commandId': str(uuid4()), 'projectId': root.rsplit('/', 1)[-1],
+            'payload': {'uploadHandle': handle, 'name': 'noise.png', 'expectedKind': 'image'}})
+        assert imported.status_code == 200, imported.text
+        noise_id = imported.json()['changed'][0]['id']
+        monkeypatch.setenv('OPENDIRECTOR_IMAGE_ATTACHMENTS', 'on')
+        monkeypatch.setenv('OPENDIRECTOR_CONTEXT_BUDGET_BYTES', '16384')
+        budget_turn = str(uuid4())
+        _memory_turn(client, path, cid, 'budgeted image', modelId=vision_id,
+                     assets=[noise_id], turn_id=budget_turn)
+        assert captured[-1][0] == ()
+        budget_timing = agent_timing.read(directory, budget_turn)
+        assert budget_timing['attachment']['enabled'] is True
+        assert budget_timing['attachment']['configFingerprint'].startswith('sha256:')
+        assert budget_timing['attachment']['selectedCount'] == 0
+        assert budget_timing['attachment']['omitted'][0]['reason'] == 'image_attachment_budget'
+        assert budget_timing['attachment']['reason'] == 'image_attachment_budget'
+        assert budget_timing['summary']['contextBudget']['limit'] == 16384

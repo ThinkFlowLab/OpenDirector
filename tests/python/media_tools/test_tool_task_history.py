@@ -15,6 +15,7 @@ from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector_api.main import create_app
+from project_paths import project_dir
 
 
 pytestmark = pytest.mark.cpu
@@ -26,8 +27,7 @@ def png():
     return out.getvalue()
 
 
-@pytest.fixture
-def tool_project(tmp_path):
+def make_tool_project_case(tmp_path):
     store = LocalProjects(tmp_path)
     project_id, session, node_id = str(uuid4()), str(uuid4()), str(uuid4())
     projects = CreationProjects(store)
@@ -50,6 +50,11 @@ def tool_project(tmp_path):
     return store, projects, assets, project_id, session, source, value, service
 
 
+@pytest.fixture
+def tool_project(tmp_path):
+    return make_tool_project_case(tmp_path)
+
+
 def test_history_is_service_owned_and_placement_acknowledgement_survives_restart(tool_project):
     store, projects, assets, project_id, session, source, value, factory = tool_project
     async def run():
@@ -67,7 +72,7 @@ def test_history_is_service_owned_and_placement_acknowledgement_survives_restart
             assert output['canvasItemId'] != output['id']
             material = assets.assets.get(project_id, output['id'])
             assert material.provenance.sources[0].assetId == uuid_from(source['id'])
-            assert not (store.root / 'Tool history' / 'assets.json').exists()
+            assert not (project_dir(store, project_id) / 'assets.json').exists()
             assert projects.snapshot(project_id).jobs == ()  # not a fabricated GenerationSpec job
             restarted = factory()
             assert restarted.list(project_id)[0]['status'] == 'succeeded'
@@ -95,8 +100,8 @@ def test_queued_cancel_has_a_terminal_cancelled_record(tool_project):
     _, _, _, project_id, session, _, value, factory = tool_project
     async def run():
         service = factory()
-        service.limit = asyncio.Semaphore(1)
-        await service.limit.acquire()
+        service.media = asyncio.Semaphore(1)
+        await service.media.acquire()
         try:
             await service.submit(project_id, value, session)
             task = await service.cancel(project_id, value['id'], session)
@@ -105,7 +110,7 @@ def test_queued_cancel_has_a_terminal_cancelled_record(tool_project):
             with pytest.raises(ProjectError, match='尚未完成'):
                 service.placement(project_id, value['id'], 'placed', session)
         finally:
-            service.limit.release()
+            service.media.release()
             await service.close()
     asyncio.run(run())
 
@@ -132,21 +137,26 @@ def test_tool_task_routes_use_unified_project_authority(tool_project):
         assert client.post(path, json=malformed).status_code == 422
 
 
-def test_project_rename_waits_for_background_tool_tasks(tool_project):
+def test_background_tool_tasks_allow_rename_and_block_trash(tool_project):
     store, projects, _, project_id, session, _, value, factory = tool_project
     async def run():
         service = factory()
-        await service.limit.acquire()
+        await service.media.acquire()
         try:
             await service.submit(project_id, value, session)
             store.release(session)
+            snapshot = projects.snapshot(project_id)
+            renamed = projects.execute(parse_command(dict(commandId=uuid4(), projectId=project_id, type='project.rename',
+                expectedVersions=[dict(objectType='project', id=project_id, revision=snapshot.project.revision)],
+                payload=dict(name='Renamed'))))
+            assert renamed.status == 'applied'
             with pytest.raises(ProjectError, match='工具任务'):
                 snapshot = projects.snapshot(project_id)
-                projects.execute(parse_command(dict(commandId=uuid4(), projectId=project_id, type='project.rename',
+                projects.execute(parse_command(dict(commandId=uuid4(), projectId=project_id, type='project.trash',
                     expectedVersions=[dict(objectType='project', id=project_id, revision=snapshot.project.revision)],
-                    payload=dict(name='Renamed'))))
+                    payload=dict())))
         finally:
-            service.limit.release()
+            service.media.release()
             await service.close()
     asyncio.run(run())
 
@@ -180,6 +190,10 @@ def test_pending_target_contract_rejects_partial_or_source_identities(tool_proje
     from opendirector_api.models import ToolTaskCreate
     from pydantic import ValidationError
     _, _, _, _, _, _, value, _ = tool_project
+    text = {**value['canvas'], 'targetNodeId': str(uuid4()), 'targetKind': 'text', 'targetTitle': 'Transcript'}
+    ToolTaskCreate.model_validate({**value, 'tool': 'audio-transcribe', 'canvas': text})
+    with pytest.raises(ValidationError):
+        ToolTaskCreate.model_validate({**value, 'tool': 'audio-transcribe', 'canvas': {**text, 'targetKind': 'audio'}})
     for extra in ({'targetNodeId': str(uuid4())},
                   {'targetNodeId': value['canvas']['nodeId'], 'targetKind': 'image', 'targetTitle': 'Pending'},
                   {'targetNodeId': str(uuid4()), 'targetKind': 'text', 'targetTitle': 'Pending'}):
@@ -196,8 +210,15 @@ def test_multi_output_identities_use_the_target_only_for_the_matching_first_kind
     assert output_item_id(task, 1, 'video') == output_item_id(task, 1, 'video')
 
 
-@pytest.mark.parametrize('model_kind', ['vision', 'image', 'video'])
-def test_selection_route_uses_owned_assets_in_unified_projects(tool_project, monkeypatch, model_kind):
+def test_selection_route_uses_owned_assets_in_unified_projects(tmp_path_factory):
+    for model_kind in ['vision', 'image', 'video']:
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            tmp_path = tmp_path_factory.mktemp('case')
+            tool_project = make_tool_project_case(tmp_path)
+            check_selection_route_uses_owned_assets_in_unified_projects(tool_project, monkeypatch, model_kind)
+
+
+def check_selection_route_uses_owned_assets_in_unified_projects(tool_project, monkeypatch, model_kind):
     import base64
     from opendirector.domain.providers.capabilities import Segment
     from opendirector.integrations.model_adapters import VllmOmniSegmentation
@@ -232,7 +253,7 @@ def test_selection_route_uses_owned_assets_in_unified_projects(tool_project, mon
     assert len(calls) == 1
     assert factory().list(project_id) == []
     assert set(assets._records(None, project_id)) == before
-    assert not (store.root / 'Tool history' / 'assets.json').exists()
+    assert not (project_dir(store, project_id) / 'assets.json').exists()
 
 
 def test_selection_cancellation_releases_upstream_and_creates_no_task(tool_project):

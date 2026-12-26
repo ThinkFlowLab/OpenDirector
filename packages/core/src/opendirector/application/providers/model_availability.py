@@ -11,7 +11,7 @@ import hashlib
 import json
 from urllib.parse import urlsplit
 
-from opendirector.domain.providers import capability_contract
+from opendirector.domain.providers import bailian, capability_contract
 from opendirector.domain.media.image_inputs import image_input_policy
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import keyframe_frame
@@ -28,6 +28,10 @@ class AvailabilityError(ProjectError):
     def __init__(self, code, message):
         super().__init__(message, 409)
         self.code = code
+
+
+class AvailabilityRefreshInputError(ProjectError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -47,12 +51,16 @@ class RequestOperation:
 
 def requests_for(config, *, inputs=None):
     """Only the protocols this application actually sends, including music."""
+    if config.get('connectionType') == 'harness':
+        return []
     kind, protocol = config['kind'], config.get('protocol', 'openai')
     def request(operation, profile, suffix, output):
         return RequestOperation(operation, profile, urlsplit(endpoint(config['url'], suffix)).path, output,
                                 inputs=frozenset(inputs) if inputs is not None else None)
     if kind == 'agent':
-        return [request('chat', 'text_response', '/chat/completions', 'text')]
+        base = bailian.compatible_api_base(config['url'])
+        return [RequestOperation('chat', 'text_response', urlsplit(endpoint(base, '/chat/completions')).path, 'text',
+                                 inputs=frozenset(inputs) if inputs is not None else None)]
     if kind == 'image' and protocol == 'openai':
         return [request('image_generation', 'text_to_image', '/images/generations', 'image'),
                 request('image_edit', 'image_to_image', '/images/edits', 'image')]
@@ -69,6 +77,8 @@ def requests_for(config, *, inputs=None):
                 for profile in profiles]
     if kind == 'audio' and protocol in {'openai', 'vllm_omni_music'}:
         return [request('speech', 'lyrics_to_music' if protocol == 'vllm_omni_music' else 'text_to_speech', '/audio/speech', 'audio')]
+    if kind == 'audio' and protocol == 'vllm_omni_asr':
+        return [request('transcription', 'audio_to_text', '/audio/transcriptions', 'text')]
     return []
 
 
@@ -76,7 +86,9 @@ def generation_request(config, spec, references, *, parameters=None):
     candidates = requests_for(config)
     if not candidates:
         return None
-    transmitted = [item for item in references if item.transmission == 'content' and getattr(item, 'role', None) != 'keyframe']
+    segment = getattr(getattr(spec, 'parameters', None), 'h3Segment', None) if spec.kind == 'video' else None
+    guide_id = segment.guideReferenceId if segment else None
+    transmitted = [item for item in references if item.transmission == 'content' and getattr(item, 'role', None) != 'keyframe' and (guide_id is None or item.referenceId != guide_id)]
     kinds = {item.asset.kind for item in transmitted}
     if spec.kind == 'image':
         profile = 'image_to_image' if 'image' in kinds else 'text_to_image'
@@ -148,6 +160,8 @@ def generation_request(config, spec, references, *, parameters=None):
 def tool_request(config, capability, *, actual=False):
     if config['kind'] == 'video' and config.get('protocol') == 'volcengine':
         return None
+    if capability == 'audio.transcribe' and config.get('protocol') == 'vllm_omni_asr' and config['kind'] == 'audio':
+        return replace(requests_for(config)[0], inputs=frozenset({'audio'}), input_counts=(('audio', 1),))
     # RGBA cutout sends an image edit with background=transparent. Its adapter
     # still decides whether cutout is offered; the contract has no cutout profile.
     upstream_capability = 'image.edit' if capability == 'image.cutout' else capability
@@ -190,13 +204,14 @@ class ModelAvailability:
         self.probe = probe or CapabilityProbe()
 
     def prepare(self, config, *, manual=False):
-        self.probe.query(config, manual=manual)
+        if config.get('connectionType') != 'harness':
+            self.probe.query(config, manual=manual)
         return identity(config)
 
     def prepare_many(self, configs):
         """Check one acceptance's dependencies within a shared query budget."""
         configs = list(configs)
-        self.probe.query_many(configs)
+        self.probe.query_many([config for config in configs if config.get('connectionType') != 'harness'])
         return [identity(config) for config in configs]
 
     def assert_identity(self, config, prepared):
@@ -375,7 +390,7 @@ class ModelAvailability:
     def require(self, config, request, prepared=None):
         if prepared is not None:
             self.assert_identity(config, prepared)
-        if request is None:
+        if request is None or config.get('connectionType') == 'harness':
             return
         decision = self.decision(config, request)
         if decision['status'] == 'unavailable':
@@ -438,9 +453,9 @@ class ModelAvailability:
 
     def refresh(self, config_ids=None, *, manual=False):
         if type(manual) is not bool or (config_ids is not None and not 1 <= len(config_ids) <= 200):
-            raise ProjectError('能力刷新参数无效，请指定 1–200 个模型配置。', 422)
+            raise AvailabilityRefreshInputError('能力刷新参数无效，请指定 1–200 个模型配置。', 422)
         if manual and not config_ids:
-            raise ProjectError('手动检查需要指定模型配置。', 422)
+            raise AvailabilityRefreshInputError('手动检查需要指定模型配置。', 422)
         selected = set(config_ids) if config_ids is not None else None
         values = self.configs.list()
         if selected is not None and selected - {item['id'] for item in values}:

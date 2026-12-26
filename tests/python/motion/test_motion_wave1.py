@@ -7,6 +7,8 @@ import json
 import math
 from pathlib import Path
 import struct
+import socket
+import threading
 import subprocess
 import time
 from uuid import UUID, uuid4
@@ -26,6 +28,7 @@ from opendirector.application.motion.motion_director_agent import (
 from opendirector.application.motion.motion_web_edit import execute_motion_edit as _execute_director_tool
 from opendirector.application.motion.motion_generation import MotionGeneration
 from opendirector.application.motion.motion_web_render import (
+    _LoopbackWebSocket,
     compile_motion_audio_plan,
     find_chrome_binary,
     find_ffmpeg_binary,
@@ -1193,7 +1196,16 @@ def test_motion_chat_sse_bilingual_error_localization_and_sanitization(tmp_path)
     assert "SECRET_INTERNAL_STACK_12345" not in ev_crash_zh[-1]["message"]
 
 
-def test_render_job_status_propagates_error_code_and_localizes_specific_errors(
+def test_render_job_status_propagates_error_code_and_localizes_specific_errors(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        tmp_path = tmp_path_factory.mktemp('case')
+        check_render_job_status_propagates_error_code_and_localizes_specific_errors(tmp_path, monkeypatch)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        tmp_path = tmp_path_factory.mktemp('case')
+        check_inspect_frames_route_sanitizes_unexpected_errors_and_localizes(tmp_path, monkeypatch)
+
+
+def check_render_job_status_propagates_error_code_and_localizes_specific_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import opendirector.application.motion.motion_web_render as mwr
@@ -1247,7 +1259,7 @@ def test_render_job_status_propagates_error_code_and_localizes_specific_errors(
     assert "Chrome" in r_zh.json()["error"]
 
 
-def test_inspect_frames_route_sanitizes_unexpected_errors_and_localizes(
+def check_inspect_frames_route_sanitizes_unexpected_errors_and_localizes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import opendirector.application.motion.motion_web_render as mwr
@@ -2295,6 +2307,13 @@ def test_publish_rendered_motion_mp4_partial_retry_validates_asset_identity(tmp_
     )
     assert imp_receipt.status == "applied"
 
+    with pytest.raises(ProjectError) as stale:
+        publish_rendered_motion_mp4(
+            projects, pid, item_id=motion_item_id, expected_editor_revision=999,
+            mp4_path=mp4_a, command_id=uuid4(), session=session,
+        )
+    assert stale.value.code == "revision_conflict"
+
     with pytest.raises(ProjectError) as diff_file_err:
         publish_rendered_motion_mp4(
             projects,
@@ -2332,3 +2351,29 @@ def test_publish_rendered_motion_mp4_partial_retry_validates_asset_identity(tmp_
     )
     assert completed_receipt.status == "applied"
     assert meta["outputItemId"] == str(uuid5(command_id, "motion-output"))
+
+
+def test_partial_websocket_frame_can_be_stopped_without_waiting_for_timeout():
+    left, right = socket.socketpair()
+    ws = _LoopbackWebSocket.__new__(_LoopbackWebSocket)
+    ws._sock = left
+    ws._buf = bytearray()
+    ws._timeout = 30
+    waiting = threading.Event()
+    ws._check = waiting.set
+    closed = threading.Event()
+
+    def receive():
+        try:
+            ws.recv_text()
+        except (RuntimeError, ValueError, OSError):
+            closed.set()
+
+    with right:
+        right.sendall(b'\x81')
+        reader = threading.Thread(target=receive, daemon=True)
+        reader.start()
+        assert waiting.wait(1)
+        ws.close()
+        reader.join(0.9)
+        assert closed.is_set() and not reader.is_alive()

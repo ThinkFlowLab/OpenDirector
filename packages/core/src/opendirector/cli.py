@@ -33,17 +33,20 @@ from typer._click.core import ParameterSource
 from typer._click.exceptions import UsageError
 from typer.core import TyperCommand
 
-from opendirector.agent.command_help import COMMANDS, command_help
+from opendirector.agent.skill_resources import SKILL_ENGLISH, helper_script, present
+from opendirector.agent.canvas_links import canvas_link_guide
+from opendirector.agent.command_help import COMMANDS, PLAN_COMPLETE_STEP_HELP, PLAN_SAVE_HELP, command_help
 from opendirector.domain.creation.assets import (
     ASSET_DOWNLOAD_ENGLISH, ASSET_REVISION_HEADER, AssetDownloadFile, AssetDownloadReceipt,
 )
 from opendirector.domain.creation.commands import COMMAND_MODELS, command_fingerprint, parse_command
 from opendirector.domain.creation.contract_messages import CONTRACT_MESSAGES, contract_message, kebab
+from opendirector.domain.memory_errors import observation_error_message
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.timeline_errors import timeline_error, timeline_error_message
 from opendirector.domain.library.url_import import url_import_error, url_import_message
 from opendirector.infrastructure.rename import rename_path
-from opendirector.ports.files import CHUNK_BYTES, copy_verified_asset
+from opendirector.ports.files import CHUNK_BYTES, copy_verified_asset, stream_identity
 
 # Set once this process has told the transport how it started, so later requests
 # from the same process are not charged that start-up again.
@@ -53,12 +56,15 @@ app = typer.Typer(no_args_is_help=True, help="Start OpenDirector and create or e
     epilog="Run opendirector COMMAND --help for subcommands and usage. "
            "Place --project, --url and other global options before the command.")
 GROUP_HELP = {
+    "skill": "Browse installed skills or select a project with --project. / 浏览内置技能或通过 --project 指定工程。",
+    "workshop": "Read and operate character replacement workshops shared with the UI.",
     "project": "List, inspect, create, rename, trash or restore projects.",
     "model": "Inspect available model configurations and input capabilities.",
     "voice": "List, create or delete voices on a configured speech service.",
     "asset": "Import or download files and manage registered project assets.",
     "canvas": "Display, arrange, hide and configure canvas items.",
     "video": "Create video generation nodes or trim a source video.",
+    "audio": "Transcribe audio or video recordings and inspect transcription tasks.",
     "job": "Inspect, wait for, cancel or recover generation jobs.",
     "receipt": "Inspect persisted receipts for earlier commands or operation IDs.",
     "artifact": "Register files from the active agent execution directory.",
@@ -73,6 +79,8 @@ GROUP_HELP = {
     "group": "Save and publish segment run plans.",
     "history": "Undo or redo reversible project operations.",
     "creation": "Apply multiple project operations atomically.",
+    "plan": "Save or update a versioned plan snapshot for the active agent task.",
+    "observation": "Record explicit bounded media observations into project memory.",
 }
 groups: dict[str, typer.Typer] = {}
 
@@ -86,7 +94,7 @@ def group(name: str) -> typer.Typer:
 
 # Discovery must not fall behind the parser: commands that are not built from a
 # command model are described from the registered click command itself.
-HIDDEN_COMMANDS = frozenset({"capabilities", "serve", "dev", "desktop", "migration", "update", "version"})
+HIDDEN_COMMANDS = frozenset({"mcp", "capabilities", "serve", "dev", "desktop", "migration", "update", "version"})
 
 
 def registered_commands():
@@ -117,6 +125,12 @@ def registered_commands():
     return [entry for entry in entries if entry["command"] not in HIDDEN_COMMANDS]
 
 
+def _call_with_identity(call, *args, identity=None, **arguments):
+    if identity is not None:
+        arguments["identity"] = identity
+    return call(*args, **arguments)
+
+
 @group("timeline").command("default-font", help="Find the bundled timeline font without opening a project.")
 def timeline_default_font():
     from opendirector.installation import default_timeline_font
@@ -137,7 +151,8 @@ def timeline_export(ctx: typer.Context, editor_id: Annotated[UUID, typer.Option(
     client = ctx.obj
     client.command = ctx.command_path
     if client.live:
-        emit(client.call("timeline_package_export", dict(editorId=str(editor_id), revision=revision, path=str(output))))
+        emit(_call_with_identity(client.call, "timeline_package_export", dict(editorId=str(editor_id), revision=revision, path=str(output)),
+                                 identity=getattr(client, "operation_id", None)))
         return
     with client.http.stream("GET", client.path(f"/timelines/{editor_id}/package"), params={"revision": revision}) as response:
         if not response.is_success:
@@ -229,7 +244,7 @@ def motion_skills(ctx: typer.Context):
     client = ctx.obj
     client.command = ctx.command_path
     if client.live:
-        emit(client.call("motion_skills", {}))
+        emit(_call_with_identity(client.call, "motion_skills", {}, identity=getattr(client, "operation_id", None)))
         return
     try:
         emit(_motion_api_request(client, "GET", "/api/creation/motion/skills"))
@@ -256,7 +271,7 @@ def motion_skill_read(
         args: dict[str, object] = {"name": name}
         if file is not None:
             args["file"] = file
-        emit(client.call("motion_skill_read", args))
+        emit(_call_with_identity(client.call, "motion_skill_read", args, identity=getattr(client, "operation_id", None)))
         return
     try:
         params = {"file": file} if file is not None else None
@@ -304,16 +319,17 @@ def _resolve_motion_project_id(client) -> UUID:
 
 
 def _execute_cli_motion_edit(client, action: str, arguments: dict[str, object]) -> None:
-    operation = client.operation_id or uuid4()
+    operation = getattr(client, "operation_id", None)
     if client.live:
         live_args = {k: v for k, v in arguments.items() if v is not None}
         live_args["action"] = action
-        if client.operation_id is not None:
-            live_args["operationId"] = str(client.operation_id)
-        value = client.call("motion_edit", live_args, identity=operation)
+        if operation is not None:
+            live_args["operationId"] = str(operation)
+        value = _call_with_identity(client.call, "motion_edit", live_args, identity=operation)
         emit(_enrich_motion_publish_receipt(client, value))
         return
 
+    operation = operation or uuid4()
     params = dict(arguments)
     if params.get("htmlPath") is not None:
         params["html"] = _read_cli_text_source(Path(str(params["htmlPath"])))
@@ -374,7 +390,7 @@ def motion_scene(
             args["clipId"] = clip_id
         if clean_sections:
             args["sections"] = clean_sections
-        emit(client.call("motion_scene", args))
+        emit(_call_with_identity(client.call, "motion_scene", args, identity=getattr(client, "operation_id", None)))
         return
     from opendirector.application.motion.motion_composition import inspect_motion_document_scene
 
@@ -790,8 +806,8 @@ def motion_inspect(
         if seam_at is not None:
             args["seamAt"] = seam_at
         if output_dir is not None:
-            args["outputDir"] = _live_exec_path_arg(output_dir)
-        emit(client.call("motion_inspect", args), compact=True)
+            args["outputDir"] = str(output_dir)
+        emit(_call_with_identity(client.call, "motion_inspect", args, identity=getattr(client, "operation_id", None)), compact=True)
         return
 
     snap = client.snapshot()
@@ -1074,6 +1090,29 @@ def timeline_import(ctx: typer.Context, file: Path, operation_id: Annotated[UUID
     if value['status'] != 'applied': raise typer.Exit(1)
 
 
+@group("audio").command("transcribe", help="Transcribe one audio or video asset into text. Speaker segments depend on the model. Query the returned task ID.")
+def audio_transcribe(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()],
+                     operation_id: Annotated[UUID, typer.Option()],
+                     model: Annotated[UUID | None, typer.Option(help='Speech recognition model configuration ID; prefers a ready model when omitted.')] = None):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        value = client.call('audio_transcribe', dict(taskId=str(operation_id), sourceAssetId=str(asset_id),
+            **({'modelConfigId': str(model)} if model else {})), identity=operation_id)
+    else:
+        client.open()
+        value = client.request('POST', client.path('/tool-tasks'), json=dict(id=str(operation_id),
+            tool='audio-transcribe', sourceAssetIds=[str(asset_id)], parameters={},
+            **({'modelConfigIds': {'audio.transcribe': str(model)}} if model else {})))
+    emit(value)
+
+
+@group("audio").command("transcription-task", help="Query a transcription task, request cancellation or publish its outputs.")
+def transcription_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
+                       action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
+    tool_task_command(ctx, 'transcription_task', 'audio-transcribe', 'Select a transcription task.', task_id, action)
+
+
 @group("video").command("compress", help="Compress one asset in the background; keeps the original. Query the returned task ID.")
 def video_compress(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()],
                    operation_id: Annotated[UUID, typer.Option()],
@@ -1093,7 +1132,8 @@ def tool_task_command(ctx: typer.Context, name: str, tool: str, refusal: str, ta
     client = ctx.obj
     client.command = ctx.command_path
     if client.live:
-        value = client.call(name, dict(taskId=str(task_id), action=action))
+        value = _call_with_identity(client.call, name, dict(taskId=str(task_id), action=action),
+                                    identity=getattr(client, 'operation_id', None))
     else:
         value = client.request('GET', client.path(f'/tool-tasks/{task_id}'))
         if value['tool'] != tool:
@@ -1176,13 +1216,6 @@ def video_blockout(ctx: typer.Context, asset_id: Annotated[UUID, typer.Option()]
 def blockout_task(ctx: typer.Context, task_id: Annotated[UUID, typer.Argument()],
                   action: Annotated[Literal['get', 'cancel', 'publish'], typer.Option()] = 'get'):
     tool_task_command(ctx, 'blockout_task', 'video-blockout', 'Select a video blockout task.', task_id, action)
-
-
-TAKE_OVER_HINT = {
-    "en": ("Or, with the user's agreement, run the command again with --take-over before the subcommand; that window "
-           "then switches to preview and can take editing back with \u201cEdit in this window\u201d."),
-    "zh": "或经用户同意后，在子命令前加 --take-over 重新执行；该窗口会转为预览，可用\u201c在此编辑\u201d收回编辑权。",
-}
 
 
 class _CliCallError(ProjectError):
@@ -1279,12 +1312,12 @@ class Client:
             raise ProjectError(response["error"], code=response.get('code'))
         return response["value"]
 
-    def models(self):
-        return (self.call("read_project", {})["models"] if self.live else
+    def models(self, *, identity=None):
+        return (_call_with_identity(self.call, "read_project", {}, identity=identity)["models"] if self.live else
                 self.request("GET", "/api/model-configs"))
 
-    def snapshot(self):
-        return (self.call("read_project", {})["project"] if self.live else
+    def snapshot(self, *, identity=None):
+        return (_call_with_identity(self.call, "read_project", {}, identity=identity)["project"] if self.live else
                 self.request("GET", self.path()))
 
     def turn_references(self, identities):
@@ -1295,24 +1328,18 @@ class Client:
         if not self.live and not self.opened:
             if self.take_over:
                 self.request("POST", self.path("/edit-session"), headers={"X-OpenDirector-Persistent": "false"})
-            else:
-                try:
-                    self.request("POST", self.path("/open"))
-                except ProjectError as error:
-                    if error.code != "project_open_elsewhere":
-                        raise
-                    language = "zh" if os.environ.get("OPENDIRECTOR_LANGUAGE", "en-US").lower().startswith("zh") else "en"
-                    raise ProjectError(f"{error} {TAKE_OVER_HINT[language]}", 409, code=error.code) from None
+            elif self.owns_session or self.request("GET", self.path("/edit-session"))["mode"] != "edit":
+                self.request("POST", self.path("/open"), headers={"X-OpenDirector-Client-Kind": "cli"})
             self.opened = True
 
-    def execute(self, kind, payload, versions=(), preview=None, *, identity=None):
+    def execute(self, kind, payload, versions=(), preview=None, *, identity=None, read_geometry=True):
         operation = identity or self.operation_id or uuid4()
         arguments = dict(type=kind, payload=payload, expectedVersions=list(versions), expectedPreview=preview)
         if self.live:
             value = self.call("execute_command", arguments, identity=operation)
         else:
             command = parse_command({**arguments, "commandId": operation, "projectId": self.project})
-            if kind not in {'project.create', 'project.rename', 'project.trash', 'project.restore'}:
+            if kind not in {'project.create', 'project.trash', 'project.restore'}:
                 self.open()
             # An accepted project.trash removes the directory and stores no
             # receipt, so repeating it (including with the same --operation-id)
@@ -1321,6 +1348,11 @@ class Client:
             # caller can pass a wrong id, and there is no receipt to replay.
             value = self.request("POST", self.path("/commands"), json=command.model_dump(mode="json"))
         if value.get("status") == "rejected":
+            for issue in value.get("issues", []):
+                message = contract_message(issue["code"], os.environ.get("OPENDIRECTOR_LANGUAGE", "en-US"),
+                                           issue["message"])
+                if message:
+                    issue["message"] = message
             emit(value)
             raise typer.Exit(1)
         if value.get("status") == "accepted" and value.get("jobIds"):
@@ -1341,7 +1373,7 @@ class Client:
             canvas_item = payload.get("item")
             if canvas_item is not None:
                 canvas_versions.setdefault(canvas_item["id"], canvas_item.get("revision", 1))
-        if canvas_versions:
+        if read_geometry and canvas_versions:
             value = {**value, "canvasItems": []}
             try:
                 for item_id, revision in canvas_versions.items():
@@ -1356,8 +1388,8 @@ class Client:
                 value["geometryReadError"] = str(error)
         return value
 
-    def query(self, kind, **arguments):
-        result = (self.call("query", {"type": kind, **arguments}) if self.live else
+    def query(self, kind, *, identity=None, **arguments):
+        result = (_call_with_identity(self.call, "query", {"type": kind, **arguments}, identity=identity) if self.live else
             self.request("POST", self.path("/queries"),
                 json={"type": kind, "queryId": str(uuid4()), "projectId": str(self.project), **arguments}))
         if kind == "job.get" and result.get("status") == "succeeded" and result.get("asset"):
@@ -1373,16 +1405,17 @@ def options(ctx: typer.Context,
             project: Annotated[UUID | None, typer.Option(envvar="OPENDIRECTOR_PROJECT_ID", help="Target project UUID.")] = None,
             url: Annotated[str | None, typer.Option(envvar="OPENDIRECTOR_API_URL", help="Running OpenDirector server.")] = None,
             session: Annotated[UUID | None, typer.Option(envvar="OPENDIRECTOR_SESSION", help="Existing authorized edit session.")] = None,
-            operation_id: Annotated[UUID | None, typer.Option(help="Stable write identity for safe replay.")] = None,
+            operation_id: Annotated[UUID | None, typer.Option(help="Stable identity for safe replay or a confirmed plan step.")] = None,
             take_over: Annotated[bool, typer.Option("--take-over",
-                help="Take editing over from a window that holds the project instead of failing; that window switches to preview. Agents: ask the user first.")] = False):
+                help="Switch the editing window to preview. Normal writes can collaborate without takeover. Agents need user consent.")] = False):
     from opendirector.infrastructure.server_discovery import workspace_server_url
     if ctx.invoked_subcommand in {"update", "version"}:
         if ctx.get_parameter_source("url") != ParameterSource.COMMANDLINE:
             return
         client = Client(None, url, None, None)
     else:
-        client = Client(project, url or workspace_server_url(), session, operation_id, take_over)
+        client = Client(project, url if ctx.invoked_subcommand == "mcp" else url or workspace_server_url(),
+                        session, operation_id, take_over)
     ctx.obj = client
 
     def close():
@@ -1476,6 +1509,54 @@ def migration_run(yes: Annotated[bool, typer.Option('--yes', help='Confirm copyi
         raise typer.Exit(1)
 
 
+def skill_content(ctx: typer.Context, name: str | None = None, path: str | None = None):
+    client = ctx.obj
+    client.command = ctx.command_path
+    params = {key: value for key, value in (("name", name), ("path", path)) if value is not None}
+    if client.live:
+        return client.call("skill_content", params)
+    if client.project is not None:
+        result = client.request("GET", client.path("/assistant/skills"), params=params)
+        if name is None:
+            return {"skills": result}
+        if not isinstance(result, dict):
+            raise ProjectError("服务端不支持读取技能，请更新 OpenDirector。", 409, code="skill_server_outdated")
+        return result
+    from opendirector.agent.skills import installed_catalog
+
+    return present(installed_catalog(), name, path)
+
+
+@group("skill").command("list", help="List available creative skills. / 列出可用创作技能。")
+def skill_list(ctx: typer.Context):
+    emit(skill_content(ctx))
+
+
+@group("skill").command("show", help="Read instructions and list resources. / 查看技能说明和资源清单。")
+def skill_show(ctx: typer.Context, name: str):
+    emit(skill_content(ctx, name))
+
+
+@group("skill").command("read", help="Read a UTF-8 resource by relative path. / 按相对路径读取 UTF-8 资源。")
+def skill_read(ctx: typer.Context, name: str, path: str):
+    emit(skill_content(ctx, name, path))
+
+
+@group("skill").command("exec", context_settings={"allow_extra_args": True},
+    help="Run an installed Python helper locally. Pass arguments after --. / 在本机运行内置脚本，用 -- 分隔脚本参数。")
+def skill_exec(ctx: typer.Context, name: str, script: str):
+    from opendirector.agent.skills import installed_catalog
+
+    catalog = installed_catalog()
+    path = helper_script(catalog, name, script)
+    if ctx.obj.live or ctx.obj.project is not None:
+        selected = skill_content(ctx, name)
+        if selected.get("source") != "builtin" or selected.get("digest") != present(catalog, name)["digest"]:
+            raise ProjectError("所选技能与本机内置版本不一致。", 409, code="skill_version_mismatch")
+    raise typer.Exit(subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(path), *ctx.args],
+                                    check=False).returncode)
+
+
 @app.command("serve", help="Start the API and serve the built application.")
 def serve(port: PortOption = 8000, web_port: WebPortOption = 5173, log_level: LogLevel = LogLevel.info,
           video_gateway: VideoGatewayOption = None):
@@ -1538,6 +1619,7 @@ def summarize(snapshot):
         "editorDocuments": [{"id": document["id"], "revision": document["revision"],
                              "kind": document.get("kind"), "title": document.get("title")}
                             for document in snapshot.get("editorDocuments", ())],
+        "canvasLinks": canvas_link_guide(),
     }
 
 
@@ -1552,7 +1634,7 @@ def project_show(ctx: typer.Context,
         raise typer.BadParameter("Do not combine --summary with --view summary or --item-id.")
     if summary:
         if client.live:
-            context = client.call("read_project", {})
+            context = _call_with_identity(client.call, "read_project", {}, identity=getattr(client, "operation_id", None))
             value = summarize(context["project"])
             emit({**value, "turnReferences": context.get("turnReferences", [])})
         else:
@@ -1560,7 +1642,7 @@ def project_show(ctx: typer.Context,
         return
     if view == "full" and not item_id:
         if client.live:
-            context = client.call("read_project", {})
+            context = _call_with_identity(client.call, "read_project", {}, identity=getattr(client, "operation_id", None))
             emit({**context["project"], "turnReferences": context.get("turnReferences", [])})
         else:
             emit(client.snapshot())
@@ -1569,7 +1651,7 @@ def project_show(ctx: typer.Context,
         args: dict[str, object] = {"view": view}
         if item_id:
             args["itemIds"] = [str(item) for item in item_id]
-        context = client.call("read_project", args)
+        context = _call_with_identity(client.call, "read_project", args, identity=getattr(client, "operation_id", None))
         emit({**context["project"], "turnReferences": context.get("turnReferences", [])})
     else:
         emit(client.query("project.get", view=view, itemIds=[str(item) for item in (item_id or ())]))
@@ -1579,7 +1661,8 @@ def project_show(ctx: typer.Context,
 def generation_precheck(ctx: typer.Context,
                         spec_id: Annotated[list[UUID], typer.Option(help="Target generation spec UUID. Repeat for batch precheck.")]):
     ctx.obj.command = ctx.command_path
-    result = ctx.obj.query("generation.precheck", specIds=[str(item) for item in spec_id])
+    result = _call_with_identity(ctx.obj.query, "generation.precheck", identity=getattr(ctx.obj, "operation_id", None),
+                                 specIds=[str(item) for item in spec_id])
     emit(result)
     if not result.get("allReady", False):
         raise typer.Exit(1)
@@ -1609,6 +1692,51 @@ def select_model(models, selector):
     return matches[0]
 
 
+@group('model').command('local', help='List local deployments or start and stop an installed model.')
+def model_local(ctx: typer.Context, action: Literal['list', 'start', 'stop'] = 'list',
+                recipe: str | None = None, deployment: str | None = None) -> None:
+    client = ctx.obj
+    client.command = ctx.command_path
+    if action == 'list':
+        if recipe or deployment:
+            raise typer.BadParameter('Use --recipe and --deployment with start or stop.')
+        emit(_call_with_identity(client.call, 'local_models', {}, identity=getattr(client, "operation_id", None)) if client.live
+             else client.request('GET', '/api/local-models/inventory'))
+        return
+    if not recipe or not deployment:
+        raise typer.BadParameter('Select --recipe and --deployment from model local.')
+    arguments = {'action': action, 'recipeId': recipe, 'deploymentId': deployment}
+    emit(client.call('local_model_control', arguments) if client.live else
+         client.request('POST', '/api/local-models/control', json=arguments))
+
+
+def _managed_status(ctx, recipe):
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        raise typer.BadParameter('Use model local in an agent session. / 在智能体会话中请使用 model local。')
+    status = client.request('GET', '/api/local-models')
+    status['runtime'].pop('directory', None)
+    if recipe is not None:
+        status['recipes'] = [item for item in status['recipes'] if item['id'] == recipe]
+        if not status['recipes']:
+            raise typer.BadParameter('Choose a recipe from model preflight. / 请从 model preflight 中选择配方。')
+        status['deployments'] = [item for item in status['deployments'] if item['recipeId'] == recipe]
+    return status
+
+
+@group('model').command('preflight', help='Inspect host hardware, runtime pins and download estimates. / 查看主机硬件、运行时版本和下载估算。')
+def model_preflight(ctx: typer.Context, recipe: str | None = None, json_output: JsonOutput = False):
+    status = _managed_status(ctx, recipe)
+    emit({key: status[key] for key in ('device', 'runtime', 'recipes')}, compact=json_output)
+
+
+@group('model').command('status', help='Read managed deployments and progress. / 查看托管部署及其进度。')
+def model_status(ctx: typer.Context, recipe: str | None = None, json_output: JsonOutput = False):
+    status = _managed_status(ctx, recipe)
+    emit({key: status[key] for key in ('revision', 'runtime', 'deployments')}, compact=json_output)
+
+
 @group('model').command('availability', help='Read model operation availability; optionally refresh declarations without running models.')
 def model_availability(ctx: typer.Context,
                        refresh: Annotated[bool, typer.Option(help='Query configured services using automatic-check preferences.')] = False,
@@ -1622,7 +1750,8 @@ def model_availability(ctx: typer.Context,
     if model:
         arguments['configIds'] = [str(item) for item in model]
     if client.live:
-        emit(client.call('model_availability', {**arguments, 'refresh': refresh}))
+        emit(_call_with_identity(client.call, 'model_availability', {**arguments, 'refresh': refresh},
+                                 identity=getattr(client, "operation_id", None)))
     elif refresh:
         emit(client.request('POST', '/api/model-configs/availability', json=arguments))
     else:
@@ -1635,7 +1764,7 @@ def model_list(ctx: typer.Context,
                                typer.Option(help="Filter by model kind.")] = None,
                search: Annotated[str, typer.Option(help="Case-insensitive substring of model name or configuration UUID.")] = ""):
     ctx.obj.command = ctx.command_path
-    emit([model for model in ctx.obj.models()
+    emit([model for model in _call_with_identity(ctx.obj.models, identity=getattr(ctx.obj, "operation_id", None))
           if (kind is None or model["kind"] == kind)
           and (search.casefold() in model["modelId"].casefold() or search.casefold() in model["id"].casefold())])
 
@@ -1643,8 +1772,57 @@ def model_list(ctx: typer.Context,
 @group("model").command("show", help="Read one model's configuration and supported input/output capabilities.")
 def model_show(ctx: typer.Context,
                selector: Annotated[str, typer.Argument(help="Configuration UUID or unique exact model name.")]):
-    ctx.obj.command = ctx.command_path
-    emit(select_model(ctx.obj.models(), selector))
+    client = ctx.obj
+    client.command = ctx.command_path
+    selected = select_model(client.models(), selector)
+    if client.live and getattr(client, 'operation_id', None) is not None:
+        client.models(identity=client.operation_id)
+    emit(selected)
+
+
+@group("asset").command("linked", help="Manage linked originals on the Desktop Host. Selection opens the desktop file picker.")
+def linked_media(ctx: typer.Context,
+                 action: Annotated[str, typer.Argument(help="status, select, cancel, retry, relink, folder, consolidate or operation")],
+                 targets: Annotated[str, typer.Option(help="JSON array of assetId, commandId, bindingVersion and operationId.")] = "[]",
+                 import_id: Annotated[UUID | None, typer.Option()] = None,
+                 operation_id: Annotated[UUID | None, typer.Option()] = None):
+    from opendirector.application.library.linked_changes import LinkedRequest
+    client = ctx.obj
+    try:
+        value = LinkedRequest(action=action, targets=json.loads(targets), importId=import_id, operationId=operation_id)
+    except ValueError as error:
+        raise ProjectError("Invalid linked media request.", 422, code="invalid_input") from error
+    body = value.model_dump(mode="json")
+    if client.live:
+        emit(_call_with_identity(client.call, "linked_media", body, identity=client.operation_id))
+        return
+    if action not in {"status", "operation"}:
+        client.open()
+    def request(payload):
+        return client.request("POST", client.path("/linked-media/actions"), json=payload)
+    result = request(body)
+    if client.opened and client.owns_session:
+        renew_at = time.monotonic()
+        def wait(receipt):
+            nonlocal renew_at
+            while receipt.get("status") in {"queued", "running", "preparing", "ready", "registering", "registered"} and not receipt.get("errorCode"):
+                if time.monotonic() >= renew_at:
+                    if client.take_over:
+                        client.request("PUT", f"/api/creation/sessions/{client.session}", json={"projectId": str(client.project)})
+                    else:
+                        client.request("POST", client.path("/open"), headers={"X-OpenDirector-Client-Kind": "cli"})
+                    renew_at = time.monotonic() + 20
+                time.sleep(1)
+                if receipt.get("importId"):
+                    receipt = client.request("GET", client.path("/linked-imports/" + receipt["importId"]))
+                else:
+                    receipt = request(dict(action="operation", operationId=receipt["operationId"]))
+            return receipt
+        for key in ("tasks", "operations"):
+            if key in result:
+                result[key] = [wait(entry) for entry in result[key]]
+        result = wait(result)
+    emit(result)
 
 
 @group("asset").command("import", help="Register a local file as a project asset.")
@@ -1666,11 +1844,46 @@ def asset_import(ctx: typer.Context,
         raise typer.Exit(1)
 
 
+def _receipt_asset(client, created):
+    arguments = {"objectId": created["id"]}
+    if created.get("revision") is not None:
+        arguments["revision"] = created["revision"]
+    return client.query("object.get", **arguments)
+
+
+def _verify_live_import_replay(client, file, operation):
+    try:
+        receipt = client.query("receipt.get", objectId=str(operation))
+    except ProjectError as error:
+        if error.code == "missing_receipt":
+            return
+        raise
+    created = next((item for item in receipt.get("changed", []) if item.get("objectType") == "asset"), None)
+    if created is None:
+        return
+    asset = _receipt_asset(client, created)
+    with file.open("rb") as stream:
+        fingerprint, _ = stream_identity(stream)
+    if asset.get("fingerprint") != fingerprint:
+        from opendirector.agent.gateway import (
+            COMMAND_CONFLICT_ZH, _command_conflict_guidance, _command_conflict_receipt_command,
+        )
+        call_id = f"cli:{operation}"
+        raise _CliCallError(
+            COMMAND_CONFLICT_ZH, 409, code="command_conflict",
+            guidance=_command_conflict_guidance(call_id),
+            receipt_command=_command_conflict_receipt_command(call_id),
+        )
+
+
 def import_local_file(client, file, kind, name, operation=None, handle=None, *, source_item_id=None, source_asset_id=None):
     if client.live:
         artifact_payload = {"path": str(file), "name": name or file.name, "expectedKind": kind}
         if source_item_id is not None:
             artifact_payload.update(sourceItemId=str(source_item_id), sourceAssetId=str(source_asset_id))
+        operation = operation or getattr(client, "operation_id", None)
+        if operation is not None:
+            _verify_live_import_replay(client, file, operation)
         return client.execute("artifact.publish", artifact_payload, identity=operation)
     operation = operation or client.operation_id or uuid4()
     handle = handle or operation
@@ -1681,16 +1894,14 @@ def import_local_file(client, file, kind, name, operation=None, handle=None, *, 
         command = parse_command({"type": "asset.import", "commandId": operation,
                                  "projectId": client.project, "payload": payload})
         if receipt["inputFingerprint"] != command_fingerprint(command):
-            raise ProjectError("Operation ID was already used with different import arguments.")
+            raise ProjectError("Operation ID was already used with different import arguments.", 409, code="command_conflict")
         created = next((item for item in receipt["changed"] if item["objectType"] == "asset"), None)
         if created:
-            asset = client.request("GET", client.path(f"/assets/{created['id']}"))
-            digest = sha256()
+            asset = _receipt_asset(client, created)
             with file.open("rb") as stream:
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(chunk)
-            if asset["fingerprint"] != "sha256:" + digest.hexdigest():
-                raise ProjectError("Operation ID was already used with different file content.")
+                fingerprint, _ = stream_identity(stream)
+            if asset["fingerprint"] != fingerprint:
+                raise ProjectError("Operation ID was already used with different file content.", 409, code="command_conflict")
         return receipt
     if previous.status_code != 404:
         raise ProjectError(previous.text, previous.status_code)
@@ -1769,6 +1980,100 @@ def optimize_prompt(ctx: typer.Context,
         emit(client.call("prompt_optimize", {"itemId": str(item), **data}))
     else:
         emit(client.request("POST", client.path(f"/items/{item}/optimize-prompt"), json=data))
+
+
+@group("asset").command("read", help="Read project text, DOCX, XLSX or CSV as JSON without downloading a file.")
+def asset_read(ctx: typer.Context, id: Annotated[UUID, typer.Option(help="Registered project asset ID.")]) -> None:
+    client = ctx.obj
+    client.command = ctx.command_path
+    if client.live:
+        value = _call_with_identity(client.call, "read", {"path": f"asset:{id}"}, identity=client.operation_id)
+    else:
+        value = client.request("GET", client.path(f"/assets/{id}/text"))
+    emit(value, compact=True)
+
+
+@group("canvas").command("storyboard-preview", help="Preview grouped text shots without editing the project.",
+    epilog='JSON: {"title":"Film","overview":"Night","scenes":[{"title":"Shop","shots":[{"number":"01",'
+           '"durationMs":4000,"text":"Door opens","sources":[{"assetId":"UUID","locator":"P4"}]}]}]}')
+def storyboard_preview(ctx: typer.Context,
+                       file: Annotated[Path, typer.Option(help="UTF-8 JSON up to 512 KiB. Use - for stdin.")],
+                       shot: Annotated[int | None, typer.Option(help="One-based position across all scenes.")] = None,
+                       save: Annotated[Path | None, typer.Option(help="Save the full draft to a new file.")] = None):
+    from opendirector.domain.creation.project import ProjectSnapshot
+    from opendirector.domain.creation.storyboard import Storyboard, prepare_storyboard, storyboard_error
+
+    client = ctx.obj
+    client.command = ctx.command_path
+    try:
+        plan = Storyboard.model_validate_json(_read_cli_text_source(file))
+    except ValueError as error:
+        raise storyboard_error('storyboard_input') from error
+    batch, result = prepare_storyboard(ProjectSnapshot.model_validate(client.snapshot()), plan, shot)
+    if save is not None:
+        if shot is not None:
+            raise storyboard_error('storyboard_save')
+        try:
+            with open(save, 'x', encoding='utf-8', opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
+                output.write(batch.model_dump_json())
+        except OSError as error:
+            raise storyboard_error('storyboard_save') from error
+    emit(result)
+
+
+def _storyboard_draft(file, version):
+    from opendirector.domain.creation.storyboard import confirmed_storyboard, storyboard_error
+
+    try:
+        return confirmed_storyboard(_read_cli_text_source(file, max_bytes=4 * 1024 * 1024), version)
+    except (OSError, ValueError) as error:
+        raise storyboard_error('storyboard_draft') from error
+
+
+@group("canvas").command("storyboard-diff", help="Compare proposed shot text with the placed draft and current canvas.",
+    epilog='Example file: {"changes":[{"itemId":"UUID","text":"New shot with original citations"}]}')
+def storyboard_diff_command(
+    ctx: typer.Context,
+    draft: Annotated[Path, typer.Option(help="Saved draft used for placement.")],
+    version: Annotated[UUID, typer.Option(help="Original confirmed version.")],
+    file: Annotated[Path, typer.Option(help="1–12 shot changes in UTF-8 JSON, up to 512 KiB.")],
+):
+    from opendirector.domain.creation.project import ProjectSnapshot
+    from opendirector.domain.creation.storyboard import StoryboardRevision, storyboard_diff, storyboard_error
+
+    client = ctx.obj
+    client.command = ctx.command_path
+    payload, _ = _storyboard_draft(draft, version)
+    try:
+        revision = StoryboardRevision.model_validate_json(_read_cli_text_source(file))
+    except (OSError, ValueError) as error:
+        raise storyboard_error('storyboard_revision') from error
+    snapshot = ProjectSnapshot.model_validate(client.snapshot())
+
+    def read_text(key):
+        try:
+            return text_content(client, key)
+        except ProjectError as error:
+            if error.status != 404:
+                raise
+            return None
+        except ValueError:
+            return None
+
+    emit(storyboard_diff(snapshot, payload, revision, read_text), compact=True)
+
+
+@group("canvas").command("storyboard-place", help="Place a saved text storyboard after explicit confirmation.")
+def storyboard_place(ctx: typer.Context,
+                     file: Annotated[Path, typer.Option(help="Draft from storyboard-preview --save.")],
+                     confirmed_version: Annotated[UUID, typer.Option(help="Version the user approved for placement.")]):
+    client = ctx.obj
+    client.command = ctx.command_path
+    batch, fingerprint = _storyboard_draft(file, confirmed_version)
+    emit(client.execute('creation.batch', batch.model_dump(mode='json'), preview=fingerprint,
+                        identity=client.operation_id or confirmed_version, read_geometry=False), compact=True)
+
+
 @group("asset").command("download", help="Download the original bytes of an exact project asset revision to a new file.")
 def asset_download(ctx: typer.Context,
                    id: Annotated[UUID, typer.Option(help="Registered project asset ID.")],
@@ -1778,7 +2083,8 @@ def asset_download(ctx: typer.Context,
     client.command = ctx.command_path
     request = AssetDownloadFile(assetId=id, revision=revision, path=str(output))
     if client.live:
-        emit(client.call("asset_download", request.model_dump(mode="json")))
+        emit(_call_with_identity(client.call, "asset_download", request.model_dump(mode="json"),
+                                 identity=getattr(client, "operation_id", None)))
         return
 
     with client.http.stream("GET", client.path(f"/assets/{id}/content"), params={"revision": revision}) as response:
@@ -1897,8 +2203,9 @@ def text_content(client, asset_id):
     return content.decode("utf-8")
 
 
-def text_item(client, item_id, revision=None):
-    item = client.query("object.get", objectId=str(item_id), **({"revision": revision} if revision else {}))
+def text_item(client, item_id, revision=None, *, identity=None):
+    item = _call_with_identity(client.query, "object.get", identity=identity,
+                               objectId=str(item_id), **({"revision": revision} if revision else {}))
     if item.get("kind") != "text" or "binding" not in item:
         raise ValueError("--id must identify a text canvas item.")
     return item
@@ -1966,9 +2273,12 @@ def text_show(ctx: typer.Context, id: Annotated[UUID, typer.Option(help="Text ca
     text = item["binding"].get("manualText") or ""
     if asset:
         text = text_content(client, asset["assetId"])
-    emit(dict(status="ok", itemId=item["id"], revision=item["revision"],
+    result = dict(status="ok", itemId=item["id"], revision=item["revision"],
         expectedVersion=f"canvas_item:{item['id']}:{item['revision']}",
-        width=item["width"], height=item["height"], coordinateSpace="canvas", text=text))
+        width=item["width"], height=item["height"], coordinateSpace="canvas", text=text)
+    if client.live and getattr(client, 'operation_id', None) is not None:
+        text_item(client, id, item['revision'], identity=client.operation_id)
+    emit(result)
 
 
 @text_app.command("update", help="Replace Markdown source via asset.writeText and canvas.materialize, preserving dimensions.",
@@ -2007,8 +2317,11 @@ def video_create(ctx: typer.Context,
                  y: Annotated[float, typer.Option(help="Canvas Y coordinate. Choose using the current item positions and sizes.")],
                  first_frame: Annotated[UUID | None, typer.Option(help="Source image canvas item for first-frame mode.")] = None,
                  last_frame: Annotated[UUID | None, typer.Option(help="Source image canvas item for the final frame.")] = None,
-                 video_operation: Annotated[Literal['edit', 'extend'] | None, typer.Option(help="HappyWan video operation. Supply one source video using --reference-item.")] = None,
+                 video_operation: Annotated[Literal['edit', 'extend'] | None, typer.Option(help="Supply the source video via --reference-item. Repeat for supported guides. Muse extension uses the first video as source.")] = None,
                  auto_duration: Annotated[bool, typer.Option(help="Let HappyWan select the output duration.")] = False,
+                 resolution: Annotated[str | None, typer.Option(help="Video resolution from model list, e.g. 4K.")] = None,
+                 aspect_ratio: Annotated[str | None, typer.Option(help="Video aspect ratio, e.g. 17:9 for DCI 4K.")] = None,
+                 dynamic_range: Annotated[Literal['sdr', 'hdr'] | None, typer.Option(help="Bailian HappyWan Prime 4K dynamic range.")] = None,
                  output_format: Annotated[Literal['mp4', 'mov'] | None, typer.Option(help="HappyWan output container.")] = None,
                  return_last_frame: Annotated[bool, typer.Option(help="Save the final frame as a separate image.")] = False,
                  reference_item: Annotated[list[UUID] | None, typer.Option(help="Source canvas items for reference mode. Repeat for multiple inputs.")] = None,
@@ -2021,7 +2334,9 @@ def video_create(ctx: typer.Context,
         raise ProjectError("Choose frame slots or reference items for the selected video mode.")
     if any(role == "last_frame" for _, role in frames) and "last_frame" not in (config["inputRules"].get("frameRoles") or ()):
         raise ProjectError("The selected model does not support a final-frame input.")
-    if video_operation and (len(reference_item or []) != 1 or keyframe):
+    muse = config["inputRules"].get("profile") == "higgsfield-muse-video-2.0"
+    if video_operation and (not reference_item or keyframe or
+                            (video_operation == "extend" and not muse and len(reference_item) != 1)):
         raise ProjectError("Video editing and extension require one source video.")
     pinned = []
     for value in keyframe or []:
@@ -2050,13 +2365,21 @@ def video_create(ctx: typer.Context,
     spec_id, item_id = str(uuid5(operation, "spec")), str(uuid5(operation, "item"))
     project_id = snapshot["project"]["id"]
     references = []
+    source_kinds = []
     for index, (source_id, role) in enumerate(frames or [(item, "reference") for item in reference_item or []]):
         source = next((item for item in snapshot["canvasItems"] if item["id"] == str(source_id)), None)
         if source is None:
             raise ProjectError(f"Source canvas item {source_id} is not in this project.")
+        if video_operation:
+            source_kinds.append(source["kind"])
         references.append({"id": str(uuid5(operation, f"reference-{index}")), "projectId": project_id,
             "targetSpecId": spec_id, "role": role,
             "order": index, "binding": "follow_current", "source": {"id": str(source_id)}})
+    if muse and video_operation:
+        from opendirector.domain.providers.higgsfield import validate_muse_media
+        validate_muse_media(mode, source_kinds)
+    elif video_operation and (source_kinds.count("video") != 1 or not set(source_kinds) <= {"video", "image", "audio", "text"}):
+        raise ProjectError("Video editing and extension require one source video.")
     for source_id, milliseconds in pinned:
         if not any(item["id"] == str(source_id) and item["kind"] == "image" for item in snapshot["canvasItems"]):
             raise ProjectError(f"Keyframe canvas item {source_id} is not an image in this project.")
@@ -2064,9 +2387,15 @@ def video_create(ctx: typer.Context,
         references.append({"id": str(uuid5(operation, f"reference-{index}")), "projectId": project_id,
             "targetSpecId": spec_id, "role": "keyframe", "frameTimeMs": milliseconds,
             "order": index, "binding": "follow_current", "source": {"id": str(source_id)}})
-    parameters = {"videoMode": mode, "durationSeconds": None if auto_duration or mode == "edit" else duration}
+    parameters = {"videoMode": mode, "durationSeconds": None if auto_duration or (mode == "edit" and not muse) else duration}
     if auto_duration:
         parameters["autoDuration"] = True
+    if resolution:
+        parameters["resolution"] = resolution
+    if aspect_ratio:
+        parameters["aspectRatio"] = aspect_ratio
+    if dynamic_range:
+        parameters["dynamicRange"] = dynamic_range
     if output_format:
         parameters["outputFormat"] = output_format
     if return_last_frame:
@@ -2083,20 +2412,23 @@ def video_create(ctx: typer.Context,
     changed = {item["objectType"]: item for item in receipt["changed"]}
     spec_revision = changed["generation_spec"]["revision"]
     item_revision = changed["canvas_item"]["revision"]
-    submit = ["opendirector", "--project", project_id, "--operation-id", str(uuid5(operation, "submit")), "generation", "submit",
+    submit_id = str(uuid5(operation, "submit"))
+    submit = ["opendirector", "--project", project_id, "--operation-id", submit_id, "generation", "submit",
               "--spec-id", spec_id, "--expected-spec-revision", str(spec_revision),
               "--origin-item-id", item_id,
               "--expected-version", f"generation_spec:{spec_id}:{spec_revision}",
               "--expected-version", f"canvas_item:{item_id}:{item_revision}"]
     emit({**receipt, "specId": spec_id, "itemId": item_id,
           "next": {"description": "Submit this configured video generation.",
-                   "command": shlex.join(submit)}})
+                   "command": shlex.join(submit),
+                   "arguments": {"operationId": submit_id, "specId": spec_id, "expectedSpecRevision": spec_revision,
+                                 "originItemId": item_id, "expectedVersions": [changed["generation_spec"], changed["canvas_item"]]}}})
 
 
 @group("job").command("show", help="Read job status once. Use job wait to wait for completion.")
 def job_show(ctx: typer.Context, job_id: UUID):
     ctx.obj.command = ctx.command_path
-    emit(ctx.obj.query("job.get", objectId=str(job_id)))
+    emit(_call_with_identity(ctx.obj.query, "job.get", identity=getattr(ctx.obj, "operation_id", None), objectId=str(job_id)))
 
 
 TERMINAL_JOB_STATES = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
@@ -2111,7 +2443,8 @@ def job_wait(ctx: typer.Context, job_ids: Annotated[list[UUID] | None, typer.Arg
                  help="Generation job IDs. Omit them with --all.")] = None,
              all_jobs: Annotated[bool, typer.Option("--all", help="Wait for every unfinished job in this project.")] = False,
              timeout: Annotated[float, typer.Option(min=0, help="Maximum wait in seconds.")] = 300):
-    ctx.obj.command = ctx.command_path
+    client = ctx.obj
+    client.command = ctx.command_path
     if not job_ids and not all_jobs:
         raise typer.BadParameter("Pass job IDs or --all.")
     ids = [str(identity) for identity in (job_ids or ())]
@@ -2120,7 +2453,7 @@ def job_wait(ctx: typer.Context, job_ids: Annotated[list[UUID] | None, typer.Arg
     # the same jobs, so a job that fails while we wait is still named below.
     while True:
         remaining = max(0.0, deadline - time.monotonic())
-        result = ctx.obj.query("job.status", objectIds=ids,
+        result = client.query("job.status", objectIds=ids,
             waitSeconds=min(WAIT_WINDOW, remaining), until="all")
         jobs = result.get("jobs", [])
         if not job_ids:
@@ -2128,6 +2461,9 @@ def job_wait(ctx: typer.Context, job_ids: Annotated[list[UUID] | None, typer.Arg
         failed = [job for job in jobs if job["status"] in TERMINAL_JOB_STATES and job["status"] != "succeeded"]
         settled = all(job["status"] in TERMINAL_JOB_STATES for job in jobs)
         if settled:
+            if jobs and not failed and getattr(client, "live", False) and getattr(client, "operation_id", None):
+                client.call("query", {"type": "job.status", "objectIds": ids, "waitSeconds": 0, "until": "all"},
+                            identity=client.operation_id)
             report = {"jobs": jobs, "completed": len(jobs) - len(failed), "failed": len(failed)}
             if not jobs:
                 report["note"] = ("No job in this project is still running. "
@@ -2149,7 +2485,8 @@ def receipt_show(ctx: typer.Context,
                  operation_id: Annotated[UUID, typer.Argument(help="Command ID or operation ID from an earlier attempt.")]):
     client = ctx.obj
     client.command = ctx.command_path
-    emit(client.query("receipt.get", objectId=str(operation_id)) if client.live
+    emit(_call_with_identity(client.query, "receipt.get", identity=getattr(client, "operation_id", None),
+                             objectId=str(operation_id)) if client.live
          else client.request("GET", client.path(f"/receipts/{operation_id}")))
 
 
@@ -2189,6 +2526,7 @@ def capabilities(compact: Annotated[bool, typer.Option("--compact", help="Only n
     queries = sorted({type_name for model in get_args(get_args(QueryModel)[0])
                       for type_name in getattr(model.model_fields["type"].annotation, "__args__", ())})
     emit({"commands": commands, "queries": queries,
+          "canvasLinks": canvas_link_guide(),
           "wait": "opendirector job wait --all",
           "next": "Accepted receipts return ready-to-run next commands with current revisions."})
 
@@ -2204,7 +2542,109 @@ def query(ctx: typer.Context, kind: str,
     arguments = read_file(file) if file else {}
     if object_id:
         arguments["objectId"] = str(object_id)
+    arguments.pop("identity", None)
+    operation_id = getattr(ctx.obj, "operation_id", None)
+    if operation_id is not None:
+        arguments["identity"] = operation_id
     emit(ctx.obj.query(kind, **arguments))
+
+
+@app.command(
+    "ask-user",
+    help="Submit 1 to 4 structured decision questions for the user and pause the active task segment.",
+    epilog=(
+        'Example JSON for --file:\n'
+        '{\n'
+        '  "questions": [\n'
+        '    {\n'
+        '      "id": "duration",\n'
+        '      "question": "视频成片的目标时长是多少？",\n'
+        '      "multiSelect": false,\n'
+        '      "required": true,\n'
+        '      "options": [\n'
+        '        {"id": "8s", "label": "8 秒", "impact": "采用紧凑的三镜头叙事，适合快速展示核心画面。"},\n'
+        '        {"id": "5s", "label": "5 秒", "impact": "浓缩为单主镜头与结尾定格，节奏最快。"},\n'
+        '        {"id": "15s", "label": "15 秒", "impact": "展开完整起承转合，留出环境铺垫与呼吸感。"}\n'
+        '      ]\n'
+        '    }\n'
+        '  ]\n'
+        '}\n'
+        'Options are ordered from highest recommendation to lowest. Do not include (Recommended) or （推荐） in label.'
+    ),
+)
+def ask_user_command(
+    ctx: typer.Context,
+    file: Annotated[Path, typer.Option(help="UTF-8 JSON file with questions (1-4 items); use - for stdin.")],
+):
+    from opendirector.agent.decisions import AskUserInput
+    client = ctx.obj
+    client.command = ctx.command_path
+    body = AskUserInput.model_validate(read_file(file)).model_dump(mode="json")
+    emit(client.call("ask_user", body, identity=client.operation_id))
+
+
+@group("observation").command(
+    "record",
+    help="Record an explicit bounded media observation for a current project asset into project memory.",
+    epilog='Example JSON for --file: '
+           '{"assetRef":{"assetId":"UUID","revision":1,"fingerprint":"sha256:...","kind":"image"},'
+           '"purpose":"composition","structured":{"summary":"centered portrait"},'
+           '"confidence":0.8,"method":"vision-model"}',
+)
+def observation_record_command(
+    ctx: typer.Context,
+    file: Annotated[Path, typer.Option(help="UTF-8 JSON file with assetRef, purpose, structured, confidence and method; use - for stdin.")],
+):
+    from opendirector.domain.memory import ObservationRecordInput
+    client = ctx.obj
+    client.command = ctx.command_path
+    payload = ObservationRecordInput.model_validate(read_file(file)).model_dump(mode="json")
+    emit(client.call("observation_record", payload, identity=client.operation_id))
+
+
+@group("plan").command(
+    "save",
+    help=PLAN_SAVE_HELP,
+    epilog=(
+        'Example JSON for --file (plain strings default to kind "write"; use objects for "read" or "inspection"):\n'
+        '{\n'
+        '  "summary": "12 秒视频创作方案，最后留 3 秒空镜。",\n'
+        '  "steps": [{"content": "读取画布现状", "kind": "read"}, "前 9 秒展开主体叙事", "结尾 3 秒保留空镜画面"]\n'
+        '}'
+    ),
+)
+def plan_save_command(
+    ctx: typer.Context,
+    file: Annotated[Path | None, typer.Option(help="UTF-8 JSON file with summary and steps; use - for stdin.")] = None,
+    summary: Annotated[str | None, typer.Option(help="Complete updated plan summary or Markdown text.")] = None,
+    step: Annotated[list[str] | None, typer.Option(help="Repeat for each ordered plan step.")] = None,
+):
+    from opendirector.agent.decisions import UpdatePlanInput
+    client = ctx.obj
+    client.command = ctx.command_path
+    body = read_file(file) if file is not None else {}
+    if summary is not None:
+        body["summary"] = summary
+    if step:
+        body["steps"] = list(step)
+    payload = UpdatePlanInput.model_validate(body).model_dump(mode="json")
+    emit(client.call("update_plan", payload, identity=client.operation_id))
+
+
+@group("plan").command(
+    "complete-step",
+    help=PLAN_COMPLETE_STEP_HELP,
+)
+def plan_complete_step_command(
+    ctx: typer.Context,
+    step: Annotated[str, typer.Option(help="Plan step ID, e.g. step-1.")],
+    summary: Annotated[str, typer.Option(help="Concise result of the inspection.")],
+):
+    from opendirector.agent.decisions import CompleteStepInput
+    client = ctx.obj
+    client.command = ctx.command_path
+    payload = CompleteStepInput.model_validate({"stepId": step, "summary": summary}).model_dump(mode="json")
+    emit(client.call("complete_step", payload, identity=client.operation_id))
 
 
 def read_file(path):
@@ -2344,6 +2784,37 @@ for command_type, command_model in COMMAND_MODELS.items():
         register_command(command_type, command_model)
 
 
+@group('workshop').command('run', help='Read a workshop, or submit an action JSON file. Actions: save, detect, anchor, split, merge, keep, deleteResult, prompt, generate, generateBatch, frame, resume, cancel, adopt, exportTimeline, download. exportTimeline creates a new editable timeline node; download creates the same timeline document for browser rendering without a canvas node. generateBatch admits the selected segmentIds together. split/merge edit both tracks; keep requires replaceConfirmed for occupied results. prompt compiles without video submission. Include revision and a stable operationId. Use editor create and canvas show to create a character_workshop document/node.')
+def workshop_run(ctx: typer.Context, editor_id: UUID, file: Annotated[Path | None, typer.Option(help='JSON action request, or omit for read.')] = None):
+    client = ctx.obj
+    value = json.loads(file.read_text(encoding='utf-8')) if file else None
+    if client.live:
+        args = {'editorId': str(editor_id)}
+        if value is not None:
+            args['request'] = value
+        emit(_call_with_identity(client.call, 'workshop', args, identity=client.operation_id))
+    else:
+        if value is not None:
+            client.open()
+        emit(client.request('POST' if value is not None else 'GET', client.path(f'/workshops/{editor_id}'), **({'json':value} if value is not None else {})))
+
+
+@app.command("mcp", help="Serve MCP over stdio or print client config. / 启动 MCP 标准输入输出服务或打印客户端配置。")
+def mcp_entry(ctx: typer.Context,
+              action: Annotated[Literal["config"] | None, typer.Argument()] = None,
+              toolset: Annotated[list[str] | None, typer.Option("--toolset", help="Repeat to combine groups. / 可重复指定工具组。")] = None,
+              files_root: Annotated[Path | None, typer.Option(exists=True, file_okay=False, resolve_path=True,
+                  help="Allow local import/export under this directory. / 允许在此目录内导入导出。")] = None,
+              read_only: Annotated[bool, typer.Option("--read-only", help="Queries only. / 只读。")] = False):
+    from opendirector.mcp_server import Settings, serve_stdio
+    settings = Settings(ctx.obj.project, ctx.obj._url, tuple(toolset or ()), files_root, read_only)
+    if action == "config":
+        emit(settings.config())
+        return
+    import anyio
+    anyio.run(serve_stdio, settings)
+
+
 def main():
     try:
         result = app(prog_name="opendirector", standalone_mode=False)
@@ -2369,9 +2840,9 @@ def main():
             guidance = error.guidance if isinstance(error, _CliCallError) else None
             receipt_command = error.receipt_command if isinstance(error, _CliCallError) else None
             language = os.environ.get('OPENDIRECTOR_LANGUAGE', 'en-US')
-            translated = timeline_error_message(error.code, language)
+            translated = timeline_error_message(error.code, language) or observation_error_message(error.code, language)
             if not language.lower().startswith('zh'):
-                translated = translated or ASSET_DOWNLOAD_ENGLISH.get(error.code)
+                translated = translated or ASSET_DOWNLOAD_ENGLISH.get(error.code) or SKILL_ENGLISH.get(error.code)
                 if translated is None and error.code == 'missing_receipt':
                     translated = 'No committed receipt was found for this command or operation ID.'
                 elif (translated is None and error.code == 'command_conflict'
@@ -2404,7 +2875,8 @@ def voice_list(ctx: typer.Context,
     if page_size is not None: arguments['pageSize'] = page_size
     if after is not None: arguments['after'] = after
     if connection is not None: arguments['connectionId'] = connection
-    emit(client.call('voice_list', arguments) if client.live else client.request('GET', '/api/voices', params=arguments))
+    emit(_call_with_identity(client.call, 'voice_list', arguments, identity=getattr(client, "operation_id", None)) if client.live
+         else client.request('GET', '/api/voices', params=arguments))
 
 
 @group('voice').command('create', help='Upload an authorized recording to the speech model voice library.')
@@ -2423,7 +2895,8 @@ def voice_create(ctx: typer.Context,
     if ref_text is not None: fields['refText'] = ref_text
     if speaker_description is not None: fields['speakerDescription'] = speaker_description
     if client.live:
-        emit(client.call('voice_create', {**fields, 'modelConfigId': str(model), 'path': str(file.resolve())}))
+        emit(client.call('voice_create', {**fields, 'modelConfigId': str(model), 'path': str(file.resolve())},
+                         identity=client.operation_id))
     else:
         from opendirector.domain.voices import voice_error
         with file.open('rb') as stream: data = stream.read(10 * 1024 * 1024 + 1)
@@ -2440,7 +2913,8 @@ def voice_delete(ctx: typer.Context,
     client = ctx.obj
     client.command = ctx.command_path
     arguments = dict(modelConfigId=str(model), connectionId=connection, voiceId=voice_id)
-    if client.live: emit(client.call('voice_delete', arguments))
+    if client.live:
+        emit(client.call('voice_delete', arguments, identity=client.operation_id))
     else:
         response = client.http.delete('/api/voices/' + quote(voice_id, safe=''), params={'modelConfigId': str(model), 'connectionId': connection})
         if not response.is_success: raise ProjectError(response.text, response.status_code)

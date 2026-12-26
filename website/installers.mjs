@@ -3,6 +3,8 @@ import { installer, officialRepository, stableReleases } from "../apps/desktop/s
 export const versionOrder = new Intl.Collator("en", { numeric: true });
 const testRepository = "FayeSpica/OpenDirector";
 const testTag = "v0.1.4-desktop-test.23";
+const atomgitOrigin = "https://atomgit.com";
+const mirrorName = /^[A-Za-z0-9_.-]+$/;
 
 function releaseUrl(value, repository, kind) {
   const url = new URL(value);
@@ -12,12 +14,18 @@ function releaseUrl(value, repository, kind) {
   return url.href;
 }
 
+const systems = [
+  ["mac", "mac"],
+  ["windows", "windows"],
+  ["windowsArm64", "windows-arm64"],
+];
+
 function addInstallers(installers, release, repository, test) {
-  for (const system of ["mac", "windows"]) {
-    if (installers[system]) continue;
+  for (const [key, system] of systems) {
+    if (installers[key]) continue;
     const asset = installer(release, system);
     if (asset) {
-      installers[system] = {
+      installers[key] = {
         url: releaseUrl(asset.browser_download_url, repository, "download"),
         notes: releaseUrl(release.html_url, repository, "tag"),
         version: release.tag_name,
@@ -51,8 +59,9 @@ export async function resolveInstallers(fetchImpl = fetch) {
   const installers = {};
   for (const release of stableReleases(releases)) {
     addInstallers(installers, release, officialRepository, false);
-    if (installers.mac && installers.windows) return installers;
+    if (installers.mac && installers.windows && installers.windowsArm64) return installers;
   }
+  if (installers.mac && installers.windows) return installers;
 
   const response = await request(`${testRepository}/releases/tags/${testTag}`);
   const release = await response.json();
@@ -60,4 +69,38 @@ export async function resolveInstallers(fetchImpl = fetch) {
     addInstallers(installers, release, testRepository, true);
   }
   return installers;
+}
+
+export function resolveAtomGitMirror(env = process.env) {
+  if (env.GITCODE_RELEASE_ENABLED !== "true") return null;
+  const owner = env.GITCODE_OWNER?.trim();
+  const repo = env.GITCODE_REPO?.trim();
+  if (!owner || !repo) {
+    throw new Error("GITCODE_OWNER and GITCODE_REPO are required when GITCODE_RELEASE_ENABLED is true");
+  }
+  if (!mirrorName.test(owner) || !mirrorName.test(repo)) {
+    throw new Error(`Invalid AtomGit mirror repository: ${owner}/${repo}`);
+  }
+  return { owner, repo };
+}
+
+export function withAtomGitDownloads(installers, mirror) {
+  const mirrored = {};
+  const prefix = `/${officialRepository}/releases/download/`;
+  for (const [system, installer] of Object.entries(installers)) {
+    if (installer.test) {
+      mirrored[system] = installer;
+      continue;
+    }
+    const source = new URL(installer.url);
+    if (source.origin !== "https://github.com" || !source.pathname.startsWith(prefix)) {
+      throw new Error(`Unexpected GitHub download URL for ${officialRepository}: ${installer.url}`);
+    }
+    const asset = source.pathname.slice(prefix.length);
+    mirrored[system] = {
+      ...installer,
+      url: `${atomgitOrigin}/${mirror.owner}/${mirror.repo}/releases/download/${asset}`,
+    };
+  }
+  return mirrored;
 }

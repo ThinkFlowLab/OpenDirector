@@ -1,6 +1,17 @@
 {
   "scripts": [
     {
+      "file": "providers/live_folders.mjs",
+      "lanes": ["manual"],
+      "note": "Release checks run tests/browser/providers/live_folders.py separately on isolated shard 1/6. Real storage, canvas, draft and wizard, simulated Windows hardware and switch refusal in zh-CN and en-US."
+    },
+    {
+      "file": "providers/folder_picker.mjs",
+      "lanes": ["gate"],
+      "previewSafe": true,
+      "note": "Route-mocked folder settings and browse: bilingual project/model folder pickers, keyboard/mouse drive switching and selection, Cancel/Escape unchanged values, 360/480px narrow windows and deep paths. No host folders touched."
+    },
+    {
       "file": "ci/nextlabs_upload.mjs",
       "lanes": [
         "manual"
@@ -8,13 +19,24 @@
       "note": "Run with nextlabs_server.py and Vite. Bilingual upload-token configuration, real local image import, followed references, mocked NextLabs upload and MAGI-2 submission, adoption and reopening. No real service calls."
     },
     {
-      "file": "agent/antigravity_trace.mjs",
+      "file": "agent/double_shift_chat.mjs",
+      "scenario": "antigravity_trace",
       "previewSafe": true,
       "lanes": [
         "extended",
         "production"
       ],
       "note": "Bilingual Trace error visibility with synthetic Antigravity events, including empty and partial responses. No model calls."
+    },
+    {
+      "file": "providers/local_models.mjs",
+      "lanes": ["manual"],
+      "note": "Run with local_models_server.py and Vite. Bilingual deployment wizard, cancellation/resume, automatic registration and media picker. Fake inference; no model downloads."
+    },
+    {
+      "file": "providers/local_h3_space.mjs",
+      "lanes": ["manual"],
+      "note": "Run with local_models_server.py and Vite. Forced pending/error/recheck transitions in one mounted H3 dialog; stale plans never control admission. Fake hardware fixture; no downloads."
     },
     {
       "file": "canvas_creation.mjs",
@@ -25,7 +47,7 @@
       "lanes": [
         "manual"
       ],
-      "note": "Run with higgsfield_server.py and Vite. Bilingual provider setup, actual MAGI-2 HTTP adapter with mocked transport, all three routes, mixed media, format rejection, adoption and reload. No real service calls."
+      "note": "Run with higgsfield_server.py and Vite. Bilingual provider setup, Higgsfield adapter with mocked HTTP, all four Muse Video 2.0 operations, MAGI-2 references, Kling drafts, format rejection, adoption and reload. No real service calls."
     },
     {
       "file": "fasth3_capability_flow.mjs",
@@ -41,6 +63,14 @@
       "note": "Requires creation_server.py --http-generation-fixture --assistant-fixture. Bilingual image-count admission through real HTTP requests and assistant parameter rejection with preserved drafts."
     },
     {
+      "file": "canvas/generated_video_save_limit.mjs",
+      "httpGenerationFixture": true,
+      "lanes": [
+        "extendedHttpFixture"
+      ],
+      "note": "Tests a real Host size-limit rejection with a loopback Omni provider, then changes the setting and resumes the same task without another submit."
+    },
+    {
       "file": "media-tools/video_review_regressions.mjs",
       "httpGenerationFixture": true,
       "lanes": [
@@ -49,7 +79,8 @@
       "note": "Requires creation_server.py --http-generation-fixture. Bilingual latent continuation, endpoint closure, pause expiry and dynamic-poster admission through real adapters and loopback HTTP."
     },
     {
-      "file": "providers/video_capability_roles.mjs",
+      "file": "providers/happywan.mjs",
+      "scenario": "video_capability_roles",
       "lanes": [
         "extendedFixture"
       ],
@@ -57,6 +88,7 @@
     },
     {
       "file": "media-tools/image_quality_test.mjs",
+      "scenario": "image_quality_test",
       "previewSafe": true,
       "lanes": [
         "extended",
@@ -64,7 +96,8 @@
       ]
     },
     {
-      "file": "media-tools/heif_upload_recovery.mjs",
+      "file": "media-tools/heif_import.mjs",
+      "scenario": "heif_upload_recovery",
       "lanes": [
         "extended",
         "production"
@@ -74,13 +107,31 @@
     },
     {
       "file": "media-tools/heif_import.mjs",
+      "scenario": "heif_import",
       "lanes": [
         "extended"
       ],
       "note": "Real HEIC/HEIF import, orientation, reload, bilingual errors and original export; fixture generation. Imports /src through Vite."
     },
     {
-      "file": "providers/kling_video.mjs",
+      "file": "providers/happywan.mjs",
+      "scenario": "happywan",
+      "lanes": [
+        "extendedFixture"
+      ],
+      "note": "Bilingual HappyWan Prime setup, 4K HDR, HTTP doubles, FFmpeg playback and adoption after reload."
+    },
+    {
+      "file": "providers/happywan.mjs",
+      "scenario": "runninghub",
+      "lanes": [
+        "extendedFixture"
+      ],
+      "note": "Bilingual RunningHub service setup, draft generation, reload, conversion and adoption with mocked HTTP and FFmpeg video."
+    },
+    {
+      "file": "providers/happywan.mjs",
+      "scenario": "kling_video",
       "lanes": [
         "extendedFixture"
       ],
@@ -119,7 +170,8 @@
       "note": "Bilingual original Trace ZIP export and 64 MiB live trace transfer gate on assistant fixture services."
     },
     {
-      "file": "agent/assistant_run_navigation.mjs",
+      "file": "agent/assistant_sessions.mjs",
+      "scenario": "assistant_run_navigation",
       "fixture": true,
       "previewSafe": true,
       "lanes": [
@@ -129,7 +181,8 @@
       "note": "Needs --assistant-fixture services; holds the fixture gate."
     },
     {
-      "file": "agent/assistant_revision.mjs",
+      "file": "agent/assistant_sessions.mjs",
+      "scenario": "assistant_revision",
       "fixture": true,
       "previewSafe": true,
       "lanes": [
@@ -147,7 +200,17 @@
       "note": "Needs --assistant-fixture services. Builds a 100-turn session, so it is not preview-safe."
     },
     {
-      "file": "agent/prompt_optimizer_workspace.mjs",
+      "file": "agent/trace_audit.mjs",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": [
+        "extendedFixture"
+      ],
+      "note": "Needs --assistant-fixture services. Checks bilingual memory and attachment audit rendering from a seeded timing audit and graceful corrupt-audit handling."
+    },
+    {
+      "file": "agent/double_shift_chat.mjs",
+      "scenario": "prompt_optimizer_workspace",
       "previewSafe": true,
       "lanes": [
         "extended",
@@ -160,7 +223,8 @@
       "helper": true
     },
     {
-      "file": "agent/chat_local_editing.mjs",
+      "file": "agent/double_shift_chat.mjs",
+      "scenario": "chat_local_editing",
       "previewSafe": true,
       "lanes": [
         "extended",
@@ -170,6 +234,7 @@
     },
     {
       "file": "agent/assistant_result_cards.mjs",
+      "scenario": "assistant_result_cards",
       "fixture": true,
       "previewSafe": true,
       "lanes": [
@@ -179,7 +244,8 @@
       "note": "Exercises output cards with actual Agent jobs and isolated assistant and generation providers."
     },
     {
-      "file": "agent/assistant_turn_timing.mjs",
+      "file": "agent/assistant_sessions.mjs",
+      "scenario": "assistant_turn_timing",
       "fixture": true,
       "previewSafe": true,
       "lanes": [
@@ -189,7 +255,8 @@
       "note": "Needs --assistant-fixture services."
     },
     {
-      "file": "agent/assistant_chat_references.mjs",
+      "file": "agent/assistant_result_cards.mjs",
+      "scenario": "assistant_chat_references",
       "fixture": true,
       "previewSafe": true,
       "lanes": [
@@ -199,7 +266,21 @@
       "note": "Needs --assistant-fixture services and ffmpeg. Chat @ picker without the project-wide catalog, node-scoped reference read without media download or canvas re-read, refusal of an unusable node, and the reference reaching the assistant turn."
     },
     {
+      "file": "agent/assistant_chat_docx.mjs",
+      "fixture": true,
+      "lanes": ["extendedFixture"],
+      "note": "Needs --assistant-fixture services. Chat DOCX selection/drop upload, filename/removal, same-name distinct versions, exact turn-reference reading, server-side corrupt/nested override rejection with no leftover chip/asset, UTF-16 reading, legacy CP437 extra-entry reading and unchanged canvas/timeline/jobs."
+    },
+    {
+      "file": "agent/codex_failure_guidance.mjs",
+      "fixture": true,
+      "previewSafe": true,
+      "lanes": ["extendedFixture", "production"],
+      "note": "First-run Codex readiness and failed chat turns. Uses --assistant-fixture with simulated CLI events, checks persisted errors, model changes and retry boundaries."
+    },
+    {
       "file": "agent/assistant_sessions.mjs",
+      "scenario": "assistant_sessions",
       "fixture": true,
       "previewSafe": true,
       "lanes": [
@@ -251,6 +332,32 @@
       "note": "First launch: workspace mode, assistant prerequisite, task-specific model setup and direct access to examples."
     },
     {
+      "file": "canvas/first_run_image_reference.mjs",
+      "previewSafe": true,
+      "lanes": ["gate"],
+      "note": "Desktop 1280x800 first-run image canvas: no automatic pending reference or red no-asset error, node prompt keeps focus after chat loads, explicit empty-node reference explains the missing asset, and the produced node becomes referenceable."
+    },
+    {
+      "file": "agent/assistant_harness_selection.mjs",
+      "previewSafe": true,
+      "lanes": ["gate"],
+      "note": "The assistant retains a selected Codex image source during readiness and a scoped catalog refresh, including verification expiry. Uses only local fixture responses."
+    },
+    {
+      "file": "canvas/first_run_harness_without_model.mjs",
+      "previewSafe": true,
+      "lanes": [
+        "gate"
+      ],
+      "note": "First launch: a ready CLI harness starts without an OpenDirector language model when no text model is configured."
+    },
+    {
+      "file": "canvas/first_run_added_models.mjs",
+      "previewSafe": true,
+      "lanes": ["gate"],
+      "note": "First launch: several saved language models continue with the chosen current model, and editing an existing service returns to the neutral language list."
+    },
+    {
       "file": "node_media_upload.mjs",
       "lanes": ["gate"],
       "note": "Media uploaded into an existing node is saved as an asset instead of a page-local preview that disappears on refresh."
@@ -261,6 +368,11 @@
         "gate"
       ],
       "note": "Pointing at a labelled action opens its menu without a click, keeps it open across the pointer gap, and never steals focus."
+    },
+    {
+      "file": "model_connection.mjs",
+      "lanes": ["gate"],
+      "note": "One connection configures several modalities in one pass with per-kind discovery, one providerId and a reported per-modality failure. Mounts /tests/browser/model_connection_fixture.tsx through Vite for the final onSaved receipt check; vite preview cannot serve that module."
     },
     {
       "file": "providers/model_editor_hosts.mjs",
@@ -297,7 +409,15 @@
       ]
     },
     {
+      "file": "canvas/canvas_group_position_space.mjs",
+      "lanes": [
+        "gate"
+      ],
+      "note": "Bilingual creation, explicit coordinate rejection, UI duplication and reopening of grouped nodes with an isolated fixture."
+    },
+    {
       "file": "canvas/canvas_keyboard.mjs",
+      "scenario": "canvas_keyboard",
       "previewSafe": true,
       "lanes": [
         "extended"
@@ -314,25 +434,37 @@
     },
     {
       "file": "canvas/canvas_node_titles.mjs",
+      "scenario": "canvas_node_titles",
       "lanes": [
         "extended"
       ]
     },
     {
       "file": "canvas/canvas_notifications.mjs",
+      "scenario": "canvas_notifications",
       "previewSafe": true,
       "lanes": [
         "extended"
       ]
     },
     {
+      "file": "agent/canvas_link_navigation.mjs",
+      "fixture": true,
+      "lanes": [
+        "gate"
+      ],
+      "note": "Needs --assistant-fixture services. A chat canvas link navigates without writing canvas visibility, a hidden target needs the explicit reveal, and an ambiguous link offers each canvas target in both languages."
+    },
+    {
       "file": "canvas/canvas_reference_sources.mjs",
+      "scenario": "canvas_reference_sources",
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "canvas/canvas_selection_history.mjs",
+      "file": "canvas/canvas_keyboard.mjs",
+      "scenario": "canvas_selection_history",
       "previewSafe": true,
       "lanes": [
         "extended"
@@ -353,7 +485,8 @@
       ]
     },
     {
-      "file": "media-tools/canvas_png_alpha.mjs",
+      "file": "media-tools/heif_import.mjs",
+      "scenario": "canvas_png_alpha",
       "lanes": [
         "extended"
       ],
@@ -374,7 +507,8 @@
       "note": "#513: after dragging a node near the top, a manual pan and at several zoom levels, the selected node toolbar never covers the top bar or its project switcher; real clicks in both locales. Seeds projects through /src on Vite."
     },
     {
-      "file": "canvas/canvas_wheel.mjs",
+      "file": "canvas/canvas_keyboard.mjs",
+      "scenario": "canvas_wheel",
       "previewSafe": true,
       "lanes": [
         "extended"
@@ -391,6 +525,7 @@
     },
     {
       "file": "providers/composer_configure_model.mjs",
+      "scenario": "composer_configure_model",
       "previewSafe": true,
       "lanes": [
         "extended"
@@ -398,14 +533,16 @@
       "note": "Checks inline video setup and advanced settings without losing the generation or chat draft."
     },
     {
-      "file": "canvas/composer_duration.mjs",
+      "file": "canvas/generation_feedback.mjs",
+      "scenario": "composer_duration",
       "previewSafe": true,
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "canvas/composer_expansion.mjs",
+      "file": "canvas/generation_feedback.mjs",
+      "scenario": "composer_expansion",
       "previewSafe": true,
       "lanes": [
         "extended"
@@ -418,7 +555,8 @@
       ]
     },
     {
-      "file": "canvas/control_theme.mjs",
+      "file": "canvas/canvas_notifications.mjs",
+      "scenario": "control_theme",
       "lanes": [
         "extended"
       ]
@@ -442,13 +580,15 @@
       ]
     },
     {
-      "file": "canvas/creation_ripple.mjs",
+      "file": "canvas/canvas_notifications.mjs",
+      "scenario": "creation_ripple",
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "assets/creation_asset_list.mjs",
+      "file": "assets/subject_library.mjs",
+      "scenario": "creation_asset_list",
       "lanes": [
         "extended"
       ]
@@ -477,6 +617,7 @@
     },
     {
       "file": "canvas/default_entry.mjs",
+      "scenario": "default_entry",
       "previewSafe": true,
       "lanes": [
         "extended",
@@ -485,13 +626,15 @@
     },
     {
       "file": "agent/double_shift_chat.mjs",
+      "scenario": "double_shift_chat",
       "previewSafe": true,
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "canvas/edge_selection.mjs",
+      "file": "canvas/canvas_node_titles.mjs",
+      "scenario": "edge_selection",
       "lanes": [
         "extended"
       ]
@@ -503,11 +646,16 @@
       ]
     },
     {
+      "file": "brand_badge.mjs",
+      "helper": true
+    },
+    {
       "file": "engine.mjs",
       "helper": true
     },
     {
-      "file": "canvas/first_last_frame_connections.mjs",
+      "file": "canvas/default_entry.mjs",
+      "scenario": "first_last_frame_connections",
       "previewSafe": true,
       "lanes": [
         "extended",
@@ -516,20 +664,23 @@
     },
     {
       "file": "canvas/generation_feedback.mjs",
+      "scenario": "generation_feedback",
       "previewSafe": true,
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "canvas/generation_parameters.mjs",
+      "file": "canvas/generation_feedback.mjs",
+      "scenario": "generation_parameters",
       "previewSafe": true,
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "canvas/hidden_references.mjs",
+      "file": "canvas/canvas_reference_sources.mjs",
+      "scenario": "hidden_references",
       "lanes": [
         "extended"
       ]
@@ -540,7 +691,8 @@
       "note": "Portable host process ownership, environment and real RSS adapters."
     },
     {
-      "file": "agent/jiuwenswarm_picker.mjs",
+      "file": "agent/double_shift_chat.mjs",
+      "scenario": "jiuwenswarm_picker",
       "previewSafe": true,
       "lanes": [
         "extended"
@@ -579,7 +731,8 @@
       ]
     },
     {
-      "file": "providers/moss_provider.mjs",
+      "file": "providers/composer_configure_model.mjs",
+      "scenario": "moss_provider",
       "previewSafe": true,
       "lanes": [
         "extended"
@@ -604,32 +757,37 @@
       "note": "Writes the rendered MP4 to disk and verifies it with ffprobe."
     },
     {
-      "file": "canvas/multi_selection_references.mjs",
+      "file": "canvas/canvas_reference_sources.mjs",
+      "scenario": "multi_selection_references",
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "canvas/new_image_node_outputs.mjs",
+      "file": "canvas/generation_feedback.mjs",
+      "scenario": "new_image_node_outputs",
       "previewSafe": true,
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "canvas/node_connections.mjs",
+      "file": "canvas/canvas_node_titles.mjs",
+      "scenario": "node_connections",
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "canvas/node_versions.mjs",
+      "file": "canvas/canvas_node_titles.mjs",
+      "scenario": "node_versions",
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "canvas/paste_undo.mjs",
+      "file": "canvas/default_entry.mjs",
+      "scenario": "paste_undo",
       "previewSafe": true,
       "lanes": [
         "extended",
@@ -652,7 +810,8 @@
       "note": "Reload retains ownership. A second window previews live changes and takes over immediately. Old writes are rejected even after the original window takes over again."
     },
     {
-      "file": "canvas/project_title_enter.mjs",
+      "file": "canvas/canvas_notifications.mjs",
+      "scenario": "project_title_enter",
       "previewSafe": true,
       "lanes": [
         "extended"
@@ -674,13 +833,15 @@
       "note": "Diagnostic CPU profiles to /tmp; no pass/fail thresholds."
     },
     {
-      "file": "canvas/reference_parity.mjs",
+      "file": "canvas/canvas_reference_sources.mjs",
+      "scenario": "reference_parity",
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "canvas/reference_picker.mjs",
+      "file": "canvas/generation_feedback.mjs",
+      "scenario": "reference_picker",
       "previewSafe": true,
       "lanes": [
         "extended"
@@ -703,30 +864,35 @@
     },
     {
       "file": "assets/subject_library.mjs",
+      "scenario": "subject_library",
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "assets/subject_node_editing.mjs",
+      "file": "assets/subject_library.mjs",
+      "scenario": "subject_node_editing",
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "assets/subject_node_media.mjs",
+      "file": "assets/subject_library.mjs",
+      "scenario": "subject_node_media",
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "timeline/timeline_text_archive.mjs",
+      "file": "timeline/timeline_text_editing.mjs",
+      "scenario": "timeline_text_archive",
       "lanes": [
         "extended"
       ]
     },
     {
-      "file": "timeline/timeline_text_coverage.mjs",
+      "file": "timeline/timeline_text_editing.mjs",
+      "scenario": "timeline_text_coverage",
       "lanes": [
         "extended"
       ]
@@ -740,6 +906,7 @@
     },
     {
       "file": "timeline/timeline_text_editing.mjs",
+      "scenario": "timeline_text_editing",
       "lanes": [
         "extended"
       ]
@@ -752,7 +919,8 @@
       "note": "Requires OPENDIRECTOR_INSTALLED_PYTHON from a fresh platform wheel installation."
     },
     {
-      "file": "timeline/timeline_text_render.mjs",
+      "file": "timeline/timeline_text_editing.mjs",
+      "scenario": "timeline_text_render",
       "lanes": [
         "extended"
       ]
@@ -767,19 +935,22 @@
       ]
     },
     {
-      "file": "media-tools/image_model_setup.mjs",
+      "file": "media-tools/image_quality_test.mjs",
+      "scenario": "image_model_setup",
       "lanes": ["extended"],
       "note": "Verifies image tools can connect only missing models while keeping prompts, manual selections and local controls."
     },
     {
-      "file": "media-tools/video_model_guide.mjs",
+      "file": "media-tools/image_quality_test.mjs",
+      "scenario": "video_model_guide",
       "lanes": [
         "extended"
       ],
       "note": "Checks inline setup for seven video tools with a real clip and simulated services. Verifies batch retry, retained inputs, advanced settings and no automatic generation."
     },
     {
-      "file": "media-tools/tool_drafts.mjs",
+      "file": "media-tools/image_quality_test.mjs",
+      "scenario": "tool_drafts",
       "lanes": [
         "extended"
       ]
@@ -814,6 +985,14 @@
         "gate"
       ],
       "note": "Discovers a loopback GET /models catalog, keeps one checkbox per model with per-row capability details, keeps an edited selection across refresh, and saves one service with every model enabled."
+    },
+    {
+      "file": "shortcuts.mjs",
+      "previewSafe": true,
+      "lanes": [
+        "gate"
+      ],
+      "note": "Checks the shared registry feeds application tooltips, hints, help rows and the app-wide keys, that canvas rows use the same spellings, and that open dialogs and text fields keep their keys."
     },
     {
       "file": "zhipu_catalog_fixture.mjs",
@@ -870,6 +1049,15 @@
       ],
       "previewSafe": true,
       "note": "Motion Studio create, template load, duration edit, authoritative save, reload persistence, and zh-CN/en-US UI labels."
+    },
+    {
+      "file": "canvas/character_workshop.mjs",
+      "fixture": false,
+      "previewSafe": false,
+      "lanes": [
+        "manual"
+      ],
+      "note": "Requires creation_server.py --workshop-fixture, FFmpeg and FFprobe. Models are explicit doubles."
     }
   ]
 }

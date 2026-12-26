@@ -15,7 +15,7 @@ import { tNow } from "../i18n/messages.ts";
 import { CreationProjection } from "./creationProjection.ts";
 import {
   activeBackendProjectId,
-  openBackendProject,
+  restoreReleasedProject,
   openBackendProjectCanvas,
   releaseBackendProject,
 } from "./projects.ts";
@@ -173,7 +173,12 @@ export async function importWorkspaceDocument(document: CanvasDocument) {
     suffix = 2;
   while (occupied.has(name.toLocaleLowerCase())) name = `${base} (${suffix++})`;
   const project = await createWorkspaceProject(name, crypto.randomUUID());
-  return populateWorkspaceProject(project, document);
+  try {
+    return await populateWorkspaceProject(project, document);
+  } catch (error) {
+    await trashWorkspaceProject(project).catch(() => {});
+    throw error;
+  }
 }
 
 const exampleOpenings = new Map<string, Promise<CanvasDocument>>();
@@ -237,6 +242,7 @@ export function openExampleWorkspaceProject(
 }
 
 let routedOpening: Promise<CanvasDocument> | undefined;
+let primedOpening: Promise<CanvasDocument> | undefined;
 
 export function workspaceProjectPath(id: string) {
   return `/projects/${encodeURIComponent(id)}`;
@@ -259,53 +265,69 @@ export function primeRoutedWorkspace() {
   return routedOpening;
 }
 
+async function loadInitialWorkspace(): Promise<CanvasDocument> {
+  const opened = primeRoutedWorkspace();
+  routedOpening = undefined;
+  if (opened) return opened;
+  let { projects } = await listWorkspaceProjects();
+  let selected: string | undefined;
+  try {
+    selected = localStorage.getItem(lastKey) ?? undefined;
+  } catch {
+    /* Optional hint. */
+  }
+  if (!projects.length) {
+    const id = crypto.randomUUID();
+    try {
+      projects = [await createWorkspaceProject(tNow("errors.backend.untitled"), id, 1)];
+    } catch (error) {
+      // Another window may have created the default directory concurrently.
+      if (!(error instanceof ApiError && error.status === 409)) throw error;
+      projects = (await listWorkspaceProjects()).projects;
+      if (!projects.length) {
+        // Preserve occupied directories, including unsupported old projects.
+        for (let suffix = 2; suffix <= 100 && !projects.length; suffix++) {
+          try {
+            projects = [
+              await createWorkspaceProject(
+                tNow("errors.backend.untitledSuffix", { suffix }),
+                id,
+                suffix,
+              ),
+            ];
+          } catch (conflict) {
+            if (!(conflict instanceof ApiError && conflict.status === 409))
+              throw conflict;
+          }
+        }
+        if (!projects.length) throw error;
+      }
+    }
+  }
+  const document = await openWorkspaceProject(
+    projects.find((project) => project.id === selected) ?? projects[0]!,
+  );
+  return document;
+}
+
+export function primeInitialWorkspace() {
+  if (primedOpening) return primedOpening;
+  primedOpening = loadInitialWorkspace();
+  void primedOpening.catch(() => {});
+  return primedOpening;
+}
+
 let initialization: Promise<CanvasDocument> | undefined;
 export function initializeWorkspace() {
   // StrictMode's concurrent mount effects share in-flight work. A later mount
   // must reread the current project, not reinstall the first empty document.
   initialization ??= (async () => {
-    const opened = primeRoutedWorkspace();
-    routedOpening = undefined;
-    if (opened) return opened;
-    let { projects } = await listWorkspaceProjects();
-    let selected: string | undefined;
-    try {
-      selected = localStorage.getItem(lastKey) ?? undefined;
-    } catch {
-      /* Optional hint. */
+    if (primedOpening) {
+      const primed = primedOpening;
+      primedOpening = undefined;
+      return primed;
     }
-    if (!projects.length) {
-      const id = crypto.randomUUID();
-      try {
-        projects = [await createWorkspaceProject(tNow("errors.backend.untitled"), id, 1)];
-      } catch (error) {
-        // Another window may have created the default directory concurrently.
-        if (!(error instanceof ApiError && error.status === 409)) throw error;
-        projects = (await listWorkspaceProjects()).projects;
-        if (!projects.length) {
-          // Preserve occupied directories, including unsupported old projects.
-          for (let suffix = 2; suffix <= 100 && !projects.length; suffix++) {
-            try {
-              projects = [
-                await createWorkspaceProject(
-                  tNow("errors.backend.untitledSuffix", { suffix }),
-                  id,
-                  suffix,
-                ),
-              ];
-            } catch (conflict) {
-              if (!(conflict instanceof ApiError && conflict.status === 409))
-                throw conflict;
-            }
-          }
-          if (!projects.length) throw error;
-        }
-      }
-    }
-    const document = await openWorkspaceProject(
-      projects.find((project) => project.id === selected) ?? projects[0]!,
-    );
-    return document;
+    return loadInitialWorkspace();
   })().finally(() => {
     initialization = undefined;
   });
@@ -316,18 +338,10 @@ export async function renameWorkspaceProject(
   project: WorkspaceProject,
   name: string,
 ) {
-  // Reading the project is enough to check its version; only the project this
-  // window holds needs its editing lease paused for the rename.
   const snapshot = await request<ProjectSnapshot>(creationPath(project.id));
-  const current = activeBackendProjectId() === project.id;
-  if (current) await releaseBackendProject();
-  try {
-    await creationClient(project.id).command("project.rename", { name }, [
-      objectVersion("project", snapshot.project),
-    ]);
-  } finally {
-    if (current) await openBackendProject(project.id, name).catch(() => {});
-  }
+  await creationClient(project.id).command("project.rename", { name }, [
+    objectVersion("project", snapshot.project),
+  ]);
   invalidateWorkspaceProjects();
   return (await listWorkspaceProjects()).projects.find(
     (item) => item.id === project.id,
@@ -378,10 +392,11 @@ export async function trashWorkspaceProject(
       await trash();
     }
   } catch (error) {
-    if (current)
-      await openBackendProject(project.id, project.name).catch(() => {});
     // A lost response must not report a project that is already gone as an error.
-    if (!(error instanceof ApiError) || error.status !== 404) throw error;
+    if (!(error instanceof ApiError) || error.status !== 404) {
+      if (current) await restoreReleasedProject(project.id);
+      throw error;
+    }
   }
   creationClient(project.id).close();
   projections.delete(project.id);

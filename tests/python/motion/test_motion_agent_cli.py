@@ -538,11 +538,61 @@ def test_live_agent_cli_execution_bounds_inspect_sheets_and_legibility(tmp_path:
     assert seen_inspect_kwargs[1]["targets"] == ['[data-clip-id="hero"]']
 
 
-@pytest.mark.parametrize("lease_state", ["expired", "swept"])
-@pytest.mark.parametrize("project_change", ["rename", "trash"])
-@pytest.mark.parametrize("anyio_backend", ["asyncio"])
 @pytest.mark.anyio
-async def test_motion_edit_recovers_expired_agent_lease_unless_project_moved_or_trashed(tmp_path: Path, lease_state, project_change) -> None:
+async def test_live_motion_save_retries_missing_input_with_original_id(tmp_path_factory):
+    for anyio_backend in ["asyncio"]:
+        for corrected_name in ["stage.html", "draft.html"]:
+            tmp_path = tmp_path_factory.mktemp('case')
+            await check_live_motion_save_retries_missing_input_with_original_id(tmp_path, corrected_name)
+
+
+async def check_live_motion_save_retries_missing_input_with_original_id(tmp_path: Path, corrected_name: str) -> None:
+    store = LocalProjects(tmp_path / "repo")
+    projects = CreationProjects(store)
+    pid, project_dir, session = _create_project(projects)
+    run = RunContext(runtime="codex", project_id=pid, turn_id=uuid4(), session=session,
+                     directory=project_dir, config=None, messages=[], selected_skills=[])
+    gateway = ToolGateway(AgentTools(projects, None, ModelConfigs(store.repository)), run)
+    work = tmp_path / "work"
+    work.mkdir()
+    gateway.execution_directory = work
+    operation_id = str(uuid4())
+    with TemporaryDirectory(prefix="od-cli-") as sock_dir:
+        async with cli_transport.turn_environment(work, gateway, asyncio.Queue(), sock_dir) as env:
+            async def save(name: str, *options: str, expected_exit: int = 0) -> dict:
+                proc = await asyncio.to_thread(
+                    subprocess.run, [sys.executable, "-m", "opendirector.cli", "--operation-id", operation_id,
+                                     "motion", "save-files", "--html-file", str(work / name), *options],
+                    env=env, capture_output=True, text=True, timeout=20,
+                )
+                assert proc.returncode == expected_exit, proc.stdout + proc.stderr
+                return json.loads(proc.stdout)
+
+            missing = await save("draft.html", expected_exit=1)
+            assert missing["code"] == "invalid_input"
+            assert not projects.snapshot(pid).editorDocuments
+
+            (work / corrected_name).write_text('<div data-clip-id="hero" data-track="text">Retry</div>', encoding="utf-8")
+            receipt = await save(corrected_name)
+            assert receipt["status"] == "applied" and receipt["commandId"] == operation_id
+            assert await save(corrected_name) == receipt
+            conflict = await save(corrected_name, "--duration", "10", expected_exit=1)
+            assert conflict["code"] == "command_conflict"
+
+    reopened = CreationProjects(LocalProjects(store.repository)).open(pid, session)
+    assert [str(doc.id) for doc in reopened.editorDocuments] == [receipt["editorId"]]
+
+
+@pytest.mark.anyio
+async def test_motion_edit_recovers_expired_agent_lease_unless_project_moved_or_trashed(tmp_path_factory):
+    for anyio_backend in ["asyncio"]:
+        for project_change in ["rename", "trash"]:
+            for lease_state in ["expired", "swept"]:
+                tmp_path = tmp_path_factory.mktemp('case')
+                await check_motion_edit_recovers_expired_agent_lease_unless_project_moved_or_trashed(tmp_path, lease_state, project_change)
+
+
+async def check_motion_edit_recovers_expired_agent_lease_unless_project_moved_or_trashed(tmp_path: Path, lease_state, project_change) -> None:
     store = LocalProjects(tmp_path / "repo")
     projects = CreationProjects(store)
     configs = ModelConfigs(store.repository)
@@ -602,8 +652,24 @@ async def test_motion_edit_recovers_expired_agent_lease_unless_project_moved_or_
             }
         )
     )
-    assert projects.renew_agent_turn_lease(pid, agent_session, project_dir) is False
-    res_after_move = await gateway.call(
+    if project_change == "rename":
+        assert projects.renew_agent_turn_lease(pid, agent_session, project_dir) is True
+        res_after_rename = await gateway.call(
+            "c-after-rename",
+            "motion_edit",
+            {
+                "action": "set_theme",
+                "editorId": res.value["editorId"],
+                "expectedRevision": 2,
+                "accentColor": "#FF8844",
+            },
+        )
+        assert res_after_rename.error is None and res_after_rename.value["revision"] == 3
+        with store.transaction() as db:
+            db.execute("DELETE FROM sessions WHERE id=?", (store.agent_session_key(agent_session),))
+    else:
+        assert projects.renew_agent_turn_lease(pid, agent_session, project_dir) is False
+        res_after_move = await gateway.call(
             "c-after-move",
             "motion_edit",
             {
@@ -612,9 +678,9 @@ async def test_motion_edit_recovers_expired_agent_lease_unless_project_moved_or_
                 "expectedRevision": 2,
                 "accentColor": "#FF8844",
             },
-    )
-    assert res_after_move.error is not None
-    assert res_after_move.value.get("code") == ("not_found" if project_change == "trash" else "session_expired")
+        )
+        assert res_after_move.error is not None
+        assert res_after_move.value.get("code") == "not_found"
     await gateway.close()
     assert (await gateway.call("closed-turn", "motion_edit", {"action": "save_files", "html": ""})).error
     with store.transaction() as db:
@@ -640,8 +706,13 @@ def test_skill_override_priority_and_portable_path_validation(tmp_path, monkeypa
         assert failure.value.code == "motion_skill_invalid"
 
 
-@pytest.mark.parametrize("entry", ["http", "agent"])
-def test_motion_shared_edits_replay_after_later_save_and_reject_atomic_patch(tmp_path, entry):
+def test_motion_shared_edits_replay_after_later_save_and_reject_atomic_patch(tmp_path_factory):
+    for entry in ["http", "agent"]:
+        tmp_path = tmp_path_factory.mktemp('case')
+        check_motion_shared_edits_replay_after_later_save_and_reject_atomic_patch(tmp_path, entry)
+
+
+def check_motion_shared_edits_replay_after_later_save_and_reject_atomic_patch(tmp_path, entry):
     store = LocalProjects(tmp_path)
     projects = CreationProjects(store)
     pid, _, session = _create_project(projects)

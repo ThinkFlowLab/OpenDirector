@@ -1,11 +1,12 @@
 import type { ToolModelPreset } from "./models.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GenerationJob } from "../features/canvas/generationHistory.ts";
-import type { LinkedMediaResult } from "../features/canvas/linkedResults.ts";
+import type { ServiceResult } from "../features/canvas/linkedResults.ts";
 import type {
   CanvasToolId,
   ToolCapabilities,
   ToolField,
+  ToolModelChoice,
   ToolParameters,
 } from "../features/media-tools/toolCatalog.ts";
 import { dataUrlToBlob } from "../features/library/downloadAssets.ts";
@@ -48,13 +49,13 @@ export interface ToolCatalogEntry {
   parametersConfirmed: boolean;
   fields: ToolField[];
   requires: { capability: string; label: string }[];
-  models: Record<string, { id: string; label: string }[]>;
+  models: Record<string, ToolModelChoice[]>;
 }
 
 export interface ToolTaskOutput {
   id: string;
-  canvasItemId: string;
-  kind: "image" | "video" | "audio";
+  canvasItemId: string | null;
+  kind: "image" | "video" | "audio" | "text";
   name: string;
   type: string;
   title: string;
@@ -149,7 +150,7 @@ export interface ToolCanvasOrigin {
   nodeId: string;
   sourceNodeIds: string[];
   targetNodeId?: string;
-  targetKind?: "image" | "video" | "audio";
+  targetKind?: ServiceResult["kind"];
   targetTitle?: string;
 }
 
@@ -190,6 +191,7 @@ export function useToolCatalog(connected: boolean, revision: unknown, t: Transla
       if (query !== revisionRef.current) return;
       setCatalog(next);
       setError("");
+      return next.tools;
     } catch (failure) {
       if (query !== revisionRef.current) return;
       setCatalog(undefined);
@@ -446,6 +448,13 @@ async function toolOutput(
   options: ToolReadOptions,
 ) {
   options.signal?.throwIfAborted();
+  if (output.kind === "text")
+    return {
+      kind: output.kind,
+      title: output.title,
+      assetId: output.id,
+      text: await creationClient(projectId).textContent(output.id),
+    } as const;
   return {
     kind: output.kind,
     title: output.title,
@@ -487,12 +496,13 @@ export async function toolHistoryJobs(
           ? { nodeId: old.nodeId, sourceNodeIds: old.tool.sourceNodeIds }
           : undefined);
       const definition = CANVAS_TOOLS.find((tool) => tool.id === task.tool);
-      let outputs: LinkedMediaResult[] = [];
+      const canvasOutputs = task.outputs.filter((output) => output.canvasItemId != null);
+      let outputs: ServiceResult[] = [];
       let unavailable = false;
       let outputFailure: unknown;
       try {
         outputs = await Promise.all(
-          task.outputs.map((output) => toolOutput(projectId, output, options)),
+          canvasOutputs.map((output) => toolOutput(projectId, output, options)),
         );
       } catch (failure) {
         if (options.signal?.aborted) throw failure;
@@ -512,6 +522,7 @@ export async function toolHistoryJobs(
         finishedAt: task.finishedAt ? Date.parse(task.finishedAt) : undefined,
         durationKey: `tool:${task.tool}`,
         status: task.status === "queued" ? "running" : task.status,
+        activityPhase: task.tool === "audio-transcribe" && task.status === "queued" ? "queued" : undefined,
         message:
           toolTaskMessage(task) ??
           (unavailable
@@ -564,7 +575,7 @@ export async function toolHistoryJobs(
           videoRole: task.videoRole,
           outputAssetIds: task.outputs.map((output) => output.id),
           sourceFingerprint: task.sourceFingerprint,
-          outputIds: task.outputs.map((output) => output.canvasItemId),
+          outputIds: canvasOutputs.map((output) => output.canvasItemId!),
           unavailable,
         },
       } satisfies GenerationJob;
@@ -577,6 +588,7 @@ export async function toolHistoryJobs(
         old.createdAt === job.createdAt &&
         old.finishedAt === job.finishedAt &&
         old.status === job.status &&
+        old.activityPhase === job.activityPhase &&
         old.message === job.message &&
         old.toolTask.placement === job.toolTask.placement &&
         old.toolTask.canCancel === job.toolTask.canCancel &&
@@ -591,8 +603,13 @@ export async function toolHistoryJobs(
         old.toolTask.outputIds.join() === job.toolTask.outputIds.join() &&
         old.outputs?.length === outputs.length &&
         old.outputs.every(
-          (output, index) =>
-            output.kind !== "text" && output.src === outputs[index]?.src,
+          (output, index) => {
+            const next = outputs[index];
+            if (!next) return false;
+            return output.kind === "text"
+              ? next.kind === "text" && output.assetId === next.assetId && output.text === next.text
+              : next.kind !== "text" && output.src === next.src;
+          },
         )
         ? old
         : job;

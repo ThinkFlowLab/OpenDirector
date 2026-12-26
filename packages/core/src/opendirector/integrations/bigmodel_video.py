@@ -8,6 +8,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from PIL import Image, UnidentifiedImageError
 
+from opendirector.integrations.downloads import PendingDownload
 from opendirector.domain.providers.bigmodel_video import COGVIDEO_SIZES, cogvideo_capabilities
 from opendirector.domain.projects import ProjectError
 from opendirector.integrations.generation_errors import checked, protocol_failure, provider_failure, transport_failure
@@ -15,6 +16,7 @@ from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_heade
 from opendirector.integrations.reference_inputs import data_uri, image_type, references, reference_text, request_size
 from opendirector.integrations.volcengine import VolcengineGeneration, bounded
 from opendirector.media.probe import require_ffprobe
+from opendirector.ports.execution import report_generation_activity
 
 
 class BigModelVideoGeneration(VolcengineGeneration):
@@ -143,11 +145,14 @@ class BigModelVideoGeneration(VolcengineGeneration):
                         url = outputs[0]['url']
                         self._result_url(url, config)
                         if result_ready:
-                            await result_ready('mp4', url)
+                            pending = await result_ready('mp4', url)
+                            if isinstance(pending, PendingDownload):
+                                return 'mp4', pending
                         stage = 'download'
                         return await self.resume_result(config, 'mp4', url)
                     if value.get('task_status') != 'PROCESSING':
                         raise protocol_failure(stage)
+                    report_generation_activity(stage='running')
                     await asyncio.sleep(self.poll_interval)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             raise protocol_failure(stage) from None

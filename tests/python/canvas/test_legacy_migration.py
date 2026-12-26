@@ -23,7 +23,8 @@ from opendirector.infrastructure.legacy_migration import LegacyMigration, Migrat
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
 from opendirector.infrastructure.server_discovery import workspace_server_url
-from opendirector.installation import data_root, legacy_workspace
+from project_paths import project_dir
+from opendirector.installation import data_root, legacy_workspace, startup_choice
 from opendirector_api.legacy_migration import DesktopMigration
 from opendirector_api.main import create_app
 
@@ -81,16 +82,24 @@ def test_detection_does_not_create_destination_and_honors_overrides(workspaces, 
     assert legacy_workspace() is None
 
 
-def test_legacy_config_loads_without_modifying_originals(workspaces):
+@pytest.mark.parametrize('custom', [False, True])
+def test_legacy_config_loads_without_modifying_originals(workspaces, custom, tmp_path):
     source, target = workspaces
     old = ModelConfigs(source)
     model = old.save('image', 'https://example.test/v1', 'old-model', 'fixture-key')
     settings = AppSettings(source)
-    settings.update({'removeWatermark': True})
+    settings.update({'removeWatermark': False})
+    if custom:
+        projects = tmp_path / 'studio'
+        projects.mkdir()
+        (source.parent / 'project-location.json').write_text(json.dumps({'initialize': str(projects)}))
+        startup_choice.cache_clear()
+        assert legacy_workspace() is None
+        assert LocalProjects(data_root()).root == projects.resolve() / 'projects'
     before = old.path.read_bytes(), settings.path.read_bytes(), old.path.stat().st_ctime_ns
     new = ModelConfigs(target)
     assert new.resolve(model['id'], 'image')['apiKey'] == 'fixture-key'
-    assert AppSettings(target).get()['removeWatermark'] is True
+    assert AppSettings(target).get()['removeWatermark'] is False
     assert not new.path.exists()
     new.delete(model['id'])
     assert new.list() == []
@@ -107,7 +116,7 @@ def test_copies_an_editable_media_project_and_keeps_old_history_and_conversation
     document = editor(context, 'timeline', asset, item)
     assert send(old, key, 'timeline.create', session=session, document=document, itemId=uuid4(),
                 title='Editable timeline', position={'x': 10, 'y': 10}).status == 'applied'
-    path = old.root / 'Video project'
+    path = project_dir(old, key)
     (path / 'agent-runs').mkdir()
     (path / 'agent-runs' / 'conversation.json').write_text('{"messages":[]}', encoding='utf-8')
     old.local.release(session)
@@ -116,9 +125,10 @@ def test_copies_an_editable_media_project_and_keeps_old_history_and_conversation
     result = migration.run(stop=Event(), report=lambda _: None)
     assert result['results'][0]['status'] == 'copied', result
     current = CreationProjects(LocalProjects(target))
+    assert project_dir(current, key) == current.root / str(key)
     assert current.snapshot(key) == previous
     assert current.records(key) == old.records(key)
-    assert (current.root / path.name / 'agent-runs' / 'conversation.json').read_bytes() == (path / 'agent-runs' / 'conversation.json').read_bytes()
+    assert (project_dir(current, key) / 'agent-runs' / 'conversation.json').read_bytes() == (path / 'agent-runs' / 'conversation.json').read_bytes()
     with TestClient(create_app(current.local)) as client:
         response = client.get(f'/api/creation/projects/{key}/assets/{asset.id}/content',
                               headers={'X-OpenDirector-Request': '1', 'Range': 'bytes=0-127'})
@@ -135,8 +145,9 @@ def test_reuses_identical_projects_renames_distinct_ids_and_preserves_diverged_i
     old = CreationProjects(LocalProjects(source))
     new = CreationProjects(LocalProjects(target))
     same, diverged, duplicate_name = [new_project(old, name) for name in ('Same', 'Forked', 'Shared name')]
-    for name in ('Same', 'Forked'):
-        shutil.copytree(old.root / name, new.root / name)
+    for pid in (same, diverged):
+        src = project_dir(old, pid)
+        shutil.copytree(src, new.root / src.name)
     rename(new, diverged, 'Newer edit')
     existing = new_project(new, 'Shared name')
 
@@ -404,9 +415,10 @@ def test_adopts_missing_models_without_overwriting_unified_credentials(workspace
 def test_preserves_agent_workspace_links_without_following_them(workspaces, tmp_path):
     source, target = workspaces
     old = CreationProjects(LocalProjects(source))
-    new_project(old, 'Agent work')
-    new_project(old, 'Unsafe asset link')
-    run = old.root / 'Agent work' / 'agent-runs' / str(uuid4()) / 'work'
+    work_pid = new_project(old, 'Agent work')
+    unsafe_pid = new_project(old, 'Unsafe asset link')
+    work_dir = project_dir(old, work_pid)
+    run = work_dir / 'agent-runs' / str(uuid4()) / 'work'
     run.mkdir(parents=True)
     external = tmp_path / 'external-data'
     external.mkdir()
@@ -415,7 +427,7 @@ def test_preserves_agent_workspace_links_without_following_them(workspaces, tmp_
     script = run / 'script'
     script.write_text('#!/bin/sh\n', encoding='utf-8')
     script.chmod(0o700)
-    (old.root / 'Unsafe asset link' / 'assets').symlink_to(external, target_is_directory=True)
+    (project_dir(old, unsafe_pid) / 'assets').symlink_to(external, target_is_directory=True)
 
     migration = LegacyMigration(target, source)
     preview = migration.detect()
@@ -423,7 +435,7 @@ def test_preserves_agent_workspace_links_without_following_them(workspaces, tmp_
     assert preview['issues'] == [{'name': 'Unsafe asset link', 'reason': 'unsupported_file'}]
     result = migration.run(stop=Event(), report=lambda _: None)
     assert [row['status'] for row in result['results']] == ['copied', 'failed']
-    copied = target / 'projects' / run.relative_to(old.root) / 'interpreter'
+    copied = project_dir(target, work_pid) / run.relative_to(work_dir) / 'interpreter'
     assert copied.is_symlink() and os.readlink(copied) == str(external)
     assert (copied.parent / 'script').stat().st_mode & 0o777 == 0o700
 
@@ -433,7 +445,7 @@ def test_disk_preflight_only_blocks_when_no_project_can_fit(workspaces, monkeypa
     old = CreationProjects(LocalProjects(source))
     large = new_project(old, 'Large')
     small = new_project(old, 'Small')
-    (old.root / 'Large' / 'extra-data').write_bytes(b'x' * 50_000)
+    (project_dir(old, large) / 'extra-data').write_bytes(b'x' * 50_000)
     migration = LegacyMigration(target, source)
     monkeypatch.setattr(migration, '_available', lambda: 4_000)
     preview = migration.detect()

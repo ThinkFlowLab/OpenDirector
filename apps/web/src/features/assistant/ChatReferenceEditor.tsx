@@ -32,7 +32,10 @@ import {
   selection,
   type Caret,
 } from "./chatReferenceDOM.ts";
-import { referenceInsertion } from "./chatReferenceInsertion.ts";
+import {
+  CHAT_REFERENCE_RULES,
+  referenceInsertion,
+} from "./chatReferenceInsertion.ts";
 import { presetPart, withoutPresetParts, withPresetPart } from "./promptSkill.ts";
 import type { ReferenceRules } from "./chatReferenceInsertion.ts";
 import {
@@ -52,6 +55,7 @@ import type { MessageKey } from "../../i18n/types.ts";
 import { AssetMedia, useInViewport } from "../library/useAssetMedia.tsx";
 import { parseAssetSource } from "../../backend/assetSource.ts";
 import { creationClient, resolveMediaSource } from "../../backend/creationClient.ts";
+import { APP_SHORTCUTS, matchesShortcut } from "../canvas/shortcuts";
 
 function MentionVideoPreview({
   source,
@@ -81,8 +85,14 @@ function MentionVideoPreview({
   );
 }
 
+interface DraftInstruction {
+  text: string;
+  skill?: string;
+  refresh?: boolean;
+}
+
 export interface ChatReferenceEditorHandle {
-  focus: () => void;
+  focus: () => boolean;
   replaceText: (text: string) => void;
   /** One undoable replacement, also used while the editor is read-only. */
   replace: (content: ReferenceContent) => boolean;
@@ -94,6 +104,7 @@ export interface ChatReferenceEditorHandle {
     assets: ChatAsset[],
     range?: Caret,
     deduplicate?: boolean,
+    instruction?: DraftInstruction,
   ) => boolean;
 }
 interface Props {
@@ -145,11 +156,7 @@ interface Props {
 }
 type Snapshot = { content: ReferenceContent; caret: Caret };
 const CLIPBOARD = "application/x-opendirector-references";
-const defaultRules = {
-  allowedKinds: ["image", "video", "audio", "text"],
-  maxImages: Infinity,
-  imageBytes: 32 * 1024 * 1024,
-};
+const defaultRules: ReferenceRules = CHAT_REFERENCE_RULES;
 const CATEGORY_LABELS: Record<ReferenceCategory, MessageKey> = {
   all: "assistant.reference.category.all",
   image: "assistant.kind.image",
@@ -414,9 +421,13 @@ export function ChatReferenceEditor({
     }
   }
   function focus(at = saved.current) {
-    if (!root.current) return;
-    root.current.focus({ preventScroll: true });
-    select(root.current, at);
+    const element = root.current;
+    if (!element || element.closest("[inert]") || !element.isContentEditable)
+      return false;
+    element.focus({ preventScroll: true });
+    if (document.activeElement !== element) return false;
+    select(element, at);
+    return true;
   }
   function placeCaretAfterPreset() {
     if (disabled || busy || composing.current || !root.current ||
@@ -437,8 +448,12 @@ export function ChatReferenceEditor({
     // Line breaks and spaces left behind by deletion are editing residue: the
     // editor is still empty, so it keeps its prompt and publishes no message.
     const next = blankContent(normalized) ? [] : normalized;
-    if (!validContent(next)) {
-      setNotice(next.filter(part => part.type === "skill").length > 1 ? t("assistant.reference.tooManySkills") : t("assistant.reference.limit"));
+    if (!validContent(next, rules.maxLength)) {
+      setNotice(next.filter(part => part.type === "skill").length > 1
+        ? t("assistant.reference.tooManySkills")
+        : rules.maxLength
+          ? t("errors.rules.promptTooLong", { limit: rules.maxLength })
+          : t("assistant.reference.limit"));
       paint(current.current, saved.current);
       return false;
     }
@@ -473,10 +488,11 @@ export function ChatReferenceEditor({
     added: ReferenceAsset[],
     at = rangeRef.current ?? caret(),
     deduplicate = false,
+    instruction?: DraftInstruction,
   ) {
     try {
       const next = referenceInsertion(
-        current.current,
+        instruction?.refresh ? currentReferences(current.current, added) : current.current,
         at,
         added,
         latest.current.assets,
@@ -484,6 +500,15 @@ export function ChatReferenceEditor({
         deduplicate,
         t,
       );
+      if (instruction) {
+        const suffix: ReferenceContent = [];
+        if (instruction.skill && skillsEnabled && !next.content.some(part => part.type === "skill"))
+          suffix.push({ type: "skill", name: instruction.skill });
+        suffix.push({ type: "text", text: " " + instruction.text });
+        next.content = editContent(next.content, next.caret, suffix);
+        const end = next.caret.end + editingText(suffix).length;
+        next.caret = { start: end, end };
+      }
       if (!publish(next.content, next.caret, true, false, added)) return false;
       rangeRef.current = null;
       setRange(null);
@@ -1000,7 +1025,7 @@ export function ChatReferenceEditor({
   return (
     <>
       <span ref={iconTemplates} hidden aria-hidden="true">
-        {["image", "video", "audio", "text", "subject"].map((kind) => (
+        {["image", "video", "audio", "text", "subject", "file"].map((kind) => (
           <CanvasIcon key={kind} name={kind} data-kind={kind} size={20} />
         ))}
         <CanvasIcon name="sliders" data-kind="sliders" size={14} />
@@ -1132,7 +1157,11 @@ export function ChatReferenceEditor({
             event.nativeEvent.keyCode === 229
           )
             return;
-          if (event.key !== "Escape") event.stopPropagation();
+          if (
+            event.key !== "Escape" &&
+            !APP_SHORTCUTS.some((id) => matchesShortcut(event, id))
+          )
+            event.stopPropagation();
           if (disabled || busy) {
             event.preventDefault();
             return;
@@ -1391,7 +1420,10 @@ export function ChatReferenceEditor({
                     )}
                     <span>
                       <strong>{option.title}</strong>
-                      <small>{option.disabledReason || option.detail}</small>
+                      <small>
+                        {option.connected && <>{t("errors.refs.connected")} · </>}
+                        {option.disabledReason || option.detail}
+                      </small>
                     </span>
                   </button>
                 ))

@@ -5,6 +5,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from opendirector.integrations.downloads import PendingDownload, download_client
 from opendirector.domain.input_rules import input_rules
 from opendirector.domain.rule_facts import FRAME_IMAGE_LIMIT, REFERENCE_MEDIA_SECONDS
 from opendirector.domain.providers.minimax_models import MINIMAX_MODELS
@@ -14,6 +15,7 @@ from opendirector.integrations.http_settings import MODEL_HTTP_HOOKS, auth_heade
 from opendirector.integrations.reference_inputs import data_uri, image_type, references, request_size, reference_text
 from opendirector.integrations.volcengine import DEFAULT_POLL_RETRY_DELAYS, bounded, retry_poll
 from opendirector.media.probe import probe, require_ffprobe
+from opendirector.ports.execution import report_generation_activity
 
 class MinimaxVideoGeneration:
     def __init__(self, store, transport=None, poll_interval=3, retry_delays=DEFAULT_POLL_RETRY_DELAYS):
@@ -144,12 +146,15 @@ class MinimaxVideoGeneration:
                         stage = 'download'
                         url = remote['content']['url']
                         if result_ready:
-                            await result_ready('mp4', url)
+                            pending = await result_ready('mp4', url)
+                            if isinstance(pending, PendingDownload):
+                                return 'mp4', pending
                         return 'mp4', await self.download(client, url)
                     if remote['status'] in {'failed', 'cancelled'}:
                         raise provider_failure(remote, stage=stage, secrets=secrets, expected_task_id=external_id, http_status=200)
                     if remote['status'] not in {'queued', 'running'}:
                         raise protocol_failure(stage)
+                    report_generation_activity(stage=remote['status'])
                     await asyncio.sleep(self.poll_interval)
         except httpx.TimeoutException:
             raise transport_failure(stage, timeout=True) from None
@@ -168,7 +173,7 @@ class MinimaxVideoGeneration:
 
     async def resume_result(self, config, suffix, url):
         try:
-            async with httpx.AsyncClient(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
+            async with download_client(event_hooks=MODEL_HTTP_HOOKS, transport=self.transport,
                     trust_env=trust_environment(url, config=config), timeout=httpx.Timeout(240, connect=15), follow_redirects=False) as client:
                 return suffix, await self.download(client, url)
         except httpx.TimeoutException:

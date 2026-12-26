@@ -1,4 +1,7 @@
+from test_assistant_conversations import make_assistant_case
 import asyncio
+from opendirector.agent import conversations as disk_store
+from opendirector.agent import timing as agent_timing
 from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
@@ -9,36 +12,78 @@ import pytest
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector_api import agent
-from test_assistant_conversations import assistant, frames, send  # noqa: F401
+from test_assistant_conversations import (  # noqa: F401
+    append_stream_block, assistant, conversation_dir, conversation_file, frames, send, stream_messages)
 
 
 pytestmark = pytest.mark.cpu
 
 
-def conversation_file(tmp_path):
-    return next(tmp_path.rglob('agent-runs/conversation.json'))
+def test_trace_lists_executed_turns_in_order_with_their_own_runtime(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_trace_lists_executed_turns_in_order_with_their_own_runtime(assistant, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_trace_ignores_messages_that_never_executed_and_does_not_pair_by_position(assistant, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_trace_resolves_archived_and_aliased_conversations_without_activating(assistant, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_turn_resolves_to_its_own_conversation_including_archived(assistant)
 
 
-def test_trace_lists_executed_turns_in_order_with_their_own_runtime(assistant, tmp_path):
+def check_trace_lists_executed_turns_in_order_with_their_own_runtime(assistant, tmp_path):
     client, path, _ = assistant
     conversation = client.get(path).json()['conversationId']
     for text in ('第一轮', '第二轮', '第三轮'):
         send(client, path, conversation, text)
     file = conversation_file(tmp_path)
-    saved = json.loads(file.read_text())
-    ids = [message['id'] for message in saved['messages'] if message['role'] == 'user']
+    saved = stream_messages(file)
+    ids = [message['id'] for message in saved if message['role'] == 'user']
     # Turns keep the runtime persisted with them, not one for the whole conversation.
-    saved['messages'][3]['runtime'] = 'codex'
-    saved['messages'][5]['runtime'] = 'deepseek'
-    file.write_text(json.dumps(saved))
+    updates = []
+    for position, runtime in ((3, 'codex'), (5, 'deepseek')):
+        message = {**saved[position], 'runtime': runtime}
+        updates.append({'id': message['id'], 'message': message})
+    append_stream_block(file, {'v': 1, 'type': 'patch', 'updates': updates})
 
-    result = client.get(f'{path}/conversations/{conversation}/trace')
+    trace_url = f'{path}/conversations/{conversation}/trace'
+    result = client.get(trace_url)
     assert result.status_code == 200
     body = result.json()
     assert body['conversationId'] == conversation and body['active'] is True
     assert [(turn['id'], turn['number'], turn['text'], turn['runtime']) for turn in body['turns']] == [
         (ids[0], 1, '第一轮', 'default'), (ids[1], 2, '第二轮', 'codex'), (ids[2], 3, '第三轮', 'deepseek')]
     assert all(turn['status'] == 'complete' for turn in body['turns'])
+
+    continuation, execution, orphan = (str(uuid4()) for _ in range(3))
+    messages = list(saved)
+    for index, turn_id, kind in ((2, continuation, 'continuation'), (5, execution, 'execution'), (6, orphan, 'unknown')):
+        messages.insert(index, {
+            'id': str(uuid5(UUID(turn_id), 'assistant')), 'role': 'assistant',
+            'turnId': turn_id, 'segmentKind': kind, 'text': 'Done' if kind == 'continuation' else '', 'status': 'complete',
+        })
+    store = disk_store.ConversationIndex(file.parents[3], UUID(path.split('/')[-2]))
+    value = store.get()
+    value['messages'] = messages
+    store.save(value)
+
+    turns = client.get(trace_url).json()['turns']
+    assert [(turn['id'], turn['number']) for turn in turns] == [
+        (ids[0], 1), (continuation, 2), (ids[1], 3), (execution, 4), (ids[2], 5),
+    ]
+    assert [turn['text'] for turn in turns] == ['第一轮', 'Done', '第二轮', '', '第三轮']
+    assert client.get(f'{path}/traces/{ids[0]}/input').json() == {'text': '第一轮'}
+    for turn_id in (continuation, execution):
+        assert client.get(f'{path}/traces/{turn_id}/conversation').json() == {'conversationId': conversation}
+        assert client.get(f'{path}/traces/{turn_id}/input').status_code == 404
+    assert client.get(f'{path}/traces/{orphan}/conversation').status_code == 404
 
 
 def test_default_trace_engine_survives_switch_between_desktop_and_source(assistant, monkeypatch):
@@ -57,21 +102,99 @@ def test_default_trace_engine_survives_switch_between_desktop_and_source(assista
         ('default', None), ('default', 'pi')]
 
 
-def test_trace_ignores_messages_that_never_executed_and_does_not_pair_by_position(assistant, tmp_path):
+def check_trace_ignores_messages_that_never_executed_and_does_not_pair_by_position(assistant, tmp_path):
     client, path, _ = assistant
     conversation = client.get(path).json()['conversationId']
     send(client, path, conversation, '已执行')
     file = conversation_file(tmp_path)
-    saved = json.loads(file.read_text())
-    executed = saved['messages'][0]['id']
+    saved = stream_messages(file)
+    executed = saved[0]['id']
+    queued_id = str(uuid4())
     # A queued or inserted user message sits between executed turns without an assistant record.
-    saved['messages'].insert(1, {'id': str(uuid4()), 'role': 'user', 'text': '排队中'})
-    saved['messages'].insert(0, {'id': 'not-a-uuid', 'role': 'user', 'text': '坏数据'})
-    saved['messages'].append({'id': str(uuid4()), 'role': 'assistant', 'text': '孤立回复', 'status': 'complete'})
-    file.write_text(json.dumps(saved))
+    append_stream_block(file, {'v': 1, 'type': 'patch', 'inserts': [
+        {'after': executed, 'message': {'id': queued_id, 'role': 'user', 'text': '排队中'}},
+        {'after': queued_id, 'message': {'id': 'not-a-uuid', 'role': 'user', 'text': '坏数据'}},
+        {'after': saved[-1]['id'], 'message': {'id': str(uuid4()), 'role': 'assistant',
+                                               'text': '孤立回复', 'status': 'complete'}},
+    ]})
 
     turns = client.get(f'{path}/conversations/{conversation}/trace').json()['turns']
     assert [(turn['id'], turn['text']) for turn in turns] == [(executed, '已执行')]
+
+
+def test_turn_audit_endpoint_returns_only_audit_sections_without_writing(assistant, tmp_path):
+    client, path, _ = assistant
+    conversation = client.get(path).json()['conversationId']
+    send(client, path, conversation, '审计')
+    turn_id = client.get(f'{path}/conversations/{conversation}/trace').json()['turns'][0]['id']
+    root = conversation_dir(tmp_path).parent.parent
+    written = agent_timing.write(root, turn_id, {}, 1.0, audit={
+        'memory': {
+            'mode': 'shadow',
+            'envelope': {'version': 'v2', 'bytes': 120, 'dropped': 1},
+            'cards': [{'assetId': 'asset-1', 'title': 'SENTINEL_USER_TEXT'}],
+            'observations': [{
+                'status': 'accepted',
+                'reason': 'observation_accepted',
+                'assetRef': {'assetId': 'asset-1'},
+                'text': 'SENTINEL_USER_TEXT',
+                'dataUri': 'data:image/png;base64,AAAA',
+            }],
+            'secret': 'SENTINEL_USER_TEXT',
+        },
+        'attachment': {
+            'enabled': True,
+            'reason': 'image_input_ready',
+            'selectedCount': 1,
+            'totalBytes': 1917,
+            'candidates': [{
+                'assetId': 'asset-1',
+                'status': 'selected',
+                'mimeType': 'image/png',
+                'bytes': 1917,
+                'dataUri': 'data:image/png;base64,AAAA',
+                'title': 'SENTINEL_USER_TEXT',
+            }],
+            'selected': [{'dataUri': 'data:image/png;base64,AAAA'}],
+            'capability': {'reason': 'image_input_ready', 'secret': 'SENTINEL_USER_TEXT'},
+            'extra': 'SENTINEL_USER_TEXT',
+        },
+        'ignored': {'userText': 'must not be exposed'},
+    })
+    timing_file = conversation_dir(tmp_path).parent / 'timing' / f'{turn_id}.json'
+    assert written == timing_file
+    before = (timing_file.read_bytes(), timing_file.stat().st_mtime_ns)
+    result = client.get(f'{path}/turns/{turn_id}/audit')
+    assert result.status_code == 200
+    body = result.json()
+    assert set(body) == {'memory', 'attachment'}
+    assert body['memory']['mode'] == 'shadow'
+    assert body['memory']['observations'] == [{
+        'status': 'accepted',
+        'reason': 'observation_accepted',
+        'assetRef': {'assetId': 'asset-1'},
+    }]
+    assert 'cards' not in body['memory'] and 'secret' not in body['memory']
+    assert body['attachment']['reason'] == 'image_input_ready'
+    assert body['attachment']['candidates'] == [{
+        'assetId': 'asset-1',
+        'status': 'selected',
+        'mimeType': 'image/png',
+        'bytes': 1917,
+    }]
+    assert 'selected' not in body['attachment'] and 'capability' not in body['attachment']
+    assert 'summary' not in body and 'calls' not in body and 'ignored' not in body
+    response_text = json.dumps(body, ensure_ascii=False)
+    assert 'SENTINEL_USER_TEXT' not in response_text and 'data:image' not in response_text
+    assert (timing_file.read_bytes(), timing_file.stat().st_mtime_ns) == before
+
+    missing = str(uuid4())
+    assert client.get(f'{path}/turns/{missing}/audit').json() == {}
+    assert not (conversation_dir(tmp_path).parent / 'timing' / f'{missing}.json').exists()
+    timing_file.write_text('{not json', encoding='utf-8')
+    assert client.get(f'{path}/turns/{turn_id}/audit').json() == {}
+    timing_file.write_bytes(b'\xff\xfe\x00')
+    assert client.get(f'{path}/turns/{turn_id}/audit').json() == {}
 
 
 def test_interrupted_streaming_turn_is_not_reported_as_running(assistant, tmp_path):
@@ -79,14 +202,38 @@ def test_interrupted_streaming_turn_is_not_reported_as_running(assistant, tmp_pa
     conversation = client.get(path).json()['conversationId']
     send(client, path, conversation, '中断')
     file = conversation_file(tmp_path)
-    saved = json.loads(file.read_text())
-    saved['messages'][1]['status'] = 'streaming'
-    file.write_text(json.dumps(saved))
+    saved = stream_messages(file)
+    message = {**saved[1], 'status': 'streaming'}
+    append_stream_block(file, {'v': 1, 'type': 'patch',
+                               'updates': [{'id': message['id'], 'message': message}]})
     turns = client.get(f'{path}/conversations/{conversation}/trace').json()['turns']
     assert turns[0]['status'] == 'interrupted'
 
 
-def test_trace_resolves_archived_and_aliased_conversations_without_activating(assistant, tmp_path):
+def test_peer_trace_cursor_follows_only_the_live_turn_until_execution_lock_release(assistant, tmp_path):
+    client, path, _ = assistant
+    project, owner = new_conversations(assistant, tmp_path)
+    conversation = client.get(path).json()['conversationId']
+    previous, live = str(uuid4()), str(uuid4())
+    send(client, path, conversation, 'Done', turn_id=previous)
+    url = f'{path}/traces/{live}/model?cursor='
+    with owner.projects._assistant_execution_lock(project, UUID(conversation)):
+        owner.update(project, begin=begin_message(live))
+        missing = client.get(url)
+        assert missing.status_code == 404 and missing.headers['X-Trace-Running'] == '1'
+        assert client.get(f'{path}/traces/{previous}/model?cursor=').headers['X-Trace-Running'] == '0'
+        file = conversation_file(tmp_path).parents[2] / f'{live}.model.jsonl'
+        file.write_bytes(b'{}\n')
+        first = client.get(url)
+        assert first.content == b'{}\n' and first.headers['X-Trace-Running'] == '1'
+        with file.open('ab') as stream:
+            stream.write(b'{"last":true}\n')
+    final = client.get(url + first.headers['X-Trace-Cursor'])
+    assert final.content == b'{"last":true}\n' and final.headers['X-Trace-Running'] == '0'
+    assert client.get(path).json()['messages'][-1]['status'] == 'interrupted'
+
+
+def check_trace_resolves_archived_and_aliased_conversations_without_activating(assistant, tmp_path):
     client, path, _ = assistant
     first = client.get(path).json()['conversationId']
     send(client, path, first, '旧对话')
@@ -102,10 +249,11 @@ def test_trace_resolves_archived_and_aliased_conversations_without_activating(as
     assert conversation_file(tmp_path).read_bytes() == before
     assert client.get(path + '/conversations').json()['activeId'] == second
 
-    saved = json.loads(before)
-    saved['reusedCreateIds'] = [str(uuid4())]
-    alias = saved['reusedCreateIds'][0]
-    conversation_file(tmp_path).write_text(json.dumps(saved))
+    alias = str(uuid4())
+    summaries = conversation_dir(tmp_path) / 'summaries.json'
+    saved = json.loads(summaries.read_text())
+    saved['aliases'][alias] = second
+    summaries.write_text(json.dumps(saved))
     assert client.get(f'{path}/conversations/{alias}/trace').json()['conversationId'] == second
 
 
@@ -116,7 +264,7 @@ def test_trace_of_unknown_conversation_is_404_and_empty_conversation_has_no_turn
     assert client.get(f'{path}/conversations/{conversation}/trace').json()['turns'] == []
 
 
-def test_turn_resolves_to_its_own_conversation_including_archived(assistant):
+def check_turn_resolves_to_its_own_conversation_including_archived(assistant):
     client, path, _ = assistant
     first = client.get(path).json()['conversationId']
     send(client, path, first, '旧对话')
@@ -131,14 +279,21 @@ def test_turn_resolves_to_its_own_conversation_including_archived(assistant):
     assert client.get(path + '/conversations').json()['activeId'] == second
 
 
-@pytest.mark.parametrize('source', ['deepseek', 'pi', 'antigravity'])
-def test_trace_cursor_reads_appended_bytes_and_preserves_original_export(assistant, tmp_path, source):
+def test_trace_cursor_reads_appended_bytes_and_preserves_original_export(tmp_path_factory):
+    for source in ['deepseek', 'pi', 'antigravity']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            with make_assistant_case(tmp_path, monkeypatch) as assistant:
+                check_trace_cursor_reads_appended_bytes_and_preserves_original_export(assistant, tmp_path, source)
+
+
+def check_trace_cursor_reads_appended_bytes_and_preserves_original_export(assistant, tmp_path, source):
     client, path, _ = assistant
     conversation = client.get(path).json()['conversationId']
     send(client, path, conversation, '轨迹')
     turn = client.get(f'{path}/conversations/{conversation}/trace').json()['turns'][0]['id']
     url = f'{path}/traces/{turn}/{source}'
-    file = conversation_file(tmp_path).parent / f'{turn}.{source}.jsonl'
+    file = conversation_dir(tmp_path).parent / f'{turn}.{source}.jsonl'
     first = '{"text":"第一条"}\n'.encode()
     second = '{"text":"第二条"}\n'.encode()
     file.write_bytes(first)
@@ -170,7 +325,7 @@ def test_trace_rejects_symlink(assistant, tmp_path, params):
     target = tmp_path / 'outside.jsonl'
     target.write_text('{"text":"outside"}\n')
     turn = uuid4()
-    folder = conversation_file(tmp_path).parent
+    folder = conversation_dir(tmp_path).parent
     try:
         (folder / f'{turn}.deepseek.jsonl').symlink_to(target)
     except OSError:
@@ -191,12 +346,16 @@ class Clock:
         return self.now
 
 
-@pytest.fixture
-def clock(monkeypatch):
+def make_clock_case(monkeypatch):
     fake = Clock()
     monkeypatch.setattr(agent, '_monotonic', fake.monotonic)
     monkeypatch.setattr(agent, '_utc_now', lambda: '2026-01-02T03:04:05.678Z')
     return fake
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    return make_clock_case(monkeypatch)
 
 
 def trace_turns(client, path):
@@ -204,7 +363,25 @@ def trace_turns(client, path):
     return client.get(f'{path}/conversations/{conversation}/trace').json()['turns']
 
 
-def test_complete_turn_persists_timing_and_trace_reports_it(assistant, clock, tmp_path):
+def test_complete_turn_persists_timing_and_trace_reports_it(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            clock = make_clock_case(monkeypatch)
+            check_complete_turn_persists_timing_and_trace_reports_it(assistant, clock, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            clock = make_clock_case(monkeypatch)
+            check_stop_route_and_runtime_failure_keep_timing(assistant, clock, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            clock = make_clock_case(monkeypatch)
+            check_rejected_turns_record_no_timing(assistant, clock)
+
+
+def check_complete_turn_persists_timing_and_trace_reports_it(assistant, clock, tmp_path):
     client, path, _ = assistant
     conversation = client.get(path).json()['conversationId']
     events = frames(send(client, path, conversation, '计时'))
@@ -218,7 +395,7 @@ def test_complete_turn_persists_timing_and_trace_reports_it(assistant, clock, tm
         saved['startedAt'], saved['finishedAt'], 250)
 
 
-def test_stop_route_and_runtime_failure_keep_timing(assistant, clock, monkeypatch):
+def check_stop_route_and_runtime_failure_keep_timing(assistant, clock, monkeypatch):
     client, path, _ = assistant
     started = threading.Event()
     async def hang(self, run):
@@ -245,7 +422,7 @@ def test_stop_route_and_runtime_failure_keep_timing(assistant, clock, monkeypatc
     assert events[-1]['error'] is not None
 
 
-def test_rejected_turns_record_no_timing(assistant, clock):
+def check_rejected_turns_record_no_timing(assistant, clock):
     client, path, _ = assistant
     conversation = client.get(path).json()['conversationId']
     turn = str(uuid4())
@@ -259,7 +436,24 @@ def test_rejected_turns_record_no_timing(assistant, clock):
     assert len(trace_turns(client, path)) == 1
 
 
-def test_sse_disconnect_keeps_timing(assistant, clock, monkeypatch):
+def test_sse_disconnect_keeps_timing(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            clock = make_clock_case(monkeypatch)
+            check_sse_disconnect_keeps_timing(assistant, clock, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            clock = make_clock_case(monkeypatch)
+            check_archived_conversation_trace_keeps_timing(assistant, clock)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            check_legacy_messages_report_null_not_zero_and_trace_is_read_only(assistant, tmp_path)
+
+
+def check_sse_disconnect_keeps_timing(assistant, clock, monkeypatch):
     client, path, _ = assistant
     release = asyncio.Event()
     started = threading.Event()
@@ -276,7 +470,7 @@ def test_sse_disconnect_keeps_timing(assistant, clock, monkeypatch):
     assert client.get(path).json()['messages'][-1]['durationMs'] == 250
 
 
-def test_archived_conversation_trace_keeps_timing(assistant, clock):
+def check_archived_conversation_trace_keeps_timing(assistant, clock):
     client, path, _ = assistant
     first = client.get(path).json()['conversationId']
     send(client, path, first, '旧')
@@ -285,26 +479,30 @@ def test_archived_conversation_trace_keeps_timing(assistant, clock):
     assert turn['durationMs'] == 250 and turn['finishedAt'] and turn['startedAt']
 
 
-def test_legacy_messages_report_null_not_zero_and_trace_is_read_only(assistant, tmp_path):
+def check_legacy_messages_report_null_not_zero_and_trace_is_read_only(assistant, tmp_path):
     client, path, _ = assistant
     conversation = client.get(path).json()['conversationId']
     send(client, path, conversation, '旧数据')
     file = conversation_file(tmp_path)
-    saved = json.loads(file.read_text())
-    reply = saved['messages'][1]
+    saved = stream_messages(file)
+    reply = dict(saved[1])
     for key in ('startedAt', 'finishedAt', 'durationMs'):
         reply.pop(key, None)
-    file.write_text(json.dumps(saved))
+    append_stream_block(file, {'v': 1, 'type': 'patch',
+                               'updates': [{'id': reply['id'], 'message': reply}]})
     before = file.read_bytes()
     turn = client.get(f'{path}/conversations/{conversation}/trace').json()['turns'][0]
     assert (turn['startedAt'], turn['finishedAt'], turn['durationMs']) == (None, None, None)
+    assert file.read_bytes() == before
     reply['durationMs'] = True
     reply['finishedAt'] = 5
-    file.write_text(json.dumps(saved))
+    append_stream_block(file, {'v': 1, 'type': 'patch',
+                               'updates': [{'id': reply['id'], 'message': reply}]})
     turn = client.get(f'{path}/conversations/{conversation}/trace').json()['turns'][0]
     assert (turn['finishedAt'], turn['durationMs']) == (None, None)
     reply['durationMs'] = -1
-    file.write_text(json.dumps(saved))
+    append_stream_block(file, {'v': 1, 'type': 'patch',
+                               'updates': [{'id': reply['id'], 'message': reply}]})
     before = file.read_bytes()
     assert client.get(f'{path}/conversations/{conversation}/trace').json()['turns'][0]['durationMs'] is None
     assert file.read_bytes() == before
@@ -318,7 +516,25 @@ def finish_message(turn, **extra):
     return {'id': str(uuid5(UUID(turn), 'assistant')), 'role': 'assistant', 'text': '好', 'status': 'complete', **extra}
 
 
-def test_finish_without_started_at_keeps_the_stored_start(assistant, clock, tmp_path):
+def test_finish_without_started_at_keeps_the_stored_start(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            clock = make_clock_case(monkeypatch)
+            check_finish_without_started_at_keeps_the_stored_start(assistant, clock, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            clock = make_clock_case(monkeypatch)
+            check_streaming_and_finish_after_restart_keep_start_without_inventing_duration(assistant, clock, tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            clock = make_clock_case(monkeypatch)
+            check_finish_payload_cannot_override_the_stored_start(assistant, clock, tmp_path)
+
+
+def check_finish_without_started_at_keeps_the_stored_start(assistant, clock, tmp_path):
     client, path, _ = assistant
     project = UUID(path.split('/projects/')[1].split('/')[0])
     conversations = agent.Conversations(CreationProjects(LocalProjects(tmp_path)))
@@ -334,7 +550,7 @@ def test_finish_without_started_at_keeps_the_stored_start(assistant, clock, tmp_
     assert (kept['durationMs'], kept['finishedAt']) == (7, 'x')
 
 
-def test_streaming_and_finish_after_restart_keep_start_without_inventing_duration(assistant, clock, tmp_path):
+def check_streaming_and_finish_after_restart_keep_start_without_inventing_duration(assistant, clock, tmp_path):
     client, path, _ = assistant
     project = UUID(path.split('/projects/')[1].split('/')[0])
     turn = str(uuid4())
@@ -350,7 +566,7 @@ def test_streaming_and_finish_after_restart_keep_start_without_inventing_duratio
     assert client.get(f'{path}/conversations/{conversation}/trace').json()['turns'][0]['durationMs'] is None
 
 
-def test_finish_payload_cannot_override_the_stored_start(assistant, clock, tmp_path):
+def check_finish_payload_cannot_override_the_stored_start(assistant, clock, tmp_path):
     client, path, _ = assistant
     project = UUID(path.split('/projects/')[1].split('/')[0])
     conversations = agent.Conversations(CreationProjects(LocalProjects(tmp_path)))
@@ -366,7 +582,7 @@ def test_failed_begin_write_drops_the_monotonic_entry(assistant, tmp_path, monke
     conversations = agent.Conversations(CreationProjects(LocalProjects(tmp_path)))
     def fail(*args, **kwargs):
         raise OSError('disk full')
-    monkeypatch.setattr(agent, 'durable_json', fail)
+    monkeypatch.setattr(disk_store, 'staged_json', fail)
     with pytest.raises(OSError):
         conversations.update(project, begin=begin_message(str(uuid4())))
     assert conversations._started == {}
@@ -384,21 +600,27 @@ class ManualClock:
         self.now += milliseconds / 1000
 
 
-@pytest.fixture
-def manual(monkeypatch):
+def make_manual_case(monkeypatch):
     fake = ManualClock()
     monkeypatch.setattr(agent, '_monotonic', fake.monotonic)
     return fake
 
 
+@pytest.fixture
+def manual(monkeypatch):
+    return make_manual_case(monkeypatch)
+
+
 def slow_writes(monkeypatch, manual, delays):
-    """Make durable_json cost `delays[n]` ms of clock time on its n-th call (later calls cost 0)."""
-    real, calls = agent.durable_json, []
+    """Make staged_json cost `delays[n]` ms of clock time on its n-th call (later calls cost 0)."""
+    real, calls = disk_store.staged_json, []
     def write(file, value):
+        if file.name == 'index.json':
+            return real(file, value)
         calls.append(file)
         manual.advance(delays[len(calls) - 1] if len(calls) <= len(delays) else 0)
         return real(file, value)
-    monkeypatch.setattr(agent, 'durable_json', write)
+    monkeypatch.setattr(disk_store, 'staged_json', write)
     return calls
 
 
@@ -414,14 +636,31 @@ def run_turn(conversations, project, manual, run_ms=250, status='complete'):
     return conversations.update(project, finish={**finish_message(turn), 'status': status})['messages'][-1]
 
 
-@pytest.mark.parametrize('delay', [0, 200, 2000])
-def test_duration_excludes_the_initial_write_delay(assistant, manual, tmp_path, monkeypatch, delay):
-    project, conversations = new_conversations(assistant, tmp_path)
-    slow_writes(monkeypatch, manual, [delay])
-    assert run_turn(conversations, project, manual)['durationMs'] == 250
+def test_duration_excludes_the_initial_write_delay(tmp_path_factory):
+    for delay in [0, 200, 2000]:
+        tmp_path = tmp_path_factory.mktemp('case')
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            with make_assistant_case(tmp_path, monkeypatch) as assistant:
+                manual = make_manual_case(monkeypatch)
+                project, conversations = new_conversations(assistant, tmp_path)
+                slow_writes(monkeypatch, manual, [delay])
+                assert run_turn(conversations, project, manual)['durationMs'] == 250
 
 
-def test_duration_is_identical_across_write_delays(assistant, manual, tmp_path, monkeypatch):
+def test_duration_is_identical_across_write_delays(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            manual = make_manual_case(monkeypatch)
+            check_duration_is_identical_across_write_delays(assistant, manual, tmp_path, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            manual = make_manual_case(monkeypatch)
+            check_finish_write_delay_is_excluded_too(assistant, manual, tmp_path, monkeypatch)
+
+
+def check_duration_is_identical_across_write_delays(assistant, manual, tmp_path, monkeypatch):
     project, conversations = new_conversations(assistant, tmp_path)
     seen = []
     for delay in (0, 200, 2000):
@@ -430,21 +669,48 @@ def test_duration_is_identical_across_write_delays(assistant, manual, tmp_path, 
     assert seen == [250, 250, 250]
 
 
-def test_finish_write_delay_is_excluded_too(assistant, manual, tmp_path, monkeypatch):
+def check_finish_write_delay_is_excluded_too(assistant, manual, tmp_path, monkeypatch):
     project, conversations = new_conversations(assistant, tmp_path)
     slow_writes(monkeypatch, manual, [2000, 3000])
     assert run_turn(conversations, project, manual)['durationMs'] == 250
 
 
-@pytest.mark.parametrize('status', ['complete', 'stopped', 'interrupted'])
-def test_every_terminal_status_excludes_the_initial_write(assistant, manual, tmp_path, monkeypatch, status):
-    project, conversations = new_conversations(assistant, tmp_path)
-    slow_writes(monkeypatch, manual, [2000])
-    done = run_turn(conversations, project, manual, status=status)
-    assert done['status'] == status and done['durationMs'] == 250
+def test_every_terminal_status_excludes_the_initial_write(tmp_path_factory):
+    for status in ['complete', 'stopped', 'interrupted']:
+        tmp_path = tmp_path_factory.mktemp('case')
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            with make_assistant_case(tmp_path, monkeypatch) as assistant:
+                manual = make_manual_case(monkeypatch)
+                project, conversations = new_conversations(assistant, tmp_path)
+                slow_writes(monkeypatch, manual, [2000])
+                done = run_turn(conversations, project, manual, status=status)
+                assert done['status'] == status and done['durationMs'] == 250
 
 
-def test_startedat_is_acceptance_time_and_duration_uses_the_monotonic_clock(assistant, manual, tmp_path, monkeypatch):
+def test_startedat_is_acceptance_time_and_duration_uses_the_monotonic_clock(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            manual = make_manual_case(monkeypatch)
+            check_startedat_is_acceptance_time_and_duration_uses_the_monotonic_clock(assistant, manual, tmp_path, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            manual = make_manual_case(monkeypatch)
+            check_restart_after_slow_begin_invents_no_duration(assistant, manual, tmp_path, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            manual = make_manual_case(monkeypatch)
+            check_concurrent_turns_keep_independent_durations(assistant, manual, tmp_path, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            manual = make_manual_case(monkeypatch)
+            check_dispatch_starts_the_clock_after_its_write_and_a_failed_write_leaves_no_entry(assistant, manual, tmp_path, monkeypatch)
+
+
+def check_startedat_is_acceptance_time_and_duration_uses_the_monotonic_clock(assistant, manual, tmp_path, monkeypatch):
     project, conversations = new_conversations(assistant, tmp_path)
     stamps = iter(['2026-01-01T00:00:00.000Z', '2030-05-05T00:00:00.000Z'])
     monkeypatch.setattr(agent, '_utc_now', lambda: next(stamps))
@@ -458,18 +724,41 @@ def test_startedat_is_acceptance_time_and_duration_uses_the_monotonic_clock(assi
     assert done['durationMs'] == 250
 
 
-def test_failed_begin_write_is_not_an_accepted_turn(assistant, manual, tmp_path, monkeypatch):
+def test_failed_begin_write_is_not_an_accepted_turn(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            manual = make_manual_case(monkeypatch)
+            check_failed_begin_write_is_not_an_accepted_turn(assistant, manual, tmp_path, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            manual = make_manual_case(monkeypatch)
+            check_start_is_not_recorded_until_the_begin_write_returns(assistant, manual, tmp_path, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            manual = make_manual_case(monkeypatch)
+            check_duplicate_begin_does_not_reset_the_running_start(assistant, manual, tmp_path, monkeypatch)
+    tmp_path = tmp_path_factory.mktemp('case')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        with make_assistant_case(tmp_path, monkeypatch) as assistant:
+            manual = make_manual_case(monkeypatch)
+            check_failed_finish_write_keeps_the_start_for_a_retry(assistant, manual, tmp_path, monkeypatch)
+
+
+def check_failed_begin_write_is_not_an_accepted_turn(assistant, manual, tmp_path, monkeypatch):
     project, conversations = new_conversations(assistant, tmp_path)
-    real = agent.durable_json
+    real = disk_store.staged_json
     def fail(*args, **kwargs):
         manual.advance(2000)
         raise OSError('disk full')
-    monkeypatch.setattr(agent, 'durable_json', fail)
+    monkeypatch.setattr(disk_store, 'staged_json', fail)
     turn = str(uuid4())
     with pytest.raises(OSError):
         conversations.update(project, begin=begin_message(turn))
     assert conversations._started == {}
-    monkeypatch.setattr(agent, 'durable_json', real)
+    monkeypatch.setattr(disk_store, 'staged_json', real)
     assert all(message['id'] != turn for message in conversations.update(project)['messages'])
     # Finishing a never-accepted turn invents no duration, and a later retry of the same begin is accepted fresh.
     done = conversations.update(project, finish=finish_message(turn))['messages']
@@ -479,19 +768,19 @@ def test_failed_begin_write_is_not_an_accepted_turn(assistant, manual, tmp_path,
     assert conversations.update(project, finish=finish_message(turn))['messages'][-1]['durationMs'] == 250
 
 
-def test_start_is_not_recorded_until_the_begin_write_returns(assistant, manual, tmp_path, monkeypatch):
+def check_start_is_not_recorded_until_the_begin_write_returns(assistant, manual, tmp_path, monkeypatch):
     project, conversations = new_conversations(assistant, tmp_path)
     during = []
-    real = agent.durable_json
+    real = disk_store.staged_json
     def spy(file, value):
         during.append(dict(conversations._started))
         return real(file, value)
-    monkeypatch.setattr(agent, 'durable_json', spy)
+    monkeypatch.setattr(disk_store, 'staged_json', spy)
     conversations.update(project, begin=begin_message(str(uuid4())))
-    assert during == [{}] and len(conversations._started) == 1
+    assert during and not any(during) and len(conversations._started) == 1
 
 
-def test_duplicate_begin_does_not_reset_the_running_start(assistant, manual, tmp_path, monkeypatch):
+def check_duplicate_begin_does_not_reset_the_running_start(assistant, manual, tmp_path, monkeypatch):
     project, conversations = new_conversations(assistant, tmp_path)
     slow_writes(monkeypatch, manual, [2000])
     turn = str(uuid4())
@@ -503,20 +792,20 @@ def test_duplicate_begin_does_not_reset_the_running_start(assistant, manual, tmp
     assert conversations.update(project, finish=finish_message(turn))['messages'][-1]['durationMs'] == 250
 
 
-def test_failed_finish_write_keeps_the_start_for_a_retry(assistant, manual, tmp_path, monkeypatch):
+def check_failed_finish_write_keeps_the_start_for_a_retry(assistant, manual, tmp_path, monkeypatch):
     project, conversations = new_conversations(assistant, tmp_path)
     turn = str(uuid4())
     conversations.update(project, begin=begin_message(turn))
-    real = agent.durable_json
-    monkeypatch.setattr(agent, 'durable_json', lambda *a, **k: (_ for _ in ()).throw(OSError('disk full')))
+    real = disk_store.staged_json
+    monkeypatch.setattr(disk_store, 'staged_json', lambda *a, **k: (_ for _ in ()).throw(OSError('disk full')))
     manual.advance(250)
     with pytest.raises(OSError):
         conversations.update(project, finish=finish_message(turn))
-    monkeypatch.setattr(agent, 'durable_json', real)
+    monkeypatch.setattr(disk_store, 'staged_json', real)
     assert conversations.update(project, finish=finish_message(turn))['messages'][-1]['durationMs'] == 250
 
 
-def test_restart_after_slow_begin_invents_no_duration(assistant, manual, tmp_path, monkeypatch):
+def check_restart_after_slow_begin_invents_no_duration(assistant, manual, tmp_path, monkeypatch):
     project, conversations = new_conversations(assistant, tmp_path)
     slow_writes(monkeypatch, manual, [2000])
     turn = str(uuid4())
@@ -527,7 +816,7 @@ def test_restart_after_slow_begin_invents_no_duration(assistant, manual, tmp_pat
     assert 'durationMs' not in done and restarted._started == {}
 
 
-def test_concurrent_turns_keep_independent_durations(assistant, manual, tmp_path, monkeypatch):
+def check_concurrent_turns_keep_independent_durations(assistant, manual, tmp_path, monkeypatch):
     project, conversations = new_conversations(assistant, tmp_path)
     slow_writes(monkeypatch, manual, [2000, 0, 0, 0])
     first, second = str(uuid4()), str(uuid4())
@@ -577,20 +866,20 @@ def test_tool_ledger_and_turn_duration_are_independent(assistant, clock, monkeyp
     assert 'durationMs' not in json.dumps(ledger)
 
 
-def test_dispatch_starts_the_clock_after_its_write_and_a_failed_write_leaves_no_entry(assistant, manual, tmp_path, monkeypatch):
+def check_dispatch_starts_the_clock_after_its_write_and_a_failed_write_leaves_no_entry(assistant, manual, tmp_path, monkeypatch):
     project, conversations = new_conversations(assistant, tmp_path)
     turn = str(uuid4())
     queued = conversations.queue(project, assistant[0].headers['X-OpenDirector-Session'], begin_message(turn))
     assert queued['status'] == 'queued'
-    real = agent.durable_json
+    real = disk_store.staged_json
     def fail(*args, **kwargs):
         manual.advance(2000)
         raise OSError('disk full')
-    monkeypatch.setattr(agent, 'durable_json', fail)
+    monkeypatch.setattr(disk_store, 'staged_json', fail)
     with pytest.raises(OSError):
         conversations.dispatch(project)
     assert conversations._started == {}
-    monkeypatch.setattr(agent, 'durable_json', real)
+    monkeypatch.setattr(disk_store, 'staged_json', real)
     # The message is still queued, so a retry dispatches it; the write itself costs 400 ms and is not counted.
     slow_writes(monkeypatch, manual, [400])
     dispatched = conversations.dispatch(project)
@@ -602,3 +891,25 @@ def test_dispatch_starts_the_clock_after_its_write_and_a_failed_write_leaves_no_
     done = conversations.update(project, finish=finish_message(turn))['messages'][-1]
     assert done['startedAt'] == reply['startedAt'] and done['durationMs'] == 250
     assert conversations._started == {}
+
+
+@pytest.mark.parametrize('kind', ['continuation', 'execution'])
+def test_segment_duration_uses_monotonic_time_and_preserves_linkage(assistant, manual, tmp_path, monkeypatch, kind):
+    project, conversations = new_conversations(assistant, tmp_path)
+    slow_writes(monkeypatch, manual, [2000, 4000])
+    monkeypatch.setattr(agent, '_utc_now', lambda: '2026-01-01T00:00:00Z')
+    seg_turn, task_id = str(uuid4()), str(uuid4())
+    seg_started = conversations.update(
+        project,
+        begin_segment={'turnId': seg_turn, 'taskId': task_id, 'segmentKind': kind, 'parentRequestId': 'req-1'},
+    )['messages'][-1]
+    assert seg_started['startedAt'] and seg_started['segmentKind'] == kind
+    manual.advance(320)
+    monkeypatch.setattr(agent, '_utc_now', lambda: '2030-01-01T00:00:00Z')
+    seg_done = conversations.update(project, finish=finish_message(seg_turn))['messages'][-1]
+    assert seg_done['segmentKind'] == kind and seg_done['parentRequestId'] == 'req-1'
+    assert seg_done['turnId'] == seg_turn and seg_done['taskId'] == task_id
+    assert seg_done['startedAt'] == seg_started['startedAt'] and seg_done['durationMs'] == 320
+    assert conversations._started == {}
+    with pytest.raises(agent.ProjectError, match='这条消息已接受'):
+        conversations.update(project, begin=begin_message(seg_turn))

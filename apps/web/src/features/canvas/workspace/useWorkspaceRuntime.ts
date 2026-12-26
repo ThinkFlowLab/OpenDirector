@@ -1,4 +1,5 @@
 
+import { isLanWorkspace } from "./workspaceHost.ts";
 import { SaveQueue } from "../saveQueue.ts";
 import { useKeyPress, useReactFlow, type Edge } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -22,6 +23,7 @@ import { validateNodeActionSource, type ResultSource } from "../linkedResults";
 import { newNodeGenerationSettings } from "../../providers/modelResolution.ts";
 import { preferredMediaModel } from "../../assistant/agentPreferences.ts";
 import { type CanvasDocument, type CanvasNode, type CanvasNodeData, type CanvasNodeKind, type Point } from "../../providers/model";
+import { resolveTextSource } from "../textGeneration.ts";
 
 import { CanvasPointerGesture } from "../pointerGesture";
 import { type SubjectMediaSlot } from "../../library/subjectMedia.ts";
@@ -35,7 +37,7 @@ import { useGenerationJobs } from "../useGenerationJobs";
 import { liveCanvasSources } from "../../library/liveCanvasSources";
 import { useProjectMentionAssets } from "../../library/useProjectMentionAssets";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
-import { incomingNodes } from "./workspaceChrome.tsx";
+import { incomingReferenceNodes } from "../generationReferenceContent.ts";
 import type { FlowNode, ServiceRun } from "./workspaceChrome.tsx";
 
 import { useWorkspaceStore } from "./state.ts";
@@ -83,7 +85,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
     () => ({ projectId: doc.id, sources: liveCanvasSources(doc) }),
     [doc],
   );
-  const versionCounts = useNodeVersionCounts(doc.id, ready && !store.switching);
+  const versionCounts = useNodeVersionCounts(doc.id, ready && !store.switching && store.editing?.type !== "character_workshop");
   const switchPending = useRef(false);
   const projectInstallVersion = useRef(0);
   const revealCreatedNodes = useRef<(nodes: CanvasNode[], allNodes: CanvasNode[]) => void>(() => {});
@@ -106,7 +108,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
       case "saving":
         return t("canvas.workspace.save.saving");
       case "saved":
-        return t("canvas.workspace.save.saved");
+        return t(isLanWorkspace() ? "canvas.workspace.save.server" : "canvas.workspace.save.saved");
       case "savedViewFailed":
         return t("canvas.workspace.save.savedViewFailed", {
           warning: saveStatus.warning,
@@ -154,7 +156,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
     | null
   >(null);
   const importAbort = useRef<AbortController | null>(null);
-  const backendCatalog = useBackendModels();
+  const backendCatalog = useBackendModels(doc.id);
   const selectionSource = useRef<{
     documentId: string;
     nodeId: string;
@@ -258,7 +260,7 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
       : [];
   const composerNode = doc.nodes.find((node) => node.id === composerNodeId);
   const composerIncoming = useMemo(
-    () => incomingNodes(doc, composerNodeId),
+    () => incomingReferenceNodes(doc, composerNodeId, composerNode?.type === "video"),
     [doc.nodes, doc.hiddenNodes, doc.edges, composerNodeId],
   );
   const referenceAssets = useProjectMentionAssets(doc.id, ready && Boolean(composerNodeId));
@@ -290,11 +292,8 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
   // the only place the assistant selection is read.
   const snapshotModel = (kind: CanvasNodeKind): Partial<CanvasNodeData> => {
     if (kind === "text") {
-      const agents = backendCatalog.models.filter(
-        (model) => model.kind === "agent",
-      );
-      const chosen =
-        agents.find((model) => model.id === assistantModels.agent) ?? agents[0];
+      const chosen = resolveTextSource(backendCatalog.generationModels, assistantModels.agent)
+        ?? resolveTextSource(backendCatalog.generationModels);
       return chosen
         ? {
             agentSettings: {
@@ -308,12 +307,12 @@ export function useWorkspaceRuntime(): WorkspaceRuntime {
     if (kind !== "image" && kind !== "video" && kind !== "audio") return {};
     const preferred = assistantModels[kind] ?? preferredMediaModel(
       doc.id, undefined, kind,
-      backendCatalog.models.filter((model) => model.kind === kind && isGenerationModel(model)),
+      backendCatalog.generationModels.filter((model) => model.kind === kind && isGenerationModel(model)),
     );
     return {
       settings: newNodeGenerationSettings(
         kind,
-        backendCatalog.models,
+        backendCatalog.generationModels,
         { [kind]: preferred },
       ),
     };

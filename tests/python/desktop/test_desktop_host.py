@@ -4,6 +4,7 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 
 from fastapi.testclient import TestClient
 import pytest
@@ -14,16 +15,28 @@ from opendirector_api.desktop import (
     bind_local_listener,
     remove_server_discovery,
     resolve_preferred_port,
+    runtime_check,
     write_server_discovery,
 )
 from opendirector_api.main import create_app
+from opendirector_api.lan import LanAccess
 from opendirector.infrastructure.local_projects import LocalProjects
 
 
 pytestmark = pytest.mark.cpu
 
 
-def test_desktop_local_api_protects_cross_origin_while_allowing_local_clients(tmp_path):
+def test_desktop_local_api_protects_cross_origin_while_allowing_local_clients(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    check_desktop_local_api_protects_cross_origin_while_allowing_local_clients(tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    check_browser_update_requests_share_desktop_state_without_opening_links(tmp_path)
+    check_desktop_bind_local_listener_steps_past_busy_ports()
+    tmp_path = tmp_path_factory.mktemp('case')
+    check_desktop_host_serves_local_web_and_api_with_port_stepping_end_to_end(tmp_path)
+
+
+def check_desktop_local_api_protects_cross_origin_while_allowing_local_clients(tmp_path):
     with TestClient(create_app(LocalProjects(tmp_path))) as client:
         assert client.get('/api/health').status_code == 403
         assert client.get(
@@ -35,7 +48,7 @@ def test_desktop_local_api_protects_cross_origin_while_allowing_local_clients(tm
         assert client.get('/api/creation/projects', headers=headers).status_code == 200
 
 
-def test_browser_update_requests_share_desktop_state_without_opening_links(tmp_path):
+def check_browser_update_requests_share_desktop_state_without_opening_links(tmp_path):
     calls = []
 
     async def updates(action, value):
@@ -71,7 +84,7 @@ def test_standalone_web_preferences_survive_restart_but_dev_is_manual(tmp_path, 
             assert not client.post('/api/updates/automatic', json={'enabled': development == '1'}).json()['automatic']
 
 
-def test_desktop_bind_local_listener_steps_past_busy_ports():
+def check_desktop_bind_local_listener_steps_past_busy_ports():
     occupants: list[socket.socket] = []
     try:
         first = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -109,6 +122,52 @@ def test_desktop_resolve_preferred_port_defaults_to_18000(monkeypatch):
     assert resolve_preferred_port() == 18123
     monkeypatch.setenv('OPENDIRECTOR_DESKTOP_PORT', 'not-a-port')
     assert resolve_preferred_port() == 18000
+
+
+def test_desktop_runtime_check_returns_versions_and_rejects_missing_command(monkeypatch, tmp_path):
+    import opendirector.agent.native as agent_native
+    import opendirector.installation as installation
+    import opendirector_api.desktop as desktop
+
+    (tmp_path / 'index.html').write_text('<!doctype html>', encoding='utf-8')
+    monkeypatch.setattr(installation, 'web_root', lambda: tmp_path)
+    monkeypatch.setattr(agent_native, 'executable', lambda _name: '/fake/agent')
+    monkeypatch.setattr(agent_native, 'version_command', lambda path: ([path, '--version'], {'OD_TEST': '1'}))
+    monkeypatch.setattr(desktop.shutil, 'which', lambda name: f'/fake/{name}')
+
+    outputs = {
+        '/fake/agent': 'agent 1.2.3\nextra line\n',
+        '/fake/ffmpeg': 'ffmpeg version 7.0\nbuilt with clang\n',
+        '/fake/ffprobe': 'ffprobe version 7.0\nbuilt with clang\n',
+    }
+
+    barrier = threading.Barrier(3, timeout=2)
+
+    def fake_run(args, *, env, capture_output, text, timeout, check):
+        barrier.wait()
+        assert capture_output is True
+        assert text is True
+        assert timeout == 20
+        assert check is True
+        if args[0] == '/fake/agent':
+            assert args == ['/fake/agent', '--version']
+            assert env == {'OD_TEST': '1'}
+        else:
+            assert args[1:] == ['-version']
+            assert env is None
+        return subprocess.CompletedProcess(args, 0, stdout=outputs[args[0]], stderr='')
+
+    monkeypatch.setattr(desktop.subprocess, 'run', fake_run)
+    assert runtime_check() == {
+        'python': sys.version.split()[0],
+        'agent': 'agent 1.2.3',
+        'ffmpeg': 'ffmpeg version 7.0',
+        'ffprobe': 'ffprobe version 7.0',
+    }
+
+    monkeypatch.setattr(desktop.shutil, 'which', lambda name: None if name == 'ffmpeg' else f'/fake/{name}')
+    with pytest.raises(RuntimeError, match='ffmpeg is missing from the bundled runtime.'):
+        runtime_check()
 
 
 def test_desktop_server_discovery_write_and_owned_cleanup(tmp_path):
@@ -155,7 +214,7 @@ def test_desktop_rejects_bad_parent_handshake_without_starting(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-def test_desktop_host_serves_local_web_and_api_with_port_stepping_end_to_end(tmp_path):
+def check_desktop_host_serves_local_web_and_api_with_port_stepping_end_to_end(tmp_path):
     dist = tmp_path / 'dist'
     dist.mkdir()
     (dist / 'index.html').write_text('<!doctype html><title>OpenDirector</title>', encoding='utf-8')
@@ -239,3 +298,109 @@ def test_desktop_host_serves_local_web_and_api_with_port_stepping_end_to_end(tmp
         if process.poll() is None:
             process.kill()
             process.wait(timeout=5)
+
+
+def test_lan_workspace_requires_tls_credentials_and_exact_origin(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp('case')
+    check_lan_workspace_requires_tls_credentials_and_exact_origin(tmp_path)
+    tmp_path = tmp_path_factory.mktemp('case')
+    check_ssh_listener_serves_authenticated_api_and_closes_with_workspace(tmp_path)
+
+
+def check_lan_workspace_requires_tls_credentials_and_exact_origin(tmp_path):
+    password = 'a' * 40
+    with pytest.raises(ValueError):
+        LanAccess('0.0.0.0', 18000, password.encode())
+    access = LanAccess('192.168.1.5', 18000, password.encode())
+    with pytest.raises(ValueError):
+        LanAccess('192.168.1.5', 18000, b'short')
+    origin = 'https://' + access.authority
+    app = create_app(LocalProjects(tmp_path), lan_access=access)
+    with TestClient(app, base_url=origin) as client:
+        for path in ('/', '/api/health', '/assets/test', '/api/creation/projects'):
+            assert client.get(path).status_code == 401
+        client.auth = ('od', password)
+        assert client.get('/api/health').status_code == 403
+        client.headers['X-OpenDirector-Request'] = '1'
+        for extra in ({'Host': 'localhost'}, {'Origin': origin + '1'}, {'Origin': 'null'},
+                      {'Sec-Fetch-Site': 'cross-site'}, {'Origin': 'https://example.org'}):
+            assert client.get('/api/health', headers=extra).status_code == 403
+        assert client.get('http://' + access.authority + '/api/health').status_code == 403
+        for invalid in (('od', 'wrong'), ('od', password[:-1] + 'b'), ('no', password)):
+            assert client.get('/api/health', auth=invalid).status_code == 401
+        assert client.get('/api/health', headers={'Origin': origin}).json() == {'status': 'ok'}
+
+
+def test_ssh_browser_port_keeps_lan_and_tunnel_authorities_separate():
+    from base64 import b64encode
+
+    from fastapi import Request
+
+    password = b'x' * 40
+    lan = '192.168.1.5'
+    for port in (0, 1023, 65536):
+        with pytest.raises(ValueError):
+            LanAccess(lan, 18000, password, ssh_browser_port=port)
+    access = LanAccess(lan, 18000, password, ssh_browser_port=38000)
+    auth = (b'authorization', b'Basic ' + b64encode(b'od:' + password))
+    local = '127.0.0.1'
+
+    def status(*, gate=access, server=local, peer=local, scheme='http',
+               host=b'127.0.0.1:38000', origin=b'http://127.0.0.1:38000', extra=(), credentials=(auth,)):
+        headers = [(b'host', host), *extra, *credentials]
+        if origin is not None:
+            headers.append((b'origin', origin))
+        request = Request(dict(type='http', server=(server, 18000), client=(peer, 12345),
+                               scheme=scheme, headers=headers))
+        rejection = gate.reject(request)
+        return rejection.status_code if rejection else 200
+
+    assert status() == status(origin=None) == 200
+    assert status(gate=LanAccess(lan, 18000, password)) == 403
+    assert status(server=lan, scheme='https', host=b'192.168.1.5:18000', origin=b'https://192.168.1.5:18000') == 200
+    assert status(server=lan, scheme='https') == status(server=lan) == 403
+    assert status(scheme='https') == status(peer=lan, extra=[(b'x-forwarded-for', b'127.0.0.1')]) == 403
+    assert status(host=b'127.0.0.1:18000') == status(origin=b'http://localhost:38000') == 403
+    assert status(extra=[(b'host', b'evil.example')]) == status(extra=[(b'origin', b'null')]) == 403
+    assert status(extra=[(b'sec-fetch-site', b'cross-site')]) == 403
+    assert status(credentials=()) == status(credentials=(auth, auth)) == 401
+
+
+def check_ssh_listener_serves_authenticated_api_and_closes_with_workspace(tmp_path):
+    import asyncio
+
+    import httpx
+    import uvicorn
+
+    from opendirector_api.lan import SshRemoteServer
+
+    async def exercise():
+        access = LanAccess('192.168.1.5', 18000, b'x' * 40, ssh_browser_port=38000)
+        app = create_app(LocalProjects(tmp_path), lan_access=access)
+        server = SshRemoteServer(uvicorn.Config(
+            app, host='127.0.0.1', port=0, proxy_headers=False, ws='none', log_config=None,
+        ))
+        task = asyncio.create_task(server.serve())
+        try:
+            async with asyncio.timeout(10):
+                while len(getattr(server, 'servers', ())) < 2:
+                    if task.done():
+                        await task
+                        pytest.fail('Server exited before opening both listeners')
+                    await asyncio.sleep(0.01)
+            host, port = server.servers[1].sockets[0].getsockname()
+            assert host == '127.0.0.1'
+            async with httpx.AsyncClient(base_url=f'http://{host}:{port}', trust_env=False) as client:
+                client.headers['Host'] = '127.0.0.1:38000'
+                assert (await client.get('/')).status_code == 401
+                client.auth = ('od', 'x' * 40)
+                assert (await client.get('/api/health')).status_code == 403
+                client.headers.update({'X-OpenDirector-Request': '1', 'Origin': 'http://127.0.0.1:38000'})
+                assert (await client.get('/api/health')).json() == {'status': 'ok'}
+                assert (await client.get('/api/health', headers={'Origin': 'null'})).status_code == 403
+        finally:
+            server.should_exit = True
+            await asyncio.wait_for(task, 10)
+        assert all(not listener.is_serving() for listener in server.servers)
+
+    asyncio.run(exercise())

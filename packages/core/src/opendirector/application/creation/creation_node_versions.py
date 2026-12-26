@@ -12,6 +12,7 @@ from opendirector.application.creation.creation_canvas import (
 from opendirector.domain.creation.generation import FollowingReference, validate_generation
 from opendirector.domain.creation.canvas import VideoCanvasItem, media_card_size
 from opendirector.domain.creation.commands import EditorWrite
+from opendirector.domain.creation.harness_sources import HARNESS_PROTOCOL
 from opendirector.domain.creation.models import ModelConfigPublic
 from opendirector.domain.creation.index import object_index
 from opendirector.domain.creation.validation import ContractError
@@ -40,6 +41,19 @@ def blocking_version_jobs(snapshot, item):
     ]
 
 
+def same_rules(current, frozen):
+    live, old = current.voiceLibrary, frozen.voiceLibrary
+    if (live is None) != (old is None):
+        return False
+    if live is not None:
+        if old.connectionId not in {live.connectionId, live.legacyConnectionId}:
+            return False
+        if any(getattr(live, name) != getattr(old, name)
+               for name in set(type(live).model_fields) - {'connectionId', 'legacyConnectionId'}):
+            return False
+    return current.model_dump(exclude={'voiceLibrary'}) == frozen.model_dump(exclude={'voiceLibrary'})
+
+
 def available_model(projects, frozen):
     """A removed or repurposed model remains evidence, never an implicit fallback."""
     try:
@@ -48,8 +62,11 @@ def available_model(projects, frozen):
         fields = ('kind', 'url', 'modelId', 'protocol', 'connectionType', 'videoAdapter')
         if any(getattr(public, field) != getattr(frozen, field) for field in fields):
             return None
-        if frozen.inputRules is not None and public.inputRules != frozen.inputRules:
-            return None
+        if frozen.inputRules is not None:
+            if public.protocol == HARNESS_PROTOCOL:
+                return public.model_copy(update={'inputRules': frozen.inputRules})
+            if not same_rules(public.inputRules, frozen.inputRules):
+                return None
         return public
     except (ProjectError, ValueError):
         return None
@@ -139,7 +156,7 @@ def node_versions(projects, project_id, item_id, *, assets):
     item = media_item(snapshot, item_id)
     family = version_family(item, snapshot, indexed_bindings(facts))
     primary_kinds = primary_result_kinds(snapshot)
-    read_media = assets.snapshot_media_reader(snapshot, resolved_path=path) if item.kind != 'video' else None
+    check = assets.snapshot_availability(snapshot, resolved_path=path) if item.kind != 'video' else None
     models = {}
     rows, artifacts = [], []
     for asset in reversed(snapshot.assets):
@@ -151,9 +168,8 @@ def node_versions(projects, project_id, item_id, *, assets):
         available = True
         try:
             # Empty text is a valid stored version, even if it cannot be a reference.
-            if read_media is not None:
-                stream, _ = read_media(asset_id)
-                stream.close()
+            if check is not None:
+                check(asset)
             else:
                 available = assets.media_file_present(path, asset)
         except (ProjectError, ContractError, OSError, ValueError):
@@ -201,8 +217,11 @@ def read_version_media(history, before, payload, bindings):
     if asset.kind != item.kind and not playable:
         raise ContractError('invalid_input', '历史素材类型与节点不匹配。', item.id)
     read_media = assets.snapshot_media_reader(before)
-    stream, _ = read_media(asset.id)
-    stream.close()
+    if asset.id in assets._prepared:
+        assets.reference_available(before.project.id, asset.id, snapshot=before)
+    else:
+        stream, _ = read_media(asset.id)
+        stream.close()
     return item, asset, evidence, read_media
 
 
@@ -266,7 +285,10 @@ def apply_node_version(history, before, command, records):
         asset_id = value.asset.assetId
         assets._reference(after, value.asset)
         if asset_id not in checked:
-            assets.check_reference_media(*read_media(asset_id))
+            if asset_id in assets._prepared:
+                assets.reference_available(before.project.id, asset_id, snapshot=before)
+            else:
+                assets.check_reference_media(*read_media(asset_id))
             checked.add(asset_id)
     if model:
         try:

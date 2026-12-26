@@ -8,6 +8,8 @@ from opendirector.domain.creation.editors import ToolDraftBinding
 from opendirector.domain.creation.validation import ContractError
 from opendirector.domain.projects import ProjectError
 
+from .tool_task_lifecycle import ToolTaskWriteRejected
+
 
 def editable(snapshot, item_id):
     item = next((item for item in snapshot.canvasItems if str(item.id) == str(item_id)), None)
@@ -30,7 +32,8 @@ def target_intent(snapshot, item):
                 editors=[doc.model_dump(mode='json') for doc in snapshot.editorDocuments if doc.id in editor_ids])
 
 
-def freeze_inputs(service, project_id, value):
+def freeze_inputs(service, project_id, value, *, inputs=None, max_input_bytes=None):
+    inputs = inputs or service.assets.assets
     snapshot = service.projects.snapshot(project_id)
     canvas = value.get('canvas')
     document = None
@@ -54,7 +57,9 @@ def freeze_inputs(service, project_id, value):
     sources = []
     for index, asset_id in enumerate(value['sourceAssetIds']):
         asset = service.assets.assets.get(project_id, asset_id)
-        service.assets.assets.reference_available(project_id, asset_id)
+        if max_input_bytes is not None and asset.metadata.size > max_input_bytes:
+            raise ProjectError('原件体积超过当前操作内存上限，请先裁切或使用流式工具。', 413, code='media_too_large')
+        inputs.reference_available(project_id, asset.id, snapshot=snapshot)
         if document and asset_ref(asset) != document.data.sources[index]:
             raise ProjectError('工具素材版本已变化，请重新读取后提交。', 409)
         if canvas:
@@ -67,7 +72,9 @@ def freeze_inputs(service, project_id, value):
     for key in ('maskAssetId', 'annotationAssetId'):
         if value.get(key):
             auxiliary = service.assets.assets.get(project_id, value[key])
-            service.assets.assets.reference_available(project_id, value[key])
+            if max_input_bytes is not None and auxiliary.metadata.size > max_input_bytes:
+                raise ProjectError('原件体积超过当前操作内存上限，请先裁切或使用流式工具。', 413, code='media_too_large')
+            inputs.reference_available(project_id, auxiliary.id, snapshot=snapshot)
             if (auxiliary.kind != 'image' or first.kind != 'image'
                     or (auxiliary.metadata.width, auxiliary.metadata.height) != (first.metadata.width, first.metadata.height)):
                 raise ProjectError('选区或标注尺寸与实际来源图片不一致。', 422)
@@ -76,16 +83,21 @@ def freeze_inputs(service, project_id, value):
         if (first.kind not in {'image', 'video'} or box['x'] < 0 or box['y'] < 0 or box['width'] <= 0 or box['height'] <= 0
                 or box['x'] + box['width'] > first.metadata.width or box['y'] + box['height'] > first.metadata.height):
             raise ProjectError('选区矩形超出实际来源媒体。', 422)
-    target = None
+    target = intent = None
     if canvas and canvas.get('targetNodeId'):
         target = editable(snapshot, canvas['targetNodeId'])
-        if target.kind != canvas['targetKind'] or target.binding.role != 'empty':
+        intent = target_intent(snapshot, target)
+        spec = intent['spec'] or {}
+        if (target.kind != canvas['targetKind'] or target.binding.role != 'empty'
+                or (target.kind == 'text') != (value['tool'] == 'audio-transcribe')
+                or (target.kind == 'text' and (target.binding.manualText or intent['references']
+                    or spec.get('prompt') or spec.get('modelConfigId') or spec.get('promptContent')))):
             raise ProjectError('工具结果占位节点已变化。', 409)
     return dict(draftSnapshot=document.model_dump(mode='json') if document else None,
                 draftBinding=value.get('draft'), sourceAssets=sources,
                 auxiliaryAssets=auxiliary_assets,
                 targetSnapshot=target.model_dump(mode='json') if target else None,
-                targetIntent=target_intent(snapshot, target) if target else None)
+                targetIntent=intent)
 
 
 def _numbered(title):
@@ -110,6 +122,15 @@ def result_title(snapshot, base, used=(), exclude=None):
     return f'{family} {max(numbers) + 1}'
 
 
+def unchanged_placeholder(snapshot, task, target):
+    saved = task.get('targetSnapshot')
+    if not saved or target.binding.role != 'empty':
+        return False
+    presentation = {'revision', 'position', 'width', 'height', 'zIndex'}
+    return (target.model_dump(mode='json', exclude=presentation) == {k:v for k,v in saved.items() if k not in presentation}
+            and target_intent(snapshot, target) == task.get('targetIntent'))
+
+
 def release_placeholder(service, task, session=None):
     """Release only the accepted task's unchanged target; never infer UI defaults."""
     snapshot = service.projects.snapshot(task['projectId'])
@@ -117,12 +138,7 @@ def release_placeholder(service, task, session=None):
     target = next((item for item in snapshot.canvasItems if saved and str(item.id) == saved['id']), None)
     if not target or not target.visible or target.binding.role != 'empty':
         return 'unplaced'
-    # Layout is presentation. Creative changes, parent/lock changes and attached
-    # configuration edits remain protected even when the task has failed.
-    presentation = {'revision', 'position', 'width', 'height', 'zIndex'}
-    current = target.model_dump(mode='json')
-    if ({k:v for k,v in current.items() if k not in presentation} != {k:v for k,v in saved.items() if k not in presentation}
-            or target_intent(snapshot, target) != task.get('targetIntent')):
+    if not unchanged_placeholder(snapshot, task, target):
         return 'unplaced'
     try:
         editable(snapshot, target.id)
@@ -136,7 +152,7 @@ def release_placeholder(service, task, session=None):
     return 'unplaced'
 
 
-def publish_outputs(service, task, session, policy):
+def publish_outputs(service, task, session, policy, *, operation_id=None):
     """Stable output identities + an atomic project command recover a lost ack."""
     from opendirector.application.media_tools.tool_tasks import output_item_id
     snapshot = service.projects.snapshot(task['projectId'])
@@ -145,11 +161,19 @@ def publish_outputs(service, task, session, policy):
     operations, versions = [], {}
     # Recover a committed publication before consulting subsequently edited
     # sources. Hidden outputs stay hidden on automatic acknowledgement.
-    if policy == 'if_current' and task['outputs'] and all(
+    canvas_outputs = [(index, output) for index, output in enumerate(task['outputs'])
+                      if output_item_id(task, index, output['kind']) is not None]
+    if policy == 'if_current' and canvas_outputs and all(
             (item := next((item for item in snapshot.canvasItems if str(item.id) == output_item_id(task, index, output['kind'])), None)) is not None
             and (asset := current_asset(snapshot, item)) is not None and str(asset.id) == output['id']
-            for index, output in enumerate(task['outputs'])):
+            for index, output in canvas_outputs):
         return 'placed'
+    def require_editable(item_id):
+        try:
+            return editable(snapshot, item_id)
+        except ProjectError as error:
+            raise ToolTaskWriteRejected(str(error), error.status, code=error.code) from error
+
     def unplaced():
         return release_placeholder(service, task, session)
     def expect(kind, obj):
@@ -158,7 +182,7 @@ def publish_outputs(service, task, session, policy):
     # explicit operation only publishes owned outputs as separate editable nodes.
     if source:
         try:
-            editable(snapshot, source.id)
+            require_editable(source.id)
         except ProjectError:
             if policy == 'if_current':
                 return unplaced()
@@ -173,7 +197,7 @@ def publish_outputs(service, task, session, policy):
             matching = False
         if item:
             try:
-                editable(snapshot, item.id)
+                require_editable(item.id)
             except ProjectError:
                 if policy == 'if_current':
                     return unplaced()
@@ -182,16 +206,20 @@ def publish_outputs(service, task, session, policy):
     if policy == 'if_current' and not matching:
         return unplaced()
     titles = []
-    for index, output in enumerate(task['outputs']):
+    for index, output in canvas_outputs:
         item_id = UUID(output_item_id(task, index, output['kind']))
         item = next((item for item in snapshot.canvasItems if item.id == item_id), None)
-        asset = service.assets.assets.get(task['projectId'], output['id'])
-        service.assets.assets.reference_available(task['projectId'], output['id'])
+        try:
+            asset = service.assets.assets.get(task['projectId'], output['id'])
+            service.assets.assets.reference_available(task['projectId'], output['id'])
+        except ProjectError as error:
+            raise ToolTaskWriteRejected(str(error), error.status, code=error.code) from error
         while item and current_asset(snapshot, item) != asset:
             saved = task.get('targetSnapshot')
             pristine = saved and str(item.id) == saved['id'] and item.binding.role == 'empty' and item.title == saved['title'] and target_intent(snapshot, item) == task.get('targetIntent')
             allowed_hidden = policy == 'explicit' and task.get('placement') == 'unplaced' and pristine and not item.visible and item.revision == saved['revision'] + 1
-            if not pristine or (item.revision != saved['revision'] and not allowed_hidden) or (not item.visible and not allowed_hidden):
+            moved_text = item.kind == 'text' and item.visible and unchanged_placeholder(snapshot, task, item)
+            if not pristine or (item.revision != saved['revision'] and not allowed_hidden and not moved_text) or (not item.visible and not allowed_hidden):
                 if policy == 'if_current':
                     return unplaced()
                 # Publish separately when the user edited the placeholder.
@@ -203,7 +231,7 @@ def publish_outputs(service, task, session, policy):
                 break
         if item and current_asset(snapshot, item) == asset:
             if policy == 'explicit' and not item.visible:
-                editable(snapshot, item.id)
+                require_editable(item.id)
                 expect('canvas_item', item)
                 operations.append(dict(type='canvas.show', payload=dict(item=item.model_dump(mode='json'))))
             continue
@@ -212,7 +240,7 @@ def publish_outputs(service, task, session, policy):
                              titles, item.id if item else None)
         titles.append(title)
         if item:
-            editable(snapshot, item.id)
+            require_editable(item.id)
             expect('canvas_item', item)
             if not item.visible:
                 operations.append(dict(type='canvas.show', payload=dict(item=item.model_dump(mode='json'))))
@@ -234,10 +262,26 @@ def publish_outputs(service, task, session, policy):
                 dict(type='editor.create', payload=dict(document=dict(id=editor_id, projectId=snapshot.project.id, kind='media_edit',
                     data=dict(tool=task['tool'], sourceItems=[item_id], sources=[asset_ref(asset).model_dump(mode='json')], parameters=parameters)))),
                 dict(type='canvas.attachEditor', payload=dict(itemId=item_id, editorId=editor_id))])
+    command = None
     if operations:
         command = parse_command(dict(commandId=uuid5(UUID(task['id']), f'publish:{policy}:{snapshot.eventCursor}'), projectId=snapshot.project.id,
             type='creation.batch', expectedVersions=list(versions.values()), payload=dict(operations=operations)))
+    if operation_id is not None:
+        publications = {
+            **task.get('publicationOperations', {}),
+            str(operation_id): {
+                'commandId': str(command.commandId) if command else None,
+                'canvasItemIds': [output['canvasItemId'] for output in task['outputs']],
+            },
+        }
+        try:
+            service._change(task['projectId'], task['id'], {'publicationOperations': publications}, session=session)
+        except ProjectError as error:
+            raise ToolTaskWriteRejected(str(error), error.status, code=error.code) from error
+        except OSError as error:
+            raise ToolTaskWriteRejected('操作在提交工程写入前中断，可按原输入重试。', 503) from error
+    if command is not None:
         receipt = service.projects.execute(command, session=session)
         if receipt.status == 'rejected':
-            raise ProjectError('工具结果未采用：' + '；'.join(issue.message for issue in receipt.issues), 409)
+            raise ToolTaskWriteRejected('工具结果未采用：' + '；'.join(issue.message for issue in receipt.issues), 409)
     return 'placed'

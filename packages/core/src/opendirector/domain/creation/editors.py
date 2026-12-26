@@ -10,6 +10,8 @@ from opendirector.domain.rule_facts import (
 )
 
 from .assets import AssetRef
+from .character_workshop import CharacterWorkshopData
+from .generation import VoiceSelection
 from .base import Contract, Identifier, NonNegative, Number, Point, Positive, PositiveInt, ProjectEntity, unique
 
 Color = Annotated[str, Field(pattern=r'^#[0-9a-fA-F]{6}$')]
@@ -202,7 +204,21 @@ class SubjectLibrarySource(Contract):
     importId: UUID = Field(description='Library import ID.')
 
 
+class SubjectSpeechVoice(Contract):
+    modelConfigId: str = Field(min_length=1, description='Project speech model configuration ID.')
+    voiceName: str = Field(min_length=1, max_length=200, description='Provider voice identifier.')
+    voiceSelection: VoiceSelection | None = Field(default=None, description='Connection-scoped library voice, when selected.')
+
+    @model_validator(mode='after')
+    def matching_voice(self):
+        if self.voiceSelection and self.voiceSelection.voiceId != self.voiceName:
+            raise ValueError('Subject voice identifier does not match its library selection')
+        return self
+
+
 class SubjectData(Contract):
+    defaultSpeechVoice: SubjectSpeechVoice | None = Field(default=None, exclude_if=lambda value: value is None,
+        description='Default synthesized voice for new dialogue using this project subject.')
     description: str = Field(default='', max_length=20000,
         description='User-facing annotation only; not subject media or a generation reference')
     category: str = Field(default='', max_length=100, description='Subject category.')
@@ -488,7 +504,7 @@ ToolId = Literal['layers', 'crop', 'smart-edit', 'outpaint', 'cutout', 'inpainti
     'dynamic-poster', 'ecommerce-main', 'image-presets', 'grid-split', 'composition', 'annotation',
     'video-edit', 'video-extend', 'video-partial-reshoot', 'video-upscale', 'video-frame-interpolation',
     'video-depth-capture', 'video-subtitle-erasure', 'video-matting', 'video-crop', 'video-translation',
-    'video-mask-composite', 'video-compress', 'video-structure-reference', 'video-blockout', 'extract-audio', 'audio-separation', 'video-trim', 'audio-trim', 'video-frame-capture', 'director-stage']
+    'video-mask-composite', 'video-compress', 'video-structure-reference', 'video-blockout', 'audio-transcribe', 'extract-audio', 'audio-separation', 'video-trim', 'audio-trim', 'video-frame-capture', 'director-stage']
 
 
 class ToolDraftBinding(Contract):
@@ -544,6 +560,11 @@ class EditorDocumentBase(ProjectEntity):
                 source = self.data.main if value.slotId == 'main' else next(
                     (asset for asset in self.data.auxiliaries if str(asset.assetId) == value.slotId), None)
                 allowed = {'image', 'video'}
+            elif self.kind == 'character_workshop':
+                images = (*self.data.publishedPreviews, *(a for c in self.data.characters for a in c.images))
+                source = self.data.source if value.slotId == 'source' else next(
+                    (a for a in images if str(a.assetId) == value.slotId), None)
+                allowed = {'video'} if value.slotId == 'source' else {'image'}
             elif self.kind == 'timeline':
                 clip = next((clip for track in self.data.tracks for clip in track.clips if clip.id == value.slotId), None)
                 source = clip.resource.asset if clip else None
@@ -722,6 +743,11 @@ class MotionWebDoc(Contract):
         max_length=128,
         description='Non-destructive per-clip editable overrides keyed by data-clip-id.',
     )
+    transparentBackground: bool = Field(
+        default=False,
+        exclude_if=lambda v: not v,
+        description='Whether the stage background renders transparent for overlay compositing.',
+    )
 
 
 class MotionChatToolRecord(Contract):
@@ -770,5 +796,10 @@ class MotionDocument(EditorDocumentBase):
     data: MotionData = Field(description='Typed editable document contents.')
 
 
-EditorDocument = Annotated[TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument |
+class CharacterWorkshopDocument(EditorDocumentBase):
+    kind: Literal['character_workshop'] = Field(description='Character replacement workshop.')
+    data: CharacterWorkshopData = Field(default_factory=CharacterWorkshopData, description='Editable character replacement state.')
+
+
+EditorDocument = Annotated[CharacterWorkshopDocument | TimelineDocument | SubjectDocument | LayerDocument | ImageCropDocument | StackDocument |
     ToolDocument | DirectorDocument | MediaEditDocument | MotionDocument, Field(discriminator='kind')]

@@ -8,7 +8,7 @@
 
 模型接入可以读取服务的可选能力声明。自托管连接默认自动检查，其他连接默认关闭；服务级 `capabilityAutoCheck` 可以覆盖默认值。省略该字段会保留已有设置，旧配置无需转换。共享同一 `providerId` 的模型使用相同设置和查询缓存。独立服务及旧的独立配置保留自己的归属，相同 URL 和密钥不会合并它们。自动检查只查询能力接口，不生成内容、不唤醒模型。
 
-“检查服务能力”可以检查未保存的表单。草稿检查不会保存配置，也不会更新已保存模型的状态。显式刷新已保存模型可以检查关闭自动检查的服务。文本模型的行内不显示这项检查：每行的“测试”按钮会发送一条简短消息，已经能证明模型可用，该行只保留“服务能力”的文本与图片理解开关。
+“检查服务能力”可以检查未保存的表单。草稿检查不会保存配置，也不会更新已保存模型的状态。显式刷新已保存模型可以检查关闭自动检查的服务。文本模型的行内不显示这项检查：每行的“测试”按钮会发送一条简短消息，已经能证明模型可用，该行只保留“服务能力”的文本与图片理解开关。其他模型的行内“测试”只检查该模型本身，并在行尾显示状态标记和本次检查耗时。查询失败（超时、断网、鉴权失败、无能力声明等）的原因在 2 秒观察窗口后仍保留到下一次检查；已保存的服务卡片和画布选择器也保留该原因。
 
 在“设置 → 模型接入”选择模型类别，展开服务卡片的“服务能力”，即可查看每种操作的状态和检查时间。编辑服务时，可在高级连接设置中调整“自动检查服务能力”。输入过程中不会查询；保存后在后台检查。生成按钮和助手会说明明确不可用的原因，并保留当前输入和选择。暂停观察到期后会解除该观察产生的禁用，提交时仍执行后端检查。
 
@@ -32,7 +32,7 @@ Example capability card showing operation states and declared input limits:
 
 Model connections can read an optional service capability declaration. Self-hosted connections check automatically by default; other connections require explicit enablement or a manual check. The optional service-level `capabilityAutoCheck` preference and query cache are shared by models with the same `providerId`. Independent providers and legacy standalone configuration IDs stay isolated even at the same URL with the same credential. Checks query declarations without inference or wake-up requests.
 
-The unsaved form check uses an isolated draft identity. It saves neither configuration nor observations for saved connections. Explicit refresh can check selected saved connections even when automatic checks are disabled. Rows for text models do not show this check: their Test button sends a short message, which already proves the model answers, so the row keeps only the text and image-understanding switches under Service capabilities.
+The unsaved form check uses an isolated draft identity. It saves neither configuration nor observations for saved connections. Explicit refresh can check selected saved connections even when automatic checks are disabled. Rows for text models do not show this check: their Test button sends a short message, which already proves the model answers, so the row keeps only the text and image-understanding switches under Service capabilities. For other models, the row's Test action checks only that model and reports a state mark and the latest check duration. A failed-query reason (timeout, unreachable service, authentication failure, missing capability declaration and so on) remains after the two-second observation window until the next check; saved connection cards and the canvas selector keep it too.
 
 In Settings → Model connections, select a category and expand Service capabilities on a connection card to see operation states and check times. Advanced connection settings contain Automatically check service capabilities. Typing does not query the service; saving starts a background check. Generation and assistant controls explain explicit unavailability while retaining inputs and selections. Pause observations expire locally; submission still runs the backend check.
 
@@ -129,16 +129,16 @@ Checks and transmission share video parameter preparation for `task`, frame rate
 Declaration and execution observations have independent expiry fields. Expiring a pause restores the still-valid declaration. The interface displays a shared expiry or query failure once and does not repeat it for every operation.
 
 ```sh
-.venv/bin/python -m pytest tests/test_model_availability.py tests/test_capability_acceptance.py -q
-.venv/bin/python -m pytest tests/test_capability_input_projection.py tests/test_vllm_omni_h3.py -q
-.venv/bin/python -m pytest tests/test_image_input_policy.py tests/test_tool_native_mask.py tests/test_request_capability_acceptance.py -q
-.venv/bin/python -m pytest tests/test_tool_model_errors.py tests/test_localization.py -q
-.venv/bin/python -m pytest tests/test_model_configs.py tests/test_model_catalog.py tests/test_creation_generation_service.py tests/test_tool_tasks.py tests/test_assistant_conversations.py tests/test_cli.py -q
-node --test tests/modelAvailability.test.ts
+.venv/bin/python -m pytest tests/python/providers/test_model_availability.py tests/python/providers/test_capability_acceptance.py -q
+.venv/bin/python -m pytest tests/python/providers/test_capability_contract_integration.py tests/python/providers/test_vllm_omni_h3.py -q
+.venv/bin/python -m pytest tests/python/providers/test_bigmodel_image.py tests/python/media_tools/test_tool_native_mask.py tests/python/providers/test_request_capability_acceptance.py -q
+.venv/bin/python -m pytest tests/python/media_tools/test_tool_tasks.py tests/python/docs/test_localization.py -q
+.venv/bin/python -m pytest tests/python/providers/test_model_configs.py tests/python/providers/test_model_catalog.py tests/python/creation/test_creation_generation_service.py tests/python/media_tools/test_tool_tasks.py tests/python/agent/test_assistant_conversations.py tests/python/core/test_cli.py -q
+node --test tests/web/providers/modelAvailability.test.ts
 # With the isolated API and Vite running as described in development validation:
-node tests/browser/capability_discovery.mjs
-node tests/browser/video_capability_roles.mjs
-.venv/bin/python -m pytest tests/test_video_request_projection.py tests/test_video_role_capabilities.py tests/test_video_capability_acceptance.py -q
+node tests/browser/providers/capability_discovery.mjs
+node --test-name-pattern=^video_capability_roles$ tests/browser/providers/happywan.mjs
+.venv/bin/python -m pytest tests/python/providers/test_video_request_projection.py tests/python/providers/test_video_capability_acceptance.py -q
 ```
 
 These tests use isolated configuration/project directories, model doubles and a local HTTP server. They cover identity changes, draft isolation, operation matching, TTL expiration, coalescing, errors, zero-job rejection, local tools and replay. They do not validate real model outputs. See [development validation](../development/validation.md) for browser, contracts and import-layer checks.

@@ -13,7 +13,7 @@ from opendirector.domain.projects import ProjectError
 Capability = Literal[
     'text.chat', 'image.generate', 'image.edit', 'image.cutout', 'video.generate', 'video.first_frame', 'video.edit',
     'audio.speech', 'audio.music', 'audio.score', 'image.segment', 'video.matting', 'video.motion_capture',
-    'video.camera', 'video.body_capture', 'video.upscale',
+    'video.camera', 'video.body_capture', 'video.upscale', 'audio.transcribe',
     # Declared so operations can name what they lack; no current adapter offers it.
     'audio.separate',
 ]
@@ -28,6 +28,7 @@ LABELS: dict[str, str] = {
     'audio.speech': '语音合成',
     'audio.music': '音乐生成',
     'audio.score': '音乐扒谱',
+    'audio.transcribe': '语音转录',
     'image.segment': '图像分割',
     'video.edit': '视频局部重绘',
     'video.matting': '视频抠像',
@@ -37,6 +38,12 @@ LABELS: dict[str, str] = {
     'video.body_capture': '三维人体重建',
     'video.upscale': 'AI 视频放大',
 }
+
+
+@dataclass(frozen=True)
+class TranscriptionRequest:
+    audio: bytes
+    filename: str
 
 
 @dataclass(frozen=True)
@@ -225,6 +232,8 @@ class ScoreRequest:
 class ChatRequest:
     messages: tuple[dict, ...]
     max_tokens: int = 2048
+    json_object: bool = False
+    thinking: bool | None = None
 
 
 @dataclass(frozen=True)

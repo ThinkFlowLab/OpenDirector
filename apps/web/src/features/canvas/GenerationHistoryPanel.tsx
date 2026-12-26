@@ -1,3 +1,4 @@
+import { KlingDraft } from "./KlingDraft";
 import { useState } from "react";
 import { generationTaskActions, type GenerationJob } from "./generationHistory";
 import { CanvasIcon } from "./CanvasIcon";
@@ -9,22 +10,26 @@ export function GenerationHistoryPanel({
   onLocate,
   onSync,
   onTaskAction,
+  onVideoLimitSettings,
   onRestoreConfiguration,
   authoritative = false,
+  readOnly = false,
 }: {
   jobs: GenerationJob[];
   onRestore: (jobs: GenerationJob[], request?: boolean) => void;
   onLocate: (id: string) => void;
   onSync?: () => void;
+  onVideoLimitSettings?: () => void;
   onTaskAction?: (
     job: GenerationJob,
-    action: "recover" | "cancel",
+    action: "recover" | "cancel" | "finalize",
   ) => Promise<void>;
   onRestoreConfiguration?: (
     job: GenerationJob,
     policy: "follow_current" | "pinned",
   ) => Promise<void>;
   authoritative?: boolean;
+  readOnly?: boolean;
 }) {
   const { t, locale } = useI18n();
   const durationFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
@@ -33,7 +38,7 @@ export function GenerationHistoryPanel({
   const [pending, setPending] = useState<string[]>([]);
   const taskAction = async (
     job: GenerationJob,
-    action: "recover" | "cancel",
+    action: "recover" | "cancel" | "finalize",
   ) => {
     setPending((ids) => [...ids, job.id]);
     try {
@@ -53,6 +58,7 @@ export function GenerationHistoryPanel({
       setPending((ids) => ids.filter((id) => id !== job.id));
     }
   };
+  const sources = new Map(jobs.map((job) => [job.id, job.createdAt]));
   const rows = jobs.filter(
     (job) =>
       filter === "all" ||
@@ -69,28 +75,7 @@ export function GenerationHistoryPanel({
     cancelled: t("generation.history.cancelled"),
     interrupted: t("generation.history.interrupted"),
   };
-  const taskActions = (job: GenerationJob) =>
-    authoritative && !job.tool
-      ? {
-          recover:
-            !!job.taskId &&
-            ["interrupted", "failed", "cancelled"].includes(job.status) &&
-            job.serviceTask?.resumeAllowed === true &&
-            [
-              "remote",
-              "download",
-              "local",
-              ...(job.serviceTask.cancelRequested ? [] : ["submit"]),
-            ].includes(job.serviceTask.recovery ?? "") &&
-            job.serviceTask.remoteCancellation !== "confirmed",
-          cancel:
-            !!job.taskId &&
-            (job.status === "running" ||
-              (!!job.serviceTask?.externalTaskId &&
-                job.serviceTask.recovery === "remote" &&
-                job.serviceTask.remoteCancellation !== "confirmed")),
-        }
-      : generationTaskActions(job);
+  const taskActions = (job: GenerationJob) => generationTaskActions(job, authoritative);
   return (
     <>
       <p className="cw-panel-note">
@@ -160,9 +145,21 @@ export function GenerationHistoryPanel({
                 ? t("generation.history.localStopped")
                 : job.tool && job.status === "interrupted"
                   ? t("generation.history.toolInterrupted")
-                  : labels[job.status]}
+                  : job.videoIssue?.title ?? labels[job.status]}
           </small>
-          {job.message && <small>{job.message}</small>}
+          {job.videoIssue
+            ? <small>{job.videoIssue.detail}</small>
+            : job.message && <small>{job.message}</small>}
+          {job.generationSource && (
+            <small>
+              {t("generation.history.source", { source: job.generationSource.label })}
+              {job.generationSource.executionModel
+                ? ` · ${t("generation.history.executionModel", { model: job.generationSource.executionModel })}`
+                : job.generationSource.selectedModel
+                  ? ` · ${t("generation.history.selectedModel", { model: job.generationSource.selectedModel })}`
+                  : null}
+            </small>
+          )}
           {job.videoDuration?.requestedSeconds !== undefined && (
             <small>{t("generation.history.requestedDuration", {
               seconds: durationFormat.format(job.videoDuration.requestedSeconds),
@@ -191,13 +188,36 @@ export function GenerationHistoryPanel({
               ),
             )}
           </div>
+          {job.serviceTask?.sourceDraftJobId && (
+            <>
+              <small>{t("generation.history.finalFromDraft")}</small>
+              {sources.get(job.serviceTask.sourceDraftJobId) && (
+                <small>{t("generation.klingDraft.source", {
+                  date: new Date(sources.get(job.serviceTask.sourceDraftJobId)!).toLocaleString(locale),
+                })}</small>
+              )}
+            </>
+          )}
+          {job.serviceTask?.draftState && onTaskAction && (
+            <KlingDraft job={job} disabled={readOnly || pending.includes(job.id)}
+              onFinalize={() => taskAction(job, "finalize")} />
+          )}
           <div className="cw-history-actions">
+            {onVideoLimitSettings && job.videoLimitExceeded && job.status === "failed" && (
+              <button type="button" onClick={onVideoLimitSettings}>
+                {t("settings.generatedVideoLimitOpen")}
+              </button>
+            )}
             {onTaskAction && taskActions(job).recover && (
               <button
-                disabled={pending.includes(job.id)}
+                disabled={readOnly || pending.includes(job.id)}
                 onClick={() => void taskAction(job, "recover")}
               >
-                {t("generation.history.query")}
+                {t(job.videoLimitExceeded
+                  ? "settings.generatedVideoLimitResume"
+                  : job.videoIssue?.kind === "download"
+                    ? "generation.videoIssue.resumeDownload"
+                    : "generation.history.query")}
               </button>
             )}
             {onTaskAction && taskActions(job).cancel && (
