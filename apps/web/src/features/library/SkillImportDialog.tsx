@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ApiError } from "../../backend/api";
-import { useT } from "../../i18n/I18nProvider";
-import { skillSourceLabel, skillSurfaceLabel } from "./skillLabels";
+import { useI18n } from "../../i18n/I18nProvider";
+import { localizedSkillText, skillSourceLabel, skillSurfaceLabel } from "./skillLabels";
 import {
   getSkill,
   importSkill,
@@ -53,7 +53,7 @@ export function SkillImportDialog({
   onClose: () => void;
   onDone: (receipt: SkillMutationReceipt, updated: boolean) => void;
 }) {
-  const t = useT();
+  const { locale, t } = useI18n();
   const [document, setDocument] = useState<DocumentState>(EMPTY_DOCUMENT);
   const [fileName, setFileName] = useState("");
   const [preview, setPreview] = useState<SkillPreviewResult | null>(null);
@@ -182,7 +182,7 @@ export function SkillImportDialog({
             <dt>{t("library.skills.metadata")}</dt>
             <dd>
               <strong>{preview.metadata.name}</strong>
-              <p>{preview.metadata.description}</p>
+              <p>{localizedSkillText(preview.contract, "description", locale, preview.metadata.description)}</p>
             </dd>
             <dt>{t("library.skills.resources")}</dt>
             <dd>

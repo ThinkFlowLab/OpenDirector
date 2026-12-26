@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useT } from "../../i18n/I18nProvider";
+import { useI18n } from "../../i18n/I18nProvider";
 import {
   deleteSkill,
   downloadSkillExport,
@@ -11,7 +11,7 @@ import {
   trustSkill,
   type SkillDetail,
 } from "./skillClient";
-import { skillLayerLabel, skillSourceLabel, skillSurfaceLabel, skillTrustLabel } from "./skillLabels";
+import { localizedSkillText, skillLayerLabel, skillSourceLabel, skillSurfaceLabel, skillTrustLabel } from "./skillLabels";
 
 export function SkillDetailView({
   skillId,
@@ -30,7 +30,7 @@ export function SkillDetailView({
   onUpdate: (target: { id: string; version: number }) => void;
   onNotice: (message: string) => void;
 }) {
-  const t = useT();
+  const { locale, t } = useI18n();
   const [version, setVersion] = useState<number | null>(initialVersion ?? null);
   const [detail, setDetail] = useState<SkillDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -121,7 +121,7 @@ export function SkillDetailView({
         </button>
         {detail && (
           <>
-            <h3>{detail.name}</h3>
+            <h3>{localizedSkillText(detail.contract, "displayName", locale, detail.name)}</h3>
             <span className="cw-skill-badge">{skillSourceLabel(detail.source, t)}</span>
             <span className="cw-skill-badge">{skillLayerLabel(detail.layer, t)}</span>
             {detail.readOnly && (
@@ -204,7 +204,7 @@ export function SkillDetailView({
           )}
           <dl className="cw-skill-facts">
             <dt>{t("library.skills.description")}</dt>
-            <dd>{detail.description}</dd>
+            <dd>{localizedSkillText(detail.contract, "description", locale, detail.description)}</dd>
             <dt>{t("library.skills.versionLabel")}</dt>
             <dd>
               v{detail.version} · {detail.createdAt} · {detail.documentFingerprint}

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../backend/api";
-import { useT } from "../../i18n/I18nProvider";
+import { useI18n } from "../../i18n/I18nProvider";
 import { SkillDetailView } from "./SkillDetailView";
 import { SkillImportDialog } from "./SkillImportDialog";
-import { skillLayerLabel, skillSourceLabel, skillTrustLabel } from "./skillLabels";
+import { localizedSkillText, skillLayerLabel, skillSourceLabel, skillTrustLabel } from "./skillLabels";
 import {
   listSkills,
   skillErrorText,
@@ -27,7 +27,7 @@ export function SkillsPanel({
   reloadKey: number;
   onNotice: (message: string) => void;
 }) {
-  const t = useT();
+  const { locale, t } = useI18n();
   const [source, setSource] = useState<SkillSourceFilter>("all");
   const [items, setItems] = useState<SkillSummary[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -183,7 +183,7 @@ export function SkillsPanel({
             onClick={() => setSelectedId(item.id)}
           >
             <span className="cw-skill-row-title">
-              <strong>{item.name}</strong>
+              <strong>{localizedSkillText(item.contract, "displayName", locale, item.name)}</strong>
               <span>{t("library.skills.version", { version: item.version })}</span>
               <span className="cw-skill-badge">{skillSourceLabel(item.source, t)}</span>
               <span className="cw-skill-badge">{skillLayerLabel(item.layer, t)}</span>
@@ -201,7 +201,7 @@ export function SkillsPanel({
                 </span>
               )}
             </span>
-            <span className="cw-skill-row-description">{item.description}</span>
+            <span className="cw-skill-row-description">{localizedSkillText(item.contract, "description", locale, item.description)}</span>
           </button>
         ))}
       </div>

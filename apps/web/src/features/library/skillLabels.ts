@@ -1,5 +1,6 @@
 import type { Translate } from "../../i18n/I18nProvider.ts";
 import type { MessageKey } from "../../i18n/types.ts";
+import type { SkillContract } from "../../contracts/generated.ts";
 
 export type SkillSourceValue = "builtin" | "user" | "project" | "workspace";
 
@@ -30,4 +31,15 @@ export function skillTrustLabel(value: string, t: Translate) {
 
 export function skillSurfaceLabel(value: "selectable" | "dependency", t: Translate) {
   return t(value === "selectable" ? "library.skills.surface.selectable" : "library.skills.surface.dependency");
+}
+
+export function localizedSkillText(
+  contract: SkillContract | null | undefined,
+  field: "displayName" | "description",
+  locale: string,
+  fallback: string,
+) {
+  const values = contract?.[field];
+  if (!values) return fallback;
+  return values[locale] ?? values["en-US"] ?? fallback;
 }

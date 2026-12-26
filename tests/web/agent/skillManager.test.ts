@@ -8,6 +8,7 @@ import {
   type SkillSummary,
 } from "../../../apps/web/src/features/library/skillClient.ts";
 import {
+  localizedSkillText,
   skillLayerLabel,
   skillSourceLabel,
   skillSurfaceLabel,
@@ -77,4 +78,15 @@ test("skill version options include the active version once in descending order"
   assert.deepEqual(skillVersionOptions(detail), [3, 2, 1]);
   const unlisted = { versions: [1], version: 2 } as unknown as SkillDetail;
   assert.deepEqual(skillVersionOptions(unlisted), [2, 1]);
+});
+
+test("skill manager selects localized contract text with fallbacks", () => {
+  const contract = {
+    displayName: { "zh-CN": "示例技能", "en-US": "Example Skill" },
+    description: { "zh-CN": "中文说明", "en-US": "English description" },
+  } as unknown as import("../../../apps/web/src/contracts/generated.ts").SkillContract;
+  assert.equal(localizedSkillText(contract, "displayName", "zh-CN", "example"), "示例技能");
+  assert.equal(localizedSkillText(contract, "description", "en-US", "raw"), "English description");
+  assert.equal(localizedSkillText(contract, "displayName", "fr-FR", "example"), "Example Skill");
+  assert.equal(localizedSkillText(null, "description", "zh-CN", "legacy"), "legacy");
 });

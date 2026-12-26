@@ -386,6 +386,14 @@ test("skill_manager", async () => {
       .getByText(label.imported(managerName), { exact: true })
       .waitFor();
     const managerRow = library.locator(`.cw-skill-row[data-skill-name="${managerName}"]`);
+    assert.equal(
+      (await managerRow.locator("strong").textContent()).trim(),
+      label.displayName,
+    );
+    assert.equal(
+      (await managerRow.locator(".cw-skill-row-description").textContent()).trim(),
+      label.displayDescription,
+    );
     await managerRow.waitFor();
     await managerRow.getByText(label.badgeUnconfirmed, { exact: true }).waitFor();
     await shoot(page, "04-manager-untrusted.png");
@@ -558,7 +566,7 @@ test("skill_manager", async () => {
     const enDetail = enLibrary.locator(".cw-skill-detail");
     await enDetail.waitFor();
     await enDetail
-      .getByRole("heading", { name: managerName, exact: true })
+      .getByRole("heading", { name: en.label.displayName, exact: true })
       .waitFor();
     await enDetail.getByRole("button", { name: en.label.update, exact: true }).waitFor();
     await enDetail.getByRole("button", { name: en.label.export, exact: true }).waitFor();
@@ -574,6 +582,12 @@ test("skill_manager", async () => {
       .click();
     const enBuiltinRow = enLibrary.locator(".cw-skill-row").first();
     await enBuiltinRow.waitFor();
+    assert.equal(
+      (await enLibrary
+        .locator('.cw-skill-row[data-skill-name="character-replacement"] strong')
+        .textContent()).trim(),
+      "Character Replacement",
+    );
     await enBuiltinRow.getByText(en.label.badgeReadOnly, { exact: true }).waitFor();
     await enBuiltinRow.click();
     const enBuiltinDetail = enLibrary.locator(".cw-skill-detail");
@@ -631,14 +645,22 @@ test("skill_manager", async () => {
       .click();
     const builtinRow = library.locator(".cw-skill-row").first();
     await builtinRow.waitFor();
+    assert.equal(
+      (await library
+        .locator('.cw-skill-row[data-skill-name="character-replacement"] strong')
+        .textContent()).trim(),
+      "人物替换",
+    );
     const builtinName = await builtinRow.getAttribute("data-skill-name");
     assert.ok(builtinName);
+    const builtinDisplayName = (await builtinRow.locator("strong").textContent()).trim();
+    assert.ok(builtinDisplayName);
     await builtinRow.getByText(label.badgeReadOnly, { exact: true }).waitFor();
     await builtinRow.click();
     const builtinDetail = library.locator(".cw-skill-detail");
     await builtinDetail.waitFor();
     await builtinDetail
-      .getByRole("heading", { name: builtinName, exact: true })
+      .getByRole("heading", { name: builtinDisplayName, exact: true })
       .waitFor();
     await builtinDetail
       .getByText(label.badgeReadOnly, { exact: true })
