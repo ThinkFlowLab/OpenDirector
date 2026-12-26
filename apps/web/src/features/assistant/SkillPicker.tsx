@@ -3,6 +3,7 @@ import { chatSkills, type ChatSkill } from "../../backend/chat.ts";
 import { useI18n } from "../../i18n/I18nProvider.tsx";
 import { CanvasIcon } from "../canvas/CanvasIcon.tsx";
 import { SKILL_SOURCE_LABELS, skillDisplayName, skillMatches } from "./skillSources.ts";
+import { subscribeSkillsChanged } from "../library/skillClient.ts";
 
 export function useSkillCatalog(projectId: string) {
   const { locale, t } = useI18n();
@@ -13,6 +14,7 @@ export function useSkillCatalog(projectId: string) {
   useEffect(() => {
     setSkills([]);
   }, [projectId, locale]);
+  useEffect(() => subscribeSkillsChanged(() => setAttempt(value => value + 1)), []);
   useEffect(() => {
     const abort = new AbortController();
     setLoading(true);

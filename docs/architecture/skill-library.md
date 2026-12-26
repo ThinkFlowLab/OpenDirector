@@ -104,6 +104,10 @@ When a turn is accepted, the complete visible catalog is resolved in one pass ov
 
 Runtime `skill_content` reads append metadata-only evidence to the turn audit as `skills.selected`, `skills.resolved`, `skills.reads` (`manifest` or `resource` with name, path, skill identity, version, fingerprint, contract digest, script trust and digest) and `skills.snapshotDigest`; audit records omit document and resource bodies.
 
+## Skill manager UI
+
+The asset library's Skills tab lists effective skills with source filters (`all`, built-in, user library, project, workspace), shadows, read-only and script-trust badges, pagination, refresh and an import entry. Import accepts a `SKILL.md`/text/JSON document or a package ZIP file, runs staged preview with contract/resource/same-name details, then imports as new or updates the previewed target with optimistic `expectedVersion`; stale versions refresh the target and tell the user to confirm again. The detail view shows versions, export ZIP, update, script confirmation, delete confirmation with durable receipts, metadata, resources, package contract and the normalized document; built-in and project rows expose no update, trust or delete actions. Chat picker entries refresh after manager changes, display contract `displayName`/`description` in the active locale with frontmatter fallback for legacy documents, and cached selections that disappeared fail with `skill_stale`; turns already accepted keep their frozen snapshot and audit evidence after deletion.
+
 ## HTTP API
 
 All routes inherit the local/loopback host check, cross-origin rejection, `X-OpenDirector-Request: 1` requirement, CSRF convention and bilingual error presentation of `/api/*`. Every skill route and skill error response sets `Cache-Control: no-store`.

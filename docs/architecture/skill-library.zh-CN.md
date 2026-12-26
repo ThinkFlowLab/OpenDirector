@@ -104,6 +104,10 @@
 
 运行时 `skill_content` 读取会把纯元数据证据追加到回合审计的 `skills.selected`、`skills.resolved`、`skills.reads`（`manifest` 或 `resource`，含名称、路径、技能身份、版本、指纹、契约摘要、脚本信任与摘要）及 `skills.snapshotDigest`；审计记录不包含文档与资源正文。
 
+## 技能管理器界面
+
+资产库的“技能”页签按来源筛选（全部、内置、用户库、工程、工作区）列出生效技能，展示遮挡、只读与脚本信任徽标，并支持分页、刷新和导入入口。导入接受 `SKILL.md`/文本/JSON 文档或技能包 ZIP 文件，先进行包含契约、资源与同名信息的预检，再按预检目标选择新建或携带乐观并发 `expectedVersion` 更新；版本过期时刷新目标并提示用户重新确认。详情页展示版本列表、导出 ZIP、更新、脚本确认、带确认步骤与持久回执的删除，以及元数据、资源、技能包契约与规范化文档；内置和工程技能不提供更新、确认脚本或删除操作。聊天技能选择器会在管理器变更后刷新，按当前语言显示契约中的 `displayName`/`description`，旧文档回退到 frontmatter；缓存中已消失的选中项返回 `skill_stale` 错误提示，而已接受回合在技能删除后仍保留冻结快照与审计证据。
+
 ## HTTP API
 
 所有路由沿用 `/api/*` 的本机/回环主机校验、跨站 Origin 拒绝、`X-OpenDirector-Request: 1` 要求、CSRF 约定与双语错误呈现。所有技能路由及技能错误响应都设置 `Cache-Control: no-store`。
