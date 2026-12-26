@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 import json
 import runpy
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -406,6 +407,30 @@ def test_repeated_deploy_is_idempotent_cancel_preserves_revision_and_retry_resum
         assert backend.installs == 1 and len(client.get('/api/model-configs').json()) == 1
 
 
+def test_deployment_attempt_and_status_revision_advance_across_retries(tmp_path):
+    backend = FakeBackend(tmp_path)
+    backend.fail_ready = True
+    route = '/api/local-models/recipes/moss-tts-nano/actions'
+    with application(tmp_path, backend) as (client, service, _):
+        first = client.post(route, json={'action': 'deploy'}).json()['deployment']
+        assert first['attempt'] == 1
+        failed = wait_state(client, first['id'], 'failed')
+        assert failed['attempt'] == 1 and failed['statusRevision'] > first['statusRevision']
+        first_revision = failed['statusRevision']
+        backend.fail_ready = False
+        retry = client.post(route, json={'action': 'deploy'}).json()['deployment']
+        assert retry['id'] == failed['id'] and retry['attempt'] == 2
+        ready = wait_state(client, first['id'], 'ready')
+        assert ready['attempt'] == 2 and ready['statusRevision'] > max(first_revision, retry['statusRevision'])
+        assert client.post(route, json={'action': 'stop', 'deploymentId': ready['id']}).status_code == 200
+        stopped = wait_state(client, first['id'], 'stopped')
+        assert stopped['attempt'] == 2 and stopped['statusRevision'] > ready['statusRevision']
+        started = client.post(route, json={'action': 'start', 'deploymentId': ready['id']}).json()['deployment']
+        assert started['attempt'] == 3
+        assert wait_state(client, first['id'], 'ready')['attempt'] == 3
+        assert service.record(first['id'])['attempt'] == 3
+
+
 def test_active_request_prevents_stopping_its_model_but_allows_other_models(tmp_path):
     with application(tmp_path) as (client, service, _):
         value = deploy(client)
@@ -663,6 +688,59 @@ def test_restart_keeps_model_identity_rotates_credentials_and_never_trusts_old_r
         assert backend.downloads == []
         assert len(client.get('/api/model-configs').json()) == 1
         assert service.configs.list()[0]['id'] == original['configId']
+
+
+def test_restart_advances_status_revision_on_restored_state(tmp_path):
+    with application(tmp_path) as (client, _, _):
+        ready = deploy(client)
+        assert ready['attempt'] == 1
+    with application(tmp_path) as (client, _, _):
+        restored = next(
+            item for item in client.get('/api/local-models').json()['deployments']
+            if item['id'] == ready['id']
+        )
+        assert restored['state'] == 'stopped'
+        assert restored['attempt'] == ready['attempt']
+        assert restored['statusRevision'] > ready['statusRevision']
+    with application(tmp_path) as (client, _, _):
+        restored_again = next(
+            item for item in client.get('/api/local-models').json()['deployments']
+            if item['id'] == ready['id']
+        )
+        assert restored_again['state'] == 'stopped'
+        assert restored_again['attempt'] == ready['attempt']
+        assert restored_again['statusRevision'] > restored['statusRevision']
+
+
+def test_crash_restart_restores_revision_above_last_observed_progress(tmp_path):
+    backend = FakeBackend(tmp_path)
+    backend.hold_download.clear()
+    crash_workspace = tmp_path / 'crash'
+    relative_state = backend.state_file.relative_to(tmp_path)
+    with application(tmp_path, backend) as (client, _, _):
+        record = client.post('/api/local-models', json={'recipeId': 'moss-image-base'}).json()
+        observed = None
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            values = client.get('/api/local-models').json()['deployments']
+            current = next(item for item in values if item['id'] == record['id'])
+            if current['state'] == 'downloading' and (current.get('progress') or {}).get('phase') == 'downloading_weights':
+                observed = current
+                break
+            time.sleep(0.01)
+        assert observed is not None
+        assert backend.state_file.exists()
+        crash_state = crash_workspace / relative_state
+        crash_state.parent.mkdir(parents=True)
+        shutil.copy2(backend.state_file, crash_state)
+    with application(crash_workspace) as (client, _, _):
+        restored = next(
+            item for item in client.get('/api/local-models').json()['deployments']
+            if item['id'] == record['id']
+        )
+        assert restored['state'] == 'stopped'
+        assert restored['attempt'] == observed['attempt']
+        assert restored['statusRevision'] > observed['statusRevision']
 
 
 def test_failure_does_not_publish_model_and_retry_reuses_download(tmp_path):
@@ -1049,6 +1127,43 @@ for _ in range(500):
         assert client.get(url.removesuffix('/actions')).json()['deployment']['state'] == 'failed'
 
 
+def test_h3_install_failure_keeps_readable_status_error_and_normalized_deployment_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+
+    def install(self: H3LiteInstaller, *, accept_license: bool, capabilities: list[str], progress) -> None:
+        raise ComfyUIError('local_h3_space', needed=12)
+
+    monkeypatch.setattr(H3LiteInstaller, 'install', install)
+    with application(tmp_path) as (client, service, _backend):
+        service.device.update(platform='Windows', arch='AMD64', supported=False)
+        engine, recipe = client.app.state.local_engines.resolve('comfyui-h3-lite')
+        response = client.post('/api/local-models/recipes/comfyui-h3-lite/actions',
+                               json={'action': 'deploy', 'acceptLicense': True})
+        assert response.status_code == 200
+        engine.worker.join(5)
+        readable = '磁盘剩余空间不足，需要约 12 GiB。'
+        assert engine.failure == readable
+        install_status = client.get('/api/local-models/recipes/comfyui-h3-lite/setup').json()['status']['install']
+        assert install_status['running'] is False
+        assert install_status['error'] == readable
+        failed = client.get('/api/local-models/recipes/comfyui-h3-lite').json()['deployment']
+        assert failed['state'] == 'failed'
+        assert failed['errorCode'] == 'local_model_download'
+        engine.failure = None
+
+        def fail_start() -> None:
+            raise OSError('boom')
+
+        monkeypatch.setattr(engine.manager, 'start', fail_start)
+        with pytest.raises(OSError):
+            asyncio.run(engine.execute(recipe, LocalAction(action='start', deployment_id=recipe.id)))
+        started = client.get('/api/local-models/recipes/comfyui-h3-lite').json()['deployment']
+        assert started['state'] == 'failed'
+        assert started['errorCode'] == 'local_model_start'
+
+
 @pytest.mark.parametrize('managed', [True, False])
 def test_comfy_recipe_actions_protect_active_jobs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, managed: bool,
@@ -1227,6 +1342,8 @@ class FixtureEngine:
                               actions=('start', 'stop'))
         self.config_id = config_id
         self.state = 'ready'
+        self.attempt = 1
+        self.status_revision = 1
 
     def recipes(self) -> list[Recipe]:
         return [self.recipe]
@@ -1240,12 +1357,16 @@ class FixtureEngine:
     async def deployment(self, recipe_id: str) -> dict[str, object]:
         assert recipe_id == self.recipe.id
         return {'id': 'fixture-install', 'recipeId': recipe_id, 'installed': True,
-                'state': self.state, 'configId': self.config_id}
+                'state': self.state, 'configId': self.config_id,
+                'attempt': self.attempt, 'statusRevision': self.status_revision}
 
     async def execute(self, recipe: Recipe, command: LocalAction) -> None:
         assert recipe == self.recipe
         assert command.deployment_id == 'fixture-install'
         self.state = {'stop': 'stopped', 'start': 'ready'}[command.action]
+        if command.action == 'start':
+            self.attempt += 1
+        self.status_revision += 1
         self.catalog_revision += 1
 
 

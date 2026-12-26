@@ -194,11 +194,14 @@ def test_moss_lifecycle_with_range_download_and_persisted_modes(tmp_path, monkey
 
     with httpx.Client(transport=httpx.MockTransport(fetch)) as client:
         installer._client = client
-        command('deploy', accelerated=False)
+        first = command('deploy', accelerated=False)
         engine.worker.join(5)
         assert not engine.installing
         record = asyncio.run(engines.deployment(moss.RECIPE_ID))
         assert record['state'] == 'ready'
+        assert record['id'] == first['id'] == moss.RECIPE_ID
+        assert record['attempt'] == first['attempt'] == 1
+        assert record['statusRevision'] > first['statusRevision']
         logs = asyncio.run(engines.logs(moss.RECIPE_ID, '', (), ''))
         assert [part['phase'] for part in logs['parts']] == ['environment', 'download', 'start', 'service']
         assert any(files[0].path in text for _, text in logs['parts'][1]['rows'])
@@ -221,9 +224,15 @@ def test_moss_lifecycle_with_range_download_and_persisted_modes(tmp_path, monkey
             command('start', accelerated=True)
         assert busy.value.code == 'local_model_busy'
         assert asyncio.run(engines.deployment(moss.RECIPE_ID))['state'] == 'ready'
-        assert command('stop')['state'] == 'stopped'
+        stopped = command('stop')
+        assert stopped['state'] == 'stopped'
+        assert stopped['attempt'] == record['attempt'] == 1
+        assert stopped['statusRevision'] > record['statusRevision']
         assert not MossManager(manager.root).accelerated
-        assert command('start', accelerated=True)['state'] == 'ready'
+        started = command('start', accelerated=True)
+        assert started['state'] == 'ready'
+        assert started['attempt'] == 2
+        assert started['statusRevision'] > stopped['statusRevision']
         assert 'moss_sft_4step_rank_64_lora' in requests[-1]
         assert MossManager(manager.root).accelerated
         updated, = engine.connections()
@@ -233,9 +242,12 @@ def test_moss_lifecycle_with_range_download_and_persisted_modes(tmp_path, monkey
         assert not engine.connections()
         assert all((manager.layout.models / item.path).exists() for item in files)
         monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 1024 ** 3)
-        command('deploy')
+        redeployed = command('deploy')
+        assert redeployed['id'] == moss.RECIPE_ID and redeployed['attempt'] == 3
         engine.worker.join(5)
-        assert asyncio.run(engines.deployment(moss.RECIPE_ID))['state'] == 'ready'
+        final_record = asyncio.run(engines.deployment(moss.RECIPE_ID))
+        assert final_record['state'] == 'ready'
+        assert final_record['attempt'] == 3
         assert len(requests) == len(files)
         assert command('remove') is None
         assert not engine.cached_weight().inUse
@@ -251,9 +263,31 @@ def test_moss_deployment_progress(tmp_path, step, state):
     engine.progress = lambda: {'step': step, 'downloaded': 12, 'total': 24}
     record = asyncio.run(engine.deployment(moss.RECIPE_ID))
     assert record['state'] == state
+    assert record['id'] == moss.RECIPE_ID
+    assert record['attempt'] == 0 and record['statusRevision'] >= 1
     if step == 'weights':
         assert record['progress']['completedBytes'] == 12
         assert record['progress']['totalBytes'] == 24
+
+
+def test_moss_package_download_to_environment_preparing_advances_status_revision(tmp_path):
+    engine = engine_for(tmp_path)
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    engine.progress = lambda: {
+        'step': 'package', 'phase': 'downloading_package', 'artifact': 'portable.7z',
+        'completedBytes': 10, 'totalBytes': 20, 'sourceHost': 'mirror.test',
+    }
+    downloading = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert downloading['id'] == moss.RECIPE_ID
+    assert downloading['state'] == 'downloading'
+    assert downloading['progress']['phase'] == 'downloading_package'
+    engine.progress = lambda: {'step': 'environment'}
+    preparing = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert preparing['id'] == downloading['id'] == moss.RECIPE_ID
+    assert preparing['state'] == 'preparing'
+    assert preparing['progress']['phase'] == 'creating_environment'
+    assert preparing['attempt'] == downloading['attempt']
+    assert preparing['statusRevision'] > downloading['statusRevision']
 
 
 def test_portable_transfer_reports_current_file_and_resets_on_retry(tmp_path, monkeypatch):
@@ -469,6 +503,253 @@ def test_moss_bad_hash_does_not_publish_weights(tmp_path, monkeypatch):
     assert not (installer.layout.models / bad.path).exists()
 
 
+def test_comfy_start_and_restart_expose_in_progress_state_during_slow_start(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+    manager = H3LiteManager()
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path), busy=lambda _: False)
+    engine = H3LiteEngine(manager, host)
+    recipe = engine.recipes()[0]
+    monkeypatch.setattr(manager, 'stop', lambda: True)
+    monkeypatch.setattr(manager, 'start', lambda: SimpleNamespace(pid=11, port=18288))
+
+    engine.register_connection = lambda *args: {}
+
+    async def run(action, expected_attempt):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_start():
+            entered.set()
+            assert release.wait(2)
+            return SimpleNamespace(pid=11, port=18288)
+
+        monkeypatch.setattr(manager, 'start', slow_start)
+        engine.failure = 'local_model_download'
+        task = asyncio.create_task(engine.execute(
+            recipe, LocalAction(action=action, deployment_id=recipe.id)))
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        during = await engine.deployment(recipe.id)
+        assert during['state'] == 'starting'
+        assert during['errorCode'] is None
+        assert during['progress']['phase'] == 'launching_process'
+        assert during['attempt'] == expected_attempt
+        release.set()
+        await task
+        return during
+
+    first = asyncio.run(run('start', 1))
+    second = asyncio.run(run('restart', 2))
+    assert second['statusRevision'] > first['statusRevision']
+
+
+def test_comfy_start_failure_reports_start_error_and_running_has_no_error_code(tmp_path, monkeypatch):
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+    manager = H3LiteManager()
+    status = {
+        'installed': True, 'env_ready': True, 'weights_bytes': 12,
+        'capabilities': {'t2v': True}, 'running': False,
+    }
+    monkeypatch.setattr(manager, 'status', lambda: status)
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path), busy=lambda _: False)
+    engine = H3LiteEngine(manager, host)
+    recipe = engine.recipes()[0]
+
+    def fail_start():
+        raise OSError('boom')
+
+    monkeypatch.setattr(manager, 'start', fail_start)
+    with pytest.raises(OSError):
+        asyncio.run(engine.execute(recipe, LocalAction(action='start', deployment_id=recipe.id)))
+    failed = asyncio.run(engine.deployment(recipe.id))
+    assert failed['state'] == 'failed'
+    assert failed['errorCode'] == 'local_model_start'
+    status['running'] = True
+    running = asyncio.run(engine.deployment(recipe.id))
+    assert running['state'] == 'running'
+    assert running['errorCode'] is None
+    status['running'] = False
+    failed_again = asyncio.run(engine.deployment(recipe.id))
+    assert failed_again['state'] == 'failed'
+    assert failed_again['errorCode'] == 'local_model_start'
+
+
+def test_moss_start_and_restart_expose_in_progress_state_during_slow_start(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    recipe, = engine.recipes()
+    monkeypatch.setattr(engine.manager, 'stop', lambda: True)
+
+    async def run(action, expected_attempt):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_start(accelerated):
+            entered.set()
+            assert release.wait(2)
+
+        engine.start_and_connect = slow_start
+        engine.failure = 'local_model_download'
+        task = asyncio.create_task(engine.execute(
+            recipe, LocalAction(action=action, deployment_id=moss.RECIPE_ID)))
+        while not entered.is_set():
+            await asyncio.sleep(0.01)
+        during = await engine.deployment(moss.RECIPE_ID)
+        assert during['state'] == 'starting'
+        assert during['errorCode'] is None
+        assert during['progress']['phase'] == 'launching_process'
+        assert during['attempt'] == expected_attempt
+        release.set()
+        await task
+        return during
+
+    first = asyncio.run(run('start', 1))
+    second = asyncio.run(run('restart', 2))
+    assert second['statusRevision'] > first['statusRevision']
+
+
+def test_moss_busy_start_check_does_not_expose_starting_state_or_rewind_counters(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    recipe, = engine.recipes()
+    manager = engine.manager
+    manager.layout.root.mkdir(parents=True, exist_ok=True)
+    manager.layout.state.write_text('{"accelerated": false}', encoding='utf-8')
+    status = {
+        'installed': True, 'env_ready': True, 'weights_bytes': 12,
+        'capabilities': {'t2i': True}, 'running': True,
+    }
+    monkeypatch.setattr(manager, 'status', lambda: status)
+    engine._begin_attempt()
+    before = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert before['state'] == 'ready' and before['attempt'] == 1
+
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def running():
+        calls.append('running')
+        entered.set()
+        assert release.wait(5)
+        return Running(11, 18288, 0)
+
+    monkeypatch.setattr(manager.supervisor, 'running', running)
+
+    async def scenario():
+        task = asyncio.create_task(engine.execute(
+            recipe, LocalAction(action='start', deployment_id=moss.RECIPE_ID, accelerated=True)))
+        for _ in range(200):
+            if entered.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert entered.is_set()
+        try:
+            during = await engine.deployment(moss.RECIPE_ID)
+            assert during['state'] == 'ready'
+            assert during['attempt'] == before['attempt']
+            assert during['statusRevision'] == before['statusRevision']
+        finally:
+            release.set()
+        with pytest.raises(ProjectError) as busy:
+            await task
+        assert busy.value.code == 'local_model_busy'
+        return during, await engine.deployment(moss.RECIPE_ID)
+
+    during, after = asyncio.run(scenario())
+    assert calls == ['running']
+    assert after['state'] == 'ready' and after['errorCode'] is None
+    assert after['attempt'] == during['attempt'] == before['attempt']
+    assert after['statusRevision'] == during['statusRevision'] == before['statusRevision']
+
+
+def test_moss_busy_start_after_transition_keeps_counters_monotonic(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    recipe, = engine.recipes()
+    manager = engine.manager
+    status = {
+        'installed': True, 'env_ready': True, 'weights_bytes': 12,
+        'capabilities': {'t2i': True}, 'running': True,
+    }
+    monkeypatch.setattr(manager, 'status', lambda: status)
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: Running(11, 18288, 0))
+    engine._begin_attempt()
+    before = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert before['state'] == 'ready' and before['attempt'] == 1
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    def busy_start(accelerated):
+        entered.set()
+        assert release.wait(5)
+        raise ProjectError('busy', 409, code='local_model_busy')
+
+    monkeypatch.setattr(engine, 'start_and_connect', busy_start)
+
+    async def scenario():
+        task = asyncio.create_task(engine.execute(
+            recipe, LocalAction(action='start', deployment_id=moss.RECIPE_ID, accelerated=True)))
+        for _ in range(200):
+            if entered.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert entered.is_set()
+        try:
+            during = await engine.deployment(moss.RECIPE_ID)
+            assert during['state'] == 'starting'
+            assert during['attempt'] == before['attempt'] + 1
+        finally:
+            release.set()
+        with pytest.raises(ProjectError) as busy:
+            await task
+        assert busy.value.code == 'local_model_busy'
+        return during, await engine.deployment(moss.RECIPE_ID)
+
+    during, after = asyncio.run(scenario())
+    assert after['state'] == 'ready' and after['errorCode'] is None
+    assert after['attempt'] == during['attempt']
+    assert after['statusRevision'] >= during['statusRevision']
+
+
+def test_engine_revision_counters_survive_restart(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    engine._begin_attempt()
+    engine.worker = SimpleNamespace(is_alive=lambda: True)
+    engine.progress = lambda: {'step': 'environment'}
+    first = asyncio.run(engine.deployment(moss.RECIPE_ID))
+    assert first['attempt'] == 1
+    engine.worker = None
+
+    restarted = engine_for(tmp_path)
+    restarted.worker = SimpleNamespace(is_alive=lambda: True)
+    restarted.progress = lambda: {'step': 'environment'}
+    second = asyncio.run(restarted.deployment(moss.RECIPE_ID))
+    assert second['id'] == first['id'] == moss.RECIPE_ID
+    assert second['attempt'] == first['attempt'] == 1
+    assert second['statusRevision'] > first['statusRevision']
+
+    monkeypatch.setenv('OPENDIRECTOR_LOCAL_H3_ROOT', str(tmp_path / 'h3'))
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path), busy=lambda _: False)
+    manager = H3LiteManager()
+    monkeypatch.setattr(manager, 'status', lambda: {
+        'installed': False, 'env_ready': True, 'weights_bytes': 12,
+        'capabilities': {'t2v': True}, 'running': False,
+    })
+    comfy = H3LiteEngine(manager, host)
+    comfy._begin_attempt()
+    before = asyncio.run(comfy.deployment(comfy.recipes()[0].id))
+    assert before['attempt'] == 1
+    manager_after = H3LiteManager()
+    monkeypatch.setattr(manager_after, 'status', lambda: {
+        'installed': False, 'env_ready': True, 'weights_bytes': 12,
+        'capabilities': {'t2v': True}, 'running': False,
+    })
+    comfy_after = H3LiteEngine(manager_after, host)
+    after = asyncio.run(comfy_after.deployment(comfy_after.recipes()[0].id))
+    assert after['attempt'] == before['attempt'] == 1
+    assert after['statusRevision'] > before['statusRevision']
 def _small_runtime(monkeypatch, extra_bytes=8 * 1024 * 1024):
     chunk = 1024 * 1024
     portable_payload = b'p' * (3 * chunk)
