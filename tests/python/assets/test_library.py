@@ -682,32 +682,43 @@ def test_startup_collect_preserves_active_legacy_sidecar_less_staging(tmp_path):
     assert not legacy_temp.exists()
 
 
-def test_startup_collect_reclaims_legacy_staging_only_after_retirement_marker(tmp_path):
+def test_startup_collect_preserves_legacy_sidecar_less_staging(tmp_path):
     state = tmp_path / '.opendirector'
     store = LibraryStore(state)
     store.write(LibraryIndex())
-    old_legacy = store.blobs / '.library-retired1.tmp'
-    old_legacy.write_bytes(b'retired')
-    old = time.time() - 7 * 24 * 60 * 60
+    old_legacy = store.blobs / '.library-old00001.tmp'
+    old_legacy.write_bytes(b'old legacy')
+    old = time.time() - 30 * 24 * 60 * 60
     os.utime(old_legacy, (old, old))
     fresh_legacy = store.blobs / '.library-fresh001.tmp'
-    fresh_legacy.write_bytes(b'fresh')
-    reopened = LibraryStore(state)
-    assert old_legacy.is_file()
-    assert fresh_legacy.is_file()
+    fresh_legacy.write_bytes(b'fresh legacy')
     original_index = store.index_path.read_text(encoding='utf-8')
-    marker = store.root / library_store_module.LEGACY_STAGING_MARKER
-    marker.write_text('retired\n', encoding='utf-8')
+
+    reopened = LibraryStore(state)
+    assert reopened.maintenance_pending is False
+    assert old_legacy.read_bytes() == b'old legacy'
+    assert fresh_legacy.read_bytes() == b'fresh legacy'
+    assert store.index_path.read_text(encoding='utf-8') == original_index
+
     store.index_path.unlink()
-    LibraryStore(state)
+    missing = LibraryStore(state)
+    assert missing.maintenance_pending is True
     assert old_legacy.is_file()
     assert fresh_legacy.is_file()
+    assert not store.index_path.exists()
+
+    store.index_path.write_text('{broken', encoding='utf-8')
+    damaged = LibraryStore(state)
+    assert damaged.maintenance_pending is True
+    assert old_legacy.is_file()
+    assert fresh_legacy.is_file()
+    assert store.index_path.read_text(encoding='utf-8') == '{broken'
+
     store.index_path.write_text(original_index, encoding='utf-8')
-    retired = LibraryStore(state)
-    assert retired.maintenance_pending is False
-    assert not old_legacy.exists()
-    assert not fresh_legacy.exists()
-    assert marker.is_file()
+    restored = LibraryStore(state)
+    assert restored.maintenance_pending is False
+    assert old_legacy.read_bytes() == b'old legacy'
+    assert fresh_legacy.read_bytes() == b'fresh legacy'
 
 
 def test_maintenance_pending_retries_after_index_recovery(tmp_path, monkeypatch):
@@ -905,6 +916,44 @@ def test_maintenance_retry_single_flight_skips_duplicate_attempt(tmp_path, monke
     assert result == [True]
     assert store.maintenance_pending is False
     assert len(calls) == 1
+
+
+def test_pending_read_fails_closed_on_held_library_lock(tmp_path, monkeypatch):
+    state = tmp_path / '.opendirector'
+    seed = LibraryStore(state)
+    seed.write(LibraryIndex())
+    orphan = seed.blobs / ('2' * 64)
+    orphan.write_bytes(b'orphan')
+    legacy = seed.blobs / '.library-old00001.tmp'
+    legacy.write_bytes(b'legacy')
+    store = LibraryStore(state, maintain=False)
+    calls = []
+    original = LibraryStore._attempt_maintenance
+
+    def counted(self, *, lock_timeout):
+        calls.append(lock_timeout)
+        return original(self, lock_timeout=lock_timeout)
+
+    monkeypatch.setattr(LibraryStore, '_attempt_maintenance', counted)
+    holder = FileLock(str(store.root / library_store_module.LOCK))
+    holder.acquire()
+    try:
+        started = time.monotonic()
+        with pytest.raises(ProjectError) as captured:
+            store.read()
+        elapsed = time.monotonic() - started
+    finally:
+        holder.release()
+    error = captured.value
+    assert error.code == 'storage_busy'
+    assert error.status == 409
+    assert str(error) == '库索引暂时不可用，请稍后重试。'
+    assert elapsed < 2.0
+    assert calls == [0.0]
+    assert store.maintenance_pending is True
+    assert orphan.is_file()
+    assert legacy.is_file()
+    assert store.index_path.is_file()
 
 
 def test_automatic_maintenance_retry_fails_closed_on_lock_contention(tmp_path):

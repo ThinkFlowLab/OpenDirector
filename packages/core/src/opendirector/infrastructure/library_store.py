@@ -35,7 +35,6 @@ MAX_ITEMS = 100000
 STAGING_PREFIX = '.library-stage-'
 STAGING_SUFFIX = '.tmp'
 LEGACY_STAGING_PREFIX = '.library-'
-LEGACY_STAGING_MARKER = 'legacy-staging.retired'
 MAINTENANCE_RETRY_BASE_SECONDS = 1.0
 MAINTENANCE_RETRY_MAX_SECONDS = 60.0
 
@@ -71,7 +70,6 @@ class LibraryStore:
         self.root = Path(state_dir) / 'library'
         self.blobs = self.root / BLOBS
         self.index_path = self.root / INDEX
-        self.legacy_staging_marker = self.root / LEGACY_STAGING_MARKER
         self.root.mkdir(parents=True, exist_ok=True)
         self.blobs.mkdir(parents=True, exist_ok=True)
         self.lock = FileLock(self.root / LOCK, timeout=15)
@@ -348,12 +346,6 @@ class LibraryStore:
                         staging_lock.release()
                     finally:
                         lock_path.unlink(missing_ok=True)
-            if self.legacy_staging_marker.is_file() and not self.legacy_staging_marker.is_symlink():
-                for path in entries:
-                    if not path.is_file() or path.is_symlink() or not self._is_legacy_staging(path.name):
-                        continue
-                    path.unlink(missing_ok=True)
-                    removed.append(path.name)
             for path in entries:
                 if not path.is_file() or path.is_symlink() or not self._is_staging_lock(path.name):
                     continue
