@@ -96,7 +96,8 @@ def reference_upload(data, mime, name):
 def _missing_latents(value):
     error = value.get('error') if isinstance(value, dict) else None
     message = (error or {}).get('message') if isinstance(error, dict) else (value or {}).get('detail') if isinstance(value, dict) else None
-    return isinstance(message, str) and ('continue_from' in message or 'cached latents' in message)
+    return (isinstance(message, str) and 'continue_from' in message
+            and ('cached latents' in message or 'is unknown or has not completed' in message))
 
 
 def _continuation_failure(stage):
@@ -221,7 +222,7 @@ class VllmOmniGeneration:
                                 return 'mp4', pending
                         return 'mp4', await self._download(client, config, url + '/content', recovery_cache)
                     if status in {'failed', 'cancelled', 'expired'}:
-                        if status == 'failed' and _missing_latents(value):
+                        if status == 'failed' and task.get('videoMode') == 'continuation' and _missing_latents(value):
                             raise _continuation_failure(stage)
                         raise provider_failure(value, stage=stage, http_status=status_code, secrets=secrets)
                     if status not in {'queued', 'in_progress'}:

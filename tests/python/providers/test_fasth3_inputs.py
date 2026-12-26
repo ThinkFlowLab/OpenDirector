@@ -561,6 +561,26 @@ def check_a_clip_the_service_no_longer_holds_is_explained(answer):
         run(store, task, handle)
 
 
+@pytest.mark.parametrize('stage,message', [
+    pytest.param('submit', 'continue_from is not supported by this model.', id='unsupported-model'),
+    pytest.param('submit', 'continue_from must be a video id returned by POST /v1/videos.', id='invalid-source-id'),
+    pytest.param('poll', 'MiniMax H3 continue_from must be a non-empty video id', id='empty-source-id'),
+])
+def test_a_rejected_continuation_is_not_reported_as_a_lost_cache(stage, message):
+    store, task = fixture(SOURCE_JOB)
+
+    def handle(request):
+        if request.method == 'POST':
+            if stage == 'submit':
+                return httpx.Response(400, json={'detail': message})
+            return httpx.Response(200, json={'id': 'video_gen_2'})
+        return httpx.Response(200, json={'status': 'failed', 'error': {'message': message}})
+
+    with pytest.raises(GenerationError) as failure:
+        run(store, task, handle)
+    assert '接续缓存' not in failure.value.details.message and failure.value.details.stage == stage
+
+
 # Fasth3 video edit
 
 def test_fasth3_shaped_models_provide_local_redraw_only():
