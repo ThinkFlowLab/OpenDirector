@@ -279,7 +279,7 @@ def test_skill_endpoint_does_not_require_bundled_runtime_install(tmp_path, monke
         response = client.get(path + '/assistant/skills')
         assert response.status_code == 200
         assert isinstance(response.json(), list)
-        assert all(set(item) == {'name', 'description', 'source'} for item in response.json())
+        assert all(set(item) == {'name', 'description', 'source', 'displayName'} for item in response.json())
 
 def test_jiuwenswarm_readiness_uses_the_executable_installation_resolved(monkeypatch):
     """Only runtime.installation() is mocked: the resolved path must reach the CLI call."""
