@@ -465,7 +465,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
     openModelSettings("image");
     return new Promise(resolve => { canvasEntry.current = resolve; });
   }
-  const { viewChatResult, locateCanvasItem } = useChatResultLocation(rt, requestCanvasEntry);
+  const { viewChatResult, locateCanvasItem, placeDocument } = useChatResultLocation(rt, requestCanvasEntry);
 
   const waitForCanvasFrame = () =>
     new Promise<void>((resolve) =>
@@ -2298,6 +2298,7 @@ export function WorkspaceView({ rt, editingState, editSession }: {
           onPreviewResult={setPreview}
           onViewResultOnCanvas={viewChatResult}
           onLocateCanvasItem={locateCanvasItem}
+          onPlaceDocument={placeDocument}
           onEditResult={rt.openProjectEditor}
           onFocusCanvasNode={(id): CanvasNodeState => {
             const current = historyRef.current.present;

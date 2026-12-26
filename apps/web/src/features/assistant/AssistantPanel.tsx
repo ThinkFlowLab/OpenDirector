@@ -132,6 +132,7 @@ export function AssistantPanel({
   onPreviewResult,
   onViewResultOnCanvas,
   onLocateCanvasItem,
+  onPlaceDocument,
   onEditResult,
   onFocusCanvasNode,
   onRevealCanvasNode,
@@ -169,6 +170,7 @@ export function AssistantPanel({
   onOpenProjectTimeline: (itemId: string) => Promise<void>;
   onPreviewResult: (asset: Asset) => void;
   onEditResult: (target: ProjectEditorTarget, signal?: AbortSignal) => Promise<void>;
+  onPlaceDocument: (asset: ChatAsset) => Promise<void>;
   onLocateCanvasItem: (itemId: string) => void;
   onViewResultOnCanvas: (asset: Asset, itemId?: string | null) => Promise<void>;
   onFocusCanvasNode?: (nodeId: string) => CanvasNodeState | void;
@@ -213,6 +215,8 @@ export function AssistantPanel({
   const skillCatalog = useSkillCatalog(documentId);
   const [slashQuery, setSlashQuery] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
+  const [placing, setPlacing] = useState<string | null>(null);
+  const placementError = useRef<string | null>(null);
   const [dismissedDecisionIds, setDismissedDecisionIds] = useState<ReadonlySet<string>>(() => new Set());
   const [questionDraftState, setQuestionDraft] = useState<{
     scope: string;
@@ -300,6 +304,7 @@ export function AssistantPanel({
   latest.current = { value, selectedNodes, open, showSuggestions, lockedIds, answerScope };
   const currentRuntime = chat.runtimes.find((item) => item.id === (value.runtime ?? "default"));
   const missingAgentModel = needsAgentModel(chat.loaded, currentRuntime, !!chat.agent);
+  const documents = value.assets.filter(asset => chatDocumentFormat(asset.name));
   const referenceDisabled = locked || chat.changing || chat.sending || Boolean(answerScope);
   const sessionDisabledReason = readOnly ? t("canvas.workspace.preview.mode") : chat.changing
     ? t("assistant.sessions.disabled.switching")
@@ -1082,6 +1087,32 @@ export function AssistantPanel({
             submitComposer();
           }}
         >
+          {!answerScope && documents.length > 0 && (
+            <div className="cw-document-actions">
+              {documents.map(asset => (
+                <button key={asset.id} type="button" title={asset.name}
+                  disabled={referenceDisabled || !!placing}
+                  onClick={async event => {
+                    if (event.detail > 1) return;
+                    if (chat.error === placementError.current) chat.setError("");
+                    placementError.current = null;
+                    setPlacing(asset.id);
+                    try {
+                      await onPlaceDocument(asset);
+                    } catch (error) {
+                      placementError.current = error instanceof Error ? error.message : t("assistant.panel.insertReferenceFailed");
+                      chat.setError(placementError.current);
+                    } finally {
+                      setPlacing(null);
+                    }
+                  }}>
+                  <CanvasIcon name="text" size={15} />
+                  <span>{asset.name}</span>
+                  {t(placing === asset.id ? "assistant.reference.loading" : "assistant.panel.placeDocument")}
+                </button>
+              ))}
+            </div>
+          )}
           {staged && !answerScope && (stagedCount > 0 || scriptSource) && (
             <div
               className="cw-pending-references"
