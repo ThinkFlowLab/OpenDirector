@@ -16,12 +16,20 @@ const ENGLISH_DESCRIPTION =
   "A local creation canvas for organizing assets, editing images, arranging timelines and previewing scenes.";
 
 function localeScript(html: string): string {
-  const scripts = [
-    ...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi),
-  ].map((match) => match[1]);
-  const script = scripts.find((value) => value.includes("opendirector.locale.v1"));
-  assert.ok(script);
-  return script;
+  const lower = html.toLowerCase();
+  let cursor = 0;
+  while (cursor < lower.length) {
+    const open = lower.indexOf("<script", cursor);
+    if (open === -1) break;
+    const openEnd = lower.indexOf(">", open + 7);
+    if (openEnd === -1) break;
+    const close = lower.indexOf("</script", openEnd + 1);
+    if (close === -1) break;
+    const script = html.slice(openEnd + 1, close);
+    if (script.includes("opendirector.locale.v1")) return script;
+    cursor = close + 8;
+  }
+  assert.fail("locale boot script not found");
 }
 
 function runBoot(
