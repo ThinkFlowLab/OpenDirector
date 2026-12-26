@@ -176,6 +176,30 @@ try {
         await requestButton.click();
         await Promise.all([canvasSeen.promise, draftSeen.promise]);
         await preview1.root.getByText(copy.preparing, { exact: true }).waitFor();
+        const preparing = preview1.root.locator(".cw-handoff-status");
+        for (const viewport of [{ width: 1280, height: 840 }, { width: 1440, height: 900 }]) {
+          await preview1.page.setViewportSize(viewport);
+          await preview1.page.evaluate(() => new Promise(requestAnimationFrame));
+          const preparingMetrics = await preparing.evaluate((element) => {
+            const text = element.querySelector("span") ?? element;
+            const style = getComputedStyle(text);
+            return {
+              text: element.textContent,
+              title: element.getAttribute("title"),
+              scrollWidth: text.scrollWidth,
+              clientWidth: text.clientWidth,
+              textOverflow: style.textOverflow,
+              visible: element.getBoundingClientRect().width > 0,
+            };
+          });
+          assert.equal(preparingMetrics.text, copy.preparing);
+          assert.equal(preparingMetrics.title, copy.preparing);
+          assert.equal(preparingMetrics.visible, true);
+          assert.equal(preparingMetrics.textOverflow, "ellipsis");
+          assert.ok(preparingMetrics.scrollWidth <= preparingMetrics.clientWidth + 1,
+            `${locale} @ ${viewport.width}x${viewport.height}: handoff preparing text must be fully readable, not clipped: ${JSON.stringify(preparingMetrics)}`);
+        }
+        await preview1.page.setViewportSize({ width: 1280, height: 840 });
         assert.equal(await a.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "edit");
         assert.equal(await preview1.page.getByTestId("canvas-workspace").getAttribute("data-edit-mode"), "preview");
         await preview1.page.waitForTimeout(150);
