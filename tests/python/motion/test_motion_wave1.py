@@ -1723,7 +1723,7 @@ def test_motion_director_search_language_and_honest_non_rollback_warning(tmp_pat
                                         {
                                             "html": '<div data-clip-id="c1">水墨</div>',
                                             "css": '[data-clip-id="c1"]{position:absolute;inset:0;}',
-                                            "script": "ctx.stage.dataset.v = String(ctx.t);",
+                                            "script": "ctx.root.dataset.v = String(ctx.t);",
                                         }
                                     ),
                                 },
@@ -1756,7 +1756,7 @@ def test_motion_director_search_language_and_honest_non_rollback_warning(tmp_pat
                             {
                                 "id": "ps-1",
                                 "type": "function",
-                                "function": {"name": "patch_script", "arguments": json.dumps({"script": "ctx.stage.dataset.v = '2';"})},
+                                "function": {"name": "patch_script", "arguments": json.dumps({"script": "ctx.root.dataset.v = '2';"})},
                             }
                         ],
                     },
@@ -1893,7 +1893,7 @@ def test_cli_motion_render_publishes_linked_result_to_source_motion_node(
                         "</div>"
                     ),
                     "css": "",
-                    "script": "ctx.stage.style.opacity = String(0.6 + 0.4 * Math.min(1, ctx.t));",
+                    "script": "ctx.root.style.opacity = String(0.6 + 0.4 * Math.min(1, ctx.t));",
                 },
             },
         }
