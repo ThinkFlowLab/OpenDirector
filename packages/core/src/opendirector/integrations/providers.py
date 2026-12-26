@@ -30,12 +30,13 @@ from opendirector.integrations.bigmodel_video import BigModelVideoGeneration
 from opendirector.integrations.openrouter import OpenRouterGeneration
 from opendirector.integrations.vllm_omni import VllmOmniGeneration, download_omni_video, _continuation_failure, _missing_latents, _upload, continuation_rejection, timeline_guide_parts, reference_upload
 from opendirector.integrations.fasth3 import generation_fields as fasth3_generation_fields
-from opendirector.integrations.comfyui import ComfyLocalGeneration, ComfyMossGeneration
+from opendirector.integrations.comfyui import ComfyH3ImageGeneration, ComfyLocalGeneration, ComfyMossGeneration
 from opendirector.integrations.vllm_omni_image import VllmOmniImageGeneration
 from opendirector.integrations.model_adapters import (BailianImages, BailianSpeech, BigModelImages, MinimaxH3Images, MinimaxSpeech, MossImages, MossSpeech, OpenAISpeech,
                                                     VllmOmniMusic, VllmOmniScore, ZhipuSpeech, image_parts)
 from opendirector.domain.providers.capabilities import ImageRequest, MusicRequest, ScoreRequest, SpeechRequest
 from opendirector.media.probe import require_ffprobe
+from opendirector.ports.execution import report_generation_activity
 
 
 class GeneratedArtifact(NamedTuple):
@@ -72,6 +73,7 @@ class GenerationProviders(VolcengineGeneration):
         self.opendev_magi = OpenDevMagiGeneration(store, transport, 5, (5, 5))
         self.vllm_omni = VllmOmniGeneration(store, transport, poll_interval, retry_delays)
         self.comfyui = ComfyLocalGeneration(store, transport, poll_interval)
+        self.comfy_image = ComfyH3ImageGeneration(store, poll_interval)
         self.comfy_moss = ComfyMossGeneration(store, poll_interval)
         self.vllm_omni_image = VllmOmniImageGeneration(store, transport, poll_interval)
         self.minimax_image = MinimaxH3Images(transport, poll_interval)
@@ -91,6 +93,8 @@ class GenerationProviders(VolcengineGeneration):
         if config and config.get('protocol') == 'opendev_magi':
             return self.opendev_magi
         if config and config.get('protocol') == 'comfyui':
+            if config['kind'] == 'image' and config['modelId'] == self.comfy_image.model_id:
+                return self.comfy_image
             return self.comfy_moss if config['kind'] == 'image' else self.comfyui
         if config and config.get('protocol') == 'happywan_video':
             return self.happywan_video
@@ -359,6 +363,7 @@ class GenerationProviders(VolcengineGeneration):
                             raise provider_failure(value, stage='poll', http_status=200, secrets=secrets)
                         if value.get('status') not in {'queued', 'in_progress', 'running'}:
                             raise protocol_failure('poll')
+                        report_generation_activity(stage='queued' if value['status'] == 'queued' else 'running')
                         await asyncio.sleep(self.poll_interval)
                 if kind == 'audio' and task['parameters'].get('creation_type') == 'music':
                     params = task['parameters']

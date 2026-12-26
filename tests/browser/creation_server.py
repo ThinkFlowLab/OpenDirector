@@ -21,7 +21,9 @@ import uvicorn
 from opendirector.application.creation.creation_generation import CreationGeneration
 from opendirector.domain.projects import ProjectError, identifier
 from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector.ports.execution import report_generation_activity
 from opendirector_api.main import create_app
 from opendirector.application.media_tools.tool_operations import TOOLS, Output
 from opendirector.domain.providers.capabilities import Segment, MediaResult
@@ -193,6 +195,8 @@ class FixtureProvider:
         self.gate.set()
         self.gate_video_only = False
         self.fail_next_video_submit = None
+        self.fail_next_image = False
+        self.next_image_color = None
         self.calls = []
 
     def validate(self, kind, config):
@@ -211,9 +215,16 @@ class FixtureProvider:
             raise transport_failure('submit', timeout=True)
         if args.workshop_fixture:
             await submitted('workshop-fixture-'+task['id'])
+            report_generation_activity()
+        elif config.get('protocol') not in {'happywan_video', 'runninghub'}:
+            await submitted('fixture-'+task['id'])
+            report_generation_activity()
         if not self.gate_video_only or task['kind'] == 'video':
             await self.gate.wait()
         await asyncio.sleep(.2)
+        if task['kind'] == 'image' and self.fail_next_image:
+            self.fail_next_image = False
+            raise ProjectError('Fixture image failure')
         if config.get('protocol') == 'happywan_video':
             return await happywan_video(config, task, submitted)
         if config.get('protocol') == 'runninghub':
@@ -233,7 +244,9 @@ class FixtureProvider:
             return 'wav', data
         image = BytesIO()
         size = tuple(map(int, task['parameters']['size'].split('x'))) if config['modelId'] == 'parameters-image' or args.workshop_fixture else (320, 240)
-        Image.new('RGB', size, 'purple').save(image, 'PNG')
+        color = self.next_image_color or 'purple'
+        self.next_image_color = None
+        Image.new('RGB', size, color).save(image, 'PNG')
         return 'png', image.getvalue()
 
     async def cancel(self, config, external_task_id):
@@ -268,6 +281,7 @@ if args.http_generation_fixture:
 assistant_gate = asyncio.Event()
 assistant_gate.set()
 assistant_contexts = []
+failed_continuations = set()
 if args.assistant_fixture:
     from opendirector.agent.gateway import ToolGateway
     from opendirector_api import agent
@@ -277,6 +291,88 @@ if args.assistant_fixture:
         if run.runtime == 'codex' and not run.runtime_model:
             yield {'type': 'model', 'model': 'gpt-fixture'}
         prompt = run.messages[-1]['content'].partition('\n')[0]
+        retry_question = run.task_stage == 'resuming' and '重试后再问时长' in run.messages[-1]['content']
+        if retry_question and run.turn_id not in failed_continuations:
+            failed_continuations.add(run.turn_id)
+            raise FileNotFoundError('Model failed to start')
+        if run.mode == 'ask' or prompt in {'自动询问时长', '自动分步验收'} or run.task_stage in {'resuming', 'executing'}:
+            gateway = ToolGateway(self.business, run)
+            try:
+                plan = run.current_plan
+                if (run.task_stage == 'planning' and prompt.startswith('分步验收')) or (
+                    run.task_stage == 'running' and prompt == '自动分步验收'
+                ):
+                    saved = await gateway.call('plan', 'update_plan', {
+                        'summary': '分步验收', 'steps': ['写入分镜', {'content': '检查结尾', 'kind': 'inspection'}],
+                    })
+                    assert saved.error is None, saved.error
+                    plan = saved.value['task']['plan']
+                    yield {'type': 'task', 'task': saved.value['task']}
+                    if run.task_stage == 'planning':
+                        return
+                if (run.task_stage == 'planning' and prompt == '请改版计划') or (
+                    run.task_stage == 'executing' and plan['summary'] == '执行前调整结尾'
+                ):
+                    await assistant_gate.wait()
+                    result = await gateway.call('plan', 'update_plan', {
+                        'summary': '已保留自定义结尾并改版计划。', 'steps': ['写入结尾'],
+                    })
+                    assert result.error is None
+                elif retry_question or run.task_stage in {'planning', 'running'} or (
+                    run.task_stage == 'executing' and plan['summary'] == '分步验收'
+                ):
+                    if run.task_stage == 'executing' or prompt == '自动分步验收':
+                        if run.task_stage == 'executing':
+                            await assistant_gate.wait()
+                        step = plan['steps'][0]
+                        result = await gateway.call(f"cli:{step['operationId']}", 'execute_command', {
+                            'type': 'asset.writeText', 'payload': {'name': 'story.md', 'text': 'Storyboard'},
+                        })
+                        assert result.error is None, result.error
+                        yield {'type': 'delta', 'text': f"执行模型 {run.model_selections['image']}"}
+                    multi = prompt.startswith('多选时长')
+                    result = await gateway.call('question', 'ask_user', {'questions': [{
+                        'id': 'duration', 'question': '请选择时长', 'multiSelect': multi,
+                        'options': [
+                            {'id': str(i), 'label': f'{i} 秒', 'impact': f'方案 {i} 的时长'} for i in range(1, 9)
+                        ] if multi else [
+                            {'id': '8', 'label': '8 秒', 'impact': '节奏紧凑'},
+                            {'id': '15', 'label': '15 秒', 'impact': '节奏舒缓'},
+                        ],
+                    }]})
+                    assert result.error is None
+                    yield {'type': 'decision', 'decision': result.value['decision'], 'task': result.value['task']}
+                    await assistant_gate.wait()
+                elif run.task_stage == 'resuming' and run.current_plan and run.current_plan['summary'] == '分步验收':
+                    yield {'type': 'delta', 'text': f"续跑模型 {run.model_selections['image']}"}
+                    await assistant_gate.wait()
+                    result = await gateway.call('revision', 'update_plan', {'summary': '重新写入分镜'})
+                    assert result.error is not None
+                elif run.task_stage == 'resuming':
+                    assert '12 秒，自定义结尾' in run.messages[-1]['content']
+                    result = await gateway.call('plan', 'update_plan', {'summary': '按 12 秒，自定义结尾制定计划。'})
+                    assert result.error is None
+                    yield {'type': 'delta', 'text': '按 12 秒，自定义结尾制定计划。'}
+                elif run.task_stage == 'executing' and plan['summary'] == '已保留自定义结尾并改版计划。':
+                    await assistant_gate.wait()
+                    step = run.current_plan['steps'][0]
+                    result = await gateway.call(f"cli:{step['operationId']}", 'execute_command', {
+                        'type': 'asset.writeText', 'payload': {'name': 'ending.md', 'text': 'Ending'},
+                    })
+                    assert result.error is None, result.error
+                    yield {'type': 'delta', 'text': '已写入结尾。'}
+                elif run.task_stage == 'executing':
+                    yield {'type': 'delta', 'text': '已开始按确认计划执行。'}
+                    await assistant_gate.wait()
+                    step = run.current_plan['steps'][0]
+                    result = await gateway.call(f"cli:{step['operationId']}", 'execute_command', {
+                        'type': 'artifact.publish',
+                        'payload': {'path': 'missing.txt', 'name': 'missing.txt', 'expectedKind': 'text'},
+                    })
+                    assert result.error is not None and result.retryable, result
+            finally:
+                await gateway.close()
+            return
         if prompt == '工作区拒绝测试':
             from opendirector.agent.deepseek import access_failure
             raise access_failure(run.work_directory(), 'dsh_workspace_denied')
@@ -301,6 +397,13 @@ if args.assistant_fixture:
             yield {'type': 'delta', 'text': f'Here it is: [Linked item]({target})'}
             await assistant_gate.wait()
             return
+        if run.runtime == 'codex' and prompt.startswith('Codex fixture: '):
+            from opendirector.agent.native import text_events
+            code = prompt.removeprefix('Codex fixture: ')
+            if code == 'invalid_config':
+                yield {'type': 'delta', 'text': 'Partial response.'}
+            text_events('codex', {'type': 'turn.failed', 'error': {
+                'code': code, 'message': 'private-fixture-diagnostic'}})
         if prompt == 'Result card: timeline':
             # A timeline-only delivery uses the same command and run ledger as an Agent turn.
             editor_id, item_id = str(uuid4()), str(uuid4())
@@ -411,6 +514,14 @@ async def recover_with_dispatch_gate(self, project_id, job_id, *args, **kwargs):
 
 
 CreationGeneration.recover = recover_with_dispatch_gate
+creation_projects_instances = []
+creation_projects_init = CreationProjects.__init__
+
+def capture_creation_projects(self, *args, **kwargs):
+    creation_projects_init(self, *args, **kwargs)
+    creation_projects_instances.append(self)
+
+CreationProjects.__init__ = capture_creation_projects
 app = create_app(store, generation_provider=None if args.http_generation_fixture else provider)
 
 
@@ -457,6 +568,10 @@ async def legacy_fixture(request: Request):
 async def gate(request: Request):
     value = await request.json()
     provider.gate_video_only = value.get('videoOnly') is True
+    if value.get('failNextImage') is True:
+        provider.fail_next_image = True
+    if value.get('imageColor') in {'purple', 'orange', 'blue', 'green'}:
+        provider.next_image_color = value['imageColor']
     if args.workshop_fixture and value.get('failVideoSubmit'):
         provider.fail_next_video_submit = value['failVideoSubmit']
     if value.get('open') is True:
@@ -464,6 +579,24 @@ async def gate(request: Request):
     else:
         provider.gate.clear()
     return dict(open=provider.gate.is_set())
+
+
+@app.post('/api/creation-test-activity')
+async def test_activity(request: Request):
+    value = await request.json()
+    project_id, job_id = str(value['projectId']), str(value['jobId'])
+    activity = {}
+    if value.get('stage') in {'queued', 'running'}:
+        activity['stage'] = value['stage']
+    if isinstance(value.get('confirmedAt'), int):
+        activity['confirmedAt'] = value['confirmedAt']
+    activity_store = creation_projects_instances[-1].execution.activity
+    if activity:
+        activity_store[(project_id, job_id)] = activity
+    else:
+        activity_store.pop((project_id, job_id), None)
+    app.state.event_hub.publish_job_activity(project_id, job_id, activity or None)
+    return {'ok': True}
 
 
 @app.post('/api/creation-test-dispatch-gate')

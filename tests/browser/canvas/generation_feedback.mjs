@@ -207,6 +207,178 @@ test("generation_feedback", async () => {
           "PASS video: immediate feedback, double click, effective mode, result and reload",
         );
       }
+      {
+        const { page, id, state, submit, cancel, overlay } = await setup();
+        const assetBytes = async (assetId) => {
+          const response = await fetch(
+            `${api}/api/creation/projects/${id}/assets/${assetId}/content`,
+            { headers: { "X-OpenDirector-Request": "1" } },
+          );
+          assert.ok(response.ok, await response.clone().text());
+          return [...new Uint8Array(await response.arrayBuffer())];
+        };
+        const displayedBytes = async () =>
+          until(async () => {
+            const src = await page.evaluate(() => {
+              const image = document.querySelector(
+                ".react-flow__node .cw-image-preview",
+              );
+              return image instanceof HTMLImageElement &&
+                image.complete &&
+                image.naturalWidth > 0
+                ? image.src
+                : null;
+            });
+            if (!src) return null;
+            return page.evaluate(async (source) => {
+              const response = await fetch(source);
+              return [...new Uint8Array(await response.arrayBuffer())];
+            }, src);
+          });
+        const publishActivity = (jobId, stage, confirmedAt) =>
+          call("/api/creation-test-activity", {
+            projectId: id,
+            jobId,
+            ...(stage ? { stage } : {}),
+            ...(confirmedAt === undefined ? {} : { confirmedAt }),
+          });
+        await call("/api/creation-test-gate", { open: false, imageColor: "orange" });
+        await submit.click();
+        const firstJob = await until(async () => {
+          const snapshot = await state();
+          const job = snapshot.jobs[0];
+          return job?.externalTaskId?.startsWith("fixture-") ? job : null;
+        });
+        await overlay.waitFor();
+        await until(
+          async () => (await overlay.getAttribute("data-liveness")) === "confirmed",
+        );
+        const elapsed = overlay.locator(".cw-generating-elapsed");
+        await elapsed.waitFor();
+        const firstElapsed = await elapsed.textContent();
+        assert.match(firstElapsed, /^\d{2}:\d{2}$/);
+        await until(async () => (await elapsed.textContent()) !== firstElapsed);
+        assert.match(
+          await overlay.locator(".cw-generating-liveness").textContent(),
+          /最近确认/,
+        );
+        assert.ok(await cancel.isVisible());
+        if (await submit.count()) assert.equal(await submit.isEnabled(), false);
+
+        await publishActivity(firstJob.id, "queued", Date.now());
+        await until(async () => (await overlay.getAttribute("data-phase")) === "queued");
+        assert.equal(await overlay.getAttribute("data-service-stage"), "queued");
+        await overlay.getByText("排队中", { exact: true }).waitFor();
+        assert.equal((await state()).jobs[0].liveStage, "queued");
+
+        await publishActivity(firstJob.id, "running", Date.now());
+        await until(
+          async () =>
+            (await overlay.getAttribute("data-phase")) === "generating" &&
+            (await overlay.getAttribute("data-service-stage")) === "running",
+        );
+        await overlay.getByText("模型服务正在执行任务", { exact: true }).waitFor();
+        assert.equal((await state()).jobs[0].liveStage, "running");
+
+        await publishActivity(
+          firstJob.id,
+          "running",
+          Date.now() - 60_000,
+        );
+        await until(async () => (await overlay.getAttribute("data-liveness")) === "stale");
+        assert.match(
+          await overlay.locator(".cw-generating-liveness").textContent(),
+          /仍在检查/,
+        );
+        assert.ok(await cancel.isVisible());
+
+        await call("/api/creation-test-gate", { open: true });
+        await until(async () => (await state()).jobs[0]?.status === "succeeded");
+        await overlay.waitFor({ state: "hidden" });
+        let snapshot = await state();
+        const firstSpec = snapshot.generationSpecs.find(
+          (spec) => spec.id === snapshot.jobs[0].inputSnapshot.spec.id,
+        );
+        const firstResult = snapshot.results.find(
+          (result) => result.id === firstSpec.currentResultId,
+        );
+        assert.ok(firstResult);
+        assert.equal(snapshot.jobs[0].adopted, true);
+        assert.equal(snapshot.jobs[0].liveStage, undefined);
+        assert.equal(snapshot.jobs[0].liveConfirmedAt, undefined);
+        const firstBytes = await assetBytes(firstResult.asset.assetId);
+        assert.deepEqual(await displayedBytes(), firstBytes);
+
+        await call("/api/creation-test-gate", { open: false, imageColor: "blue" });
+        await submit.click();
+        const secondJob = await until(async () => {
+          const current = await state();
+          const job = current.jobs[1];
+          return current.jobs.length === 2 &&
+            job?.externalTaskId?.startsWith("fixture-")
+            ? job
+            : null;
+        });
+        await overlay.waitFor();
+        assert.ok(
+          (await overlay.getAttribute("class")).includes("cw-generating-with-asset"),
+        );
+        await until(
+          async () => (await overlay.getAttribute("data-liveness")) === "confirmed",
+        );
+        await overlay.locator(".cw-generating-elapsed").waitFor();
+        await publishActivity(secondJob.id, "running", Date.now());
+        await until(
+          async () => (await overlay.getAttribute("data-service-stage")) === "running",
+        );
+        await call("/api/creation-test-gate", { open: true });
+        await until(async () => (await state()).jobs[1]?.status === "succeeded");
+        await overlay.waitFor({ state: "hidden" });
+        snapshot = await state();
+        const secondSpec = snapshot.generationSpecs.find(
+          (spec) => spec.id === snapshot.jobs[1].inputSnapshot.spec.id,
+        );
+        const secondResult = snapshot.results.find(
+          (result) => result.id === secondSpec.currentResultId,
+        );
+        assert.ok(secondResult);
+        const secondBytes = await assetBytes(secondResult.asset.assetId);
+        assert.notDeepEqual(firstBytes, secondBytes);
+        assert.deepEqual(await displayedBytes(), secondBytes);
+
+        await call("/api/creation-test-gate", { open: false, failNextImage: true });
+        await submit.click();
+        const failedJob = await until(async () => {
+          const current = await state();
+          const job = current.jobs[2];
+          return current.jobs.length === 3 &&
+            job?.externalTaskId?.startsWith("fixture-")
+            ? job
+            : null;
+        });
+        await overlay.waitFor();
+        await overlay.locator(".cw-generating-elapsed").waitFor();
+        await until(
+          async () => (await overlay.getAttribute("data-liveness")) === "confirmed",
+        );
+        await call("/api/creation-test-gate", { open: true });
+        await until(async () => (await state()).jobs[2]?.status === "failed");
+        await overlay.waitFor({ state: "hidden" });
+        snapshot = await state();
+        assert.match(snapshot.jobs[2].errorDetails?.message ?? "", /Fixture image failure/);
+        assert.equal(
+          snapshot.generationSpecs.find(
+            (spec) => spec.id === snapshot.jobs[1].inputSnapshot.spec.id,
+          ).currentResultId,
+          secondSpec.currentResultId,
+        );
+        assert.deepEqual(await displayedBytes(), secondBytes);
+        await until(() => submit.isEnabled());
+        await page.close();
+        console.log(
+          "PASS image feedback: elapsed, confirmed stages, stale hint, repeat, failure and displayed/saved image parity",
+        );
+      }
       // Accepted jobs and their terminal status do not wait for unrelated tool reads.
       {
         const { page, state, submit, cancel, overlay } = await setup();

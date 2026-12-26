@@ -3,6 +3,17 @@ import type { GenerationJob } from "./generationHistory.ts";
 import type { CanvasNode } from "../providers/model.ts";
 import { expectedDuration } from "./generationDurations.ts";
 
+export function videoIssuesByNode(jobs: readonly GenerationJob[]) {
+  const seen = new Set<string>();
+  const issues = new Map<string, GenerationJob>();
+  for (const job of jobs) {
+    if (job.tool || job.outputKind !== "video" || seen.has(job.nodeId)) continue;
+    seen.add(job.nodeId);
+    if (job.videoIssue) issues.set(job.nodeId, job);
+  }
+  return issues;
+}
+
 /** Display ownership may differ from the source retained by task/history APIs. */
 export function jobActivities(
   jobs: readonly GenerationJob[],
@@ -36,9 +47,18 @@ export function jobActivities(
       job.request?.kind ??
       "image";
     const runningPhase: GenerationPhase = transcription ? "transcribing" : "generating";
+    const liveStage =
+      job.liveStage === "queued" || job.liveStage === "running"
+        ? job.liveStage
+        : undefined;
     const phase: GenerationPhase = finishing
       ? "finishing"
-      : job.activityPhase ?? (job.taskId ? runningPhase : "preparing");
+      : job.activityPhase ??
+        (job.taskId
+          ? liveStage === "queued"
+            ? "queued"
+            : runningPhase
+          : "preparing");
     return [
       {
         documentId,
@@ -48,6 +68,12 @@ export function jobActivities(
           ? undefined
           : expectedDuration(job.durationKey ?? `tool:${job.tool?.tool}`, kind),
         phase,
+        ...(typeof job.liveConfirmedAt === "number"
+          ? { confirmedAt: job.liveConfirmedAt }
+          : {}),
+        ...(liveStage && phase !== "finishing"
+          ? { serviceStage: liveStage }
+          : {}),
       },
     ];
   });
@@ -61,6 +87,8 @@ export type GenerationPhase =
   | "generating"
   | "transcribing"
   | "finishing";
+
+export type GenerationServiceStage = "queued" | "running";
 
 import type { MessageKey } from "../../i18n/types.ts";
 
@@ -80,6 +108,8 @@ export interface ActiveGeneration {
   /** Wall-clock start and expected duration, for the estimated progress ring. */
   startedAt?: number;
   expectedMs?: number;
+  confirmedAt?: number;
+  serviceStage?: GenerationServiceStage;
 }
 
 export interface NodeGenerationActivity {
@@ -87,10 +117,14 @@ export interface NodeGenerationActivity {
   count: number;
   startedAt?: number;
   expectedMs?: number;
+  confirmedAt?: number;
+  serviceStage?: GenerationServiceStage;
 }
 
 export function generationPhase(
-  task: Pick<BackendTask, "status" | "phase">,
+  task: Pick<BackendTask, "status" | "phase"> & {
+    liveStage?: "queued" | "running" | null;
+  },
 ): GenerationPhase | null {
   if (task.status === "queued") return "queued";
   if (task.status !== "running") return null;
@@ -107,8 +141,39 @@ export function generationPhase(
     case "adopt":
       return "finishing";
     default:
-      return "generating";
+      return task.liveStage === "queued" ? "queued" : "generating";
   }
+}
+
+export const GENERATION_STALE_MS = 30_000;
+
+export interface GenerationLiveness {
+  stale: boolean;
+  seconds: number;
+}
+
+export const GENERATION_LIVENESS_KEYS = {
+  confirmed: "generation.activity.confirmed",
+  stale: "generation.activity.stale",
+} as const;
+
+export function generationLabelKey(
+  activity: NodeGenerationActivity,
+): MessageKey {
+  if (activity.phase === "generating") {
+    if (activity.serviceStage === "queued") return "generation.activity.queued";
+    if (activity.serviceStage === "running") return "generation.activity.running";
+  }
+  return GENERATION_LABELS[activity.phase];
+}
+
+export function generationLiveness(
+  activity: Pick<NodeGenerationActivity, "confirmedAt">,
+  now: number,
+): GenerationLiveness | null {
+  if (activity.confirmedAt === undefined || !Number.isFinite(now)) return null;
+  const age = Math.max(0, now - activity.confirmedAt);
+  return { stale: age >= GENERATION_STALE_MS, seconds: Math.floor(age / 1000) };
 }
 
 const PRIORITY: Record<GenerationPhase, number> = {
@@ -137,6 +202,19 @@ export function generationActivities(
     const expectedMs = [previous?.expectedMs, run.expectedMs].filter(
       (value): value is number => value !== undefined,
     );
+    const confirmedAt = [previous?.confirmedAt, run.confirmedAt].filter(
+      (value): value is number => value !== undefined,
+    );
+    const stagePriority: Record<GenerationServiceStage, number> = {
+      queued: 0,
+      running: 1,
+    };
+    const serviceStage =
+      previous?.serviceStage && run.serviceStage
+        ? stagePriority[previous.serviceStage] > stagePriority[run.serviceStage]
+          ? previous.serviceStage
+          : run.serviceStage
+        : run.serviceStage ?? previous?.serviceStage;
     nodes.set(run.nodeId, {
       count: (previous?.count ?? 0) + 1,
       phase:
@@ -145,6 +223,8 @@ export function generationActivities(
           : run.phase,
       ...(startedAt.length ? { startedAt: Math.min(...startedAt) } : {}),
       ...(expectedMs.length ? { expectedMs: Math.max(...expectedMs) } : {}),
+      ...(confirmedAt.length ? { confirmedAt: Math.max(...confirmedAt) } : {}),
+      ...(serviceStage ? { serviceStage } : {}),
     });
   }
   return nodes;
