@@ -111,6 +111,8 @@ class InfrastructureGateway:
             if store is None:
                 store = LibraryStore(key)
                 self._libraries[key] = store
+            elif store.maintenance_pending:
+                store.maintain()
             return store
 
     def skill_library(self, state_dir: Path):

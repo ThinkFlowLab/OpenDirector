@@ -12,6 +12,7 @@ bytes are removed only when no item references them any more (invariant L5).
 import hashlib
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -30,8 +31,10 @@ INDEX = 'index.json'
 BLOBS = 'blobs'
 LOCK = 'library.lock'
 MAX_ITEMS = 100000
-STAGING_PREFIX = '.library-'
+STAGING_PREFIX = '.library-stage-'
 STAGING_SUFFIX = '.tmp'
+LEGACY_STAGING_PREFIX = '.library-'
+LEGACY_STAGING_RETENTION_SECONDS = 24 * 60 * 60
 
 logger = logging.getLogger(__name__)
 
@@ -68,14 +71,20 @@ class LibraryStore:
         self.root.mkdir(parents=True, exist_ok=True)
         self.blobs.mkdir(parents=True, exist_ok=True)
         self.lock = FileLock(self.root / LOCK, timeout=15)
+        self.maintenance_pending = False
         self.maintain()
 
     # -- index -------------------------------------------------------------
 
-    def read(self) -> LibraryIndex:
+    def _read(self) -> LibraryIndex:
         if not self.index_path.exists():
             return LibraryIndex()
         return LibraryIndex.model_validate(read_json(self.index_path))
+
+    def read(self) -> LibraryIndex:
+        if self.maintenance_pending:
+            self.maintain()
+        return self._read()
 
     def write(self, index: LibraryIndex) -> None:
         write_json(self.index_path, index.model_dump(mode='json'))
@@ -146,11 +155,69 @@ class LibraryStore:
     def _staging_lock_path(path: Path) -> Path:
         return path.with_name(path.name + '.lock')
 
+    @staticmethod
+    def _is_managed_blob(name: str) -> bool:
+        return len(name) == 64 and all(char in '0123456789abcdef' for char in name)
+
+    @staticmethod
+    def _is_new_staging(name: str) -> bool:
+        return name.startswith(STAGING_PREFIX) and name.endswith(STAGING_SUFFIX)
+
+    @classmethod
+    def _is_legacy_staging(cls, name: str) -> bool:
+        return (name.startswith(LEGACY_STAGING_PREFIX)
+                and not name.startswith(STAGING_PREFIX)
+                and name.endswith(STAGING_SUFFIX))
+
+    @staticmethod
+    def _is_staging_lock(name: str) -> bool:
+        return (name.startswith(LEGACY_STAGING_PREFIX)
+                and name.endswith(STAGING_SUFFIX + '.lock'))
+
+    def _managed_names_present(self) -> bool:
+        for path in self.blobs.iterdir():
+            if (self._is_managed_blob(path.name)
+                    or self._is_new_staging(path.name)
+                    or self._is_legacy_staging(path.name)
+                    or self._is_staging_lock(path.name)):
+                return True
+        return False
+
+    def _read_maintenance_index(self) -> LibraryIndex:
+        if self.index_path.is_symlink():
+            raise ProjectError('库索引不能是符号链接。', 409, code='library_index_invalid')
+        if not self.index_path.exists():
+            if self._managed_names_present():
+                raise ProjectError('库索引缺失，无法确认素材引用。', 409, code='library_index_missing')
+            return LibraryIndex()
+        if not self.index_path.is_file():
+            raise ProjectError('库索引必须是常规文件。', 409, code='library_index_invalid')
+        raw = read_json(self.index_path)
+        if not isinstance(raw, dict):
+            raise ProjectError('库索引格式无效。', 409, code='library_index_invalid')
+        if any(key not in raw for key in ('version', 'revision', 'items')):
+            raise ProjectError('库索引缺少必要字段。', 409, code='library_index_invalid')
+        if type(raw['version']) is not int or raw['version'] != 1:
+            raise ProjectError('库索引版本无效。', 409, code='library_index_invalid')
+        if type(raw['revision']) is not int or raw['revision'] < 1:
+            raise ProjectError('库索引修订号无效。', 409, code='library_index_invalid')
+        if not isinstance(raw['items'], dict):
+            raise ProjectError('库索引条目无效。', 409, code='library_index_invalid')
+        index = LibraryIndex.model_validate(raw)
+        for sha in index.referenced():
+            blob = self.blob_path(sha)
+            if not blob.is_file() or blob.is_symlink():
+                raise ProjectError('库索引引用的素材副本缺失。', 409, code='library_index_invalid')
+        return index
+
     def maintain(self) -> list[str] | None:
+        self.maintenance_pending = True
         try:
             with self.lock:
-                index = self.read()
-                return self.collect(index)
+                index = self._read_maintenance_index()
+                removed = self.collect(index)
+            self.maintenance_pending = False
+            return removed
         except Exception:
             logger.exception('library.maintenance.failed')
             return None
@@ -165,16 +232,13 @@ class LibraryStore:
         with self.lock:
             entries = list(self.blobs.iterdir())
             for path in entries:
-                if not path.is_file() or path.is_symlink() or path.name.startswith('.'):
+                if not path.is_file() or path.is_symlink() or not self._is_managed_blob(path.name):
                     continue
                 if path.name not in keep:
                     path.unlink(missing_ok=True)
                     removed.append(path.name)
             for path in entries:
-                if not path.is_file() or path.is_symlink():
-                    continue
-                if not (path.name.startswith(STAGING_PREFIX)
-                        and path.name.endswith(STAGING_SUFFIX)):
+                if not path.is_file() or path.is_symlink() or not self._is_new_staging(path.name):
                     continue
                 lock_path = self._staging_lock_path(path)
                 staging_lock = FileLock(lock_path)
@@ -190,11 +254,20 @@ class LibraryStore:
                         staging_lock.release()
                     finally:
                         lock_path.unlink(missing_ok=True)
+            now_seconds = time.time()
             for path in entries:
-                if not path.is_file() or path.is_symlink():
+                if not path.is_file() or path.is_symlink() or not self._is_legacy_staging(path.name):
                     continue
-                if not (path.name.startswith(STAGING_PREFIX)
-                        and path.name.endswith(STAGING_SUFFIX + '.lock')):
+                try:
+                    age = now_seconds - path.stat().st_mtime
+                except OSError:
+                    continue
+                if age < LEGACY_STAGING_RETENTION_SECONDS:
+                    continue
+                path.unlink(missing_ok=True)
+                removed.append(path.name)
+            for path in entries:
+                if not path.is_file() or path.is_symlink() or not self._is_staging_lock(path.name):
                     continue
                 temporary = path.with_name(path.name[:-len('.lock')])
                 if temporary.exists():

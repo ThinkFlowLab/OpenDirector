@@ -4,6 +4,7 @@ Every test names the invariant it defends (docs/ASSET-LIBRARY-DESIGN.md §5).
 """
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import threading
 import time
@@ -17,6 +18,7 @@ import pytest
 from opendirector.application.library.creation_assets import CreationAssets
 from opendirector.application.library.library import Library
 from opendirector.domain.creation.commands import parse_command
+from opendirector.domain.creation.library import LibraryIndex, LibraryMediaMetadata, LibraryOrigin
 from opendirector.domain.projects import ProjectError
 from opendirector.infrastructure import library_store as library_store_module
 from opendirector.infrastructure.creation_projects import CreationProjects
@@ -394,7 +396,7 @@ def test_startup_collect_removes_orphan_after_index_write_failure(tmp_path, monk
     writer.abort()
     assert (blobs / orphan).is_file()
     assert orphan not in library.store.index_path.read_text(encoding='utf-8')
-    stale = blobs / '.library-stale.tmp'
+    stale = blobs / '.library-stage-stale.tmp'
     stale.write_bytes(b'stale partial upload')
 
     restarted = make_client_case(make_app_case(tmp_path, make_store_case(tmp_path)))
@@ -415,14 +417,15 @@ def test_startup_collect_removes_orphan_after_index_write_failure(tmp_path, monk
 def test_startup_collect_removes_stale_staging_temp_and_sidecar(tmp_path):
     state = tmp_path / '.opendirector'
     store = LibraryStore(state)
+    store.write(LibraryIndex())
     blobs = store.blobs
-    with_sidecar = blobs / '.library-abandoned.tmp'
+    with_sidecar = blobs / '.library-stage-abandoned.tmp'
     with_sidecar.write_bytes(b'partial')
-    sidecar = blobs / '.library-abandoned.tmp.lock'
+    sidecar = blobs / '.library-stage-abandoned.tmp.lock'
     sidecar.write_bytes(b'')
-    plain = blobs / '.library-another.tmp'
+    plain = blobs / '.library-stage-another.tmp'
     plain.write_bytes(b'partial')
-    stale_sidecar = blobs / '.library-orphan.tmp.lock'
+    stale_sidecar = blobs / '.library-stage-orphan.tmp.lock'
     stale_sidecar.write_bytes(b'')
 
     LibraryStore(state)
@@ -435,8 +438,9 @@ def test_startup_collect_removes_stale_staging_temp_and_sidecar(tmp_path):
 def test_startup_collect_preserves_in_flight_upload_staging(tmp_path):
     projects = make_store_case(tmp_path)
     library = Library(CreationProjects(projects))
+    library.store.write(LibraryIndex())
     blobs = library.store.blobs
-    stale = blobs / '.library-abandoned.tmp'
+    stale = blobs / '.library-stage-abandoned.tmp'
     stale.write_bytes(b'abandoned')
     writer = library.begin_upload('stream.png', 'image/png')
     payload = png('magenta')
@@ -460,9 +464,10 @@ def test_startup_collect_preserves_in_flight_upload_staging(tmp_path):
 def test_startup_collect_waits_for_library_lock(tmp_path):
     state = tmp_path / '.opendirector'
     store = LibraryStore(state)
+    store.write(LibraryIndex())
     orphan = store.blobs / ('b' * 64)
     orphan.write_bytes(b'orphan')
-    stale = store.blobs / '.library-locked.tmp'
+    stale = store.blobs / '.library-stage-locked.tmp'
     stale.write_bytes(b'stale')
 
     holder = FileLock(str(store.root / 'library.lock'))
@@ -497,6 +502,7 @@ def test_startup_collect_fails_closed_on_unreadable_index(tmp_path):
     store.index_path.write_text('{broken', encoding='utf-8')
 
     reopened = LibraryStore(state)
+    assert reopened.maintenance_pending is True
     assert orphan.is_file()
     assert reopened.index_path.read_text(encoding='utf-8') == '{broken'
     create_app(make_store_case(tmp_path))
@@ -534,6 +540,7 @@ def test_library_store_reused_by_services_and_canvas_commands(tmp_path, monkeypa
         assert receipt.status == 'applied', receipt.issues
     assert len(calls) == 1
 
+    first.store.write(LibraryIndex())
     orphan = first.store.blobs / ('d' * 64)
     orphan.write_bytes(b'orphan')
     reopened = LibraryStore(tmp_path / '.opendirector')
@@ -545,3 +552,185 @@ def test_library_store_reused_by_services_and_canvas_commands(tmp_path, monkeypa
     assert third.store is not reopened
     assert third.store is not first.store
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize('scenario', [
+    'missing-index', 'empty-object', 'missing-items', 'missing-version',
+    'malformed', 'truncated', 'dangling-symlink', 'symlink',
+    'invalid-item', 'dangling-reference',
+])
+def test_startup_collect_fails_closed_without_complete_persisted_index(tmp_path, scenario):
+    projects = make_store_case(tmp_path)
+    client = make_client_case(make_app_case(tmp_path, projects))
+    active_payload = png('red')
+    trashed_payload = png('blue')
+    active = upload(client, active_payload, 'active.png').json()
+    trashed = upload(client, trashed_payload, 'trashed.png').json()
+    assert client.post('/api/library/items/trash', json={'itemIds': [trashed['id']]}).status_code == 200
+    store = Library(CreationProjects(projects)).store
+    blobs = store.blobs
+    orphan_payload = b'orphan bytes'
+    orphan = digest(orphan_payload)
+    (blobs / orphan).write_bytes(orphan_payload)
+    arbitrary = blobs / 'notes.txt'
+    arbitrary.write_bytes(b'keep arbitrary')
+    original_index = store.index_path.read_text(encoding='utf-8')
+    if scenario == 'missing-index':
+        store.index_path.unlink()
+    elif scenario == 'empty-object':
+        store.index_path.write_text('{}', encoding='utf-8')
+    elif scenario == 'missing-items':
+        store.index_path.write_text('{"version":1,"revision":2}', encoding='utf-8')
+    elif scenario == 'missing-version':
+        store.index_path.write_text('{"revision":1,"items":{}}', encoding='utf-8')
+    elif scenario == 'malformed':
+        store.index_path.write_text('{broken', encoding='utf-8')
+    elif scenario == 'truncated':
+        store.index_path.write_text(original_index[:len(original_index) // 2], encoding='utf-8')
+    elif scenario == 'dangling-symlink':
+        store.index_path.unlink()
+        try:
+            store.index_path.symlink_to(tmp_path / 'missing-index.json')
+        except OSError:
+            pytest.skip('symlinks unavailable')
+    elif scenario == 'symlink':
+        target = tmp_path / 'index-target.json'
+        target.write_text(original_index, encoding='utf-8')
+        store.index_path.unlink()
+        try:
+            store.index_path.symlink_to(target)
+        except OSError:
+            pytest.skip('symlinks unavailable')
+    elif scenario == 'invalid-item':
+        data = json.loads(original_index)
+        item_id = next(iter(data['items']))
+        data['items'][item_id] = {}
+        store.index_path.write_text(json.dumps(data), encoding='utf-8')
+    elif scenario == 'dangling-reference':
+        data = json.loads(original_index)
+        item_id = next(iter(data['items']))
+        data['items'][item_id]['blob'] = 'f' * 64
+        store.index_path.write_text(json.dumps(data), encoding='utf-8')
+
+    reopened = LibraryStore(tmp_path / '.opendirector')
+    assert reopened.maintenance_pending is True
+    assert (blobs / orphan).is_file()
+    assert (blobs / active['blob']).is_file()
+    assert (blobs / trashed['blob']).is_file()
+    assert arbitrary.read_bytes() == b'keep arbitrary'
+
+    if store.index_path.is_symlink():
+        store.index_path.unlink()
+    store.index_path.write_text(original_index, encoding='utf-8')
+    restored = LibraryStore(tmp_path / '.opendirector')
+    assert restored.maintenance_pending is False
+    assert not (blobs / orphan).exists()
+    assert arbitrary.read_bytes() == b'keep arbitrary'
+    assert restored.read_blob(active['blob']) == active_payload
+    assert restored.read_blob(trashed['blob']) == trashed_payload
+
+
+def test_startup_collect_reclaims_orphan_from_initialized_empty_index(tmp_path, monkeypatch):
+    projects = CreationProjects(make_store_case(tmp_path))
+    library = Library(projects)
+    library.store.write(LibraryIndex())
+    payload = b'first upload bytes'
+    orphan = digest(payload)
+    writer = library.begin_upload('first.bin', 'application/octet-stream')
+    writer.write(payload)
+    with monkeypatch.context() as patch:
+        def fail_write(*args, **kwargs):
+            raise OSError('simulated index write failure')
+        patch.setattr(library_store_module, 'write_json', fail_write)
+        with pytest.raises(OSError, match='simulated index write failure'):
+            writer.finish()
+    writer.abort()
+    assert (library.store.blobs / orphan).is_file()
+    reopened = LibraryStore(tmp_path / '.opendirector')
+    assert not (reopened.blobs / orphan).exists()
+    assert reopened.maintenance_pending is False
+
+
+def test_startup_collect_preserves_active_legacy_sidecar_less_staging(tmp_path):
+    state = tmp_path / '.opendirector'
+    writer_store = LibraryStore(state)
+    blobs = writer_store.blobs
+    legacy_temp = blobs / '.library-legacy12.tmp'
+    payload = png('teal')
+    with legacy_temp.open('wb') as stream:
+        stream.write(payload[:8])
+        stream.flush()
+        maintenance = LibraryStore(state)
+        assert maintenance.maintenance_pending is True
+        assert legacy_temp.is_file()
+        assert legacy_temp.stat().st_size == 8
+        stream.write(payload[8:])
+        stream.flush()
+        os.fsync(stream.fileno())
+    sha = digest(payload)
+    os.replace(legacy_temp, writer_store.blob_path(sha))
+    item = writer_store.new_asset(
+        sha, 'legacy.png', 'image/png', LibraryOrigin(type='upload'),
+        LibraryMediaMetadata(mimeType='image/png', size=len(payload)))
+    with writer_store.transaction() as tx:
+        tx.index = Library._with_item(tx.index, item)
+    refreshed = LibraryStore(state)
+    assert refreshed.maintenance_pending is False
+    assert refreshed.read_blob(sha) == payload
+    assert refreshed.read().items[item.id].blob == sha
+    assert not legacy_temp.exists()
+
+
+def test_startup_collect_retires_old_legacy_staging_but_keeps_fresh_legacy(tmp_path):
+    state = tmp_path / '.opendirector'
+    store = LibraryStore(state)
+    store.write(LibraryIndex())
+    retired = store.blobs / '.library-retired1.tmp'
+    retired.write_bytes(b'retired')
+    old = time.time() - library_store_module.LEGACY_STAGING_RETENTION_SECONDS - 60
+    os.utime(retired, (old, old))
+    fresh = store.blobs / '.library-fresh001.tmp'
+    fresh.write_bytes(b'fresh')
+    reopened = LibraryStore(state)
+    assert not retired.exists()
+    assert fresh.is_file()
+
+
+def test_maintenance_pending_retries_after_index_recovery(tmp_path, monkeypatch):
+    from opendirector.application.library.subject_library import SubjectLibrary
+    from opendirector.wiring import configure_runtime
+
+    state = tmp_path / '.opendirector'
+    seed = LibraryStore(state)
+    seed.write(LibraryIndex())
+    orphan = seed.blobs / ('e' * 64)
+    orphan.write_bytes(b'orphan')
+    original_index = seed.index_path.read_text(encoding='utf-8')
+    seed.index_path.write_text('{broken', encoding='utf-8')
+    configure_runtime()
+    projects = CreationProjects(make_store_case(tmp_path))
+    calls = []
+    original = LibraryStore.maintain
+
+    def counted(self):
+        calls.append(self.root)
+        return original(self)
+
+    monkeypatch.setattr(LibraryStore, 'maintain', counted)
+    first = Library(projects)
+    assert len(calls) == 1
+    assert first.store.maintenance_pending is True
+    assert orphan.is_file()
+
+    first.store.index_path.write_text(original_index, encoding='utf-8')
+    second = Library(projects)
+    assert second.store is first.store
+    assert len(calls) == 2
+    assert second.store.maintenance_pending is False
+    assert not orphan.exists()
+
+    third = SubjectLibrary(projects)
+    assert third.library.store is first.store
+    assert len(calls) == 2
+    assert second.store.read().items == {}
+    assert len(calls) == 2
