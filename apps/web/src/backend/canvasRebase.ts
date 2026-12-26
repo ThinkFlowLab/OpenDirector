@@ -48,17 +48,39 @@ function equal(a: unknown, b: unknown): boolean {
 const fields = new Map(Object.entries(groups).flatMap(([group, keys]) =>
   keys.map((key) => [key, group as Group] as const)));
 
-function comparisonParts(node: CanvasNode) {
+function canonicalSettings(node: CanvasNode) {
   const settings = node.data.settings;
   if (
     !settings?.mode ||
     !["image", "video", "audio"].includes(node.type) ||
-    settings.mode !== node.type
-  ) return parts(node);
-  return parts({
+    settings.mode !== node.type ||
+    node.data.kind !== node.type
+  ) return settings;
+  return generationEditSettings(node);
+}
+
+function canonicalNode(node: CanvasNode) {
+  const settings = canonicalSettings(node);
+  return {
     ...node,
-    data: { ...node.data, settings: generationEditSettings(node) },
-  });
+    zIndex: node.zIndex ?? 0,
+    data: {
+      ...node.data,
+      ...(settings !== node.data.settings ? { settings: settings! } : {}),
+      promptContent: node.data.promptContent ?? [],
+      promptMentions: node.data.promptMentions ?? [],
+    },
+  } as CanvasNode;
+}
+
+function comparisonParts(node: CanvasNode) {
+  const canonical = canonicalNode(node);
+  return parts(canonical);
+}
+
+function sameRecoveredNode(a?: CanvasNode, b?: CanvasNode) {
+  if (!a || !b) return a === b;
+  return sameCanvasNode(canonicalNode(a), canonicalNode(b));
 }
 
 function parts(node: CanvasNode) {
@@ -196,7 +218,7 @@ export function rebaseCanvasDocument(base: CanvasDocument, local: CanvasDocument
   for (const id of new Set([...before.keys(), ...mine.keys(), ...theirs.keys()])) {
     const b = before.get(id), l = mine.get(id), r = theirs.get(id);
     if (!b || !l || !r) {
-      if (equal(l, r) || (!b && l && r && samePastedImage(remote.id, l, r))) continue;
+      if (sameRecoveredNode(l, r) || (!b && l && r && samePastedImage(remote.id, l, r))) continue;
       const changedLinks = b && !sameEdges(connected(base.edges, id), connected(l ? local.edges : remote.edges, id));
       if ((!equal(l, b) && !equal(r, b)) || changedLinks) {
         coupleEdges(id, connected);

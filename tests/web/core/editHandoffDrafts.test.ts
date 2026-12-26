@@ -298,6 +298,50 @@ test("a saved service model and frame edit reconciles with the projected canvas 
   }
 });
 
+test("a newly created image draft reconciles with its server projection without a conflict", () => {
+  const id = crypto.randomUUID();
+  const configId = crypto.randomUUID();
+  const node = createNode("image", { x: 330, y: 170 }, {
+    title: "Image 1",
+    settings: {
+      mode: "image", model: "Codex · Image generation", aspectRatio: "1:1",
+      durationSeconds: 5, resolution: "auto", prompt: "", count: 1,
+      audioEnabled: true, videoMode: "reference", audioCreationType: "audio",
+      audioMode: "unified", imagePreset: "none", modelConfigId: configId,
+    },
+  });
+  const base = document(id);
+  const local = { ...base, nodes: [node] };
+  const remoteNode = {
+    ...node,
+    zIndex: 0,
+    data: {
+      ...node.data,
+      promptContent: [],
+      promptMentions: [],
+      settings: {
+        mode: "image", model: "本地交互演示", aspectRatio: "1:1",
+        durationSeconds: 5, resolution: "auto", prompt: "", modelConfigId: configId,
+        count: 1, imagePreset: "none", faceEmphasis: false, imageQuality: "auto",
+      },
+    },
+  };
+  const remote = { ...base, nodes: [remoteNode] };
+  try {
+    assert.equal(writeCanvasDraft(id, local, base), true);
+    assert.equal(readCanvasDraft(remote), undefined);
+    assert.equal(hasCanvasDraft(id), false);
+
+    assert.equal(writeCanvasDraft(id, local, base), true);
+    const changed = { ...remoteNode, data: { ...remoteNode.data, title: "Other" } };
+    const conflict = readCanvasDraft({ ...remote, nodes: [changed] })!;
+    assert.equal(conflict.conflicts.length, 1);
+    assert.equal(conflict.merged.nodes[0]!.data.title, "Other");
+  } finally {
+    clearCanvasDraft(id);
+  }
+});
+
 test("a recovered canvas conflict keeps the server value pending explicit resolution", () => {
   const projectId = crypto.randomUUID();
   const node = createNode("text");
