@@ -54,13 +54,19 @@ async function checkLateRelease(locale) {
     assert.equal(await mode(original), "edit");
     assert.equal(await mode(await session(page)), "preview");
 
-    await owner.route("**/open-canvas", async route => {
+    let delayOpen = true;
+    const delayOpenOnce = async route => {
+      if (!delayOpen) return route.continue();
+      delayOpen = false;
       await owner.waitForTimeout(300);
       await route.continue();
-    }, { times: 1 });
+    };
+    await owner.route("**/open-canvas", delayOpenOnce);
     const reopened = owner.waitForResponse(response => response.url().endsWith(path + "/open-canvas"));
     await owner.reload();
-    assert.equal((await (await reopened).json()).editing.mode, "edit");
+    const reopenedResponse = await reopened;
+    assert.equal((await reopenedResponse.json()).editing.mode, "edit");
+    await owner.unroute("**/open-canvas", delayOpenOnce);
     await owner.locator('[data-edit-mode="edit"]').waitFor();
     assert.equal(await mode(await session(page)), "preview");
     assert.deepEqual(claims, []);

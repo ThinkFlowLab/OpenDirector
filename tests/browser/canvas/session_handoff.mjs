@@ -260,13 +260,20 @@ try {
       await a.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
       await preview1.page.locator('[data-testid="canvas-workspace"][data-edit-mode="preview"]').waitFor();
       const lostConfirmation = a.waitForRequest(confirmPattern);
-      await a.route(confirmPattern, route => route.abort("failed"), { times: 1 });
+      let abortConfirmation = true;
+      const abortOnce = async route => {
+        if (!abortConfirmation) return route.continue();
+        abortConfirmation = false;
+        await route.abort("failed");
+      };
+      await a.route(confirmPattern, abortOnce);
       const cancellation = a.waitForResponse(response =>
         response.url().endsWith("/confirm") && response.request().postDataJSON().accepted === false);
       await preview1.root.getByRole("button", { name: copy.request }).click();
       const lost = await lostConfirmation;
       assert.equal(lost.postDataJSON().accepted, true);
       assert.equal((await cancellation).status(), 200);
+      await a.unroute(confirmPattern, abortOnce);
       await preview1.root.getByRole("alert").waitFor();
       await until(() => a.getByTestId("canvas-workspace").evaluate(root => root.inert),
         inert => !inert, "the owner resumes input after the handoff is canceled");
