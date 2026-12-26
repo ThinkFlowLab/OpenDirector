@@ -1,4 +1,3 @@
-"""Owned child-process trees for bounded local-model installation cleanup."""
 from __future__ import annotations
 
 import os
@@ -7,7 +6,6 @@ import time
 
 
 def guard_child(process: subprocess.Popen):
-    """Place a Windows child and its descendants in a kill-on-close Job Object."""
     if os.name != 'nt':
         return None
     try:

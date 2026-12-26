@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import ntpath
 import os
 import secrets
 import signal
@@ -10,6 +11,7 @@ import socket
 import subprocess
 import threading
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,12 +20,12 @@ from filelock import FileLock, Timeout
 
 from opendirector import local_hardware
 from opendirector.local_model_paths import huggingface_paths
-from opendirector.local_h3 import hardware
-from opendirector.local_h3.errors import LocalH3Cancelled, LocalH3Error
-from opendirector.local_h3.installer import Installer, Layout, runtime_lock_path
+from opendirector.local_comfyui.errors import ComfyUICancelled, ComfyUIError
+from opendirector.local_comfyui.installer import ComfyUIInstaller, Layout, runtime_lock_path
 
 logger = logging.getLogger(__name__)
 DEFAULT_START_TIMEOUT = 240.0
+VramArgs = Sequence[str] | Callable[[], Sequence[str]]
 
 _AUTH_NODE = '''"""Loopback token gate for the managed OpenDirector runtime."""
 import os
@@ -115,8 +117,9 @@ def _terminate(pid: int) -> None:
 
 def _guard_child(process: subprocess.Popen):
     """Kill the runtime with its parent on Windows, even without a clean exit."""
-    from opendirector.local_h3.process_tree import guard_child
+    from opendirector.local_comfyui.process_tree import guard_child
     return guard_child(process)
+
 
 def low_memory_args() -> list[str]:
     """Pinned memory and async offload need more RAM than a 32 GB laptop has."""
@@ -124,12 +127,6 @@ def low_memory_args() -> list[str]:
     if ram and ram < 48 * 1024 ** 3:
         return ['--cache-none', '--disable-async-offload', '--disable-pinned-memory']
     return []
-
-
-def low_vram_args() -> list[str]:
-    """Dynamic VRAM streaming crashed on an 8 GB RTX 5060; use estimate loading there."""
-    device = hardware.largest_gpu(local_hardware.nvidia_gpus() or ())
-    return ['--disable-dynamic-vram'] if device and device.vram_mb < 10 * 1024 else []
 
 
 @dataclass
@@ -141,14 +138,14 @@ class Running:
 
 
 class Supervisor:
-    def __init__(self, installer: Installer, *, vram_headroom_gb: float = 0.8, fast_disk: bool = True,
-                 port: int | None = None, extra_args_env: str | None = "OPENDIRECTOR_LOCAL_H3_ARGS"):
+    def __init__(self, installer: ComfyUIInstaller, *, vram_headroom_gb: float = 0.8, fast_disk: bool = True,
+                 port: int, extra_args_env: str | None = None):
         self.installer = installer
         self.layout: Layout = installer.layout
         self.vram_headroom_gb = vram_headroom_gb
         self.fast_disk = fast_disk
         self.extra_args_env = extra_args_env
-        self.port = port or int(os.environ.get('OPENDIRECTOR_LOCAL_H3_PORT') or 18188)
+        self.port = port
         self._process: subprocess.Popen | None = None
         self._job = None
 
@@ -180,7 +177,7 @@ class Supervisor:
             self._remember(Running(pid, self.port, 0))
             return Running(pid, self.port, 0)
         except Exception:
-            logger.exception('failed to inspect the local H3 runtime')
+            logger.exception('failed to inspect the local ComfyUI runtime')
             return None
 
     def _write_auth_node(self) -> None:
@@ -193,7 +190,7 @@ class Supervisor:
                 temporary.write_text(_AUTH_NODE, encoding='utf-8')
                 temporary.replace(path)
         except OSError as error:
-            raise LocalH3Error('local_h3_start', detail=str(error)) from error
+            raise ComfyUIError('local_h3_start', detail=str(error)) from error
 
     def _remember(self, running: Running) -> None:
         try:
@@ -205,7 +202,7 @@ class Supervisor:
             pass
 
     def _ours(self, port: int) -> bool:
-        """Only adopt a listener whose ComfyUI argv points at this local-h3 root."""
+        """Only adopt a listener whose ComfyUI argv points at this deployment root."""
         try:
             value = httpx.get(f'http://127.0.0.1:{port}/system_stats', timeout=2).json()
             args = value.get('system', {}).get('argv') or []
@@ -236,20 +233,20 @@ class Supervisor:
     @staticmethod
     def _check_cancel(cancel: threading.Event | None) -> None:
         if cancel is not None and cancel.is_set():
-            raise LocalH3Cancelled()
+            raise ComfyUICancelled()
 
     def start(self, *, timeout: float = DEFAULT_START_TIMEOUT, cuda_uuid: str | None = None,
-              vram_args: tuple[str, ...] | None = None,
+              vram_args: VramArgs = (),
               cancel: threading.Event | None = None) -> Running:
         if cancel is None:
             cancel = getattr(self.installer, 'cancel_event', None)
         self._check_cancel(cancel)
         if not self.installer.platform_ok:
-            raise LocalH3Error('local_h3_platform')
+            raise ComfyUIError('local_h3_platform')
         if self.layout.shared and not self.layout.runtime.is_dir():
-            raise LocalH3Error('local_h3_not_installed')
+            raise ComfyUIError('local_h3_not_installed')
         if not self.layout.shared and not self.installer.status().installed:
-            raise LocalH3Error('local_h3_not_installed')
+            raise ComfyUIError('local_h3_not_installed')
         self.layout.runtime.parent.mkdir(parents=True, exist_ok=True)
         lock = FileLock(str(runtime_lock_path(self.layout)))
         deadline = time.monotonic() + timeout
@@ -257,7 +254,7 @@ class Supervisor:
             self._check_cancel(cancel)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise LocalH3Error('local_model_busy')
+                raise ComfyUIError('local_model_busy')
             try:
                 lock.acquire(timeout=min(0.05, remaining))
                 break
@@ -269,13 +266,13 @@ class Supervisor:
         finally:
             lock.release()
 
-    def _start(self, timeout: float, cuda_uuid: str | None, vram_args: tuple[str, ...] | None,
+    def _start(self, timeout: float, cuda_uuid: str | None, vram_args: VramArgs,
                cancel: threading.Event | None = None) -> Running:
         if cancel is None:
             cancel = getattr(self.installer, 'cancel_event', None)
         self._check_cancel(cancel)
         if not self.installer.status().installed:
-            raise LocalH3Error('local_h3_not_installed')
+            raise ComfyUIError('local_h3_not_installed')
         self._check_cancel(cancel)
         current = self.running()
         if current and self.healthy(current.port):
@@ -298,7 +295,7 @@ class Supervisor:
                     self.port = candidate
                     break
             else:
-                raise LocalH3Error('local_h3_start', detail=f'no free port near {self.port}')
+                raise ComfyUIError('local_h3_start', detail=f'no free port near {self.port}')
         args = [
             str(self.layout.python), '-s', str(self.layout.source / 'main.py'),
             '--listen', '127.0.0.1', '--port', str(port), '--disable-auto-launch',
@@ -315,7 +312,7 @@ class Supervisor:
         if self.fast_disk:
             args.append('--fast-disk')
         args.extend(low_memory_args())
-        args.extend(low_vram_args() if vram_args is None else vram_args)
+        args.extend(vram_args() if callable(vram_args) else vram_args)
         if self.extra_args_env:
             args.extend(os.environ.get(self.extra_args_env, '').split())
         environment = {key: value for key, value in os.environ.items()
@@ -338,9 +335,9 @@ class Supervisor:
         while time.monotonic() < deadline:
             if cancel is not None and cancel.is_set():
                 self.stop()
-                raise LocalH3Cancelled()
+                raise ComfyUICancelled()
             if self._process.poll() is not None:
-                raise LocalH3Error('local_h3_start', detail=self.log_tail())
+                raise ComfyUIError('local_h3_start', detail=self.log_tail())
             if self.healthy(port):
                 self.layout.runtime_state.write_text(json.dumps(
                     {'pid': self._process.pid, 'port': port, 'startedAt': started,
@@ -348,7 +345,7 @@ class Supervisor:
                 return Running(self._process.pid, port, started, token)
             time.sleep(1.0)
         self.stop()
-        raise LocalH3Error('local_h3_timeout', seconds=int(timeout))
+        raise ComfyUIError('local_h3_timeout', seconds=int(timeout))
 
     def stop(self, *, timeout: float = 30.0) -> bool:
         process = self._process
@@ -357,19 +354,19 @@ class Supervisor:
             try:
                 process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                raise LocalH3Error('local_model_busy') from None
+                raise ComfyUIError('local_model_busy') from None
         else:
             current = self.running()
             if current is None:
                 return False
             pid = current.pid or _pid_on_port(current.port)
             if not pid:
-                raise LocalH3Error('local_model_busy')
+                raise ComfyUIError('local_model_busy')
             _terminate(pid)
             deadline = time.monotonic() + timeout
             while self.healthy(current.port, timeout=0.5):
                 if time.monotonic() >= deadline:
-                    raise LocalH3Error('local_model_busy')
+                    raise ComfyUIError('local_model_busy')
                 time.sleep(0.5)
         self.layout.runtime_state.unlink(missing_ok=True)
         self._process = None
@@ -393,10 +390,10 @@ class Supervisor:
 
     def require_stopped(self) -> None:
         if self._process is not None and self._process.poll() is None:
-            raise LocalH3Error('local_model_busy')
+            raise ComfyUIError('local_model_busy')
         pids = self.runtime_pids()
         if pids is None or self.running() is not None or any(pid != os.getpid() for pid in pids):
-            raise LocalH3Error('local_model_busy')
+            raise ComfyUIError('local_model_busy')
 
     def runtime_pids(self) -> list[int] | None:
         """Process ids whose command line points at this root's ComfyUI entry."""
@@ -407,14 +404,15 @@ class Supervisor:
         if os.name != 'nt':
             output = _command_output(['pgrep', '-f', f'{root}.*main.py'], timeout=10)
             return [int(value) for value in output.split() if value.isdigit()]
-        script = ("$ErrorActionPreference = 'Stop'; $root = $env:OPENDIRECTOR_H3_ROOT; $ids = @("
+        prefix = ntpath.join(str(root), '')
+        script = ("$ErrorActionPreference = 'Stop'; $root = $env:OPENDIRECTOR_COMFYUI_ROOT; $ids = @("
                   "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
                   "Where-Object { $_.CommandLine -and "
                   "$_.CommandLine.IndexOf($root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and "
                   "$_.CommandLine -like '*main.py*' } | "
                   "Select-Object -ExpandProperty ProcessId); ConvertTo-Json -InputObject $ids -Compress")
         output = _command_output(['powershell', '-NoProfile', '-Command', script], timeout=20,
-                                 env={**os.environ, 'OPENDIRECTOR_H3_ROOT': str(root)})
+                                 env={**os.environ, 'OPENDIRECTOR_COMFYUI_ROOT': prefix})
         try:
             pids = json.loads(output)
         except json.JSONDecodeError:
@@ -431,7 +429,7 @@ class Supervisor:
                     handle.write(f'{time.strftime("%Y-%m-%dT%H:%M:%S")} pid={process.pid} exit={code}\n')
             except OSError:
                 pass
-        threading.Thread(target=watch, name='h3-exit-watch', daemon=True).start()
+        threading.Thread(target=watch, name='comfyui-exit-watch', daemon=True).start()
 
     def log_tail(self, lines: int = 12) -> str:
         try:

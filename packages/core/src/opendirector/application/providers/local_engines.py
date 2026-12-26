@@ -7,6 +7,7 @@ import shutil
 import stat
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, Protocol
 from urllib.parse import urlsplit
 
@@ -18,11 +19,12 @@ from opendirector.application.providers.local_models import LocalModels
 from opendirector.domain.providers.local_catalog import ActionName, Recipe, model_library
 from opendirector.domain.providers.local_models import CachedWeight, local_error, recipe_requirement
 from opendirector.domain.projects import ProjectError
-from opendirector.local_h3 import catalog, h3_image, moss, qwen_image
-from opendirector.local_h3.errors import LocalH3Cancelled, LocalH3Error
-from opendirector.local_h3.installer import runtime_lock_path
-from opendirector.local_h3.manager import LocalH3Manager
-from opendirector.local_h3.moss_runtime import ComfyImageManager
+from opendirector.local_comfyui import catalog
+from opendirector.local_comfyui.models import h3_image, h3_lite, moss, qwen_image
+from opendirector.local_comfyui.errors import ComfyUICancelled, ComfyUIError
+from opendirector.local_comfyui.installer import managed_runtime_root, runtime_lock_path
+from opendirector.local_comfyui.manager import ComfyUIManager
+from opendirector.local_comfyui.image_base import ComfyImageManager
 from opendirector.workspace_directories import is_reparse_or_link
 
 
@@ -129,6 +131,8 @@ class LocalEngines:
     def _framework_groups(self, framework_id: str) -> list[list[tuple[object, dict[str, object]]]]:
         groups: dict[object, list[tuple[object, dict[str, object]]]] = {}
         for engine in self._framework_engines(framework_id):
+            if isinstance(engine, ComfyEngine) and engine.lock.locked():
+                raise local_error('local_framework_busy')
             status = next(item for item in engine.frameworks() if item['id'] == framework_id)
             directory = status.get('directory')
             key = (os.path.normcase(os.path.abspath(str(directory)))
@@ -216,6 +220,24 @@ class LocalEngines:
             raise local_error('local_model_recipe', 404)
         source = DeploymentLogs(engine.directories()['logs'], recipe.id, comfy=recipe.engine == 'comfyui')
         return await asyncio.to_thread(source.read, attempt, cursors, previous)
+
+    def _reserved_roots(self) -> set[Path]:
+        roots = {managed_runtime_root('engines'), managed_runtime_root('cache')}
+        for peer in self.engines:
+            if isinstance(peer, ComfyImageEngine):
+                roots.update((peer.manager.root, peer.manager.layout.models, managed_runtime_root(peer.model.FOLDER)))
+            elif isinstance(peer, OmniEngine):
+                roots.update((peer.service.backend.runtime, peer.service.backend.cache))
+        return roots
+
+    async def relocate_h3(self, engine: 'H3LiteEngine', path: str, *, move: bool) -> dict:
+        async with engine.lock:
+            with engine.manager.runtime_access(relocating=True):
+                engine.check_idle()
+                value = await asyncio.to_thread(engine.relocate, path, move=move, reserved=self._reserved_roots())
+                value['install'] = {'running': False, 'error': None, 'progress': engine.progress(),
+                                     'state': engine.install_state()}
+                return value
 
     def resolve(self, recipe_id: str) -> tuple[Engine, Recipe]:
         matches = [(engine, recipe) for engine in self.engines for recipe in engine.recipes()
@@ -360,10 +382,9 @@ class OmniEngine:
 class ComfyEngine:
     kind = 'video'
 
-    def __init__(self, manager: LocalH3Manager, host: LocalModels) -> None:
+    def __init__(self, manager: ComfyUIManager, host: LocalModels) -> None:
         self.manager = manager
-        self.logs = DeploymentLogs(manager.layout.logs, getattr(self, 'directory_key', 'comfyui-h3-lite'), comfy=True)
-        manager.installer.on_output = self.logs.append_runtime_line
+        self._bind_logs()
         self.catalog_revision = 0
         self.device = host.device
         self.configs = host.configs
@@ -383,12 +404,13 @@ class ComfyEngine:
         self._runtime_active = False
         self.lock = asyncio.Lock()
 
+    def _bind_logs(self) -> None:
+        self.logs = DeploymentLogs(self.manager.layout.logs, self.model.RECIPE_ID, comfy=True)
+        self.manager.installer.on_output = self.logs.append_runtime_line
+
     def directories(self) -> dict[str, str]:
         return {'runtime': str(self.manager.layout.runtime), 'weights': str(self.manager.layout.models),
                 'logs': str(self.manager.layout.logs)}
-
-    def recipes(self) -> list[Recipe]:
-        return [catalog.library_recipe(system=self.device['platform'], arch=self.device['arch'])]
 
     async def deployment(self, recipe_id: str) -> dict[str, object] | None:
         if self.installing:
@@ -541,7 +563,7 @@ class ComfyEngine:
                             progress=lambda step: setattr(self, 'runtime_stage', step))
                 except Exception as error:
                     logger.exception('ComfyUI framework installation failed')
-                    code = error.code if isinstance(error, LocalH3Error) else type(error).__name__
+                    code = error.code if isinstance(error, ComfyUIError) else type(error).__name__
                     self.runtime_failure = {
                         'local_h3_download': 'local_model_download',
                         'local_h3_source': 'local_model_runtime',
@@ -657,13 +679,6 @@ class ComfyEngine:
         self._cancel_progress = None
         self.logs.mark('failed', error=log_error)
 
-    def recipe_for_config(self, config: dict[str, object]) -> str | None:
-        if (config.get('protocol') == 'comfyui' and config.get('kind') == 'video'
-                and config.get('modelId') == catalog.MODEL_ID and config.get('localCapabilities')
-                and urlsplit(config['url']).hostname == '127.0.0.1'):
-            return self.recipes()[0].id
-        return None
-
     def connections(self) -> list[dict[str, object]]:
         return [item for item in self.configs.list() if self.recipe_for_config(item)]
 
@@ -705,10 +720,10 @@ class ComfyEngine:
         try:
             self.manager.installer.install(accept_license=True, capabilities=capabilities,
                                            progress=progress, cancel=cancel)
-        except LocalH3Cancelled:
+        except ComfyUICancelled:
             raise
         except Exception as error:
-            code = error.code if isinstance(error, LocalH3Error) else type(error).__name__
+            code = error.code if isinstance(error, ComfyUIError) else type(error).__name__
             self.logs.append_runtime_line(f'ERROR [{code}]')
             raise
 
@@ -737,9 +752,9 @@ class ComfyEngine:
 
     def begin_install(self, accept_license: bool, capabilities: list[str]) -> dict[str, bool]:
         if not accept_license:
-            error = LocalH3Error('local_h3_license')
+            error = ComfyUIError('local_h3_license')
             raise ProjectError(str(error), 409, code=error.code)
-        if not set(capabilities).issubset(catalog.CAPABILITY_IDS):
+        if not set(capabilities).issubset(h3_lite.CAPABILITY_IDS):
             raise local_error('local_model_recipe', 422)
         self._reserve_deployment()
         try:
@@ -750,15 +765,15 @@ class ComfyEngine:
                 try:
                     self.install_runtime(capabilities or None, cancel=event)
                     if event.is_set():
-                        raise LocalH3Cancelled()
+                        raise ComfyUICancelled()
                     self.register_connection(None, True)
                     self._mark_success()
                     self.logs.mark('stopped')
-                except LocalH3Cancelled:
+                except ComfyUICancelled:
                     self._mark_cancelled()
                 except Exception as error:
                     logger.exception('H3 installation or registration failed')
-                    if isinstance(error, LocalH3Error) and error.code == 'local_model_cancel':
+                    if isinstance(error, ComfyUIError) and error.code == 'local_model_cancel':
                         self._mark_failure('local_model_cancel', 'local_model_cancel')
                     elif getattr(error, 'code', None) == 'local_runtime_in_use':
                         self._mark_failure('local_runtime_in_use', 'local_runtime_in_use')
@@ -785,10 +800,10 @@ class ComfyEngine:
         try:
             value = self.manager.connection(capabilities, require_running=not allow_stopped)
         except LookupError:
-            error = LocalH3Error('local_h3_not_running')
+            error = ComfyUIError('local_h3_not_running')
             raise ProjectError(str(error), 409, code=error.code) from None
         if not value['localCapabilities']:
-            error = LocalH3Error('local_h3_not_installed')
+            error = ComfyUIError('local_h3_not_installed')
             raise ProjectError(str(error), 409, code=error.code)
         existing = next(iter(self.connections()), None)
         saved = self.configs.save(value['kind'], value['url'], value['modelId'], '',
@@ -861,7 +876,7 @@ class ComfyEngine:
                     return {'pid': running.pid, 'port': running.port}
                 if command.action != 'remove' or not (capabilities or command.models or command.framework):
                     raise local_error('local_model_recipe', 422)
-                if not set(capabilities).issubset(catalog.CAPABILITY_IDS):
+                if not set(capabilities).issubset(h3_lite.CAPABILITY_IDS):
                     raise local_error('local_model_recipe', 422)
                 value = await asyncio.to_thread(self.manager.uninstall, capabilities or None,
                                                 models=command.models, framework=command.framework)
@@ -874,9 +889,10 @@ class ComfyEngine:
                 elif self.connections():
                     await self.connect(None, True)
                 result = value.as_dict()
-                result['install'] = {'running': False, 'error': None, 'progress': self.progress()}
+                result['install'] = {'running': False, 'error': None, 'progress': self.progress(),
+                                      'state': self.install_state()}
                 return result
-            except LocalH3Error as error:
+            except ComfyUIError as error:
                 raise ProjectError(str(error), error.status, code=error.code) from None
 
     async def execute(self, recipe: Recipe, command: LocalAction) -> None:
@@ -885,6 +901,80 @@ class ComfyEngine:
         if command.action == 'deploy' and command.deployment_id is not None:
             raise local_error('local_model_recipe', 404)
         await self.perform(command)
+
+
+class H3LiteEngine(ComfyEngine):
+    kind = 'video'
+    model = h3_lite
+    manager: h3_lite.H3LiteManager
+
+    def recipes(self) -> list[Recipe]:
+        return [h3_lite.library_recipe(system=self.device['platform'], arch=self.device['arch'])]
+
+    def relocate(self, path: str, *, move: bool, reserved: set[Path]) -> dict:
+        if self.runtime_installing:
+            raise local_error('local_framework_busy')
+        status = self.manager.relocate(path, move=move, reserved=reserved)
+        self._bind_logs()
+        return status
+
+    def recipe_for_config(self, config: dict[str, object]) -> str | None:
+        if (config.get('protocol') == 'comfyui' and config.get('kind') == 'video'
+                and config.get('modelId') == h3_lite.MODEL_ID and config.get('localCapabilities')
+                and urlsplit(config['url']).hostname == '127.0.0.1'):
+            return self.recipes()[0].id
+        return None
+
+    async def execute(self, recipe: Recipe, command: LocalAction) -> None:
+        if command.deployment_id != (None if command.action == 'deploy' else recipe.id):
+            raise local_error('local_model_recipe', 404)
+        if command.action == 'stop':
+            result = await self.perform(command)
+            if result.get('failed'):
+                return
+            self.failure = None
+            if not result.get('cancelled'):
+                self._clear_cancelled()
+            return
+        async with self.lock:
+            self.check_idle()
+            capabilities = list(command.capabilities)
+            try:
+                if command.action == 'deploy':
+                    return self.begin_install(command.accept_license, capabilities)
+                if command.action in ('start', 'restart'):
+                    if command.action == 'restart':
+                        await asyncio.to_thread(self.manager.stop)
+                        self.catalog_revision += 1
+                    self.logs.mark('start', begin=True)
+                    try:
+                        await asyncio.to_thread(self.manager.start)
+                        self.check_idle()
+                        await asyncio.to_thread(self.register_connection, None, False)
+                    except Exception:
+                        self.logs.mark('failed', error='local_model_start')
+                        raise
+                    self.failure = None
+                    self._clear_cancelled()
+                    self.logs.mark('service')
+                    return
+                if command.action != 'remove' or not (capabilities or command.models or command.framework):
+                    raise local_error('local_model_recipe', 422)
+                if not set(capabilities).issubset(h3_lite.CAPABILITY_IDS):
+                    raise local_error('local_model_recipe', 422)
+                value = await asyncio.to_thread(self.manager.uninstall, capabilities or None,
+                                                models=command.models, framework=command.framework)
+                self.failure = None
+                self._clear_cancelled()
+                if not any(value.capabilities.values()) or command.framework:
+                    for item in self.connections():
+                        self.configs.delete(item['id'])
+                        self.catalog_revision += 1
+                elif self.connections():
+                    self.check_idle()
+                    await asyncio.to_thread(self.register_connection, None, True)
+            except ComfyUIError as error:
+                raise ProjectError(str(error), error.status, code=error.code) from None
 
 
 class ComfyImageEngine(ComfyEngine):
@@ -978,10 +1068,10 @@ class ComfyImageEngine(ComfyEngine):
                 capabilities.append('accelerated')
             self.install_runtime(capabilities, cancel=cancel)
             if cancel is not None and cancel.is_set():
-                raise LocalH3Cancelled()
+                raise ComfyUICancelled()
             self.logs.mark('start')
             self.start_and_connect(accelerated, cancel)
-        except LocalH3Cancelled:
+        except ComfyUICancelled:
             self._mark_cancelled()
         except Exception as error:
             logger.exception('%s installation or startup failed', self.directory_key)
@@ -1002,13 +1092,13 @@ class ComfyImageEngine(ComfyEngine):
     def start_and_connect(self, accelerated: bool | None,
                           cancel: threading.Event | None = None) -> None:
         if cancel is not None and cancel.is_set():
-            raise LocalH3Cancelled()
+            raise ComfyUICancelled()
         try:
             with self.manager.installer._using_cancel(cancel):
                 self.manager.start(accelerated)
             if cancel is not None and cancel.is_set():
                 self.manager.stop()
-                raise LocalH3Cancelled()
+                raise ComfyUICancelled()
             self.logs.mark('service')
             try:
                 self.register_connection(None, False)
@@ -1017,9 +1107,9 @@ class ComfyImageEngine(ComfyEngine):
                 raise
             self.failure = None
             self._clear_cancelled()
-        except LocalH3Cancelled:
+        except ComfyUICancelled:
             raise
-        except LocalH3Error as error:
+        except ComfyUIError as error:
             if error.code == 'local_model_cancel':
                 raise
             raise local_error('local_model_start') from error
@@ -1042,7 +1132,7 @@ class ComfyImageEngine(ComfyEngine):
             if command.action == 'remove':
                 try:
                     await asyncio.to_thread(self.manager.remove, models=command.models, framework=command.framework)
-                except LocalH3Error as error:
+                except ComfyUIError as error:
                     raise ProjectError(str(error), error.status, code=error.code) from None
                 for item in self.connections():
                     self.configs.delete(item['id'])
@@ -1079,11 +1169,11 @@ class ComfyImageEngine(ComfyEngine):
                     await asyncio.to_thread(self.manager.stop)
                 await asyncio.to_thread(self.start_and_connect, command.accelerated)
             except Exception as error:
-                code = error.code if isinstance(error, (ProjectError, LocalH3Error)) else 'local_model_start'
+                code = error.code if isinstance(error, (ProjectError, ComfyUIError)) else 'local_model_start'
                 if code != 'local_model_busy':
                     self.failure = code
                 self.logs.mark('failed', error=code)
-                if isinstance(error, LocalH3Error):
+                if isinstance(error, ComfyUIError):
                     raise ProjectError(str(error), error.status, code=code) from None
                 raise
             finally:
@@ -1132,7 +1222,7 @@ class H3ImageEngine(FixedImageEngine):
 
 class QwenImageEngine(FixedImageEngine):
     model = qwen_image
-    license = 'https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE'
+    license = qwen_image.LICENSE
 
     async def execute(self, recipe: Recipe, command: LocalAction) -> None:
         if command.action == 'deploy' and not command.accept_license:

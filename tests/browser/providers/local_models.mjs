@@ -307,56 +307,81 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
   for (let index = 0; index < 4; index += 1) await abilities.nth(index).check();
   await reason.waitFor({ state: "detached" });
   assert.equal(await download.isEnabled(), true);
-  let installing = false;
-  let installState = null;
-  let installBody;
-  const submitted = Promise.withResolvers();
-  const release = Promise.withResolvers();
-  await page.route("**/api/local-h3/status*", async (route) => {
-    const response = await route.fetch();
-    const value = await response.json();
-    if (installing) value.install = {
-      running: installState !== "cancelled",
-      state: installState ?? "running",
-      error: null,
-      progress: { step: "weights", percent: 42 },
-    };
-    await route.fulfill({ response, json: value });
-  });
-  await page.route("**/api/local-h3/install", async (route) => {
-    installBody = route.request().postDataJSON();
-    submitted.resolve();
-    await release.promise;
-    installing = true;
-    installState = "running";
-    await route.fulfill({ json: { started: true } });
-  });
+  let phase = "idle";
   let stopAttempts = 0;
   let stopStarted = null;
   let stopGate = null;
-  await page.route("**/api/local-h3/stop", async (route) => {
-    stopAttempts += 1;
-    if (stopAttempts === 1) {
-      await route.fulfill({
-        status: 409,
-        contentType: "application/json",
-        body: JSON.stringify({ detail: copy.cancelFailure, code: "local_model_cancel" }),
-      });
+  const release = Promise.withResolvers();
+  const h3Recipe = "**/api/local-models/recipes/comfyui-h3-lite";
+  const actions = `${h3Recipe}/actions`;
+  const capabilities = ["t2v", "i2v", "flf2v", "r2v"];
+  await page.route(`${h3Recipe}/setup`, async (route) => {
+    const response = await route.fetch();
+    const value = await response.json();
+    if (phase === "installing") {
+      value.status.install = { running: true, state: "running", error: null,
+        progress: { step: "weights", percent: 42 } };
+    } else if (phase === "cancelling") {
+      value.status.install = { running: true, state: "cancelling", error: null,
+        progress: { step: "weights", percent: 42 } };
+    } else if (phase === "cancelled") {
+      value.status.install = { running: false, state: "cancelled", error: null,
+        progress: { step: "weights", percent: 42 } };
+    } else if (phase === "installed") {
+      value.status.installed = true;
+      value.status.capabilities = Object.fromEntries(capabilities.map(id => [id, true]));
+      value.status.install = { running: false, state: null, error: null, progress: null };
+    }
+    await route.fulfill({ response, json: value });
+  });
+  await page.route(actions, async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action === "remove") {
+      phase = "idle";
+      await route.fulfill({ json: { deployment: null } });
       return;
     }
-    installState = "cancelling";
-    stopStarted?.resolve();
-    await stopGate.promise;
-    installState = "cancelled";
-    await route.fulfill({ json: { cancelled: true } });
+    if (body.action === "stop") {
+      stopAttempts += 1;
+      if (stopAttempts === 1) {
+        await route.fulfill({
+          status: 409,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: copy.cancelFailure, code: "local_model_cancel" }),
+        });
+        return;
+      }
+      phase = "cancelling";
+      stopStarted?.resolve();
+      await stopGate.promise;
+      phase = "cancelled";
+      await route.fulfill({ json: { deployment: {
+        id: "comfyui-h3-lite", recipeId: "comfyui-h3-lite", state: "cancelled", installed: false,
+      } } });
+      return;
+    }
+    if (phase === "cancelled") {
+      phase = "installed";
+      await route.fulfill({ json: { deployment: {
+        id: "comfyui-h3-lite", recipeId: "comfyui-h3-lite", state: "ready", installed: true,
+      } } });
+      return;
+    }
+    await release.promise;
+    phase = "installing";
+    await route.fulfill({ json: { deployment: {
+      id: "comfyui-h3-lite", recipeId: "comfyui-h3-lite", state: "downloading", installed: false,
+    } } });
   });
+  const submitted = page.waitForRequest(actions);
   await download.click();
-  await submitted.promise;
-  assert.deepEqual(installBody, { acceptLicense: true, capabilities: ["t2v", "i2v", "flf2v", "r2v"] });
-  await waitReason(copy.busy);
-  await snap("busy");
-  installing = true;
-  release.resolve();
+  try {
+    assert.deepEqual((await submitted).postDataJSON(), { action: "deploy", acceptLicense: true, capabilities });
+    await waitReason(copy.busy);
+    await snap("busy");
+  } finally {
+    release.resolve();
+  }
   await waitReason(copy.installing);
   await page.waitForFunction(({ expected }) =>
     document.querySelector(".cw-local-dialog-actions .cw-settings-button-primary")?.innerText.trim() === expected,
@@ -377,11 +402,22 @@ async function checkH3DeployBlockers(page, locale, zh, evidence) {
   stopGate.resolve();
   await h3.getByText(copy.cancelled, { exact: true }).waitFor();
   assert.equal(await h3.getByRole("button", { name: copy.cancel, exact: true }).count(), 0);
-  assert.equal(await h3.getByRole("button", { name: copy.resume, exact: true }).isEnabled(), true);
+  const resume = h3.getByRole("button", { name: copy.resume, exact: true });
+  assert.equal(await resume.isEnabled(), true);
   if (evidence) await h3.screenshot({ path: `${evidence}/h3-cancelled-${locale}-dialog.png` });
-  await page.unroute("**/api/local-h3/status*");
-  await page.unroute("**/api/local-h3/install");
-  await page.unroute("**/api/local-h3/stop");
+  await resume.click();
+  const remove = h3.getByRole("button", { name: zh ? "卸载所选能力" : "Uninstall selected", exact: true });
+  await remove.waitFor();
+  const installed = h3.locator(".cw-local-ability-state.is-installed");
+  assert.equal(await installed.count(), capabilities.length);
+  const removal = page.waitForRequest(actions);
+  await remove.click();
+  assert.deepEqual((await removal).postDataJSON(), { action: "remove", deploymentId: "comfyui-h3-lite", capabilities });
+  await installed.first().waitFor({ state: "detached" });
+  await waitReason(copy.noCapability);
+  await remove.waitFor({ state: "detached" });
+  await page.unroute(`${h3Recipe}/setup`);
+  await page.unroute(actions);
   await h3.getByRole("button", { name: copy.close, exact: true }).click();
   await h3.waitFor({ state: "detached" });
 }
@@ -407,7 +443,8 @@ async function checkH3PartialRemove(page, locale, zh, evidence) {
   const partialBytes = 3 * (1 << 30);
   const runtimePartialBytes = 1 * (1 << 30);
   const snapshot = await fetch(base + "/api/local-models?library=true", { headers }).then(result => result.json());
-  const status = await fetch(base + "/api/local-h3/status", { headers }).then(result => result.json());
+  const setupUrl = "**/api/local-models/recipes/comfyui-h3-lite/setup";
+  const setup = await fetch(base + "/api/local-models/recipes/comfyui-h3-lite/setup", { headers }).then(result => result.json());
   await page.route("**/api/local-models?library=true", async (route) => {
     const json = structuredClone(snapshot);
     json.deployments = (json.deployments || []).filter(item => item.recipeId !== "comfyui-h3-lite");
@@ -419,13 +456,13 @@ async function checkH3PartialRemove(page, locale, zh, evidence) {
     });
     await route.fulfill({ json });
   });
-  await page.route("**/api/local-h3/status*", async (route) => {
-    const json = structuredClone(status);
-    Object.assign(json, {
+  await page.route(setupUrl, async (route) => {
+    const json = structuredClone(setup);
+    Object.assign(json.status, {
       installed: false, env_ready: false, source_version: null, weights_bytes: 0,
       partial_bytes: partialBytes, runtime_partial_bytes: runtimePartialBytes,
       modelsBytes: 68 * (1 << 30), capabilities: { t2v: false, i2v: false, flf2v: false, r2v: false },
-      artifacts: (json.artifacts || []).map(item => ({ ...item, installed: false })),
+      artifacts: (json.status.artifacts || []).map(item => ({ ...item, installed: false })),
       install: { running: false, state: "cancelled", error: null,
         progress: { step: "weights", percent: 50 } },
     });
@@ -450,7 +487,7 @@ async function checkH3PartialRemove(page, locale, zh, evidence) {
   if (evidence) await dialog.screenshot({ path: `${evidence}/h3-partial-remove-${locale}.png` });
   await dialog.getByRole("button", { name: copy.close, exact: true }).first().click();
   await dialog.waitFor({ state: "detached" });
-  await page.unroute("**/api/local-h3/status*");
+  await page.unroute(setupUrl);
   await page.unroute("**/api/local-models?library=true");
 }
 

@@ -11,15 +11,17 @@ import httpx
 import pytest
 
 from opendirector import local_download_sources, local_hardware
-from opendirector.application.providers.local_engines import CANCEL_TIMEOUT, ComfyEngine, LocalAction, LocalEngines, MossEngine, QwenImageEngine
+from opendirector.application.providers.local_engines import CANCEL_TIMEOUT, H3LiteEngine, LocalAction, LocalEngines, MossEngine, QwenImageEngine
 from opendirector.domain.projects import ProjectError
 from opendirector.domain.providers.local_catalog import model_library
 from opendirector.infrastructure.model_configs import ModelConfigs
-from opendirector.local_h3 import catalog, moss, qwen_image
-from opendirector.local_h3.errors import LocalH3Cancelled, LocalH3Error
-from opendirector.local_h3.manager import LocalH3Manager
-from opendirector.local_h3.moss_runtime import MossInstaller, MossManager, QwenImageManager
-from opendirector.local_h3.supervisor import Running
+from opendirector.local_comfyui import catalog
+from opendirector.local_comfyui.models import h3_lite, moss, qwen_image
+from opendirector.local_comfyui.errors import ComfyUICancelled, ComfyUIError
+from opendirector.local_comfyui.models.h3_lite import H3LiteManager
+from opendirector.local_comfyui.image_runtime import MossManager, QwenImageManager
+from opendirector.local_comfyui.models.moss import MossInstaller
+from opendirector.local_comfyui.supervisor import Running
 
 
 pytestmark = pytest.mark.cpu
@@ -53,7 +55,7 @@ def test_only_active_comfy_runtime_is_busy(tmp_path, active):
         {'id': kind, 'kind': kind, 'protocol': 'comfyui'} for kind in ('video', 'image')
     ])
     host = SimpleNamespace(device={}, configs=configs, busy=lambda key: key == active)
-    video = ComfyEngine(LocalH3Manager(), host)
+    video = H3LiteEngine(H3LiteManager(), host)
     image = MossEngine(MossManager(tmp_path / 'moss'), host)
     busy, idle = (image, video) if active == 'image' else (video, image)
     idle.check_idle()
@@ -258,7 +260,7 @@ def test_moss_deployment_progress(tmp_path, step, state):
 
 
 def test_portable_transfer_reports_current_file_and_resets_on_retry(tmp_path, monkeypatch):
-    from opendirector.local_h3 import installer as module
+    from opendirector.local_comfyui import installer as module
 
     engine = engine_for(tmp_path)
     engine.worker = SimpleNamespace(is_alive=lambda: True)
@@ -274,10 +276,10 @@ def test_portable_transfer_reports_current_file_and_resets_on_retry(tmp_path, mo
         assert current['phase'] == 'downloading_package' and 'secret' not in str(current)
         attempts.append(current['sourceHost'])
         if len(attempts) == 1:
-            raise LocalH3Error('local_h3_download', path=target.name)
+            raise ComfyUIError('local_h3_download', path=target.name)
 
     monkeypatch.setattr(module.modelscope, 'download', transfer)
-    with pytest.raises(LocalH3Error):
+    with pytest.raises(ComfyUIError):
         installer._package(None, 'https://secret@mirror.test/', module.PORTABLE, tmp_path)
     assert installer.transfer is None
     installer._package(None, 'https://official.test/', module.PORTABLE, tmp_path)
@@ -312,7 +314,7 @@ def test_moss_space_error_identifies_weight_volume_and_missing_bytes(tmp_path, m
     assert plan['totals']['newDownloadBytes'] == moss.VAE.size + runtime_download
     assert plan['totals']['longTermBytes'] == cached.size + moss.VAE.size + catalog.EXTRA_BYTES
     assert plan['ok'] is False
-    with pytest.raises(LocalH3Error) as raised:
+    with pytest.raises(ComfyUIError) as raised:
         installer.install(accept_license=True)
     assert raised.value.code == 'local_h3_space'
     assert raised.value.params['volume'] == models.resolve().anchor
@@ -323,7 +325,7 @@ def test_moss_space_error_identifies_weight_volume_and_missing_bytes(tmp_path, m
 def test_moss_space_plan_deducts_partial_runtime_cache(tmp_path, monkeypatch):
     import json
 
-    from opendirector.local_h3 import modelscope
+    from opendirector.local_comfyui import modelscope
 
     monkeypatch.setattr(modelscope, 'CHUNK_BYTES', 1024 * 1024)
     installer = MossInstaller(tmp_path)
@@ -383,7 +385,7 @@ def test_moss_install_does_not_deduct_stale_runtime_tree(tmp_path, monkeypatch):
     assert plan['volumes'][0]['deficitBytes'] == catalog.EXTRA_BYTES + item.size - free
     assert plan['totals']['newDownloadBytes'] == (
         item.size + sum(artifact.size for artifact in catalog.RUNTIME_ARTIFACTS))
-    with pytest.raises(LocalH3Error) as error:
+    with pytest.raises(ComfyUIError) as error:
         installer.install(accept_license=True)
     assert error.value.code == 'local_h3_space'
     assert error.value.params['requiredBytes'] == catalog.EXTRA_BYTES + item.size
@@ -405,7 +407,7 @@ def test_moss_shared_volume_counts_corrupt_cache_before_setup(tmp_path, monkeypa
     assert plan['volumes'][0]['cachedBytes'] == 0
     free -= 1
     assert installer.space_plan([item])['volumes'][0]['deficitBytes'] == 1
-    with pytest.raises(LocalH3Error) as error:
+    with pytest.raises(ComfyUIError) as error:
         installer.install(accept_license=True)
     assert error.value.code == 'local_h3_space'
     assert not installer.layout.source.exists()
@@ -441,7 +443,7 @@ def test_moss_corrupt_cached_weight_requires_replacement_space(tmp_path, monkeyp
     installer.layout.models.mkdir(parents=True)
     destination = installer.layout.models / item.path
     destination.write_bytes(b'xxxx')
-    with pytest.raises(LocalH3Error) as error:
+    with pytest.raises(ComfyUIError) as error:
         installer.ensure_models(capabilities=['accelerated'])
     assert error.value.code == 'local_h3_space'
     assert error.value.params['requiredBytes'] == 4
@@ -464,7 +466,7 @@ def test_moss_bad_hash_does_not_publish_weights(tmp_path, monkeypatch):
     monkeypatch.setattr(local_download_sources, 'artifact_probe', probe)
     with httpx.Client(transport=httpx.MockTransport(serve)) as client:
         installer._client = client
-        with pytest.raises(LocalH3Error) as error:
+        with pytest.raises(ComfyUIError) as error:
             installer.ensure_models(capabilities=['accelerated'])
     assert error.value.code == 'local_h3_integrity'
     assert not (installer.layout.models / bad.path).exists()
@@ -483,8 +485,8 @@ def _small_runtime(monkeypatch, extra_bytes=8 * 1024 * 1024):
 
 
 def test_moss_space_plan_cold_install_separates_traffic_long_term_and_peak(tmp_path, monkeypatch):
-    from opendirector.local_h3 import hardware
-    from opendirector.local_h3.hardware import installation_space
+    from opendirector.local_comfyui import hardware
+    from opendirector.local_comfyui.hardware import installation_space
 
     portable, extractor, msvc = _small_runtime(monkeypatch)
     installer = MossInstaller(tmp_path)
@@ -548,7 +550,7 @@ def test_moss_space_plan_full_runtime_cache_deducts_archive_download(tmp_path, m
 def test_moss_space_plan_partial_runtime_cache_counts_remaining_archives(tmp_path, monkeypatch):
     import json
 
-    from opendirector.local_h3 import modelscope
+    from opendirector.local_comfyui import modelscope
 
     portable, extractor, msvc = _small_runtime(monkeypatch)
     chunk = 1024 * 1024
@@ -612,7 +614,7 @@ def test_moss_space_plan_deducts_verified_weight_cache(tmp_path, monkeypatch):
 
 
 def test_moss_space_plan_low_space_split_volumes_reports_deficit(tmp_path, monkeypatch):
-    from opendirector.local_h3 import hardware
+    from opendirector.local_comfyui import hardware
 
     portable, extractor, msvc = _small_runtime(monkeypatch)
     installer = MossInstaller(tmp_path)
@@ -640,7 +642,7 @@ def test_moss_space_plan_low_space_split_volumes_reports_deficit(tmp_path, monke
     assert models_volume['deficitBytes'] == weight.size - free_models
     assert plan['totals']['deficitBytes'] == weight.size - free_models
     assert plan['ok'] is False
-    with pytest.raises(LocalH3Error) as raised:
+    with pytest.raises(ComfyUIError) as raised:
         installer.install(accept_license=True)
     assert raised.value.code == 'local_h3_space'
     assert raised.value.params['volume'] == 'D:'
@@ -734,530 +736,8 @@ def test_moss_space_plan_keeps_installed_lora_weights_in_long_term_usage(tmp_pat
     assert plan['totals']['longTermBytes'] == weight.size + lora.size
     assert plan['volumes'][0]['cachedBytes'] == weight.size
 
-
-def _runtime_engine(tmp_path, monkeypatch, kind, *, busy=None, cancel_timeout=CANCEL_TIMEOUT):
-    from opendirector.application.providers import local_engines
-    monkeypatch.setattr(local_engines, 'CANCEL_TIMEOUT', cancel_timeout)
-    runtime = {'running': False, 'starts': 0, 'stops': 0}
-    configs = ModelConfigs(tmp_path / 'configs')
-    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
-                           configs=configs, busy=busy or (lambda _: False))
-    if kind == 'moss':
-        engine = MossEngine(MossManager(tmp_path / 'moss'), host)
-        monkeypatch.setattr(engine.manager.installer, 'select_profile', lambda: None)
-        monkeypatch.setattr(engine.manager.supervisor, 'running', lambda: None)
-        monkeypatch.setattr(engine.manager, 'start',
-                            lambda accelerated=None: runtime.update(running=True, starts=runtime['starts'] + 1) or SimpleNamespace(pid=1, port=18288))
-        monkeypatch.setattr(engine.manager, 'stop',
-                            lambda: runtime.update(running=False, stops=runtime['stops'] + 1) or True)
-        monkeypatch.setattr(engine.manager, 'connection',
-                            lambda capabilities=None, require_running=True: {
-                                'kind': 'image', 'url': 'http://127.0.0.1:18288', 'modelId': moss.MODEL_ID,
-                                'localCapabilities': ['t2i']})
-        monkeypatch.setattr(engine.manager, 'status', lambda capabilities=None: {
-            'installed': True, 'capabilities': {'t2i': True}, 'running': runtime['running'],
-            'env_ready': True, 'weights_bytes': 1})
-    else:
-        engine = ComfyEngine(LocalH3Manager(tmp_path / 'h3'), host)
-        monkeypatch.setattr(engine.manager, 'connection',
-                            lambda capabilities=None, require_running=True: {
-                                'kind': 'video', 'url': 'http://127.0.0.1:18188', 'modelId': catalog.MODEL_ID,
-                                'localCapabilities': ['t2v']})
-        monkeypatch.setattr(engine.manager, 'status', lambda capabilities=None: {
-            'installed': True, 'capabilities': {'t2v': True}, 'running': runtime['running'],
-            'env_ready': True, 'weights_bytes': 1})
-        monkeypatch.setattr(engine.manager, 'stop',
-                            lambda: runtime.update(running=False, stops=runtime['stops'] + 1) or False)
-    return engine, runtime, configs
-
-
-def _wire_install(engine, monkeypatch, state):
-    def install(self, *, accept_license=False, capabilities=None, reference=False, progress=None, cancel=None):
-        state['started'].set()
-        part = self.layout.models / (state['name'] + '.part')
-        part.parent.mkdir(parents=True, exist_ok=True)
-        part.write_bytes(b'partial-' + state['name'].encode())
-        if progress:
-            progress({'step': 'weights', 'artifact': state['name'], 'downloaded': 3,
-                      'total': 12, 'percent': 25})
-        if state.get('wait_for_cancel'):
-            while not (cancel is not None and cancel.is_set()):
-                time.sleep(.01)
-            if state.get('error_on_cancel'):
-                raise LocalH3Error('local_h3_integrity')
-            raise LocalH3Cancelled()
-        while not state['release'].is_set():
-            if cancel is not None and cancel.is_set() and not state.get('ignore_cancel'):
-                raise LocalH3Cancelled()
-            time.sleep(.01)
-        return None
-    installer = engine.manager.installer
-    monkeypatch.setattr(installer, 'install', types.MethodType(install, installer))
-
-
-def _state(name, **options):
-    return {'name': name, 'started': threading.Event(), 'release': threading.Event(), **options}
-
-
-def _deploy(engine, recipe, **kwargs):
-    return asyncio.run(engine.execute(recipe, LocalAction(action='deploy', **kwargs)))
-
-
-def _stop(engine, recipe):
-    return asyncio.run(engine.perform(LocalAction(action='stop', deployment_id=recipe.id)))
-
-
-def test_parallel_moss_and_h3_cancellation_is_isolated_and_retryable(tmp_path, monkeypatch):
-    moss_engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
-    h3_engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'h3')
-    moss_state = _state('moss-partial')
-    h3_state = _state('h3-partial')
-    _wire_install(moss_engine, monkeypatch, moss_state)
-    _wire_install(h3_engine, monkeypatch, h3_state)
-    moss_recipe = moss_engine.recipes()[0]
-    h3_recipe = h3_engine.recipes()[0]
-    _deploy(moss_engine, moss_recipe)
-    _deploy(h3_engine, h3_recipe, accept_license=True)
-    assert moss_state['started'].wait(2) and h3_state['started'].wait(2)
-    assert asyncio.run(moss_engine.deployment(moss_recipe.id))['state'] == 'downloading'
-    assert asyncio.run(h3_engine.deployment(h3_recipe.id))['state'] == 'downloading'
-
-    cancelled = _stop(h3_engine, h3_recipe)
-    assert cancelled['cancelled'] is True
-    assert h3_engine.cancelled and not h3_engine.installing
-    assert moss_engine.installing and not moss_engine.cancel_event.is_set()
-    assert asyncio.run(h3_engine.deployment(h3_recipe.id))['state'] == 'cancelled'
-    assert asyncio.run(moss_engine.deployment(moss_recipe.id))['state'] == 'downloading'
-    partial = h3_engine.manager.layout.models / 'h3-partial.part'
-    assert partial.read_bytes() == b'partial-h3-partial'
-
-    moss_state['release'].set()
-    moss_engine.worker.join(5)
-    assert not moss_engine.installing and not moss_engine.cancelled and moss_engine.failure is None
-    assert asyncio.run(moss_engine.deployment(moss_recipe.id))['state'] == 'ready'
-
-    h3_state['release'].set()
-    _deploy(h3_engine, h3_recipe, accept_license=True)
-    h3_engine.worker.join(5)
-    assert not h3_engine.installing and not h3_engine.cancelled and h3_engine.failure is None
-    assert asyncio.run(h3_engine.deployment(h3_recipe.id))['state'] == 'stopped'
-    assert partial.exists()
-
-
-def test_cancel_and_completion_race_does_not_leave_service_or_cancel_flag(tmp_path, monkeypatch):
-    engine, runtime, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
-    recipe = engine.recipes()[0]
-    state = _state('race')
-    state['release'].set()
-    _wire_install(engine, monkeypatch, state)
-    _deploy(engine, recipe)
-    engine.worker.join(5)
-    assert not engine.installing and runtime['running']
-    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'ready'
-
-    stopped = _stop(engine, recipe)
-    assert stopped == {'stopped': True}
-    assert not runtime['running'] and runtime['stops'] == 1
-    assert not engine.cancelled and engine.failure is None
-    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'stopped'
-
-    cancelled_state = _state('cancel-wins', wait_for_cancel=True)
-    engine2, runtime2, _ = _runtime_engine(tmp_path / 'second', monkeypatch, 'moss')
-    recipe2 = engine2.recipes()[0]
-    _wire_install(engine2, monkeypatch, cancelled_state)
-    _deploy(engine2, recipe2)
-    assert cancelled_state['started'].wait(2)
-    assert _stop(engine2, recipe2)['cancelled'] is True
-    assert engine2.worker is not None and not engine2.worker.is_alive()
-    assert engine2.cancelled and not runtime2['running'] and runtime2['starts'] == 0
-    assert asyncio.run(engine2.deployment(recipe2.id))['state'] == 'cancelled'
-
-
-@pytest.mark.parametrize('kind', ['moss', 'h3'])
-def test_stop_during_install_keeps_active_generation_busy_protection(tmp_path, monkeypatch, kind):
-    busy = {'value': False, 'config': None}
-    engine, runtime, configs = _runtime_engine(
-        tmp_path, monkeypatch, kind, busy=lambda key: busy['value'] and key == busy['config'])
-    if kind == 'moss':
-        saved = configs.save('image', 'http://127.0.0.1:18288', moss.MODEL_ID, '', connection_type='self_hosted',
-                             protocol='comfyui', auth_mode='none', local_capabilities=['t2i'])
-    else:
-        saved = configs.save('video', 'http://127.0.0.1:18188', catalog.MODEL_ID, '', connection_type='self_hosted',
-                             protocol='comfyui', auth_mode='none', local_capabilities=['t2v'])
-    busy['config'] = saved['id']
-    state = _state('busy')
-    _wire_install(engine, monkeypatch, state)
-    recipe = engine.recipes()[0]
-    _deploy(engine, recipe, **({'accept_license': True} if kind == 'h3' else {}))
-    assert state['started'].wait(2)
-    busy['value'] = True
-    with pytest.raises(ProjectError) as blocked:
-        _stop(engine, recipe)
-    assert blocked.value.code == 'local_model_busy'
-    assert engine.installing and not engine.cancel_event.is_set()
-    assert runtime['starts'] == 0
-    busy['value'] = False
-    assert _stop(engine, recipe)['cancelled'] is True
-    engine.worker.join(5)
-    assert not engine.installing and engine.cancelled
-
-
-def test_cancel_failure_reports_error_and_does_not_falsely_mark_cancelled(tmp_path, monkeypatch):
-    engine, runtime, _ = _runtime_engine(tmp_path, monkeypatch, 'moss', cancel_timeout=0.05)
-    state = _state('stubborn', ignore_cancel=True)
-    _wire_install(engine, monkeypatch, state)
-    recipe = engine.recipes()[0]
-    _deploy(engine, recipe)
-    assert state['started'].wait(2)
-    with pytest.raises(ProjectError) as failed:
-        _stop(engine, recipe)
-    assert failed.value.code == 'local_model_cancel'
-    assert engine.installing and not engine.cancelled and runtime['starts'] == 0
-    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'downloading'
-    state['release'].set()
-    engine.worker.join(5)
-    assert not engine.installing
-    assert engine.cancelled and not engine.failure
-    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'cancelled'
-
-
-def test_real_install_error_during_cancel_shows_failed_state(tmp_path, monkeypatch):
-    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
-    state = _state('broken', wait_for_cancel=True, error_on_cancel=True)
-    _wire_install(engine, monkeypatch, state)
-    recipe = engine.recipes()[0]
-    _deploy(engine, recipe)
-    assert state['started'].wait(2)
-    result = _stop(engine, recipe)
-    assert result == {'stopped': False, 'failed': True}
-    record = asyncio.run(engine.deployment(recipe.id))
-    assert record['state'] == 'failed' and record['errorCode'] == 'local_model_download'
-    assert not engine.cancelled
-
-
-def test_real_install_error_during_cancel_via_execute_keeps_failed_state(tmp_path, monkeypatch):
-    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
-    state = _state('broken-execute', wait_for_cancel=True, error_on_cancel=True)
-    _wire_install(engine, monkeypatch, state)
-    recipe = engine.recipes()[0]
-    _deploy(engine, recipe)
-    assert state['started'].wait(2)
-    engines = LocalEngines(engine)
-    result = asyncio.run(engines.execute(
-        recipe.id, LocalAction(action='stop', deployment_id=recipe.id)))
-    deployment = result['deployment']
-    assert deployment['state'] == 'failed'
-    assert deployment['errorCode'] == 'local_model_download'
-    assert engine.failure == 'local_model_download' and not engine.cancelled
-
-
-def test_clean_stop_via_execute_clears_failure_and_cancelled_state(tmp_path, monkeypatch):
-    engine, runtime, _ = _runtime_engine(tmp_path / 'clean', monkeypatch, 'moss')
-    state = _state('clean')
-    state['release'].set()
-    _wire_install(engine, monkeypatch, state)
-    recipe = engine.recipes()[0]
-    _deploy(engine, recipe)
-    engine.worker.join(5)
-    assert not engine.installing and runtime['running']
-    engine.failure = 'local_model_download'
-    engine._cancelled = True
-    engines = LocalEngines(engine)
-    result = asyncio.run(engines.execute(
-        recipe.id, LocalAction(action='stop', deployment_id=recipe.id)))
-    assert result['deployment']['state'] == 'stopped'
-    assert engine.failure is None and not engine.cancelled
-    assert not runtime['running'] and runtime['stops'] == 1
-
-
-def test_moss_deployment_recognizes_partial_download_after_restart(tmp_path, monkeypatch):
-    from opendirector.local_h3 import catalog, modelscope
-    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
-    installer = engine.manager.installer
-    item = catalog.Artifact('weights/partial.bin', 4, hashlib.sha256(b'abcd').hexdigest())
-    monkeypatch.setattr(type(installer), 'all_files', property(lambda self: (item,)))
-    monkeypatch.setattr(modelscope, 'CHUNK_BYTES', 2)
-    destination = installer.layout.models / item.path
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.with_name(destination.name + '.part').write_bytes(b'ab\0\0')
-    destination.with_name(destination.name + '.part.json').write_text(
-        __import__('json').dumps({'size': 4, 'sha256': item.sha256, 'done': [[0, 0, 1]]}))
-    record = asyncio.run(MossEngine(engine.manager, SimpleNamespace(
-        device={'platform': 'Windows', 'arch': 'AMD64'},
-        configs=ModelConfigs(tmp_path / 'new-configs'), busy=lambda _: False)).deployment(moss.RECIPE_ID))
-    assert record['state'] == 'cancelled'
-    assert record['progress']['phase'] == 'downloading_weights'
-    assert record['progress']['completedBytes'] == 2 and record['progress']['totalBytes'] == 4
-    assert record['progress']['artifact'] == item.path
-    assert not destination.exists()
-
-
-def test_moss_cancel_during_cuda_check_and_late_adapter_keeps_cancellation(tmp_path, monkeypatch):
-    manager = MossManager(tmp_path / 'moss')
-    installer = manager.installer
-    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
-
-    def cancelled_run(*args, **kwargs):
-        raise LocalH3Cancelled()
-
-    monkeypatch.setattr(installer, '_run', cancelled_run)
-    with pytest.raises(LocalH3Cancelled):
-        manager.check_cuda()
-
-    monkeypatch.setattr(installer, '_check_cancel', lambda *args, **kwargs: None)
-    monkeypatch.setattr(installer, 'check_device', lambda: gpu(24576))
-    installer.__dict__['profile'] = moss.MemoryProfile.BF16
-    monkeypatch.setattr(installer, 'status', lambda *args, **kwargs: SimpleNamespace(installed=True))
-    monkeypatch.setattr(manager.supervisor, 'running', lambda: None)
-    monkeypatch.setattr(manager, 'check_cuda', lambda: None)
-
-    def late_adapter(*args, **kwargs):
-        raise LocalH3Cancelled()
-
-    monkeypatch.setattr(installer, 'ensure_models', late_adapter)
-    with pytest.raises(LocalH3Cancelled):
-        manager.start(True)
-
-
-def test_moss_accelerated_choice_survives_cancel_and_stale_lora_partial_is_scoped(tmp_path, monkeypatch):
-    from opendirector.local_h3 import modelscope
-    engine, runtime, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
-    recipe = engine.recipes()[0]
-    state = _state('moss-cancel-accelerated')
-    _wire_install(engine, monkeypatch, state)
-    _deploy(engine, recipe, accelerated=False)
-    assert state['started'].wait(2)
-    assert engine.manager.accelerated is False
-    assert asyncio.run(engine.deployment(recipe.id))['accelerated'] is False
-    stopped = _stop(engine, recipe)
-    assert stopped['cancelled'] is True
-    assert engine.manager.accelerated is False
-
-    restarted = MossEngine(MossManager(tmp_path / 'moss'), SimpleNamespace(
-        device={'platform': 'Windows', 'arch': 'AMD64'},
-        configs=ModelConfigs(tmp_path / 'restarted-configs'), busy=lambda _: False))
-    record = asyncio.run(restarted.deployment(moss.RECIPE_ID))
-    assert record['state'] == 'cancelled'
-    assert record['accelerated'] is False
-
-    installer = MossInstaller(tmp_path / 'scoped')
-    installer.layout.ensure()
-    lora = installer.layout.models / moss.LORA.path
-    lora.parent.mkdir(parents=True, exist_ok=True)
-    part = lora.with_name(lora.name + '.part')
-    part.write_bytes(b'x')
-    part.with_name(part.name + '.json').write_text(
-        __import__('json').dumps({'size': moss.LORA.size, 'sha256': moss.LORA.sha256, 'done': []}))
-    installer.layout.state.write_text(__import__('json').dumps({
-        'memoryProfile': 'bf16', 'accelerated': False, 'capabilities': ['t2i'],
-        'enabledCapabilities': ['t2i']}))
-    assert installer.interrupted_progress() is None
-    installer.uninstall(models=True)
-    assert not part.exists() and not part.with_name(part.name + '.json').exists()
-    assert installer.interrupted_progress() is None
-    monkeypatch.setattr(modelscope, 'CHUNK_BYTES', 2)
-
-
-def test_cancel_progress_records_settled_partial_instead_of_pre_cancel_snapshot(tmp_path, monkeypatch):
-    from opendirector.local_h3 import catalog as h3_catalog, modelscope
-    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'h3')
-    installer = engine.manager.installer
-    item = h3_catalog.Artifact('weights/settled.bin', 4, hashlib.sha256(b'abcd').hexdigest())
-    monkeypatch.setattr(modelscope, 'CHUNK_BYTES', 2)
-    monkeypatch.setattr(installer, 'scoped_model_files', lambda: [item])
-    destination = installer.layout.models / item.path
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    part = destination.with_name(destination.name + '.part')
-    part.write_bytes(b'ab\0\0')
-    part.with_name(part.name + '.json').write_text(
-        __import__('json').dumps({'size': 4, 'sha256': item.sha256, 'done': [[0, 0, 1]]}))
-    started = threading.Event()
-
-    def install(self, *, accept_license=False, capabilities=None, reference=False, progress=None, cancel=None):
-        started.set()
-        while not (cancel is not None and cancel.is_set()):
-            time.sleep(0.01)
-        raise LocalH3Cancelled()
-
-    monkeypatch.setattr(installer, 'install', types.MethodType(install, installer))
-    recipe = engine.recipes()[0]
-    _deploy(engine, recipe, accept_license=True)
-    assert started.wait(2)
-    engine._cancel_progress = {'percent': 5, 'completedBytes': 1, 'totalBytes': 4,
-                               'artifact': 'stale.bin'}
-    result = _stop(engine, recipe)
-    assert result['cancelled'] is True
-    record = asyncio.run(engine.deployment(recipe.id))
-    assert record['progress']['artifact'] == item.path
-    assert record['progress']['completedBytes'] == 2
-    assert record['progress']['totalBytes'] == 4
-    assert record['progress']['percent'] == 50
-
-
-def test_cancel_cleanup_failure_returns_cancel_error_instead_of_cancelled(tmp_path, monkeypatch):
-    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
-    installer = engine.manager.installer
-    started = threading.Event()
-
-    def install(self, *, accept_license=False, capabilities=None, reference=False, progress=None, cancel=None):
-        started.set()
-        while not (cancel is not None and cancel.is_set()):
-            time.sleep(0.01)
-        raise LocalH3Error('local_model_cancel')
-
-    monkeypatch.setattr(installer, 'install', types.MethodType(install, installer))
-    recipe = engine.recipes()[0]
-    _deploy(engine, recipe)
-    assert started.wait(2)
-    with pytest.raises(ProjectError) as failure:
-        _stop(engine, recipe)
-    assert failure.value.code == 'local_model_cancel'
-    record = asyncio.run(engine.deployment(recipe.id))
-    assert record['state'] == 'failed' and record['errorCode'] == 'local_model_cancel'
-    assert not engine.cancelled
-
-
-@pytest.mark.parametrize('kind', ['moss', 'h3'])
-def test_install_preflight_verification_cancel_returns_cancelled(tmp_path, monkeypatch, kind):
-    from opendirector.local_h3 import modelscope
-
-    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, kind)
-    recipe = engine.recipes()[0]
-    installer = engine.manager.installer
-    monkeypatch.setattr(type(installer), 'platform_ok', True)
-    item = catalog.Artifact('weights/preflight-cached.bin', 4, hashlib.sha256(b'abcd').hexdigest())
-    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
-    target = installer.layout.models / item.path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(b'abcd')
-    monkeypatch.setattr(local_hardware, 'existing_parent', lambda path: SimpleNamespace(
-        stat=lambda: SimpleNamespace(st_dev=1)))
-    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 << 30)
-    started = threading.Event()
-    real_sha = modelscope.sha256_file
-
-    def slow_sha(path, block=8 * 1024 ** 2, cancel=None):
-        started.set()
-        deadline = time.monotonic() + 5
-        while not (cancel is not None and cancel.is_set()):
-            if time.monotonic() > deadline:
-                raise AssertionError('preflight verification ignored cancellation')
-            time.sleep(0.01)
-        return real_sha(path, block=block, cancel=cancel)
-
-    monkeypatch.setattr(modelscope, 'sha256_file', slow_sha)
-    monkeypatch.setattr(installer, 'ensure_source',
-                        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('source reached')))
-    if kind == 'h3':
-        _deploy(engine, recipe, accept_license=True)
-    else:
-        _deploy(engine, recipe)
-    assert started.wait(2)
-    result = _stop(engine, recipe)
-    assert result['cancelled'] is True
-    engine.worker.join(2)
-    assert not engine.installing and engine.cancelled
-    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'cancelled'
-
-
-def test_moss_remove_after_cancel_clears_partials_and_keeps_complete_weights(tmp_path, monkeypatch):
-    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
-    recipe = engine.recipes()[0]
-    installer = engine.manager.installer
-    layout = installer.layout
-    layout.ensure()
-    layout.state.write_text(json.dumps({
-        'memoryProfile': 'bf16', 'accelerated': True,
-        'capabilities': ['t2i', 'accelerated'],
-        'enabledCapabilities': ['t2i', 'accelerated'],
-    }), encoding='utf-8')
-    complete = layout.models / moss.DIFFUSION.path
-    complete.parent.mkdir(parents=True, exist_ok=True)
-    complete.write_bytes(b'complete')
-    part_destination = layout.models / moss.VAE.path
-    part = part_destination.with_name(part_destination.name + '.part')
-    runtime_part = (layout.root / 'runtime'
-                    / (catalog.RUNTIME_ARTIFACTS[0].filename + '.part'))
-    runtime_part.parent.mkdir(parents=True, exist_ok=True)
-    runtime_part.write_bytes(b'package-partial')
-    runtime_part.with_name(runtime_part.name + '.json').write_text('{}')
-    started = threading.Event()
-
-    def install(self, *, accept_license=False, capabilities=None, reference=False, progress=None, cancel=None):
-        part.parent.mkdir(parents=True, exist_ok=True)
-        part.write_bytes(b'partial')
-        part.with_name(part.name + '.json').write_text('{}')
-        started.set()
-        while not (cancel is not None and cancel.is_set()):
-            time.sleep(0.01)
-        raise LocalH3Cancelled()
-
-    monkeypatch.setattr(installer, 'install', types.MethodType(install, installer))
-    _deploy(engine, recipe)
-    assert started.wait(2)
-    assert _stop(engine, recipe)['cancelled'] is True
-    assert installer.status().partial_bytes == len(b'partial')
-    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'cancelled'
-
-    asyncio.run(engine.execute(recipe, LocalAction(action='remove', deployment_id=recipe.id)))
-    assert not part.exists() and not part.with_name(part.name + '.json').exists()
-    assert not runtime_part.exists() and not runtime_part.with_name(runtime_part.name + '.json').exists()
-    assert complete.read_bytes() == b'complete'
-    assert installer.status().partial_bytes == 0
-    assert installer.interrupted_progress() is None
-    assert asyncio.run(engine.deployment(recipe.id)) is None
-
-
-def test_h3_framework_remove_after_cancel_keeps_model_partial_and_clears_runtime(tmp_path, monkeypatch):
-    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'h3')
-    recipe = engine.recipes()[0]
-    installer = engine.manager.installer
-    layout = installer.layout
-    layout.ensure()
-    monkeypatch.setattr(engine.manager.supervisor, 'running', lambda: None)
-    monkeypatch.setattr(engine.manager.supervisor, 'stop', lambda **kwargs: False)
-    monkeypatch.setattr(engine.manager.supervisor, 'require_stopped', lambda: None)
-    layout.state.write_text(json.dumps({
-        'capabilities': ['t2v'], 'enabledCapabilities': ['t2v']}), encoding='utf-8')
-    complete = layout.models / catalog.VIDEO_VAE.path
-    complete.parent.mkdir(parents=True, exist_ok=True)
-    complete.write_bytes(b'complete')
-    part_destination = layout.models / catalog.FRAME_MODEL.path
-    part = part_destination.with_name(part_destination.name + '.part')
-    runtime_part = (layout.root / 'runtime'
-                    / (catalog.RUNTIME_ARTIFACTS[0].filename + '.part'))
-    runtime_part.parent.mkdir(parents=True, exist_ok=True)
-    runtime_part.write_bytes(b'package-partial')
-    started = threading.Event()
-
-    def install(self, *, accept_license=False, capabilities=None, reference=False, progress=None, cancel=None):
-        part.parent.mkdir(parents=True, exist_ok=True)
-        part.write_bytes(b'partial')
-        part.with_name(part.name + '.json').write_text('{}')
-        started.set()
-        while not (cancel is not None and cancel.is_set()):
-            time.sleep(0.01)
-        raise LocalH3Cancelled()
-
-    monkeypatch.setattr(installer, 'install', types.MethodType(install, installer))
-    _deploy(engine, recipe, accept_license=True)
-    assert started.wait(2)
-    assert _stop(engine, recipe)['cancelled'] is True
-    assert installer.status().partial_bytes == len(b'partial')
-    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'cancelled'
-
-    result = asyncio.run(engine.perform(LocalAction(action='remove', framework=True)))
-    assert result['partial_bytes'] == len(b'partial')
-    assert result['runtime_partial_bytes'] == 0
-    assert part.exists() and part.with_name(part.name + '.json').exists()
-    assert not runtime_part.exists()
-    assert complete.read_bytes() == b'complete'
-    assert installer.interrupted_progress()['artifact'] == catalog.FRAME_MODEL.path
-    record = asyncio.run(engine.deployment(recipe.id))
-    assert record['state'] == 'cancelled'
-    assert record['progress']['artifact'] == catalog.FRAME_MODEL.path
 def test_moss_download_falls_back_to_other_source_after_transfer_failure(tmp_path, monkeypatch):
-    from opendirector.local_h3 import modelscope
+    from opendirector.local_comfyui import modelscope
 
     monkeypatch.setenv('OPENDIRECTOR_LOCAL_MODELS_ROOT', str(tmp_path))
     (tmp_path / 'download-sources.toml').write_text('[policy]\nmode="official-only"', encoding='utf-8')
@@ -1274,7 +754,7 @@ def test_moss_download_falls_back_to_other_source_after_transfer_failure(tmp_pat
     def transfer(client, url, destination, **kwargs):
         attempts.append(url)
         if 'modelscope.cn' in url:
-            raise LocalH3Error('local_h3_download', path=artifact.path)
+            raise ComfyUIError('local_h3_download', path=artifact.path)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(b'weight')
         return 'downloaded'
@@ -1368,14 +848,14 @@ def test_comfy_framework_remove_rejects_undetected_or_orphaned_processes(tmp_pat
 
 def test_comfy_framework_remove_clears_mixed_legacy_and_shared_runtimes(tmp_path, monkeypatch):
     from opendirector.application.providers.local_engines import H3ImageEngine
-    from opendirector.local_h3.installer import shared_runtime
-    from opendirector.local_h3.manager import LocalH3Manager
-    from opendirector.local_h3.moss_runtime import H3ImageManager
+    from opendirector.local_comfyui.installer import shared_runtime
+    from opendirector.local_comfyui.models.h3_lite import H3LiteManager
+    from opendirector.local_comfyui.image_runtime import H3ImageManager
 
     monkeypatch.delenv('OPENDIRECTOR_LOCAL_H3_ROOT', raising=False)
     legacy = tmp_path / 'local-h3' / 'runtime'
     (legacy / f'portable-{catalog.COMFYUI_VERSION}').mkdir(parents=True)
-    managers = [LocalH3Manager(), MossManager(), H3ImageManager()]
+    managers = [H3LiteManager(), MossManager(), H3ImageManager()]
     h3, moss, image = managers
     assert h3.layout.runtime == legacy
     assert moss.layout.runtime == image.layout.runtime == shared_runtime()
@@ -1386,20 +866,657 @@ def test_comfy_framework_remove_clears_mixed_legacy_and_shared_runtimes(tmp_path
                             lambda runtime=runtime: (runtime / 'marker').exists())
     host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
                            configs=ModelConfigs(tmp_path), busy=lambda _: False)
-    engines = LocalEngines(ComfyEngine(h3, host), MossEngine(moss, host), H3ImageEngine(image, host))
+    engines = LocalEngines(H3LiteEngine(h3, host), MossEngine(moss, host), H3ImageEngine(image, host))
     assert engines.frameworks()[0]['installed'] is True
     result = asyncio.run(engines.remove_framework('comfyui-cuda'))
     assert result['installed'] is False
     assert not legacy.exists() and not shared_runtime().exists()
 
 
+@pytest.fixture
+def deployed_qwen(tmp_path, monkeypatch):
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=ModelConfigs(tmp_path), busy=lambda _: False)
+    manager = QwenImageManager()
+    engine = QwenImageEngine(manager, host)
+    engines = LocalEngines(engine)
+    key = qwen_image.RECIPE_ID
+    installer = manager.installer
+    monkeypatch.setattr(type(installer), 'platform_ok', True)
+    with pytest.raises(ProjectError) as missing:
+        asyncio.run(engines.execute(key, LocalAction(action='deploy')))
+    assert missing.value.code == 'local_qwen_image_license'
+    assert not engine.worker and not engine.connections()
+
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
+    monkeypatch.setattr(installer, 'runtime_ready', lambda: True)
+    monkeypatch.setattr(installer, '_version', lambda: catalog.COMFYUI_VERSION)
+    monkeypatch.setattr(installer, 'env_ready', lambda: True)
+    monkeypatch.setattr(manager, 'check_cuda', lambda: None)
+    manager.layout.source.mkdir(parents=True)
+    (manager.layout.source / 'main.py').touch()
+    content = b'qwen'
+    files = tuple(catalog.Artifact(a.path, len(content), hashlib.sha256(content).hexdigest())
+                  for a in qwen_image.ARTIFACTS)
+    monkeypatch.setattr(qwen_image, 'ARTIFACTS', files)
+    requested = []
+
+    def download(client, url, destination, **kwargs):
+        requested.append(url)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(content)
+        return 'downloaded'
+
+    monkeypatch.setattr('opendirector.local_comfyui.modelscope.download', download)
+    running = []
+
+    def launch(*, cuda_uuid, vram_args, timeout):
+        assert timeout == 480
+        running.append(Running(99, manager.supervisor.port, 0))
+        return running[0]
+
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: next(iter(running), None))
+    monkeypatch.setattr(manager.supervisor, 'start', launch)
+    monkeypatch.setattr(manager.supervisor, 'stop', lambda: running.pop() if running else None)
+    monkeypatch.setattr(manager.supervisor, 'require_stopped', lambda: None)
+    asyncio.run(engines.execute(key, LocalAction(action='deploy', accept_license=True)))
+    engine.worker.join(5)
+    assert asyncio.run(engines.deployment(key))['state'] == 'ready'
+    assert requested == [qwen_image.url(a) for a in files]
+    config, = engine.connections()
+    assert config['modelId'] == qwen_image.MODEL_ID
+    assert config['localCapabilities'] == ['t2i', 'i2i']
+    assert engine.cached_weight().complete
+    return engine
+
+
+def test_qwen_deploy_consent_and_independent_removal(deployed_qwen):
+    engine = deployed_qwen
+    manager = engine.manager
+    engines = LocalEngines(engine)
+    key = qwen_image.RECIPE_ID
+    asyncio.run(engines.execute(key, LocalAction(action='stop', deployment_id=key)))
+    asyncio.run(engines.execute(key, LocalAction(action='remove', deployment_id=key, models=True)))
+    assert not engine.connections() and engine.cached_weight() is None
+    assert (manager.layout.source / 'main.py').exists()
+
+
+@pytest.mark.parametrize('action', ['start', 'restart'])
+def test_qwen_cached_launch_progress_failure_and_recovery(deployed_qwen, monkeypatch, action):
+    engines = LocalEngines(deployed_qwen)
+    key = qwen_image.RECIPE_ID
+    supervisor = deployed_qwen.manager.supervisor
+    entered, release = threading.Event(), threading.Event()
+
+    def timeout(**kwargs):
+        entered.set()
+        assert release.wait(5)
+        raise ComfyUIError('local_h3_timeout', seconds=kwargs['timeout'])
+
+    async def execute(name):
+        return (await engines.execute(key, LocalAction(action=name, deployment_id=key)))['deployment']
+
+    async def run():
+        if action == 'start':
+            assert (await execute('stop'))['state'] == 'stopped'
+        with monkeypatch.context() as patch:
+            patch.setattr(supervisor, 'start', timeout)
+            request = asyncio.create_task(execute(action))
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                progress = await engines.deployment(key)
+                assert not request.done()
+                assert progress['installed'] and progress['state'] == 'starting'
+                assert progress['progress'] == {'phase': 'launching_process'}
+                assert not progress.get('errorCode')
+            finally:
+                release.set()
+            with pytest.raises(ProjectError) as failure:
+                await request
+            failed = await engines.deployment(key)
+            assert failed['installed'] and failed['state'] == 'failed'
+            assert failed['errorCode'] == failure.value.code == 'local_model_start'
+            assert not failed.get('progress')
+        if action == 'restart':
+            stopped = await execute('stop')
+            assert stopped['state'] == 'stopped' and not stopped.get('errorCode')
+        ready = await execute('start')
+        assert ready['state'] == 'ready' and not ready.get('errorCode')
+        assert not ready.get('progress')
+
+    asyncio.run(run())
+
+
+def _runtime_engine(tmp_path, monkeypatch, kind, *, busy=None, cancel_timeout=CANCEL_TIMEOUT):
+    from opendirector.application.providers import local_engines
+    monkeypatch.setattr(local_engines, 'CANCEL_TIMEOUT', cancel_timeout)
+    runtime = {'running': False, 'starts': 0, 'stops': 0}
+    configs = ModelConfigs(tmp_path / 'configs')
+    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
+                           configs=configs, busy=busy or (lambda _: False))
+    if kind == 'moss':
+        engine = MossEngine(MossManager(tmp_path / 'moss'), host)
+        monkeypatch.setattr(engine.manager.installer, 'select_profile', lambda: None)
+        monkeypatch.setattr(engine.manager.supervisor, 'running', lambda: None)
+        monkeypatch.setattr(engine.manager, 'start',
+                            lambda accelerated=None: runtime.update(running=True, starts=runtime['starts'] + 1) or SimpleNamespace(pid=1, port=18288))
+        monkeypatch.setattr(engine.manager, 'stop',
+                            lambda: runtime.update(running=False, stops=runtime['stops'] + 1) or True)
+        monkeypatch.setattr(engine.manager, 'connection',
+                            lambda capabilities=None, require_running=True: {
+                                'kind': 'image', 'url': 'http://127.0.0.1:18288', 'modelId': moss.MODEL_ID,
+                                'localCapabilities': ['t2i']})
+        monkeypatch.setattr(engine.manager, 'status', lambda capabilities=None: {
+            'installed': True, 'capabilities': {'t2i': True}, 'running': runtime['running'],
+            'env_ready': True, 'weights_bytes': 1})
+    else:
+        engine = H3LiteEngine(H3LiteManager(tmp_path / 'h3'), host)
+        monkeypatch.setattr(engine.manager, 'connection',
+                            lambda capabilities=None, require_running=True: {
+                                'kind': 'video', 'url': 'http://127.0.0.1:18188', 'modelId': h3_lite.MODEL_ID,
+                                'localCapabilities': ['t2v']})
+        monkeypatch.setattr(engine.manager, 'status', lambda capabilities=None: {
+            'installed': True, 'capabilities': {'t2v': True}, 'running': runtime['running'],
+            'env_ready': True, 'weights_bytes': 1})
+        monkeypatch.setattr(engine.manager, 'stop',
+                            lambda: runtime.update(running=False, stops=runtime['stops'] + 1) or False)
+    return engine, runtime, configs
+
+
+def _wire_install(engine, monkeypatch, state):
+    def install(self, *, accept_license=False, capabilities=None, reference=False, progress=None, cancel=None):
+        state['started'].set()
+        part = self.layout.models / (state['name'] + '.part')
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(b'partial-' + state['name'].encode())
+        if progress:
+            progress({'step': 'weights', 'artifact': state['name'], 'downloaded': 3,
+                      'total': 12, 'percent': 25})
+        if state.get('wait_for_cancel'):
+            while not (cancel is not None and cancel.is_set()):
+                time.sleep(.01)
+            if state.get('error_on_cancel'):
+                raise ComfyUIError('local_h3_integrity')
+            raise ComfyUICancelled()
+        while not state['release'].is_set():
+            if cancel is not None and cancel.is_set() and not state.get('ignore_cancel'):
+                raise ComfyUICancelled()
+            time.sleep(.01)
+        return None
+    installer = engine.manager.installer
+    monkeypatch.setattr(installer, 'install', types.MethodType(install, installer))
+
+
+def _state(name, **options):
+    return {'name': name, 'started': threading.Event(), 'release': threading.Event(), **options}
+
+
+def _deploy(engine, recipe, **kwargs):
+    return asyncio.run(engine.execute(recipe, LocalAction(action='deploy', **kwargs)))
+
+
+def _stop(engine, recipe):
+    return asyncio.run(engine.perform(LocalAction(action='stop', deployment_id=recipe.id)))
+
+
+def test_parallel_moss_and_h3_cancellation_is_isolated_and_retryable(tmp_path, monkeypatch):
+    moss_engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
+    h3_engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'h3')
+    moss_state = _state('moss-partial')
+    h3_state = _state('h3-partial')
+    _wire_install(moss_engine, monkeypatch, moss_state)
+    _wire_install(h3_engine, monkeypatch, h3_state)
+    moss_recipe = moss_engine.recipes()[0]
+    h3_recipe = h3_engine.recipes()[0]
+    _deploy(moss_engine, moss_recipe)
+    _deploy(h3_engine, h3_recipe, accept_license=True)
+    assert moss_state['started'].wait(2) and h3_state['started'].wait(2)
+    assert asyncio.run(moss_engine.deployment(moss_recipe.id))['state'] == 'downloading'
+    assert asyncio.run(h3_engine.deployment(h3_recipe.id))['state'] == 'downloading'
+
+    cancelled = _stop(h3_engine, h3_recipe)
+    assert cancelled['cancelled'] is True
+    assert h3_engine.cancelled and not h3_engine.installing
+    assert moss_engine.installing and not moss_engine.cancel_event.is_set()
+    assert asyncio.run(h3_engine.deployment(h3_recipe.id))['state'] == 'cancelled'
+    assert asyncio.run(moss_engine.deployment(moss_recipe.id))['state'] == 'downloading'
+    partial = h3_engine.manager.layout.models / 'h3-partial.part'
+    assert partial.read_bytes() == b'partial-h3-partial'
+
+    moss_state['release'].set()
+    moss_engine.worker.join(5)
+    assert not moss_engine.installing and not moss_engine.cancelled and moss_engine.failure is None
+    assert asyncio.run(moss_engine.deployment(moss_recipe.id))['state'] == 'ready'
+
+    h3_state['release'].set()
+    _deploy(h3_engine, h3_recipe, accept_license=True)
+    h3_engine.worker.join(5)
+    assert not h3_engine.installing and not h3_engine.cancelled and h3_engine.failure is None
+    assert asyncio.run(h3_engine.deployment(h3_recipe.id))['state'] == 'stopped'
+    assert partial.exists()
+
+
+def test_cancel_and_completion_race_does_not_leave_service_or_cancel_flag(tmp_path, monkeypatch):
+    engine, runtime, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
+    recipe = engine.recipes()[0]
+    state = _state('race')
+    state['release'].set()
+    _wire_install(engine, monkeypatch, state)
+    _deploy(engine, recipe)
+    engine.worker.join(5)
+    assert not engine.installing and runtime['running']
+    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'ready'
+
+    stopped = _stop(engine, recipe)
+    assert stopped == {'stopped': True}
+    assert not runtime['running'] and runtime['stops'] == 1
+    assert not engine.cancelled and engine.failure is None
+    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'stopped'
+
+    cancelled_state = _state('cancel-wins', wait_for_cancel=True)
+    engine2, runtime2, _ = _runtime_engine(tmp_path / 'second', monkeypatch, 'moss')
+    recipe2 = engine2.recipes()[0]
+    _wire_install(engine2, monkeypatch, cancelled_state)
+    _deploy(engine2, recipe2)
+    assert cancelled_state['started'].wait(2)
+    assert _stop(engine2, recipe2)['cancelled'] is True
+    assert engine2.worker is not None and not engine2.worker.is_alive()
+    assert engine2.cancelled and not runtime2['running'] and runtime2['starts'] == 0
+    assert asyncio.run(engine2.deployment(recipe2.id))['state'] == 'cancelled'
+
+
+@pytest.mark.parametrize('kind', ['moss', 'h3'])
+def test_stop_during_install_keeps_active_generation_busy_protection(tmp_path, monkeypatch, kind):
+    busy = {'value': False, 'config': None}
+    engine, runtime, configs = _runtime_engine(
+        tmp_path, monkeypatch, kind, busy=lambda key: busy['value'] and key == busy['config'])
+    if kind == 'moss':
+        saved = configs.save('image', 'http://127.0.0.1:18288', moss.MODEL_ID, '', connection_type='self_hosted',
+                             protocol='comfyui', auth_mode='none', local_capabilities=['t2i'])
+    else:
+        saved = configs.save('video', 'http://127.0.0.1:18188', h3_lite.MODEL_ID, '', connection_type='self_hosted',
+                             protocol='comfyui', auth_mode='none', local_capabilities=['t2v'])
+    busy['config'] = saved['id']
+    state = _state('busy')
+    _wire_install(engine, monkeypatch, state)
+    recipe = engine.recipes()[0]
+    _deploy(engine, recipe, **({'accept_license': True} if kind == 'h3' else {}))
+    assert state['started'].wait(2)
+    busy['value'] = True
+    with pytest.raises(ProjectError) as blocked:
+        _stop(engine, recipe)
+    assert blocked.value.code == 'local_model_busy'
+    assert engine.installing and not engine.cancel_event.is_set()
+    assert runtime['starts'] == 0
+    busy['value'] = False
+    assert _stop(engine, recipe)['cancelled'] is True
+    engine.worker.join(5)
+    assert not engine.installing and engine.cancelled
+
+
+def test_cancel_failure_reports_error_and_does_not_falsely_mark_cancelled(tmp_path, monkeypatch):
+    engine, runtime, _ = _runtime_engine(tmp_path, monkeypatch, 'moss', cancel_timeout=0.05)
+    state = _state('stubborn', ignore_cancel=True)
+    _wire_install(engine, monkeypatch, state)
+    recipe = engine.recipes()[0]
+    _deploy(engine, recipe)
+    assert state['started'].wait(2)
+    with pytest.raises(ProjectError) as failed:
+        _stop(engine, recipe)
+    assert failed.value.code == 'local_model_cancel'
+    assert engine.installing and not engine.cancelled and runtime['starts'] == 0
+    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'downloading'
+    state['release'].set()
+    engine.worker.join(5)
+    assert not engine.installing
+    assert engine.cancelled and not engine.failure
+    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'cancelled'
+
+
+def test_real_install_error_during_cancel_shows_failed_state(tmp_path, monkeypatch):
+    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
+    state = _state('broken', wait_for_cancel=True, error_on_cancel=True)
+    _wire_install(engine, monkeypatch, state)
+    recipe = engine.recipes()[0]
+    _deploy(engine, recipe)
+    assert state['started'].wait(2)
+    result = _stop(engine, recipe)
+    assert result == {'stopped': False, 'failed': True}
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['state'] == 'failed' and record['errorCode'] == 'local_model_download'
+    assert not engine.cancelled
+
+
+def test_real_install_error_during_cancel_via_execute_keeps_failed_state(tmp_path, monkeypatch):
+    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
+    state = _state('broken-execute', wait_for_cancel=True, error_on_cancel=True)
+    _wire_install(engine, monkeypatch, state)
+    recipe = engine.recipes()[0]
+    _deploy(engine, recipe)
+    assert state['started'].wait(2)
+    engines = LocalEngines(engine)
+    result = asyncio.run(engines.execute(
+        recipe.id, LocalAction(action='stop', deployment_id=recipe.id)))
+    deployment = result['deployment']
+    assert deployment['state'] == 'failed'
+    assert deployment['errorCode'] == 'local_model_download'
+    assert engine.failure == 'local_model_download' and not engine.cancelled
+
+
+def test_clean_stop_via_execute_clears_failure_and_cancelled_state(tmp_path, monkeypatch):
+    engine, runtime, _ = _runtime_engine(tmp_path / 'clean', monkeypatch, 'moss')
+    state = _state('clean')
+    state['release'].set()
+    _wire_install(engine, monkeypatch, state)
+    recipe = engine.recipes()[0]
+    _deploy(engine, recipe)
+    engine.worker.join(5)
+    assert not engine.installing and runtime['running']
+    engine.failure = 'local_model_download'
+    engine._cancelled = True
+    engines = LocalEngines(engine)
+    result = asyncio.run(engines.execute(
+        recipe.id, LocalAction(action='stop', deployment_id=recipe.id)))
+    assert result['deployment']['state'] == 'stopped'
+    assert engine.failure is None and not engine.cancelled
+    assert not runtime['running'] and runtime['stops'] == 1
+
+
+def test_moss_deployment_recognizes_partial_download_after_restart(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import catalog, modelscope
+    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
+    installer = engine.manager.installer
+    item = catalog.Artifact('weights/partial.bin', 4, hashlib.sha256(b'abcd').hexdigest())
+    monkeypatch.setattr(type(installer), 'all_files', property(lambda self: (item,)))
+    monkeypatch.setattr(modelscope, 'CHUNK_BYTES', 2)
+    destination = installer.layout.models / item.path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.with_name(destination.name + '.part').write_bytes(b'ab\0\0')
+    destination.with_name(destination.name + '.part.json').write_text(
+        __import__('json').dumps({'size': 4, 'sha256': item.sha256, 'done': [[0, 0, 1]]}))
+    record = asyncio.run(MossEngine(engine.manager, SimpleNamespace(
+        device={'platform': 'Windows', 'arch': 'AMD64'},
+        configs=ModelConfigs(tmp_path / 'new-configs'), busy=lambda _: False)).deployment(moss.RECIPE_ID))
+    assert record['state'] == 'cancelled'
+    assert record['progress']['phase'] == 'downloading_weights'
+    assert record['progress']['completedBytes'] == 2 and record['progress']['totalBytes'] == 4
+    assert record['progress']['artifact'] == item.path
+    assert not destination.exists()
+
+
+def test_moss_cancel_during_cuda_check_and_late_adapter_keeps_cancellation(tmp_path, monkeypatch):
+    manager = MossManager(tmp_path / 'moss')
+    installer = manager.installer
+    monkeypatch.setattr(MossInstaller, 'platform_ok', True)
+
+    def cancelled_run(*args, **kwargs):
+        raise ComfyUICancelled()
+
+    monkeypatch.setattr(installer, '_run', cancelled_run)
+    with pytest.raises(ComfyUICancelled):
+        manager.check_cuda()
+
+    monkeypatch.setattr(installer, '_check_cancel', lambda *args, **kwargs: None)
+    monkeypatch.setattr(installer, 'check_device', lambda: gpu(24576))
+    installer.__dict__['profile'] = moss.MemoryProfile.BF16
+    monkeypatch.setattr(installer, 'status', lambda *args, **kwargs: SimpleNamespace(installed=True))
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: None)
+    monkeypatch.setattr(manager, 'check_cuda', lambda: None)
+
+    def late_adapter(*args, **kwargs):
+        raise ComfyUICancelled()
+
+    monkeypatch.setattr(installer, 'ensure_models', late_adapter)
+    with pytest.raises(ComfyUICancelled):
+        manager.start(True)
+
+
+def test_moss_accelerated_choice_survives_cancel_and_stale_lora_partial_is_scoped(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import modelscope
+    engine, runtime, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
+    recipe = engine.recipes()[0]
+    state = _state('moss-cancel-accelerated')
+    _wire_install(engine, monkeypatch, state)
+    _deploy(engine, recipe, accelerated=False)
+    assert state['started'].wait(2)
+    assert engine.manager.accelerated is False
+    assert asyncio.run(engine.deployment(recipe.id))['accelerated'] is False
+    stopped = _stop(engine, recipe)
+    assert stopped['cancelled'] is True
+    assert engine.manager.accelerated is False
+
+    restarted = MossEngine(MossManager(tmp_path / 'moss'), SimpleNamespace(
+        device={'platform': 'Windows', 'arch': 'AMD64'},
+        configs=ModelConfigs(tmp_path / 'restarted-configs'), busy=lambda _: False))
+    record = asyncio.run(restarted.deployment(moss.RECIPE_ID))
+    assert record['state'] == 'cancelled'
+    assert record['accelerated'] is False
+
+    installer = MossInstaller(tmp_path / 'scoped')
+    installer.layout.ensure()
+    lora = installer.layout.models / moss.LORA.path
+    lora.parent.mkdir(parents=True, exist_ok=True)
+    part = lora.with_name(lora.name + '.part')
+    part.write_bytes(b'x')
+    part.with_name(part.name + '.json').write_text(
+        __import__('json').dumps({'size': moss.LORA.size, 'sha256': moss.LORA.sha256, 'done': []}))
+    installer.layout.state.write_text(__import__('json').dumps({
+        'memoryProfile': 'bf16', 'accelerated': False, 'capabilities': ['t2i'],
+        'enabledCapabilities': ['t2i']}))
+    assert installer.interrupted_progress() is None
+    installer.uninstall(models=True)
+    assert not part.exists() and not part.with_name(part.name + '.json').exists()
+    assert installer.interrupted_progress() is None
+    monkeypatch.setattr(modelscope, 'CHUNK_BYTES', 2)
+
+
+def test_cancel_progress_records_settled_partial_instead_of_pre_cancel_snapshot(tmp_path, monkeypatch):
+    from opendirector.local_comfyui import catalog as h3_catalog, modelscope
+    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'h3')
+    installer = engine.manager.installer
+    item = catalog.Artifact('weights/settled.bin', 4, hashlib.sha256(b'abcd').hexdigest())
+    monkeypatch.setattr(modelscope, 'CHUNK_BYTES', 2)
+    monkeypatch.setattr(installer, 'scoped_model_files', lambda: [item])
+    destination = installer.layout.models / item.path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    part = destination.with_name(destination.name + '.part')
+    part.write_bytes(b'ab\0\0')
+    part.with_name(part.name + '.json').write_text(
+        __import__('json').dumps({'size': 4, 'sha256': item.sha256, 'done': [[0, 0, 1]]}))
+    started = threading.Event()
+
+    def install(self, *, accept_license=False, capabilities=None, reference=False, progress=None, cancel=None):
+        started.set()
+        while not (cancel is not None and cancel.is_set()):
+            time.sleep(0.01)
+        raise ComfyUICancelled()
+
+    monkeypatch.setattr(installer, 'install', types.MethodType(install, installer))
+    recipe = engine.recipes()[0]
+    _deploy(engine, recipe, accept_license=True)
+    assert started.wait(2)
+    engine._cancel_progress = {'percent': 5, 'completedBytes': 1, 'totalBytes': 4,
+                               'artifact': 'stale.bin'}
+    result = _stop(engine, recipe)
+    assert result['cancelled'] is True
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['progress']['artifact'] == item.path
+    assert record['progress']['completedBytes'] == 2
+    assert record['progress']['totalBytes'] == 4
+    assert record['progress']['percent'] == 50
+
+
+def test_cancel_cleanup_failure_returns_cancel_error_instead_of_cancelled(tmp_path, monkeypatch):
+    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
+    installer = engine.manager.installer
+    started = threading.Event()
+
+    def install(self, *, accept_license=False, capabilities=None, reference=False, progress=None, cancel=None):
+        started.set()
+        while not (cancel is not None and cancel.is_set()):
+            time.sleep(0.01)
+        raise ComfyUIError('local_model_cancel')
+
+    monkeypatch.setattr(installer, 'install', types.MethodType(install, installer))
+    recipe = engine.recipes()[0]
+    _deploy(engine, recipe)
+    assert started.wait(2)
+    with pytest.raises(ProjectError) as failure:
+        _stop(engine, recipe)
+    assert failure.value.code == 'local_model_cancel'
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['state'] == 'failed' and record['errorCode'] == 'local_model_cancel'
+    assert not engine.cancelled
+
+
+@pytest.mark.parametrize('kind', ['moss', 'h3'])
+def test_install_preflight_verification_cancel_returns_cancelled(tmp_path, monkeypatch, kind):
+    from opendirector.local_comfyui import modelscope
+
+    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, kind)
+    recipe = engine.recipes()[0]
+    installer = engine.manager.installer
+    monkeypatch.setattr(type(installer), 'platform_ok', True)
+    item = catalog.Artifact('weights/preflight-cached.bin', 4, hashlib.sha256(b'abcd').hexdigest())
+    monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
+    target = installer.layout.models / item.path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b'abcd')
+    monkeypatch.setattr(local_hardware, 'existing_parent', lambda path: SimpleNamespace(
+        stat=lambda: SimpleNamespace(st_dev=1)))
+    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 << 30)
+    started = threading.Event()
+    real_sha = modelscope.sha256_file
+
+    def slow_sha(path, block=8 * 1024 ** 2, cancel=None):
+        started.set()
+        deadline = time.monotonic() + 5
+        while not (cancel is not None and cancel.is_set()):
+            if time.monotonic() > deadline:
+                raise AssertionError('preflight verification ignored cancellation')
+            time.sleep(0.01)
+        return real_sha(path, block=block, cancel=cancel)
+
+    monkeypatch.setattr(modelscope, 'sha256_file', slow_sha)
+    monkeypatch.setattr(installer, 'ensure_source',
+                        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('source reached')))
+    if kind == 'h3':
+        _deploy(engine, recipe, accept_license=True)
+    else:
+        _deploy(engine, recipe)
+    assert started.wait(2)
+    result = _stop(engine, recipe)
+    assert result['cancelled'] is True
+    engine.worker.join(2)
+    assert not engine.installing and engine.cancelled
+    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'cancelled'
+
+
+def test_moss_remove_after_cancel_clears_partials_and_keeps_complete_weights(tmp_path, monkeypatch):
+    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'moss')
+    recipe = engine.recipes()[0]
+    installer = engine.manager.installer
+    layout = installer.layout
+    layout.ensure()
+    layout.state.write_text(json.dumps({
+        'memoryProfile': 'bf16', 'accelerated': True,
+        'capabilities': ['t2i', 'accelerated'],
+        'enabledCapabilities': ['t2i', 'accelerated'],
+    }), encoding='utf-8')
+    complete = layout.models / moss.DIFFUSION.path
+    complete.parent.mkdir(parents=True, exist_ok=True)
+    complete.write_bytes(b'complete')
+    part_destination = layout.models / moss.VAE.path
+    part = part_destination.with_name(part_destination.name + '.part')
+    runtime_part = (layout.root / 'runtime'
+                    / (catalog.RUNTIME_ARTIFACTS[0].filename + '.part'))
+    runtime_part.parent.mkdir(parents=True, exist_ok=True)
+    runtime_part.write_bytes(b'package-partial')
+    runtime_part.with_name(runtime_part.name + '.json').write_text('{}')
+    started = threading.Event()
+
+    def install(self, *, accept_license=False, capabilities=None, reference=False, progress=None, cancel=None):
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(b'partial')
+        part.with_name(part.name + '.json').write_text('{}')
+        started.set()
+        while not (cancel is not None and cancel.is_set()):
+            time.sleep(0.01)
+        raise ComfyUICancelled()
+
+    monkeypatch.setattr(installer, 'install', types.MethodType(install, installer))
+    _deploy(engine, recipe)
+    assert started.wait(2)
+    assert _stop(engine, recipe)['cancelled'] is True
+    assert installer.status().partial_bytes == len(b'partial')
+    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'cancelled'
+
+    asyncio.run(engine.execute(recipe, LocalAction(action='remove', deployment_id=recipe.id)))
+    assert not part.exists() and not part.with_name(part.name + '.json').exists()
+    assert not runtime_part.exists() and not runtime_part.with_name(runtime_part.name + '.json').exists()
+    assert complete.read_bytes() == b'complete'
+    assert installer.status().partial_bytes == 0
+    assert installer.interrupted_progress() is None
+    assert asyncio.run(engine.deployment(recipe.id)) is None
+
+
+def test_h3_framework_remove_after_cancel_keeps_model_partial_and_clears_runtime(tmp_path, monkeypatch):
+    engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'h3')
+    recipe = engine.recipes()[0]
+    installer = engine.manager.installer
+    layout = installer.layout
+    layout.ensure()
+    monkeypatch.setattr(engine.manager.supervisor, 'running', lambda: None)
+    monkeypatch.setattr(engine.manager.supervisor, 'stop', lambda **kwargs: False)
+    monkeypatch.setattr(engine.manager.supervisor, 'require_stopped', lambda: None)
+    layout.state.write_text(json.dumps({
+        'capabilities': ['t2v'], 'enabledCapabilities': ['t2v']}), encoding='utf-8')
+    complete = layout.models / h3_lite.VIDEO_VAE.path
+    complete.parent.mkdir(parents=True, exist_ok=True)
+    complete.write_bytes(b'complete')
+    part_destination = layout.models / h3_lite.FRAME_MODEL.path
+    part = part_destination.with_name(part_destination.name + '.part')
+    runtime_part = (layout.root / 'runtime'
+                    / (catalog.RUNTIME_ARTIFACTS[0].filename + '.part'))
+    runtime_part.parent.mkdir(parents=True, exist_ok=True)
+    runtime_part.write_bytes(b'package-partial')
+    started = threading.Event()
+
+    def install(self, *, accept_license=False, capabilities=None, reference=False, progress=None, cancel=None):
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(b'partial')
+        part.with_name(part.name + '.json').write_text('{}')
+        started.set()
+        while not (cancel is not None and cancel.is_set()):
+            time.sleep(0.01)
+        raise ComfyUICancelled()
+
+    monkeypatch.setattr(installer, 'install', types.MethodType(install, installer))
+    _deploy(engine, recipe, accept_license=True)
+    assert started.wait(2)
+    assert _stop(engine, recipe)['cancelled'] is True
+    assert installer.status().partial_bytes == len(b'partial')
+    assert asyncio.run(engine.deployment(recipe.id))['state'] == 'cancelled'
+
+    result = asyncio.run(engine.perform(LocalAction(action='remove', framework=True)))
+    assert result['partial_bytes'] == len(b'partial')
+    assert result['runtime_partial_bytes'] == 0
+    assert part.exists() and part.with_name(part.name + '.json').exists()
+    assert not runtime_part.exists()
+    assert complete.read_bytes() == b'complete'
+    assert installer.interrupted_progress()['artifact'] == h3_lite.FRAME_MODEL.path
+    record = asyncio.run(engine.deployment(recipe.id))
+    assert record['state'] == 'cancelled'
+    assert record['progress']['artifact'] == h3_lite.FRAME_MODEL.path
+
+
 def test_parallel_framework_install_survives_deployment_cancel(tmp_path, monkeypatch):
-    from opendirector.local_h3.installer import DownloadTransfer
+    from opendirector.local_comfyui.installer import DownloadTransfer
     engine, _, _ = _runtime_engine(tmp_path, monkeypatch, 'h3')
     installer = engine.manager.installer
     monkeypatch.setattr(type(installer), 'platform_ok', True)
     monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
-    monkeypatch.setattr('opendirector.local_h3.installer.require_space', lambda *args: None)
+    monkeypatch.setattr('opendirector.local_comfyui.installer.require_space', lambda *args: None)
     ready = installer.layout.runtime / 'portable-ready'
     monkeypatch.setattr(installer, 'runtime_ready', lambda: ready.exists())
     monkeypatch.setattr(installer, 'env_ready', lambda: True)
@@ -1486,117 +1603,3 @@ def test_framework_install_rejected_while_deployment_active(tmp_path, monkeypatc
     assert engine.runtime_worker is None and not engine.runtime_installing
     assert _stop(engine, recipe)['cancelled'] is True
     engine.worker.join(5)
-
-
-@pytest.fixture
-def deployed_qwen(tmp_path, monkeypatch):
-    host = SimpleNamespace(device={'platform': 'Windows', 'arch': 'AMD64'},
-                           configs=ModelConfigs(tmp_path), busy=lambda _: False)
-    manager = QwenImageManager()
-    engine = QwenImageEngine(manager, host)
-    engines = LocalEngines(engine)
-    key = qwen_image.RECIPE_ID
-    installer = manager.installer
-    monkeypatch.setattr(type(installer), 'platform_ok', True)
-    with pytest.raises(ProjectError) as missing:
-        asyncio.run(engines.execute(key, LocalAction(action='deploy')))
-    assert missing.value.code == 'local_qwen_image_license'
-    assert not engine.worker and not engine.connections()
-
-    monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
-    monkeypatch.setattr(installer, 'runtime_ready', lambda: True)
-    monkeypatch.setattr(installer, '_version', lambda: catalog.COMFYUI_VERSION)
-    monkeypatch.setattr(installer, 'env_ready', lambda: True)
-    monkeypatch.setattr(manager, 'check_cuda', lambda: None)
-    manager.layout.source.mkdir(parents=True)
-    (manager.layout.source / 'main.py').touch()
-    content = b'qwen'
-    files = tuple(catalog.Artifact(a.path, len(content), hashlib.sha256(content).hexdigest())
-                  for a in qwen_image.ARTIFACTS)
-    monkeypatch.setattr(qwen_image, 'ARTIFACTS', files)
-    requested = []
-
-    def download(client, url, destination, **kwargs):
-        requested.append(url)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(content)
-        return 'downloaded'
-
-    monkeypatch.setattr('opendirector.local_h3.modelscope.download', download)
-    running = []
-
-    def launch(*, cuda_uuid, vram_args, timeout):
-        assert timeout == 480
-        running.append(Running(99, manager.port, 0))
-        return running[0]
-
-    monkeypatch.setattr(manager.supervisor, 'running', lambda: next(iter(running), None))
-    monkeypatch.setattr(manager.supervisor, 'start', launch)
-    monkeypatch.setattr(manager.supervisor, 'stop', lambda: running.pop() if running else None)
-    monkeypatch.setattr(manager.supervisor, 'require_stopped', lambda: None)
-    asyncio.run(engines.execute(key, LocalAction(action='deploy', accept_license=True)))
-    engine.worker.join(5)
-    assert asyncio.run(engines.deployment(key))['state'] == 'ready'
-    assert requested == [qwen_image.url(a) for a in files]
-    config, = engine.connections()
-    assert config['modelId'] == qwen_image.MODEL_ID
-    assert config['localCapabilities'] == ['t2i', 'i2i']
-    assert engine.cached_weight().complete
-    return engine
-
-
-def test_qwen_deploy_consent_and_independent_removal(deployed_qwen):
-    engine = deployed_qwen
-    manager = engine.manager
-    engines = LocalEngines(engine)
-    key = qwen_image.RECIPE_ID
-    asyncio.run(engines.execute(key, LocalAction(action='stop', deployment_id=key)))
-    asyncio.run(engines.execute(key, LocalAction(action='remove', deployment_id=key, models=True)))
-    assert not engine.connections() and engine.cached_weight() is None
-    assert (manager.layout.source / 'main.py').exists()
-
-
-@pytest.mark.parametrize('action', ['start', 'restart'])
-def test_qwen_cached_launch_progress_failure_and_recovery(deployed_qwen, monkeypatch, action):
-    engines = LocalEngines(deployed_qwen)
-    key = qwen_image.RECIPE_ID
-    supervisor = deployed_qwen.manager.supervisor
-    entered, release = threading.Event(), threading.Event()
-
-    def timeout(**kwargs):
-        entered.set()
-        assert release.wait(5)
-        raise LocalH3Error('local_h3_timeout', seconds=kwargs['timeout'])
-
-    async def execute(name):
-        return (await engines.execute(key, LocalAction(action=name, deployment_id=key)))['deployment']
-
-    async def run():
-        if action == 'start':
-            assert (await execute('stop'))['state'] == 'stopped'
-        with monkeypatch.context() as patch:
-            patch.setattr(supervisor, 'start', timeout)
-            request = asyncio.create_task(execute(action))
-            try:
-                assert await asyncio.to_thread(entered.wait, 5)
-                progress = await engines.deployment(key)
-                assert not request.done()
-                assert progress['installed'] and progress['state'] == 'starting'
-                assert progress['progress'] == {'phase': 'launching_process'}
-                assert not progress.get('errorCode')
-            finally:
-                release.set()
-            with pytest.raises(ProjectError) as failure:
-                await request
-            failed = await engines.deployment(key)
-            assert failed['installed'] and failed['state'] == 'failed'
-            assert failed['errorCode'] == failure.value.code == 'local_model_start'
-            assert not failed.get('progress')
-        if action == 'restart':
-            stopped = await execute('stop')
-            assert stopped['state'] == 'stopped' and not stopped.get('errorCode')
-        ready = await execute('start')
-        assert ready['state'] == 'ready' and not ready.get('errorCode')
-        assert not ready.get('progress')
-
-    asyncio.run(run())
