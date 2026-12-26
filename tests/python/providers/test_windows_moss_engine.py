@@ -3,6 +3,7 @@ import hashlib
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import httpx
@@ -338,7 +339,7 @@ def test_ensure_models_refreshes_engine_progress_heartbeat_during_long_wait(tmp_
     installer = engine.manager.installer
     item = catalog.Artifact('weight.bin', 100, hashlib.sha256(b'w' * 100).hexdigest())
     monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
-    monkeypatch.setattr(module.modelscope, 'verify', lambda *args: False)
+    monkeypatch.setattr(module.modelscope, 'verify', lambda *args, **kwargs: False)
     monkeypatch.setattr(module.modelscope, 'remaining_bytes', lambda *args: 0)
     monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
     monkeypatch.setattr(installer, '_from_source', lambda route, transfer: transfer('https://mirror.example'))
@@ -361,7 +362,7 @@ def test_ensure_models_refreshes_engine_progress_heartbeat_during_long_wait(tmp_
     monkeypatch.setattr(module, 'DownloadHeartbeat', FakeHeartbeat)
     entered, release = threading.Event(), threading.Event()
 
-    def fake_download(client, url, destination, *, size, sha256, progress, events=None):
+    def fake_download(client, url, destination, *, size, sha256, progress, events=None, cancel=None):
         events({'status': 'transferring', 'completed': 0, 'total': size, 'resetSampling': True})
         progress(size, size)
         events(event)
@@ -409,7 +410,7 @@ def test_ensure_models_publishes_retry_verify_and_cross_file_reset_with_cumulati
     first = catalog.Artifact('first.bin', 100, hashlib.sha256(b'a' * 100).hexdigest())
     second = catalog.Artifact('second.bin', 60, hashlib.sha256(b'b' * 60).hexdigest())
     monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [first, second])
-    monkeypatch.setattr(module.modelscope, 'verify', lambda *args: False)
+    monkeypatch.setattr(module.modelscope, 'verify', lambda *args, **kwargs: False)
     monkeypatch.setattr(module.modelscope, 'remaining_bytes', lambda *args: 0)
     monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
     monkeypatch.setattr(installer, '_from_source', lambda route, transfer: transfer('https://mirror.example'))
@@ -417,7 +418,7 @@ def test_ensure_models_publishes_retry_verify_and_cross_file_reset_with_cumulati
 
     deadline = int(time.time() * 1000) + 3000
 
-    def fake_download(client, url, destination, *, size, sha256, progress, events=None):
+    def fake_download(client, url, destination, *, size, sha256, progress, events=None, cancel=None):
         events({'status': 'transferring', 'completed': 0, 'total': size, 'resetSampling': True})
         progress(size // 2, size)
         events({'status': 'waiting_retry', 'retryAttempt': 2, 'retryDelaySeconds': 3,
@@ -470,12 +471,12 @@ def test_installer_starts_and_stops_heartbeat_for_package_and_weight_transfers(t
     installer = engine.manager.installer
     item = catalog.Artifact('weight.bin', 12, hashlib.sha256(b'x' * 12).hexdigest())
     monkeypatch.setattr(installer, 'model_files', lambda *args, **kwargs: [item])
-    monkeypatch.setattr(module.modelscope, 'verify', lambda *args: False)
+    monkeypatch.setattr(module.modelscope, 'verify', lambda *args, **kwargs: False)
     monkeypatch.setattr(module.modelscope, 'remaining_bytes', lambda *args: 0)
     monkeypatch.setattr(local_hardware, 'disk_free_bytes', lambda _: 100 * 1024 ** 3)
     monkeypatch.setattr(installer, '_from_source', lambda route, transfer: transfer('https://mirror.test'))
 
-    def fake_download(client, url, target, *, size, sha256, progress, events=None):
+    def fake_download(client, url, target, *, size, sha256, progress, events=None, cancel=None):
         if events:
             events({'status': 'transferring', 'completed': 0, 'total': size, 'resetSampling': True})
         if progress:
@@ -504,7 +505,7 @@ def test_portable_transfer_reports_current_file_and_resets_on_retry(tmp_path, mo
     installer = engine.manager.installer
     attempts = []
 
-    def transfer(client, url, target, *, size, sha256, progress, events=None):
+    def transfer(client, url, target, *, size, sha256, progress, events=None, cancel=None):
         events({'status': 'transferring', 'completed': 0, 'total': size, 'resetSampling': True})
         progress(0, size)
         progress(100, size)
@@ -674,6 +675,222 @@ def test_moss_install_failure_keeps_child_output(tmp_path, monkeypatch):
     assert logs['options'][0]['error'] == 'local_model_runtime'
     assert logs['parts'][0]['rows'] == [
         ['error', 'ERROR: missing wheel'], ['error', 'ERROR [local_h3_python]']]
+
+
+def test_cancel_comfy_download_resumes_only_completed_ranges(tmp_path):
+    from opendirector.local_comfyui import modelscope
+
+    chunk = 512 * 1024
+    data = b'a' * chunk + b'b' * chunk + b'c'
+    digest = hashlib.sha256(data).hexdigest()
+    target = tmp_path / 'model.bin'
+    cancel = threading.Event()
+    requested = []
+
+    class Interrupted(httpx.SyncByteStream):
+        def __iter__(self):
+            yield data[chunk:chunk + chunk // 2]
+            cancel.set()
+            yield data[chunk + chunk // 2:2 * chunk]
+
+    def serve(request):
+        requested.append(request.headers['Range'])
+        start, end = map(int, requested[-1].removeprefix('bytes=').split('-'))
+        if start == chunk and not cancel.is_set():
+            return httpx.Response(206, stream=Interrupted())
+        return httpx.Response(206, content=data[start:end + 1])
+
+    options = dict(size=len(data), sha256=digest, chunk_bytes=chunk, workers=1)
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        url = 'https://huggingface.co/model.bin'
+        with pytest.raises(ComfyUIError) as failed:
+            modelscope.download(client, url, target, **options, cancel=cancel)
+        assert failed.value.code == 'local_h3_download'
+        assert not target.exists()
+        assert requested == [f'bytes=0-{chunk - 1}', f'bytes={chunk}-{2 * chunk - 1}']
+        requested.clear()
+        assert modelscope.download(client, url, target, **options) == 'downloaded'
+    assert requested == [f'bytes={chunk}-{2 * chunk - 1}', f'bytes={2 * chunk}-{2 * chunk}']
+    assert target.read_bytes() == data
+    assert not list(tmp_path.glob('*.part*'))
+
+
+def test_cancel_comfy_weight_request_stops_retry_and_fallback(tmp_path, monkeypatch):
+    item = catalog.Artifact('weights.bin', 4, hashlib.sha256(b'data').hexdigest())
+    monkeypatch.setattr(moss, 'LORA', item)
+    requests = []
+
+    async def probe(client, url, size, timeout):
+        return 1
+
+    def serve(request):
+        requests.append(request.url.host)
+        if request.headers['Range'] == 'bytes=0-0':
+            return httpx.Response(206, headers={'content-range': 'bytes 0-0/4'}, content=b'd')
+        installer.cancel.set()
+        raise httpx.ReadTimeout('interrupted', request=request)
+
+    monkeypatch.setattr(local_download_sources, 'artifact_probe', probe)
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        installer = MossInstaller(tmp_path, client=client)
+        with pytest.raises(ComfyUIError) as failed:
+            installer.ensure_models(capabilities=['accelerated'])
+    assert failed.value.code == 'local_h3_download'
+    assert requests == ['modelscope.cn', 'modelscope.cn']
+    assert not (tmp_path / 'source-health.json').exists()
+    assert not (installer.layout.models / item.path).exists()
+
+
+@pytest.mark.parametrize('stall', ['handshake', 'probe', 'body'])
+def test_shutdown_interrupts_stalled_comfy_download(tmp_path, monkeypatch, stall):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from opendirector.local_comfyui import modelscope
+
+    manager = MossManager(tmp_path)
+    monkeypatch.setattr(manager.supervisor, 'running', lambda: None)
+    waiting, release = threading.Event(), threading.Event()
+
+    def progress(done, total):
+        if done == 1:
+            waiting.set()
+
+    class Handler(BaseHTTPRequestHandler):
+        def handle(self):
+            if stall != 'handshake':
+                return super().handle()
+            if self.connection.recv(1) == b'\x16':
+                waiting.set()
+                release.wait(10)
+
+        def do_GET(self):
+            probe = self.headers['Range'] == 'bytes=0-0'
+            if not probe or stall == 'body':
+                self.send_response(206)
+                self.send_header('Content-Range', 'bytes 0-0/4' if probe else 'bytes 0-3/4')
+                self.send_header('Content-Length', '1' if probe else '4')
+                self.end_headers()
+                self.wfile.write(b'd')
+                if probe:
+                    return
+            else:
+                waiting.set()
+            release.wait(10)
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, ThreadPoolExecutor() as pool:
+        serving = pool.submit(server.serve_forever)
+        client, _ = manager.installer._client_or_new()
+        try:
+            with client:
+                scheme = 'https' if stall == 'handshake' else 'http'
+                url = f'{scheme}://127.0.0.1:{server.server_port}/model'
+                transfer = pool.submit(modelscope.download, client, url,
+                                       tmp_path / 'model', size=4, sha256=hashlib.sha256(b'data').hexdigest(),
+                                       cancel=manager.installer.cancel, progress=progress)
+                assert waiting.wait(5)
+                manager.shutdown()
+                with pytest.raises(ComfyUIError) as interrupted:
+                    transfer.result(timeout=3)
+                assert interrupted.value.code == 'local_h3_download'
+        finally:
+            release.set()
+            server.shutdown()
+            serving.result(timeout=3)
+    assert not (tmp_path / 'model').exists()
+    if stall == 'body':
+        (tmp_path / 'model.part').rename(tmp_path / 'released.part')
+
+
+@pytest.mark.parametrize('cancel', [True, False])
+def test_cancel_comfy_environment_reaps_silent_child(tmp_path, monkeypatch, cancel):
+    import subprocess
+    import time
+    from opendirector.infrastructure.process import pid_alive
+
+    installer = MossInstaller(tmp_path)
+    installer.layout.portable.mkdir(parents=True)
+    marker = installer.layout.portable / 'ready'
+    stage = tmp_path / 'stage'
+    finish = tmp_path / 'finish'
+    release = tmp_path / 'release'
+    started = threading.Event()
+    pids = []
+
+    def record(line):
+        pids.extend(map(int, line.split()))
+        started.set()
+
+    parent = """
+import os, subprocess, sys, time
+subprocess.Popen(sys.argv[2:])
+while not os.path.exists(sys.argv[1]):
+    time.sleep(.02)
+"""
+    grandchild = """
+import os, sys, time
+with open(sys.argv[1], 'wb'):
+    print(os.getppid(), os.getpid(), flush=True)
+    while not os.path.exists(sys.argv[2]):
+        time.sleep(.02)
+"""
+    installer.on_output = record
+    run = installer._run
+    monkeypatch.setattr(installer, '_run', lambda args: run(
+        [sys.executable, '-c', parent, finish, sys.executable, '-c', grandchild, stage, release]))
+    sentinel = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        job = pool.submit(installer.ensure_env)
+        try:
+            assert started.wait(5)
+            assert len(pids) == 2 and all(map(pid_alive, pids))
+            if cancel:
+                installer.cancel.set()
+                with pytest.raises(ComfyUIError) as failed:
+                    job.result(timeout=3)
+                assert failed.value.code == 'local_h3_python'
+                assert not marker.exists()
+            else:
+                finish.touch()
+                job.result(timeout=3)
+                assert marker.exists()
+            deadline = time.monotonic() + 1
+            while any(map(pid_alive, pids)) and time.monotonic() < deadline:
+                time.sleep(.02)
+            assert not any(map(pid_alive, pids))
+            stage.rename(tmp_path / 'released').unlink()
+            retry = MossInstaller(tmp_path)
+            probe = retry._run
+            monkeypatch.setattr(retry, '_run', lambda args: probe([sys.executable, '-c', 'pass']))
+            retry.ensure_env()
+            assert marker.exists()
+            assert sentinel.poll() is None
+        finally:
+            finish.touch()
+            release.touch()
+            sentinel.kill()
+            sentinel.wait(timeout=3)
+
+
+def test_cancel_comfy_install_while_another_recipe_holds_the_lock(tmp_path, monkeypatch):
+    from filelock import FileLock
+    from opendirector.local_comfyui.installer import runtime_lock_path
+
+    installer = MossInstaller(tmp_path)
+    waiting = threading.Event()
+    acquire = FileLock.acquire
+
+    def wait_for_lock(lock, *args, **kwargs):
+        waiting.set()
+        return acquire(lock, *args, **kwargs)
+
+    monkeypatch.setattr(installer, 'ensure_source', lambda: pytest.fail('started installation after cancellation'))
+    with ThreadPoolExecutor(max_workers=1) as pool, FileLock(str(runtime_lock_path(installer.layout))):
+        monkeypatch.setattr(FileLock, 'acquire', wait_for_lock)
+        job = pool.submit(installer.ensure_runtime, lock_timeout=-1)
+        assert waiting.wait(5)
+        installer.cancel.set()
+        with pytest.raises(ComfyUIError):
+            job.result(timeout=3)
+    assert not installer.layout.portable.exists()
 
 
 def test_moss_corrupt_cached_weight_requires_replacement_space(tmp_path, monkeypatch):
