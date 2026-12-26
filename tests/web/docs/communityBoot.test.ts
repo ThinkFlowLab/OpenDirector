@@ -16,7 +16,9 @@ const ENGLISH_DESCRIPTION =
   "A local creation canvas for organizing assets, editing images, arranging timelines and previewing scenes.";
 
 function localeScript(html: string): string {
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+  const scripts = [
+    ...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi),
+  ].map((match) => match[1]);
   const script = scripts.find((value) => value.includes("opendirector.locale.v1"));
   assert.ok(script);
   return script;
