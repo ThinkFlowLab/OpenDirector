@@ -1,5 +1,6 @@
 import { ancestors } from "../features/canvas/hierarchy.ts";
-import { sameCanvasEdge } from "../features/canvas/history.ts";
+import { assetSource } from "./assetSource.ts";
+import { sameCanvasEdge, sameCanvasNode } from "../features/canvas/history.ts";
 import type { CanvasDocument, CanvasEdge, CanvasNode } from "../features/providers/model.ts";
 
 const groups = {
@@ -113,6 +114,13 @@ function inputs(edges: CanvasEdge[], id: string) {
   return edges.filter((edge) => edge.target === id);
 }
 
+function samePastedImage(projectId: string, local: CanvasNode, remote: CanvasNode) {
+  const { backendAssetId, copiedSourceId, src } = local.data;
+  if (local.type !== "image" || !copiedSourceId || !backendAssetId) return false;
+  const source = src?.startsWith("blob:") ? assetSource(projectId, backendAssetId) : src;
+  return sameCanvasNode({ ...local, data: { ...local.data, src: source } }, remote);
+}
+
 function sameEdges(left: CanvasEdge[], right: CanvasEdge[]) {
   return left.length === right.length && left.every((edge, index) => sameCanvasEdge(edge, right[index]));
 }
@@ -159,7 +167,7 @@ export function rebaseCanvasDocument(base: CanvasDocument, local: CanvasDocument
   for (const id of new Set([...before.keys(), ...mine.keys(), ...theirs.keys()])) {
     const b = before.get(id), l = mine.get(id), r = theirs.get(id);
     if (!b || !l || !r) {
-      if (equal(l, r)) continue;
+      if (equal(l, r) || (!b && l && r && samePastedImage(remote.id, l, r))) continue;
       const changedLinks = b && !sameEdges(connected(base.edges, id), connected(l ? local.edges : remote.edges, id));
       if ((!equal(l, b) && !equal(r, b)) || changedLinks) {
         coupleEdges(id, connected);

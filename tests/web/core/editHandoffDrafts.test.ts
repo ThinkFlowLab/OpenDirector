@@ -110,6 +110,8 @@ test("chat draft backups restore after a failed save and stay scoped to the brow
   }
 });
 
+const { assetSource } = await import("../../../apps/web/src/backend/assetSource.ts");
+const { pasteFragment } = await import("../../../apps/web/src/features/canvas/operations.ts");
 const { SaveQueue } = await import("../../../apps/web/src/features/canvas/saveQueue.ts");
 const { applyCommand, createNode } = await import("../../../apps/web/src/features/providers/model.ts");
 const { rebaseCanvasDocument, resolveNodeConflicts } = await import("../../../apps/web/src/backend/canvasRebase.ts");
@@ -188,6 +190,32 @@ test("canvas recovery protects newer server links and retains a new hidden refer
   assert.equal(restored.merged.hiddenNodes?.[0].id, source.id);
   assert.deepEqual(restored.merged.edges, [edge]);
   clearCanvasDraft(projectId);
+});
+
+test("reloading a committed image paste before its response preserves real conflicts", () => {
+  const id = crypto.randomUUID();
+  const base = document(id);
+  const assetId = crypto.randomUUID();
+  const source = createNode("image", undefined, { backendAssetId: assetId, src: "blob:preview" });
+  const { document: pasted } = pasteFragment(base, { nodes: [source], edges: [] });
+  const copy = pasted.nodes[0];
+  assert.equal(copy.data.copiedSourceId, source.id);
+  const hydrated = structuredClone(copy);
+  delete hydrated.data.copiedSourceId;
+  hydrated.data.src = assetSource(id, assetId);
+  assert.equal(writeCanvasDraft(id, pasted, base), true);
+  for (const changed of [
+    { ...hydrated, locked: true },
+    { ...hydrated, position: { x: 999, y: 250 } },
+    { ...hydrated, data: { ...hydrated.data, src: assetSource(crypto.randomUUID(), assetId) } },
+    { ...hydrated, data: { ...hydrated.data, title: "Changed" } },
+    { ...hydrated, data: { ...hydrated.data, backendAssetId: crypto.randomUUID() } },
+  ]) {
+    const recovered = readCanvasDraft({ ...base, nodes: [changed] })!;
+    assert.equal(recovered.conflicts.length, 1);
+    assert.equal(recovered.merged.nodes[0], changed);
+  }
+  assert.equal(readCanvasDraft({ ...base, nodes: [hydrated] }), undefined);
 });
 
 test("a recovered local link conflicts with remote deletion of its source", () => {
