@@ -148,7 +148,8 @@ def _present_inline(item: dict, name: str, path: str | None) -> dict:
         data = files[path]
         if len(data) > _MAX_FILE:
             raise _too_large()
-        return {'name': name, 'path': path, 'content': _text(data)}
+        return {'name': name, 'path': path, 'content': _text(data),
+                'digest': 'sha256:' + sha256(data).hexdigest()}
     digest = sha256()
     instructions = ''
     total = 0
@@ -185,7 +186,9 @@ def present(catalog: list[dict], name: str | None = None, path: str | None = Non
     if path is not None:
         if path not in files:
             raise _unavailable()
-        return {'name': name, 'path': path, 'content': _text(_read(files[path]))}
+        data = _read(files[path])
+        return {'name': name, 'path': path, 'content': _text(data),
+                'digest': 'sha256:' + sha256(data).hexdigest()}
 
     digest = sha256()
     total = 0

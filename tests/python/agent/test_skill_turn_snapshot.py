@@ -140,6 +140,8 @@ def test_snapshot_roundtrip_materializes_inline_skills_and_rejects_tampering(tmp
     assert manifest['instructions'] == entry['document']
     assert manifest['resources'] == ['references/guide.md']
     assert present(loaded, 'frozen', 'references/guide.md')['content'] == 'reference data\n'
+    assert present(loaded, 'frozen', 'references/guide.md')['digest'] == (
+        'sha256:0ac48301ebc6f66adcbeb6c1d6acb843842c11580175c330d3693395cb23d53a')
 
     snapshot_path = next((tmp_path / 'agent-runs/skill-snapshots').glob('*.json'))
     stored = json.loads(snapshot_path.read_text(encoding='utf-8'))
@@ -211,7 +213,10 @@ def test_turn_uses_frozen_v1_snapshot_when_skill_is_updated_during_run(tmp_path,
     assert manifest['instructions'].endswith('Body 1\n')
     assert manifest['resources'] == ['references/guide.md']
     assert resource['content'] == 'v1 resource\n'
+    assert resource['digest'] == 'sha256:406b43d4ba2212b403214f57084323c076360b37beaf74b089d15550235f1120'
     assert [item['kind'] for item in recorded] == ['manifest', 'resource']
+    assert recorded[0]['digest'] == manifest['digest']
+    assert recorded[1]['digest'] == resource['digest']
     assert all(item['documentFingerprint'] == frozen['documentFingerprint'] for item in recorded)
 
     audit = client.get(path + f'/turns/{turn_id}/audit').json()
@@ -220,6 +225,8 @@ def test_turn_uses_frozen_v1_snapshot_when_skill_is_updated_during_run(tmp_path,
     assert audit['skills']['resolved'][0]['version'] == 1
     assert audit['skills']['resolved'][0]['documentFingerprint'] == frozen['documentFingerprint']
     assert [item['kind'] for item in audit['skills']['reads']] == ['manifest', 'resource']
+    assert audit['skills']['reads'][0]['digest'] == manifest['digest']
+    assert audit['skills']['reads'][1]['digest'] == resource['digest']
     assert 'Frozen body' not in json.dumps(audit) and 'v1 resource' not in json.dumps(audit)
 
     second_started, second_release = threading.Event(), threading.Event()

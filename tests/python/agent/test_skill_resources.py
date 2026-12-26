@@ -38,7 +38,8 @@ def test_public_catalog_and_content(skill):
     assert result['scripts'] == []
     assert result['resources'] == ['references/中文.md', 'scripts/helper.py', 'scripts/template.jinja']
     assert present(rows, 'example', 'references/中文.md') == {
-        'name': 'example', 'path': 'references/中文.md', 'content': '工作流'}
+        'name': 'example', 'path': 'references/中文.md', 'content': '工作流',
+        'digest': 'sha256:c71d0bca46eb0d78ca37dfddc72fde24393e653377e9a7168498ab3206dd5165'}
     for invalid, code in [([], 'skill_not_found'), (rows * 2, 'skill_ambiguous')]:
         with pytest.raises(ProjectError) as caught:
             present(invalid, 'example')
