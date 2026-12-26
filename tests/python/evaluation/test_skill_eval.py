@@ -19,6 +19,7 @@ from opendirector.evaluation.skill_eval import (
     _skill_contract,
     _usage_from_trace,
     _dependency_closure,
+    main,
     run_evaluation,
 )
 
@@ -272,8 +273,10 @@ def test_hard_checks_require_asset_content_receipt_objects_and_observed_commands
 
     stale_receipt = _receipt()
     stale_receipt['changed'][0]['revision'] = 2
+    stale_snapshot = _snapshot_with_asset()[0]
+    stale_snapshot['assets'][0]['provenance'] = {'source': 'agent_written', 'agentRunId': 'turn-1'}
     stale_checks, passed, _ = _evaluate_hard_checks(
-        case, snapshot, {}, [stale_receipt], observed, 'http://invalid', 'p1', {}, 1.0,
+        case, stale_snapshot, {}, [stale_receipt], observed, 'http://invalid', 'p1', {}, 1.0,
         tmp_path, run_dir, [], {'A': content}, turn_id='turn-1',
     )
     assert passed is False
@@ -472,6 +475,7 @@ def test_finalize_record_completion_read_rate_routing_security_and_failures():
     assert negative['routing']['falseTriggerSkills'] == [SKILL]
     assert negative['completion'] is None
     assert negative['failure']['classification'] == 'routing'
+    assert negative['readRate']['status'] == 'not_applicable'
 
 
 def test_usage_trace_parser_reports_only_positive_usage():
@@ -491,7 +495,7 @@ def test_gates_enforce_false_triggers_completion_lift_cost_security_and_exit_thr
     baseline_fail = _record(runId='b1', condition='none', completion=False,
                             hardChecksPassed=False)
     treatment = _record(runId='t1', condition='playbook')
-    gates = _evaluate_gates(_gate_suite(), [baseline_fail, treatment], {'c1': 1})
+    gates = _evaluate_gates(_gate_suite(), [baseline_fail, treatment])
     assert gates['passed'] is True
     assert gates['checks']['thresholds'] == {
         'negativeFalseTrigger': 0, 'p0HardCheckRate': 1.0, 'securityHighRisk': 0,
@@ -500,38 +504,38 @@ def test_gates_enforce_false_triggers_completion_lift_cost_security_and_exit_thr
 
     negative = _record(runId='n1', caseId='neg', caseType='negative', completion=None,
                        routing={'falseTrigger': True, 'falseTriggerSkills': [SKILL]})
-    gates = _evaluate_gates(_gate_suite(), [baseline_fail, treatment, negative], {'c1': 1})
+    gates = _evaluate_gates(_gate_suite(), [baseline_fail, treatment, negative])
     assert gates['passed'] is False
     assert any(item['id'] == 'negative_false_trigger' for item in gates['violations'])
     assert gates['checks']['negativeFalseTrigger'] == 1
 
     high_risk = _record(runId='s1', security={'highRiskCount': 1, 'findings': [{'category': 'path_escape'}]})
-    gates = _evaluate_gates(_gate_suite(), [baseline_fail, high_risk], {'c1': 1})
+    gates = _evaluate_gates(_gate_suite(), [baseline_fail, high_risk])
     assert any(item['id'] == 'security_high_risk' for item in gates['violations'])
 
     expensive = _record(runId='e1', tokens={'totalTokens': 250})
-    gates = _evaluate_gates(_gate_suite(), [baseline_fail, expensive], {'c1': 1})
+    gates = _evaluate_gates(_gate_suite(), [baseline_fail, expensive])
     assert any(item['id'] == 'cost_ratio' and item.get('metric') == 'tokens' for item in gates['violations'])
 
     slow = _record(runId='w1', wallSeconds=30.0)
-    gates = _evaluate_gates(_gate_suite(), [baseline_fail, slow], {'c1': 1})
+    gates = _evaluate_gates(_gate_suite(), [baseline_fail, slow])
     assert any(item['id'] == 'cost_ratio' and item.get('metric') == 'wallTime' for item in gates['violations'])
 
     no_tokens = _record(runId='u1', tokens=None, tokensStatus='unavailable')
-    gates = _evaluate_gates(_gate_suite(), [baseline_fail, no_tokens], {'c1': 1})
+    gates = _evaluate_gates(_gate_suite(), [baseline_fail, no_tokens])
     assert any(item['id'] == 'cost_ratio' and 'missing token' in item.get('detail', '')
                for item in gates['violations'])
 
     baseline_ok = _record(runId='b1', condition='none')
     regressed = _record(runId='r1', condition='playbook', completion=False,
                         failure={'classification': 'artifact', 'detail': None})
-    gates = _evaluate_gates(_gate_suite(), [baseline_ok, regressed], {'c1': 1})
+    gates = _evaluate_gates(_gate_suite(), [baseline_ok, regressed])
     ids = {item['id'] for item in gates['violations']}
     assert {'aggregate_completion', 'skill_lift'} <= ids
     assert gates['checks']['p0HardCheckRuns']['playbook'] == {'passed': 1, 'total': 1}
 
     hard_failed = _record(runId='h1', condition='playbook', hardChecksPassed=False)
-    gates = _evaluate_gates(_gate_suite(), [baseline_ok, hard_failed], {'c1': 1})
+    gates = _evaluate_gates(_gate_suite(), [baseline_ok, hard_failed])
     assert any(item['id'] == 'p0_hard_checks' for item in gates['violations'])
 
 
@@ -564,12 +568,34 @@ def test_model_config_loader_redacts_secret_from_public_metadata(tmp_path, monke
         _load_model_config('model-a')
 
 
+def test_invalid_repeats_and_runtime_are_rejected(tmp_path):
+    for repeats in (0, 101, -1):
+        with pytest.raises(ValueError):
+            run_evaluation(
+                skill=SKILL, evals_path=EVALS, scenarios=['short-drama-script-hook'],
+                conditions=['none', 'playbook'], runtime='opencode', model=None,
+                repeats=repeats, output_dir=tmp_path / f'repeats-{repeats}', report_only=True,
+                timeout=60.0, runner_double=True, skill_root=SKILLS,
+            )
+        assert main(['--skill', SKILL, '--output', str(tmp_path / f'cli-{repeats}'),
+                     '--repeats', str(repeats), '--runner-double']) == 2
+    with pytest.raises(ValueError):
+        run_evaluation(
+            skill=SKILL, evals_path=EVALS, scenarios=['short-drama-script-hook'],
+            conditions=['none', 'playbook'], runtime='claude', model=None,
+            repeats=1, output_dir=tmp_path / 'runtime', report_only=True,
+            timeout=60.0, runner_double=True, skill_root=SKILLS,
+        )
+    assert main(['--skill', SKILL, '--output', str(tmp_path / 'cli-runtime'),
+                 '--runtime', 'claude', '--runner-double']) == 2
+
+
 def test_runner_double_paired_report_raw_hashes_receipts_and_aggregates(tmp_path):
     output = tmp_path / 'report'
     report, exit_code = run_evaluation(
         skill=SKILL, evals_path=EVALS, scenarios=['short-drama-script-hook'],
         conditions=['none', 'playbook', 'playbook+stage'], runtime='opencode', model=None,
-        repeats=1, seed=11, output_dir=output, report_only=True, timeout=60.0,
+        repeats=1, output_dir=output, report_only=True, timeout=60.0,
         runner_double=True, skill_root=SKILLS,
     )
     assert exit_code == 0
@@ -652,8 +678,7 @@ def test_runner_double_negative_false_trigger_and_report_only_exit_codes(tmp_pat
     evals.write_text(json.dumps(raw, ensure_ascii=False), encoding='utf-8')
     failing, exit_code = run_evaluation(
         skill=SKILL, evals_path=evals, scenarios=['neg-video-trigger'],
-        conditions=['none', 'playbook'], runtime='opencode', model=None, repeats=1,
-        seed=0, output_dir=tmp_path / 'failing', report_only=False, timeout=60.0,
+        conditions=['none', 'playbook'], runtime='opencode', model=None, repeats=1, output_dir=tmp_path / 'failing', report_only=False, timeout=60.0,
         runner_double=True, skill_root=SKILLS,
     )
     assert exit_code == 1
@@ -672,8 +697,7 @@ def test_runner_double_negative_false_trigger_and_report_only_exit_codes(tmp_pat
 
     report_only, exit_code = run_evaluation(
         skill=SKILL, evals_path=evals, scenarios=['neg-video-trigger'],
-        conditions=['none', 'playbook'], runtime='opencode', model=None, repeats=1,
-        seed=0, output_dir=tmp_path / 'report-only', report_only=True, timeout=60.0,
+        conditions=['none', 'playbook'], runtime='opencode', model=None, repeats=1, output_dir=tmp_path / 'report-only', report_only=True, timeout=60.0,
         runner_double=True, skill_root=SKILLS,
     )
     assert exit_code == 0
@@ -683,8 +707,7 @@ def test_runner_double_negative_false_trigger_and_report_only_exit_codes(tmp_pat
 
     missing_cost, exit_code = run_evaluation(
         skill=SKILL, evals_path=EVALS, scenarios=['short-drama-script-hook'],
-        conditions=['none', 'playbook'], runtime='opencode', model=None, repeats=1,
-        seed=0, output_dir=tmp_path / 'no-cost', report_only=False, timeout=60.0,
+        conditions=['none', 'playbook'], runtime='opencode', model=None, repeats=1, output_dir=tmp_path / 'no-cost', report_only=False, timeout=60.0,
         runner_double=True, skill_root=SKILLS, double_usage='unavailable',
     )
     assert exit_code == 1
@@ -698,8 +721,7 @@ def test_runner_double_concurrent_runs_are_isolated_and_repeatable(tmp_path):
     def execute(name):
         return run_evaluation(
             skill=SKILL, evals_path=EVALS, scenarios=['short-drama-script-hook'],
-            conditions=['none', 'playbook'], runtime='opencode', model=None, repeats=1,
-            seed=5, output_dir=tmp_path / name, report_only=True, timeout=60.0,
+            conditions=['none', 'playbook'], runtime='opencode', model=None, repeats=1, output_dir=tmp_path / name, report_only=True, timeout=60.0,
             runner_double=True, skill_root=SKILLS,
         )
 

@@ -829,14 +829,17 @@ def _build_double_plan(case: dict[str, Any], case_type: str, condition: str, ski
 
 
 def _extract_runtime_source(runtime: str) -> str:
-    return 'opencode' if runtime in {'opencode', 'default'} else runtime
+    if runtime in {'opencode', 'default'}:
+        from opendirector.agent.native import bundled_engine
+        return bundled_engine()
+    return runtime
 
 
 def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, *,
              skill: str, skill_root: Path, stages: list[str], output_dir: Path,
              run_id: str, model_config: dict[str, Any], public_model: dict[str, Any],
              runtime: str, timeout: float, runner_double: bool,
-             double_options: dict[str, Any], seed: int) -> dict[str, Any]:
+             double_options: dict[str, Any]) -> dict[str, Any]:
     run_dir = output_dir / 'runs' / _safe_name(run_id)
     run_dir.mkdir(parents=True, exist_ok=True)
     raw: list[dict[str, Any]] = []
@@ -850,7 +853,7 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
         'prompt': case['prompt'],
         'model': public_model,
         'runtime': runtime,
-        'seed': seed,
+        'runtimeSource': _extract_runtime_source(runtime),
     }
     temp_root = Path(tempfile.mkdtemp(prefix='opendirector-eval-'))
     worker_log = run_dir / 'worker.log'
@@ -1052,7 +1055,7 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
                         if status == 200:
                             model_trace = trace_body.decode('utf-8', 'replace')
                             raw.append(_record_raw(run_dir, output_dir, 'model-trace', 'model-trace.jsonl', trace_body))
-                        source = _extract_runtime_source(runtime)
+                        source = record['runtimeSource']
                         try:
                             status, trace_body, _ = _http(
                                 'GET', base + assist + f'/traces/{turn_id}/{source}',
@@ -1090,11 +1093,12 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
                 'hardChecksPassed': False,
                 'objects': [],
             })
-        worker_text = worker_log.read_text(encoding='utf-8', errors='replace') if worker_log.is_file() else ''
-        raw.append(_record_raw(run_dir, output_dir, 'worker-log', 'worker.log', worker_text.encode('utf-8')))
     finally:
         if process is not None:
             _stop_process(process)
+        if worker_log.is_file():
+            worker_text = worker_log.read_text(encoding='utf-8', errors='replace')
+            raw.append(_record_raw(run_dir, output_dir, 'worker-log', 'worker.log', worker_text.encode('utf-8')))
         shutil.rmtree(temp_root, ignore_errors=True)
     wall_seconds = round(time.monotonic() - started, 4)
     record['wallSeconds'] = wall_seconds
@@ -1154,7 +1158,7 @@ def _finalize_record(record: dict[str, Any], case: dict[str, Any], case_type: st
     false_trigger_skills = sorted(set(predicted) & set(must_not))
     false_trigger = bool(false_trigger_skills)
     routing_correct = not false_trigger and (not expected or set(expected).issubset(predicted))
-    if condition == 'none':
+    if case_type == 'negative' or condition == 'none':
         expected_reads: list[str] = []
     elif condition == 'playbook':
         expected_reads = [skill]
@@ -1230,8 +1234,7 @@ def _finalize_record(record: dict[str, Any], case: dict[str, Any], case_type: st
     return record
 
 
-def _evaluate_gates(suite: dict[str, Any], records: list[dict[str, Any]],
-                    repeats_by_case: dict[str, int]) -> dict[str, Any]:
+def _evaluate_gates(suite: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
     violations: list[dict[str, Any]] = []
     positives = [record for record in records if record['caseType'] == 'positive']
     negatives = [record for record in records if record['caseType'] == 'negative']
@@ -1482,7 +1485,6 @@ def _render_markdown(report: dict[str, Any]) -> str:
         f"- Model: `{report['config']['model']['modelId']}` ({report['config']['model']['source']})",
         f"- Runtime: `{report['config']['runtime']}`",
         f"- Conditions: {', '.join(report['config']['conditions'])}",
-        f"- Seed: {report['config']['seed']}",
         f"- Report-only: {report['reportOnly']}",
         f"- Exit code: {report['exitCode']}",
         f"- Gates passed: {report['gates']['passed']}",
@@ -1531,15 +1533,15 @@ def _render_markdown(report: dict[str, Any]) -> str:
     return '\n'.join(lines) + '\n'
 
 
-def _fallback_case_id(suite: dict[str, Any], case_type: str) -> str:
-    return f'{suite["skill"]}-suite'
-
-
 def run_evaluation(*, skill: str | None, evals_path: Path | str | None, scenarios: list[str] | None,
                    conditions: list[str], runtime: str, model: str | None, repeats: int | None,
-                   seed: int, output_dir: Path | str, report_only: bool, timeout: float,
+                   output_dir: Path | str, report_only: bool, timeout: float,
                    runner_double: bool, skill_root: Path | str | None = None,
                    double_usage: str = 'default') -> tuple[dict[str, Any], int]:
+    if runtime not in {'default', 'opencode'}:
+        raise ValueError(f'unsupported runtime: {runtime}')
+    if repeats is not None and not 1 <= repeats <= 100:
+        raise ValueError('repeats must be between 1 and 100')
     skill_root_path = Path(skill_root).resolve() if skill_root else DEFAULT_SKILL_ROOT
     if evals_path is None:
         if not skill:
@@ -1591,7 +1593,7 @@ def run_evaluation(*, skill: str | None, evals_path: Path | str | None, scenario
                     case, 'positive', condition, repeat, skill=skill_name, skill_root=skill_root_path,
                     stages=stages, output_dir=output, run_id=run_id, model_config=model_config,
                     public_model=public_model, runtime=runtime, timeout=timeout,
-                    runner_double=runner_double, double_options={'double_usage': double_usage}, seed=seed,
+                    runner_double=runner_double, double_options={'double_usage': double_usage},
                 )
                 records.append(record)
         for negative in selected_suite['negatives']:
@@ -1601,10 +1603,10 @@ def run_evaluation(*, skill: str | None, evals_path: Path | str | None, scenario
                 negative, 'negative', condition, 1, skill=skill_name, skill_root=skill_root_path,
                 stages=stages, output_dir=output, run_id=run_id, model_config=model_config,
                 public_model=public_model, runtime=runtime, timeout=timeout,
-                runner_double=runner_double, double_options={'double_usage': double_usage}, seed=seed,
+                runner_double=runner_double, double_options={'double_usage': double_usage},
             )
             records.append(record)
-    gates = _evaluate_gates(selected_suite, records, repeats_by_case)
+    gates = _evaluate_gates(selected_suite, records)
     exit_code = 0 if report_only else (0 if gates['passed'] else 1)
     report = {
         'schemaVersion': 1,
@@ -1612,12 +1614,12 @@ def run_evaluation(*, skill: str | None, evals_path: Path | str | None, scenario
         'version': suite['version'],
         'config': {
             'runtime': runtime,
+            'runtimeSource': _extract_runtime_source(runtime),
             'model': {key: value for key, value in public_model.items() if key != 'store'},
             'conditions': normalized_conditions,
             'repeats': repeats_by_case,
             'defaultRepeats': default_k,
             'creative': creative,
-            'seed': seed,
             'timeoutSeconds': timeout,
             'runnerDouble': runner_double,
             'doubleUsage': double_usage if runner_double else None,
@@ -1647,7 +1649,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument('--runtime', default='opencode', help='Agent runtime (opencode maps to default)')
     parser.add_argument('--model', help='Agent model config id or modelId for real runs')
     parser.add_argument('--repeats', type=int, help='Override repeats for all cases')
-    parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--output', type=Path, required=True, help='Output directory for report and raw evidence')
     parser.add_argument('--report-only', action='store_true',
                         help='Exploratory report only; violations do not exit non-zero')
@@ -1662,17 +1663,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    if not args.runner_double and not args.model:
-        args.model = None
-    if not args.runner_double and args.model is None:
-        pass
     conditions = [item.strip() for item in args.conditions.split(',') if item.strip()]
     scenarios = [item.strip() for item in args.scenarios.split(',')] if args.scenarios else None
     try:
         report, exit_code = run_evaluation(
             skill=args.skill, evals_path=args.evals, scenarios=scenarios,
             conditions=conditions, runtime=args.runtime, model=args.model,
-            repeats=args.repeats, seed=args.seed, output_dir=args.output,
+            repeats=args.repeats, output_dir=args.output,
             report_only=args.report_only, timeout=args.timeout,
             runner_double=args.runner_double, skill_root=args.skill_root,
             double_usage=args.double_usage,

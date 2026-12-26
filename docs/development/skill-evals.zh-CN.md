@@ -6,14 +6,14 @@
 
 ## 评测集结构
 
-每个内置技能包的评测集位于 `evals/evals.json`；`opendirector.evaluation.evals_schema.validate_evals` 由运行器和现有技能包校验共享。
+每个内置技能包的评测集位于 `evals/evals.json`；`opendirector.evaluation.evals_schema.validate_evals` 是运行器使用的共享评测集结构，运行器测试套件会用它对全部内置评测集做校验。
 
 - 顶层字段：`skill`、`version`、`cases`、`negatives`，可选 `category`、`description`，可选 `repeats` 与 `repeatsRationale`。
 - 正例字段：`id`、`prompt`，可选 `fixtures`、`routing`、`expect`、`priority`、`repeats` 加 `repeatsRationale`、`tags`。重复 ID 会被拒绝。
 - `routing`：`expect` 为目标技能/阶段，`mustNot` 为禁止出现的技能。负例必须有非空 `mustNot` 且不能有 `expect`；省略的负例 ID 自动变为 `negative-1`、`negative-2` 等。
 - `expect`：`objects`、`commands`（字符串类型或 `{type, status}`）和 `artifacts`（`kind`，可选 `path`、`name`、`textContains`、`regex`、`reimport`、`optional`、`minCount`，以及含 `width`、`height`、`resolution`、`codec`、`duration`、`durationMin`/`minDuration`、`durationMax`/`maxDuration`、`frames`、`format` 的 `ffprobe`）。产物类型支持 `document`、`text`、`asset`、`image`、`video`、`audio`、`timeline`、`plan`、`verification`、`prompt`、`edit`、`commands`。
 - `priority` 接受非负整数（`0` 转为 `P0`、`1` 转为 `P1`）或 `P` 标签；省略时为 `P0`。
-- `repeats` 覆盖必须为 1 到 100 的整数且要求非空 `repeatsRationale`。创意类评测/用例默认 k=5（`tags` 含 `creative`、`category: creative`，或技能名以 `video-`/`short-`/`ecommerce-` 开头）；其他评测默认 k=3。
+- `repeats` 覆盖必须为 1 到 100 的整数且要求非空 `repeatsRationale`。CLI 的 `--repeats` 超出 1 到 100 时以退出码 `2` 拒绝。创意类评测/用例默认 k=5（`tags` 含 `creative`、`category: creative`，或技能名以 `video-`/`short-`/`ecommerce-` 开头）；其他评测默认 k=3。
 
 ## 配对条件
 
@@ -21,7 +21,7 @@
 - `playbook`：仅固化所选品类 playbook，并在该条件下剥离其 `dependencies`。
 - `playbook+stage`：固化 playbook 及其完整传递依赖闭包。
 
-每次运行在唯一回环端口的独立 API worker 子进程中执行，并使用临时 `OPENDIRECTOR_ROOT`、`HOME`、`XDG_DATA_HOME`、`XDG_STATE_HOME` 与 `XDG_CONFIG_HOME`。各条件使用同一模型配置（公开元数据不含 API Key）、同一运行时与工具权限。仅正例的非 `none` 回合提交 `skills: [skill]`。
+每次运行在唯一回环端口的独立 API worker 子进程中执行，并使用临时 `OPENDIRECTOR_ROOT`、`HOME`、`XDG_DATA_HOME`、`XDG_STATE_HOME` 与 `XDG_CONFIG_HOME`。各条件使用同一模型配置（公开元数据不含 API Key）、同一运行时与工具权限。仅正例的非 `none` 回合提交 `skills: [skill]`。`--runtime` 接受 `default` 或其别名 `opencode`，两者均使用内置默认引擎与已配置模型；其他 harness CLI 以退出码 `2` 拒绝，记录中的 `runtimeSource` 保存解析后的轨迹来源。
 
 ## 运行命令
 
@@ -48,11 +48,11 @@ PYTHONPATH=packages/core/src:apps/api/src:. .venv/bin/python -m opendirector.eva
   --output /tmp/skill-eval-real
 ```
 
-`scripts/run_skill_eval.py` 是同一 CLI 的薄封装。常用参数：`--scenarios`（逗号分隔用例/负例 ID）、`--seed`、`--report-only`、`--skill-root`、`--double-usage default|unavailable|expensive`（runner-double 测试模式）。真实模型配置按 `OPENDIRECTOR_MODEL_CONFIGS`、`~/.opendirector/.opendirector/models.json`、`~/.opendirector/models.json`、仓库 `.opendirector/models.json` 顺序读取；API Key 只传递给隔离 worker，不进入报告。
+`scripts/run_skill_eval.py` 是同一 CLI 的薄封装。常用参数：`--scenarios`（逗号分隔用例/负例 ID）、`--report-only`、`--skill-root`、`--double-usage default|unavailable|expensive`（runner-double 测试模式）。真实模型配置按 `OPENDIRECTOR_MODEL_CONFIGS`、`~/.opendirector/.opendirector/models.json`、`~/.opendirector/models.json`、仓库 `.opendirector/models.json` 顺序读取；API Key 只传递给隔离 worker，不进入报告。
 
 ## 记录指标与证据
 
-每条记录包含运行/用例/条件/重复身份、模型与运行时标签、提示词、种子、耗时、worker 端口、回合/审计/快照原始证据、硬检查、安全结果、token、路由、读取遥测与失败分类。
+每条记录包含运行/用例/条件/重复身份、模型与运行时标签（`runtimeSource` 解析内置引擎）、提示词、耗时、worker 端口、回合/审计/快照原始证据、硬检查、安全结果、token、路由、读取遥测与失败分类。
 
 - **路由**：`predicted` 为提交/审计的已选技能与审计读取到的技能名并集。精确率/召回率将 `predicted` 与 `expect` 对比；`falseTriggerSkills` 是 `predicted` 与 `mustNot` 的交集。负例的已选技能始终为空，因此审计中读取到被禁技能会记为误触发。
 - **读取率**：`playbook` 期望读取所选技能清单；`playbook+stage` 期望读取所选 playbook 及全部依赖阶段。仅当回合审计 `readTelemetry: available` 时报告比率，否则标记 `unavailable`，不编造数值；`none` 为 `not_applicable`。

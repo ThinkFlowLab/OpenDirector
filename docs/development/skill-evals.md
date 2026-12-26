@@ -6,14 +6,14 @@ The paired A/B skill evaluation runner implements `#1372` (`#771-P4`). It runs t
 
 ## Suite Schema
 
-Every built-in package keeps its suite at `evals/evals.json`; `opendirector.evaluation.evals_schema.validate_evals` is shared by the runner and the existing package validators.
+Every built-in package keeps its suite at `evals/evals.json`; `opendirector.evaluation.evals_schema.validate_evals` is the shared suite schema used by the runner, and the runner's test suite validates every built-in suite against it.
 
 - Top-level keys: `skill`, `version`, `cases`, `negatives`, optional `category`, `description`, optional `repeats` plus `repeatsRationale`.
 - Positive cases: `id`, `prompt`, optional `fixtures`, `routing`, `expect`, `priority`, optional `repeats` plus `repeatsRationale`, `tags`. Duplicate IDs are rejected.
 - `routing`: `expect` lists target skills/stages and `mustNot` lists prohibited ones. Negative cases require a non-empty `mustNot` and cannot have `expect`; omitted negative IDs become `negative-1`, `negative-2`, and so on.
 - `expect`: `objects`, `commands` (string type or `{type, status}`), and `artifacts` (`kind`, optional `path`, `name`, `textContains`, `regex`, `reimport`, `optional`, `minCount`, `ffprobe` with `width`, `height`, `resolution`, `codec`, `duration`, `durationMin`/`minDuration`, `durationMax`/`maxDuration`, `frames`, `format`). Supported artifact kinds are `document`, `text`, `asset`, `image`, `video`, `audio`, `timeline`, `plan`, `verification`, `prompt`, `edit`, `commands`.
 - `priority` accepts non-negative integers (`0` becomes `P0`, `1` becomes `P1`) or `P` labels; omitted priority is `P0`.
-- `repeats` overrides must be integers from 1 to 100 and require a non-empty `repeatsRationale`. Creative suites/cases default to k=5 (`tags` includes `creative`, `category: creative`, or a `video-`/`short-`/`ecommerce-` skill prefix); other suites default to k=3.
+- `repeats` overrides must be integers from 1 to 100 and require a non-empty `repeatsRationale`. CLI `--repeats` overrides are rejected with exit code `2` outside 1 to 100. Creative suites/cases default to k=5 (`tags` includes `creative`, `category: creative`, or a `video-`/`short-`/`ecommerce-` skill prefix); other suites default to k=3.
 
 ## Paired Conditions
 
@@ -21,7 +21,7 @@ Every built-in package keeps its suite at `evals/evals.json`; `opendirector.eval
 - `playbook`: only the selected playbook is materialized, with its `dependencies` stripped for this condition.
 - `playbook+stage`: the playbook and its full transitive dependency closure are materialized.
 
-Each run starts an isolated API worker subprocess on a unique loopback port with temporary `OPENDIRECTOR_ROOT`, `HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME`. The worker receives the same model configuration (except omitted API keys in public metadata), runtime and tool permissions across conditions. The turn submits `skills: [skill]` only for positive non-`none` runs.
+Each run starts an isolated API worker subprocess on a unique loopback port with temporary `OPENDIRECTOR_ROOT`, `HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME`. The worker receives the same model configuration (except omitted API keys in public metadata), runtime and tool permissions across conditions. The turn submits `skills: [skill]` only for positive non-`none` runs. `--runtime` accepts `default` or its `opencode` alias, both using the bundled default engine and the configured model; other harness CLIs are rejected with exit code `2`, and records store the resolved trace source as `runtimeSource`.
 
 ## Commands
 
@@ -48,11 +48,11 @@ PYTHONPATH=packages/core/src:apps/api/src:. .venv/bin/python -m opendirector.eva
   --output /tmp/skill-eval-real
 ```
 
-`scripts/run_skill_eval.py` is a thin wrapper around the same CLI. Useful options: `--scenarios` (comma-separated case/negative IDs), `--seed`, `--report-only`, `--skill-root`, `--double-usage default|unavailable|expensive` (runner-double test modes). Real model configurations are read from `OPENDIRECTOR_MODEL_CONFIGS`, `~/.opendirector/.opendirector/models.json`, `~/.opendirector/models.json` or the repository `.opendirector/models.json`; API keys are passed only to the isolated worker and are omitted from reports.
+`scripts/run_skill_eval.py` is a thin wrapper around the same CLI. Useful options: `--scenarios` (comma-separated case/negative IDs), `--report-only`, `--skill-root`, `--double-usage default|unavailable|expensive` (runner-double test modes). Real model configurations are read from `OPENDIRECTOR_MODEL_CONFIGS`, `~/.opendirector/.opendirector/models.json`, `~/.opendirector/models.json` or the repository `.opendirector/models.json`; API keys are passed only to the isolated worker and are omitted from reports.
 
 ## Recorded Metrics and Evidence
 
-Each record contains run/case/condition/repeat identity, model and runtime labels, prompt, seed, wall seconds, worker port, turn/audit/snapshot raw evidence, hard checks, security findings, token usage, routing, read telemetry and failure classification.
+Each record contains run/case/condition/repeat identity, model and runtime labels (`runtimeSource` resolves the bundled engine), prompt, wall seconds, worker port, turn/audit/snapshot raw evidence, hard checks, security findings, token usage, routing, read telemetry and failure classification.
 
 - **Routing**: `predicted` is the union of submitted/audited selected skills and audited read skill names. Precision and recall compare `predicted` with `expect`; `falseTriggerSkills` intersects `predicted` with `mustNot`. Negative cases always report selected skills as empty, so an audited read of a prohibited skill is a false trigger.
 - **Read rate**: `playbook` expects the manifest read of the selected skill; `playbook+stage` expects the selected playbook plus every dependency stage. The rate is reported only when turn audit reports `readTelemetry: available`; otherwise it is `unavailable` with no invented value. `none` is `not_applicable`.
