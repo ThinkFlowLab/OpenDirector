@@ -73,6 +73,16 @@ SECTION_FOR_KIND = {
     'fact': 'observations',
     'decision': 'decisions',
 }
+TRUSTED_RECORD_SOURCES = frozenset({
+    'deterministic:v1:preference-change',
+    'deterministic:v1:published-asset',
+    'deterministic:v1:decision',
+    'deterministic:v1:revision',
+    'deterministic:v1:remember',
+    'deterministic:v1:observation-confirm',
+    'deterministic:v1:observation-attribute',
+})
+OBSERVATION_RECORD_SOURCE_PREFIX = 'deterministic:v1:observation:'
 
 
 @dataclass(frozen=True)
@@ -81,6 +91,7 @@ class MemoryIndex:
     seq: int
     version: str | None = field(default=None, compare=False, repr=False)
     _sections: tuple | None = field(default=None, compare=False, repr=False)
+    _sections_key: tuple | None = field(default=None, compare=False, repr=False)
     _media: dict | None = field(default=None, compare=False, repr=False)
 
 
@@ -1445,18 +1456,154 @@ def record_validity(record: MemoryRecord, assets: Mapping[str, object]) -> str:
     refs = [item.assetRef for item in record.evidence if item.assetRef is not None]
     if not refs:
         return 'current'
-    ref = refs[-1]
-    asset = assets.get(str(ref.assetId))
-    if asset is None:
-        return 'missing'
-    fingerprint = asset.get('fingerprint') if isinstance(asset, Mapping) else getattr(asset, 'fingerprint', None)
-    return 'current' if str(fingerprint) == ref.fingerprint else 'stale'
+    index = assets if isinstance(assets, Mapping) else _asset_index(assets)
+    validity = 'current'
+    for ref in refs:
+        asset = index.get(str(ref.assetId))
+        if asset is None:
+            return 'missing'
+        fingerprint = asset.get('fingerprint') if isinstance(asset, Mapping) else getattr(asset, 'fingerprint', None)
+        if str(fingerprint) != ref.fingerprint:
+            validity = 'stale'
+    return validity
 
 
 def config_mismatch(record: MemoryRecord, current_fingerprint: str | None) -> bool:
     if not current_fingerprint or not record.evidence:
         return False
     return _record_config_fingerprint(record) != current_fingerprint
+
+
+def trusted_record_source(record: MemoryRecord) -> bool:
+    source = str(record.source or '')
+    if source in TRUSTED_RECORD_SOURCES:
+        return True
+    return (
+        source.startswith(OBSERVATION_RECORD_SOURCE_PREFIX)
+        and len(source) > len(OBSERVATION_RECORD_SOURCE_PREFIX)
+    )
+
+
+def recall_decision(
+    record: MemoryRecord,
+    *,
+    assets_index: Mapping[str, object] | None,
+    config_fingerprint: str | None,
+    project_id: UUID | str | None = None,
+    require_config: bool = False,
+    require_assets: bool = False,
+) -> tuple[bool, str]:
+    if record.status != 'active':
+        return False, 'inactive'
+    if not trusted_record_source(record):
+        return False, 'untrusted-source'
+    if project_id is not None and str(record.projectId) != str(project_id):
+        return False, 'foreign-project'
+    if require_config and not config_fingerprint:
+        return False, 'unverified-config'
+    if config_mismatch(record, config_fingerprint):
+        return False, 'config-mismatch'
+    has_asset_ref = any(item.assetRef is not None for item in record.evidence)
+    if has_asset_ref:
+        if assets_index is None:
+            if require_assets:
+                return False, 'unverified-asset'
+        else:
+            validity = record_validity(record, assets_index)
+            if validity != 'current':
+                return False, validity
+    return True, 'eligible'
+
+
+def _assets_digest(assets) -> str | None:
+    if assets is None:
+        return None
+    index = _asset_index(assets)
+    rows = []
+    for key in sorted(index):
+        asset = index[key]
+        fingerprint = _asset_field(asset, 'fingerprint', '')
+        revision = _asset_field(asset, 'revision')
+        rows.append([
+            key,
+            '' if fingerprint is None else str(fingerprint),
+            None if revision is None else str(revision),
+        ])
+    encoded = json.dumps(rows, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+    return 'sha256:' + sha256(encoded).hexdigest()
+
+
+def _snapshot_basis(
+    *,
+    config_fingerprint: str | None,
+    assets,
+    project_id: UUID | str | None,
+    require_config: bool,
+    require_assets: bool,
+) -> dict:
+    return {
+        'configFingerprint': config_fingerprint if config_fingerprint is not None else None,
+        'configStrict': bool(require_config or config_fingerprint is not None),
+        'assetsDigest': _assets_digest(assets),
+        'assetsStrict': bool(require_assets or assets is not None),
+        'projectId': str(project_id) if project_id is not None else None,
+    }
+
+
+def _snapshot_current(
+    snapshot,
+    *,
+    config_fingerprint: str | None,
+    assets,
+    project_id: UUID | str | None,
+) -> bool:
+    if not isinstance(snapshot, Mapping) or snapshot.get('renderer') != RENDERER_VERSION:
+        return False
+    expected = _snapshot_basis(
+        config_fingerprint=config_fingerprint,
+        assets=assets,
+        project_id=project_id,
+        require_config=True,
+        require_assets=True,
+    )
+    return snapshot.get('basis') == expected
+
+
+def _recall_filter(
+    *,
+    config_fingerprint: str | None,
+    assets,
+    project_id: UUID | str | None,
+    require_config: bool,
+    require_assets: bool,
+):
+    assets_index = None if assets is None else _asset_index(assets)
+    basis = _snapshot_basis(
+        config_fingerprint=config_fingerprint,
+        assets=assets,
+        project_id=project_id,
+        require_config=require_config,
+        require_assets=require_assets,
+    )
+    key = (
+        basis['configFingerprint'],
+        basis['assetsDigest'],
+        basis['configStrict'],
+        basis['assetsStrict'],
+        basis['projectId'],
+    )
+
+    def eligible(record: MemoryRecord) -> bool:
+        return recall_decision(
+            record,
+            assets_index=assets_index,
+            config_fingerprint=config_fingerprint,
+            project_id=project_id,
+            require_config=require_config,
+            require_assets=require_assets,
+        )[0]
+
+    return eligible, key, basis
 
 
 CARD_MAX_BYTES = 400
@@ -1611,21 +1758,28 @@ def _media_facts(asset) -> str:
     return ' '.join(part for part in parts if part)
 
 
-def _media_projection(index: MemoryIndex) -> dict:
-    cached = index._media
-    if cached is not None:
-        return cached
+def _media_projection(index: MemoryIndex, *, eligible=None, project_id: UUID | str | None = None) -> dict:
+    if eligible is None and project_id is None:
+        cached = index._media
+        if cached is not None:
+            return cached
     observations: dict[str, tuple[tuple, str]] = {}
     tombstones: set[str] = set()
     roles: dict[str, str] = {}
     for record in index.records.values():
         if record.status == 'tombstone':
+            if not trusted_record_source(record):
+                continue
+            if project_id is not None and str(record.projectId) != str(project_id):
+                continue
             for evidence in record.evidence:
                 ref = evidence.assetRef
                 if ref is not None:
                     tombstones.add(str(ref.assetId))
             continue
         if record.status != 'active':
+            continue
+        if eligible is not None and not eligible(record):
             continue
         if record.kind == 'observation':
             summary = _clean_line(record.summary or record.text)
@@ -1656,12 +1810,13 @@ def _media_projection(index: MemoryIndex) -> dict:
         'roles': dict(sorted(roles.items())),
         'tombstones': sorted(tombstones),
     }
-    object.__setattr__(index, '_media', result)
+    if eligible is None and project_id is None:
+        object.__setattr__(index, '_media', result)
     return result
 
 
-def _snapshot_media(index: MemoryIndex) -> dict:
-    projection = _media_projection(index)
+def _snapshot_media(index: MemoryIndex, *, eligible=None, project_id: UUID | str | None = None) -> dict:
+    projection = _media_projection(index, eligible=eligible, project_id=project_id)
     count = (
         len(projection['observations'])
         + len(projection['roles'])
@@ -1876,16 +2031,15 @@ def _assemble_envelope(version: str, items: list[tuple[str, str]]) -> tuple[str,
     return '\n'.join(lines), tuple(sections)
 
 
-def _render_sections(folded: MemoryIndex) -> tuple[tuple[MemoryRecord, ...], ...]:
-    cached = folded._sections
-    if cached is not None:
-        return cached
+def _render_sections(folded: MemoryIndex, eligible, key: tuple) -> tuple[tuple[MemoryRecord, ...], ...]:
+    if folded._sections is not None and folded._sections_key == key:
+        return folded._sections
     rules: list[MemoryRecord] = []
     observations: list[MemoryRecord] = []
     decisions: list[MemoryRecord] = []
     sections_for_kind = SECTION_FOR_KIND
     for record in folded.records.values():
-        if record.status != 'active':
+        if not eligible(record):
             continue
         section = sections_for_kind[record.kind]
         if section == 'rules':
@@ -1901,6 +2055,7 @@ def _render_sections(folded: MemoryIndex) -> tuple[tuple[MemoryRecord, ...], ...
     decisions.sort(key=order)
     result = (tuple(rules), tuple(observations), tuple(decisions))
     object.__setattr__(folded, '_sections', result)
+    object.__setattr__(folded, '_sections_key', key)
     return result
 
 
@@ -1973,12 +2128,23 @@ def render_envelope(
     max_bytes: int = ENVELOPE_HARD_BYTES,
     index: MemoryIndex | None = None,
     assets=None,
+    config_fingerprint: str | None = None,
+    project_id: UUID | str | None = None,
+    require_config: bool = False,
+    require_assets: bool = False,
 ) -> RenderedEnvelope:
     folded = index if index is not None else fold(records)
     version = memory_version(folded)
-    rules, observations, decisions = _render_sections(folded)
+    eligible, key, _ = _recall_filter(
+        config_fingerprint=config_fingerprint,
+        assets=assets,
+        project_id=project_id,
+        require_config=require_config,
+        require_assets=require_assets,
+    )
+    rules, observations, decisions = _render_sections(folded, eligible, key)
     if references:
-        media = _media_projection(folded)
+        media = _media_projection(folded, eligible=eligible, project_id=project_id)
         reference_lines = _reference_lines(
             references,
             assets,
@@ -2004,9 +2170,25 @@ def render_envelope(
     return rendered
 
 
-def build_context_snapshot(index: MemoryIndex, *, version: str | None = None) -> dict:
+def build_context_snapshot(
+    index: MemoryIndex,
+    *,
+    version: str | None = None,
+    config_fingerprint: str | None = None,
+    assets=None,
+    project_id: UUID | str | None = None,
+    require_config: bool = False,
+    require_assets: bool = False,
+) -> dict:
     resolved_version = version if version is not None else memory_version(index)
-    rules, observations, decisions = _render_sections(index)
+    eligible, key, basis = _recall_filter(
+        config_fingerprint=config_fingerprint,
+        assets=assets,
+        project_id=project_id,
+        require_config=require_config,
+        require_assets=require_assets,
+    )
+    rules, observations, decisions = _render_sections(index, eligible, key)
     active = len(rules) + len(observations) + len(decisions)
     base_size = len(f'<memory version="{resolved_version}">'.encode('utf-8')) + 1 + len('</memory>'.encode('utf-8'))
 
@@ -2032,7 +2214,8 @@ def build_context_snapshot(index: MemoryIndex, *, version: str | None = None) ->
         'activeObservations': active_observations,
         'sections': {name: section_payload(name, grouped[name]) for name in MEMORY_SECTION_NAMES},
         'renderer': RENDERER_VERSION,
-        'media': _snapshot_media(index),
+        'media': _snapshot_media(index, eligible=eligible, project_id=project_id),
+        'basis': basis,
     }
 
 
@@ -2042,8 +2225,21 @@ def render_context_snapshot(
     *,
     max_bytes: int = ENVELOPE_HARD_BYTES,
     assets=None,
+    config_fingerprint: str | None = None,
+    project_id: UUID | str | None = None,
+    require_config: bool = False,
+    require_assets: bool = False,
 ) -> RenderedEnvelope | None:
     if not isinstance(snapshot, Mapping) or snapshot.get('renderer') != RENDERER_VERSION:
+        return None
+    expected_basis = _snapshot_basis(
+        config_fingerprint=config_fingerprint,
+        assets=assets,
+        project_id=project_id,
+        require_config=require_config,
+        require_assets=require_assets,
+    )
+    if snapshot.get('basis') != expected_basis:
         return None
     media = snapshot.get('media')
     if (
@@ -2230,9 +2426,25 @@ def _memory_context_from_rendered(
     )
 
 
-def _refresh_context_index_safe(store: MemoryStore, index: MemoryIndex, version: str | None = None) -> None:
+def _refresh_context_index_safe(
+    store: MemoryStore,
+    index: MemoryIndex,
+    version: str | None = None,
+    *,
+    config_fingerprint: str | None = None,
+    assets=None,
+    project_id: UUID | str | None = None,
+) -> None:
     try:
-        snapshot = build_context_snapshot(index, version=version)
+        snapshot = build_context_snapshot(
+            index,
+            version=version,
+            config_fingerprint=config_fingerprint,
+            assets=assets,
+            project_id=project_id,
+            require_config=True,
+            require_assets=True,
+        )
         store.write_context_index(snapshot)
     except Exception:
         logger.exception('agent.memory.context_index.failed')
@@ -2246,9 +2458,18 @@ def prepare_memory_context(
     assets=None,
     conversation_id: UUID | str | None = None,
     turn_id: UUID | str | None = None,
+    config_fingerprint: str | None = None,
+    project_id: UUID | str | None = None,
 ) -> MemoryContext:
     if mode not in {'shadow', 'auto'} or not store.exists():
         return MemoryContext('', 0, None, {})
+    if config_fingerprint is None:
+        try:
+            state = store.read_state()
+        except Exception:
+            state = None
+        if state is not None:
+            config_fingerprint = state.configFingerprint
     try:
         snapshot = store.read_context_index()
     except (OSError, ValueError, TypeError):
@@ -2260,6 +2481,10 @@ def prepare_memory_context(
                 references,
                 max_bytes=ENVELOPE_HARD_BYTES - len(MEMORY_SEPARATOR.encode('utf-8')),
                 assets=assets,
+                config_fingerprint=config_fingerprint,
+                project_id=project_id,
+                require_config=True,
+                require_assets=True,
             )
         except (KeyError, TypeError, ValueError):
             rendered = None
@@ -2289,9 +2514,20 @@ def prepare_memory_context(
         max_bytes=ENVELOPE_HARD_BYTES - len(MEMORY_SEPARATOR.encode('utf-8')),
         index=index,
         assets=assets,
+        config_fingerprint=config_fingerprint,
+        project_id=project_id,
+        require_config=True,
+        require_assets=True,
     )
-    active = sum(1 for record in index.records.values() if record.status == 'active')
-    media = _media_projection(index)
+    eligible, _, _ = _recall_filter(
+        config_fingerprint=config_fingerprint,
+        assets=assets,
+        project_id=project_id,
+        require_config=True,
+        require_assets=True,
+    )
+    active = sum(1 for record in index.records.values() if eligible(record))
+    media = _media_projection(index, eligible=eligible, project_id=project_id)
     cards = reference_card_audit(
         references,
         assets,
@@ -2301,7 +2537,7 @@ def prepare_memory_context(
     )
     active_observations = sum(
         1 for record in index.records.values()
-        if record.status == 'active' and record.kind == 'observation'
+        if eligible(record) and record.kind == 'observation'
     )
     return _memory_context_from_rendered(
         rendered, active, mode, conversation_id, turn_id,
@@ -2435,8 +2671,29 @@ def record_turn(
         )
         check_deadline(cancel, deadline)
         store.write_state(new_state)
-        if new_versions or store.read_context_index() is None:
-            _refresh_context_index_safe(store, new_index, new_state.version)
+        turn_assets = asset_entries(snapshot) if snapshot is not None else {}
+        existing_snapshot = store.read_context_index()
+        if (
+            new_versions
+            or existing_snapshot is None
+            or (
+                snapshot is not None
+                and not _snapshot_current(
+                    existing_snapshot,
+                    config_fingerprint=new_state.configFingerprint,
+                    assets=turn_assets,
+                    project_id=project_id,
+                )
+            )
+        ):
+            _refresh_context_index_safe(
+                store,
+                new_index,
+                new_state.version,
+                config_fingerprint=new_state.configFingerprint,
+                assets=turn_assets,
+                project_id=project_id,
+            )
         _append_event_safe(store, {
             'type': 'extract',
             'at': timestamp,
@@ -2661,8 +2918,20 @@ def confirm_observation(
                 )
             ):
                 state = previous or build_state(index, None)
-                if store.read_context_index() is None:
-                    _refresh_context_index_safe(store, index, state.version)
+                if not _snapshot_current(
+                    store.read_context_index(),
+                    config_fingerprint=config_fingerprint,
+                    assets=assets,
+                    project_id=project_id,
+                ):
+                    _refresh_context_index_safe(
+                        store,
+                        index,
+                        state.version,
+                        config_fingerprint=config_fingerprint,
+                        assets=assets,
+                        project_id=project_id,
+                    )
                 return {
                     'status': 'confirmed',
                     'confirmed': True,
@@ -2722,7 +2991,14 @@ def confirm_observation(
                 record = sorted(matches, key=lambda item: (item.seq, str(item.id)))[-1]
             new_state = build_state(new_index, previous, config_fingerprint=config_fingerprint)
             store.write_state(new_state)
-            _refresh_context_index_safe(store, new_index, new_state.version)
+            _refresh_context_index_safe(
+                store,
+                new_index,
+                new_state.version,
+                config_fingerprint=new_state.configFingerprint,
+                assets=assets,
+                project_id=project_id,
+            )
             _append_event_safe(store, {
                 'type': 'confirm',
                 'at': timestamp,
@@ -2762,6 +3038,7 @@ def transition_record(
     record_id_value: UUID | str,
     status: str,
     *,
+    snapshot: object | None = None,
     now: str | None = None,
 ) -> tuple[MemoryRecord, bool, str]:
     if status not in {'tombstone', 'suppressed'}:
@@ -2777,10 +3054,23 @@ def transition_record(
         if existing is None or str(existing.projectId) != str(UUID(str(project_id))):
             raise ProjectError('记忆记录不存在。', 404, code='missing_object')
         state = store.read_state()
+        assets = asset_entries(snapshot) if snapshot is not None else {}
         if existing.status == status or existing.status == 'tombstone':
             version = memory_version(index)
-            if store.read_context_index() is None:
-                _refresh_context_index_safe(store, index, version)
+            if not _snapshot_current(
+                store.read_context_index(),
+                config_fingerprint=state.configFingerprint if state is not None else None,
+                assets=assets,
+                project_id=project_id,
+            ):
+                _refresh_context_index_safe(
+                    store,
+                    index,
+                    version,
+                    config_fingerprint=state.configFingerprint if state is not None else None,
+                    assets=assets,
+                    project_id=project_id,
+                )
             return existing, True, version
         seq = max(index.seq, state.seq if state is not None else 0) + 1
         updated = existing.model_copy(update={
@@ -2804,7 +3094,14 @@ def transition_record(
             compact = True
         new_state = build_state(new_index, state)
         store.write_state(new_state)
-        _refresh_context_index_safe(store, new_index, new_state.version)
+        _refresh_context_index_safe(
+            store,
+            new_index,
+            new_state.version,
+            config_fingerprint=new_state.configFingerprint,
+            assets=assets,
+            project_id=project_id,
+        )
         _append_event_safe(store, {
             'type': 'status',
             'at': timestamp,

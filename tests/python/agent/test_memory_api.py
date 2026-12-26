@@ -59,7 +59,7 @@ def build_record(project_id, seq, *, kind='fact', status='active', text='note', 
             source=source,
         ),),
         confidence=0.5,
-        source='test',
+        source='deterministic:v1:remember',
         createdAt='2026-01-01T00:00:00Z',
         updatedAt='2026-01-01T00:00:00Z',
     )
@@ -758,7 +758,7 @@ def record(seq, record_uuid, status='active', kind='fact', text='note'):
             source='remember',
         ),),
         confidence=0.5,
-        source='test',
+        source='deterministic:v1:remember',
         createdAt='2026-01-01T00:00:00Z',
         updatedAt='2026-01-01T00:00:00Z',
     )

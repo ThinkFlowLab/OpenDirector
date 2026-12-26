@@ -1956,6 +1956,8 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         assets=assets,
                         conversation_id=chain.conversation_id,
                         turn_id=turn_id,
+                        config_fingerprint=config_fingerprint_value,
+                        project_id=project_id,
                     )
                 except Exception:
                     logger.exception(f'agent.memory.context.failed project_id={project_id} turn_id={turn_id}')
