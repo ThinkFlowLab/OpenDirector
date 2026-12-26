@@ -225,7 +225,7 @@ class CreationProjects(ProjectCatalog, CommitLog, CommitPublication):
             raise ProjectError(f'请先保存并关闭工程后再{verb}。', 409, code='storage_busy')
         for entry in self.state_dir.glob(f'creation-upload-{pid}-*.lock'):
             try:
-                with FileLock(entry, timeout=0, thread_local=False):
+                with FileLock(entry, timeout=0, thread_local=False, preserve_lock_file=True):
                     pass
             except Timeout:
                 raise ProjectError(f'工程仍有工具任务，请等待或取消任务后再{verb}。', 409, code='storage_busy') from None

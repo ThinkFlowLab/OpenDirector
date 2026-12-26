@@ -26,6 +26,7 @@ from opendirector.infrastructure.local_projects import LocalProjects
 from opendirector.media.filenames import with_extension
 from opendirector_api.main import create_app
 from PIL import Image
+from process_helpers import held_file_lock
 from project_paths import project_dir
 from xlsx_fixture import xlsx
 
@@ -906,6 +907,76 @@ def test_expired_upload_staging_and_locks_are_swept_on_startup(storage):
         assert stream.read() == png()
     assert returned == asset
     assert (project_dir(restored, project_id) / asset.path).is_file()
+
+
+def test_upload_lock_file_lifecycle_is_owned_by_retention(storage):
+    projects, project_id, _ = storage
+    handle = uuid4()
+    lock = CreationUploads(projects).lock(project_id, handle)
+    lock_path = projects.state_dir / f'creation-upload-{project_id}-{handle}.lock'
+    with lock:
+        assert lock_path.is_file()
+    assert lock_path.is_file()
+
+
+def test_upload_staging_sweep_respects_cross_process_handle_lock(storage):
+    projects, project_id, _ = storage
+    info = upload(storage, 'cross-process.png')
+    age_upload_staging(projects, project_id, info.id, 8 * 86400)
+    folder = upload_directory(projects.state_dir, project_id, info.id)
+    lock = projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock'
+
+    with held_file_lock(lock):
+        CreationProjects(LocalProjects(projects.local.repository))
+        assert (folder / 'content').is_file()
+        assert lock.is_file()
+
+    CreationProjects(LocalProjects(projects.local.repository))
+    assert not folder.exists()
+    assert not lock.exists()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires Windows open-handle sharing semantics')
+def test_project_trash_probe_preserves_upload_lock_with_open_content_on_windows(storage):
+    projects, project_id, session = storage
+    info = upload(storage, 'trash-open.png')
+    folder = upload_directory(projects.state_dir, project_id, info.id)
+    lock = projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock'
+    stamp = time.time() - 8 * 86400
+    os.utime(lock, (stamp, stamp))
+    before = lock.stat()
+    projects.local.release(session)
+    trash = parse_command(dict(projectId=project_id, commandId=uuid4(), type='project.trash', payload={},
+                               expectedVersions=[dict(objectType='project', id=project_id, revision=1)]))
+
+    with (folder / 'content').open('rb'):
+        projects.execute(trash)
+        assert (folder / 'content').is_file()
+        assert folder.is_dir()
+        after = lock.stat()
+        assert after.st_ino == before.st_ino
+        assert after.st_mtime_ns == before.st_mtime_ns
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires Windows open-handle sharing semantics')
+def test_upload_staging_sweep_retains_open_content_on_windows(storage):
+    projects, project_id, _ = storage
+    info = upload(storage, 'open-content.png')
+    age_upload_staging(projects, project_id, info.id, 8 * 86400)
+    folder = upload_directory(projects.state_dir, project_id, info.id)
+    lock = projects.state_dir / f'creation-upload-{project_id}-{info.id}.lock'
+    content = folder / 'content'
+
+    with content.open('rb'):
+        CreationProjects(LocalProjects(projects.local.repository))
+        assert content.is_file()
+        assert folder.is_dir()
+        assert lock.is_file()
+
+    age_upload_staging(projects, project_id, info.id, 8 * 86400)
+    CreationProjects(LocalProjects(projects.local.repository))
+    assert not folder.exists()
+    assert not lock.exists()
 
 
 def test_upload_staging_sweep_respects_active_locks_and_configurable_ttl(storage, monkeypatch):
