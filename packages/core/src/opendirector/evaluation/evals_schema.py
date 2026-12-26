@@ -289,7 +289,6 @@ def load_evals(path: Path | str, *, skill_name: str | None = None) -> dict[str, 
 def is_creative(suite: dict[str, Any], case: dict[str, Any]) -> bool:
     if case.get('tags') and 'creative' in case['tags']:
         return True
-    category = suite.get('category')
-    if isinstance(category, str):
-        return category == 'creative'
+    if suite.get('category') == 'creative':
+        return True
     return suite['skill'].startswith(('video-', 'short-', 'ecommerce-'))

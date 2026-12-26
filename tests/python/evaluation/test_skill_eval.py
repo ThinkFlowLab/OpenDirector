@@ -8,6 +8,7 @@ import pytest
 from opendirector.evaluation.evals_schema import EvalsSchemaError, is_creative, load_evals, validate_evals
 from opendirector.evaluation.skill_eval import (
     _build_double_plan,
+    _default_repeats,
     _evaluate_gates,
     _evaluate_hard_checks,
     _finalize_record,
@@ -15,6 +16,7 @@ from opendirector.evaluation.skill_eval import (
     _observed_commands,
     _prepare_builtins,
     _probe_matches,
+    _receipt_mentions_asset,
     _scan_security,
     _skill_contract,
     _usage_from_trace,
@@ -74,6 +76,7 @@ def _record(**overrides):
         'tokens': {'totalTokens': 100},
         'tokensStatus': 'reported',
         'wallSeconds': 10.0,
+        'turnSeconds': 10.0,
         'failure': {'classification': 'none', 'detail': None},
     }
     record.update(overrides)
@@ -152,6 +155,12 @@ def test_schema_rejects_malformed_evals_and_normalizes_defaults():
     assert normalized['cases'][0]['priority'] == 'P1'
     assert normalized['repeats'] == 5
     assert is_creative(normalized, normalized['cases'][0]) is True
+    assert is_creative({'skill': 'demo', 'category': 'other'}, {'tags': ['creative']}) is True
+    assert is_creative({'skill': 'video-demo'}, {'tags': ['other']}) is True
+    assert is_creative({'skill': 'demo'}, {'tags': []}) is False
+    assert _default_repeats({'skill': 'demo', 'category': 'other'}, {'tags': ['creative']}) == 5
+    assert _default_repeats({'skill': 'video-demo'}, {}) == 5
+    assert _default_repeats({'skill': 'demo'}, {}) == 3
 
 
 def test_condition_preparation_strips_playbook_dependencies_only_for_playbook(tmp_path):
@@ -284,6 +293,18 @@ def test_hard_checks_require_asset_content_receipt_objects_and_observed_commands
     assert stale_artifact['receiptLinked'] is False
     assert stale_artifact['provenanceLinked'] is True
     assert stale_artifact['adoptionLinked'] is False
+    missing_revision = _receipt()
+    missing_revision['changed'][0].pop('revision')
+    wrong_type = _receipt()
+    wrong_type['changed'][0]['objectType'] = 'canvas_item'
+    rejected = _receipt()
+    rejected['status'] = 'rejected'
+    assert _receipt_mentions_asset([_receipt()], 'A', 1) is True
+    assert _receipt_mentions_asset([_receipt()], 'A', 2) is False
+    assert _receipt_mentions_asset([missing_revision], 'A', 1) is False
+    assert _receipt_mentions_asset([missing_revision], 'A', None) is False
+    assert _receipt_mentions_asset([wrong_type], 'A', 1) is False
+    assert _receipt_mentions_asset([rejected], 'A', 1) is False
 
     turn_snapshot = _snapshot_with_asset()[0]
     turn_snapshot['assets'][0]['provenance'] = {'source': 'agent_written', 'agentRunId': 'turn-1'}
@@ -499,7 +520,8 @@ def test_gates_enforce_false_triggers_completion_lift_cost_security_and_exit_thr
     assert gates['passed'] is True
     assert gates['checks']['thresholds'] == {
         'negativeFalseTrigger': 0, 'p0HardCheckRate': 1.0, 'securityHighRisk': 0,
-        'maxTokenRatio': 2.0, 'maxWallRatio': 2.0, 'minP0SkillLift': 0.0,
+        'maxTokenRatio': 2.0, 'maxWallRatio': 2.0, 'wallNoiseSeconds': 1.0,
+        'minP0SkillLift': 0.0,
     }
 
     negative = _record(runId='n1', caseId='neg', caseType='negative', completion=None,
@@ -517,9 +539,31 @@ def test_gates_enforce_false_triggers_completion_lift_cost_security_and_exit_thr
     gates = _evaluate_gates(_gate_suite(), [baseline_fail, expensive])
     assert any(item['id'] == 'cost_ratio' and item.get('metric') == 'tokens' for item in gates['violations'])
 
-    slow = _record(runId='w1', wallSeconds=30.0)
+    slow = _record(runId='w1', wallSeconds=30.0, turnSeconds=30.0)
     gates = _evaluate_gates(_gate_suite(), [baseline_fail, slow])
     assert any(item['id'] == 'cost_ratio' and item.get('metric') == 'wallTime' for item in gates['violations'])
+
+    fast_baseline = _record(runId='b2', condition='none', completion=False,
+                            hardChecksPassed=False, turnSeconds=0.2)
+    noisy_treatment = _record(runId='w2', turnSeconds=0.5)
+    gates = _evaluate_gates(_gate_suite(), [fast_baseline, noisy_treatment])
+    assert not any(item.get('metric') == 'wallTime' for item in gates['violations'])
+    beyond_floor = _record(runId='w3', turnSeconds=1.3)
+    gates = _evaluate_gates(_gate_suite(), [fast_baseline, beyond_floor])
+    assert any(item.get('metric') == 'wallTime' for item in gates['violations'])
+
+    base_samples = [
+        _record(runId='m0', condition='none', completion=False,
+                hardChecksPassed=False, turnSeconds=1.0),
+        _record(runId='m1', condition='none', completion=False,
+                hardChecksPassed=False, turnSeconds=50.0),
+    ]
+    treatment_samples = [
+        _record(runId='m2', turnSeconds=2.0),
+        _record(runId='m3', turnSeconds=2.2),
+    ]
+    gates = _evaluate_gates(_gate_suite(), [*base_samples, *treatment_samples])
+    assert not any(item.get('metric') == 'wallTime' for item in gates['violations'])
 
     no_tokens = _record(runId='u1', tokens=None, tokensStatus='unavailable')
     gates = _evaluate_gates(_gate_suite(), [baseline_fail, no_tokens])
@@ -588,6 +632,22 @@ def test_invalid_repeats_and_runtime_are_rejected(tmp_path):
         )
     assert main(['--skill', SKILL, '--output', str(tmp_path / 'cli-runtime'),
                  '--runtime', 'claude', '--runner-double']) == 2
+
+
+def test_runtime_source_tracks_bundled_engine_and_trace_source(tmp_path, monkeypatch):
+    import opendirector.agent.native as native
+    monkeypatch.setattr(native, 'bundled_engine', lambda: 'pi')
+    report, _ = run_evaluation(
+        skill=SKILL, evals_path=EVALS, scenarios=['short-drama-script-hook'],
+        conditions=['none'], runtime='default', model=None,
+        repeats=1, output_dir=tmp_path / 'pi-source', report_only=True,
+        timeout=60.0, runner_double=True, skill_root=SKILLS,
+    )
+    assert report['config']['runtimeSource'] == 'pi'
+    record = report['records'][0]
+    assert record['runtimeSource'] == 'pi'
+    paths = [item['path'] for item in record['raw'] if item['kind'] == 'runtime-trace']
+    assert any(path.endswith('runtime-trace-pi.jsonl') for path in paths)
 
 
 def test_runner_double_paired_report_raw_hashes_receipts_and_aggregates(tmp_path):

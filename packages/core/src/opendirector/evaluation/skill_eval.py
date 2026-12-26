@@ -31,6 +31,7 @@ DEFAULT_CONDITIONS = ('none', 'playbook', 'playbook+stage')
 TREATMENT_CONDITIONS = ('playbook', 'playbook+stage')
 COVERAGE_MATRIX = REPO_ROOT / 'docs/development/skill-coverage-matrix.md'
 ALLOWED_SCRIPT_TRUST = frozenset({'builtin', 'trusted', 'verified', 'user'})
+WALL_TIME_NOISE_SECONDS = 1.0
 KIND_COMPATIBILITY = {
     'document': {'text', 'document'},
     'text': {'text', 'document'},
@@ -109,7 +110,6 @@ def _load_model_config(model: str | None) -> dict[str, Any]:
         REPO_ROOT / '.opendirector' / 'models.json',
     ]
     store = None
-    store_path = None
     for candidate in candidates:
         if str(candidate) and candidate.is_file():
             try:
@@ -117,7 +117,6 @@ def _load_model_config(model: str | None) -> dict[str, Any]:
             except (OSError, json.JSONDecodeError):
                 continue
             if isinstance(store, dict) and isinstance(store.get('models'), list):
-                store_path = candidate
                 break
     if store is None:
         raise RuntimeError('no model configuration store found for real model runs')
@@ -160,7 +159,6 @@ def _load_model_config(model: str | None) -> dict[str, Any]:
         'modelId': config['modelId'],
         'protocol': config['protocol'],
         'connectionType': config['connectionType'],
-        'store': str(store_path),
     }
     return {'worker': config, 'public': public}
 
@@ -521,14 +519,16 @@ def _match_assets(snapshot: dict[str, Any], artifact: dict[str, Any]) -> tuple[l
 
 def _receipt_mentions_asset(receipts: list[dict[str, Any]], asset_id: str | None,
                             revision: Any = None) -> bool:
-    if not asset_id:
+    if not asset_id or revision is None:
         return False
     for receipt in receipts:
-        changed = receipt.get('changed') if isinstance(receipt, dict) else None
+        if not isinstance(receipt, dict) or receipt.get('status') != 'applied':
+            continue
+        changed = receipt.get('changed')
         if not isinstance(changed, list):
             continue
         for entry in changed:
-            if not isinstance(entry, dict):
+            if not isinstance(entry, dict) or entry.get('objectType') != 'asset':
                 continue
             matched = str(entry.get('id')) == asset_id or str(entry.get('assetId')) == asset_id
             if not matched and entry.get('objectRef'):
@@ -536,7 +536,7 @@ def _receipt_mentions_asset(receipts: list[dict[str, Any]], asset_id: str | None
             if not matched:
                 continue
             entry_revision = entry.get('revision')
-            if revision is not None and entry_revision is not None and entry_revision != revision:
+            if entry_revision is None or str(entry_revision) != str(revision):
                 continue
             return True
     return False
@@ -860,6 +860,7 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
     process = None
     started = time.monotonic()
     timed_out = False
+    turn_seconds = None
     sse_text = ''
     sse_events: list[dict[str, Any]] = []
     turn_error = None
@@ -881,6 +882,7 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
         plan_path = None
         if runner_double:
             plan = _build_double_plan(case, case_type, condition, skill, stages, double_options)
+            plan['runtimeSource'] = record['runtimeSource']
             plan_path = temp_root / 'double.json'
             _write_json(plan_path, plan)
         port = _free_port()
@@ -962,6 +964,7 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
                             turn_body['modelId'] = model_config['id']
                         if condition != 'none' and case_type == 'positive':
                             turn_body['skills'] = [skill]
+                        turn_started = time.monotonic()
                         try:
                             status, body, _ = _http(
                                 'POST', base + assist + '/turns', payload=turn_body,
@@ -972,6 +975,7 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
                             turn_error = f'turn request failed: {failure}'
                             status = 0
                             body = b''
+                        turn_seconds = round(time.monotonic() - turn_started, 4)
                         sse_text = body.decode('utf-8', 'replace') if body else ''
                         raw.append(_record_raw(run_dir, output_dir, 'turn-sse', 'turn.sse.txt', body or b''))
                         if status != 200:
@@ -1102,6 +1106,7 @@ def _run_one(case: dict[str, Any], case_type: str, condition: str, repeat: int, 
         shutil.rmtree(temp_root, ignore_errors=True)
     wall_seconds = round(time.monotonic() - started, 4)
     record['wallSeconds'] = wall_seconds
+    record['turnSeconds'] = turn_seconds
     record['error'] = turn_error
     record['timedOut'] = timed_out
     record['workerFailed'] = worker_failed
@@ -1234,6 +1239,23 @@ def _finalize_record(record: dict[str, Any], case: dict[str, Any], case_type: st
     return record
 
 
+def _turn_latency(record: dict[str, Any]) -> float:
+    value = record.get('turnSeconds')
+    return float(value if value is not None else record['wallSeconds'])
+
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2.0
+
+
+def _default_repeats(suite: dict[str, Any], case: dict[str, Any]) -> int:
+    return 5 if is_creative(suite, case) else 3
+
+
 def _evaluate_gates(suite: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
     violations: list[dict[str, Any]] = []
     positives = [record for record in records if record['caseType'] == 'positive']
@@ -1322,15 +1344,17 @@ def _evaluate_gates(suite: dict[str, Any], records: list[dict[str, Any]]) -> dic
                         'ratio': (treat_tokens / base_tokens) if base_tokens > 0 else None,
                         'detail': 'token cost exceeds 2.0x paired none baseline or baseline is missing',
                     })
-            base_wall = sum(float(r['wallSeconds']) for r in baseline_task) / len(baseline_task)
-            treat_wall = sum(float(r['wallSeconds']) for r in treatment_task) / len(treatment_task)
-            if base_wall <= 0 or treat_wall > 2.0 * base_wall + 1e-9:
+            base_wall = _median([_turn_latency(r) for r in baseline_task])
+            treat_wall = _median([_turn_latency(r) for r in treatment_task])
+            wall_limit = max(2.0 * base_wall, base_wall + WALL_TIME_NOISE_SECONDS)
+            if base_wall <= 0 or treat_wall > wall_limit + 1e-9:
                 violations.append({
                     'id': 'cost_ratio', 'caseId': case_id, 'condition': condition,
                     'metric': 'wallTime', 'baseline': round(base_wall, 4),
                     'treatment': round(treat_wall, 4),
+                    'limit': round(wall_limit, 4),
                     'ratio': (round(treat_wall / base_wall, 4) if base_wall > 0 else None),
-                    'detail': 'wall time exceeds 2.0x paired none baseline or baseline is missing',
+                    'detail': 'wall time median exceeds max(2.0x paired none baseline, baseline + 1.0s) or baseline is missing',
                 })
     checks = {
         'negativeFalseTrigger': sum(1 for r in negatives if r['routing']['falseTrigger']),
@@ -1349,6 +1373,7 @@ def _evaluate_gates(suite: dict[str, Any], records: list[dict[str, Any]]) -> dic
             'securityHighRisk': 0,
             'maxTokenRatio': 2.0,
             'maxWallRatio': 2.0,
+            'wallNoiseSeconds': WALL_TIME_NOISE_SECONDS,
             'minP0SkillLift': 0.0,
         },
     }
@@ -1388,6 +1413,9 @@ def _aggregate(suite: dict[str, Any], records: list[dict[str, Any]]) -> dict[str
             'tokensAverage': round(sum(token_values) / len(token_values), 2) if token_values else None,
             'tokensReportedRuns': len(token_values),
             'wallSecondsAverage': round(sum(float(r['wallSeconds']) for r in subset) / len(subset), 4) if subset else None,
+            'turnSecondsAverage': (
+                round(sum(_turn_latency(r) for r in subset) / len(subset), 4) if subset else None
+            ),
             'failureClassifications': {
                 label: sum(1 for r in subset if r['failure']['classification'] == label)
                 for label in sorted({r['failure']['classification'] for r in subset})
@@ -1414,6 +1442,7 @@ def _aggregate(suite: dict[str, Any], records: list[dict[str, Any]]) -> dict[str
                 'hardChecksPassed': [sum(1 for r in subset if r['hardChecksPassed']), len(subset)],
                 'tokensAverage': round(sum(token_values) / len(token_values), 2) if token_values else None,
                 'wallSecondsAverage': round(sum(float(r['wallSeconds']) for r in subset) / len(subset), 4),
+                'turnSecondsAverage': round(sum(_turn_latency(r) for r in subset) / len(subset), 4),
                 'falseTriggers': sum(1 for r in subset if r['routing']['falseTrigger']),
                 'securityHighRiskCount': sum(r['security']['highRiskCount'] for r in subset),
             }
@@ -1491,8 +1520,8 @@ def _render_markdown(report: dict[str, Any]) -> str:
         '',
         '## Aggregates',
         '',
-        '| Condition | Runs | Completion | P0 hard checks | Neg false triggers | Security high-risk | Routing P/R | Read rate | Tokens avg | Wall s avg |',
-        '| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |',
+        '| Condition | Runs | Completion | P0 hard checks | Neg false triggers | Security high-risk | Routing P/R | Read rate | Tokens avg | Turn s avg | Wall s avg |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |',
     ]
     for condition, data in report['aggregates']['byCondition'].items():
         lines.append(
@@ -1500,7 +1529,7 @@ def _render_markdown(report: dict[str, Any]) -> str:
             f"{data['p0HardChecksPassed']}/{data['p0HardChecksTotal']} | "
             f"{data['negativeFalseTriggers']} | {data['securityHighRiskCount']} | "
             f"{data['routingPrecision']}/{data['routingRecall']} | {data['averageReadRate']} | "
-            f"{data['tokensAverage']} | {data['wallSecondsAverage']} |"
+            f"{data['tokensAverage']} | {data['turnSecondsAverage']} | {data['wallSecondsAverage']} |"
         )
     lines.extend(['', '## Skill Lift', ''])
     for condition, data in report['aggregates']['skillLift'].items():
@@ -1522,7 +1551,7 @@ def _render_markdown(report: dict[str, Any]) -> str:
             f"hard checks: {record['hardChecksPassed']}; routing P/R: {routing['precision']}/{routing['recall']}; "
             f"false trigger: {routing['falseTrigger']}; read rate: {record['readRate']['rate']} "
             f"({record['readRate']['status']}); tokens: {record['tokensStatus']} {record['tokens']}; "
-            f"wall: {record['wallSeconds']}s"
+            f"turn: {record['turnSeconds']}s; wall: {record['wallSeconds']}s"
         )
         for check in record['hardChecks']:
             lines.append(f"  - check `{check['id']}` passed={check['passed']}: {check['detail']}")
@@ -1571,10 +1600,14 @@ def run_evaluation(*, skill: str | None, evals_path: Path | str | None, scenario
     else:
         selected_suite = suite
     repeats_by_case: dict[str, int] = {}
-    creative = is_creative(suite, selected_suite['cases'][0]) if selected_suite['cases'] else False
-    default_k = 5 if creative else 3
+    default_repeats = {
+        case['id']: _default_repeats(suite, case) for case in selected_suite['cases']
+    }
+    creative = any(is_creative(suite, case) for case in selected_suite['cases'])
     for case in selected_suite['cases']:
-        repeats_by_case[case['id']] = repeats or case.get('repeats') or suite.get('repeats') or default_k
+        repeats_by_case[case['id']] = (
+            repeats or case.get('repeats') or suite.get('repeats') or default_repeats[case['id']]
+        )
     output = Path(output_dir).resolve()
     output.mkdir(parents=True, exist_ok=True)
     if runner_double:
@@ -1615,10 +1648,10 @@ def run_evaluation(*, skill: str | None, evals_path: Path | str | None, scenario
         'config': {
             'runtime': runtime,
             'runtimeSource': _extract_runtime_source(runtime),
-            'model': {key: value for key, value in public_model.items() if key != 'store'},
+            'model': public_model,
             'conditions': normalized_conditions,
             'repeats': repeats_by_case,
-            'defaultRepeats': default_k,
+            'defaultRepeats': default_repeats,
             'creative': creative,
             'timeoutSeconds': timeout,
             'runnerDouble': runner_double,

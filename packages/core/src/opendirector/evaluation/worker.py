@@ -107,6 +107,13 @@ def _install_double(plan: dict) -> None:
                     'requestId': 'summary', 'timestamp': 1.0, **usage,
                 }
                 trace.write_text(json.dumps(record) + '\n', encoding='utf-8')
+            runtime_source = plan.get('runtimeSource')
+            if runtime_source:
+                folder = Path(run.directory) / 'agent-runs'
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / f'{run.turn_id}.{runtime_source}.jsonl').write_text(
+                    json.dumps({'double': True}) + '\n', encoding='utf-8'
+                )
             yield {'type': 'model', 'model': plan.get('modelLabel', 'eval-double')}
             yield {'type': 'delta', 'text': plan.get('reply', 'Evaluation turn complete.')}
         finally:
