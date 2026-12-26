@@ -35,6 +35,7 @@ from opendirector.application.motion.motion_web_render import motion_web_render_
 from opendirector.application.media_tools.tool_tasks import ToolTasks
 from opendirector.application.media_tools.creation_tool_assets import CreationToolAssets
 from opendirector.infrastructure.agent_work import prune_all
+from opendirector.infrastructure.timeline_package_imports import TimelinePackageImports
 from opendirector.infrastructure.local_projects import LocalProjects, is_transient_sqlite_error
 from opendirector.infrastructure.creation_projects import CreationProjects
 from opendirector.infrastructure.model_configs import ModelConfigs
@@ -179,6 +180,10 @@ def _build_app(store, chat_provider, generation_provider, capability_probe, loca
             await asyncio.to_thread(prune_all, store.root, store.state_dir / 'agent-work')
         except Exception:
             logger.exception('agent.work.prune.failed')
+        try:
+            await asyncio.to_thread(TimelinePackageImports(creation_projects).sweep)
+        except Exception:
+            logger.exception('timeline.package.imports.prune.failed')
         try:
             await creation_generation.start(workshop=character_workshop)
             await creation_tools.start()

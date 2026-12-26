@@ -197,3 +197,7 @@ Set **Settings → General → Generated video save limit** for original vLLM-Om
 ### Upload staging retention
 
 Creation upload staging handles and their lock files are kept for 7 days after their last activity. Imported handle content is removed from staging immediately while its handle metadata stays until that retention window ends, so `GET/DELETE /uploads/{handle}` and cancelled-upload retry recovery keep working. Imported project assets are never deleted by this cleanup. Removing a project clears its unlocked staging handles and locks immediately, and startup sweeps expired entries. Staging bytes referenced by a pending project commit are kept until recovery finishes. Self-hosted administrators can set `OPENDIRECTOR_CREATION_UPLOAD_RETENTION_DAYS` (an integer from 1 to 3650) before starting the Host.
+
+### Timeline package staging cleanup
+
+Failed timeline package imports keep their staged archive and receipt for retry and replay for 7 days. The backend removes expired staging operation directories at startup and through project-level maintenance, and only removes an operation while it can acquire its lock; active operations are skipped. Applied or rejected operations keep their receipt for replay during the same period, while leftover archive copies are removed earlier. Self-hosted administrators can set `OPENDIRECTOR_TIMELINE_PACKAGE_IMPORT_TTL_DAYS` (an integer from 1 to 3650) to change the retention period. Imported project assets and timeline content are never removed by this cleanup.
