@@ -90,9 +90,12 @@ class LocalModels:
     def bind_cache(self, home, cache, updates):
         self.backend.hf_home, self.backend.cache = home, cache
         for key, fields in updates.items():
-            self.records[key].update(fields, state='stopped', errorCode=None, progress=None)
+            record = self.records[key]
+            record.update(fields, state='stopped', errorCode=None, progress=None)
+            record['statusRevision'] = int(record.get('statusRevision') or 0) + 1
         self.revision += 1
         self.catalog_revision += 1
+        self._save()
 
     def _save(self):
         self.backend.save([{key: item.get(key) for key in
