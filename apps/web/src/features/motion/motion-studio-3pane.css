@@ -12,14 +12,6 @@
   backdrop-filter: none;
 }
 
-html[data-desktop-platform="win32"]:not([data-desktop-fullscreen]) .cw-motion-overlay.is-m2-shell {
-  padding-right: max(156px, calc(12px + 100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px)));
-}
-
-html[data-desktop-platform="win32"][data-desktop-fullscreen] .cw-motion-overlay.is-m2-shell {
-  padding-right: 18px;
-}
-
 .cw-m2-shell-inner {
   width: 100%;
   height: 100%;
@@ -38,6 +30,11 @@ html[data-desktop-platform="win32"][data-desktop-fullscreen] .cw-motion-overlay.
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+html[data-desktop-platform="win32"]:not([data-desktop-fullscreen]) .cw-m2-header {
+  box-sizing: border-box;
+  padding-right: calc(max(156px, calc(12px + 100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px))) - 18px);
 }
 
 .cw-m2-header-title {
