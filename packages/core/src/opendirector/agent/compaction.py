@@ -34,25 +34,31 @@ MANDATORY_KEYS = (
 )
 CHECKPOINT_VALUE = re.compile(r'^[A-Za-z0-9._:/@+-]{1,512}$')
 CREDENTIAL_KEY = (
-    r'(?<![A-Za-z0-9_])(?:api[_-]?key|access[_-]?token|provider[_-]?token|auth[_-]?token|'
-    r'refresh[_-]?token|id[_-]?token|token|secret|client[_-]?secret|password|passwd|'
-    r'authorization|credential|credentials|private[_-]?key|密码|令牌)(?![A-Za-z0-9_])'
+    r'(?<![A-Za-z0-9_-])'
+    r'[A-Za-z0-9_-]*'
+    r'(?:api[\s_-]*key|secret[\s_-]*access[\s_-]*key|secret[\s_-]*key|'
+    r'access[\s_-]*key|private[\s_-]*key|client[\s_-]*secret|'
+    r'access[\s_-]*token|provider[\s_-]*token|auth[\s_-]*token|'
+    r'refresh[\s_-]*token|id[\s_-]*token|session[\s_-]*token|'
+    r'token|secret|password|passwd|pwd|authorization|credentials?|密码|令牌)'
+    r'(?![A-Za-z0-9_-])'
 )
 QUOTED_CREDENTIAL_PATTERN = re.compile(
-    rf'(?i)(?P<quote>\\{{0,2}}["\'])(?P<key>{CREDENTIAL_KEY})(?P=quote)'
+    rf'(?i)(?P<quote>\\*["\'])(?P<key>{CREDENTIAL_KEY})(?P=quote)'
     r'(?P<sep>\s*[:=：]\s*)'
-    r'(?P<value>(?!\[REDACTED\])(?:(?P<vquote>\\{0,2}["\'])(?:\\.|[^"\\])*'
-    r'(?P=vquote)|[^\s,}\]]+))'
+    r'(?P<value>(?!\s*\[REDACTED\])(?:(?P<vquote>\\*["\'])(?:\\.|[^"\\])*'
+    r'(?P=vquote)|[^\r\n,;}\]]+))'
 )
 UNQUOTED_CREDENTIAL_PATTERN = re.compile(
     rf'(?i)(?P<key>{CREDENTIAL_KEY})(?P<sep>\s*[:=：]\s*)'
-    r'(?P<value>(?!\[REDACTED\])(?:"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[^\s,;}\]]+))'
+    r'(?P<value>(?!\s*\[REDACTED\])(?:"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[^\r\n,;}\]]+))'
 )
 AUTHORIZATION_PATTERN = re.compile(
-    r'(?i)(?P<label>(?<![A-Za-z0-9_])authorization(?![A-Za-z0-9_])\s*[:=：]\s*)'
-    r'(?P<value>(?!\[REDACTED\])(?:"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|(?:bearer\s+)?[^\s,;}\]]+))'
+    r'(?i)(?P<label>(?<![A-Za-z0-9_-])[A-Za-z0-9_-]*authorization(?![A-Za-z0-9_-])\s*[:=：]\s*)'
+    r'(?P<value>(?!\s*\[REDACTED\])[^\r\n]+)'
 )
-BEARER_PATTERN = re.compile(r'(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+')
+BEARER_PATTERN = re.compile(
+    r'(?i)\bbearer\s*(?:[:=：]\s*|\s+)[A-Za-z0-9._~+/=-]+')
 SK_PATTERN = re.compile(r'(?i)\bsk-[A-Za-z0-9_-]{8,}')
 CREDENTIAL_KEY_PATTERN = re.compile(rf'(?i)^{CREDENTIAL_KEY}$')
 
@@ -454,7 +460,7 @@ def validate_summary(summary: object) -> bool:
 
 
 def should_compact(window_tokens: int, config: CompactionConfig) -> bool:
-    if not config.window_known:
+    if not config.window_known or not config.output_reserve_known:
         return False
     if config.mode != 'local' and config.mode not in NATIVE_COMPACTION_MODES:
         return False

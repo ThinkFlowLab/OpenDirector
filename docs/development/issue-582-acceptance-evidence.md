@@ -71,7 +71,7 @@ mode keeps the legacy #581 summary format when building new summaries.
 | Metric | Value |
 | --- | --- |
 | Completion | 16/16 turns (`1.0`) in the deterministic selector loop; fake Pi harness reply completed |
-| Triggered turns | 8, 12, 16 (`buffer=30,000` reached at turn 8 with 30,489 full-history tokens) |
+| Triggered turns | 8, 12, 16 (`buffer=30,000` reached at turn 8 with 30,488 full-history tokens) |
 | Local compaction count | 3 (distinct summary IDs and through-turn checkpoints) |
 | Harness compaction count | 0 (local scenario); 1 (fake Pi harness scenario) |
 | Total compaction count | 3 (local scenario); 1 (fake Pi harness scenario) |
@@ -83,9 +83,9 @@ Before/after occupancy and strategy metrics:
 
 | Point | Turn | Full history tokens (occupancy of 200k) | Selected tokens (occupancy of 200k) | Strategy | Recent / summary turns | Triggered |
 | --- | ---: | ---: | ---: | --- | --- | --- |
-| Before trigger | 7 | 26,465 (13.23%) | 26,465 (13.23%) | full | 6 / 0 | false |
-| First triggered | 8 | 30,489 (15.24%) | 15,040 (7.52%) | summary | 3 / 4 | true |
-| Final | 16 | 62,690 (31.34%) | 16,040 (8.02%) | summary | 3 / 12 | true |
+| Before trigger | 7 | 26,463 (13.23%) | 26,463 (13.23%) | full | 6 / 0 | false |
+| First triggered | 8 | 30,488 (15.24%) | 15,042 (7.52%) | summary | 3 / 4 | true |
+| Final | 16 | 62,689 (31.34%) | 16,042 (8.02%) | summary | 3 / 12 | true |
 
 Quality and retention invariants (all true in the receipt):
 

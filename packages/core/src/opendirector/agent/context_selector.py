@@ -1074,7 +1074,8 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
     native_mode = config.mode in compaction_runtime.NATIVE_COMPACTION_MODES
     local_mode = config.mode == 'local'
     disabled = config.mode in {'off', 'disabled', 'none'} or (
-        not local_mode and not native_mode)
+        not local_mode and not native_mode) or not config.window_known \
+        or not config.output_reserve_known
     fallback_reason = compaction_runtime.provider_change(history) if native_mode else None
     delegated_native = native_mode and fallback_reason is None
     active_local = not disabled and not delegated_native

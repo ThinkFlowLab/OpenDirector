@@ -45,6 +45,48 @@ USAGE_TOKEN_KEYS = (
     'cacheWritePromptTokens', 'cacheMissPromptTokens', 'reasoningTokens',
 )
 USAGE_KEYS = set((*USAGE_COUNT_KEYS, *USAGE_TOKEN_KEYS, 'cacheHitRate'))
+USAGE_REQUIRED_KEYS = (*USAGE_COUNT_KEYS, 'promptTokens', 'completionTokens', 'totalTokens')
+USAGE_TOTAL_KEYS = (*USAGE_COUNT_KEYS, *USAGE_TOKEN_KEYS)
+DETERMINISTIC_TOP_KEYS = {
+    'schemaVersion', 'issue', 'mode', 'codeSha', 'worktreeDirty', 'task', 'variables',
+    'occupancy', 'turnMetrics', 'compaction', 'cacheRebuildCost', 'determinism', 'validation',
+}
+DETERMINISTIC_METRIC_KEYS = {
+    'turn', 'fullHistoryTokens', 'fullOccupancyPct', 'selectedTokens',
+    'selectedOccupancyPct', 'strategy', 'recentTurns', 'summaryTurns',
+    'summaryPresent', 'summaryId', 'throughTurnId', 'compactionTriggered',
+}
+DETERMINISTIC_CHECKS = (
+    'allTurnsCompleted', 'summarySchemaValid', 'userVetoPreserved',
+    'providerCredentialRedacted', 'providerCheckpointPreserved', 'mandatoryLedgerValid',
+    'unfinishedJobPreserved', 'toolIntentAndResultPreserved',
+    'latestCompleteTurnRetained', 'distinctCompactionCheckpoints',
+)
+PROVIDER_TOP_KEYS = {
+    'schemaVersion', 'issue', 'mode', 'approvalId', 'codeSha', 'worktreeDirty', 'task',
+    'variables', 'baselineVariables', 'runs', 'baselineRuns', 'cost', 'validation',
+}
+PROVIDER_VARIABLE_KEYS = {
+    'approvalId', 'taskId', 'taskDigest', 'runtime', 'harness', 'model', 'compaction',
+    'pricing',
+}
+COMPACTION_VARIABLE_KEYS = {
+    'mode', 'requestedMode', 'windowKnown', 'windowSource', 'failClosedReason',
+    'bufferRatio', 'bufferTokens', 'keepTokens', 'effectiveWindowTokens',
+    'outputReserveKnown', 'outputReserveTokens',
+}
+PROVIDER_RUN_KEYS = {
+    'run', 'completed', 'completionRate', 'quality', 'turns', 'usage', 'compaction',
+    'costUsd', 'rawTraceHash', 'variables',
+}
+PROVIDER_TURN_KEYS = {
+    'turn', 'turnId', 'completed', 'markerPresent', 'auditLineExact', 'wordCount',
+    'replyChars', 'status', 'usage',
+}
+PROVIDER_COMPACTION_KEYS = {
+    'localCompactionCount', 'harnessCompactionCount', 'totalCompactionCount',
+    'sessionRebuildCount', 'events',
+}
 TASK_PROMPTS = tuple(
     f'Calibration step {index + 1} [{STEP_CODES[index]}]: write a detailed production note '
     f'of at least 1200 words about workflow stage {index + 1} for a short animated film. '
@@ -507,9 +549,12 @@ def _usage_total(turns: list[dict]) -> dict | None:
             return None
         for key in totals:
             value = usage.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                totals[key] += value
-    if totals['usageReportedRequests'] <= 0 or totals['totalTokens'] <= 0:
+            if value is None:
+                continue
+            if not _is_int(value):
+                return None
+            totals[key] += value
+    if _usage_problem(totals) is not None:
         return None
     return totals
 
@@ -684,9 +729,11 @@ def _preflight_provider(provider_config: dict, approval_id: str) -> list[str]:
     if not isinstance(pricing, dict):
         errors.append('pricing_missing')
     else:
+        if set(pricing) != {'inputPerMillion', 'outputPerMillion'}:
+            errors.append('pricing_invalid:keys')
         for key in ('inputPerMillion', 'outputPerMillion'):
             value = pricing.get(key)
-            if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            if not _finite_number(value, minimum=0):
                 errors.append(f'pricing_invalid:{key}')
     return errors
 
@@ -752,8 +799,8 @@ def run_provider_benchmark(provider_config: dict, approval_id: str,
     ]
     all_costs = [run.get('costUsd') for run in [*runs, *baseline_runs]]
     total_cost = (round(sum(all_costs), 6)
-                  if all(isinstance(value, (int, float)) and not isinstance(value, bool)
-                         for value in all_costs) else None)
+                  if all(_finite_number(value, minimum=0) for value in all_costs)
+                  else None)
     receipt = {
         'schemaVersion': 1,
         'issue': 582,
@@ -793,11 +840,60 @@ def _valid_commit_sha(value: object) -> bool:
         and all(char in '0123456789abcdef' for char in value)
 
 
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _finite_number(value: object, *, minimum: float | None = None) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and (minimum is None or value >= minimum)
+    )
+
+
+def _same_json(left: object, right: object) -> bool:
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, float):
+        return math.isfinite(left) and math.isfinite(right) and left == right
+    if isinstance(left, dict):
+        return set(left) == set(right) and all(
+            _same_json(left[key], right[key]) for key in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            _same_json(a, b) for a, b in zip(left, right))
+    return left == right
+
+
+def _schema_keys(value: object, required: set[str], optional: set[str] | None = None) -> bool:
+    if not isinstance(value, dict):
+        return False
+    allowed = required | (optional or set())
+    return set(value) == required or (required <= set(value) <= allowed)
+
+
+def _layout_errors(value: object, required: set[str], optional: set[str] | None = None,
+                   *, label: str = 'schema') -> list[str]:
+    if not isinstance(value, dict):
+        return [f'{label}_invalid']
+    errors = []
+    allowed = required | (optional or set())
+    if set(value) - allowed:
+        errors.append(f'{label}_unexpected_field')
+    if required - set(value):
+        errors.append(f'{label}_missing_field')
+    return errors
+
+
 def _raw_trace_key(key: object) -> bool:
     if not isinstance(key, str):
         return False
     normalized = re.sub(r'[^a-z0-9]', '', key.lower())
-    return 'rawtrace' in normalized and not normalized.endswith('hash')
+    if normalized.endswith('hash'):
+        return False
+    return 'trace' in normalized or normalized in {'rawpayload', 'rawpayloads'}
 
 
 def _contains_raw_trace(value: object) -> bool:
@@ -809,95 +905,332 @@ def _contains_raw_trace(value: object) -> bool:
     return False
 
 
+def _deterministic_metric_errors(metric: object, window: int, label: str) -> list[str]:
+    errors = _layout_errors(metric, DETERMINISTIC_METRIC_KEYS, label=label)
+    if not isinstance(metric, dict):
+        return errors
+    for key in ('turn', 'fullHistoryTokens', 'selectedTokens', 'recentTurns', 'summaryTurns'):
+        value = metric.get(key)
+        if not _is_int(value) or value < 0:
+            errors.append(f'{label}:invalid:{key}')
+    if not isinstance(metric.get('strategy'), str) or not metric['strategy'].strip():
+        errors.append(f'{label}:invalid:strategy')
+    if not isinstance(metric.get('summaryPresent'), bool):
+        errors.append(f'{label}:invalid:summaryPresent')
+    if not isinstance(metric.get('compactionTriggered'), bool):
+        errors.append(f'{label}:invalid:compactionTriggered')
+    full = metric.get('fullHistoryTokens')
+    selected = metric.get('selectedTokens')
+    for token_key, pct_key in (
+            ('fullHistoryTokens', 'fullOccupancyPct'),
+            ('selectedTokens', 'selectedOccupancyPct')):
+        tokens = metric.get(token_key)
+        pct = metric.get(pct_key)
+        expected = round(tokens / window * 100, 2) if _is_int(tokens) else None
+        if not _finite_number(pct) or expected is None or pct != expected:
+            errors.append(f'{label}:invalid:{pct_key}')
+    present = metric.get('summaryPresent')
+    for key in ('summaryId', 'throughTurnId'):
+        value = metric.get(key)
+        if present is True:
+            if not isinstance(value, str) or not value.strip():
+                errors.append(f'{label}:invalid:{key}')
+        elif present is False and value is not None:
+            errors.append(f'{label}:invalid:{key}')
+    return errors
+
+
 def _validate_deterministic(receipt: dict) -> list[str]:
     errors = []
+    errors.extend(_layout_errors(
+        receipt, DETERMINISTIC_TOP_KEYS - {'validation'}, {'validation'},
+        label='deterministic'))
+    if not (_is_int(receipt.get('schemaVersion')) and receipt['schemaVersion'] == 1):
+        errors.append('schema_version_invalid')
+    if not (_is_int(receipt.get('issue')) and receipt['issue'] == 582):
+        errors.append('issue_invalid')
+    if receipt.get('mode') != 'deterministic':
+        errors.append('mode_invalid')
     if not _valid_commit_sha(receipt.get('codeSha')):
         errors.append('code_sha_invalid')
     if receipt.get('worktreeDirty') is not False:
         errors.append('dirty_worktree')
+    if _contains_raw_trace(receipt):
+        errors.append('raw_trace_embedded')
+    metrics = receipt.get('turnMetrics')
+    if not isinstance(metrics, list) or not metrics:
+        errors.append('turn_metrics_invalid')
+        metrics = []
+    variables = receipt.get('variables')
+    window = None
+    if not isinstance(variables, dict):
+        errors.append('variables_invalid')
+    else:
+        errors.extend(_layout_errors(
+            variables, {
+                'mode', 'effectiveWindowTokens', 'bufferTokens', 'keepTokens',
+                'outputReserveTokens', 'bufferRatio',
+            }, label='variables'))
+        if variables.get('mode') != 'local':
+            errors.append('variables_invalid:mode')
+        for key in ('effectiveWindowTokens', 'bufferTokens', 'keepTokens',
+                    'outputReserveTokens'):
+            value = variables.get(key)
+            if not _is_int(value) or value < 0:
+                errors.append(f'variables_invalid:{key}')
+        ratio = variables.get('bufferRatio')
+        if not _finite_number(ratio) or not 0 < ratio <= 1:
+            errors.append('variables_invalid:bufferRatio')
+        if _is_int(variables.get('effectiveWindowTokens')) and variables['effectiveWindowTokens'] > 0:
+            window = variables['effectiveWindowTokens']
+            expected_buffer = max(0, round(window * ratio)) if _finite_number(ratio) else None
+            if variables.get('bufferTokens') != expected_buffer:
+                errors.append('variables_invalid:bufferTokens')
+            reserve = variables.get('outputReserveTokens')
+            keep = variables.get('keepTokens')
+            if _is_int(reserve) and _is_int(keep) and expected_buffer is not None:
+                available = max(0, window - expected_buffer - reserve)
+                if not 0 <= keep <= available:
+                    errors.append('variables_invalid:keepTokens')
+        else:
+            errors.append('variables_invalid:effectiveWindowTokens')
+    for index, metric in enumerate(metrics):
+        metric_errors = _deterministic_metric_errors(
+            metric, window if window is not None else 1, f'turnMetrics:{index + 1}')
+        errors.extend(metric_errors)
+        if isinstance(metric, dict) and metric.get('turn') != index + 1:
+            errors.append(f'turnMetrics:{index + 1}:order')
+    triggered = [
+        metric for metric in metrics
+        if isinstance(metric, dict) and metric.get('compactionTriggered') is True]
+    triggered_turns = [metric.get('turn') for metric in triggered]
+    triggered_turns_valid = all(_is_int(turn) for turn in triggered_turns)
+    distinct_metrics = (
+        len(triggered) >= 3
+        and len({metric.get('summaryId') for metric in triggered}) == len(triggered)
+        and len({metric.get('throughTurnId') for metric in triggered}) == len(triggered)
+        and all(metric.get('throughTurnId') for metric in triggered))
     determinism = receipt.get('determinism')
     if not isinstance(determinism, dict):
         errors.append('determinism_missing')
     else:
-        if determinism.get('runs') != DETERMINISTIC_RUNS:
+        errors.extend(_layout_errors(
+            determinism, {'runs', 'byteIdentical', 'digest'}, label='determinism'))
+        if not (_is_int(determinism.get('runs'))
+                and determinism['runs'] == DETERMINISTIC_RUNS):
             errors.append('determinism_runs_invalid')
         if determinism.get('byteIdentical') is not True:
             errors.append('determinism_not_byte_identical')
-        if determinism.get('digest') != _json_digest(_deterministic_base(receipt)):
+        if not _valid_sha256_digest(determinism.get('digest')) \
+                or determinism.get('digest') != _json_digest(_deterministic_base(receipt)):
             errors.append('determinism_digest_mismatch')
     task = receipt.get('task')
-    if not isinstance(task, dict) or task.get('allPassed') is not True:
+    if not isinstance(task, dict):
         errors.append('task_checks_failed')
-    elif task.get('completionRate') != 1.0:
-        errors.append('task_incomplete')
+    else:
+        errors.extend(_layout_errors(task, {
+            'id', 'turns', 'completedTurns', 'completionRate', 'checks', 'allPassed',
+        }, label='task'))
+        if task.get('id') != 'deterministic-long-task-v2':
+            errors.append('task_id_invalid')
+        turns = task.get('turns')
+        completed_turns = task.get('completedTurns')
+        if not _is_int(turns) or turns != len(metrics):
+            errors.append('task_turns_invalid')
+        if not _is_int(completed_turns) or completed_turns < 0 \
+                or (_is_int(turns) and completed_turns > turns):
+            errors.append('task_completed_turns_invalid')
+        expected_rate = (
+            round(completed_turns / turns, 4)
+            if _is_int(completed_turns) and _is_int(turns) and turns > 0 else None)
+        if not _finite_number(task.get('completionRate')) \
+                or expected_rate is None or task['completionRate'] != expected_rate:
+            errors.append('task_completion_rate_invalid')
+        if task.get('allPassed') is not True:
+            errors.append('task_checks_failed')
+        checks = task.get('checks')
+        if not isinstance(checks, dict):
+            errors.append('task_checks_failed')
+        else:
+            if set(checks) != set(DETERMINISTIC_CHECKS):
+                errors.append('task_checks_invalid')
+            if any(checks.get(key) is not True for key in DETERMINISTIC_CHECKS):
+                errors.append('task_checks_failed')
+            if checks.get('allTurnsCompleted') is not (
+                    _is_int(completed_turns) and _is_int(turns) and completed_turns == turns):
+                errors.append('task_checks_invalid:allTurnsCompleted')
+            if checks.get('distinctCompactionCheckpoints') is not distinct_metrics:
+                errors.append('task_checks_invalid:distinctCompactionCheckpoints')
+        if not (_is_int(completed_turns) and _is_int(turns) and turns > 0
+                and completed_turns == turns) or task.get('completionRate') != 1.0:
+            errors.append('task_incomplete')
     compaction_report = receipt.get('compaction')
     if not isinstance(compaction_report, dict):
         errors.append('compaction_report_missing')
     else:
-        if int(compaction_report.get('localCompactionCount') or 0) < 1:
+        errors.extend(_layout_errors(compaction_report, {
+            'localCompactionCount', 'harnessCompactionCount', 'totalCompactionCount',
+            'sessionRebuildCount', 'cacheCostOmittedWithoutUsage', 'eventsByTurn',
+        }, label='compaction'))
+        for key in ('localCompactionCount', 'harnessCompactionCount',
+                    'totalCompactionCount', 'sessionRebuildCount'):
+            value = compaction_report.get(key)
+            if not _is_int(value) or value < 0:
+                errors.append('compaction_report_invalid')
+                break
+        local_count = compaction_report.get('localCompactionCount')
+        harness_count = compaction_report.get('harnessCompactionCount')
+        total_count = compaction_report.get('totalCompactionCount')
+        session_count = compaction_report.get('sessionRebuildCount')
+        if not _is_int(local_count) or local_count < 1:
             errors.append('zero_compaction')
-        if compaction_report.get('sessionRebuildCount') != \
-                compaction_report.get('localCompactionCount'):
+        if _is_int(local_count) and local_count != len(triggered):
+            errors.append('compaction_report_invalid:local_count')
+        if _is_int(harness_count) and harness_count != 0:
+            errors.append('compaction_report_invalid:harness_count')
+        if _is_int(local_count) and _is_int(harness_count) and _is_int(total_count) \
+                and total_count != local_count + harness_count:
+            errors.append('compaction_report_invalid:total_count')
+        if session_count != local_count:
             errors.append('session_rebuild_count_mismatch')
         if compaction_report.get('cacheCostOmittedWithoutUsage') is not True:
             errors.append('cache_cost_claim_invalid')
+        events_by_turn = compaction_report.get('eventsByTurn')
+        if not isinstance(events_by_turn, list) \
+                or any(not _is_int(turn) for turn in events_by_turn) \
+                or not triggered_turns_valid or events_by_turn != triggered_turns:
+            errors.append('compaction_report_invalid:eventsByTurn')
     occupancy = receipt.get('occupancy')
     if not isinstance(occupancy, dict):
         errors.append('occupancy_missing')
     else:
+        errors.extend(_layout_errors(occupancy, {
+            'effectiveWindowTokens', 'beforeTrigger', 'firstTriggered', 'final',
+            'triggeredTurns',
+        }, label='occupancy'))
+        if not (_is_int(occupancy.get('effectiveWindowTokens'))
+                and window is not None
+                and occupancy['effectiveWindowTokens'] == window):
+            errors.append('occupancy_invalid:effectiveWindowTokens')
+        if not (_is_int(occupancy.get('triggeredTurns'))
+                and occupancy['triggeredTurns'] == len(triggered)):
+            errors.append('occupancy_invalid:triggeredTurns')
+        for key in ('beforeTrigger', 'firstTriggered', 'final'):
+            value = occupancy.get(key)
+            if isinstance(value, dict) and window is not None:
+                errors.extend(_deterministic_metric_errors(
+                    value, window, f'occupancy:{key}'))
         before = occupancy.get('beforeTrigger')
         first = occupancy.get('firstTriggered')
+        final = occupancy.get('final')
         if not isinstance(before, dict) or before.get('compactionTriggered') is not False:
             errors.append('before_trigger_invalid')
         if not isinstance(first, dict) or first.get('compactionTriggered') is not True:
             errors.append('first_triggered_invalid')
-        elif not isinstance(first.get('selectedTokens'), int) \
-                or not isinstance(first.get('fullHistoryTokens'), int) \
-                or first['selectedTokens'] >= first['fullHistoryTokens']:
-            errors.append('selected_tokens_not_reduced')
+        else:
+            if not _is_int(first.get('selectedTokens')) \
+                    or not _is_int(first.get('fullHistoryTokens')) \
+                    or first['selectedTokens'] >= first['fullHistoryTokens']:
+                errors.append('selected_tokens_not_reduced')
+        metrics_by_turn = {
+            metric.get('turn'): metric for metric in metrics if isinstance(metric, dict)}
+        for key, value in (('beforeTrigger', before), ('firstTriggered', first), ('final', final)):
+            if isinstance(value, dict):
+                matching = metrics_by_turn.get(value.get('turn'))
+                if not isinstance(matching, dict) or not _same_json(value, matching):
+                    errors.append(f'occupancy_invalid:{key}')
+        if isinstance(before, dict) and isinstance(first, dict) \
+                and _is_int(before.get('turn')) and _is_int(first.get('turn')) \
+                and before['turn'] + 1 != first['turn']:
+            errors.append('occupancy_invalid:beforeTrigger')
+        if metrics and isinstance(final, dict):
+            last = metrics[-1]
+            if not isinstance(last, dict) or not _same_json(final, last):
+                errors.append('occupancy_invalid:final')
     cache = receipt.get('cacheRebuildCost')
-    if not isinstance(cache, dict) or cache.get('rebuildCount') != \
-            (compaction_report or {}).get('sessionRebuildCount'):
+    if not isinstance(cache, dict):
         errors.append('cache_rebuild_cost_invalid')
+    else:
+        errors.extend(_layout_errors(cache, {
+            'rebuildCount', 'rebuiltContextTokens', 'turns',
+            'providerCacheCostUsd', 'cacheCostOmittedWithoutUsage',
+        }, label='cache_rebuild_cost'))
+        rebuild_count = cache.get('rebuildCount')
+        session_count = (compaction_report or {}).get('sessionRebuildCount') \
+            if isinstance(compaction_report, dict) else None
+        if not _is_int(rebuild_count) or rebuild_count != session_count:
+            errors.append('cache_rebuild_cost_invalid')
+        if cache.get('providerCacheCostUsd') is not None:
+            errors.append('cache_rebuild_cost_invalid:providerCacheCostUsd')
+        if cache.get('cacheCostOmittedWithoutUsage') is not True \
+                or not isinstance(compaction_report, dict) \
+                or cache.get('cacheCostOmittedWithoutUsage') \
+                is not compaction_report.get('cacheCostOmittedWithoutUsage'):
+            errors.append('cache_cost_claim_invalid')
+        turns = cache.get('turns')
+        expected_turns = [
+            {
+                'turn': metric.get('turn'),
+                'fullHistoryTokens': metric.get('fullHistoryTokens'),
+                'selectedTokens': metric.get('selectedTokens'),
+            } for metric in triggered]
+        if not isinstance(turns, list) or len(turns) != len(expected_turns):
+            errors.append('cache_rebuild_cost_invalid:turns')
+        else:
+            for entry in turns:
+                if not _schema_keys(
+                        entry, {'turn', 'fullHistoryTokens', 'selectedTokens'}):
+                    errors.append('cache_rebuild_cost_invalid:turns')
+                    break
+                if any(not _is_int(entry.get(key)) for key in (
+                        'turn', 'fullHistoryTokens', 'selectedTokens')):
+                    errors.append('cache_rebuild_cost_invalid:turns')
+                    break
+            if not _same_json(turns, expected_turns):
+                errors.append('cache_rebuild_cost_invalid:turns')
+        rebuilt = cache.get('rebuiltContextTokens')
+        expected_rebuilt = sum(
+            metric.get('fullHistoryTokens') for metric in triggered
+            if _is_int(metric.get('fullHistoryTokens')))
+        if not _is_int(rebuilt) or rebuilt != expected_rebuilt:
+            errors.append('cache_rebuild_cost_invalid:rebuiltContextTokens')
     return errors
-
 
 def _usage_problem(usage: object) -> str | None:
     if not isinstance(usage, dict):
         return 'missing'
     if set(usage) - USAGE_KEYS:
         return 'unknown_key'
+    if set(USAGE_REQUIRED_KEYS) - set(usage):
+        return 'missing_key'
     for key in (*USAGE_COUNT_KEYS, *USAGE_TOKEN_KEYS):
         if key not in usage:
             continue
-        value = usage[key]
-        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        value = usage.get(key)
+        if not _is_int(value) or value < 0:
             return f'invalid:{key}'
     if 'cacheHitRate' in usage and usage['cacheHitRate'] is not None:
         value = usage['cacheHitRate']
-        if not isinstance(value, (int, float)) or isinstance(value, bool) \
-                or not math.isfinite(value) or not 0 <= value <= 1:
+        if not _finite_number(value) or not 0 <= value <= 1:
             return 'invalid:cacheHitRate'
-    reported = usage.get('usageReportedRequests')
-    total = usage.get('totalTokens')
-    prompt = usage.get('promptTokens')
-    if not isinstance(reported, int) or reported <= 0:
+    request = usage['requestCount']
+    completed = usage['completedRequests']
+    reported = usage['usageReportedRequests']
+    prompt = usage['promptTokens']
+    completion = usage['completionTokens']
+    total = usage['totalTokens']
+    if reported <= 0:
         return 'usage_not_reported'
-    if not ((isinstance(total, int) and total > 0)
-            or (isinstance(prompt, int) and prompt > 0)):
+    if total <= 0:
         return 'token_total_missing'
-    completion = usage.get('completionTokens')
-    if isinstance(total, int) and isinstance(prompt, int) and isinstance(completion, int) \
-            and total < prompt + completion:
-        return 'total_mismatch'
-    request = usage.get('requestCount')
-    completed = usage.get('completedRequests')
-    if isinstance(request, int) and reported > request:
-        return 'reported_exceeds_requests'
-    if isinstance(request, int) and isinstance(completed, int) and completed > request:
-        return 'completed_exceeds_requests'
-    if isinstance(completed, int) and reported > completed:
+    if reported > completed:
         return 'reported_exceeds_completed'
+    if completed > request:
+        return 'completed_exceeds_requests'
+    if reported > request:
+        return 'reported_exceeds_requests'
+    if total != prompt + completion:
+        return 'total_mismatch'
     return None
 
 
@@ -905,8 +1238,63 @@ def _usage_missing(usage: object) -> bool:
     return _usage_problem(usage) is not None
 
 
+def _provider_compaction_variables_errors(
+        compaction_variables: object, *, active: bool) -> list[str]:
+    if not isinstance(compaction_variables, dict):
+        return ['variables_mismatch:compaction']
+    errors = []
+    if set(compaction_variables) != COMPACTION_VARIABLE_KEYS:
+        errors.append('variables_mismatch:compaction:schema')
+    mode = compaction_variables.get('mode')
+    requested = compaction_variables.get('requestedMode')
+    if active:
+        if mode not in {'local', 'native'}:
+            errors.append('variables_mismatch:compaction:mode')
+        if requested not in {'local', 'native'}:
+            errors.append('variables_mismatch:compaction:requestedMode')
+    elif mode != 'off' or requested != 'off':
+        errors.append('variables_mismatch:compaction:mode')
+    for key in ('windowKnown', 'outputReserveKnown'):
+        if compaction_variables.get(key) is not True:
+            errors.append(f'variables_mismatch:compaction:{key}')
+    if active:
+        if compaction_variables.get('failClosedReason') is not None:
+            errors.append('variables_mismatch:compaction:failClosedReason')
+        if compaction_variables.get('windowSource') not in {'env', 'model', 'env+model'}:
+            errors.append('variables_mismatch:compaction:windowSource')
+    else:
+        if compaction_variables.get('failClosedReason') is not None \
+                or not isinstance(compaction_variables.get('windowSource'), str):
+            errors.append('variables_mismatch:compaction:windowSource')
+    for key, minimum in (('effectiveWindowTokens', 1), ('bufferTokens', 0),
+                         ('keepTokens', 0), ('outputReserveTokens', 0)):
+        value = compaction_variables.get(key)
+        if not _is_int(value) or value < minimum:
+            errors.append(f'variables_mismatch:compaction:{key}')
+    if not _finite_number(compaction_variables.get('bufferRatio')) \
+            or not 0 <= compaction_variables['bufferRatio'] <= 100:
+        errors.append('variables_mismatch:compaction:bufferRatio')
+    window = compaction_variables.get('effectiveWindowTokens')
+    buffer_tokens = compaction_variables.get('bufferTokens')
+    keep_tokens = compaction_variables.get('keepTokens')
+    reserve = compaction_variables.get('outputReserveTokens')
+    if all(_is_int(value) for value in (window, buffer_tokens, keep_tokens, reserve)):
+        available = max(0, window - buffer_tokens - reserve)
+        if keep_tokens > available:
+            errors.append('variables_mismatch:compaction:keepTokens')
+    return errors
+
+
 def _validate_provider(receipt: dict, *, preflight: list[str] | None = None) -> list[str]:
     errors = list(preflight or [])
+    errors.extend(_layout_errors(
+        receipt, PROVIDER_TOP_KEYS - {'validation'}, {'validation'}, label='provider'))
+    if not (_is_int(receipt.get('schemaVersion')) and receipt['schemaVersion'] == 1):
+        errors.append('schema_version_invalid')
+    if not (_is_int(receipt.get('issue')) and receipt['issue'] == 582):
+        errors.append('issue_invalid')
+    if receipt.get('mode') != 'provider':
+        errors.append('mode_invalid')
     if receipt.get('approvalId') in (None, '') and 'missing_approval_id' not in errors:
         errors.append('missing_approval_id')
     if not _valid_commit_sha(receipt.get('codeSha')):
@@ -914,11 +1302,15 @@ def _validate_provider(receipt: dict, *, preflight: list[str] | None = None) -> 
     if receipt.get('worktreeDirty') is not False and 'dirty_worktree' not in errors:
         errors.append('dirty_worktree')
     task = receipt.get('task')
-    if not isinstance(task, dict) or task.get('id') != TASK_ID \
+    if not _schema_keys(task, {'id', 'digest', 'turns'}) \
+            or not isinstance(task, dict) or task.get('id') != TASK_ID \
             or task.get('digest') != TASK_DIGEST \
+            or not _is_int(task.get('turns')) \
             or task.get('turns') != len(TASK_PROMPTS):
         errors.append('task_mismatch')
-    if _contains_raw_trace({key: value for key, value in receipt.items() if key != 'runs'}):
+    if _contains_raw_trace({
+            key: value for key, value in receipt.items()
+            if key not in {'runs', 'baselineRuns'}}):
         errors.append('raw_trace_embedded')
     runs = receipt.get('runs')
     if not isinstance(runs, list) or len(runs) != PROVIDER_RUNS:
@@ -933,9 +1325,11 @@ def _validate_provider(receipt: dict, *, preflight: list[str] | None = None) -> 
         baseline = None
         baseline_variables_digest = None
     else:
+        errors.extend(_layout_errors(variables, PROVIDER_VARIABLE_KEYS, label='variables'))
         baseline = _json_digest(variables)
         baseline_variables_digest = _json_digest(_baseline_variables(variables))
-        if variables.get('approvalId') != receipt.get('approvalId'):
+        if variables.get('approvalId') != receipt.get('approvalId') \
+                or not isinstance(variables.get('approvalId'), str):
             errors.append('variables_mismatch:approvalId')
         if variables.get('taskId') != TASK_ID:
             errors.append('variables_mismatch:taskId')
@@ -947,16 +1341,15 @@ def _validate_provider(receipt: dict, *, preflight: list[str] | None = None) -> 
             errors.append('variables_mismatch:harness')
         if not isinstance(variables.get('model'), str) or not variables['model'].strip():
             errors.append('variables_mismatch:model')
-        if not isinstance(variables.get('compaction'), dict):
-            errors.append('variables_mismatch:compaction')
+        errors.extend(_provider_compaction_variables_errors(
+            variables.get('compaction'), active=True))
         pricing = variables.get('pricing')
-        if not isinstance(pricing, dict):
+        if not isinstance(pricing, dict) \
+                or set(pricing) != {'inputPerMillion', 'outputPerMillion'}:
             errors.append('variables_mismatch:pricing')
         else:
             for key in ('inputPerMillion', 'outputPerMillion'):
-                value = pricing.get(key)
-                if not isinstance(value, (int, float)) or isinstance(value, bool) \
-                        or value < 0:
+                if not _finite_number(pricing.get(key), minimum=0):
                     errors.append(f'variables_mismatch:pricing:{key}')
     reported_baseline_variables = receipt.get('baselineVariables')
     if not isinstance(reported_baseline_variables, dict):
@@ -964,15 +1357,18 @@ def _validate_provider(receipt: dict, *, preflight: list[str] | None = None) -> 
     elif baseline_variables_digest is not None \
             and _json_digest(reported_baseline_variables) != baseline_variables_digest:
         errors.append('baseline_variables_mismatch')
+    elif isinstance(reported_baseline_variables.get('compaction'), dict):
+        errors.extend(_provider_compaction_variables_errors(
+            reported_baseline_variables['compaction'], active=False))
     _validate_provider_runs(runs, baseline, COMPACTED_QUALITY_CHECKS, errors)
     if isinstance(baseline_runs, list):
         _validate_provider_runs(
             baseline_runs, baseline_variables_digest, BASELINE_QUALITY_CHECKS, errors,
             baseline=True)
     cost = receipt.get('cost')
-    if not isinstance(cost, dict) or cost.get('currency') != 'USD' or \
-            not isinstance(cost.get('totalUsd'), (int, float)) \
-            or isinstance(cost.get('totalUsd'), bool):
+    if not _schema_keys(cost, {'currency', 'runs', 'baselineRuns', 'totalUsd'}) \
+            or not isinstance(cost, dict) or cost.get('currency') != 'USD' \
+            or not _finite_number(cost.get('totalUsd'), minimum=0):
         errors.append('cost_total_missing')
     else:
         all_runs = [*runs, *(baseline_runs if isinstance(baseline_runs, list) else [])]
@@ -985,20 +1381,21 @@ def _validate_provider(receipt: dict, *, preflight: list[str] | None = None) -> 
             for index, run in enumerate(expected_runs):
                 value = run.get('costUsd') if isinstance(run, dict) else None
                 entry = cost_runs[index]
-                if not isinstance(entry, dict) or entry.get('run') != index + 1 \
-                        or entry.get('costUsd') != value:
+                if not _schema_keys(entry, {'run', 'costUsd'}) \
+                        or not isinstance(entry, dict) \
+                        or not _is_int(entry.get('run')) or entry.get('run') != index + 1 \
+                        or not _finite_number(entry.get('costUsd'), minimum=0) \
+                        or not _same_json(entry.get('costUsd'), value):
                     errors.append(f'cost_{key}_invalid')
         expected = [
             run.get('costUsd') for run in all_runs
-            if isinstance(run, dict)
-            and isinstance(run.get('costUsd'), (int, float))
-            and not isinstance(run.get('costUsd'), bool)
+            if isinstance(run, dict) and _finite_number(run.get('costUsd'), minimum=0)
         ]
         if len(expected) == len(all_runs) and len(expected) == 2 * PROVIDER_RUNS:
-            if round(sum(expected), 6) != round(float(cost['totalUsd']), 6):
+            if not _finite_number(cost.get('totalUsd')) \
+                    or round(sum(expected), 6) != round(float(cost['totalUsd']), 6):
                 errors.append('cost_total_mismatch')
     return errors
-
 
 def _recompute_turn_checks(turns: list[dict]) -> tuple[dict, list[str]]:
     errors = []
@@ -1008,13 +1405,19 @@ def _recompute_turn_checks(turns: list[dict]) -> tuple[dict, list[str]]:
         'auditLinesExact': True,
         'wordCountsSufficient': True,
         'usagePresentEveryTurn': True,
+        'usageReported': False,
         'compactionObserved': False,
         'noCompactionObserved': False,
     }
     for index, turn in enumerate(turns):
         step = index + 1
         label = f'turn:{step}'
-        if turn.get('turn') != step:
+        if not isinstance(turn, dict):
+            errors.append(f'{label}:types')
+            continue
+        if set(turn) != PROVIDER_TURN_KEYS:
+            errors.append(f'{label}:schema')
+        if not _is_int(turn.get('turn')) or turn.get('turn') != step:
             errors.append(f'{label}:number')
         marker = f'[CALIBRATION-{step}-DONE]'
         audit = _audit_line(step)
@@ -1024,11 +1427,12 @@ def _recompute_turn_checks(turns: list[dict]) -> tuple[dict, list[str]]:
         audit_exact = turn.get('auditLineExact')
         word_count = turn.get('wordCount')
         reply_chars = turn.get('replyChars')
+        if not isinstance(turn.get('turnId'), str) or not turn['turnId'].strip():
+            errors.append(f'{label}:turnId')
         if not isinstance(completed, bool) or not isinstance(marker_present, bool) \
                 or not isinstance(audit_exact, bool) \
                 or not isinstance(status, str) \
-                or not isinstance(word_count, int) or isinstance(word_count, bool) \
-                or not isinstance(reply_chars, int) or isinstance(reply_chars, bool):
+                or not _is_int(word_count) or not _is_int(reply_chars):
             errors.append(f'{label}:types')
             continue
         if word_count < 0 or reply_chars < 0 or word_count > reply_chars:
@@ -1069,23 +1473,33 @@ def _validate_provider_run_evidence(run: dict, label: str, required_checks: tupl
     reported_usage = run.get('usage')
     reported_turns = reported_usage.get('turns') if isinstance(reported_usage, dict) else None
     reported_total = reported_usage.get('total') if isinstance(reported_usage, dict) else None
-    if not isinstance(reported_usage, dict) or not isinstance(reported_turns, list) \
+    if not isinstance(reported_usage, dict) \
+            or set(reported_usage) != {'turns', 'total'} \
+            or not isinstance(reported_turns, list) \
             or len(reported_turns) != len(turns):
         errors.append(f'{label}:usage_mismatch')
     else:
-        for index, (entry, turn) in enumerate(zip(reported_turns, turns)):
-            if not isinstance(entry, dict) or entry.get('turn') != turn.get('turn') \
-                    or entry.get('usage') != turn.get('usage'):
+        for entry, turn in zip(reported_turns, turns):
+            if not _schema_keys(entry, {'turn', 'usage'}) \
+                    or not isinstance(entry, dict) \
+                    or not _is_int(entry.get('turn')) \
+                    or not _is_int(turn.get('turn')) \
+                    or entry.get('turn') != turn.get('turn') \
+                    or not _same_json(entry.get('usage'), turn.get('usage')):
                 errors.append(f'{label}:usage_mismatch')
-        if usage_total is None or not isinstance(reported_total, dict) \
-                or set(reported_total) != set(usage_total) \
-                or any(reported_total.get(key) != value
-                       for key, value in usage_total.items()):
+        if usage_total is None or not _schema_keys(reported_total, set(USAGE_TOTAL_KEYS)) \
+                or not _same_json(reported_total, usage_total):
             errors.append(f'{label}:usage_total_mismatch')
     compaction_report = run.get('compaction')
     events = compaction_report.get('events') if isinstance(compaction_report, dict) else None
-    if not isinstance(events, list) or any(not isinstance(event, dict) for event in events):
+    if not isinstance(compaction_report, dict) \
+            or set(compaction_report) != PROVIDER_COMPACTION_KEYS \
+            or not isinstance(events, list) \
+            or any(not isinstance(event, dict) for event in events):
         errors.append(f'{label}:compaction_events_invalid')
+        computed_report = None
+    elif _contains_raw_trace(events):
+        errors.append(f'{label}:raw_trace_embedded')
         computed_report = None
     else:
         computed_report = compaction.compaction_report(events)
@@ -1095,8 +1509,9 @@ def _validate_provider_run_evidence(run: dict, label: str, required_checks: tupl
             'totalCompactionCount': computed_report['totalCompactionCount'],
             'sessionRebuildCount': computed_report['sessionRebuildCount'],
         }
-        if not isinstance(compaction_report, dict) or any(
-                compaction_report.get(key) != value for key, value in expected.items()):
+        if any(not _is_int(compaction_report.get(key))
+               or not _same_json(compaction_report.get(key), value)
+               for key, value in expected.items()):
             errors.append(f'{label}:compaction_counts_mismatch')
     if computed_report is not None:
         computed_checks['compactionObserved'] = computed_report['totalCompactionCount'] >= 1
@@ -1108,12 +1523,15 @@ def _validate_provider_run_evidence(run: dict, label: str, required_checks: tupl
         1 for turn in turns
         if turn.get('completed') is True and turn.get('markerPresent') is True) / len(turns), 4)
     if run.get('completed') is not computed_completed \
-            or run.get('completionRate') != computed_rate:
+            or not _finite_number(run.get('completionRate')) \
+            or not _same_json(run.get('completionRate'), computed_rate):
         errors.append(f'{label}:completion_mismatch')
     quality = run.get('quality')
     checks = quality.get('checks') if isinstance(quality, dict) else None
-    if not isinstance(quality, dict) or quality.get('allPassed') is not True \
+    if not isinstance(quality, dict) or set(quality) != {'checks', 'allPassed'} \
+            or quality.get('allPassed') is not True \
             or not isinstance(checks, dict) \
+            or set(checks) != set(required_checks) \
             or any(checks.get(key) is not True for key in required_checks) \
             or any(value is not True for value in checks.values()) \
             or any(key not in computed_checks or checks[key] is not computed_checks[key]
@@ -1132,52 +1550,68 @@ def _validate_provider_runs(runs: list, expected_variables_digest: str | None,
         if not isinstance(run, dict):
             errors.append(f'{label}:invalid')
             continue
+        if set(run) != PROVIDER_RUN_KEYS:
+            errors.append(f'{label}:schema_invalid')
+        if _contains_raw_trace(run):
+            errors.append(f'{label}:raw_trace_embedded')
+        if not _is_int(run.get('run')) or run.get('run') != index + 1:
+            errors.append(f'{label}:number_invalid')
         if expected_variables_digest is not None \
                 and _json_digest(run.get('variables')) != expected_variables_digest:
             errors.append(f'{label}:variables_mismatch')
-        if run.get('completed') is not True or run.get('completionRate') != 1.0:
+        if run.get('completed') is not True or not _finite_number(run.get('completionRate')) \
+                or run.get('completionRate') != 1.0:
             errors.append(f'{label}:incomplete')
         quality = run.get('quality')
         checks = quality.get('checks') if isinstance(quality, dict) else None
-        if not isinstance(quality, dict) or quality.get('allPassed') is not True \
+        if not isinstance(quality, dict) or set(quality) != {'checks', 'allPassed'} \
+                or quality.get('allPassed') is not True \
                 or not isinstance(checks, dict) \
-                or any(checks.get(key) is not True for key in required_checks) \
+                or set(checks) != set(required_checks) \
                 or any(value is not True for value in checks.values()):
             errors.append(f'{label}:quality_failed')
         compaction_report = run.get('compaction')
-        total_compactions = (
-            int(compaction_report.get('totalCompactionCount') or 0)
-            if isinstance(compaction_report, dict) else 0)
-        if baseline:
-            if not isinstance(compaction_report, dict) or total_compactions != 0 \
-                    or int(compaction_report.get('localCompactionCount') or 0) != 0 \
-                    or int(compaction_report.get('harnessCompactionCount') or 0) != 0 \
-                    or int(compaction_report.get('sessionRebuildCount') or 0) != 0:
+        report_valid = isinstance(compaction_report, dict) \
+            and set(compaction_report) == PROVIDER_COMPACTION_KEYS \
+            and all(_is_int(compaction_report.get(key)) and compaction_report[key] >= 0
+                    for key in ('localCompactionCount', 'harnessCompactionCount',
+                                'totalCompactionCount', 'sessionRebuildCount'))
+        if not report_valid:
+            if baseline:
                 errors.append(f'{label}:compaction_observed')
-        elif not isinstance(compaction_report, dict) or total_compactions < 1:
-            errors.append(f'{label}:zero_compaction')
+            else:
+                errors.append(f'{label}:zero_compaction')
+            total_compactions = 0
+        else:
+            total_compactions = compaction_report['totalCompactionCount']
+            if baseline:
+                if any(compaction_report.get(key) != 0 for key in (
+                        'totalCompactionCount', 'localCompactionCount',
+                        'harnessCompactionCount', 'sessionRebuildCount')):
+                    errors.append(f'{label}:compaction_observed')
+            elif total_compactions < 1:
+                errors.append(f'{label}:zero_compaction')
         usage = run.get('usage')
-        if not isinstance(usage, dict) or _usage_missing(usage.get('total')):
+        if not isinstance(usage, dict) or set(usage) != {'turns', 'total'} \
+                or _usage_missing(usage.get('total')):
             errors.append(f'{label}:usage_missing')
         turns = run.get('turns')
         if not isinstance(turns, list) or len(turns) != len(TASK_PROMPTS):
             errors.append(f'{label}:turns_invalid')
         else:
-            if any(not isinstance(turn, dict) for turn in turns):
+            if any(not isinstance(turn, dict) or set(turn) != PROVIDER_TURN_KEYS
+                   for turn in turns):
                 errors.append(f'{label}:turns_invalid')
             if any(not isinstance(turn, dict) or _usage_missing(turn.get('usage'))
                    for turn in turns):
                 errors.append(f'{label}:turn_usage_missing')
             if any(not isinstance(turn, dict) or turn.get('completed') is not True
-                   for turn in turns):
+                   or turn.get('markerPresent') is not True for turn in turns):
                 errors.append(f'{label}:turns_incomplete')
-        if not isinstance(run.get('costUsd'), (int, float)) \
-                or isinstance(run.get('costUsd'), bool) or run['costUsd'] < 0:
+        if not _finite_number(run.get('costUsd'), minimum=0):
             errors.append(f'{label}:cost_missing')
         if not _valid_sha256_digest(run.get('rawTraceHash')):
             errors.append(f'{label}:raw_trace_hash_invalid')
-        if _contains_raw_trace(run):
-            errors.append(f'{label}:raw_trace_embedded')
         _validate_provider_run_evidence(run, label, required_checks, errors)
 
 def validate_receipt(receipt: object) -> list[str]:

@@ -582,3 +582,133 @@ def test_provider_cli_requires_approval_and_config(tmp_path):
     missing = _cli(script_path, '--mode', 'provider', '--approval-id', 'approved',
                    '--provider-config', str(tmp_path / 'missing.json'))
     assert missing.returncode == 2
+
+
+def test_usage_validator_requires_exact_components_and_ordering(script):
+    valid = {
+        'requestCount': 1,
+        'completedRequests': 1,
+        'usageReportedRequests': 1,
+        'promptTokens': 100,
+        'completionTokens': 200,
+        'totalTokens': 300,
+    }
+    assert script._usage_problem(valid) is None
+    assert script._usage_problem({**valid, 'totalTokens': 999}) == 'total_mismatch'
+    assert script._usage_problem({**valid, 'totalTokens': 299}) == 'total_mismatch'
+    assert script._usage_problem({
+        key: value for key, value in valid.items() if key != 'promptTokens'
+    }) == 'missing_key'
+    assert script._usage_problem({
+        key: value for key, value in valid.items() if key != 'completionTokens'
+    }) == 'missing_key'
+    assert script._usage_problem({**valid, 'usageReportedRequests': 2}) == \
+        'reported_exceeds_completed'
+    assert script._usage_problem({
+        **valid, 'completedRequests': 2, 'requestCount': 1}) == \
+        'completed_exceeds_requests'
+    assert script._usage_problem({**valid, 'totalTokens': True}) == \
+        'invalid:totalTokens'
+    assert script._usage_problem({**valid, 'cacheHitRate': float('nan')}) == \
+        'invalid:cacheHitRate'
+    variables = _variables(script)
+    runs = [_run(script, variables, index) for index in range(3)]
+    runs[0]['turns'][0]['usage']['totalTokens'] = 999
+    runs[0]['usage']['turns'][0]['usage']['totalTokens'] = 999
+    errors = script.validate_receipt(_receipt(script, runs=runs))
+    assert 'run:1:usage_total_mismatch' in errors
+    assert 'run:1:quality_failed' in errors
+
+
+def test_preflight_and_validation_reject_nonfinite_pricing(script):
+    config = {
+        'modelConfig': {
+            'url': 'http://127.0.0.1/v1',
+            'modelId': 'fixture-model',
+            'contextWindowTokens': 100000,
+            'outputReserveTokens': 0,
+        },
+        'pricing': {'inputPerMillion': float('nan'), 'outputPerMillion': 2.0},
+        'compaction': {'mode': 'local'},
+        'harness': 'fixture-harness',
+    }
+    assert 'pricing_invalid:inputPerMillion' in script._preflight_provider(
+        config, 'approved-run')
+    config['pricing'] = {'inputPerMillion': 1.0, 'outputPerMillion': float('inf')}
+    assert 'pricing_invalid:outputPerMillion' in script._preflight_provider(
+        config, 'approved-run')
+    variables = _variables(script)
+    receipt = _receipt(script, variables=variables)
+    receipt['variables']['pricing']['inputPerMillion'] = float('nan')
+    errors = script.validate_receipt(receipt)
+    assert 'variables_mismatch:pricing:inputPerMillion' in errors
+
+
+def test_validation_rejects_deterministic_schema_and_claim_tampering(script, monkeypatch):
+    monkeypatch.setattr(script, '_git_state', lambda: ('e' * 40, False))
+    base = script.deterministic_receipt()
+    assert script.validate_receipt(base) == []
+
+    def mutate(mutator):
+        changed = json.loads(json.dumps(base))
+        mutator(changed)
+        changed['determinism']['digest'] = script._json_digest(
+            script._deterministic_base(changed))
+        return script.validate_receipt(changed)
+
+    assert mutate(
+        lambda item: item['task']['checks'].__setitem__('userVetoPreserved', False))
+    assert mutate(lambda item: item['task'].__setitem__('completionRate', True))
+    assert mutate(lambda item: item['task'].__setitem__('completedTurns', 1))
+    assert mutate(lambda item: item['cacheRebuildCost'].__setitem__(
+        'cacheCostOmittedWithoutUsage', False))
+    assert mutate(lambda item: item['occupancy']['firstTriggered'].__setitem__(
+        'selectedTokens', True))
+    assert mutate(lambda item: item.__setitem__('trace', 'raw trace payload'))
+    assert mutate(lambda item: item['turnMetrics'][0].__setitem__('raw_trace', 'x'))
+    assert mutate(lambda item: item['determinism'].__setitem__('runs', 3.0))
+
+
+def test_validation_rejects_compaction_variable_and_raw_trace_schema_tampering(script):
+    variables = _variables(script)
+    receipt = _receipt(script, variables=variables)
+    receipt['variables']['compaction']['mode'] = 'off'
+    receipt['variables']['compaction']['requestedMode'] = 'off'
+    for run in receipt['runs']:
+        run['variables'] = json.loads(json.dumps(receipt['variables']))
+    errors = script.validate_receipt(receipt)
+    assert 'variables_mismatch:compaction:mode' in errors
+    assert 'variables_mismatch:compaction:requestedMode' in errors
+
+    for key, value in (
+        ('windowKnown', False),
+        ('outputReserveKnown', False),
+        ('failClosedReason', 'context_window_unknown'),
+        ('windowSource', 'none'),
+        ('keepTokens', 999999999),
+        ('bogus', True),
+    ):
+        changed = _receipt(script)
+        changed['variables']['compaction'][key] = value
+        changed['baselineVariables'] = json.loads(json.dumps(changed['variables']))
+        changed['baselineVariables']['compaction']['mode'] = 'off'
+        changed['baselineVariables']['compaction']['requestedMode'] = 'off'
+        for run in changed['runs']:
+            run['variables'] = json.loads(json.dumps(changed['variables']))
+        for run in changed['baselineRuns']:
+            run['variables'] = json.loads(json.dumps(changed['baselineVariables']))
+        assert script.validate_receipt(changed)
+
+    for key in ('trace', 'tracePayload', 'trace_payload'):
+        changed = _receipt(script)
+        changed[key] = 'raw trace payload'
+        assert 'raw_trace_embedded' in script.validate_receipt(changed)
+        changed = _receipt(script)
+        changed['runs'][0][key] = 'raw trace payload'
+        assert 'run:1:raw_trace_embedded' in script.validate_receipt(changed)
+    changed = _receipt(script)
+    changed['runs'][0]['payload'] = 'unknown payload field'
+    assert 'run:1:schema_invalid' in script.validate_receipt(changed)
+    changed = _receipt(script)
+    changed['cost']['totalUsd'] = float('nan')
+    assert 'cost_total_missing' in script.validate_receipt(changed)

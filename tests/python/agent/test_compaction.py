@@ -2482,9 +2482,14 @@ def test_api_redacts_credentials_from_summary_trace_and_provider_request(
     monkeypatch.setenv('OPENDIRECTOR_COMPACTION_OUTPUT_RESERVE_TOKENS', '0')
     credentials = (
         'sk-synthetic-user-123456789', 'synthetic-api-key-value',
-        'synthetic-password', 'sk-synthetic-assistant-987654')
+        'synthetic-password', 'sk-synthetic-assistant-987654',
+        'c3ludGhldGljOnNlY3JldA==', 'synthetic-env-secret',
+        'synthetic-token-secret')
     first_text = (
         '不要删除资产 Authorization: Bearer sk-synthetic-user-123456789\n'
+        'Authorization: Basic c3ludGhldGljOnNlY3JldA==\n'
+        'Authorization: Token synthetic-token-secret\n'
+        'OPENAI_API_KEY=synthetic-env-secret\n'
         'api_key=synthetic-api-key-value password: synthetic-password\n'
         + 'first request ' + 'a' * 600)
     cid = client.get(path).json()['conversationId']
@@ -2647,6 +2652,60 @@ def test_redaction_handles_bearer_json_keys_escaped_payloads_and_key_names():
     assert '[REDACTED]' in serialized
 
 
+def test_redaction_handles_authorization_schemes_env_keys_escaped_nesting_and_dict_keys():
+    nested = json.dumps({
+        'payload': json.dumps({
+            'payload': json.dumps(
+                {'api_key': 'secretvalue6'}, separators=(',', ':')),
+        }, separators=(',', ':')),
+    }, separators=(',', ':'))
+    payload = '\n'.join([
+        'Authorization: Basic dXNlcjpwYXNz',
+        'Authorization: Digest username="u", response="secret-response"',
+        'Authorization: Token abcDEF123456',
+        'Bearer: abcDEF123456',
+        'OPENAI_API_KEY=secretvalue1',
+        'secret_key=secretvalue2',
+        'x-api-key: secretvalue3',
+        'my_secret = secretvalue4',
+        '{"api key": "secretvalue5"}',
+        'password: longsecret with spaces',
+        nested,
+    ])
+    redacted = compaction.redact_credentials(payload)
+    for secret in (
+        'dXNlcjpwYXNz', 'secret-response', 'abcDEF123456', 'secretvalue1',
+        'secretvalue2', 'secretvalue3', 'secretvalue4', 'secretvalue5',
+        'secretvalue6', 'longsecret with spaces',
+    ):
+        assert secret not in redacted
+    assert 'Authorization: [REDACTED]' in redacted
+    assert 'Bearer: abc' not in redacted
+    assert 'password: [REDACTED]' in redacted
+    assert compaction.redact_credentials(redacted) == redacted
+    assert compaction.redact_value({
+        'secretKey': 'a',
+        'secretAccessKey': 'b',
+        'x-api-key': 'c',
+        'my_api_key': 'd',
+        'my_secret': 'e',
+        'api key': 'f',
+        'openaiApiKey': 'g',
+        'totalTokens': 1,
+        'token_count': 2,
+    }) == {
+        'secretKey': '[REDACTED]',
+        'secretAccessKey': '[REDACTED]',
+        'x-api-key': '[REDACTED]',
+        'my_api_key': '[REDACTED]',
+        'my_secret': '[REDACTED]',
+        'api key': '[REDACTED]',
+        'openaiApiKey': '[REDACTED]',
+        'totalTokens': 1,
+        'token_count': 2,
+    }
+
+
 def test_compaction_config_fails_closed_without_output_reserve():
     unknown = compaction.compaction_config({
         'OPENDIRECTOR_COMPACTION_MODE': 'local',
@@ -2664,6 +2723,28 @@ def test_compaction_config_fails_closed_without_output_reserve():
     assert known.mode == 'local'
     assert known.output_reserve_known is True
     assert known.fail_closed_reason is None
+
+
+def test_direct_config_with_unknown_window_or_output_reserve_never_compacts(tmp_path):
+    history = []
+    for index in range(8):
+        history.append(message('user', f'request {index}', message_id=f'user-{index}'))
+        history.append(message('assistant', f'reply {index}', message_id=f'reply-{index}'))
+    history.append(message('user', 'current', message_id='current'))
+    for config in (
+        compaction.CompactionConfig(
+            mode='local', window_known=False, output_reserve_known=True, buffer_tokens=1,
+            keep_tokens=0, effective_window_tokens=100),
+        compaction.CompactionConfig(
+            mode='local', window_known=True, output_reserve_known=False, buffer_tokens=1,
+            keep_tokens=0, effective_window_tokens=100),
+    ):
+        assert compaction.should_compact(10**9, config) is False
+        selection = select_context(
+            history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+            preferences=None, runtime='deepseek', budget=100_000, compaction=config)
+        assert selection.stats['compaction']['triggered'] is False
+        assert selection.compaction_events == ()
 
 
 def test_issue_582_deterministic_acceptance_receipt(tmp_path, monkeypatch):
