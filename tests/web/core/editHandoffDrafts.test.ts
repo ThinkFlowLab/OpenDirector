@@ -805,6 +805,64 @@ function runtimeFor(
   } as any;
 }
 
+test("finishing one pending input cannot release another save or the assistant", async () => {
+  const { watchPendingInput, hasPendingInput } = await import("../../../apps/web/src/backend/editSession.ts");
+  const id = crypto.randomUUID();
+  let uploading = false;
+  const assistant = watchPendingInput(id, () => uploading);
+  const first = watchPendingInput(id, () => true);
+  const second = watchPendingInput(id, () => true);
+  try {
+    assert.equal(hasPendingInput(crypto.randomUUID()), false);
+    second();
+    assert.equal(hasPendingInput(id), true);
+    first();
+    assert.equal(hasPendingInput(id), false);
+    uploading = true;
+    assert.equal(hasPendingInput(id), true);
+  } finally {
+    first();
+    second();
+    assistant();
+  }
+  assert.equal(hasPendingInput(id), false);
+});
+
+test("a handoff cannot save the previous canvas while a committed node awaits publication", async () => {
+  const { saveAndPublishCanvas, workspaceBusy } = await import("../../../apps/web/src/features/canvas/workspace/editHandoff.ts");
+  const id = crypto.randomUUID();
+  const before = document(id);
+  const next = { ...before, nodes: [createNode("text")] };
+  const receipt = Promise.withResolvers<boolean>();
+  const saves: CanvasDocument[] = [];
+  const projection = workspaceProjection(id);
+  projection.baseline = before;
+  installEditingState(id, { mode: "edit" });
+  const rt = runtimeFor(id, before, {
+    invalidateScheduledAutosave() {},
+    persist: async (doc: CanvasDocument) => {
+      saves.push(doc);
+      if (doc !== next) return false;
+      await receipt.promise;
+      projection.baseline = doc;
+      return true;
+    },
+  });
+  const saving = saveAndPublishCanvas(rt, next, () => {
+    assert.equal(workspaceBusy(rt), true);
+    rt.historyRef.current.present = next;
+  }, "failed");
+  assert.deepEqual(await prepareWorkspaceHandoff(rt), { ok: false, reason: "busy" });
+  receipt.resolve(true);
+  await saving;
+  assert.deepEqual(await prepareWorkspaceHandoff(rt), { ok: true });
+  assert.deepEqual(saves, [next]);
+  assert.equal(hasCanvasDraft(id), false);
+  rt.persist = async () => false;
+  await assert.rejects(saveAndPublishCanvas(rt, before, () => assert.fail(), "failed"), /failed/);
+  assert.equal(workspaceBusy(rt), false);
+});
+
 test("handoff preparation rejects dragging and unresolved conflicts without saving", async () => {
   const projectId = crypto.randomUUID();
   const projectDocument = document(projectId);

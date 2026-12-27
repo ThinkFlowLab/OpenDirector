@@ -73,19 +73,19 @@ export function editHandoffFailureMessage(reason: string | undefined) {
 }
 
 const preparing = new Set<string>();
-const pendingInput = new Map<string, () => boolean>();
+const pendingInput = new Set<{ projectId: string; check: () => boolean }>();
 
 export function watchPendingInput(projectId: string, check: () => boolean) {
-  pendingInput.set(projectId, check);
-  return () => {
-    if (pendingInput.get(projectId) === check) pendingInput.delete(projectId);
-  };
+  const input = { projectId, check };
+  pendingInput.add(input);
+  return () => { pendingInput.delete(input); };
 }
 
 export function hasPendingInput(projectId: string) {
-  return pendingInput.get(projectId)?.() ?? false;
+  for (const input of pendingInput)
+    if (input.projectId === projectId && input.check()) return true;
+  return false;
 }
-
 
 export function isHandoffLocked(projectId: string) {
   return preparing.has(projectId);

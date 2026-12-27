@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import {
   chatDraftDirty,
   chatDraftPending,
@@ -5,11 +6,12 @@ import {
   settleChatDraft,
   waitChatDraft,
 } from "../../../backend/chatDrafts.ts";
-import { getEditingState, hasPendingInput } from "../../../backend/editSession.ts";
+import { getEditingState, hasPendingInput, isHandoffLocked, watchPendingInput } from "../../../backend/editSession.ts";
 import { writeCanvasDraft } from "../../../backend/workspaceDrafts.ts";
 import { workspaceProjection } from "../../../backend/workspace.ts";
 import { tNow, type MessageKey } from "../../../i18n/messages.ts";
 import { sameCanvasContent } from "../history.ts";
+import type { CanvasDocument } from "../../providers/model.ts";
 import { getPendingRebase } from "./canvasConflictStore.ts";
 import type { WorkspaceRuntime } from "./runtimeTypes.ts";
 
@@ -34,6 +36,27 @@ function failureReason(error: unknown, fallback: HandoffFailureReason): HandoffF
   if (code === "revision_conflict") return "conflict";
   if (code === "session_expired") return "lease_lost";
   return fallback;
+}
+
+export async function saveAndPublishCanvas(
+  rt: WorkspaceRuntime,
+  next: CanvasDocument,
+  publish: () => void,
+  failureMessage: string,
+  saveView = true,
+) {
+  const canEdit = () => rt.historyRef.current.present.id === next.id &&
+    getEditingState(next.id)?.mode !== "preview" && !isHandoffLocked(next.id);
+  if (rt.switchPending.current || !canEdit()) throw new Error(failureMessage);
+  const release = watchPendingInput(next.id, () => true);
+  try {
+    rt.invalidateScheduledAutosave();
+    if (!(await rt.persist(next, saveView))) throw new Error(rt.saveError.current || failureMessage);
+    if (!canEdit()) throw new Error(failureMessage);
+    flushSync(publish);
+  } finally {
+    release();
+  }
 }
 
 export function workspaceBusy(rt: WorkspaceRuntime) {

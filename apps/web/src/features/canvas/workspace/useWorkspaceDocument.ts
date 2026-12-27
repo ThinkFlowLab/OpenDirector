@@ -7,7 +7,7 @@ import {
   installRefreshedProjection,
 } from "./autosave.ts";
 import { useCallback, useEffect, useRef } from "react";
-import { flushSync } from "react-dom";
+import { saveAndPublishCanvas } from "./editHandoff.ts";
 import { errorMessage } from "../../../backend/api.ts";
 import { creationClient, CreationCommandError, itemSpec } from "../../../backend/creationClient.ts";
 import { rebaseCanvasDocument } from "../../../backend/canvasRebase.ts";
@@ -300,14 +300,8 @@ export function useWorkspaceDocument(rt: WorkspaceRuntime, readOnly: boolean) {
   );
   const commitCanvasCommand = async (value: CanvasCommand, failureMessage: string) => {
     const current = historyRef.current;
-    if (switchPending.current || editingBlocked()) throw new Error(failureMessage);
     const next = executeCommand(current, value, frameCapabilities.current).present;
-    invalidateScheduledAutosave();
-    if (!(await persist(next, false))) throw new Error(saveError.current || failureMessage);
-    if (historyRef.current.present.id !== next.id) throw new Error(failureMessage);
-    // A caller may open an editor immediately and flush the current document.
-    // Publish the acknowledged command before that caller can read the old one.
-    flushSync(() => command(value));
+    await saveAndPublishCanvas(rt, next, () => command(value), failureMessage, false);
   };
 
   const replayHistory = (forward = false) => {
