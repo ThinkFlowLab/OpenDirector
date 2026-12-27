@@ -782,7 +782,46 @@ try {
           await stalePage.close();
         }
       }
-      console.log(`PASS ${locale}: save-before-handoff, busy, failure recovery, late 409, partition isolation, stale backup and explicit conflict choices`);
+
+      const timeline = await createProject(`Handoff timeline ${locale} ${crypto.randomUUID().slice(0, 8)}`);
+      const { page: creator } = await openEditor(`${base}/projects/${timeline.id}`);
+      const requester = await openPreview(creator);
+      const releaseTimeline = Promise.withResolvers();
+      const timelineCommands = [];
+      try {
+        await creator.getByTestId("workspace-mode-agent").click();
+        await creator.locator("[data-chat-project-assets]").click();
+        await creator.route(`**/creation/projects/${timeline.id}/commands`, async route => {
+          timelineCommands.push(route.request().postDataJSON());
+          await releaseTimeline.promise;
+          await route.continue();
+        });
+        await creator.locator("[data-create-timeline]").click();
+        await until(() => timelineCommands.length, count => count > 0, "timeline save started");
+        const item = timelineCommands[0].payload.operations.find(op => op.type === "canvas.show").payload.item;
+        assert.equal(item.kind, "timeline");
+        const decision = creator.waitForRequest(confirmPattern);
+        await requester.root.getByRole("button", { name: copy.request }).click();
+        assert.deepEqual((await decision).postDataJSON(), { accepted: false, reason: "busy" });
+        await requester.root.getByRole("alert").filter({ hasText: copy.busy }).waitFor();
+        releaseTimeline.resolve();
+        await creator.locator(".cw-timeline-dialog").waitFor();
+        const saved = await read(`/api/creation/projects/${timeline.id}`);
+        assert.deepEqual(saved.canvasItems.map(node => [node.id, node.visible]), [[item.id, true]]);
+        assert.deepEqual(saved.editorDocuments.map(doc => doc.id), [item.binding.objectRef.id]);
+        assert.ok(await requester.root.isVisible());
+        await requester.page.close();
+        await creator.reload();
+        await creator.locator('[data-testid="canvas-workspace"][data-edit-mode="edit"]').waitFor();
+        await creator.getByTestId("workspace-mode-canvas").click();
+        await creator.locator(`.react-flow__node[data-id="${item.id}"]`).waitFor();
+        assert.equal(timelineCommands.length, 1, "handoff must not undo the explicit save");
+      } finally {
+        releaseTimeline.resolve();
+        if (!requester.page.isClosed()) await requester.page.close();
+        await creator.close();
+      }
+      console.log(`PASS ${locale}: save-before-handoff, busy, timeline creation, failure recovery, late 409, partition isolation, stale backup and explicit conflict choices`);
     } finally {
       await context.close();
     }

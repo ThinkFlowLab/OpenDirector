@@ -833,7 +833,8 @@ test("a handoff cannot save the previous canvas while a committed node awaits pu
   const id = crypto.randomUUID();
   const before = document(id);
   const next = { ...before, nodes: [createNode("text")] };
-  const receipt = Promise.withResolvers<boolean>();
+  let acknowledge!: () => void;
+  const receipt = new Promise<void>(resolve => { acknowledge = resolve; });
   const saves: CanvasDocument[] = [];
   const projection = workspaceProjection(id);
   projection.baseline = before;
@@ -843,7 +844,7 @@ test("a handoff cannot save the previous canvas while a committed node awaits pu
     persist: async (doc: CanvasDocument) => {
       saves.push(doc);
       if (doc !== next) return false;
-      await receipt.promise;
+      await receipt;
       projection.baseline = doc;
       return true;
     },
@@ -853,7 +854,7 @@ test("a handoff cannot save the previous canvas while a committed node awaits pu
     rt.historyRef.current.present = next;
   }, "failed");
   assert.deepEqual(await prepareWorkspaceHandoff(rt), { ok: false, reason: "busy" });
-  receipt.resolve(true);
+  acknowledge();
   await saving;
   assert.deepEqual(await prepareWorkspaceHandoff(rt), { ok: true });
   assert.deepEqual(saves, [next]);
