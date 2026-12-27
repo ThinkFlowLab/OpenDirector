@@ -18,9 +18,13 @@ from opendirector.infrastructure.local_projects import write_json
 AgentEvent = dict[str, JsonValue]
 
 
-def context_digest(messages: list[dict]) -> str:
-    payload = json.dumps(messages, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+def _json_digest(value) -> str:
+    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
     return 'sha256:' + sha256(payload).hexdigest()
+
+
+def context_digest(messages: list[dict]) -> str:
+    return _json_digest(messages)
 
 
 def text_digest(value: str | None) -> str | None:
@@ -77,6 +81,9 @@ class RunContext:
     on_dispatched: Callable[[], Awaitable[None]] | None = field(default=None, repr=False, compare=False)
     # Changed editor versions acknowledged by business tools during this turn.
     edited_documents: dict[str, int] = field(default_factory=dict)
+    session_fingerprint: dict | None = None
+    resume_fingerprint: dict | None = None
+    compaction_events: list[dict] = field(default_factory=list)
 
     def native_session_path(self) -> Path | None:
         if self.conversation_id is None:
@@ -120,9 +127,10 @@ class RunContext:
             'tools': _tool_surface_digest(),
             'availableSkills': sorted(catalog, key=lambda row: (row['name'], row.get('filePath', ''), row.get('source', ''))),
             'selectedSkills': skill_rows,
+            'config': _json_digest(self.config) if self.config is not None else None,
+            'modelSelections': self.model_selections,
         }
-        encoded = json.dumps(surface, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
-        return {**selection, 'surface': 'sha256:' + sha256(encoded).hexdigest()}
+        return {**selection, 'surface': _json_digest(surface)}
 
     def native_session(self, selection: dict) -> dict | None:
         if self.rebuild_native_context:
@@ -131,25 +139,34 @@ class RunContext:
         if directory is None or not (directory / 'session.json').is_file():
             return None
         saved = json.loads((directory / 'session.json').read_text(encoding='utf-8'))
+        if saved.get('selection') != selection:
+            return None
         if (
-            saved.get('selection') != selection
-            or 'memoryFingerprint' not in saved
+            'memoryFingerprint' not in saved
             or saved.get('memoryFingerprint') != self.memory_fingerprint
             or not isinstance(saved.get('contextFingerprint'), str)
+            or not isinstance(saved.get('messages'), int)
+            or saved['messages'] - 1 > len(self.messages)
         ):
             return None
+        fingerprint_validated = False
+        if saved.get('fingerprint') is not None:
+            if self.resume_fingerprint is None or saved['fingerprint'] != self.resume_fingerprint:
+                return None
+            fingerprint_validated = True
         if (
             saved.get('messages') == len(self.messages) - 1
             and saved['contextFingerprint'] == context_digest(self.messages[:saved['messages'] - 1])
         ):
             return {**saved, 'resumeMode': 'append'}
-        if 'summaryDigest' not in saved or 'stateDigest' not in saved:
-            return None
-        dynamic = (saved.get('summaryDigest'), saved.get('stateDigest'),
-                   text_digest(self.context_summary), text_digest(self.context_state))
-        if not any(value is not None for value in dynamic):
-            return None
-        return {**saved, 'resumeMode': 'delta'}
+        if 'summaryDigest' in saved and 'stateDigest' in saved:
+            dynamic = (saved.get('summaryDigest'), saved.get('stateDigest'),
+                       text_digest(self.context_summary), text_digest(self.context_state))
+            if any(value is not None for value in dynamic):
+                return {**saved, 'resumeMode': 'delta'}
+        if fingerprint_validated:
+            return saved
+        return None
 
     def resume_messages(self, saved: dict | None) -> list[dict]:
         if not saved or saved.get('resumeMode') != 'delta':
@@ -165,6 +182,15 @@ class RunContext:
                           if self.context_summary is not None else 'Rolling summary checkpoint: none'})
         delta.append(self.messages[-1])
         return delta
+
+    def invalidate_native_session(self) -> None:
+        directory = self.native_session_path()
+        if directory is None:
+            return
+        try:
+            (directory / 'session.json').unlink()
+        except OSError:
+            return
 
     def native_session_directory(self) -> Path | None:
         directory = self.native_session_path()
@@ -217,4 +243,5 @@ class RunContext:
                 'summaryDigest': text_digest(self.context_summary),
                 'stateDigest': text_digest(self.context_state),
                 'workTurnId': str(work_turn_id) if work_turn_id else None,
-                **({'directory': str(engine_directory)} if engine_directory is not None else {})})
+                **({'directory': str(engine_directory)} if engine_directory is not None else {}),
+                **({'fingerprint': self.session_fingerprint} if self.session_fingerprint is not None else {})})

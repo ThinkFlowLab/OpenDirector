@@ -3143,6 +3143,41 @@ def check_memory_auto_injects_envelope_before_user_text_and_does_not_persist_it(
     assert auto_events and auto_events[-1]['injected'] is True
 
 
+def test_local_compaction_summary_does_not_resurrect_deleted_memory(assistant, monkeypatch, tmp_path):
+    client, _, contexts = assistant
+    monkeypatch.setenv('OPENDIRECTOR_MEMORY', 'auto')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_MODE', 'local')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_BUFFER_TOKENS', '120')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_KEEP_TOKENS', '100')
+    monkeypatch.setenv('OPENDIRECTOR_COMPACTION_EFFECTIVE_WINDOW_TOKENS', '2000')
+    root = _memory_project(client, f'Memory Compaction Delete {uuid4().hex[:8]}')
+    path = root + '/assistant'
+    directory, pid = _memory_directory(tmp_path, root)
+    record = _seed_preference(directory, pid, text='DELETED SECRET PREFERENCE')
+    cid = client.get(path).json()['conversationId']
+    first = _memory_turn(client, path, cid, 'first turn ' + 'a' * 600)
+    assert frames(first)[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    assert 'DELETED SECRET PREFERENCE' in contexts[-1][-1]['content']
+    assert '<memory' in contexts[-1][-1]['content']
+    deleted = client.delete(root + f'/memory/{record.id}')
+    assert deleted.status_code == 200, deleted.text
+    for index in range(4):
+        response = _memory_turn(
+            client, path, cid, f'compaction turn {index} ' + 'x' * 600)
+        assert frames(response)[-1]['conversation']['messages'][-1]['status'] == 'complete'
+    latest = contexts[-1]
+    rendered = '\n'.join(item.get('content') or '' for item in latest)
+    assert '<memory' not in rendered
+    assert 'DELETED SECRET PREFERENCE' not in rendered
+    saved = client.get(path).json()
+    assert any(message.get('summaryRef') for message in saved['messages'])
+    assert 'DELETED SECRET PREFERENCE' not in json.dumps(saved, ensure_ascii=False)
+    streams = directory / 'agent-runs' / 'conversations' / 'streams'
+    assert any(streams.rglob('*.jsonl'))
+    for stream in streams.rglob('*.jsonl'):
+        assert 'DELETED SECRET PREFERENCE' not in stream.read_text(encoding='utf-8')
+
+
 def test_memory_prepare_timeout_dispatches_without_memory(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp('case')
     with pytest.MonkeyPatch.context() as monkeypatch:

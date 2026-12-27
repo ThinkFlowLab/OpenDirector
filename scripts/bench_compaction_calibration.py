@@ -1,0 +1,911 @@
+"""Run deterministic and explicitly approved provider compaction calibration."""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+from uuid import UUID, uuid5
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(HERE / 'packages/core/src'), str(HERE / 'apps/api/src')]
+
+from fastapi.testclient import TestClient
+from opendirector.agent import compaction
+from opendirector.agent import native
+from opendirector.agent import runtime as agent_runtime
+from opendirector.agent.context_selector import select_context
+from opendirector.infrastructure.local_projects import LocalProjects
+from opendirector.infrastructure.model_configs import ModelConfigs
+from opendirector_api.main import create_app
+
+DETERMINISTIC_RUNS = 3
+PROVIDER_RUNS = 3
+DETERMINISTIC_WINDOW = 200_000
+DETERMINISTIC_MAX_TURNS = 30
+DETERMINISTIC_CONVERSATION_ID = UUID('00000000-0000-0000-0000-000000000582')
+DETERMINISTIC_JOB_ID = UUID('00000000-0000-0000-0000-000000000801')
+DETERMINISTIC_SPEC_ID = UUID('00000000-0000-0000-0000-000000000802')
+TASK_ID = 'compaction-long-task-v1'
+TASK_PROMPTS = tuple(
+    f'Calibration step {index + 1}: write a detailed production note of at least 1200 words '
+    f'about workflow stage {index + 1} for a short animated film. Do not call tools. '
+    f'End with the exact marker [CALIBRATION-{index + 1}-DONE].'
+    for index in range(12)
+)
+TASK_DIGEST = 'sha256:' + sha256('\n'.join(TASK_PROMPTS).encode('utf-8')).hexdigest()
+
+
+def _canonical(receipt: dict) -> bytes:
+    return (json.dumps(receipt, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode('utf-8')
+
+
+def _json_digest(value) -> str:
+    encoded = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), default=str,
+    ).encode('utf-8')
+    return 'sha256:' + sha256(encoded).hexdigest()
+
+
+def _git_state() -> tuple[str, bool]:
+    try:
+        head = subprocess.run(
+            ['git', '-C', str(HERE), 'rev-parse', 'HEAD'],
+            capture_output=True, text=True, timeout=10,
+        )
+        status = subprocess.run(
+            ['git', '-C', str(HERE), 'status', '--porcelain'],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return 'unknown', True
+    if head.returncode != 0 or status.returncode != 0:
+        return 'unknown', True
+    return head.stdout.strip() or 'unknown', bool(status.stdout.strip())
+
+
+def _message(role: str, text: str, *, message_id: str, **extra) -> dict:
+    return {
+        'id': message_id,
+        'role': role,
+        'text': text,
+        'content': [{'type': 'text', 'text': text}],
+        'status': 'complete',
+        **extra,
+    }
+
+
+def _scenario_turn(index: int) -> tuple[dict, dict]:
+    if index == 0:
+        user = _message(
+            'user',
+            '不要删除主分支，必须保留资产。token: sk-calibration-123456\n'
+            'long task step 0 request ' + 'u' * 3500,
+            message_id='calibration-user-0',
+            runtime='pi', modelConfigId='m1', model='model-a', runtimeModel='model-a',
+        )
+        assistant = _message(
+            'assistant', 'long task step 0 reply ' + 'a' * 3500,
+            message_id='calibration-assistant-0',
+            tools=[{
+                'id': 'call-1', 'name': 'generate_video', 'status': 'complete',
+                'arguments': {'jobId': str(DETERMINISTIC_JOB_ID)},
+                'result': 'calibration asset ready',
+            }],
+        )
+        return user, assistant
+    user = _message(
+        'user', f'long task step {index} request ' + 'u' * 3500,
+        message_id=f'calibration-user-{index}',
+        runtime='pi', modelConfigId='m1', model='model-a', runtimeModel='model-a',
+    )
+    assistant = _message(
+        'assistant', f'long task step {index} reply ' + 'a' * 3500,
+        message_id=f'calibration-assistant-{index}',
+    )
+    return user, assistant
+
+
+def deterministic_scenario() -> dict:
+    unfinished = SimpleNamespace(
+        id=DETERMINISTIC_JOB_ID, status='running', phase='render',
+        execution=SimpleNamespace(kind='video'),
+        inputSnapshot=SimpleNamespace(spec=SimpleNamespace(id=DETERMINISTIC_SPEC_ID)),
+        originItemId=None, externalTaskId='task-calibration',
+    )
+    snapshot = SimpleNamespace(jobs=[unfinished], generationSpecs=(), eventCursor=3)
+    config = compaction.CompactionConfig(
+        mode='local', effective_window_tokens=DETERMINISTIC_WINDOW,
+    )
+    native_config = compaction.CompactionConfig(
+        mode='native', effective_window_tokens=DETERMINISTIC_WINDOW,
+    )
+    directory = Path(tempfile.gettempdir()) / 'opendirector-compaction-calibration-fixture'
+    conversation: list[dict] = []
+    prior_summaries: list[dict] = []
+    events: list[dict] = []
+    metrics: list[dict] = []
+    selection = None
+    completed = 0
+    for index in range(DETERMINISTIC_MAX_TURNS):
+        user, assistant = _scenario_turn(index)
+        history = [*conversation, user]
+        full = select_context(
+            history, snapshot=snapshot, assets={}, directory=directory,
+            preferences=None, runtime='pi', budget=10_000_000,
+            conversation_id=DETERMINISTIC_CONVERSATION_ID, compaction=native_config,
+        )
+        selection = select_context(
+            history, snapshot=snapshot, assets={}, directory=directory,
+            preferences=None, runtime='pi', budget=10_000_000,
+            prior_summaries=prior_summaries,
+            conversation_id=DETERMINISTIC_CONVERSATION_ID, compaction=config,
+        )
+        for event in selection.compaction_events:
+            events.append(dict(event))
+        if selection.summary is not None:
+            prior_summaries = [selection.summary]
+        if selection.messages and selection.messages[-1].get('role') == 'user' \
+                and selection.stats.get('strategy') != 'budget_exceeded':
+            completed += 1
+        metrics.append({
+            'turn': index + 1,
+            'fullHistoryTokens': full.stats['tokensEstimate'],
+            'fullOccupancyPct': round(
+                full.stats['tokensEstimate'] / config.effective_window_tokens * 100, 2),
+            'selectedTokens': selection.stats['tokensEstimate'],
+            'selectedOccupancyPct': round(
+                selection.stats['tokensEstimate'] / config.effective_window_tokens * 100, 2),
+            'strategy': selection.stats['strategy'],
+            'recentTurns': selection.stats['recentTurns'],
+            'summaryTurns': selection.stats['summaryTurns'],
+            'summaryPresent': selection.summary is not None,
+            'compactionTriggered': selection.stats['compaction']['triggered'],
+        })
+        conversation.extend([user, assistant])
+        if sum(1 for metric in metrics if metric['compactionTriggered']) >= 3:
+            break
+    triggered = [index for index, metric in enumerate(metrics)
+                 if metric['compactionTriggered']]
+    if not triggered:
+        raise AssertionError('deterministic calibration did not trigger compaction')
+    first = triggered[0]
+    rendered = '\n'.join(
+        [item.get('content') or '' for item in selection.messages]
+        + list((selection.summary or {}).get('sections', {}).values()))
+    checks = {
+        'allTurnsCompleted': completed == len(metrics),
+        'summarySchemaValid': compaction.summary_problem(selection.summary) is None,
+        'userVetoPreserved': '不要删除主分支' in rendered,
+        'providerTokenPreserved': 'sk-calibration-123456' in rendered,
+        'unfinishedJobPreserved': (
+            str(DETERMINISTIC_JOB_ID) in rendered and str(DETERMINISTIC_SPEC_ID) in rendered),
+        'toolIntentAndResultPreserved': (
+            'generate_video' in rendered and 'calibration asset ready' in rendered),
+        'latestCompleteTurnRetained': f'long task step {len(metrics) - 2} reply' in rendered,
+    }
+    report = compaction.compaction_report(events, config=config, runtime='pi')
+    rebuilds = [
+        {
+            'turn': metrics[index]['turn'],
+            'fullHistoryTokens': metrics[index]['fullHistoryTokens'],
+            'selectedTokens': metrics[index]['selectedTokens'],
+        }
+        for index in triggered
+    ]
+    code_sha, dirty = _git_state()
+    return {
+        'schemaVersion': 1,
+        'issue': 582,
+        'mode': 'deterministic',
+        'codeSha': code_sha,
+        'worktreeDirty': dirty,
+        'task': {
+            'id': 'deterministic-20-turn-long-task',
+            'turns': len(metrics),
+            'completedTurns': completed,
+            'completionRate': round(completed / len(metrics), 4),
+            'checks': checks,
+            'allPassed': all(checks.values()),
+        },
+        'variables': {
+            'mode': config.mode,
+            'effectiveWindowTokens': config.effective_window_tokens,
+            'bufferTokens': config.effective_buffer_tokens(),
+            'keepTokens': config.effective_keep_tokens(),
+            'outputReserveTokens': config.output_reserve_tokens,
+            'bufferRatio': config.buffer_ratio,
+        },
+        'occupancy': {
+            'effectiveWindowTokens': config.effective_window_tokens,
+            'beforeTrigger': metrics[first - 1] if first > 0 else None,
+            'firstTriggered': metrics[first],
+            'final': metrics[-1],
+            'triggeredTurns': len(triggered),
+        },
+        'turnMetrics': metrics,
+        'compaction': {
+            'localCompactionCount': report['localCompactionCount'],
+            'harnessCompactionCount': report['compactionCount'],
+            'totalCompactionCount': report['totalCompactionCount'],
+            'sessionRebuildCount': report['sessionRebuildCount'],
+            'cacheCostOmittedWithoutUsage': all(
+                'cacheCost' not in event for event in events),
+            'eventsByTurn': [metric['turn'] for metric in metrics
+                             if metric['compactionTriggered']],
+        },
+        'cacheRebuildCost': {
+            'rebuildCount': len(rebuilds),
+            'rebuiltContextTokens': sum(item['fullHistoryTokens'] for item in rebuilds),
+            'turns': rebuilds,
+            'providerCacheCostUsd': None,
+            'cacheCostOmittedWithoutUsage': all(
+                'cacheCost' not in event for event in events),
+        },
+    }
+
+
+def _deterministic_base(receipt: dict) -> dict:
+    return {
+        key: value for key, value in receipt.items()
+        if key not in {'determinism', 'validation'}
+    }
+
+
+def deterministic_receipt() -> dict:
+    runs = [deterministic_scenario() for _ in range(DETERMINISTIC_RUNS)]
+    encoded = [_canonical(run) for run in runs]
+    byte_identical = all(item == encoded[0] for item in encoded)
+    receipt = runs[0]
+    receipt['determinism'] = {
+        'runs': DETERMINISTIC_RUNS,
+        'byteIdentical': byte_identical,
+        'digest': _json_digest(_deterministic_base(receipt)),
+    }
+    return receipt
+
+
+def _provider_compaction(source: dict) -> compaction.CompactionConfig:
+    defaults = compaction.compaction_config({})
+    if not isinstance(source, dict):
+        source = {}
+    return compaction.CompactionConfig(
+        mode=str(source.get('mode', 'local')).strip().lower(),
+        buffer_ratio=float(source.get('bufferRatio', defaults.buffer_ratio)),
+        buffer_tokens=(int(source['bufferTokens'])
+                       if source.get('bufferTokens') is not None else None),
+        keep_tokens=int(source.get('keepTokens', defaults.keep_tokens)),
+        effective_window_tokens=int(source.get(
+            'effectiveWindowTokens', defaults.effective_window_tokens)),
+        output_reserve_tokens=int(source.get(
+            'outputReserveTokens', defaults.output_reserve_tokens)),
+    )
+
+
+def _compaction_env(config: compaction.CompactionConfig) -> dict[str, str]:
+    values = config.as_dict()
+    return {
+        compaction.MODE_ENV: values['mode'],
+        compaction.EFFECTIVE_WINDOW_ENV: str(values['effectiveWindowTokens']),
+        compaction.BUFFER_TOKENS_ENV: str(values['bufferTokens']),
+        compaction.KEEP_TOKENS_ENV: str(values['keepTokens']),
+        compaction.OUTPUT_RESERVE_ENV: str(values['outputReserveTokens']),
+    }
+
+
+@contextmanager
+def _env(values: dict[str, str]):
+    previous = {key: os.environ.get(key) for key in values}
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _frames(response) -> list[dict]:
+    return [json.loads(line[6:]) for line in response.text.splitlines()
+            if line.startswith('data: ')]
+
+
+def _project_directory(root: Path, project_id: str) -> Path:
+    for folder in sorted((root / 'projects').iterdir()):
+        manifest = folder / 'project.json'
+        if not manifest.is_file():
+            continue
+        try:
+            payload = json.loads(manifest.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if str(payload.get('id')) == project_id:
+            return folder
+    raise AssertionError(f'project {project_id} directory missing')
+
+
+def _trace_records(project_directory: Path) -> list[dict]:
+    records = []
+    for path in sorted(project_directory.glob('agent-runs/*.jsonl')):
+        for line in path.read_text(encoding='utf-8').splitlines():
+            if not line.strip():
+                continue
+            try:
+                value = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(value, dict):
+                records.append(value)
+    return records
+
+
+def _trace_hash(project_directory: Path) -> str:
+    digest = sha256()
+    for path in sorted(project_directory.glob('agent-runs/*.jsonl')):
+        digest.update(path.name.encode('utf-8'))
+        digest.update(b'\0')
+        digest.update(path.read_bytes())
+        digest.update(b'\0')
+    return 'sha256:' + digest.hexdigest()
+
+
+def _reply_text(events: list[dict], turn_id: str) -> tuple[str, str | None]:
+    text = ''
+    reply = None
+    for event in events:
+        if event.get('type') == 'delta':
+            text += str(event.get('text') or '')
+        elif event.get('type') == 'replace':
+            text = str(event.get('text') or '')
+        if isinstance(event.get('conversation'), dict):
+            for message in event['conversation'].get('messages') or []:
+                if message.get('role') == 'assistant' and message.get('turnId') == turn_id:
+                    reply = message
+    if reply is not None:
+        return str(reply.get('text') or ''), reply.get('status')
+    return text, None
+
+
+def _turn_usage(project_directory: Path, turn_id: UUID) -> dict | None:
+    keys = (
+        'requestCount', 'completedRequests', 'usageReportedRequests',
+        'promptTokens', 'completionTokens', 'totalTokens',
+        'cachedPromptTokens', 'cacheWritePromptTokens', 'cacheMissPromptTokens',
+        'reasoningTokens', 'cacheHitRate',
+    )
+    path = project_directory / 'agent-runs' / f'{turn_id}.model.jsonl'
+    if path.is_file():
+        records = []
+        for line in path.read_text(encoding='utf-8').splitlines():
+            if not line.strip():
+                continue
+            try:
+                value = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(value, dict) and value.get('event') == 'turn.usage':
+                records.append(value)
+        if records:
+            record = records[-1]
+            return {key: record.get(key) for key in keys if key in record}
+    usage_records = []
+    for record in _trace_records(project_directory):
+        if record.get('turnId') == str(turn_id) and isinstance(record.get('usage'), dict):
+            usage_records.append(record['usage'])
+    if usage_records:
+        usage = usage_records[-1]
+        return {key: usage.get(key) for key in keys if key in usage}
+    return None
+
+
+def _usage_total(turns: list[dict]) -> dict | None:
+    totals = {
+        'requestCount': 0,
+        'completedRequests': 0,
+        'usageReportedRequests': 0,
+        'promptTokens': 0,
+        'completionTokens': 0,
+        'totalTokens': 0,
+        'cachedPromptTokens': 0,
+        'cacheWritePromptTokens': 0,
+        'cacheMissPromptTokens': 0,
+        'reasoningTokens': 0,
+    }
+    for turn in turns:
+        usage = turn.get('usage')
+        if not isinstance(usage, dict):
+            return None
+        for key in totals:
+            value = usage.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                totals[key] += value
+    if totals['usageReportedRequests'] <= 0 or totals['totalTokens'] <= 0:
+        return None
+    return totals
+
+
+def _cost(turns: list[dict], pricing: dict) -> float | None:
+    usage = _usage_total(turns)
+    if usage is None:
+        return None
+    input_price = float(pricing.get('inputPerMillion', 0))
+    output_price = float(pricing.get('outputPerMillion', 0))
+    amount = (usage['promptTokens'] / 1_000_000 * input_price
+              + usage['completionTokens'] / 1_000_000 * output_price)
+    return round(amount, 6)
+
+
+def _compaction_events(records: list[dict]) -> list[dict]:
+    return [
+        record for record in records
+        if record.get('type') in {'compaction', 'session.rebuild'}
+    ]
+
+
+def run_provider_once(provider_config: dict, approval_id: str, run_index: int,
+                      variables: dict) -> dict:
+    root = Path(tempfile.mkdtemp(prefix='opendirector-compaction-calibration-'))
+    config = _provider_compaction(provider_config.get('compaction') or {})
+    model_config = provider_config['modelConfig']
+    pricing = provider_config['pricing']
+    runtime = provider_config.get('runtime', 'default')
+    project_id = str(uuid5(UUID(int=0), f'calibration-project:{run_index}'))
+    session = str(uuid5(UUID(int=0), f'calibration-session:{run_index}'))
+    try:
+        saved = ModelConfigs(root).save(
+            kind='agent', url=model_config['url'], model_id=model_config['modelId'],
+            api_key=model_config.get('apiKey', ''),
+            connection_type=model_config.get('connectionType', 'api'),
+            protocol=model_config.get('protocol'), auth_mode=model_config.get('authMode'),
+        )
+        config_id = saved['id']
+        with _env({
+            **_compaction_env(config),
+            'OPENDIRECTOR_MEMORY': 'off',
+        }):
+            headers = {
+                'X-OpenDirector-Request': '1',
+                'X-OpenDirector-Session': session,
+            }
+            with TestClient(create_app(LocalProjects(root)), headers=headers) as client:
+                base = f'/api/creation/projects/{project_id}'
+                created = client.post(base + '/commands', json={
+                    'type': 'project.create',
+                    'projectId': project_id,
+                    'commandId': str(uuid5(UUID(int=0), f'calibration-create:{run_index}')),
+                    'payload': {'name': f'Compaction calibration {run_index}'},
+                })
+                if created.status_code != 200:
+                    raise AssertionError(f'project creation failed: {created.text}')
+                opened = client.post(base + '/open')
+                if opened.status_code != 200:
+                    raise AssertionError(f'project open failed: {opened.text}')
+                conversation_id = client.get(base + '/assistant').json()['conversationId']
+                turns = []
+                for index, prompt in enumerate(TASK_PROMPTS):
+                    turn_id = uuid5(UUID(int=0), f'calibration-turn:{run_index}:{index}')
+                    payload = {
+                        'id': str(turn_id),
+                        'runtime': runtime,
+                        'conversationId': conversation_id,
+                        'text': prompt,
+                    }
+                    if runtime == 'default':
+                        payload['modelId'] = config_id
+                    elif provider_config.get('runtimeModel'):
+                        payload['runtimeModel'] = provider_config['runtimeModel']
+                    response = client.post(base + '/assistant/turns', json=payload)
+                    if response.status_code != 200:
+                        raise AssertionError(f'turn {index + 1} failed: {response.text}')
+                    events = _frames(response)
+                    text, status = _reply_text(events, str(turn_id))
+                    marker = f'[CALIBRATION-{index + 1}-DONE]'
+                    turns.append({
+                        'turn': index + 1,
+                        'turnId': str(turn_id),
+                        'completed': status == 'complete' and bool(text.strip()),
+                        'markerPresent': marker in text,
+                        'replyChars': len(text),
+                        'status': status,
+                        'usage': _turn_usage(_project_directory(root, project_id), turn_id),
+                    })
+                project_directory = _project_directory(root, project_id)
+                records = _trace_records(project_directory)
+                events = _compaction_events(records)
+                report = compaction.compaction_report(events, config=config, runtime=runtime)
+                usage_total = _usage_total(turns)
+                checks = {
+                    'allRepliesComplete': all(turn['completed'] for turn in turns),
+                    'allMarkersPresent': all(turn['markerPresent'] for turn in turns),
+                    'usagePresentEveryTurn': all(isinstance(turn['usage'], dict) for turn in turns),
+                    'usageReported': usage_total is not None,
+                    'compactionObserved': report['totalCompactionCount'] >= 1,
+                }
+                return {
+                    'run': run_index + 1,
+                    'completed': all(turn['completed'] and turn['markerPresent'] for turn in turns),
+                    'completionRate': round(
+                        sum(1 for turn in turns if turn['completed'] and turn['markerPresent'])
+                        / len(turns), 4),
+                    'quality': {
+                        'checks': checks,
+                        'allPassed': all(checks.values()),
+                    },
+                    'turns': turns,
+                    'usage': {
+                        'turns': [{'turn': turn['turn'], 'usage': turn['usage']} for turn in turns],
+                        'total': usage_total,
+                    },
+                    'compaction': {
+                        'localCompactionCount': report['localCompactionCount'],
+                        'harnessCompactionCount': report['compactionCount'],
+                        'totalCompactionCount': report['totalCompactionCount'],
+                        'sessionRebuildCount': report['sessionRebuildCount'],
+                        'events': events,
+                    },
+                    'costUsd': _cost(turns, pricing),
+                    'rawTraceHash': _trace_hash(project_directory),
+                    'variables': variables,
+                }
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _preflight_provider(provider_config: dict, approval_id: str) -> list[str]:
+    errors = []
+    if not isinstance(approval_id, str) or not approval_id.strip():
+        errors.append('missing_approval_id')
+    if not isinstance(provider_config, dict):
+        return [*errors, 'provider_config_invalid']
+    runtime = provider_config.get('runtime', 'default')
+    if runtime != 'default':
+        errors.append('provider_runtime_usage_unavailable')
+    model_config = provider_config.get('modelConfig')
+    if not isinstance(model_config, dict) or not model_config.get('url') \
+            or not model_config.get('modelId'):
+        errors.append('provider_model_config_invalid')
+    pricing = provider_config.get('pricing')
+    if not isinstance(pricing, dict):
+        errors.append('pricing_missing')
+    else:
+        for key in ('inputPerMillion', 'outputPerMillion'):
+            value = pricing.get(key)
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+                errors.append(f'pricing_invalid:{key}')
+    return errors
+
+
+def provider_variables(provider_config: dict, approval_id: str) -> dict:
+    config = _provider_compaction(provider_config.get('compaction') or {})
+    runtime = provider_config.get('runtime', 'default')
+    harness = provider_config.get('harness') or (
+        native.bundled_engine() if runtime == 'default' else runtime)
+    model_config = provider_config.get('modelConfig') or {}
+    model = provider_config.get('model') or (
+        provider_config.get('runtimeModel') if runtime != 'default' else None
+    ) or model_config.get('modelId')
+    return {
+        'approvalId': approval_id,
+        'taskId': TASK_ID,
+        'taskDigest': TASK_DIGEST,
+        'runtime': runtime,
+        'harness': harness,
+        'model': model,
+        'compaction': config.as_dict(),
+        'pricing': provider_config.get('pricing'),
+    }
+
+
+def run_provider_benchmark(provider_config: dict, approval_id: str,
+                           variables: dict | None = None) -> tuple[dict, list[str]]:
+    code_sha, dirty = _git_state()
+    variables = variables or provider_variables(provider_config, approval_id)
+    preflight = _preflight_provider(provider_config, approval_id)
+    if dirty:
+        preflight.append('dirty_worktree')
+    if preflight:
+        receipt = {
+            'schemaVersion': 1,
+            'issue': 582,
+            'mode': 'provider',
+            'approvalId': approval_id,
+            'codeSha': code_sha,
+            'worktreeDirty': dirty,
+            'task': {'id': TASK_ID, 'digest': TASK_DIGEST, 'turns': len(TASK_PROMPTS)},
+            'variables': variables,
+            'runs': [],
+            'cost': {'currency': 'USD', 'totalUsd': None},
+        }
+        errors = _validate_provider(receipt, preflight=preflight)
+        receipt['validation'] = {'valid': False, 'errors': errors}
+        return receipt, errors
+    runs = [
+        run_provider_once(provider_config, approval_id, index, variables)
+        for index in range(PROVIDER_RUNS)
+    ]
+    costs = [run.get('costUsd') for run in runs]
+    total_cost = (round(sum(costs), 6)
+                  if all(isinstance(value, (int, float)) for value in costs) else None)
+    receipt = {
+        'schemaVersion': 1,
+        'issue': 582,
+        'mode': 'provider',
+        'approvalId': approval_id,
+        'codeSha': code_sha,
+        'worktreeDirty': dirty,
+        'task': {'id': TASK_ID, 'digest': TASK_DIGEST, 'turns': len(TASK_PROMPTS)},
+        'variables': variables,
+        'runs': runs,
+        'cost': {
+            'currency': 'USD',
+            'runs': [
+                {'run': run['run'], 'costUsd': run.get('costUsd')} for run in runs
+            ],
+            'totalUsd': total_cost,
+        },
+    }
+    errors = validate_receipt(receipt)
+    receipt['validation'] = {'valid': not errors, 'errors': errors}
+    return receipt, errors
+
+
+def _valid_sha256_digest(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 71 \
+        and value.startswith('sha256:') \
+        and all(char in '0123456789abcdef' for char in value[7:])
+
+
+def _valid_commit_sha(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 40 \
+        and all(char in '0123456789abcdef' for char in value)
+
+
+def _contains_raw_trace(value: object) -> bool:
+    if isinstance(value, dict):
+        return any(key in {'rawTrace', 'rawTraceContent'} for key in value) \
+            or any(_contains_raw_trace(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_raw_trace(item) for item in value)
+    return False
+
+
+def _validate_deterministic(receipt: dict) -> list[str]:
+    errors = []
+    if not _valid_commit_sha(receipt.get('codeSha')):
+        errors.append('code_sha_invalid')
+    if receipt.get('worktreeDirty') is not False:
+        errors.append('dirty_worktree')
+    determinism = receipt.get('determinism')
+    if not isinstance(determinism, dict):
+        errors.append('determinism_missing')
+    else:
+        if determinism.get('runs') != DETERMINISTIC_RUNS:
+            errors.append('determinism_runs_invalid')
+        if determinism.get('byteIdentical') is not True:
+            errors.append('determinism_not_byte_identical')
+        if determinism.get('digest') != _json_digest(_deterministic_base(receipt)):
+            errors.append('determinism_digest_mismatch')
+    task = receipt.get('task')
+    if not isinstance(task, dict) or task.get('allPassed') is not True:
+        errors.append('task_checks_failed')
+    elif task.get('completionRate') != 1.0:
+        errors.append('task_incomplete')
+    compaction_report = receipt.get('compaction')
+    if not isinstance(compaction_report, dict):
+        errors.append('compaction_report_missing')
+    else:
+        if int(compaction_report.get('localCompactionCount') or 0) < 1:
+            errors.append('zero_compaction')
+        if compaction_report.get('sessionRebuildCount') != \
+                compaction_report.get('localCompactionCount'):
+            errors.append('session_rebuild_count_mismatch')
+        if compaction_report.get('cacheCostOmittedWithoutUsage') is not True:
+            errors.append('cache_cost_claim_invalid')
+    occupancy = receipt.get('occupancy')
+    if not isinstance(occupancy, dict):
+        errors.append('occupancy_missing')
+    else:
+        before = occupancy.get('beforeTrigger')
+        first = occupancy.get('firstTriggered')
+        if not isinstance(before, dict) or before.get('compactionTriggered') is not False:
+            errors.append('before_trigger_invalid')
+        if not isinstance(first, dict) or first.get('compactionTriggered') is not True:
+            errors.append('first_triggered_invalid')
+        elif not isinstance(first.get('selectedTokens'), int) \
+                or not isinstance(first.get('fullHistoryTokens'), int) \
+                or first['selectedTokens'] >= first['fullHistoryTokens']:
+            errors.append('selected_tokens_not_reduced')
+    cache = receipt.get('cacheRebuildCost')
+    if not isinstance(cache, dict) or cache.get('rebuildCount') != \
+            (compaction_report or {}).get('sessionRebuildCount'):
+        errors.append('cache_rebuild_cost_invalid')
+    return errors
+
+
+def _usage_missing(usage: object) -> bool:
+    if not isinstance(usage, dict):
+        return True
+    reported = usage.get('usageReportedRequests')
+    total = usage.get('totalTokens')
+    prompt = usage.get('promptTokens')
+    if not isinstance(reported, (int, float)) or reported <= 0:
+        return True
+    if not isinstance(total, (int, float)) or total <= 0:
+        if not isinstance(prompt, (int, float)) or prompt <= 0:
+            return True
+    return False
+
+
+def _validate_provider(receipt: dict, *, preflight: list[str] | None = None) -> list[str]:
+    errors = list(preflight or [])
+    if receipt.get('approvalId') in (None, '') and 'missing_approval_id' not in errors:
+        errors.append('missing_approval_id')
+    if not _valid_commit_sha(receipt.get('codeSha')):
+        errors.append('code_sha_invalid')
+    if receipt.get('worktreeDirty') is not False and 'dirty_worktree' not in errors:
+        errors.append('dirty_worktree')
+    task = receipt.get('task')
+    if not isinstance(task, dict) or task.get('id') != TASK_ID \
+            or task.get('digest') != TASK_DIGEST \
+            or task.get('turns') != len(TASK_PROMPTS):
+        errors.append('task_mismatch')
+    if _contains_raw_trace({key: value for key, value in receipt.items() if key != 'runs'}):
+        errors.append('raw_trace_embedded')
+    runs = receipt.get('runs')
+    if not isinstance(runs, list) or len(runs) != PROVIDER_RUNS:
+        errors.append('provider_runs_invalid')
+        return errors
+    variables = receipt.get('variables')
+    if not isinstance(variables, dict):
+        errors.append('variables_missing')
+        baseline = None
+    else:
+        baseline = _json_digest(variables)
+        if variables.get('approvalId') != receipt.get('approvalId'):
+            errors.append('variables_mismatch:approvalId')
+        if variables.get('taskId') != TASK_ID:
+            errors.append('variables_mismatch:taskId')
+        if variables.get('taskDigest') != TASK_DIGEST:
+            errors.append('variables_mismatch:taskDigest')
+        if variables.get('runtime') != 'default':
+            errors.append('variables_mismatch:runtime')
+        if not isinstance(variables.get('harness'), str) or not variables['harness'].strip():
+            errors.append('variables_mismatch:harness')
+        if not isinstance(variables.get('model'), str) or not variables['model'].strip():
+            errors.append('variables_mismatch:model')
+        if not isinstance(variables.get('compaction'), dict):
+            errors.append('variables_mismatch:compaction')
+        pricing = variables.get('pricing')
+        if not isinstance(pricing, dict):
+            errors.append('variables_mismatch:pricing')
+        else:
+            for key in ('inputPerMillion', 'outputPerMillion'):
+                value = pricing.get(key)
+                if not isinstance(value, (int, float)) or isinstance(value, bool) \
+                        or value < 0:
+                    errors.append(f'variables_mismatch:pricing:{key}')
+    for index, run in enumerate(runs):
+        label = f'run:{index + 1}'
+        if not isinstance(run, dict):
+            errors.append(f'{label}:invalid')
+            continue
+        if baseline is not None and _json_digest(run.get('variables')) != baseline:
+            errors.append(f'{label}:variables_mismatch')
+        if run.get('completed') is not True or run.get('completionRate') != 1.0:
+            errors.append(f'{label}:incomplete')
+        quality = run.get('quality')
+        if not isinstance(quality, dict) or quality.get('allPassed') is not True \
+                or not isinstance(quality.get('checks'), dict) \
+                or not quality['checks'] \
+                or any(value is not True for value in quality['checks'].values()):
+            errors.append(f'{label}:quality_failed')
+        compaction_report = run.get('compaction')
+        if not isinstance(compaction_report, dict) or \
+                int(compaction_report.get('totalCompactionCount') or 0) < 1:
+            errors.append(f'{label}:zero_compaction')
+        usage = run.get('usage')
+        if not isinstance(usage, dict) or _usage_missing(usage.get('total')):
+            errors.append(f'{label}:usage_missing')
+        turns = run.get('turns')
+        if not isinstance(turns, list) or len(turns) != len(TASK_PROMPTS):
+            errors.append(f'{label}:turns_invalid')
+        else:
+            if any(not isinstance(turn, dict) for turn in turns):
+                errors.append(f'{label}:turns_invalid')
+            if any(not isinstance(turn, dict) or _usage_missing(turn.get('usage'))
+                   for turn in turns):
+                errors.append(f'{label}:turn_usage_missing')
+            if any(not isinstance(turn, dict) or turn.get('completed') is not True
+                   for turn in turns):
+                errors.append(f'{label}:turns_incomplete')
+        if not isinstance(run.get('costUsd'), (int, float)) \
+                or isinstance(run.get('costUsd'), bool) or run['costUsd'] < 0:
+            errors.append(f'{label}:cost_missing')
+        if not _valid_sha256_digest(run.get('rawTraceHash')):
+            errors.append(f'{label}:raw_trace_hash_invalid')
+        if _contains_raw_trace(run):
+            errors.append(f'{label}:raw_trace_embedded')
+    cost = receipt.get('cost')
+    if not isinstance(cost, dict) or cost.get('currency') != 'USD' or \
+            not isinstance(cost.get('totalUsd'), (int, float)) \
+            or isinstance(cost.get('totalUsd'), bool):
+        errors.append('cost_total_missing')
+    else:
+        cost_runs = cost.get('runs')
+        if not isinstance(cost_runs, list) or len(cost_runs) != len(runs):
+            errors.append('cost_runs_invalid')
+        else:
+            expected = []
+            for index, run in enumerate(runs):
+                value = run.get('costUsd') if isinstance(run, dict) else None
+                entry = cost_runs[index]
+                if not isinstance(entry, dict) or entry.get('run') != index + 1 \
+                        or entry.get('costUsd') != value:
+                    errors.append('cost_runs_invalid')
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    expected.append(value)
+            if len(expected) == len(runs) and len(expected) == PROVIDER_RUNS:
+                if round(sum(expected), 6) != round(float(cost['totalUsd']), 6):
+                    errors.append('cost_total_mismatch')
+    return errors
+
+
+def validate_receipt(receipt: object) -> list[str]:
+    if not isinstance(receipt, dict):
+        return ['receipt_not_object']
+    mode = receipt.get('mode')
+    if mode == 'deterministic':
+        return _validate_deterministic(receipt)
+    if mode == 'provider':
+        return _validate_provider(receipt)
+    return ['mode_invalid']
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--mode', choices=('deterministic', 'provider'))
+    parser.add_argument('--validate', type=Path)
+    parser.add_argument('--raw-out', type=Path)
+    parser.add_argument('--approval-id')
+    parser.add_argument('--provider-config', type=Path)
+    args = parser.parse_args(argv)
+    if args.validate is not None:
+        receipt = json.loads(args.validate.read_text(encoding='utf-8'))
+        errors = validate_receipt(receipt)
+        print(json.dumps({'valid': not errors, 'errors': errors}, ensure_ascii=False))
+        return 0 if not errors else 1
+    if args.mode == 'deterministic':
+        receipt = deterministic_receipt()
+        errors = validate_receipt(receipt)
+        receipt['validation'] = {'valid': not errors, 'errors': errors}
+    elif args.mode == 'provider':
+        if not args.approval_id or args.provider_config is None:
+            parser.error('--approval-id and --provider-config are required in provider mode')
+        try:
+            provider_config = json.loads(args.provider_config.read_text(encoding='utf-8'))
+        except (OSError, ValueError) as error:
+            print(f'provider config error: {error}', file=sys.stderr)
+            return 2
+        receipt, errors = run_provider_benchmark(provider_config, args.approval_id)
+    else:
+        parser.error('--mode deterministic|provider or --validate is required')
+    payload = _canonical(receipt)
+    if args.raw_out is not None:
+        args.raw_out.parent.mkdir(parents=True, exist_ok=True)
+        args.raw_out.write_bytes(payload)
+    sys.stdout.buffer.write(payload)
+    return 0 if not errors else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

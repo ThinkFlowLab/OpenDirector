@@ -23,9 +23,9 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from opendirector.agent import attachments as agent_attachments
 from opendirector.agent import capabilities as agent_capabilities
 from opendirector.agent import memory as agent_memory
-from opendirector.agent import native, timing as agent_timing
-from opendirector.agent.budget import ContextBudgetError
-from opendirector.agent.context_selector import DEFAULT_RECENT_TURNS, select_context
+from opendirector.agent import compaction, native, timing as agent_timing
+from opendirector.agent.budget import ContextBudgetError, estimate_context
+from opendirector.agent.context_selector import DEFAULT_RECENT_TURNS, select_context, stable_context_digest
 from opendirector.agent.conversations import DRAFT_DEFAULTS, ConversationIndex, conversation_summary, reused_ids, superseded_turn_ids
 from opendirector.agent.catalog import model_choices
 from opendirector.agent.canvas_links import resolve_canvas_link, with_canvas_links
@@ -1712,6 +1712,10 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
         attachment_plan = None
         observation_audit: list[dict] = []
         memory_context = None
+        compaction_config = compaction.compaction_config()
+        local_compaction_events: list[dict] = []
+        selection = None
+        run = None
         summary_ref: dict | None = None
         turn_started = time.monotonic()
         renewal: asyncio.Task | None = None
@@ -1923,22 +1927,107 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         decisions_by_message=decisions_by_message,
                         current_segment=segment_meta,
                         reference_message=reference_message,
+                        compaction=compaction_config,
                     )
                     context, budget_stats = selection.messages, selection.stats
+                    local_compaction_events.extend(selection.compaction_events)
                     break
                 except ContextBudgetError as failure:
                     budget_stats = failure.stats
                     if attachment_plan.drop_last_for_budget() is None:
+                        local_compaction_events.extend(failure.stats.get('compactionEvents', []))
                         raise
             context_fingerprint = selection.context_fingerprint
             summary_ref = selection.summary_ref
+
+            def drop_unpersisted_summary(error, phase='failed'):
+                nonlocal summary_ref, selection, context_fingerprint
+                summary_ref = None
+                if compaction_config.mode == 'off':
+                    selection = replace(selection, rebuild=True)
+                    return
+                local_compaction_events[:] = [
+                    event for event in local_compaction_events
+                    if not (event.get('source') == 'local' and (
+                        event.get('type') == 'session.rebuild'
+                        or (event.get('type') == 'compaction'
+                            and event.get('phase') in {'compacted', 'fallback'})))]
+                local_compaction_events.append(compaction.failure_event(
+                    runtime=message['runtime'], error=error, phase=phase))
+                snapshot_events = [dict(event) for event in local_compaction_events]
+                selection = replace(
+                    selection, summary=None, summary_ref=None, summary_changed=False,
+                    rebuild=False, compaction_events=tuple(snapshot_events))
+                selection.stats['summaryRef'] = None
+                if selection.stats.get('strategy') in {'summary', 'compressed_summary'}:
+                    selection.stats['strategy'] = (
+                        'shrunk_recent' if int(selection.stats.get('recentTurns') or 0)
+                        else 'current_only')
+                selection.stats['compactionEvents'] = snapshot_events
+                nested_compaction = selection.stats.get('compaction')
+                if isinstance(nested_compaction, dict):
+                    nested_compaction['triggered'] = False
+                    nested_compaction['events'] = [dict(event) for event in snapshot_events]
+                omitted = int(selection.stats.get('summaryTurns') or 0)
+                summary_bytes = 0
+                old_summary_tombstones = 0
+                for index, item in enumerate(context):
+                    if (item.get('role') == 'system'
+                            and str(item.get('content') or '').startswith('Rolling summary checkpoint:')):
+                        old_summary_tombstones = sum(
+                            1 for line in str(item.get('content') or '').splitlines()
+                            if line.startswith('tombstone '))
+                        if omitted > 0:
+                            label = 'turn' if omitted == 1 else 'turns'
+                            item['content'] = (
+                                f'Earlier {omitted} {label} omitted after summary failure.')
+                            summary_bytes = len(json.dumps(item, ensure_ascii=False).encode('utf-8'))
+                        else:
+                            del context[index]
+                        break
+                estimate = estimate_context(context)
+                selection.stats['bytes'] = estimate.bytes
+                selection.stats['tokensEstimate'] = estimate.tokens
+                selection.stats['summaryTurns'] = 0
+                selection.stats['tombstones'] = max(
+                    0, int(selection.stats.get('tombstones') or 0) - old_summary_tombstones)
+                degradation = selection.stats.get('degradation')
+                if isinstance(degradation, list):
+                    degradation[:] = [
+                        entry for entry in degradation if entry != 'compressed_summary']
+                    if 'dropped_summary' not in degradation:
+                        degradation.append('dropped_summary')
+                layers = selection.stats.get('layers')
+                if isinstance(layers, dict):
+                    summary_layer = layers.get('summary')
+                    if isinstance(summary_layer, dict):
+                        summary_layer['bytes'] = summary_bytes
+                        summary_layer['tokens'] = summary_bytes // 4
+                    denominator = sum(
+                        int(entry.get('bytes') or 0) for entry in layers.values()
+                        if isinstance(entry, dict)) or 1
+                    for entry in layers.values():
+                        if not isinstance(entry, dict):
+                            continue
+                        share = round(int(entry.get('bytes') or 0) / denominator, 6)
+                        entry['share'] = share
+                        entry['ratio'] = share
+                context_fingerprint = stable_context_digest(context, preferences)
+                selection = replace(selection, context_fingerprint=context_fingerprint)
+
             if selection.summary_changed and selection.summary and chain.conversation_id:
-                try:
-                    await asyncio.to_thread(
-                        conversations.append_summary, project_id, chain.conversation_id, selection.summary)
-                except Exception:
-                    logger.exception(f'agent.summary.write.failed project_id={project_id} turn_id={turn_id}')
-                    summary_ref = None
+                problem = compaction.summary_problem(selection.summary)
+                if problem:
+                    drop_unpersisted_summary(problem, phase='rejected')
+                else:
+                    try:
+                        await asyncio.to_thread(
+                            conversations.append_summary, project_id, chain.conversation_id, selection.summary)
+                    except Exception as failure:
+                        logger.exception(f'agent.summary.write.failed project_id={project_id} turn_id={turn_id}')
+                        drop_unpersisted_summary(failure)
+            session_fingerprint, resume_fingerprint = compaction.session_fingerprints(
+                history, chain.conversation_id)
             if memory_prefix:
                 context[-1]['content'] = memory_prefix + agent_memory.MEMORY_SEPARATOR + (context[-1].get('content') or '')
                 memory_injected_version = memory_version_candidate
@@ -1993,8 +2082,14 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                 rebuild_native_context=bool(
                     selection.rebuild or (non_queued and non_queued[-1]['id'] != reply_id)
                 ),
+                session_fingerprint=session_fingerprint,
+                resume_fingerprint=resume_fingerprint,
                 on_dispatched=mark_dispatched if check_dispatch else None,
             )
+            if compaction.provider_change(history) is not None or any(
+                    event.get('source') == 'local' and event.get('counted') is True
+                    for event in selection.compaction_events):
+                run.invalidate_native_session()
             async with aclosing(runtimes.stream(run)) as stream:
                 async for event in stream:
                     if event['type'] == 'model':
@@ -2105,6 +2200,9 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                     with suppress(Exception, asyncio.CancelledError):
                         await pending_renewal
                 try:
+                    all_compaction_events = list(local_compaction_events)
+                    if run is not None:
+                        all_compaction_events.extend(run.compaction_events)
                     config_for_audit = plan.get('config') if isinstance(plan.get('config'), dict) else {}
                     model_for_audit = config_for_audit.get('modelId') or plan.get('model')
                     audit = agent_memory.build_turn_audit(
@@ -2118,10 +2216,21 @@ def agent_routes(projects, generation, configs, provider=None, *, active=None, e
                         attachment_plan=attachment_plan,
                         budget=budget_stats,
                     )
+                    details: dict = {}
+                    if budget_stats:
+                        details['contextBudget'] = budget_stats
+                    if all_compaction_events or getattr(selection, 'stats', None):
+                        details['compaction'] = compaction.compaction_report(
+                            all_compaction_events, config=compaction_config,
+                            runtime=message['runtime'])
+                    if local_compaction_events and plan.get('directory'):
+                        trace_runtime = native.bundled_engine() if message['runtime'] == 'default' else message['runtime']
+                        await asyncio.to_thread(
+                            compaction.append_trace, plan['directory'], turn_id,
+                            trace_runtime, local_compaction_events)
                     await asyncio.to_thread(agent_timing.write, plan['directory'], turn_id, timing,
                                             round(time.monotonic() - turn_started, 3),
-                                            details=({'contextBudget': budget_stats} if budget_stats else None),
-                                            audit=audit)
+                                            details=details or None, audit=audit)
                 except Exception:
                     logger.exception(f'agent.turn.timing.failed project_id={project_id} turn_id={turn_id}')
                 try:
