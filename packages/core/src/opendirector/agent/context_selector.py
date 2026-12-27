@@ -641,6 +641,63 @@ def _without_empty_assistants(turn: list[dict]) -> list[dict]:
     return [message for message in turn if not _is_empty_assistant(message)]
 
 
+def _prior_mandatory_list(prior: dict | None, key: str) -> list[str]:
+    mandatory = prior.get('mandatory') if isinstance(prior, dict) else None
+    value = mandatory.get(key) if isinstance(mandatory, dict) else None
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def _summary_mandatory(prior: dict | None, infos: list[dict], *, snapshot: Any) -> dict:
+    prior_mandatory = (prior.get('mandatory')
+                       if isinstance(prior, dict) and isinstance(prior.get('mandatory'), dict)
+                       else {})
+    checkpoints: list[dict] = []
+    raw_prior_checkpoints = prior_mandatory.get('providerCheckpoints')
+    if isinstance(raw_prior_checkpoints, list):
+        for item in raw_prior_checkpoints:
+            checkpoint = compaction_runtime.normalize_checkpoint(item)
+            if checkpoint is not None and checkpoint not in checkpoints:
+                checkpoints.append(checkpoint)
+    references = _unique_all(
+        _prior_mandatory_list(prior, 'references'),
+        [_safe_line(json.dumps(entry, ensure_ascii=False, sort_keys=True))
+         for info in infos for entry in info['references']])
+    reference_lines = _unique_all(
+        _prior_mandatory_list(prior, 'referenceLines'),
+        [_safe_line(line) for info in infos for line in info['reference_lines']])
+    vetoes = _unique_all(
+        _prior_mandatory_list(prior, 'vetoes'),
+        [_safe_line(veto) for info in infos for veto in info['vetoes']])
+    tombstones = _unique_all(
+        _prior_mandatory_list(prior, 'tombstones'),
+        [_safe_line(_tombstone_line(entry))
+         for info in infos for entry in info['tombstones']])
+    for info in infos:
+        for checkpoint in info['checkpoints']:
+            if checkpoint not in checkpoints:
+                checkpoints.append(checkpoint)
+    if snapshot is not None:
+        unfinished_jobs = []
+        for job in getattr(snapshot, 'jobs', ()) or ():
+            if getattr(job, 'status', None) not in {'queued', 'running'}:
+                continue
+            spec = getattr(getattr(job, 'inputSnapshot', None), 'spec', None)
+            unfinished_jobs.append(_safe_line(
+                f'unfinished job {getattr(job, "id", None)}: status={getattr(job, "status", None)}; '
+                f'phase={getattr(job, "phase", None)}; specId={getattr(spec, "id", None)}'))
+        unfinished_jobs = _unique_all(unfinished_jobs)
+    else:
+        unfinished_jobs = _prior_mandatory_list(prior, 'unfinishedJobs')
+    return {
+        'references': references,
+        'referenceLines': reference_lines,
+        'vetoes': vetoes,
+        'unfinishedJobs': unfinished_jobs,
+        'tombstones': tombstones,
+        'providerCheckpoints': checkpoints,
+    }
+
+
 def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: int,
                    assets: dict[str, Any], directory: Path | None,
                    conversation_id: UUID | None,
@@ -657,21 +714,6 @@ def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: 
     infos = [_turn_info(turn, assets, directory, decisions_by_message) for turn in prepared_turns]
     basis_turns = revalidation_turns if revalidation_turns is not None else turns
     basis = _summary_basis(basis_turns, decisions_by_message)
-    prior_mandatory = (prior.get('mandatory')
-                       if isinstance(prior, dict) and isinstance(prior.get('mandatory'), dict)
-                       else {})
-
-    def prior_list(key: str) -> list[str]:
-        value = prior_mandatory.get(key)
-        return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
-
-    prior_checkpoints: list[dict] = []
-    raw_prior_checkpoints = prior_mandatory.get('providerCheckpoints')
-    if isinstance(raw_prior_checkpoints, list):
-        for item in raw_prior_checkpoints:
-            checkpoint = compaction_runtime.normalize_checkpoint(item)
-            if checkpoint is not None and checkpoint not in prior_checkpoints:
-                prior_checkpoints.append(checkpoint)
     new_goal = next((info['user'] for info in infos if info['user']), '')
     if sections['Goal'] == [] and new_goal:
         sections['Goal'] = [new_goal]
@@ -689,47 +731,9 @@ def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: 
         mandatory_infos = (infos if revalidation_turns is None else [
             _turn_info(turn, assets, directory, decisions_by_message)
             for turn in revalidation_turns])
-        references = _unique_all(
-            prior_list('references'),
-            [_safe_line(json.dumps(entry, ensure_ascii=False, sort_keys=True))
-             for info in mandatory_infos for entry in info['references']])
-        reference_lines = _unique_all(
-            prior_list('referenceLines'),
-            [_safe_line(line) for info in mandatory_infos for line in info['reference_lines']])
-        vetoes = _unique_all(
-            prior_list('vetoes'),
-            [_safe_line(veto) for info in mandatory_infos for veto in info['vetoes']])
-        tombstones = _unique_all(
-            prior_list('tombstones'),
-            [_safe_line(_tombstone_line(entry))
-             for info in mandatory_infos for entry in info['tombstones']])
-        checkpoints = list(prior_checkpoints)
-        for info in mandatory_infos:
-            for checkpoint in info['checkpoints']:
-                if checkpoint not in checkpoints:
-                    checkpoints.append(checkpoint)
-        if snapshot is not None:
-            unfinished_jobs = []
-            for job in getattr(snapshot, 'jobs', ()) or ():
-                if getattr(job, 'status', None) not in {'queued', 'running'}:
-                    continue
-                spec = getattr(getattr(job, 'inputSnapshot', None), 'spec', None)
-                unfinished_jobs.append(_safe_line(
-                    f'unfinished job {getattr(job, "id", None)}: status={getattr(job, "status", None)}; '
-                    f'phase={getattr(job, "phase", None)}; specId={getattr(spec, "id", None)}'))
-            unfinished_jobs = _unique_all(unfinished_jobs)
-        else:
-            unfinished_jobs = prior_list('unfinishedJobs')
-        mandatory = {
-            'references': references,
-            'referenceLines': reference_lines,
-            'vetoes': vetoes,
-            'unfinishedJobs': unfinished_jobs,
-            'tombstones': tombstones,
-            'providerCheckpoints': checkpoints,
-        }
+        mandatory = _summary_mandatory(prior, mandatory_infos, snapshot=snapshot)
         sections['Constraints & Preferences'] = _unique_all(
-            sections['Constraints & Preferences'], vetoes)
+            sections['Constraints & Preferences'], mandatory['vetoes'])
     progress = []
     if legacy:
         for info in infos:
@@ -796,8 +800,9 @@ def _build_summary(prior: dict | None, turns: list[list[dict]], *, total_turns: 
             [_safe_line(line) for line in sections['Reference Ledger']
              if not line.startswith('… ')],
             mandatory['references'])
-        old_mandatory_lines = set(prior_list('referenceLines')) \
-            | set(prior_list('tombstones')) | set(prior_list('unfinishedJobs'))
+        old_mandatory_lines = set(_prior_mandatory_list(prior, 'referenceLines')) \
+            | set(_prior_mandatory_list(prior, 'tombstones')) \
+            | set(_prior_mandatory_list(prior, 'unfinishedJobs'))
         prior_optional = [
             line for line in sections['Critical Context']
             if line not in old_mandatory_lines and not line.startswith((
@@ -1175,6 +1180,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
     summary_revalidation_turns = list(summary_turns)
     summary_failure = None
     mandatory_fallback = None
+    omitted_turns = list(summary_turns)
     compaction_counted = False
 
     def local_compaction_success(event: dict) -> bool:
@@ -1183,11 +1189,20 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
             or (event.get('type') == 'compaction'
                 and event.get('phase') in {'compacted', 'fallback'}))
 
+    def fallback_ledger(source_obj: dict | None) -> str | None:
+        ledger = mandatory_ledger_text(source_obj, scope=scope)
+        if not disabled:
+            infos = [_turn_info(turn, assets, directory, decisions_by_message)
+                     for turn in omitted_turns]
+            mandatory = _summary_mandatory(source_obj, infos, snapshot=snapshot)
+            ledger = mandatory_ledger_text({'mandatory': mandatory}, scope=scope) or ledger
+        return ledger
+
     def fail_summary(error: Exception) -> None:
         nonlocal summary, summary_changed, summary_failure, local_event, compaction_counted
         nonlocal mandatory_fallback
         source = summary if isinstance(summary, dict) else prior
-        ledger = mandatory_ledger_text(source, scope=scope)
+        ledger = fallback_ledger(source)
         if ledger:
             mandatory_fallback = ledger
         summary = None
@@ -1434,6 +1449,7 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
                 return finish(messages, tags, 'folded_tools', tombstones, recent_tombstones)
     while recent:
         dropped = recent.pop(0)
+        omitted_turns.append(dropped)
         dropped_recent += 1
         if summary is not None:
             summary_revalidation_turns.append(dropped)
@@ -1444,6 +1460,10 @@ def select_context(history: list[dict], *, snapshot: Any, assets: dict[str, Any]
             if built is not None:
                 summary = built
             summary_changed = summary_changed or changed
+        if not disabled and summary is None and summary_failure is not None:
+            ledger = fallback_ledger(prior)
+            if ledger:
+                mandatory_fallback = ledger
         if 'shrunk_recent' not in degradation:
             degradation.append('shrunk_recent')
         note_turns = 0 if summary is not None else len(summary_turns) + dropped_recent

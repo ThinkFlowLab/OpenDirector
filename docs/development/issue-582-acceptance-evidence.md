@@ -138,12 +138,16 @@ Fake Pi harness receipt:
   summary and dispatches nothing without those facts. High-cardinality veto/reference/job tests
   cover whole-line preservation and the fail-closed tight-budget path.
 - A summary build or validation failure, API summary write failure, or rejected summary
-  preserves the prior mandatory ledger instead of dropping it with the rolling summary; an
-  older user veto outside retained turns remains in rendered context as a mandatory summary
-  ledger with no rolling summary checkpoint. Tight-budget failure stats preserve distinct
-  summary-ledger and current layers and include fallback ledger tombstones. Regression tests
-  cover the selector build-failure/validation-failure paths and the API write-failure/rejection
-  paths, including no persisted summary write and no local compaction count on rollback.
+  preserves the mandatory ledger for prior turns and for omitted turns not yet covered by a
+  prior checkpoint; an older user veto outside retained turns remains in rendered context as a
+  mandatory summary ledger with no rolling summary checkpoint. A first-compaction build failure
+  without a prior checkpoint keeps the omitted-turn mandatory ledger, including turns dropped
+  later while shrinking recent context, and raises `ContextBudgetError` before dispatch when the
+  fit budget cannot hold it. Tight-budget failure stats preserve distinct summary-ledger and
+  current layers and include fallback ledger tombstones. Regression tests cover the selector
+  build-failure/validation-failure paths (including a first build with no prior and shrinking
+  drops) and the API write-failure/rejection paths, including no persisted summary write and no
+  local compaction count on rollback.
 - Native sessions below the local threshold are reused without rebuild; local mode recomputes
   effective window, output reserve, buffer and keep from the selected model configuration and
   switches behavior when the model changes.

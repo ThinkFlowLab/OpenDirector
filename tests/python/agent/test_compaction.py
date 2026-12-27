@@ -705,9 +705,10 @@ def test_native_mode_without_fallback_delegates_summary_and_rebuild_to_harness(t
 
 def test_summary_build_failure_preserves_prior_mandatory_ledger(tmp_path, monkeypatch):
     veto = '不要删除主分支 ' + 'v' * 40
+    new_veto = '不要删除新回合约束 ' + 'n' * 40
     t0_user = message('user', veto, message_id='u0')
     t0_assistant = message('assistant', 'first reply', message_id='a0')
-    t1_user = message('user', 'request 1 ' + 'u' * 300, message_id='u1')
+    t1_user = message('user', new_veto + ' request 1 ' + 'u' * 300, message_id='u1')
     t1_assistant = message('assistant', 'reply 1 ' + 'a' * 300, message_id='a1')
     config = compaction.CompactionConfig(
         mode='local', buffer_tokens=50, keep_tokens=100, effective_window_tokens=10_000)
@@ -732,9 +733,11 @@ def test_summary_build_failure_preserves_prior_mandatory_ledger(tmp_path, monkey
     assert failed.summary is None
     assert failed.mandatory_ledger is not None
     assert veto in failed.mandatory_ledger
+    assert new_veto in failed.mandatory_ledger
     rendered = '\n'.join(item['content'] for item in failed.messages)
     assert 'Mandatory summary ledger:' in rendered
     assert veto in rendered
+    assert new_veto in rendered
     assert not any('Rolling summary checkpoint:' in item['content']
                    for item in failed.messages)
 
@@ -772,6 +775,121 @@ def test_summary_validation_failure_preserves_prior_mandatory_ledger(tmp_path, m
     assert veto in rendered
     assert not any('Rolling summary checkpoint:' in item['content']
                    for item in failed.messages)
+
+
+def test_first_summary_build_failure_preserves_omitted_turn_mandatory_ledger(
+        tmp_path, monkeypatch):
+    veto = '不要删除主分支 ' + 'x' * 40
+    new_turn_veto = '不要丢失新回合约束 ' + 'y' * 40
+    attachment = {
+        'id': 'att-first',
+        'name': 'first.png',
+        'assetRef': {
+            'assetId': 'att-first',
+            'revision': 1,
+            'fingerprint': 'sha256:' + '1' * 64,
+            'kind': 'image',
+        },
+    }
+    job = SimpleNamespace(
+        id=UUID(int=5001), status='running', phase='render',
+        execution=SimpleNamespace(kind='video'),
+        inputSnapshot=SimpleNamespace(spec=SimpleNamespace(id=UUID(int=5002))),
+        originItemId=None, externalTaskId='task-first')
+    snapshot = SimpleNamespace(jobs=(job,), generationSpecs=(), eventCursor=5)
+    history = [
+        message('user', veto, message_id='f0', assets=[attachment]),
+        message('assistant', 'first reply', message_id='fa0'),
+        message('user', new_turn_veto + ' request ' + 'u' * 300, message_id='f1'),
+        message('assistant', 'reply ' + 'a' * 300, message_id='fa1'),
+        message('user', 'retained request ' + 'r' * 300, message_id='f2'),
+        message('assistant', 'retained reply ' + 's' * 300, message_id='fa2'),
+        message('user', 'current', message_id='current'),
+    ]
+    monkeypatch.setattr(
+        context_selector, '_build_summary',
+        lambda *args, **kwargs: (_ for _ in ()).throw(ValueError('first summary build failed')))
+    config = compaction.CompactionConfig(
+        mode='local', buffer_tokens=50, keep_tokens=100, effective_window_tokens=10_000)
+    failed = select_context(
+        history, snapshot=snapshot, assets={}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=100_000,
+        conversation_id=uuid4(), compaction=config)
+    assert failed.summary is None
+    assert failed.summary_changed is False
+    assert failed.mandatory_ledger is not None
+    assert veto in failed.mandatory_ledger
+    assert new_turn_veto in failed.mandatory_ledger
+    assert 'ref assetId=att-first' in failed.mandatory_ledger
+    assert f'unfinished job {job.id}' in failed.mandatory_ledger
+    rendered = '\n'.join(item['content'] for item in failed.messages)
+    assert 'Mandatory summary ledger:' in rendered
+    assert veto in rendered
+    assert new_turn_veto in rendered
+    assert 'ref assetId=att-first' in rendered
+    assert f'unfinished job {job.id}' in rendered
+    assert not any('Rolling summary checkpoint:' in item['content']
+                   for item in failed.messages)
+    with pytest.raises(context_selector.ContextBudgetError) as tight:
+        select_context(
+            history, snapshot=snapshot, assets={}, directory=tmp_path,
+            preferences=None, runtime='deepseek', budget=SYSTEM_BYTES + 20,
+            conversation_id=uuid4(), compaction=config)
+    assert tight.value.stats['strategy'] == 'budget_exceeded'
+    assert tight.value.stats['summaryRef'] is None
+
+
+def test_summary_failure_shrink_drop_preserves_dropped_turn_mandatory_ledger(
+        tmp_path, monkeypatch):
+    attachment = {
+        'id': 'att-dropped',
+        'name': 'dropped.png',
+        'assetRef': {
+            'assetId': 'att-dropped',
+            'revision': 1,
+            'fingerprint': 'sha256:' + '2' * 64,
+            'kind': 'image',
+        },
+    }
+    history = []
+    for index in range(4):
+        extra = {'assets': [attachment]} if index == 3 else {}
+        history.append(message(
+            'user', f'不要丢弃 turn-{index} ' + 'v' * 40 + ' ' + 'u' * 300,
+            message_id=f'u{index}', **extra))
+        history.append(message(
+            'assistant', f'rep-{index} ' + 'a' * 300, message_id=f'a{index}'))
+    history.append(message('user', 'current', message_id='current'))
+    monkeypatch.setattr(
+        context_selector, '_build_summary',
+        lambda *args, **kwargs: (_ for _ in ()).throw(ValueError('first summary build failed')))
+    config = compaction.CompactionConfig(
+        mode='local', buffer_tokens=100, keep_tokens=500, effective_window_tokens=20_000)
+    selection = select_context(
+        history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+        preferences=None, runtime='deepseek', budget=SYSTEM_BYTES + 2400,
+        compaction=config)
+    assert selection.summary is None
+    assert selection.stats['strategy'] == 'shrunk_recent'
+    assert selection.stats['recentTurns'] == 0
+    assert selection.stats['omittedTurns'] == 4
+    assert selection.mandatory_ledger is not None
+    rendered = '\n'.join(item['content'] for item in selection.messages)
+    for index in range(4):
+        assert f'不要丢弃 turn-{index}' in selection.mandatory_ledger
+        assert f'不要丢弃 turn-{index}' in rendered
+    assert 'ref assetId=att-dropped' in selection.mandatory_ledger
+    assert 'ref assetId=att-dropped' in rendered
+    tombstone = 'tombstone dropped.png [att-dropped]: asset_missing'
+    assert tombstone in selection.mandatory_ledger
+    assert tombstone in rendered
+    with pytest.raises(context_selector.ContextBudgetError) as tight:
+        select_context(
+            history, snapshot=empty_snapshot(), assets={}, directory=tmp_path,
+            preferences=None, runtime='deepseek', budget=SYSTEM_BYTES + 800,
+            compaction=config)
+    assert tight.value.stats['strategy'] == 'budget_exceeded'
+    assert tight.value.stats['summaryRef'] is None
 
 
 def test_summary_failure_after_initial_summary_removes_local_rebuild_events(
