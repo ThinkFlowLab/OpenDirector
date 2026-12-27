@@ -502,6 +502,7 @@ class ConversationIndex:
         self._summary_blocks = {}
         self._asset_references = {}
         self._conversation_references = {}
+        self._references_loaded = False
         self._initialized = False
         if self.journal_file.exists():
             self._recover_publication()
@@ -563,6 +564,7 @@ class ConversationIndex:
         self._summary_blocks = {cid: []}
         self._asset_references = {}
         self._conversation_references = {}
+        self._references_loaded = True
         self.data['items'][cid] = self._stored_item(cid)
 
     @staticmethod
@@ -715,10 +717,12 @@ class ConversationIndex:
                      'deletingIds': [str(item) for item in deleting]}
         loaded = _read_references_file(self.references_file)
         if loaded is None:
-            self._asset_references = _scan_asset_references(self.root)
-            self._conversation_references = _conversation_reference_map(self._asset_references)
+            self._asset_references = {}
+            self._conversation_references = {}
+            self._references_loaded = False
         else:
             self._asset_references, self._conversation_references = loaded
+            self._references_loaded = True
         self._initialized = True
 
     def _migrate_v1(self):
@@ -875,6 +879,7 @@ class ConversationIndex:
             self._summary_blocks = summary_blocks
             self._asset_references = asset_references
             self._conversation_references = conversation_references
+            self._references_loaded = True
             for cid in order:
                 self.data['items'][cid] = self._stored_item(cid)
             summaries = {'version': 3, 'items': copy.deepcopy(self.data['items']),
@@ -1430,6 +1435,8 @@ class ConversationIndex:
                 stored_item = self.data['items'].get(key)
                 new_items[key] = dict(stored_item) if stored_item else self._stored_item(key)
         references_changed = not self.references_file.exists()
+        if references_changed or (new_messages is not None and cid is not None):
+            self._ensure_asset_references()
         new_asset_references = self._asset_references
         new_conversation_references = self._conversation_references
         if new_messages is not None and cid is not None:
@@ -1585,8 +1592,15 @@ class ConversationIndex:
         except OSError:
             pass
 
+    def _ensure_asset_references(self):
+        if not self._references_loaded:
+            self._asset_references = _scan_asset_references(self.root)
+            self._conversation_references = _conversation_reference_map(self._asset_references)
+            self._references_loaded = True
+
     def asset_references(self, asset_ids=None):
         requested = {str(item) for item in asset_ids} if asset_ids is not None else None
+        self._ensure_asset_references()
         return {asset_id: set(cids) for asset_id, cids in self._asset_references.items()
                 if requested is None or asset_id in requested}
 

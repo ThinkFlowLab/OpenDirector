@@ -1525,7 +1525,7 @@ def test_missing_asset_reference_projection_rebuilds_once_under_lock(project_env
     assert len(calls) == 1
 
 
-def test_missing_asset_reference_projection_loads_in_memory_and_publishes_on_save(project_env, monkeypatch):
+def test_missing_asset_reference_projection_loads_lazily_and_publishes_on_save(project_env, monkeypatch):
     projects, pid, session = project_env
     directory, _ = projects._published_manifest(pid)
     store = store_for(directory, pid)
@@ -1552,12 +1552,17 @@ def test_missing_asset_reference_projection_loads_in_memory_and_publishes_on_sav
 
     monkeypatch.setattr(disk_store, '_scan_asset_references', counted)
     reopened = store_for(directory, pid)
+    assert not calls
+    assert not projection.exists()
     assert reopened.asset_references([asset_id]) == {asset_id: {cid, archived}}
     assert not projection.exists()
     assert len(calls) == 1
     reopened_again = store_for(directory, pid)
+    assert len(calls) == 1
     assert reopened_again.asset_references([asset_id]) == {asset_id: {cid, archived}}
     assert not projection.exists()
+    assert len(calls) == 2
+    reopened_again.asset_references([asset_id])
     assert len(calls) == 2
     reopened_again.save()
     assert projection.is_file()
@@ -1565,6 +1570,48 @@ def test_missing_asset_reference_projection_loads_in_memory_and_publishes_on_sav
     final = store_for(directory, pid)
     assert final.asset_references([asset_id]) == {asset_id: {cid, archived}}
     assert len(calls) == 2
+
+
+def test_missing_asset_reference_projection_large_archive_loads_lazily(project_env, monkeypatch):
+    projects, pid, session = project_env
+    directory, _ = projects._published_manifest(pid)
+    runs = directory / 'agent-runs'
+    runs.mkdir(parents=True, exist_ok=True)
+    asset_ids = [str(uuid4()) for _ in range(81)]
+    root_cid = str(uuid4())
+    root_message = user_message('root')
+    root_message['assets'] = [{'id': asset_ids[0]}]
+    archived = []
+    archived_cids = {}
+    for index, asset_id in enumerate(asset_ids[1:], start=1):
+        cid = str(uuid4())
+        item = user_message(f'archive {index}')
+        item['assets'] = [{'id': asset_id}]
+        archived.append({'conversationId': cid, 'messages': [item]})
+        archived_cids[asset_id] = cid
+    (runs / 'conversation.json').write_text(json.dumps({
+        'conversationId': root_cid, 'messages': [root_message],
+        'archivedConversations': archived,
+    }), encoding='utf-8')
+    store = store_for(directory, pid)
+    projection = store.references_file
+    projection.unlink()
+    calls = []
+    original = disk_store._scan_asset_references
+
+    def counted(root):
+        calls.append(root)
+        return original(root)
+
+    monkeypatch.setattr(disk_store, '_scan_asset_references', counted)
+    loaded = store_for(directory, pid)
+    assert not calls
+    assert not projection.exists()
+    last = asset_ids[-1]
+    assert loaded.asset_references([last]) == {last: {archived_cids[last]}}
+    assert len(calls) == 1
+    assert loaded.asset_references([last]) == {last: {archived_cids[last]}}
+    assert len(calls) == 1
 
 
 def test_missing_asset_reference_projection_rejected_save_leaves_store_unchanged(project_env):
