@@ -3310,7 +3310,7 @@ def check_memory_auto_does_not_schedule_injected_event_when_context_budget_fails
     response = _memory_turn(client, path, cid, last, turn_id=turn_id)
     reply = frames(response)[-1]['conversation']['messages'][-1]
     assert reply['status'] == 'interrupted'
-    assert reply['errorCode'] == 'context_budget_exceeded'
+    assert reply['errorCode'] == 'context_budget_overhead_exceeded'
     assert contexts == []
     arrived.wait(0.5)
     assert not [event for event in recorded
